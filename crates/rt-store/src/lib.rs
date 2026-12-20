@@ -6,6 +6,7 @@
 //! race or hit `SQLITE_BUSY` against each other. Reads use a small pool of
 //! read-only connections; with WAL they never block the writer.
 
+pub mod blobs;
 mod error;
 pub mod migrate;
 pub mod ops;
@@ -24,6 +25,7 @@ pub use rusqlite;
 
 pub const DB_FILE: &str = "rustytavern.db";
 pub const BACKUP_DIR: &str = "backups";
+pub const BLOB_DIR: &str = "blobs";
 const READERS: usize = 4;
 
 /// How hard a write waits for the disk before it is acknowledged.
@@ -125,6 +127,11 @@ impl Store {
 
     pub fn data_dir(&self) -> &Path {
         &self.inner.data_dir
+    }
+
+    /// The blob store under this data folder.
+    pub fn blobs(&self) -> blobs::BlobStore {
+        blobs::BlobStore::new(self.inner.data_dir.join(BLOB_DIR))
     }
 
     /// Runs `f` in one `BEGIN IMMEDIATE` transaction on the writer thread.

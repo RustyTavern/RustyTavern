@@ -272,3 +272,32 @@ async fn uncommitted_work_is_gone_after_a_crash() {
         .unwrap();
     assert_eq!(n, 0);
 }
+
+#[tokio::test]
+async fn blob_is_recorded_once_per_content() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let blobs = store.blobs();
+    let a = blobs.put(b"art").unwrap();
+    let b = blobs.put(b"art").unwrap();
+    store
+        .write(Durability::Full, move |tx| {
+            rt_store::blobs::record(tx, &a)?;
+            rt_store::blobs::record(tx, &b)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let rows = store
+        .read(|c| Ok(count(c, "SELECT COUNT(*) FROM blobs")))
+        .await
+        .unwrap();
+    assert_eq!(rows, 1);
+    let hash = a.hash;
+    assert!(
+        store
+            .read(move |c| rt_store::blobs::is_recorded(c, &hash))
+            .await
+            .unwrap()
+    );
+}
