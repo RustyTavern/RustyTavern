@@ -746,3 +746,152 @@ async fn responses_carry_security_headers() {
     assert_eq!(headers[header::REFERRER_POLICY], "no-referrer");
     assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
 }
+
+async fn add_character(store: &Store, user: i64) -> i64 {
+    store
+        .write(Durability::Full, move |tx| {
+            let (id, _) = rt_store::library::create_character(
+                tx,
+                user,
+                false,
+                &rt_store::library::NewVersion {
+                    spec: "v2",
+                    name: "Seraphina",
+                    creator: None,
+                    image_hash: None,
+                    image_animated: false,
+                    card_json: br#"{"spec":"chara_card_v2","spec_version":"2.0","data":{"name":"Seraphina","first_mes":"Welcome."}}"#,
+                    v2_companion: None,
+                    source_ref: None,
+                    reason: "test",
+                },
+            )?;
+            Ok(id)
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn chat_flow_over_http() {
+    let h = harness(AuthMode::Local).await;
+    let me = local_user_id(&h.store).await;
+    let character = add_character(&h.store, me).await;
+
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/personas",
+            serde_json::json!({"op_id": "op-persona-1", "name": "Rin", "pronouns": "she/her"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["is_default"], true);
+    let persona = j["id"].as_i64().unwrap();
+
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/chats",
+            serde_json::json!({"op_id": "op-chat-0001", "character_id": character}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let chat = j["chat_id"].as_i64().unwrap();
+
+    let path = format!("/api/chats/{chat}/messages");
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            &path,
+            serde_json::json!({"op_id": "op-send-0001", "text": "Hi!"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["message"]["author_name"], "Rin");
+    assert_eq!(j["message"]["extra"]["persona_id"], persona);
+    let msg = j["message"]["id"].as_i64().unwrap();
+    // The retry of a send that timed out does not post twice.
+    let (_, _, again) = send(
+        &h.app,
+        post_local(
+            &path,
+            serde_json::json!({"op_id": "op-send-0001", "text": "Hi!"}),
+        ),
+    )
+    .await;
+    assert_eq!(again["message"]["id"], msg);
+
+    let edit = format!("/api/messages/{msg}/edit");
+    let (s, _, _) = send(
+        &h.app,
+        post_local(
+            &edit,
+            serde_json::json!({"op_id": "op-edit-0001", "base_rev": 1, "text": "Hello!"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            &edit,
+            serde_json::json!({"op_id": "op-edit-0002", "base_rev": 1, "text": "stale"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(j["current"]["parts"][0]["content"], "Hello!");
+
+    let (s, _, j) = send(&h.app, get(&format!("/api/chats/{chat}"), None)).await;
+    assert_eq!(s, StatusCode::OK);
+    let texts: Vec<_> = j["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["parts"][0]["content"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(texts, ["Welcome.", "Hello!"]);
+
+    let (_, _, list) = send(&h.app, get("/api/chats?q=sera", None)).await;
+    assert_eq!(list[0]["last_preview"], "Hello!");
+
+    let (_, _, p) = send(&h.app, get(&format!("/api/chats/{chat}/persona"), None)).await;
+    assert_eq!(p["name"], "Rin");
+}
+
+#[tokio::test]
+async fn persona_avatar_upload() {
+    let h = harness(AuthMode::Local).await;
+    let (_, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/personas",
+            serde_json::json!({"op_id": "op-persona-2", "name": "Rin"}),
+        ),
+    )
+    .await;
+    let id = j["id"].as_i64().unwrap();
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.extend_from_slice(b"not decoded, only stored");
+    let req = Request::post(format!(
+        "/api/personas/{id}/avatar?op_id=op-avatar-01&base_rev=1"
+    ))
+    .header(CSRF_HEADER, "1")
+    .body(Body::from(png.clone()))
+    .unwrap();
+    let (s, _, j) = send(&h.app, req).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["avatar_hash"], blake3::hash(&png).to_hex().to_string());
+    let req = Request::post(format!(
+        "/api/personas/{id}/avatar?op_id=op-avatar-02&base_rev=2"
+    ))
+    .header(CSRF_HEADER, "1")
+    .body(Body::from("not an image"))
+    .unwrap();
+    let (s, _, _) = send(&h.app, req).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}

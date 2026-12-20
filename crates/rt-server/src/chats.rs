@@ -1,0 +1,726 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Chat, message and persona endpoints (CHAT-01/02/03/05/06). Every change
+//! is an operation with an `op_id`; there is no endpoint that takes a chat.
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
+use rt_store::chats::{AuthorKind, Part, PartKind};
+use rt_store::conversation::{self as conv, ChatSummary, ChatView, Edit, ListQuery, NewTurn};
+use rt_store::personas::{self, Patch, PersonaView};
+use rt_store::rusqlite::Transaction;
+use rt_store::{Durability, blobs, sync};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::AppState;
+use crate::auth::CurrentUser;
+use crate::error::{ApiError, ApiResult};
+use crate::settings::device;
+
+type User = axum::Extension<CurrentUser>;
+
+/// Runs one idempotent write and wakes the user's other tabs.
+pub(crate) async fn op<T, F>(
+    state: &AppState,
+    user_id: i64,
+    headers: &HeaderMap,
+    op_id: String,
+    target: String,
+    apply: F,
+) -> ApiResult<Json<Value>>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(&Transaction<'_>) -> rt_store::Result<(T, Option<i64>)> + Send + 'static,
+{
+    let device = device(headers);
+    let outcome = state
+        .store
+        .write(Durability::Full, move |tx| {
+            sync::once(tx, user_id, &op_id, device.as_deref(), &target, || {
+                apply(tx)
+            })
+        })
+        .await?;
+    if !outcome.replayed {
+        state.events.notify(user_id);
+    }
+    Ok(Json(outcome.value))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListParams {
+    pub character_id: Option<i64>,
+    pub q: Option<String>,
+    pub limit: Option<usize>,
+    pub before_updated: Option<i64>,
+    pub before_id: Option<i64>,
+}
+
+/// `GET /api/chats`
+pub async fn list(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Query(p): Query<ListParams>,
+) -> ApiResult<Json<Vec<ChatSummary>>> {
+    let q = ListQuery {
+        character_id: p.character_id,
+        search: p.q,
+        limit: p.limit.unwrap_or(50),
+        before: p.before_updated.zip(p.before_id),
+    };
+    Ok(Json(
+        state
+            .store
+            .read(move |c| conv::list(c, user.id, &q))
+            .await?,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateBody {
+    pub op_id: String,
+    pub character_id: i64,
+    pub title: Option<String>,
+}
+
+/// `POST /api/chats`: start a chat with a character.
+pub async fn create(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    headers: HeaderMap,
+    Json(b): Json<CreateBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        "chats/new".into(),
+        move |tx| {
+            let created = conv::create_chat(tx, uid, b.character_id, b.title.as_deref())?;
+            let rev = created.rev;
+            Ok((created, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChatParams {
+    pub limit: Option<usize>,
+    pub before: Option<i64>,
+}
+
+/// `GET /api/chats/{id}`
+pub async fn get(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    Query(p): Query<ChatParams>,
+) -> ApiResult<Json<ChatView>> {
+    let limit = p.limit.unwrap_or(100);
+    Ok(Json(
+        state
+            .store
+            .read(move |c| conv::chat(c, user.id, id, limit, p.before))
+            .await?,
+    ))
+}
+
+/// `GET /api/chats/{id}/tree`
+pub async fn tree(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<conv::TreeNode>>> {
+    Ok(Json(
+        state
+            .store
+            .read(move |c| conv::tree(c, user.id, id))
+            .await?,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RenameBody {
+    pub op_id: String,
+    pub title: String,
+    pub base_rev: i64,
+}
+
+#[derive(Debug, Serialize)]
+struct Rev {
+    rev: i64,
+}
+
+/// `POST /api/chats/{id}/rename`
+pub async fn rename(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<RenameBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("chat/{id}/rename"),
+        move |tx| {
+            let rev = conv::rename(tx, uid, id, &b.title, b.base_rev)?;
+            Ok((Rev { rev }, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DuplicateBody {
+    pub op_id: String,
+    /// Copy only up to this message (start a new chat from here).
+    pub upto: Option<i64>,
+}
+
+/// `POST /api/chats/{id}/duplicate`
+pub async fn duplicate(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<DuplicateBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("chat/{id}/duplicate"),
+        move |tx| {
+            let created = conv::duplicate(tx, uid, id, b.upto)?;
+            let rev = created.rev;
+            Ok((created, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SendAs {
+    #[default]
+    User,
+    System,
+    Narrator,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SendBody {
+    pub op_id: String,
+    pub text: String,
+    /// Reply to this message instead of the head (starts a branch).
+    pub parent_id: Option<i64>,
+    #[serde(default)]
+    pub send_as: SendAs,
+    /// Speak as this persona instead of the chat's own.
+    pub persona_id: Option<i64>,
+}
+
+/// `POST /api/chats/{id}/messages`: the user sends a message.
+pub async fn send(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<SendBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("chat/{id}/send"),
+        move |tx| {
+            let (author, name, extra) = match b.send_as {
+                SendAs::User => {
+                    let persona = match b.persona_id {
+                        Some(p) => Some(personas::get(tx, uid, p)?),
+                        None => personas::for_chat(tx, uid, id)?,
+                    };
+                    let name = persona
+                        .as_ref()
+                        .map_or(personas::FALLBACK_NAME.to_string(), |p| p.name.clone());
+                    (
+                        AuthorKind::User,
+                        name,
+                        personas::extra_for(persona.as_ref()),
+                    )
+                }
+                SendAs::System => (AuthorKind::System, "System".to_string(), None),
+                SendAs::Narrator => (AuthorKind::Narrator, "Narrator".to_string(), None),
+            };
+            let changed = conv::append(
+                tx,
+                uid,
+                id,
+                &NewTurn {
+                    author,
+                    author_id: None,
+                    author_name: &name,
+                    text: &b.text,
+                    parent_id: b.parent_id,
+                    extra,
+                },
+            )?;
+            let rev = changed.chat_rev;
+            Ok((changed, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeleteItem {
+    pub id: i64,
+    pub base_rev: i64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeleteBody {
+    pub op_id: String,
+    pub items: Vec<DeleteItem>,
+}
+
+/// `POST /api/chats/{id}/messages/delete`
+pub async fn delete_messages(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<DeleteBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    let items: Vec<(i64, i64)> = b.items.iter().map(|i| (i.id, i.base_rev)).collect();
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("chat/{id}/delete"),
+        move |tx| {
+            let rev = conv::delete_messages(tx, uid, id, &items)?;
+            Ok((Rev { rev }, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RestoreBody {
+    pub op_id: String,
+    pub ids: Vec<i64>,
+}
+
+/// `POST /api/chats/{id}/messages/restore`: undo a delete.
+pub async fn restore_messages(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<RestoreBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("chat/{id}/restore"),
+        move |tx| {
+            let rev = conv::undelete_messages(tx, uid, id, &b.ids)?;
+            Ok((Rev { rev }, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct HeadBody {
+    pub op_id: String,
+    pub message_id: i64,
+    /// Make this message the head (branch from here) instead of going to
+    /// the newest message under it.
+    #[serde(default)]
+    pub exact: bool,
+}
+
+/// `POST /api/chats/{id}/head`: switch or start a branch.
+pub async fn head(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<HeadBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("chat/{id}/head"),
+        move |tx| {
+            let rev = conv::switch_head(tx, uid, id, b.message_id, b.exact)?;
+            Ok((Rev { rev }, Some(rev)))
+        },
+    )
+    .await
+}
+
+/// `GET /api/chats/{id}/persona`: who the user speaks as in this chat.
+pub async fn chat_persona(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Option<PersonaView>>> {
+    Ok(Json(
+        state
+            .store
+            .read(move |c| {
+                conv::chat_rev(c, user.id, id)?;
+                personas::for_chat(c, user.id, id)
+            })
+            .await?,
+    ))
+}
+
+/// `GET /api/messages/{id}`
+pub async fn get_message(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<conv::MessageView>> {
+    Ok(Json(
+        state
+            .store
+            .read(move |c| conv::message(c, user.id, id))
+            .await?,
+    ))
+}
+
+/// `GET /api/messages/{id}/swipes/{index}`
+pub async fn get_swipe(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path((id, index)): Path<(i64, i64)>,
+) -> ApiResult<Json<Vec<conv::PartView>>> {
+    Ok(Json(
+        state
+            .store
+            .read(move |c| conv::swipe(c, user.id, id, index))
+            .await?,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EditBody {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub swipe: Option<i64>,
+    pub text: Option<String>,
+    pub reasoning: Option<String>,
+    pub hidden: Option<bool>,
+}
+
+/// `POST /api/messages/{id}/edit`
+pub async fn edit(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<EditBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("message/{id}/edit"),
+        move |tx| {
+            let changed = conv::edit(
+                tx,
+                uid,
+                id,
+                b.base_rev,
+                &Edit {
+                    swipe: b.swipe,
+                    text: b.text,
+                    reasoning: b.reasoning,
+                    hidden: b.hidden,
+                },
+            )?;
+            let rev = changed.message.rev;
+            Ok((changed, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SwipeBody {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub index: i64,
+}
+
+/// `POST /api/messages/{id}/swipe`: show another swipe.
+pub async fn select_swipe(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<SwipeBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("message/{id}/swipe"),
+        move |tx| {
+            let changed = conv::select_swipe(tx, uid, id, b.index, b.base_rev)?;
+            let rev = changed.message.rev;
+            Ok((changed, Some(rev)))
+        },
+    )
+    .await
+}
+
+/// `POST /api/messages/{id}/swipes/delete`
+pub async fn delete_swipe(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<SwipeBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("message/{id}/swipe-delete"),
+        move |tx| {
+            let changed = conv::delete_swipe(tx, uid, id, b.index, b.base_rev)?;
+            let rev = changed.message.rev;
+            Ok((changed, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AddSwipeBody {
+    pub op_id: String,
+    pub text: String,
+}
+
+/// `POST /api/messages/{id}/swipes`: add an alternative written by hand.
+pub async fn add_swipe(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<AddSwipeBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("message/{id}/swipe-add"),
+        move |tx| {
+            let (_, changed) = conv::add_swipe(
+                tx,
+                uid,
+                id,
+                &[Part {
+                    kind: PartKind::Text,
+                    content: b.text,
+                }],
+            )?;
+            let rev = changed.message.rev;
+            Ok((changed, Some(rev)))
+        },
+    )
+    .await
+}
+
+/// `GET /api/personas`
+pub async fn list_personas(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+) -> ApiResult<Json<Vec<PersonaView>>> {
+    Ok(Json(
+        state
+            .store
+            .read(move |c| personas::list(c, user.id))
+            .await?,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PersonaBody {
+    pub op_id: String,
+    /// Needed for updates, ignored on create.
+    pub base_rev: Option<i64>,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    /// `null` clears; leave out to keep.
+    #[serde(default, deserialize_with = "double_option")]
+    pub pronouns: Option<Option<String>>,
+    pub is_default: Option<bool>,
+}
+
+fn double_option<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Ok(Some(Option::deserialize(d)?))
+}
+
+impl PersonaBody {
+    fn patch(&self) -> Patch {
+        Patch {
+            name: self.name.clone(),
+            description: self.description.clone(),
+            pronouns: self.pronouns.clone(),
+            avatar_hash: None,
+            is_default: self.is_default,
+        }
+    }
+}
+
+/// `POST /api/personas`
+pub async fn create_persona(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    headers: HeaderMap,
+    Json(b): Json<PersonaBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    let patch = b.patch();
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        "personas/new".into(),
+        move |tx| {
+            let p = personas::create(tx, uid, &patch)?;
+            let rev = p.rev;
+            Ok((p, Some(rev)))
+        },
+    )
+    .await
+}
+
+/// `POST /api/personas/{id}/update`
+pub async fn update_persona(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<PersonaBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    let base = b
+        .base_rev
+        .ok_or_else(|| ApiError::bad_request("base_rev is required to change a persona"))?;
+    let patch = b.patch();
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("persona/{id}/update"),
+        move |tx| {
+            let p = personas::update(tx, uid, id, base, &patch)?;
+            let rev = p.rev;
+            Ok((p, Some(rev)))
+        },
+    )
+    .await
+}
+
+/// Largest avatar accepted.
+pub const MAX_AVATAR_BYTES: usize = 20 << 20;
+
+fn is_image(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || bytes.starts_with(b"\xff\xd8\xff")
+        || bytes.starts_with(b"GIF8")
+        || (bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AvatarParams {
+    pub op_id: String,
+    pub base_rev: i64,
+}
+
+/// `POST /api/personas/{id}/avatar?op_id=..&base_rev=..` with the image as
+/// the body (PNG, JPEG, GIF or WebP).
+pub async fn persona_avatar(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    Query(p): Query<AvatarParams>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    if body.len() > MAX_AVATAR_BYTES || !is_image(&body) {
+        return Err(ApiError::bad_request(format!(
+            "Send a PNG, JPEG, GIF or WebP image of at most {} MB.",
+            MAX_AVATAR_BYTES >> 20
+        )));
+    }
+    let blobs = state.store.blobs();
+    let put = tokio::task::spawn_blocking(move || blobs.put(&body))
+        .await
+        .map_err(ApiError::internal)??;
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        p.op_id,
+        format!("persona/{id}/avatar"),
+        move |tx| {
+            blobs::record(tx, &put)?;
+            let view = personas::update(
+                tx,
+                uid,
+                id,
+                p.base_rev,
+                &Patch {
+                    avatar_hash: Some(Some(put.hash.to_hex())),
+                    ..Patch::default()
+                },
+            )?;
+            let rev = view.rev;
+            Ok((json!(view), Some(rev)))
+        },
+    )
+    .await
+}

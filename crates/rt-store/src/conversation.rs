@@ -1,0 +1,1259 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Live chat operations (CHAT-01/02/03/05). Clients never send a chat; they
+//! send these operations. Each one checks ownership, bumps the chat's
+//! revision, and emits a sync event in the same transaction.
+//!
+//! Messages form a tree through `parent_id`. The chat's head is the last
+//! message of the branch on screen; the visible history is the path from the
+//! root to the head. Deleting a message hides it from that path without
+//! touching its children, so a delete can always be undone.
+
+use std::collections::HashMap;
+
+use rt_core::card::CardJson;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use crate::chats::{AuthorKind, Part, PartKind};
+use crate::error::{Result, StoreError};
+use crate::library;
+use crate::migrate::now_secs;
+use crate::sync;
+
+/// Most messages returned in one page of a chat.
+pub const MAX_PAGE: usize = 500;
+/// Longest message text accepted from a client.
+pub const MAX_TEXT_BYTES: usize = 1 << 20;
+const PREVIEW_CHARS: usize = 120;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PartView {
+    pub kind: &'static str,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MessageView {
+    pub id: i64,
+    pub chat_id: i64,
+    pub parent_id: Option<i64>,
+    pub author_kind: String,
+    pub author_id: Option<i64>,
+    pub author_name: String,
+    pub hidden: bool,
+    pub status: String,
+    pub active_swipe: i64,
+    pub swipe_count: i64,
+    /// Parts of the active swipe. Other swipes load on demand.
+    pub parts: Vec<PartView>,
+    pub rev: i64,
+    pub created_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra: Option<Value>,
+    /// Live messages with the same parent (alternative branches), this one
+    /// included, and this one's position among them.
+    pub siblings: i64,
+    pub sibling_index: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MemberView {
+    pub character_id: i64,
+    pub card_version_id: Option<i64>,
+    pub name: String,
+    pub position: i64,
+    pub muted: bool,
+    pub talk_weight: f64,
+    pub joined_at_message_id: Option<i64>,
+    pub left_at_message_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChatSummary {
+    pub id: i64,
+    pub kind: String,
+    pub group_id: Option<i64>,
+    pub title: String,
+    pub rev: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub members: Vec<String>,
+    pub message_count: i64,
+    pub last_preview: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChatView {
+    pub id: i64,
+    pub kind: String,
+    pub group_id: Option<i64>,
+    pub title: String,
+    pub rev: i64,
+    pub head_message_id: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub members: Vec<MemberView>,
+    /// The visible path, oldest first: the last `limit` messages before
+    /// `before` (or ending at the head).
+    pub messages: Vec<MessageView>,
+    /// Older messages exist on the path.
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TreeNode {
+    pub id: i64,
+    pub parent_id: Option<i64>,
+    pub author_kind: String,
+    pub author_name: String,
+    pub preview: String,
+    pub created_at: i64,
+    pub deleted: bool,
+}
+
+struct ChatRow {
+    rev: i64,
+    head: Option<i64>,
+}
+
+fn chat_row(conn: &Connection, user_id: i64, chat_id: i64) -> Result<ChatRow> {
+    conn.query_row(
+        "SELECT rev, head_message_id FROM chats
+         WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+        params![chat_id, user_id],
+        |r| {
+            Ok(ChatRow {
+                rev: r.get(0)?,
+                head: r.get(1)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or_else(|| StoreError::NotFound(format!("Chat {chat_id}")))
+}
+
+/// The chat's current revision, for callers outside this module.
+pub fn chat_rev(conn: &Connection, user_id: i64, chat_id: i64) -> Result<i64> {
+    Ok(chat_row(conn, user_id, chat_id)?.rev)
+}
+
+struct MessageRow {
+    chat_id: i64,
+    rev: i64,
+    active_swipe: i64,
+    deleted: bool,
+}
+
+fn message_row(conn: &Connection, user_id: i64, message_id: i64) -> Result<MessageRow> {
+    conn.query_row(
+        "SELECT m.chat_id, m.rev, m.active_swipe, m.deleted_at IS NOT NULL
+         FROM messages m JOIN chats c ON c.id = m.chat_id
+         WHERE m.id = ?1 AND c.user_id = ?2 AND c.deleted_at IS NULL",
+        params![message_id, user_id],
+        |r| {
+            Ok(MessageRow {
+                chat_id: r.get(0)?,
+                rev: r.get(1)?,
+                active_swipe: r.get(2)?,
+                deleted: r.get(3)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or_else(|| StoreError::NotFound(format!("Message {message_id}")))
+}
+
+/// Bumps the chat revision (and optionally moves the head), emits the
+/// event, and returns the new revision.
+fn touch(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    head: Option<Option<i64>>,
+    mut payload: Value,
+) -> Result<i64> {
+    let (rev, head): (i64, Option<i64>) = match head {
+        Some(head) => conn.query_row(
+            "UPDATE chats SET rev = rev + 1, head_message_id = ?2, updated_at = ?3
+             WHERE id = ?1 RETURNING rev, head_message_id",
+            params![chat_id, head, now_secs()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?,
+        None => conn.query_row(
+            "UPDATE chats SET rev = rev + 1, updated_at = ?2 WHERE id = ?1
+             RETURNING rev, head_message_id",
+            params![chat_id, now_secs()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?,
+    };
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert("chat_id".into(), json!(chat_id));
+        obj.insert("head".into(), json!(head));
+    }
+    sync::emit(
+        conn,
+        user_id,
+        "chat",
+        &format!("chat/{chat_id}"),
+        Some(rev),
+        &payload,
+    )?;
+    Ok(rev)
+}
+
+fn check_text(text: &str) -> Result<()> {
+    if text.len() > MAX_TEXT_BYTES {
+        return Err(StoreError::Invalid(format!(
+            "a message can hold at most {} KB",
+            MAX_TEXT_BYTES / 1024
+        )));
+    }
+    Ok(())
+}
+
+fn part_kind(s: &str) -> &'static str {
+    match s {
+        "reasoning" => "reasoning",
+        "tool_call" => "tool_call",
+        "tool_result" => "tool_result",
+        "image" => "image",
+        _ => "text",
+    }
+}
+
+fn author_str(kind: AuthorKind) -> &'static str {
+    match kind {
+        AuthorKind::User => "user",
+        AuthorKind::Character => "character",
+        AuthorKind::System => "system",
+        AuthorKind::Narrator => "narrator",
+    }
+}
+
+fn part_str(kind: PartKind) -> &'static str {
+    match kind {
+        PartKind::Text => "text",
+        PartKind::Reasoning => "reasoning",
+    }
+}
+
+struct Tree {
+    parent: HashMap<i64, Option<i64>>,
+    deleted: HashMap<i64, bool>,
+    /// All children per parent (`None` for roots), in id order.
+    children: HashMap<Option<i64>, Vec<i64>>,
+}
+
+impl Tree {
+    fn load(conn: &Connection, chat_id: i64) -> Result<Tree> {
+        let mut stmt = conn.prepare_cached(
+            "SELECT id, parent_id, deleted_at IS NOT NULL FROM messages
+             WHERE chat_id = ?1 ORDER BY id",
+        )?;
+        let rows = stmt.query_map(params![chat_id], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, bool>(2)?,
+            ))
+        })?;
+        let mut t = Tree {
+            parent: HashMap::new(),
+            deleted: HashMap::new(),
+            children: HashMap::new(),
+        };
+        for row in rows {
+            let (id, parent, deleted) = row?;
+            t.parent.insert(id, parent);
+            t.deleted.insert(id, deleted);
+            t.children.entry(parent).or_default().push(id);
+        }
+        Ok(t)
+    }
+
+    fn is_live(&self, id: i64) -> bool {
+        !self.deleted.get(&id).copied().unwrap_or(true)
+    }
+
+    /// Live message ids from the root to `head`, oldest first.
+    fn path(&self, head: Option<i64>) -> Vec<i64> {
+        let mut out = Vec::new();
+        let mut at = head;
+        while let Some(id) = at {
+            if self.is_live(id) {
+                out.push(id);
+            }
+            at = self.parent.get(&id).copied().flatten();
+        }
+        out.reverse();
+        out
+    }
+
+    /// The nearest live ancestor of `id` (or `None` for the root level):
+    /// the parent the path shows.
+    fn live_parent(&self, id: i64) -> Option<i64> {
+        let mut at = self.parent.get(&id).copied().flatten();
+        while let Some(p) = at {
+            if self.is_live(p) {
+                return Some(p);
+            }
+            at = self.parent.get(&p).copied().flatten();
+        }
+        None
+    }
+
+    /// Live messages that would show in `id`'s place: the live children of
+    /// its live parent, looking through deleted messages in between.
+    fn live_children(&self, parent: Option<i64>) -> Vec<i64> {
+        let mut out = Vec::new();
+        let mut stack: Vec<i64> = self.children.get(&parent).cloned().unwrap_or_default();
+        while let Some(n) = stack.pop() {
+            if self.is_live(n) {
+                out.push(n);
+            } else if let Some(kids) = self.children.get(&Some(n)) {
+                stack.extend(kids.iter().copied());
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    fn siblings(&self, id: i64) -> (i64, i64) {
+        let list = self.live_children(self.live_parent(id));
+        let index = list.iter().position(|x| *x == id).unwrap_or(0);
+        (list.len().max(1) as i64, index as i64)
+    }
+
+    /// The newest live message in the subtree under `id`, `id` included.
+    /// Ids grow with time, so the largest id is the newest.
+    fn latest_leaf(&self, id: i64) -> i64 {
+        let mut best = id;
+        let mut stack = vec![id];
+        while let Some(n) = stack.pop() {
+            if let Some(kids) = self.children.get(&Some(n)) {
+                for &k in kids {
+                    if self.is_live(k) {
+                        best = best.max(k);
+                    }
+                    stack.push(k);
+                }
+            }
+        }
+        best
+    }
+}
+
+fn load_messages(conn: &Connection, ids: &[i64], tree: &Tree) -> Result<Vec<MessageView>> {
+    let mut out = Vec::with_capacity(ids.len());
+    let mut msg = conn.prepare_cached(
+        "SELECT id, chat_id, parent_id, author_kind, author_id, author_name, hidden, status,
+                active_swipe, rev, created_at, extra,
+                (SELECT count(DISTINCT swipe_index) FROM message_parts WHERE message_id = m.id)
+         FROM messages m WHERE id = ?1",
+    )?;
+    let mut parts = conn.prepare_cached(
+        "SELECT kind, content FROM message_parts
+         WHERE message_id = ?1 AND swipe_index = ?2 ORDER BY idx",
+    )?;
+    for &id in ids {
+        let mut view = msg.query_row(params![id], |r| {
+            let extra: Option<String> = r.get(11)?;
+            Ok(MessageView {
+                id: r.get(0)?,
+                chat_id: r.get(1)?,
+                parent_id: r.get(2)?,
+                author_kind: r.get(3)?,
+                author_id: r.get(4)?,
+                author_name: r.get(5)?,
+                hidden: r.get(6)?,
+                status: r.get(7)?,
+                active_swipe: r.get(8)?,
+                rev: r.get(9)?,
+                created_at: r.get(10)?,
+                extra: extra.and_then(|e| serde_json::from_str(&e).ok()),
+                swipe_count: r.get::<_, i64>(12)?.max(1),
+                parts: Vec::new(),
+                siblings: 1,
+                sibling_index: 0,
+            })
+        })?;
+        view.parts = parts
+            .query_map(params![id, view.active_swipe], |r| {
+                let kind: String = r.get(0)?;
+                Ok(PartView {
+                    kind: part_kind(&kind),
+                    content: r.get(1)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        (view.siblings, view.sibling_index) = tree.siblings(id);
+        out.push(view);
+    }
+    Ok(out)
+}
+
+fn view_one(conn: &Connection, chat_id: i64, message_id: i64) -> Result<MessageView> {
+    let tree = Tree::load(conn, chat_id)?;
+    Ok(load_messages(conn, &[message_id], &tree)?.remove(0))
+}
+
+/// One message.
+pub fn message(conn: &Connection, user_id: i64, message_id: i64) -> Result<MessageView> {
+    let row = message_row(conn, user_id, message_id)?;
+    view_one(conn, row.chat_id, message_id)
+}
+
+/// Parts of one swipe of a message, for swipes other than the active one.
+pub fn swipe(
+    conn: &Connection,
+    user_id: i64,
+    message_id: i64,
+    index: i64,
+) -> Result<Vec<PartView>> {
+    message_row(conn, user_id, message_id)?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT kind, content FROM message_parts
+         WHERE message_id = ?1 AND swipe_index = ?2 ORDER BY idx",
+    )?;
+    let parts: Vec<PartView> = stmt
+        .query_map(params![message_id, index], |r| {
+            let kind: String = r.get(0)?;
+            Ok(PartView {
+                kind: part_kind(&kind),
+                content: r.get(1)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    if parts.is_empty() {
+        return Err(StoreError::NotFound(format!(
+            "Swipe {index} of message {message_id}"
+        )));
+    }
+    Ok(parts)
+}
+
+fn members(conn: &Connection, chat_id: i64) -> Result<Vec<MemberView>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT cm.character_id, cm.card_version_id,
+                coalesce(v.name, cv.name, ''), cm.position, cm.muted, cm.talk_weight,
+                cm.joined_at_message_id, cm.left_at_message_id
+         FROM chat_members cm
+         JOIN characters ch ON ch.id = cm.character_id
+         LEFT JOIN card_versions v ON v.id = cm.card_version_id
+         LEFT JOIN card_versions cv ON cv.id = ch.current_version_id
+         WHERE cm.chat_id = ?1 ORDER BY cm.position",
+    )?;
+    let rows = stmt.query_map(params![chat_id], |r| {
+        Ok(MemberView {
+            character_id: r.get(0)?,
+            card_version_id: r.get(1)?,
+            name: r.get(2)?,
+            position: r.get(3)?,
+            muted: r.get(4)?,
+            talk_weight: r.get(5)?,
+            joined_at_message_id: r.get(6)?,
+            left_at_message_id: r.get(7)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// A chat with the last `limit` messages of its visible path, ending just
+/// before `before` when paging back.
+pub fn chat(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    limit: usize,
+    before: Option<i64>,
+) -> Result<ChatView> {
+    let row = chat_row(conn, user_id, chat_id)?;
+    let tree = Tree::load(conn, chat_id)?;
+    let path = tree.path(row.head);
+    let end = match before {
+        Some(b) => path.iter().position(|id| *id == b).ok_or_else(|| {
+            StoreError::Invalid(format!("message {b} is not on this chat's current branch"))
+        })?,
+        None => path.len(),
+    };
+    let limit = limit.clamp(1, MAX_PAGE);
+    let start = end.saturating_sub(limit);
+    let messages = load_messages(conn, &path[start..end], &tree)?;
+    let (kind, group_id, title, created_at, updated_at) = conn.query_row(
+        "SELECT kind, group_id, title, created_at, updated_at FROM chats WHERE id = ?1",
+        params![chat_id],
+        |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+            ))
+        },
+    )?;
+    Ok(ChatView {
+        id: chat_id,
+        kind,
+        group_id,
+        title,
+        rev: row.rev,
+        head_message_id: row.head,
+        created_at,
+        updated_at,
+        members: members(conn, chat_id)?,
+        messages,
+        has_more: start > 0,
+    })
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ListQuery {
+    pub character_id: Option<i64>,
+    /// Matches the title or a member's name, case-insensitively.
+    pub search: Option<String>,
+    pub limit: usize,
+    /// Paging: chats updated before this `(updated_at, id)`.
+    pub before: Option<(i64, i64)>,
+}
+
+/// The user's chats, most recently active first.
+pub fn list(conn: &Connection, user_id: i64, q: &ListQuery) -> Result<Vec<ChatSummary>> {
+    let like = q.search.as_ref().filter(|s| !s.is_empty()).map(|s| {
+        let escaped = s
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        format!("%{escaped}%")
+    });
+    let (b_upd, b_id) = q.before.unwrap_or((i64::MAX, i64::MAX));
+    let mut stmt = conn.prepare_cached(
+        "SELECT c.id, c.kind, c.group_id, c.title, c.rev, c.created_at, c.updated_at,
+                (SELECT count(*) FROM messages m WHERE m.chat_id = c.id AND m.deleted_at IS NULL),
+                (SELECT group_concat(coalesce(v.name, ''), char(31))
+                   FROM chat_members cm JOIN characters ch ON ch.id = cm.character_id
+                   LEFT JOIN card_versions v ON v.id = ch.current_version_id
+                   WHERE cm.chat_id = c.id),
+                c.head_message_id
+         FROM chats c
+         WHERE c.user_id = ?1 AND c.deleted_at IS NULL
+           AND (?2 IS NULL OR EXISTS (SELECT 1 FROM chat_members cm
+                                      WHERE cm.chat_id = c.id AND cm.character_id = ?2))
+           AND (?3 IS NULL OR c.title LIKE ?3 ESCAPE '\\' OR EXISTS (
+                  SELECT 1 FROM chat_members cm JOIN characters ch ON ch.id = cm.character_id
+                  JOIN card_versions v ON v.id = ch.current_version_id
+                  WHERE cm.chat_id = c.id AND v.name LIKE ?3 ESCAPE '\\'))
+           AND (c.updated_at < ?4 OR (c.updated_at = ?4 AND c.id < ?5))
+         ORDER BY c.updated_at DESC, c.id DESC
+         LIMIT ?6",
+    )?;
+    let limit = q.limit.clamp(1, MAX_PAGE) as i64;
+    let rows = stmt.query_map(
+        params![user_id, q.character_id, like, b_upd, b_id, limit],
+        |r| {
+            let names: Option<String> = r.get(8)?;
+            Ok((
+                ChatSummary {
+                    id: r.get(0)?,
+                    kind: r.get(1)?,
+                    group_id: r.get(2)?,
+                    title: r.get(3)?,
+                    rev: r.get(4)?,
+                    created_at: r.get(5)?,
+                    updated_at: r.get(6)?,
+                    message_count: r.get(7)?,
+                    members: names
+                        .map(|n| n.split('\u{1f}').map(str::to_string).collect())
+                        .unwrap_or_default(),
+                    last_preview: None,
+                },
+                r.get::<_, Option<i64>>(9)?,
+            ))
+        },
+    )?;
+    let mut preview = conn.prepare_cached(
+        "SELECT group_concat(p.content, '') FROM messages m
+         JOIN message_parts p ON p.message_id = m.id AND p.swipe_index = m.active_swipe
+              AND p.kind = 'text'
+         WHERE m.id = ?1",
+    )?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (mut summary, head) = row?;
+        if let Some(head) = head {
+            let text: Option<String> = preview.query_row(params![head], |r| r.get(0))?;
+            summary.last_preview = text.map(|t| t.chars().take(PREVIEW_CHARS).collect());
+        }
+        out.push(summary);
+    }
+    Ok(out)
+}
+
+/// Every message of a chat, deleted ones included, for the branch tree view.
+pub fn tree(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Vec<TreeNode>> {
+    chat_row(conn, user_id, chat_id)?;
+    let mut stmt = conn.prepare(
+        "SELECT m.id, m.parent_id, m.author_kind, m.author_name, m.created_at,
+                m.deleted_at IS NOT NULL,
+                (SELECT group_concat(p.content, '') FROM message_parts p
+                  WHERE p.message_id = m.id AND p.swipe_index = m.active_swipe
+                    AND p.kind = 'text')
+         FROM messages m WHERE m.chat_id = ?1 ORDER BY m.id",
+    )?;
+    let rows = stmt.query_map(params![chat_id], |r| {
+        let text: Option<String> = r.get(6)?;
+        Ok(TreeNode {
+            id: r.get(0)?,
+            parent_id: r.get(1)?,
+            author_kind: r.get(2)?,
+            author_name: r.get(3)?,
+            created_at: r.get(4)?,
+            deleted: r.get(5)?,
+            preview: text
+                .unwrap_or_default()
+                .chars()
+                .take(PREVIEW_CHARS)
+                .collect(),
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// A message row to insert.
+pub struct Insert<'a> {
+    pub chat_id: i64,
+    pub parent: Option<i64>,
+    pub author: AuthorKind,
+    pub author_id: Option<i64>,
+    pub author_name: &'a str,
+    pub swipes: &'a [Vec<Part>],
+    pub status: &'a str,
+    pub extra: Option<&'a Value>,
+}
+
+/// Inserts a message without touching the chat. Callers move the head and
+/// bump the revision themselves (see the public operations).
+pub fn insert_message(conn: &Connection, m: &Insert<'_>) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO messages (chat_id, parent_id, author_kind, author_id, author_name, status,
+            extra, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            m.chat_id,
+            m.parent,
+            author_str(m.author),
+            m.author_id,
+            m.author_name,
+            m.status,
+            m.extra.map(Value::to_string),
+            now_secs()
+        ],
+    )?;
+    let id = conn.last_insert_rowid();
+    let mut stmt = conn.prepare_cached(
+        "INSERT INTO message_parts (message_id, swipe_index, idx, kind, content)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for (s, parts) in m.swipes.iter().enumerate() {
+        for (i, p) in parts.iter().enumerate() {
+            stmt.execute(params![id, s as i64, i as i64, part_str(p.kind), p.content])?;
+        }
+    }
+    Ok(id)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Created {
+    pub chat_id: i64,
+    pub rev: i64,
+}
+
+fn text_part(content: String) -> Vec<Part> {
+    vec![Part {
+        kind: PartKind::Text,
+        content,
+    }]
+}
+
+/// Starts a solo chat with a character, opening with its greeting; the
+/// alternate greetings become swipes of that first message.
+pub fn create_chat(
+    conn: &Connection,
+    user_id: i64,
+    character_id: i64,
+    title: Option<&str>,
+) -> Result<Created> {
+    let owned: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM characters
+                        WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL)",
+        params![character_id, user_id],
+        |r| r.get(0),
+    )?;
+    let version = if owned {
+        library::current_version(conn, character_id)?
+    } else {
+        None
+    }
+    .ok_or_else(|| StoreError::NotFound(format!("Character {character_id}")))?;
+    let mut greetings: Vec<String> = Vec::new();
+    if let Ok(card) = CardJson::parse(version.card_json.clone()) {
+        if let Some(first) = card.str_field("first_mes").filter(|s| !s.trim().is_empty()) {
+            greetings.push(first.to_string());
+        }
+        if let Some(alts) = card
+            .fields()
+            .get("alternate_greetings")
+            .and_then(Value::as_array)
+        {
+            greetings.extend(
+                alts.iter()
+                    .filter_map(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_string),
+            );
+        }
+    }
+    let now = now_secs();
+    let title = title
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .unwrap_or(&version.name);
+    conn.execute(
+        "INSERT INTO chats (user_id, kind, title, created_at, updated_at)
+         VALUES (?1, 'solo', ?2, ?3, ?3)",
+        params![user_id, title, now],
+    )?;
+    let chat_id = conn.last_insert_rowid();
+    crate::chats::add_member(conn, chat_id, character_id, Some(version.id), 0, false)?;
+    let mut head = None;
+    if !greetings.is_empty() {
+        let swipes: Vec<Vec<Part>> = greetings.into_iter().map(text_part).collect();
+        head = Some(insert_message(
+            conn,
+            &Insert {
+                chat_id,
+                parent: None,
+                author: AuthorKind::Character,
+                author_id: Some(character_id),
+                author_name: &version.name,
+                swipes: &swipes,
+                status: "complete",
+                extra: None,
+            },
+        )?);
+    }
+    let rev = touch(
+        conn,
+        user_id,
+        chat_id,
+        Some(head),
+        json!({ "op": "created" }),
+    )?;
+    Ok(Created { chat_id, rev })
+}
+
+/// Renames a chat. Returns the new revision.
+pub fn rename(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    title: &str,
+    base_rev: i64,
+) -> Result<i64> {
+    let row = chat_row(conn, user_id, chat_id)?;
+    sync::check_rev(&format!("Chat {chat_id}"), base_rev, row.rev, || None)?;
+    let title = title.trim();
+    if title.is_empty() || title.len() > 300 {
+        return Err(StoreError::Invalid(
+            "a chat title needs 1 to 300 characters".into(),
+        ));
+    }
+    conn.execute(
+        "UPDATE chats SET title = ?2 WHERE id = ?1",
+        params![chat_id, title],
+    )?;
+    touch(
+        conn,
+        user_id,
+        chat_id,
+        None,
+        json!({ "op": "renamed", "title": title }),
+    )
+}
+
+/// Copies a chat. With `upto`, only the visible path from the root to that
+/// message is copied (start a new chat from here); otherwise the whole tree,
+/// deleted messages and branches included.
+pub fn duplicate(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    upto: Option<i64>,
+) -> Result<Created> {
+    let row = chat_row(conn, user_id, chat_id)?;
+    let tree = Tree::load(conn, chat_id)?;
+    let ids: Vec<i64> = match upto {
+        Some(m) => {
+            if !tree.is_live(m) {
+                return Err(StoreError::NotFound(format!(
+                    "Message {m} in chat {chat_id}"
+                )));
+            }
+            tree.path(Some(m))
+        }
+        None => {
+            let mut all: Vec<i64> = tree.parent.keys().copied().collect();
+            all.sort_unstable();
+            all
+        }
+    };
+    let now = now_secs();
+    let new_chat: i64 = conn.query_row(
+        "INSERT INTO chats (user_id, kind, group_id, title, metadata, created_at, updated_at)
+         SELECT user_id, kind, group_id, title || ' (copy)', metadata, ?2, ?2
+         FROM chats WHERE id = ?1 RETURNING id",
+        params![chat_id, now],
+        |r| r.get(0),
+    )?;
+    conn.execute(
+        "INSERT INTO chat_members (chat_id, character_id, card_version_id, position, muted,
+            talk_weight)
+         SELECT ?2, character_id, card_version_id, position, muted, talk_weight
+         FROM chat_members WHERE chat_id = ?1",
+        params![chat_id, new_chat],
+    )?;
+    let mut map: HashMap<i64, i64> = HashMap::new();
+    let mut prev = None;
+    for id in &ids {
+        // A path copy leaves deleted messages out, so each copy follows the
+        // previous one; a full copy keeps the tree as it is.
+        let parent = if upto.is_some() {
+            prev
+        } else {
+            tree.parent[id].and_then(|p| map.get(&p).copied())
+        };
+        let new_id: i64 = conn.query_row(
+            "INSERT INTO messages (chat_id, parent_id, author_kind, author_id, author_name, hidden,
+                status, active_swipe, extra, created_at, deleted_at)
+             SELECT ?2, ?3, author_kind, author_id, author_name, hidden,
+                CASE WHEN status IN ('queued', 'streaming') THEN 'interrupted' ELSE status END,
+                active_swipe, extra, created_at, deleted_at
+             FROM messages WHERE id = ?1 RETURNING id",
+            params![id, new_chat, parent],
+            |r| r.get(0),
+        )?;
+        conn.execute(
+            "INSERT INTO message_parts (message_id, swipe_index, idx, kind, content)
+             SELECT ?2, swipe_index, idx, kind, content FROM message_parts WHERE message_id = ?1",
+            params![id, new_id],
+        )?;
+        map.insert(*id, new_id);
+        prev = Some(new_id);
+    }
+    let head = match upto {
+        Some(m) => map.get(&m).copied(),
+        None => row.head.and_then(|h| map.get(&h).copied()),
+    };
+    let rev = touch(
+        conn,
+        user_id,
+        new_chat,
+        Some(head),
+        json!({ "op": "created", "from_chat": chat_id }),
+    )?;
+    Ok(Created {
+        chat_id: new_chat,
+        rev,
+    })
+}
+
+/// A message written by the user (or a system or narrator note).
+#[derive(Debug, Clone)]
+pub struct NewTurn<'a> {
+    pub author: AuthorKind,
+    pub author_id: Option<i64>,
+    pub author_name: &'a str,
+    pub text: &'a str,
+    /// Defaults to the chat's head. Another message makes a new branch.
+    pub parent_id: Option<i64>,
+    pub extra: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Changed {
+    pub chat_rev: i64,
+    pub message: MessageView,
+}
+
+/// Appends a message and makes it the head. Appends never conflict.
+pub fn append(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    turn: &NewTurn<'_>,
+) -> Result<Changed> {
+    let row = chat_row(conn, user_id, chat_id)?;
+    check_text(turn.text)?;
+    let parent = match turn.parent_id {
+        Some(p) => {
+            let m = message_row(conn, user_id, p)?;
+            if m.chat_id != chat_id || m.deleted {
+                return Err(StoreError::Invalid(format!(
+                    "message {p} is not a live message of chat {chat_id}"
+                )));
+            }
+            Some(p)
+        }
+        None => row.head,
+    };
+    let swipes = [text_part(turn.text.to_string())];
+    let id = insert_message(
+        conn,
+        &Insert {
+            chat_id,
+            parent,
+            author: turn.author,
+            author_id: turn.author_id,
+            author_name: turn.author_name,
+            swipes: &swipes,
+            status: "complete",
+            extra: turn.extra.as_ref(),
+        },
+    )?;
+    let message = view_one(conn, chat_id, id)?;
+    let chat_rev = touch(
+        conn,
+        user_id,
+        chat_id,
+        Some(Some(id)),
+        json!({ "op": "message_added", "message": message }),
+    )?;
+    Ok(Changed { chat_rev, message })
+}
+
+/// What to change in one message. `None` fields stay as they are.
+#[derive(Debug, Clone, Default)]
+pub struct Edit {
+    /// Which swipe to edit; the active one by default.
+    pub swipe: Option<i64>,
+    pub text: Option<String>,
+    /// An empty string removes the reasoning block.
+    pub reasoning: Option<String>,
+    pub hidden: Option<bool>,
+}
+
+fn changed(conn: &Connection, user_id: i64, chat_id: i64, message_id: i64) -> Result<Changed> {
+    let message = view_one(conn, chat_id, message_id)?;
+    let chat_rev = touch(
+        conn,
+        user_id,
+        chat_id,
+        None,
+        json!({ "op": "message_changed", "message": message }),
+    )?;
+    Ok(Changed { chat_rev, message })
+}
+
+fn swipe_count(conn: &Connection, message_id: i64) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT count(DISTINCT swipe_index) FROM message_parts WHERE message_id = ?1",
+        params![message_id],
+        |r| r.get(0),
+    )?)
+}
+
+/// Edits a message. `base_rev` must match the message's revision; on a
+/// mismatch the conflict carries the current message.
+pub fn edit(
+    conn: &Connection,
+    user_id: i64,
+    message_id: i64,
+    base_rev: i64,
+    e: &Edit,
+) -> Result<Changed> {
+    let row = message_row(conn, user_id, message_id)?;
+    if row.deleted {
+        return Err(StoreError::NotFound(format!("Message {message_id}")));
+    }
+    sync::check_rev(&format!("Message {message_id}"), base_rev, row.rev, || {
+        view_one(conn, row.chat_id, message_id)
+            .ok()
+            .and_then(|m| serde_json::to_value(m).ok())
+    })?;
+    let swipe = e.swipe.unwrap_or(row.active_swipe);
+    if (e.text.is_some() || e.reasoning.is_some())
+        && !(0..swipe_count(conn, message_id)?.max(1)).contains(&swipe)
+    {
+        return Err(StoreError::NotFound(format!(
+            "Swipe {swipe} of message {message_id}"
+        )));
+    }
+    for (kind, value) in [("reasoning", &e.reasoning), ("text", &e.text)] {
+        let Some(value) = value else { continue };
+        check_text(value)?;
+        conn.execute(
+            "DELETE FROM message_parts WHERE message_id = ?1 AND swipe_index = ?2 AND kind = ?3",
+            params![message_id, swipe, kind],
+        )?;
+        if value.is_empty() && kind == "reasoning" {
+            continue;
+        }
+        // Reasoning goes before everything else, text after.
+        let idx: i64 = if kind == "reasoning" {
+            conn.query_row(
+                "SELECT coalesce(min(idx), 0) - 1 FROM message_parts
+                 WHERE message_id = ?1 AND swipe_index = ?2",
+                params![message_id, swipe],
+                |r| r.get(0),
+            )?
+        } else {
+            conn.query_row(
+                "SELECT coalesce(max(idx), -1) + 1 FROM message_parts
+                 WHERE message_id = ?1 AND swipe_index = ?2",
+                params![message_id, swipe],
+                |r| r.get(0),
+            )?
+        };
+        conn.execute(
+            "INSERT INTO message_parts (message_id, swipe_index, idx, kind, content)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![message_id, swipe, idx, kind, value],
+        )?;
+    }
+    if let Some(hidden) = e.hidden {
+        conn.execute(
+            "UPDATE messages SET hidden = ?2 WHERE id = ?1",
+            params![message_id, hidden],
+        )?;
+    }
+    conn.execute(
+        "UPDATE messages SET rev = rev + 1 WHERE id = ?1",
+        params![message_id],
+    )?;
+    changed(conn, user_id, row.chat_id, message_id)
+}
+
+/// Shows another swipe of a message.
+pub fn select_swipe(
+    conn: &Connection,
+    user_id: i64,
+    message_id: i64,
+    index: i64,
+    base_rev: i64,
+) -> Result<Changed> {
+    let row = message_row(conn, user_id, message_id)?;
+    sync::check_rev(&format!("Message {message_id}"), base_rev, row.rev, || None)?;
+    let count = swipe_count(conn, message_id)?.max(1);
+    if !(0..count).contains(&index) {
+        return Err(StoreError::Invalid(format!(
+            "message {message_id} has {count} swipes; pick 0 to {}",
+            count - 1
+        )));
+    }
+    conn.execute(
+        "UPDATE messages SET active_swipe = ?2, rev = rev + 1 WHERE id = ?1",
+        params![message_id, index],
+    )?;
+    changed(conn, user_id, row.chat_id, message_id)
+}
+
+/// Adds a swipe and makes it active. Used by generation and by the user
+/// writing an alternative by hand. Returns the new swipe's index.
+pub fn add_swipe(
+    conn: &Connection,
+    user_id: i64,
+    message_id: i64,
+    parts: &[Part],
+) -> Result<(i64, Changed)> {
+    let row = message_row(conn, user_id, message_id)?;
+    for p in parts {
+        check_text(&p.content)?;
+    }
+    let index: i64 = conn.query_row(
+        "SELECT coalesce(max(swipe_index), -1) + 1 FROM message_parts WHERE message_id = ?1",
+        params![message_id],
+        |r| r.get(0),
+    )?;
+    let mut stmt = conn.prepare_cached(
+        "INSERT INTO message_parts (message_id, swipe_index, idx, kind, content)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for (i, p) in parts.iter().enumerate() {
+        stmt.execute(params![
+            message_id,
+            index,
+            i as i64,
+            part_str(p.kind),
+            p.content
+        ])?;
+    }
+    conn.execute(
+        "UPDATE messages SET active_swipe = ?2, rev = rev + 1 WHERE id = ?1",
+        params![message_id, index],
+    )?;
+    Ok((index, changed(conn, user_id, row.chat_id, message_id)?))
+}
+
+/// Removes one swipe. The last remaining swipe cannot be removed; delete
+/// the message instead.
+pub fn delete_swipe(
+    conn: &Connection,
+    user_id: i64,
+    message_id: i64,
+    index: i64,
+    base_rev: i64,
+) -> Result<Changed> {
+    let row = message_row(conn, user_id, message_id)?;
+    sync::check_rev(&format!("Message {message_id}"), base_rev, row.rev, || None)?;
+    let count = swipe_count(conn, message_id)?;
+    if count <= 1 {
+        return Err(StoreError::Invalid(
+            "this is the only swipe; delete the message instead".into(),
+        ));
+    }
+    let removed = conn.execute(
+        "DELETE FROM message_parts WHERE message_id = ?1 AND swipe_index = ?2",
+        params![message_id, index],
+    )?;
+    if removed == 0 {
+        return Err(StoreError::NotFound(format!(
+            "Swipe {index} of message {message_id}"
+        )));
+    }
+    // Shift later swipes down in two steps, since swipe_index is part of the
+    // primary key.
+    conn.execute(
+        "UPDATE message_parts SET swipe_index = -swipe_index
+         WHERE message_id = ?1 AND swipe_index > ?2",
+        params![message_id, index],
+    )?;
+    conn.execute(
+        "UPDATE message_parts SET swipe_index = -swipe_index - 1
+         WHERE message_id = ?1 AND swipe_index < 0",
+        params![message_id],
+    )?;
+    let active = if row.active_swipe > index {
+        row.active_swipe - 1
+    } else if row.active_swipe == index {
+        index.min(count - 2)
+    } else {
+        row.active_swipe
+    };
+    conn.execute(
+        "UPDATE messages SET active_swipe = ?2, rev = rev + 1 WHERE id = ?1",
+        params![message_id, active],
+    )?;
+    changed(conn, user_id, row.chat_id, message_id)
+}
+
+/// Hides messages from the chat (soft delete). Each item is `(id, base_rev)`.
+/// If the head goes, the head moves to its nearest live ancestor. Returns
+/// the chat's new revision.
+pub fn delete_messages(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    items: &[(i64, i64)],
+) -> Result<i64> {
+    let row = chat_row(conn, user_id, chat_id)?;
+    if items.is_empty() {
+        return Err(StoreError::Invalid(
+            "pick at least one message to delete".into(),
+        ));
+    }
+    let now = now_secs();
+    for &(id, base) in items {
+        let m = message_row(conn, user_id, id)?;
+        if m.chat_id != chat_id {
+            return Err(StoreError::Invalid(format!(
+                "message {id} is in another chat"
+            )));
+        }
+        if m.deleted {
+            continue;
+        }
+        sync::check_rev(&format!("Message {id}"), base, m.rev, || None)?;
+        conn.execute(
+            "UPDATE messages SET deleted_at = ?2, rev = rev + 1 WHERE id = ?1",
+            params![id, now],
+        )?;
+    }
+    let tree = Tree::load(conn, chat_id)?;
+    let head = match row.head {
+        Some(h) if !tree.is_live(h) => tree.live_parent(h),
+        other => other,
+    };
+    let ids: Vec<i64> = items.iter().map(|i| i.0).collect();
+    touch(
+        conn,
+        user_id,
+        chat_id,
+        Some(head),
+        json!({ "op": "messages_deleted", "ids": ids }),
+    )
+}
+
+/// Brings deleted messages back. Returns the chat's new revision.
+pub fn undelete_messages(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    ids: &[i64],
+) -> Result<i64> {
+    chat_row(conn, user_id, chat_id)?;
+    for &id in ids {
+        let m = message_row(conn, user_id, id)?;
+        if m.chat_id != chat_id {
+            return Err(StoreError::Invalid(format!(
+                "message {id} is in another chat"
+            )));
+        }
+        conn.execute(
+            "UPDATE messages SET deleted_at = NULL, rev = rev + 1
+             WHERE id = ?1 AND deleted_at IS NOT NULL",
+            params![id],
+        )?;
+    }
+    touch(
+        conn,
+        user_id,
+        chat_id,
+        None,
+        json!({ "op": "messages_restored", "ids": ids }),
+    )
+}
+
+/// Switches the visible branch. With `exact`, the head becomes `message_id`
+/// itself (branch from here: the next message starts a new branch);
+/// otherwise the newest message under it (go to that branch). Returns the
+/// chat's new revision.
+pub fn switch_head(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    message_id: i64,
+    exact: bool,
+) -> Result<i64> {
+    chat_row(conn, user_id, chat_id)?;
+    let m = message_row(conn, user_id, message_id)?;
+    if m.chat_id != chat_id || m.deleted {
+        return Err(StoreError::NotFound(format!(
+            "Message {message_id} in chat {chat_id}"
+        )));
+    }
+    let tree = Tree::load(conn, chat_id)?;
+    let head = if exact {
+        message_id
+    } else {
+        tree.latest_leaf(message_id)
+    };
+    touch(
+        conn,
+        user_id,
+        chat_id,
+        Some(Some(head)),
+        json!({ "op": "head_moved" }),
+    )
+}
