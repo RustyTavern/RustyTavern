@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import { closable } from '../../lib/ui/back.svelte';
   import { onMount } from 'svelte';
   import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
   import { queue } from '../../lib/chat/generation.svelte';
@@ -14,8 +15,10 @@
     oninspect: () => void;
     /** A reply is queued or being written for this chat. */
     busy?: boolean;
+    /** An arrow key in the empty box; true when the chat used it. */
+    onarrow?: (key: 'up' | 'left' | 'right') => boolean;
   }
-  let { chatId, draftKey, onsend, ongenerate, onstop, oninspect, busy = false }: Props = $props();
+  let { chatId, draftKey, onsend, ongenerate, onstop, oninspect, busy = false, onarrow }: Props = $props();
 
   let text = $state('');
   let restored = $state(false);
@@ -52,6 +55,15 @@
   }
 
   function keydown(e: KeyboardEvent) {
+    // With nothing typed, arrows act on the chat: Up edits your last message,
+    // Left and Right change the last reply's swipe.
+    if (!text && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing) {
+      const k = e.key === 'ArrowUp' ? 'up' : e.key === 'ArrowLeft' ? 'left' : e.key === 'ArrowRight' ? 'right' : null;
+      if (k && onarrow?.(k)) {
+        e.preventDefault();
+        return;
+      }
+    }
     // Phones use the send button; Enter adds a line there.
     if (e.key === 'Enter' && !e.shiftKey && !coarse && !e.isComposing) {
       e.preventDefault();
@@ -64,7 +76,7 @@
   <div class="menu-wrap">
     <button class="icon" aria-label="More actions" aria-expanded={menu} onclick={() => (menu = !menu)}>⋯</button>
     {#if menu}
-      <div class="menu" role="menu">
+      <div class="menu" role="menu" {@attach closable(() => (menu = false))}>
         <button role="menuitem" onclick={() => ((menu = false), ongenerate('continue'))}>Continue the last reply</button>
         <button role="menuitem" onclick={() => ((menu = false), ongenerate('impersonate'))}>Write my reply for me</button>
         <button role="menuitem" onclick={() => ((menu = false), oninspect())}>See and edit the prompt…</button>

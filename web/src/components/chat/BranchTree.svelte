@@ -3,6 +3,7 @@
      chat splits are listed, with the run of messages until the next split
      folded into one line, so a long chat with few branches stays short. -->
 <script lang="ts">
+  import { closable } from '../../lib/ui/back.svelte';
   import { onMount } from 'svelte';
   import type { TreeNode } from '../../lib/api/types';
   import type { ChatState } from '../../lib/chat/chat.svelte';
@@ -65,9 +66,8 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && onclose()} />
 
-<div class="modal" role="dialog" aria-modal="true" aria-labelledby="bt-title">
+<div class="modal" {@attach closable(onclose)} role="dialog" aria-modal="true" aria-labelledby="bt-title">
   <div class="dialog">
     <header>
       <h2 id="bt-title">Branches</h2>

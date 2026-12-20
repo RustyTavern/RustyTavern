@@ -2,6 +2,7 @@
 <!-- The exact request a reply would send, labeled by where each part came
      from, with the option to edit it and send that instead (PRM-05). -->
 <script lang="ts">
+  import { closable } from '../../lib/ui/back.svelte';
   import { onMount } from 'svelte';
   import { errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
@@ -62,15 +63,9 @@
     kind = k;
     void load();
   }
-
-  function keydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') onclose();
-  }
 </script>
 
-<svelte:window onkeydown={keydown} />
-
-<div class="modal" role="dialog" aria-modal="true" aria-labelledby="pi-title">
+<div class="modal" {@attach closable(onclose)} role="dialog" aria-modal="true" aria-labelledby="pi-title">
   <div class="dialog">
     <header>
       <h2 id="pi-title">Prompt</h2>

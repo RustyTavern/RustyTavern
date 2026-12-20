@@ -13,7 +13,7 @@
   import TagPicker from './TagPicker.svelte';
   import UpdatesPanel from './UpdatesPanel.svelte';
 
-  let { id }: { id: number } = $props();
+  let { id, active = true }: { id: number; active?: boolean } = $props();
 
   let view = $state<CharacterView | null>(null);
   let base = $state<Fields>({});
@@ -263,7 +263,8 @@
   }
 
   function onkey(e: KeyboardEvent) {
-    if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+    // Hidden editor tabs stay mounted; only the one on screen saves.
+    if (active && (e.ctrlKey || e.metaKey) && e.key === 's') {
       e.preventDefault();
       void save();
     }

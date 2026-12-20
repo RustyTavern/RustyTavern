@@ -55,6 +55,28 @@
     }
   }
 
+  /** Arrow keys in the empty message box (UI-08), as in SillyTavern. */
+  function arrow(k: 'up' | 'left' | 'right'): boolean {
+    const msgs = chat.messages;
+    if (k === 'up') {
+      const mine = [...msgs].reverse().find((m) => m.author_kind === 'user' && m.status !== 'streaming');
+      if (!mine) return false;
+      editingId = mine.id;
+      return true;
+    }
+    const last = msgs[msgs.length - 1];
+    if (!last || last.author_kind !== 'character' || last.status === 'streaming' || last.status === 'queued') return false;
+    if (k === 'left') {
+      if (last.active_swipe === 0) return false;
+      void chat.selectSwipe(last, last.active_swipe - 1);
+    } else if (last.active_swipe + 1 >= last.swipe_count) {
+      void ask('swipe', last.id);
+    } else {
+      void chat.selectSwipe(last, last.active_swipe + 1);
+    }
+    return true;
+  }
+
   async function stop() {
     if (!gen) return;
     try {
@@ -182,7 +204,7 @@
           </label>
         </div>
       {/if}
-      <Composer chatId={id} draftKey={`chat:${id}`} onsend={send} ongenerate={(k) => ask(k)} onstop={stop} oninspect={() => (inspecting = true)} busy={!!gen} />
+      <Composer chatId={id} draftKey={`chat:${id}`} onsend={send} ongenerate={(k) => ask(k)} onstop={stop} oninspect={() => (inspecting = true)} busy={!!gen} onarrow={arrow} />
     </div>
   {/if}
 

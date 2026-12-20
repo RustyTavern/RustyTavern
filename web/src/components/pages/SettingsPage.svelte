@@ -29,6 +29,20 @@
   </section>
 
   <section>
+    <h2>Keys and the back button</h2>
+    <p class="muted">On a phone, back closes the open menu or dialog, then goes from a chat to the chat list, and only then leaves RustyTavern.</p>
+    <dl class="keys">
+      <dt><kbd>Esc</kbd></dt><dd>Close the open menu or dialog</dd>
+      <dt><kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd></dt><dd>Send / new line (phones: the Send button sends)</dd>
+      <dt><kbd>↑</kbd> in an empty message box</dt><dd>Edit your last message</dd>
+      <dt><kbd>←</kbd> <kbd>→</kbd> in an empty message box</dt><dd>Previous or next swipe of the last reply; → past the last asks for a new one</dd>
+      <dt><kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd></dt><dd>Go to tab 1 to 8; 9 is the last tab</dd>
+      <dt><kbd>/</kbd></dt><dd>Search chats</dd>
+      <dt><kbd>Ctrl</kbd>+<kbd>S</kbd> in the character editor</dt><dd>Save</dd>
+    </dl>
+  </section>
+
+  <section>
     <h2>Connections</h2>
     <p class="muted">The KoboldCpp or Ollama servers that write replies.</p>
     <div class="row">
@@ -87,5 +101,8 @@
   section { display: grid; gap: 6px; }
   p { margin: 0; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .keys { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
+  .keys dd { margin: 0; color: var(--muted); }
+  kbd { font: inherit; font-size: 12px; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-2); }
   .opt { display: flex; gap: 8px; align-items: center; min-height: 32px; }
 </style>

@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import { closable } from '../lib/ui/back.svelte';
   import { app, errText } from '../lib/app.svelte';
   import { http, newOpId } from '../lib/api/http';
   import type { CreateGroup, Created } from '../lib/api/types';
@@ -35,7 +36,7 @@
   }
 </script>
 
-<div class="modal" role="dialog" aria-modal="true" aria-labelledby="ng-title">
+<div class="modal" {@attach closable(onclose)} role="dialog" aria-modal="true" aria-labelledby="ng-title">
   <div class="dialog">
     <h2 id="ng-title">New group chat</h2>
     <input placeholder="Title (optional)" bind:value={title} aria-label="Group title" />

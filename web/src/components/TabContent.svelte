@@ -54,7 +54,7 @@
   {#await editor}
     <p class="muted pad">Loading…</p>
   {:then m}
-    <div class="page"><m.default id={target.id} /></div>
+    <div class="page"><m.default id={target.id} {active} /></div>
   {:catch}
     <p class="error pad">This page could not load. Reload the app; if the server was updated, the new version will load.</p>
   {/await}

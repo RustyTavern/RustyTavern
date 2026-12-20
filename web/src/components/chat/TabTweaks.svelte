@@ -3,6 +3,7 @@
      browser tab sends with its replies. Nothing is saved unless the user
      keeps them for the chat, so tweaks in one tab never change another. -->
 <script lang="ts">
+  import { closable } from '../../lib/ui/back.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import type { ChatState } from '../../lib/chat/chat.svelte';
   import { tabOverrides } from '../../lib/settings/tabOverrides.svelte';
@@ -53,9 +54,8 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && onclose()} />
 
-<div class="modal" role="dialog" aria-modal="true" aria-labelledby="tt-title">
+<div class="modal" {@attach closable(onclose)} role="dialog" aria-modal="true" aria-labelledby="tt-title">
   <div class="dialog">
     <header>
       <h2 id="tt-title">Try in this tab</h2>

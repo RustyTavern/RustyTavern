@@ -2,6 +2,7 @@
 <!-- Who is in a chat and how they take turns (GRP-01 to GRP-04). Adding a
      character to a solo chat turns it into a group and keeps the history. -->
 <script lang="ts">
+  import { closable } from '../../lib/ui/back.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import type { Member } from '../../lib/api/types';
@@ -69,7 +70,7 @@
   }
 </script>
 
-<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mp-title">
+<div class="modal" {@attach closable(onclose)} role="dialog" aria-modal="true" aria-labelledby="mp-title">
   <div class="dialog">
     <header>
       <h2 id="mp-title">{chat.kind === 'group' ? 'Members' : 'Characters in this chat'}</h2>
