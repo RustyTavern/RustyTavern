@@ -6,6 +6,7 @@
   import { errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
   import type { GenerateKind, PreviewRequest, PromptPreview } from '../../lib/api/types';
+  import { tabOverrides } from '../../lib/settings/tabOverrides.svelte';
 
   interface Props {
     chatId: number;
@@ -37,6 +38,8 @@
     loading = true;
     error = '';
     const body: PreviewRequest = { kind, exact };
+    const overrides = tabOverrides.forRequest(chatId);
+    if (overrides) body.overrides = overrides;
     try {
       preview = await http.post<PromptPreview>(`/api/chats/${chatId}/prompt`, body);
       if (!exact) edited = null;
