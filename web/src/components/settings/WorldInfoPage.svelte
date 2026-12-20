@@ -3,9 +3,10 @@
      SillyTavern world file layout, so export is unchanged. Each save sends
      only the entries that changed, with the book's revision. -->
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, CSRF_HEADER, http, newOpId, qs } from '../../lib/api/http';
+  import { loreFocus } from '../../lib/library/loreFocus.svelte';
   import { ScopeSettings } from '../../lib/settings/scope.svelte';
 
   interface Summary {
@@ -13,6 +14,7 @@
     name: string;
     rev: number;
     entries: number;
+    priority: number;
   }
   type Entry = Record<string, unknown> & {
     uid: number;
@@ -25,6 +27,7 @@
     id: number;
     name: string;
     rev: number;
+    priority: number;
     data: { entries: Record<string, Entry> };
   }
 
@@ -77,6 +80,23 @@
       app.toast(errText(e), 'error');
     }
   }
+
+  /** Opens one entry, asked for from a reply's lore list (PRM-08). */
+  async function show(id: number, uid: string) {
+    if (book?.id !== id || !book.data.entries[uid]) await open(id);
+    if (book?.id !== id) return;
+    const e = book.data.entries[uid];
+    if (!e) app.toast('That entry is no longer in this lorebook.', 'info');
+    else if (entry?.uid !== e.uid) edit(e);
+  }
+
+  // This page stays alive while hidden, so a request can arrive at any time.
+  $effect(() => {
+    const want = loreFocus.book;
+    if (!want) return;
+    loreFocus.book = null;
+    untrack(() => void show(want.id, want.entry));
+  });
 
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -139,6 +159,14 @@
     } catch (e) {
       app.toast(errText(e), 'error');
     }
+  }
+
+  /** Saves the open book's priority (PRM-09). */
+  async function setPriority(raw: string) {
+    if (!book) return;
+    const n = Math.trunc(Number(raw));
+    if (!Number.isFinite(n) || n === book.priority) return;
+    if (await update({ priority: n })) book.priority = n;
   }
 
   async function renameBook() {
@@ -299,7 +327,7 @@
         <li class={{ on: book?.id === b.id }}>
           <label class="check" title="Use in every chat"><input type="checkbox" checked={active.includes(b.id)} onchange={(e) => toggleActive(b.id, e.currentTarget.checked)} /></label>
           <button class="link" onclick={() => open(b.id)}>{b.name}</button>
-          <span class="muted small">{b.entries} {b.entries === 1 ? 'entry' : 'entries'}</span>
+          <span class="muted small">{b.entries} {b.entries === 1 ? 'entry' : 'entries'}{b.priority ? `, priority ${b.priority}` : ''}</span>
           <span class="grow"></span>
           <a href={`/api/lorebooks/${b.id}/export`} download>Export</a>
           <button class="danger" onclick={() => deleteBook(b)}>Delete</button>
@@ -318,6 +346,10 @@
       <div class="row">
         <h2>{book.name}</h2>
         <button onclick={renameBook}>Rename</button>
+        <label class="priority" title="When the lore budget runs short, books with a higher priority keep their entries first.">
+          Priority
+          <input type="number" step="1" value={book.priority} onchange={(e) => setPriority(e.currentTarget.value)} />
+        </label>
         <span class="grow"></span>
         <input placeholder="Search entries" bind:value={filter} />
         <button onclick={newEntry}>Add entry</button>
@@ -405,6 +437,8 @@
   li.on { outline: 1px solid var(--accent); }
   li.off { opacity: 0.55; }
   .grow { flex: 1; }
+  .priority { display: flex; gap: 6px; align-items: center; }
+  .priority input { width: 6em; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .link { background: none; border: none; color: var(--text); padding: 0; cursor: pointer; font: inherit; text-align: left; display: flex; gap: 6px; flex-wrap: wrap; align-items: baseline; }
   .small { font-size: 12px; }

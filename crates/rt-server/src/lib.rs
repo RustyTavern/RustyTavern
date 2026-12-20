@@ -10,6 +10,7 @@ pub mod characters;
 pub mod chats;
 pub mod cleanup;
 pub mod connections;
+pub mod devices;
 pub mod drop;
 pub mod embed;
 pub mod error;
@@ -26,6 +27,7 @@ pub mod search;
 pub mod settings;
 pub mod sources;
 pub mod tags;
+pub mod tls;
 pub mod tokens;
 pub mod trash;
 pub mod updates;
@@ -38,7 +40,7 @@ use axum::{Json, Router, middleware};
 use rt_store::Store;
 use serde::Serialize;
 
-pub use auth::AuthMode;
+pub use auth::{AuthMode, Transport};
 pub use events::EventHub;
 
 /// Header a client sets to name its device, recorded with each op.
@@ -48,6 +50,8 @@ pub const DEVICE_HEADER: &str = "x-rt-device";
 pub struct AppState {
     pub store: Store,
     pub auth: AuthMode,
+    /// Whether the server speaks HTTPS and whether proxy headers count.
+    pub transport: Transport,
     pub events: EventHub,
     pub engine: generate::SharedEngine,
     pub tokens: std::sync::Arc<tokens::TokenCache>,
@@ -56,10 +60,15 @@ pub struct AppState {
     pub sites: std::sync::Arc<rt_library::sites::Sites>,
     /// Wakes the inbox importer when a card is queued.
     pub inbox_wake: std::sync::Arc<tokio::sync::Notify>,
+    /// Starts the search-by-meaning indexer early, when someone turns it on.
+    pub search_wake: std::sync::Arc<tokio::sync::Notify>,
     /// The embedding model, loaded (and downloaded) on first use.
     pub embedder: std::sync::Arc<embed::Embedder>,
     /// Whether this start is in safe mode (SYS-11).
     pub safe: safemode::SafeMode,
+    /// The address the server is bound to, for telling a phone where to
+    /// find it. `None` when the router runs without a socket (tests).
+    pub listen: Option<std::net::SocketAddr>,
 }
 
 impl AppState {
@@ -67,14 +76,17 @@ impl AppState {
         AppState {
             store,
             auth,
+            transport: Transport::default(),
             events: EventHub::default(),
             engine: Default::default(),
             tokens: Default::default(),
             fetcher: Default::default(),
             sites: Default::default(),
             inbox_wake: Default::default(),
-            embedder: Default::default(),
+            search_wake: Default::default(),
+            embedder: std::sync::Arc::new(embed::Embedder::from_env()),
             safe: Default::default(),
+            listen: None,
         }
     }
 }
@@ -110,7 +122,9 @@ pub async fn maintain(state: &AppState) {
         .write(rt_store::Durability::Normal, |tx| {
             let events = rt_store::sync::prune(tx, EVENT_RETENTION_SECS)?;
             let ops = rt_store::sync::prune_ops(tx, OP_RETENTION_SECS)?;
-            let jobs = rt_store::settings::prune_ext_state(tx)? + rt_store::inbox::prune(tx)?;
+            let jobs = rt_store::settings::prune_ext_state(tx)?
+                + rt_store::inbox::prune(tx)?
+                + rt_store::devices::prune(tx, devices::IDLE_SECS)?;
             let (users, trashed) =
                 rt_store::trash::purge_expired(tx, rt_store::trash::RETENTION_SECS)?;
             Ok((events, ops + jobs, users, trashed))
@@ -143,6 +157,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/logout", post(auth::logout))
         .route("/api/auth/me", get(auth::me))
+        .route("/api/auth/pair", post(devices::claim))
+        .route("/api/devices", get(devices::list))
+        .route("/api/devices/pair", post(devices::pair))
+        .route("/api/devices/{id}/revoke", post(devices::revoke))
         .route("/api/sync", get(events::catch_up))
         .route("/api/events", get(events::stream))
         .route(
@@ -150,6 +168,10 @@ pub fn router(state: AppState) -> Router {
             get(settings::get_scope).post(settings::set),
         )
         .route("/api/settings/resolve", get(settings::resolve))
+        .route(
+            "/api/quick-replies/import",
+            post(settings::import_quick_replies),
+        )
         .route(
             "/api/settings/snapshots",
             get(safemode::list_snapshots).post(safemode::take_snapshot),
@@ -185,6 +207,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/chats/{id}/head", post(chats::head))
         .route("/api/chats/{id}/persona", get(chats::chat_persona))
         .route("/api/messages/{id}", get(chats::get_message))
+        .route("/api/messages/{id}/lore", get(generate::message_lore))
         .route("/api/messages/{id}/edit", post(chats::edit))
         .route("/api/messages/{id}/swipe", post(chats::select_swipe))
         .route("/api/messages/{id}/swipes", post(chats::add_swipe))
@@ -274,6 +297,9 @@ pub fn router(state: AppState) -> Router {
                 rt_store::books::MAX_BOOK_BYTES,
             )),
         )
+        .route("/api/lorebooks/attachments", get(books::attachments))
+        .route("/api/lorebooks/{id}/attach", post(books::attach))
+        .route("/api/chats/{id}/lorebooks", get(books::chat_books))
         .route("/api/lorebooks/{id}", get(books::get_one))
         .route(
             "/api/lorebooks/{id}/update",
@@ -310,6 +336,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/archive/run", post(archive::run))
         .route("/api/archive/restore", post(archive::restore))
         .route("/api/jsonl/status", get(jsonl::status))
+        .route("/api/jsonl/start", post(jsonl::start))
         .route(
             "/api/admin/users",
             get(admin::list_users).post(admin::create_user),

@@ -3,7 +3,9 @@
   import { closable } from '../../lib/ui/back.svelte';
   import { onMount } from 'svelte';
   import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
+  import { completion, findCommand, isCommand, suggest, type CommandSpec } from '../../lib/chat/commands';
   import { queue } from '../../lib/chat/generation.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
   import LiveTextarea from './LiveTextarea.svelte';
 
   interface Props {
@@ -13,12 +15,16 @@
     ongenerate: (kind: 'new' | 'continue' | 'impersonate') => void;
     onstop: () => void;
     oninspect: () => void;
+    /** Runs a slash command line. Resolves what to tell the user when it did not run, or null. */
+    oncommand: (text: string) => Promise<string | null>;
+    /** Opens the quick reply editor. */
+    onquickreplies: () => void;
     /** A reply is queued or being written for this chat. */
     busy?: boolean;
     /** An arrow key in the empty box; true when the chat used it. */
     onarrow?: (key: 'up' | 'left' | 'right') => boolean;
   }
-  let { chatId, draftKey, onsend, ongenerate, onstop, oninspect, busy = false, onarrow }: Props = $props();
+  let { chatId, draftKey, onsend, ongenerate, onstop, oninspect, oncommand, onquickreplies, busy = false, onarrow }: Props = $props();
 
   let text = $state('');
   let restored = $state(false);
@@ -42,14 +48,73 @@
     }),
   );
 
+  // ---- slash commands (UI-07) ----------------------------------------------
+
+  /** Why the last command did not run. The text stays in the box so it can be fixed. */
+  let commandError = $state<string | null>(null);
+  let running = $state(false);
+  /** The list was closed with Esc for the text as it is now. */
+  let dismissed = $state('');
+  let picked = $state(0);
+  const commands = $derived(dismissed === text ? null : suggest(text));
+  const listed = $derived(commands !== null && commands.length > 0 ? commands : null);
+
+  $effect(() => {
+    void text;
+    picked = 0;
+  });
+
+  function pick(c: CommandSpec) {
+    text = completion(c);
+    saveDraft(draftKey, text);
+    commandError = null;
+    box?.focus();
+  }
+
+  async function run(line: string) {
+    if (running) return;
+    running = true;
+    commandError = null;
+    try {
+      const failed = await oncommand(line);
+      if (failed) {
+        commandError = failed;
+      } else if (text.trim() === line) {
+        text = '';
+        clearDraft(draftKey);
+      }
+    } finally {
+      running = false;
+    }
+  }
+
+  /** Shows why a command from a quick reply did not run. */
+  export function showError(message: string) {
+    commandError = message;
+  }
+
+  /** Adds text to the box without sending it (a quick reply set to "put in the box"). */
+  export function insert(more: string) {
+    text = text.trim() ? `${text.trimEnd()} ${more}` : more;
+    saveDraft(draftKey, text);
+    box?.focus();
+  }
+
+  let box: LiveTextarea | undefined = $state();
+
   function send() {
-    const t = text.trim();
-    if (!t) {
+    const line = text.trim();
+    if (!line) {
       if (busy) return;
       ongenerate('new');
       return;
     }
-    onsend(t);
+    // A command is never sent as a message: it runs, or it says why not.
+    if (isCommand(line)) {
+      void run(line);
+      return;
+    }
+    onsend(line);
     text = '';
     clearDraft(draftKey);
   }
@@ -64,6 +129,26 @@
         return;
       }
     }
+    if (listed) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        picked = (picked + (e.key === 'ArrowDown' ? 1 : listed.length - 1)) % listed.length;
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        dismissed = text;
+        return;
+      }
+      // Enter runs a name typed in full; before that, Enter and Tab finish the name.
+      const whole = findCommand(text.slice(1)) !== undefined;
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !coarse && !e.isComposing && !whole)) {
+        e.preventDefault();
+        pick(listed[picked] ?? listed[0]!);
+        return;
+      }
+    }
     // Phones use the send button; Enter adds a line there.
     if (e.key === 'Enter' && !e.shiftKey && !coarse && !e.isComposing) {
       e.preventDefault();
@@ -72,34 +157,66 @@
   }
 </script>
 
+{#if commandError}
+  <div class="command-error error" role="alert">
+    <span>{commandError}</span>
+    <button class="icon" aria-label={t('common.action.dismiss')} onclick={() => (commandError = null)}>✕</button>
+  </div>
+{/if}
 <div class="composer">
+  {#if listed}
+    <ul class="commands" role="listbox" aria-label={t('chat.composer.commands')}>
+      {#each listed as c, i (c.name)}
+        <li role="option" aria-selected={i === picked}>
+          <!-- Keeps the keyboard up on a phone: the box does not lose focus to the tap. -->
+          <button class={{ on: i === picked }} tabindex="-1" onpointerdown={(e) => e.preventDefault()} onclick={() => pick(c)}>
+            <code>{c.usage}</code>
+            <span class="muted">{c.help}</span>
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {:else if commands !== null}
+    <div class="commands none muted" role="status">{t('chat.composer.noMatch', { text })}</div>
+  {/if}
   <div class="menu-wrap">
-    <button class="icon" aria-label="More actions" aria-expanded={menu} onclick={() => (menu = !menu)}>⋯</button>
+    <button class="icon" aria-label={t('chat.composer.more')} aria-expanded={menu} onclick={() => (menu = !menu)}>⋯</button>
     {#if menu}
       <div class="menu" role="menu" {@attach closable(() => (menu = false))}>
-        <button role="menuitem" onclick={() => ((menu = false), ongenerate('continue'))}>Continue the last reply</button>
-        <button role="menuitem" onclick={() => ((menu = false), ongenerate('impersonate'))}>Write my reply for me</button>
-        <button role="menuitem" onclick={() => ((menu = false), oninspect())}>See and edit the prompt…</button>
+        <button role="menuitem" onclick={() => ((menu = false), ongenerate('continue'))}>{t('chat.composer.continue')}</button>
+        <button role="menuitem" onclick={() => ((menu = false), ongenerate('impersonate'))}>{t('chat.composer.impersonate')}</button>
+        <button role="menuitem" onclick={() => ((menu = false), oninspect())}>{t('chat.composer.inspect')}</button>
+        <button role="menuitem" onclick={() => ((menu = false), onquickreplies())}>{t('chat.composer.quickReplies')}</button>
+        <button role="menuitem" onclick={() => ((menu = false), void run('/help'))}>{t('chat.composer.slashCommands')}</button>
       </div>
     {/if}
   </div>
   <LiveTextarea
+    bind:this={box}
     bind:value={text}
-    placeholder={restored ? 'Message (empty sends a new reply request)' : 'Message'}
-    oninput={(v) => saveDraft(draftKey, v)}
+    placeholder={restored ? t('chat.composer.placeholder') : t('chat.composer.placeholderLoading')}
+    oninput={(v) => ((commandError = null), saveDraft(draftKey, v))}
     onkeydown={keydown}
   />
   {#if busy && !text.trim()}
-    <button class="danger send" onclick={onstop}>Stop</button>
+    <button class="danger send" onclick={onstop}>{t('chat.composer.stop')}</button>
   {:else}
-    <button class="primary send" onclick={send}>{text.trim() ? 'Send' : 'Reply'}</button>
+    <button class="primary send" disabled={running} onclick={send}>{!text.trim() ? t('chat.composer.reply') : isCommand(text) ? t('chat.composer.run') : t('chat.composer.send')}</button>
   {/if}
 </div>
 
 <style>
-  .composer { display: flex; gap: 6px; align-items: flex-end; padding: 8px; border-top: 1px solid var(--border); background: var(--bg-2); }
+  .composer { position: relative; display: flex; gap: 6px; align-items: flex-end; padding: 8px; border-top: 1px solid var(--border); background: var(--bg-2); }
   .send { min-height: 40px; }
   .menu-wrap { position: relative; align-self: flex-end; }
   .menu { position: absolute; bottom: 100%; left: 0; display: grid; gap: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 6px; width: max-content; z-index: 10; }
   .menu button { text-align: left; }
+  .commands { position: absolute; bottom: 100%; left: 0; right: 0; margin: 0; padding: 4px; list-style: none; max-height: min(45vh, 320px); overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-bottom: 0; border-radius: 8px 8px 0 0; z-index: 9; }
+  .commands.none { padding: 8px 12px; font-size: 13px; }
+  .commands button { display: grid; gap: 2px; width: 100%; text-align: left; border: 0; background: transparent; padding: 8px 10px; min-height: 44px; border-radius: 6px; }
+  .commands button.on, .commands button:hover { background: var(--bg-2); }
+  .commands code { font-size: 13px; }
+  .commands span { font-size: 12px; white-space: normal; }
+  .command-error { display: flex; gap: 8px; align-items: flex-start; padding: 8px 14px; font-size: 13px; border-top: 1px solid var(--border); background: var(--bg-2); }
+  .command-error span { flex: 1; }
 </style>

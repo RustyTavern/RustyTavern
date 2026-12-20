@@ -1,6 +1,8 @@
 # Milestone checkpoints
 
-Live checks the owner runs on his real SillyTavern install and library at the end of a milestone, before it is called done. Day-to-day tasks do not wait for them: a task is finished when its acceptance criteria pass on scratch data ([development.md](development.md)). A checkpoint that fails becomes a `bug` issue with the numbers seen.
+Live checks the owner runs on his real SillyTavern install and library at the end of a milestone, before it is called done. [checkpoints-runbook.md](checkpoints-runbook.md) has copy-paste steps for Windows. Day-to-day tasks do not wait for them: a task is finished when its acceptance criteria pass on scratch data ([development.md](development.md)). A checkpoint that fails becomes a `bug` issue with the numbers seen.
+
+Checks that need neither the real library nor a real device run as end-to-end tests in CI instead (`e2e/`, listed at the end of the runbook), and are not repeated here. New features ship with such a test, so this list only grows with checks that truly need a person.
 
 Rules for these runs: the SillyTavern folder is only read, card and chat text never goes into issues or commits, and the first run of anything that writes outside the data folder (the JSONL destination, an archive folder) points at an empty scratch folder.
 
@@ -11,6 +13,8 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] No file under the SillyTavern folder changed (compare modified times or a file listing from before and after).
 - [ ] Groups, World Info, personas, presets, tags and Tag Merger rules arrived: spot-check five of each against SillyTavern.
 - [ ] A snapshot from before the import is in `backups/`.
+- [ ] World Info bindings arrived as attachments: pick three characters with a linked book (and extra books, if any are set) and two chats with a bound book, and compare `GET /api/chats/<id>/lorebooks` with what SillyTavern shows for them.
+- [ ] Your own Quick Reply sets arrived with every button. Scripts that need STscript have no button by the message box and are listed in the quick reply editor.
 
 ## Card library
 
@@ -42,16 +46,25 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 
 ## JSONL destination
 
-- [ ] Turned on with a scratch folder: every chat is written, and status counts match the files on disk.
 - [ ] SillyTavern opens a written chat and shows the same messages and swipes.
-- [ ] Changing the folder, or turning it off and on, rewrites all chats in the new place.
-- [ ] Only after the above: point it at the live SillyTavern chats folder, if wanted.
+- [ ] Only after that: point it at the live SillyTavern chats folder, if wanted.
 
 ## Archive
 
-- [ ] Archiving old image versions by age or size lowers disk use by the amount reported, and previews stay in the library.
-- [ ] Restoring one archived image brings back the exact file (same hash).
-- [ ] Nothing was deleted that was not asked for: version history is complete.
+- [ ] On the real library, archiving old image versions lowers disk use by the amount reported, and the library still looks the same.
+
+## HTTPS and remote access
+
+- [ ] Tailscale Serve in front of `rustytavern --trust-proxy` ([https.md](https.md)): the phone opens the `ts.net` address, logs in, and the `rt_session` cookie is `Secure`.
+- [ ] Through Serve, a reply streams token by token on the phone and a message sent on the desktop appears on the phone within a second.
+- [ ] The same two checks through Caddy or nginx with a real certificate, if one is used.
+- [ ] The PWA installs from the HTTPS address.
+- [ ] A passwordless scratch data folder behind Serve without `--trust-proxy`: the phone gets the login screen with a note naming `--trust-proxy` and `user passwd`, never the app.
+
+## Pairing a phone
+
+- [ ] With the server listening on the LAN (`--host 0.0.0.0`, every account with a password): Settings, Paired devices, Pair a phone shows a QR code whose address is this computer's LAN address.
+- [ ] Scanning it with the phone's camera opens RustyTavern signed in, with no password typed, and the desktop page says which device paired.
 
 ## Each release
 

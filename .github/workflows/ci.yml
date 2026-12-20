@@ -43,6 +43,32 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo fmt --manifest-path crates/rt-servo-host/Cargo.toml --check
 
+  # The web client's type check and unit tests (formatting, sync, drafts).
+  # Not a required check yet; see #356.
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout cannot fetch SHA-256 repositories yet
+      # (actions/checkout#1843), and this repository uses SHA-256.
+      - name: Checkout
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
+          git checkout -q FETCH_HEAD
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm --prefix web ci
+      - run: npm --prefix web run check
+      - run: npm --prefix web test
+
   clippy:
     runs-on: ubuntu-latest
     steps:
@@ -130,6 +156,11 @@ jobs:
           git checkout -q FETCH_HEAD
       # The dependency layer comes from the cache that runs on main save;
       # pull requests read it and never write, so they cannot fill the quota.
+      # A pull request builds without LTO: the image is only smoke tested
+      # there, and the run on main after the merge still builds and smoke
+      # tests the release profile that ships. The two profiles compile
+      # dependencies differently, so each has its own cache; docker-pr-cache
+      # below fills the pull request one.
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Build the server image
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
@@ -137,7 +168,12 @@ jobs:
           context: .
           load: true
           tags: rustytavern:ci
-          cache-from: type=gha
+          build-args: |
+            RELEASE_LTO=${{ github.event_name == 'pull_request' && 'off' || 'thin' }}
+            RELEASE_CODEGEN_UNITS=${{ github.event_name == 'pull_request' && '16' || '1' }}
+          cache-from: |
+            type=gha,scope=${{ github.event_name == 'pull_request' && 'docker-pr' || 'buildkit' }}
+            type=gha
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
       - name: Smoke test
         run: |
@@ -146,6 +182,95 @@ jobs:
           docker run -d --name rt-ci -p 8800:8800 -v rt-ci:/data rustytavern:ci
           for i in $(seq 1 30); do curl -fsS localhost:8800/api/health && exit 0; sleep 1; done
           docker logs rt-ci; exit 1
+
+  # Keeps the dependency layer of the pull request image (no LTO) in the
+  # cache, so the docker job on pull requests starts from it.
+  docker-pr-cache:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout cannot fetch SHA-256 repositories yet
+      # (actions/checkout#1843), and this repository uses SHA-256.
+      - name: Checkout
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
+          git checkout -q FETCH_HEAD
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          build-args: |
+            RELEASE_LTO=off
+            RELEASE_CODEGEN_UNITS=16
+          cache-from: type=gha,scope=docker-pr
+          cache-to: type=gha,scope=docker-pr,mode=max
+
+  # End-to-end tests (e2e/): the real server on scratch data, driven by a
+  # headless browser, with a fake model server. Not a required check yet;
+  # it becomes one once its run time and stability are known.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # actions/checkout cannot fetch SHA-256 repositories yet
+      # (actions/checkout#1843), and this repository uses SHA-256.
+      - name: Checkout
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
+          git checkout -q FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            e2e/package-lock.json
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: e2e
+      - name: Web client
+        run: |
+          npm --prefix web ci
+          npm --prefix web run build
+      # Server only: the desktop window is not under test, and leaving it
+      # out skips the GTK and WebKit packages.
+      - name: Server
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+        run: cargo build -p rt-server --no-default-features --locked
+      - name: Browser
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps --only-shell chromium
+      - name: Type check
+        working-directory: e2e
+        run: npm run check
+      - name: End-to-end tests
+        working-directory: e2e
+        run: npm test
+      - name: Keep traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: e2e-results
+          path: e2e/test-results
+          if-no-files-found: ignore
 
   # Counts work on heavy fixtures against perf/baseline.json (SYS-14,
   # ARCHITECTURE.md section 12). Timings are printed but never gate.

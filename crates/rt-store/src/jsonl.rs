@@ -144,16 +144,37 @@ pub fn set_file(conn: &Connection, chat_id: i64, path: &str) -> Result<()> {
     Ok(())
 }
 
-/// `(written, total)` live chats of the user, where written means a
-/// current file in the folder `prefix`.
-pub fn status(conn: &Connection, user_id: i64, prefix: &str) -> Result<(i64, i64)> {
+/// What the status shows for one user's chats in the folder `prefix`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Counts {
+    /// Live chats whose file is current, with no logged change waiting.
+    pub written: i64,
+    pub total: i64,
+    /// When the newest of those files was written, in seconds.
+    pub last_written_at: Option<i64>,
+}
+
+/// Counts for the status. Unlike [`unwritten`], a chat with a change in
+/// the log is not counted as written: its file is behind until the writer
+/// gets to it, and the count should show that.
+pub fn status(conn: &Connection, user_id: i64, prefix: &str) -> Result<Counts> {
     Ok(conn.query_row(
         &format!(
-            "SELECT count(*) FILTER (WHERE EXISTS (SELECT 1 FROM jsonl_files f WHERE {CURRENT})),
-                    count(*)
+            "SELECT count(*) FILTER (WHERE EXISTS (SELECT 1 FROM jsonl_files f WHERE {CURRENT})
+                        AND NOT EXISTS (SELECT 1 FROM outbox o
+                                        WHERE o.kind = ?3 AND o.target = CAST(c.id AS TEXT))),
+                    count(*),
+                    (SELECT max(f.written_at) FROM jsonl_files f JOIN chats c ON {CURRENT}
+                     WHERE c.user_id = ?1 AND c.deleted_at IS NULL)
              FROM chats c WHERE c.user_id = ?1 AND c.deleted_at IS NULL"
         ),
-        params![user_id, prefix],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        params![user_id, prefix, KIND],
+        |r| {
+            Ok(Counts {
+                written: r.get(0)?,
+                total: r.get(1)?,
+                last_written_at: r.get(2)?,
+            })
+        },
     )?)
 }

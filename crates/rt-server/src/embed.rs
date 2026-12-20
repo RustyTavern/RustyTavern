@@ -34,7 +34,63 @@ pub struct Embedder {
     model: OnceCell<Arc<dyn Model>>,
 }
 
+/// Picks a stand-in model instead of downloading the built-in one. Only
+/// for end-to-end tests: CI must not fetch 130 MB per run, and search by
+/// meaning still needs vectors to flow through the whole server.
+pub const TEST_EMBEDDER_ENV: &str = "RUSTYTAVERN_TEST_EMBEDDER";
+
+/// A stand-in model for tests: hashed character trigrams, so texts that
+/// share word stems ("dragon", "dragons") land close together. It knows
+/// nothing about meaning.
+pub struct HashModel;
+
+impl HashModel {
+    const DIMS: usize = 256;
+}
+
+impl Model for HashModel {
+    fn id(&self) -> &str {
+        "test-hash-trigrams"
+    }
+
+    fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
+        Ok(texts
+            .iter()
+            .map(|t| {
+                let mut v = vec![0f32; Self::DIMS];
+                for word in t.to_lowercase().split(|c: char| !c.is_alphanumeric()) {
+                    if word.is_empty() {
+                        continue;
+                    }
+                    let padded: Vec<char> = format!(" {word} ").chars().collect();
+                    for gram in padded.windows(3) {
+                        let h = blake3::hash(gram.iter().collect::<String>().as_bytes());
+                        let i = u16::from_le_bytes([h.as_bytes()[0], h.as_bytes()[1]]) as usize;
+                        v[i % Self::DIMS] += 1.0;
+                    }
+                }
+                rt_embed::normalize(&mut v);
+                v
+            })
+            .collect())
+    }
+}
+
 impl Embedder {
+    /// The built-in model, or the stand-in when [`TEST_EMBEDDER_ENV`] is
+    /// `hash`.
+    pub fn from_env() -> Embedder {
+        match std::env::var(TEST_EMBEDDER_ENV).as_deref() {
+            Ok("hash") => {
+                tracing::warn!(
+                    "{TEST_EMBEDDER_ENV}=hash: search by meaning and tag suggestions use a test stand-in, not a real model"
+                );
+                Embedder::with(Arc::new(HashModel))
+            }
+            _ => Embedder::default(),
+        }
+    }
+
     /// An embedder that uses `model` instead of the built-in one (tests).
     pub fn with(model: Arc<dyn Model>) -> Embedder {
         Embedder {
@@ -221,5 +277,25 @@ impl Embedder {
             .await
             .map_err(|e| e.to_string())?;
         Ok(Some((adapter, stamp.0)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_test_stand_in_puts_shared_stems_close_and_others_apart() {
+        let v = HashModel
+            .embed(&[
+                "sleeping dragons",
+                "the dragon sleeps",
+                "a storm over the mill",
+            ])
+            .unwrap();
+        assert!(v.iter().all(|x| x.len() == HashModel::DIMS));
+        let near = rt_embed::cosine(&v[0], &v[1]);
+        let far = rt_embed::cosine(&v[0], &v[2]);
+        assert!(near > 0.5 && far < near, "near {near}, far {far}");
     }
 }

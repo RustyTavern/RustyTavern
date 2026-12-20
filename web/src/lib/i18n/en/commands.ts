@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Slash command help and errors (lib/chat/commands.ts). Command names stay
+// fixed in every locale; only what is said about them is here. Lines that
+// name a swipe live in terms.swipe.
+
+export const commands = {
+  continue: { help: 'Continue the last reply.' },
+  reply: { help: 'Ask for a new reply without sending a message.' },
+  impersonate: { help: 'Write my reply for me, into the message box.' },
+  stop: { help: 'Stop the reply being written.' },
+  persona: {
+    usage: '/persona [name]',
+    help: 'Speak as this persona in this chat. With no name, go back to your default.',
+  },
+  narrator: { usage: '/narrator text', help: 'Send the text as the narrator.' },
+  system: { usage: '/system text', help: 'Send the text as a system note.' },
+  send: { usage: '/send text', help: 'Send the text as you, even if it starts with a slash.' },
+  help: { help: 'Show this list.' },
+  error: {
+    notCommand: 'A command starts with a slash, for example /help.',
+    noName: 'Type a command name after the slash, for example /help.',
+    unknown:
+      'There is no command /{word}. Nothing was sent. Type /help to see the commands, or /send to send text that starts with a slash.',
+    unsupported: '/{word} was not run because {why}. Nothing was sent. Type /help to see what the commands take.',
+    why: {
+      macro: 'it uses a {macro}',
+      block: 'it uses a script block',
+      named: 'it uses a named argument ({name}=...)',
+    },
+    noArg: '/{name} takes nothing after it. Usage: {usage}',
+    needsArg: '/{name} needs text after it. Usage: {usage}',
+    badArg: '/{name} does not understand "{arg}". Usage: {usage}',
+    notRunnable: '/{name} is not a command.',
+  },
+  quickReply: {
+    empty: 'It has no text.',
+    unknown: 'There is no command /{word}.',
+  },
+  personaMatch: {
+    ambiguous: 'More than one persona starts with "{name}": {names}. Type more of the name.',
+    unknown: 'There is no persona named "{name}". Yours are: {names}.',
+    none: 'There is no persona named "{name}". Add one under Settings, Personas.',
+  },
+} as const;

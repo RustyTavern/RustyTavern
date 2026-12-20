@@ -173,8 +173,23 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 31,
+        name: "devices",
+        sql: include_str!("../migrations/0031_devices.sql"),
+    },
+    Migration {
+        version: 32,
+        name: "message_lore",
+        sql: include_str!("../migrations/0032_message_lore.sql"),
+    },
+    Migration {
+        version: 33,
+        name: "lorebook_links",
+        sql: include_str!("../migrations/0033_lorebook_links.sql"),
+    },
+    Migration {
+        version: 34,
         name: "generation_requests",
-        sql: include_str!("../migrations/0031_generation_requests.sql"),
+        sql: include_str!("../migrations/0034_generation_requests.sql"),
     },
 ];
 

@@ -11,6 +11,7 @@ use axum::http::StatusCode;
 use rt_gen::Kind;
 use rt_prompt::{Message, Segment, SegmentDiff};
 use rt_store::generations::{self as gens, GenKind, SentRequest, SentSummary};
+use rt_store::lore_uses::LoreUse;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -53,6 +54,10 @@ pub struct Sent {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub messages: Vec<Message>,
     pub body: Value,
+    /// The lore entries in the prompt. Absent in requests stored before
+    /// lore was recorded.
+    #[serde(default)]
+    pub lore: Vec<LoreUse>,
 }
 
 impl Sent {

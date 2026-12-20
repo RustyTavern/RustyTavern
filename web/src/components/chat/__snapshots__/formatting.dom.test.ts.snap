@@ -1,0 +1,26 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`message text DOM > message box overlay 1`] = `
+"<em><span class="mk">*</span>She <strong><span class="mk">**</span>really<span class="mk">**</span></strong> smiles.<span class="mk">*</span></em> <q class="dq">"Hello <strong><span class="mk">**</span>there<span class="mk">**</span></strong>,"</q> she says. <q class="dq">"I <em><span class="mk">*</span>said<span class="mk">*</span></em> no."</q><span class="mk">
+
+- </span><em><span class="mk">*</span>one<span class="mk">*</span></em><span class="mk">
+- </span><q class="dq">"two"</q>"
+`;
+
+exports[`message text DOM > posted message 1`] = `
+"<div class="md"><div class="block"><p><em>She <strong>really</strong> smiles.</em> <q class="dq">"Hello <strong>there</strong>,"</q> she says. <q class="dq">"I <em>said</em> no."</q></p>
+</div><div class="block"><ul>
+<li><em>one</em></li>
+<li><q class="dq">"two"</q></li>
+</ul>
+</div> </div>"
+`;
+
+exports[`message text DOM > streaming reply shows the same markup plus the caret 1`] = `
+"<div class="md streaming"><div class="block"><p><em>She <strong>really</strong> smiles.</em> <q class="dq">"Hello <strong>there</strong>,"</q> she says. <q class="dq">"I <em>said</em> no."</q></p>
+</div><div class="block"><ul>
+<li><em>one</em></li>
+<li><q class="dq">"two"</q></li>
+</ul>
+</div> <span class="caret" aria-hidden="true"></span></div>"
+`;

@@ -22,8 +22,8 @@
     },
     "lore_200": {
       "activated": 200,
-      "alloc_bytes": 10388058,
-      "allocs": 2579
+      "alloc_bytes": 1092174,
+      "allocs": 2393
     }
   },
   "windows": {

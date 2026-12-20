@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
   import JsonlSection from './JsonlSection.svelte';
+  import SnapshotsSection from './SnapshotsSection.svelte';
   import { app } from '../../lib/app.svelte';
   import { unread } from '../../lib/chat/unread.svelte';
   import RangeField from '../ui/RangeField.svelte';
@@ -122,6 +123,8 @@
 
   <JsonlSection />
 
+  <SnapshotsSection />
+
   {#if app.me?.admin}
     <section>
       <h2>Server</h2>
@@ -133,7 +136,11 @@
   <section>
     <h2>Account</h2>
     <p>Signed in as <b>{app.me?.handle}</b>{app.me?.admin ? ' (administrator)' : ''}.</p>
-    <button onclick={() => app.logout()}>Log out</button>
+    <div class="row">
+      <button onclick={() => app.open({ kind: 'devices' })}>Paired devices…</button>
+      <button onclick={() => app.logout()}>Log out</button>
+    </div>
+    <p class="muted">Pair a phone by scanning a QR code, and unpair devices you no longer use. Logging out on a paired device unpairs it.</p>
   </section>
 </div>
 

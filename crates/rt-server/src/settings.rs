@@ -122,8 +122,15 @@ pub async fn set(
     let changes = body
         .changes
         .into_iter()
-        .map(|c| Ok((parse_scope(&c.scope)?, c.key, c.value, c.base_rev)))
+        .map(|c| {
+            let scope = parse_scope(&c.scope)?;
+            crate::jsonl::refuse_setting(scope, &c.key, c.value.as_ref())?;
+            Ok((scope, c.key, c.value, c.base_rev))
+        })
         .collect::<ApiResult<Vec<_>>>()?;
+    let meaning_on = changes.iter().any(|(_, key, value, _)| {
+        key == crate::search::MEANING_KEY && value.as_ref() == Some(&Value::Bool(true))
+    });
     let device = device(&headers);
     let user_id = user.id;
     let outcome = state
@@ -145,6 +152,80 @@ pub async fn set(
                     Ok((SetResult { revs }, None))
                 },
             )
+        })
+        .await?;
+    if !outcome.replayed {
+        state.events.notify(user_id);
+        if meaning_on {
+            state.search_wake.notify_one();
+        }
+    }
+    Ok(Json(outcome.value))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ImportQuickReplies {
+    pub op_id: String,
+    /// Where the buttons go: `user`, `character:<id>`, `group:<id>` or
+    /// `chat:<id>`.
+    pub scope: String,
+    /// The set as SillyTavern exported it.
+    pub set: Value,
+    /// Names a set that has no name of its own, usually the file name.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct QuickRepliesImported {
+    pub name: String,
+    pub imported: usize,
+    /// Already imported earlier and left as they are.
+    pub unchanged: usize,
+    /// Imported entries that start with a slash command.
+    pub commands: usize,
+    /// Entries left out, with the reason.
+    pub skipped: Vec<String>,
+}
+
+/// `POST /api/quick-replies/import`: adds a SillyTavern Quick Reply set to
+/// one scope as new quick-reply keys. Existing keys are never replaced, and
+/// nothing in the set is run.
+pub async fn import_quick_replies(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    headers: HeaderMap,
+    Json(body): Json<ImportQuickReplies>,
+) -> ApiResult<Json<Value>> {
+    use rt_interop::st::quick_replies;
+
+    let scope = parse_scope(&body.scope)?;
+    if matches!(scope, Scope::Connection(_) | Scope::Preset(_)) {
+        return Err(ApiError::bad_request(
+            "quick replies belong to you, a character, a group or a chat; pick one of those",
+        ));
+    }
+    let set = quick_replies::parse_set(&body.set, body.name.as_deref().unwrap_or_default())
+        .map_err(|e| ApiError::bad_request(format!("This is not a Quick Reply set: {e}.")))?;
+    let device = device(&headers);
+    let user_id = user.id;
+    let target = format!("quick-replies/import/{scope}");
+    let outcome = state
+        .store
+        .write(Durability::Full, move |tx| {
+            sync::once(tx, user_id, &body.op_id, device.as_deref(), &target, || {
+                let stored = quick_replies::store_set(tx, user_id, scope, &set)?;
+                Ok((
+                    QuickRepliesImported {
+                        name: set.name.clone(),
+                        imported: stored.imported,
+                        unchanged: stored.unchanged,
+                        commands: stored.commands,
+                        skipped: set.skipped.clone(),
+                    },
+                    None,
+                ))
+            })
         })
         .await?;
     if !outcome.replayed {

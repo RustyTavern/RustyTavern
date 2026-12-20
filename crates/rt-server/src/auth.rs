@@ -5,10 +5,24 @@
 //! Two modes, chosen from the listen address:
 //! - Listening on localhost only: the `default` account works without a
 //!   password, so a single-user desktop install needs no setup. Once it has
-//!   a password, it must log in like everyone else.
+//!   a password, it must log in like everyone else. A request that carries a
+//!   proxy's headers did not come straight from this machine's browser, so
+//!   the passwordless account is closed to it (`via_proxy`).
 //! - Listening on any other address: every account must have a password and
 //!   every request needs a session. A reverse proxy on the same machine makes
-//!   remote requests look local, so the peer address is never trusted.
+//!   remote requests look local, so the peer address is never trusted, and
+//!   `--trust-proxy` (which says such a proxy exists) selects this mode even
+//!   on localhost.
+//!
+//! The session cookie is `Secure` whenever the browser reached us over
+//! HTTPS: always when the server holds the certificate itself, and behind a
+//! trusted proxy when it reports `X-Forwarded-Proto: https`. Forwarded
+//! headers are ignored unless `--trust-proxy` is set, because any client can
+//! send them.
+//!
+//! A paired device (OPS-12, `devices.rs`) carries a device token in the same
+//! cookie instead of a session token. It stays valid until the device is
+//! unpaired, the password changes or it has gone unused for 90 days.
 //!
 //! Cross-site request forgery: every request that changes state must carry
 //! the `x-rt-csrf` header. Browsers cannot add custom headers to cross-site
@@ -27,7 +41,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use rt_store::users::{self, Role, User};
-use rt_store::{Durability, Store};
+use rt_store::{Durability, Store, devices};
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
@@ -37,7 +51,7 @@ pub const LOCAL_USER: &str = "default";
 pub const SESSION_COOKIE: &str = "rt_session";
 pub const CSRF_HEADER: &str = "x-rt-csrf";
 const SESSION_SECS: i64 = 30 * 24 * 60 * 60;
-const FAILED_LOGIN_DELAY: Duration = Duration::from_millis(300);
+pub(crate) const FAILED_LOGIN_DELAY: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthMode {
@@ -55,11 +69,82 @@ impl AuthMode {
             AuthMode::Required
         }
     }
+
+    /// The mode for a listen address and transport. A trusted proxy in front
+    /// means other machines can reach a localhost listener, so it requires
+    /// passwords like any other open address.
+    pub fn for_listener(ip: IpAddr, transport: Transport) -> Self {
+        if transport.trust_proxy {
+            AuthMode::Required
+        } else {
+            Self::for_listen_addr(ip)
+        }
+    }
+}
+
+/// How requests reach the server, fixed at startup.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Transport {
+    /// The server answers HTTPS itself (`--tls-cert`, `--tls-key`).
+    pub tls: bool,
+    /// A reverse proxy sits in front and its forwarded headers are believed
+    /// (`--trust-proxy`). Off by default: without a proxy that overwrites
+    /// them, these headers are whatever the client chose to send.
+    pub trust_proxy: bool,
+}
+
+impl Transport {
+    /// Whether the browser's side of this request is HTTPS.
+    pub fn is_https(self, headers: &HeaderMap) -> bool {
+        self.tls || (self.trust_proxy && forwarded_proto(headers) == Some("https"))
+    }
+}
+
+/// The scheme the outermost proxy saw. Proxies that append give a list with
+/// the client-facing hop first.
+fn forwarded_proto(headers: &HeaderMap) -> Option<&str> {
+    let value = headers.get("x-forwarded-proto")?.to_str().ok()?;
+    value.split(',').next().map(str::trim)
+}
+
+/// Headers a reverse proxy adds to the requests it forwards. Tailscale Serve
+/// and Caddy send the `X-Forwarded-*` set, nginx whatever its config names.
+const PROXY_HEADERS: [&str; 6] = [
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-real-ip",
+    "via",
+];
+
+/// Whether a request shows signs of having passed through a proxy. A proxy
+/// on this machine makes requests from other machines arrive from loopback,
+/// so the passwordless local account must not answer them (issue #337). A
+/// client can only add these headers, which locks itself out; it cannot use
+/// them to get in. A proxy configured to send none of them is not detected.
+pub(crate) fn via_proxy(headers: &HeaderMap) -> bool {
+    PROXY_HEADERS.iter().any(|name| headers.contains_key(*name))
+}
+
+/// Who a request is, as far as `authenticate` can tell.
+enum Resolved {
+    User(Box<User>, Option<devices::Device>),
+    /// No session, and no passwordless local account to fall back on.
+    Nobody,
+    /// The passwordless local account would have answered, but the request
+    /// came through a proxy the server was not told about.
+    UntrustedProxy,
 }
 
 /// The user a request runs as, added by `authenticate`.
 #[derive(Debug, Clone)]
 pub struct CurrentUser(pub User);
+
+/// The paired device a request came from, or `None` for a password session
+/// or the local account. Added by `authenticate`.
+#[derive(Debug, Clone, Copy)]
+pub struct CurrentDevice(pub Option<i64>);
 
 /// Creates the `default` account on first start and refuses to listen
 /// beyond localhost while any account has no password.
@@ -76,9 +161,10 @@ pub async fn prepare(store: &Store, mode: AuthMode) -> anyhow::Result<()> {
         let open = store.read(users::without_password).await?;
         if !open.is_empty() {
             anyhow::bail!(
-                "RustyTavern is set to listen beyond this computer, but these accounts have no \
-                 password: {}. Set one with `rustytavern user passwd <name>`, or listen on \
-                 127.0.0.1 only.",
+                "RustyTavern is set to be reachable from other computers (it listens beyond \
+                 localhost or trusts a proxy), but these accounts have no password: {}. Set one \
+                 with `rustytavern user passwd <name>`, or listen on 127.0.0.1 only without \
+                 --trust-proxy.",
                 open.join(", ")
             );
         }
@@ -131,7 +217,7 @@ pub(crate) fn token_hash(token: &str) -> String {
     blake3::hash(token.as_bytes()).to_hex().to_string()
 }
 
-fn session_token(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn session_token(headers: &HeaderMap) -> Option<&str> {
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -143,18 +229,19 @@ fn session_token(headers: &HeaderMap) -> Option<&str> {
         .filter(|v| !v.is_empty())
 }
 
-fn session_cookie(token: &str, max_age: i64) -> HeaderValue {
+pub(crate) fn session_cookie(token: &str, max_age: i64, secure: bool) -> HeaderValue {
+    let secure = if secure { "; Secure" } else { "" };
     HeaderValue::from_str(&format!(
-        "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}"
+        "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
     ))
-    .expect("token is hex")
+    .expect("tokens are hex with an ASCII prefix")
 }
 
 pub fn api_error(status: StatusCode, error: &'static str, message: &str) -> Response {
     ApiError::new(status, error, message).into_response()
 }
 
-fn internal(e: impl std::fmt::Display) -> Response {
+pub(crate) fn internal(e: impl std::fmt::Display) -> Response {
     ApiError::internal(e).into_response()
 }
 
@@ -169,36 +256,87 @@ pub async fn authenticate(State(state): State<AppState>, mut req: Request, next:
             "This request is missing the x-rt-csrf header. Use the RustyTavern app or API client.",
         );
     }
-    if req.uri().path() == "/api/auth/login" {
+    // Logging in and trading a pairing code are how a client gets a user.
+    if matches!(req.uri().path(), "/api/auth/login" | "/api/auth/pair") {
         return next.run(req).await;
     }
 
-    let user = match resolve_user(&state, req.headers()).await {
-        Ok(user) => user,
+    let (user, device) = match resolve_user(&state, req.headers()).await {
+        Ok(Resolved::User(user, device)) => (*user, device),
+        Ok(Resolved::Nobody) => {
+            return api_error(
+                StatusCode::UNAUTHORIZED,
+                "auth_required",
+                "Log in to continue.",
+            );
+        }
+        Ok(Resolved::UntrustedProxy) => {
+            // Once per run: the owner reads the log, the visitor reads the
+            // response, and a scanner must not be able to flood the log.
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            WARNED.call_once(|| {
+                tracing::warn!(
+                    "refused a request that came through a proxy: the default account has no \
+                     password. Run `rustytavern user passwd default`, then start with --trust-proxy"
+                );
+            });
+            return api_error(
+                StatusCode::UNAUTHORIZED,
+                "proxy_untrusted",
+                "This request came through a proxy, and the account has no password, so it was refused. \
+                 Set a password for every account (rustytavern user passwd default), \
+                 then restart RustyTavern with --trust-proxy.",
+            );
+        }
         Err(e) => return internal(e),
     };
-    match user {
-        Some(user) => {
-            req.extensions_mut().insert(CurrentUser(user));
-            next.run(req).await
+    req.extensions_mut().insert(CurrentUser(user));
+    req.extensions_mut()
+        .insert(CurrentDevice(device.as_ref().map(|d| d.id)));
+    let renew = match device {
+        Some(d) if crate::devices::needs_touch(&d) => {
+            let id = d.id;
+            let touched = state
+                .store
+                .write(Durability::Normal, move |tx| devices::touch(tx, id))
+                .await;
+            if let Err(e) = touched {
+                tracing::warn!(error = %e, "could not record that a paired device was used");
+            }
+            // Sent again so the browser's copy lasts as long as the server's.
+            let secure = state.transport.is_https(req.headers());
+            session_token(req.headers())
+                .map(|t| session_cookie(t, crate::devices::COOKIE_SECS, secure))
         }
-        None => api_error(
-            StatusCode::UNAUTHORIZED,
-            "auth_required",
-            "Log in to continue.",
-        ),
+        _ => None,
+    };
+    let mut res = next.run(req).await;
+    // A handler that set the cookie itself (logout) wins.
+    if let Some(cookie) = renew
+        && !res.headers().contains_key(header::SET_COOKIE)
+    {
+        res.headers_mut().insert(header::SET_COOKIE, cookie);
     }
+    res
 }
 
-async fn resolve_user(state: &AppState, headers: &HeaderMap) -> rt_store::Result<Option<User>> {
+async fn resolve_user(state: &AppState, headers: &HeaderMap) -> rt_store::Result<Resolved> {
     if let Some(token) = session_token(headers) {
         let hash = token_hash(token);
-        if let Some(user) = state
+        if token.starts_with(crate::devices::TOKEN_PREFIX) {
+            let found = state
+                .store
+                .read(move |c| devices::device_user(c, &hash, crate::devices::IDLE_SECS))
+                .await?;
+            if let Some((user, device)) = found {
+                return Ok(Resolved::User(Box::new(user), Some(device)));
+            }
+        } else if let Some(user) = state
             .store
             .read(move |c| users::session_user(c, &hash))
             .await?
         {
-            return Ok(Some(user));
+            return Ok(Resolved::User(Box::new(user), None));
         }
     }
     if state.auth == AuthMode::Local {
@@ -206,9 +344,15 @@ async fn resolve_user(state: &AppState, headers: &HeaderMap) -> rt_store::Result
             .store
             .read(|c| users::by_handle(c, LOCAL_USER))
             .await?;
-        return Ok(local.filter(|u| !u.has_password));
+        if let Some(user) = local.filter(|u| !u.has_password) {
+            return Ok(if via_proxy(headers) {
+                Resolved::UntrustedProxy
+            } else {
+                Resolved::User(Box::new(user), None)
+            });
+        }
     }
-    Ok(None)
+    Ok(Resolved::Nobody)
 }
 
 #[derive(Debug, Deserialize)]
@@ -234,7 +378,11 @@ impl From<&User> for Me {
     }
 }
 
-pub async fn login(State(state): State<AppState>, Json(body): Json<Login>) -> Response {
+pub async fn login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Login>,
+) -> Response {
     let handle = body.handle.trim().to_ascii_lowercase();
     let lookup = state.store.read({
         let handle = handle.clone();
@@ -292,13 +440,27 @@ pub async fn login(State(state): State<AppState>, Json(body): Json<Login>) -> Re
         return internal(e);
     }
     let mut res = Json(Me::from(&user)).into_response();
-    res.headers_mut()
-        .insert(header::SET_COOKIE, session_cookie(&token, SESSION_SECS));
+    res.headers_mut().insert(
+        header::SET_COOKIE,
+        session_cookie(&token, SESSION_SECS, state.transport.is_https(&headers)),
+    );
     res
 }
 
-pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Some(token) = session_token(&headers) {
+/// Ends the session. On a paired device this unpairs it: logging out means
+/// the device should stop having access, and the token cannot be shown
+/// again to bring it back.
+pub async fn logout(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    axum::Extension(CurrentDevice(device)): axum::Extension<CurrentDevice>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(id) = device {
+        if let Err(e) = crate::devices::unpair(&state, user.id, id).await {
+            return internal(e);
+        }
+    } else if let Some(token) = session_token(&headers) {
         let hash = token_hash(token);
         if let Err(e) = state
             .store
@@ -309,8 +471,10 @@ pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Respon
         }
     }
     let mut res = StatusCode::NO_CONTENT.into_response();
-    res.headers_mut()
-        .insert(header::SET_COOKIE, session_cookie("", 0));
+    res.headers_mut().insert(
+        header::SET_COOKIE,
+        session_cookie("", 0, state.transport.is_https(&headers)),
+    );
     res
 }
 

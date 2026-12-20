@@ -32,6 +32,7 @@ cargo test --workspace
 npm --prefix web run check
 npm --prefix web test
 cargo run -p rt-perf --release -- check
+npm --prefix e2e ci && npm --prefix e2e test
 ```
 
 A first `cargo test --workspace` takes about 8 minutes of CPU on a cold cache. After a failure, rerun only the failing tests.
@@ -46,7 +47,7 @@ The binary is named `rustytavern`. A machine with no display needs `--headless`,
 cargo run -p rt-server -- --data-dir /tmp/rt-data --headless --port 8800
 ```
 
-It listens on `127.0.0.1` with one local admin account, `default`, and no password. Stop it with Ctrl+C or by its process id, never by name.
+It listens on `127.0.0.1` with one local admin account, `default`, and no password. That account does not answer requests that carry a proxy's headers (`X-Forwarded-For` and the like, see [https.md](https.md)), so leave those out of test requests. Stop it with Ctrl+C or by its process id, never by name.
 
 ```
 curl http://127.0.0.1:8800/api/health
@@ -122,7 +123,29 @@ curl -X POST -H 'x-rt-csrf: 1' --data-binary @card.png 'http://127.0.0.1:8800/ap
 
 **Other shapes.** The importer tests build small folders with groups, World Info, personas and presets: see `crates/rt-interop/tests/` for the file shapes to copy. Larger or odd images (APNG, big files) should be generated in the test that needs them, as `crates/rt-core/src/png.rs` tests do.
 
-**A model to talk to.** There is no real backend in the cloud. Cover generation in tests with `FakeKobold`. A live reply in a manually run server needs a KoboldCpp, Ollama or OpenAI-compatible endpoint you start yourself; if a task cannot be checked without one, say so in the PR and leave that check to the owner.
+**A model to talk to.** There is no real backend in the cloud. Cover generation in Rust tests with `FakeKobold`. For a manually run server, start the fake model server and add it under Connections:
+
+```
+node e2e/fake-model.mjs --kind kobold --port 5001      # KoboldCpp at http://127.0.0.1:5001
+node e2e/fake-model.mjs --kind openai --port 5002      # OpenAI-compatible at http://127.0.0.1:5002/v1
+```
+
+It streams a fixed reply a word at a time (`--reply`, `--delay-ms`). Only reply quality on a real model is left to the owner.
+
+**Search by meaning without the download.** `RUSTYTAVERN_TEST_EMBEDDER=hash` makes the server use a stand-in embedder (hashed character trigrams) instead of fetching the 130 MB model. It knows word stems, not meaning: use it to test the wiring, never to judge results.
+
+## End-to-end tests
+
+`e2e/` drives the real `rustytavern` binary on scratch data through a headless browser (Playwright) and plain HTTP. Each spec file seeds a synthetic SillyTavern folder (`e2e/lib/seed.ts`), imports it, starts its own server on a free port and stops it by process id; files run in parallel, tests inside one file run in order. CI runs them in the `e2e` job.
+
+```
+npm --prefix web run build && cargo build -p rt-server     # the suite uses target/debug/rustytavern (RT_BIN overrides)
+npm --prefix e2e ci
+npx --prefix e2e playwright install chromium               # once; skip where Chromium is preinstalled
+npm --prefix e2e test                                      # or: npx --prefix e2e playwright test tests/chat.spec.ts
+```
+
+A failed test keeps a trace and a screenshot in `e2e/test-results/` (`npx playwright show-trace <zip>`). Every feature a person can click or call ships with a test here: if a check would otherwise go into [checkpoints-runbook.md](checkpoints-runbook.md), write it as a test instead. Only checks that need the owner's real library, a real phone, Tailscale or a real model belong in the runbook.
 
 ## What cannot be checked here
 
@@ -130,7 +153,7 @@ Say so in the PR under "How to test" when a change touches one of these, and add
 
 - The desktop window and tray (needs a display; Servo needs its own build, see [desktop.md](desktop.md)).
 - A real phone: PWA install, camera, flaky networks, on-screen keyboard.
-- Real model backends and real card sites.
+- Real model backends (reply quality) and real card sites.
 - Behavior and speed on the owner's real library.
 
 ## Working rules

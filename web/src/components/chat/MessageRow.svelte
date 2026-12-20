@@ -5,8 +5,11 @@
   import { app, errText } from '../../lib/app.svelte';
   import type { Message } from '../../lib/api/types';
   import { reasoningOf, textOf, type ChatState } from '../../lib/chat/chat.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
   import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
   import LiveTextarea from './LiveTextarea.svelte';
+  import LoreUsed from './LoreUsed.svelte';
+  import MessageActions from './MessageActions.svelte';
   import MessageBody from './MessageBody.svelte';
   import Reasoning from './Reasoning.svelte';
 
@@ -26,6 +29,7 @@
   let draft = $state('');
   let saving = $state(false);
   let showActions = $state(false);
+  let showLore = $state(false);
 
   let draftLoaded = false;
   let editEl = $state<HTMLElement>();
@@ -76,7 +80,7 @@
   async function branch() {
     showActions = false;
     await chat.branchFrom(m);
-    app.toast('Branching here: what you send next starts a new branch. The old messages stay on their branch.');
+    app.toast(t('chat.message.branched'));
   }
 
   async function newChat() {
@@ -91,11 +95,10 @@
 
   async function del() {
     showActions = false;
-    if (confirm('Delete this message and everything after it on this branch?')) {
+    if (confirm(isLast ? t('chat.message.delConfirm') : t('chat.message.delFromConfirm'))) {
       const ids = await chat.deleteFrom(m);
       if (ids.length) {
-        const n = ids.length;
-        app.toast(`Deleted ${n} ${n === 1 ? 'message' : 'messages'}.`, 'info', { label: 'Undo', run: () => void chat.restoreMessages(ids) });
+        app.toast(t('chat.message.deleted', { count: ids.length }), 'info', { label: t('common.action.undo'), run: () => void chat.restoreMessages(ids) });
       }
     }
   }
@@ -106,38 +109,50 @@
   <div class="main">
     <header>
       <span class="name">{m.author_name}</span>
-      {#if m.hidden}<span class="tag" title="Not sent to the model">hidden</span>{/if}
-      {#if m.status === 'interrupted'}<span class="tag warn" title="The server stopped while writing this reply">interrupted</span>{/if}
-      {#if m.status === 'error'}<span class="tag err">error</span>{/if}
-      {#if m.status === 'queued'}<span class="tag">queued</span>{/if}
+      {#if m.hidden}<span class="tag" title={t('chat.message.status.hiddenHint')}>{t('chat.message.status.hidden')}</span>{/if}
+      {#if m.status === 'interrupted'}<span class="tag warn" title={t('chat.message.status.interruptedHint')}>{t('chat.message.status.interrupted')}</span>{/if}
+      {#if m.status === 'error'}<span class="tag err">{t('chat.message.status.error')}</span>{/if}
+      {#if m.status === 'queued'}<span class="tag">{t('chat.message.status.queued')}</span>{/if}
+      {#if m.lore_count}
+        <button class="tag lore" aria-expanded={showLore} title={t('chat.message.loreHint')} onclick={() => (showLore = !showLore)}>
+          {t('chat.message.lore', { count: m.lore_count })}
+        </button>
+      {/if}
       {#if m.siblings > 1}
-        <span class="nav" title="Branches">
-          <button class="icon" aria-label="Previous branch" disabled={m.sibling_index === 0} onclick={() => chat.switchBranch(m, -1)}>⟨</button>
-          branch {m.sibling_index + 1}/{m.siblings}
-          <button class="icon" aria-label="Next branch" disabled={m.sibling_index + 1 >= m.siblings} onclick={() => chat.switchBranch(m, 1)}>⟩</button>
+        <span class="nav" title={t('chat.branches.title')}>
+          <button class="icon" aria-label={t('chat.message.branchPrevious')} disabled={m.sibling_index === 0} onclick={() => chat.switchBranch(m, -1)}>⟨</button>
+          {t('chat.message.branchPosition', { index: m.sibling_index + 1, total: m.siblings })}
+          <button class="icon" aria-label={t('chat.message.branchNext')} disabled={m.sibling_index + 1 >= m.siblings} onclick={() => chat.switchBranch(m, 1)}>⟩</button>
         </span>
       {/if}
       <span class="spacer"></span>
       {#if !editing && !streaming}
-        <button class="icon" aria-label="Message actions" aria-expanded={showActions} onclick={() => (showActions = !showActions)}>⋯</button>
+        <button class="icon" aria-label={t('chat.message.actions')} title={t('chat.message.actions')} aria-expanded={showActions} onclick={() => (showActions = !showActions)}>⋯</button>
       {/if}
     </header>
     {#if showActions}
-      <div class="actions" {@attach closable(() => (showActions = false))}>
-        <button onclick={() => ((showActions = false), startEdit())}>Edit</button>
-        <button onclick={copy}>Copy</button>
-        {#if !isLast}<button onclick={branch}>Branch from here</button>{/if}
-        <button onclick={newChat}>New chat from here</button>
-        <button class="danger" onclick={del}>Delete from here</button>
+      <div {@attach closable(() => (showActions = false))}>
+        <MessageActions
+          hasLore={m.author_kind === 'character'}
+          loreShown={showLore}
+          {isLast}
+          onedit={() => ((showActions = false), startEdit())}
+          oncopy={copy}
+          onlore={() => ((showActions = false), (showLore = !showLore))}
+          onbranch={branch}
+          oncopychat={newChat}
+          ondelete={del}
+        />
       </div>
     {/if}
+    {#if showLore}<LoreUsed {m} />{/if}
     {#if reasoning}<Reasoning text={reasoning} streaming={streaming && !text} />{/if}
     {#if editing}
       <div class="edit" bind:this={editEl}>
-        <LiveTextarea bind:value={draft} maxRows={16} label="Edit message" oninput={(v) => saveDraft(`edit:${m.id}`, v)} />
+        <LiveTextarea bind:value={draft} maxRows={16} label={t('chat.message.editLabel')} oninput={(v) => saveDraft(`edit:${m.id}`, v)} />
         <div class="edit-actions">
-          <button onclick={cancel} disabled={saving}>Cancel</button>
-          <button class="primary" onclick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+          <button onclick={cancel} disabled={saving}>{t('common.action.cancel')}</button>
+          <button class="primary" onclick={save} disabled={saving}>{saving ? t('common.state.saving') : t('common.action.save')}</button>
         </div>
       </div>
     {:else if text || !streaming}
@@ -145,9 +160,9 @@
     {/if}
     {#if m.author_kind === 'character' && (m.swipe_count > 1 || isLast) && !streaming}
       <div class="swipes">
-        <button class="icon" aria-label="Previous swipe" disabled={m.active_swipe === 0} onclick={() => swipe(-1)}>‹</button>
+        <button class="icon" aria-label={t('terms.swipe.previous')} disabled={m.active_swipe === 0} onclick={() => swipe(-1)}>‹</button>
         <span class="muted">{m.active_swipe + 1}/{m.swipe_count}</span>
-        <button class="icon" aria-label={m.active_swipe + 1 >= m.swipe_count ? 'New swipe' : 'Next swipe'} disabled={!isLast && m.active_swipe + 1 >= m.swipe_count} onclick={() => swipe(1)}>›</button>
+        <button class="icon" aria-label={m.active_swipe + 1 >= m.swipe_count ? t('terms.swipe.new') : t('terms.swipe.next')} disabled={!isLast && m.active_swipe + 1 >= m.swipe_count} onclick={() => swipe(1)}>›</button>
       </div>
     {/if}
   </div>
@@ -165,9 +180,10 @@
   .tag { font-size: 11px; padding: 0 6px; border-radius: 6px; background: var(--panel-2); color: var(--muted); }
   .tag.warn { color: var(--quote); }
   .tag.err { color: var(--danger); }
+  .tag.lore { border: none; cursor: pointer; font-style: normal; line-height: inherit; padding: 0 6px; min-height: 0; }
+  .tag.lore:hover, .tag.lore[aria-expanded='true'] { color: var(--text); }
   .nav { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; }
   .spacer { flex: 1; }
-  .actions { display: flex; gap: 6px; margin: 4px 0 8px; flex-wrap: wrap; }
   .swipes { display: flex; align-items: center; gap: 4px; justify-content: flex-end; font-size: 13px; }
   .swipes button { font-size: 18px; }
   .edit { display: grid; gap: 6px; }

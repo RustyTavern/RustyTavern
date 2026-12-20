@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use rt_store::documents::{self, DocTable, NewPersona};
 use rt_store::library;
+use rt_store::rusqlite;
 use rt_store::{Durability, Store};
 use serde_json::{Map, Value};
 
@@ -172,6 +173,155 @@ fn read_text(path: &Path, rel: &str, report: &mut Report) -> Result<Option<Strin
             Ok(None)
         }
     }
+}
+
+/// The books SillyTavern's settings add to characters (World Info, "extra
+/// books"): avatar file stem to book names.
+fn extra_books(root: &Path) -> Vec<(String, Vec<String>)> {
+    let Some(settings) = std::fs::read(root.join("settings.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+    else {
+        return Vec::new();
+    };
+    let world = settings
+        .get("world_info_settings")
+        .and_then(|s| s.get("world_info"))
+        .or_else(|| settings.get("world_info"));
+    world
+        .and_then(|w| w.get("charLore"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.get("name")?.as_str()?.to_string();
+            let books = e
+                .get("extraBooks")?
+                .as_array()?
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect();
+            Some((name, books))
+        })
+        .collect()
+}
+
+fn text_at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
+    path.iter()
+        .try_fold(v, |v, k| v.get(k))?
+        .as_str()
+        .filter(|s| !s.is_empty())
+}
+
+/// Turns SillyTavern's book bindings into attachments (PRM-09): a card's
+/// linked book (`data.extensions.world`), a character's extra books from
+/// the settings and a chat's bound book (`chat_metadata.world_info`).
+/// Books are found by their file name under `worlds/`. Runs after the
+/// characters, chats and books are in; an attachment the user already
+/// changed or removed is left alone.
+pub async fn import_lore_links(
+    store: &Store,
+    user_id: i64,
+    folder: &StFolder,
+    report: &mut Report,
+) -> Result<(), ImportError> {
+    let extra = extra_books(folder.root());
+    let (attached, missing) = store
+        .write(Durability::Full, move |tx| {
+            use rt_core::settings::Scope;
+            // (scope, book name) pairs to attach.
+            let mut wanted: Vec<(Scope, String)> = Vec::new();
+            let characters: Vec<i64> = {
+                let mut st = tx.prepare(
+                    "SELECT ch.id FROM import_links il
+                     JOIN characters ch ON ch.id = il.entity_id AND ch.deleted_at IS NULL
+                     WHERE il.user_id = ?1 AND il.source = ?2 AND il.entity = 'character'
+                     ORDER BY ch.id",
+                )?;
+                st.query_map(rusqlite::params![user_id, SOURCE], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?
+            };
+            for id in characters {
+                let Some(v) = library::current_version(tx, id)? else {
+                    continue;
+                };
+                // Only cards that mention the field are parsed, so a large
+                // library stays quick.
+                let needle = br#""world""#;
+                if !v.card_json.windows(needle.len()).any(|w| w == needle) {
+                    continue;
+                }
+                let Ok(card) = serde_json::from_slice::<Value>(&v.card_json) else {
+                    continue;
+                };
+                if let Some(name) = text_at(&card, &["data", "extensions", "world"]) {
+                    wanted.push((Scope::Character(id), name.to_string()));
+                }
+            }
+            for (avatar, books) in &extra {
+                for ext in ["png", "PNG"] {
+                    let rel = format!("characters/{avatar}.{ext}");
+                    if let Some(l) = library::import_link(tx, user_id, SOURCE, &rel)? {
+                        for b in books {
+                            wanted.push((Scope::Character(l.entity_id), b.clone()));
+                        }
+                        break;
+                    }
+                }
+            }
+            {
+                let mut st = tx.prepare(
+                    "SELECT c.id, c.metadata FROM import_links il
+                     JOIN chats c ON c.id = il.entity_id AND c.deleted_at IS NULL
+                     WHERE il.user_id = ?1 AND il.source = ?2 AND il.entity = 'chat'
+                       AND instr(c.metadata, '\"world_info\"') > 0
+                     ORDER BY c.id",
+                )?;
+                let rows = st.query_map(rusqlite::params![user_id, SOURCE], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                })?;
+                for row in rows {
+                    let (id, header) = row?;
+                    let Ok(header) = serde_json::from_str::<Value>(&header) else {
+                        continue;
+                    };
+                    if let Some(name) = text_at(&header, &["chat_metadata", "world_info"]) {
+                        wanted.push((Scope::Chat(id), name.to_string()));
+                    }
+                }
+            }
+            let (mut attached, mut missing) = (0usize, 0usize);
+            for (scope, name) in wanted {
+                let rel = format!("worlds/{name}.json");
+                let book = library::import_link(tx, user_id, SOURCE, &rel)?.map(|l| l.entity_id);
+                let live = match book {
+                    Some(id) => rt_store::books::book(tx, user_id, id).is_ok(),
+                    None => false,
+                };
+                match book {
+                    Some(id) if live => {
+                        attached +=
+                            usize::from(rt_store::books::link_if_new(tx, user_id, id, scope)?);
+                    }
+                    // A book the user moved to the trash stays unattached.
+                    Some(_) => {}
+                    None => missing += 1,
+                }
+            }
+            Ok((attached, missing))
+        })
+        .await?;
+    report.lore_attachments = attached;
+    if missing > 0 {
+        report.notes.push(Skipped {
+            path: "worlds".into(),
+            reason: format!(
+                "{missing} characters or chats name a World Info book that is not in the worlds folder, so nothing was attached for them"
+            ),
+        });
+    }
+    Ok(())
 }
 
 pub async fn import_documents(

@@ -13,6 +13,7 @@ import type {
   Message,
   ChatEventPayload,
   ChatSummary,
+  ClaimPairing,
   Entry,
   Event,
   Me,
@@ -29,6 +30,14 @@ import { unread } from './chat/unread.svelte';
 import { library, type TagRuleEvent } from './library/library.svelte';
 import { EventClient, type ConnState } from './sync/events';
 import { outbox } from './sync/outbox';
+import { deviceLabel, pairCodeFromHash } from './devices/pairing';
+export interface SafeMode {
+  active: boolean;
+  reason: 'failed_starts' | 'requested' | null;
+  failed_starts: number;
+  limit: number;
+}
+
 import * as tabs from './tabs';
 import { Guards, type LeaveChoice } from './ui/leave';
 
@@ -52,6 +61,8 @@ function deviceId(): string {
 class App {
   phase = $state<Phase>('starting');
   me = $state<Me | null>(null);
+  /** Why the login screen is showing when it is not the plain case, such as a refused pairing code. */
+  loginNote = $state('');
   conn = $state<ConnState>('closed');
   /** False while the first connection is still being made, so the reconnect banner does not flash on every load. */
   connSettled = $state(false);
@@ -86,10 +97,14 @@ class App {
     outbox.onSettled((s) => {
       if (s.disposition.kind === 'refused' && s.error) this.toast(s.error.message, 'error');
     });
+    if (await this.claimPairing()) return;
     try {
       this.me = await http.get<Me>('/api/auth/me', { quietAuth: true });
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
+        // The server saw a proxy it was not told about: say how to fix it,
+        // because no password exists yet to log in with.
+        if (e.code === 'proxy_untrusted' && !this.loginNote) this.loginNote = e.message;
         this.phase = 'login';
         return;
       }
@@ -97,11 +112,46 @@ class App {
       if (e instanceof NetworkError) setTimeout(() => void this.start(), 3000);
       return;
     }
+    // Already signed in here, so there is no login screen to show the reason on.
+    if (this.loginNote) {
+      this.toast(this.loginNote, 'error');
+      this.loginNote = '';
+    }
     await this.enter();
+  }
+
+  /**
+   * Opened from a pairing link (OPS-12): trade the code for a sign-in.
+   * True when this page is now signed in or waiting to retry; false to
+   * carry on with the normal start, with `loginNote` saying why.
+   */
+  private async claimPairing(): Promise<boolean> {
+    const code = pairCodeFromHash(location.hash);
+    if (!code) return false;
+    const dropCode = () => history.replaceState(history.state, '', location.pathname + location.search);
+    try {
+      const body: ClaimPairing = { code, name: deviceLabel(navigator.userAgent) };
+      this.me = await http.post<Me>('/api/auth/pair', body, { quietAuth: true });
+    } catch (e) {
+      if (e instanceof NetworkError) {
+        // The code stays in the address so the retry can use it.
+        this.phase = 'offline';
+        setTimeout(() => void this.start(), 3000);
+        return true;
+      }
+      dropCode();
+      this.loginNote = errText(e);
+      return false;
+    }
+    // The code is spent; keep it out of the history and of a reload.
+    dropCode();
+    await this.enter();
+    return true;
   }
 
   async login(handle: string, password: string): Promise<void> {
     this.me = await http.post<Me>('/api/auth/login', { handle, password }, { quietAuth: true });
+    this.loginNote = '';
     if (this.events) {
       this.events.reconnect();
       outbox.wake();
@@ -139,7 +189,7 @@ class App {
       },
     });
     this.events.start(since);
-    await Promise.all([this.loadSettings(), this.loadChats(), this.loadQueue()]);
+    await Promise.all([this.loadSettings(), this.loadChats(), this.loadQueue(), this.loadSafeMode()]);
     this.syncTimeZone();
     if (this.chatsLoaded) {
       tabs.retainChats(this.tabSet, (id) => this.chats.some((c) => c.id === id));
@@ -150,12 +200,39 @@ class App {
 
   private retryDelay = 2000;
 
+  /**
+   * Safe mode (SYS-11): the server started in it after failed starts, or
+   * was asked to. Code that loads extensions or custom CSS must check
+   * `safeMode?.active` first and load nothing while it is set.
+   */
+  safeMode = $state<SafeMode | null>(null);
+
+  async loadSafeMode(): Promise<void> {
+    try {
+      this.safeMode = await http.get<SafeMode>('/api/safe-mode');
+    } catch {
+      // An older server has no safe mode.
+      this.safeMode = null;
+    }
+  }
+
+  async leaveSafeMode(): Promise<void> {
+    try {
+      this.safeMode = await http.post<SafeMode>('/api/safe-mode/leave', {});
+      this.toast('Safe mode is off. Reload the page to load extensions and custom CSS again.');
+    } catch (e) {
+      this.toast(errText(e), 'error');
+    }
+  }
+
   private async checkSession(): Promise<void> {
     try {
       await http.get<Me>('/api/auth/me');
       // The session is fine, so the server refused the stream for another
       // reason: try again, less often each time.
-      setTimeout(() => this.events?.reconnect(), this.retryDelay);
+      setTimeout(() => {
+        if (this.conn !== 'open') this.events?.reconnect();
+      }, this.retryDelay);
       this.retryDelay = Math.min(this.retryDelay * 2, 60_000);
     } catch {
       // A 401 already moved the phase to login.

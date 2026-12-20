@@ -221,6 +221,7 @@ Features to cover (detail in `FEATURES.md`): scene memories from a message range
 
 - `memory_books` attach to a chat, a character or a group. `memory_entries` are rows with content, keywords, the message range they cover, tier, source entries, the connection and prompt used, and a content hash.
 - Memory entries feed the **same** World Info engine as lorebooks (shared activation, depth, order, budget), and can be exported as an ST lorebook.
+- Lorebooks have a scope and a priority (PRM-09). Global books are the `lorebooks` setting; a book can also be attached to a character, a group or a chat (`lorebook_links`, one row per book and scope, with its own revision) and then applies only there, and a chat can turn off a book that would otherwise apply. Each book has a priority, which an attachment can replace for its scope. When the lore budget is short, entries of higher priority books are kept first and the entry rules decide inside a book. The rules are pure functions in `rt-prompt` (`lore::resolve_books`, `lore::activate`). A card's embedded book is not a stored book and is not affected.
 - "Hide summarized messages" is a prompt-builder rule ("exclude messages covered by an entry"), not a flag written into the chat.
 - All memory work runs as low-priority jobs in the generation queue: durable, resumable after restart, cancelable, visible in the queue panel. Job state has a retention policy, so a settings file can never grow from leftover checkpoints (the problem your PR #85 fixed in MemoryBooks).
 - Catch-up runs strictly ordered chunks, builds each prompt after the previous save, checks the target's content hash before saving, and skips chunks that report insufficient data (the behavior you designed in PR #84).
@@ -411,10 +412,10 @@ What this means for RustyTavern:
 - `rustytavern --headless` runs only the server (Docker, home server, Raspberry Pi).
 
 **Other targets:**
-- Phone: the same UI over LAN or Tailscale, installable as a PWA. Connect a phone by scanning a QR code shown on the desktop (OPS-12). Native mobile apps are an idea for later (OPS-11).
+- Phone: the same UI over LAN or Tailscale, installable as a PWA. Connect a phone by scanning a QR code shown on the desktop (OPS-12): the code holds the server address and a single-use pairing code that lasts five minutes, the phone trades it for a device token (stored hashed, like sessions), and paired devices are listed and can be unpaired. A device token ends when it is unpaired, the password changes or it goes unused for 90 days. Native mobile apps are an idea for later (OPS-11).
 - Docker image (static musl build, distroless base), `data/` as a volume.
 - **Security**: `Referrer-Policy: no-referrer`; user-entered endpoints (custom URLs, proxies, MCP) need per-origin approval, and an admin can restrict which hosts users may reach.
-- **Multi-user with passwords** from the start: argon2 password hashes, session cookies, CSRF protection, per-user data. Auth is required when listening beyond localhost. HTTPS via a supplied certificate or behind Caddy/Tailscale Serve.
+- **Multi-user with passwords** from the start: argon2 password hashes, session cookies, CSRF protection, per-user data. Auth is required when listening beyond localhost. HTTPS via a supplied certificate (`--tls-cert`, `--tls-key`) or behind Caddy, nginx or Tailscale Serve; forwarded headers count only with `--trust-proxy`, which also requires passwords on localhost (`docs/https.md`).
 - **ST interop**: `rustytavern import-st <path>` reads characters, chats, group chats, World Info, personas, presets, tags and `tag_map`, Tag Merger rules, MemoryBooks books and extension settings. Read-only on the ST folder, re-runnable, reports what it skipped. `export-st` writes the same data back out, and the JSONL destination (4.2) can keep chats live in an ST folder.
 - Release builds via GitHub Actions (cargo-dist) for Windows, macOS and Linux (x64/arm64).
 

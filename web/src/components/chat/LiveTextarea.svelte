@@ -1,12 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!--
   A textarea with live markdown coloring laid exactly over it (CHAT-07).
+  The coloring comes from the same formatter as posted messages (#356).
   The textarea stays the real input (caret, selection, IME, autocorrect);
   its own text is transparent and the colored copy shows through. Only
   colors differ in the copy, so every glyph sits where the caret expects.
 -->
 <script lang="ts">
   import { highlightLive } from '../../lib/chat/markdown';
+  import { fitHeight } from '../../lib/chat/autosize';
 
   interface Props {
     value: string;
@@ -36,13 +38,36 @@
 
   function grow() {
     if (!ta) return;
+    // Measured with the height unset, then set back if the box turns out
+    // not to be laid out, so a hidden tab keeps the size it had.
+    const before = ta.style.height;
     ta.style.height = 'auto';
     const line = parseFloat(getComputedStyle(ta).lineHeight) || 20;
-    const max = line * maxRows + 16;
-    ta.style.height = `${Math.min(ta.scrollHeight, max)}px`;
-    ta.style.overflowY = ta.scrollHeight > max ? 'auto' : 'hidden';
+    const fit = fitHeight(ta.scrollHeight, line, maxRows, ta.getClientRects().length > 0);
+    if (!fit) {
+      ta.style.height = before;
+      return;
+    }
+    ta.style.height = `${fit.height}px`;
+    ta.style.overflowY = fit.scroll ? 'auto' : 'hidden';
     syncScroll();
   }
+
+  // A box filled while hidden, or rewrapped by a new width, is sized again
+  // once it has a width to measure at. Only width changes count, so the
+  // height this sets does not trigger another pass.
+  $effect(() => {
+    if (!ta) return;
+    let width = -1;
+    const ro = new ResizeObserver(([entry]) => {
+      const w = entry?.contentRect.width ?? 0;
+      if (w === width) return;
+      width = w;
+      if (w > 0) grow();
+    });
+    ro.observe(ta);
+    return () => ro.disconnect();
+  });
 
   function syncScroll() {
     if (ta && mirror) mirror.scrollTop = ta.scrollTop;
@@ -59,7 +84,7 @@
 </script>
 
 <div class="live">
-  <div class="mirror" bind:this={mirror} aria-hidden="true">{@html html}</div>
+  <div class="mirror md src" bind:this={mirror} aria-hidden="true">{@html html}</div>
   <textarea
     bind:this={ta}
     bind:value
@@ -88,6 +113,8 @@
   textarea {
     position: relative; display: block; width: 100%; resize: none; background: transparent;
     color: transparent; caret-color: var(--text); border-color: var(--border); overflow-y: auto;
+    /* One line at least, whatever a measurement said. */
+    min-height: calc(1.45em + 18px);
   }
   textarea::placeholder { color: var(--muted); }
   textarea::selection { color: transparent; background: rgb(122 162 247 / 0.35); }

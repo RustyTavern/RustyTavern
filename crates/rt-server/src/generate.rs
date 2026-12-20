@@ -21,6 +21,7 @@ use rt_core::settings::Scope;
 use rt_gen::{Kind, TextRequest};
 use rt_prompt::{Format, Injection, Input, Reply, Role, Turn};
 use rt_store::generations::{self as gens, End, Enqueue, GenKind, GenView};
+use rt_store::lore_uses::{LoreUse, LoreWhy};
 use rt_store::{Durability, connections, library, personas, settings, users};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -176,6 +177,9 @@ struct Job {
     request: TextRequest,
     prompt_tokens: usize,
     built: rt_prompt::Built,
+    /// The lore entries in the prompt; `None` when the prompt was edited by
+    /// hand, since nothing says which entries the edit kept.
+    lore: Option<Vec<LoreUse>>,
 }
 
 impl Job {
@@ -208,6 +212,7 @@ impl Job {
             stop: self.request.stop.clone(),
             messages: self.built.messages.clone(),
             body: self.body(),
+            lore: self.lore.clone().unwrap_or_default(),
         }
         .redacted(self.target.key.as_deref())
     }
@@ -223,6 +228,7 @@ async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
         }
     };
     let tokens = job.prompt_tokens as i64;
+    let lore = job.lore.clone();
     // Variables that macros changed are kept for the next prompt. The
     // inspector builds prompts too but never saves these.
     if job.built.vars.is_some() || job.built.globals.is_some() {
@@ -254,7 +260,7 @@ async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
     match state
         .store
         .write(Durability::Full, move |tx| {
-            let started = gens::start(tx, id, Some(tokens))?;
+            let started = gens::start(tx, id, Some(tokens), lore.as_deref())?;
             if started && !sent.is_empty() {
                 gens::save_request(tx, id, &sent)?;
             }
@@ -400,91 +406,101 @@ fn card_text(card: &Option<CardJson>, key: &str) -> String {
 
 async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
     let gc = g.clone();
-    let (conn_view, user, history, card, char_name, persona, books, others, (vars, globals)) =
-        state
-            .store
-            .read(move |c| {
-                let conn_view = connections::get(c, gc.user_id, gc.connection_id)?;
-                let user = users::by_id(c, gc.user_id)?.ok_or_else(|| {
-                    rt_store::StoreError::NotFound(format!("User {}", gc.user_id))
-                })?;
-                let end = gens::history_end(c, &gc)?;
-                let history = gens::history(c, gc.chat_id, end)?;
-                // The speaker: the message's author, else the first member.
-                let speaker: Option<(i64, Option<i64>)> = c
-                    .query_row(
-                        "SELECT cm.character_id, cm.card_version_id FROM chat_members cm
+    let (
+        conn_view,
+        user,
+        history,
+        card,
+        (char_id, char_name),
+        persona,
+        books,
+        others,
+        (vars, globals),
+    ) = state
+        .store
+        .read(move |c| {
+            let conn_view = connections::get(c, gc.user_id, gc.connection_id)?;
+            let user = users::by_id(c, gc.user_id)?
+                .ok_or_else(|| rt_store::StoreError::NotFound(format!("User {}", gc.user_id)))?;
+            let end = gens::history_end(c, &gc)?;
+            let history = gens::history(c, gc.chat_id, end)?;
+            // The speaker: the message's author, else the first member.
+            let speaker: Option<(i64, Option<i64>)> = c
+                .query_row(
+                    "SELECT cm.character_id, cm.card_version_id FROM chat_members cm
                      WHERE cm.chat_id = ?1 AND cm.left_at_message_id IS NULL
                      ORDER BY cm.character_id = (SELECT author_id FROM messages WHERE id = ?2) DESC,
                               cm.muted, cm.position
                      LIMIT 1",
-                        rt_store::rusqlite::params![gc.chat_id, gc.message_id],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
-                    )
-                    .ok();
-                let version = match speaker {
-                    Some((_, Some(v))) => library::version(c, v)?,
-                    Some((ch, None)) => library::current_version(c, ch)?,
-                    None => None,
-                };
-                let name = version.as_ref().map(|v| v.name.clone()).unwrap_or_default();
-                let card = version.and_then(|v| CardJson::parse(v.card_json).ok());
-                let persona = personas::for_chat(c, gc.user_id, gc.chat_id)?;
-                let ids: Vec<i64> = setting(&gc.request, "lorebooks")
-                    .and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(Value::as_i64).collect())
-                    .unwrap_or_default();
-                let mut books = Vec::new();
-                for id in ids {
-                    let row: Option<(String, String)> = c
-                        .query_row(
-                            "SELECT name, data FROM lorebooks
-                         WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
-                            rt_store::rusqlite::params![id, gc.user_id],
-                            |r| Ok((r.get(0)?, r.get(1)?)),
-                        )
-                        .ok();
-                    books.extend(row);
+                    rt_store::rusqlite::params![gc.chat_id, gc.message_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .ok();
+            let version = match speaker {
+                Some((_, Some(v))) => library::version(c, v)?,
+                Some((ch, None)) => library::current_version(c, ch)?,
+                None => None,
+            };
+            let name = version.as_ref().map(|v| v.name.clone()).unwrap_or_default();
+            let card = version.and_then(|v| CardJson::parse(v.card_json).ok());
+            let persona = personas::for_chat(c, gc.user_id, gc.chat_id)?;
+            let ids: Vec<i64> = setting(&gc.request, "lorebooks")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_i64).collect())
+                .unwrap_or_default();
+            // The global books plus the ones attached to this chat, its
+            // group or its characters, minus the ones the chat turned off
+            // (PRM-09).
+            let books: Vec<crate::books::ChatBook> =
+                crate::books::for_chat(c, gc.user_id, gc.chat_id, &ids)?
+                    .into_iter()
+                    .filter(|b| b.active)
+                    .collect();
+            // The other members still in the chat: their names stop the
+            // reply, and their cards and books can join the prompt.
+            let mut others = Vec::new();
+            for m in rt_store::conversation::members(c, gc.chat_id)? {
+                if m.left_at_message_id.is_some() || Some(m.character_id) == speaker.map(|s| s.0) {
+                    continue;
                 }
-                // The other members still in the chat: their names stop the
-                // reply, and their cards and books can join the prompt.
-                let mut others = Vec::new();
-                for m in rt_store::conversation::members(c, gc.chat_id)? {
-                    if m.left_at_message_id.is_some()
-                        || Some(m.character_id) == speaker.map(|s| s.0)
-                    {
-                        continue;
-                    }
-                    let v = match m.card_version_id {
-                        Some(v) => library::version(c, v)?,
-                        None => library::current_version(c, m.character_id)?,
-                    };
-                    let card = v.and_then(|v| CardJson::parse(v.card_json).ok());
-                    others.push((m.name, card, m.include_card));
-                }
-                let to_map = |v: Option<Value>| -> std::collections::BTreeMap<String, String> {
-                    v.and_then(|v| serde_json::from_value(v).ok())
-                        .unwrap_or_default()
+                let v = match m.card_version_id {
+                    Some(v) => library::version(c, v)?,
+                    None => library::current_version(c, m.character_id)?,
                 };
-                let vars = (
-                    to_map(settings::value(
-                        c,
-                        gc.user_id,
-                        Scope::Chat(gc.chat_id),
-                        "variables",
-                    )?),
-                    to_map(settings::value(
-                        c,
-                        gc.user_id,
-                        Scope::User,
-                        "global_variables",
-                    )?),
-                );
-                Ok((
-                    conn_view, user, history, card, name, persona, books, others, vars,
-                ))
-            })
-            .await?;
+                let card = v.and_then(|v| CardJson::parse(v.card_json).ok());
+                others.push((m.name, card, m.include_card, m.character_id));
+            }
+            let to_map = |v: Option<Value>| -> std::collections::BTreeMap<String, String> {
+                v.and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default()
+            };
+            let vars = (
+                to_map(settings::value(
+                    c,
+                    gc.user_id,
+                    Scope::Chat(gc.chat_id),
+                    "variables",
+                )?),
+                to_map(settings::value(
+                    c,
+                    gc.user_id,
+                    Scope::User,
+                    "global_variables",
+                )?),
+            );
+            Ok((
+                conn_view,
+                user,
+                history,
+                card,
+                (speaker.map(|s| s.0), name),
+                persona,
+                books,
+                others,
+                vars,
+            ))
+        })
+        .await?;
     let kind = crate::connections::kind_of(&conn_view)?;
     let target = crate::connections::target_for(state, &user, &conn_view).await?;
 
@@ -564,22 +580,28 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
             role: Role::System,
         });
     }
-    // World Info: the card's own book, then the books the settings name.
+    // World Info: the card's own book, then the global and attached books.
+    // `origins` says which book each run of entries came from, so a reply
+    // can link back to them (PRM-08).
     let mut entries = Vec::new();
+    let mut origins: Vec<(usize, LoreOrigin<'_>)> = Vec::new();
     if let Some(book) = card.as_ref().and_then(|c| c.fields().get("character_book")) {
+        origins.push((entries.len(), LoreOrigin::Card(&char_name, char_id)));
         entries.extend(rt_prompt::lore::parse_book(&char_name, book));
     }
-    for (name, other, _) in &others {
+    for (name, other, _, id) in &others {
         if let Some(book) = other
             .as_ref()
             .and_then(|c| c.fields().get("character_book"))
         {
+            origins.push((entries.len(), LoreOrigin::Card(name, Some(*id))));
             entries.extend(rt_prompt::lore::parse_book(name, book));
         }
     }
-    for (name, data) in &books {
-        if let Ok(v) = serde_json::from_str::<Value>(data) {
-            entries.extend(rt_prompt::lore::parse_book(name, &v));
+    for b in &books {
+        if let Ok(v) = serde_json::from_str::<Value>(&b.data) {
+            origins.push((entries.len(), LoreOrigin::Book(&b.name, b.id)));
+            entries.extend(rt_prompt::lore::parse_book_at(&b.name, &v, b.priority));
         }
     }
     let mut scanned: Vec<String> = turns.iter().map(|t| t.text.clone()).collect();
@@ -602,6 +624,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         &rt_prompt::estimate_tokens,
         &mut || rand_percent(),
     );
+    let used = activated.used.clone();
     for (source, text, depth, role) in activated.depth.iter().cloned() {
         injections.push(Injection {
             source: format!("world info: {source}"),
@@ -642,8 +665,8 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         lore_after: activated.after,
         members: others
             .iter()
-            .filter(|(_, _, include)| *include)
-            .map(|(name, c, _)| (name.clone(), card_text(c, "description")))
+            .filter(|(_, _, include, _)| *include)
+            .map(|(name, c, _, _)| (name.clone(), card_text(c, "description")))
             .collect(),
         history: turns,
         injections,
@@ -667,8 +690,10 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         },
     };
     let mut built = rt_prompt::build(&input, &rt_prompt::estimate_tokens);
+    let mut lore = Some(lore_uses(&entries, &origins, &used));
     // A prompt the user edited in the inspector is sent exactly as written.
     if let Some(edited) = req.get("prompt").and_then(Value::as_str) {
+        lore = None;
         let tokens = rt_prompt::estimate_tokens(edited);
         built.segments = vec![rt_prompt::Segment {
             role: Role::User,
@@ -702,7 +727,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
             samplers,
             stop: {
                 let mut stop = built.stop.clone();
-                stop.extend(others.iter().map(|(name, _, _)| format!("\n{name}:")));
+                stop.extend(others.iter().map(|(name, _, _, _)| format!("\n{name}:")));
                 stop
             },
             key: format!("rustytavern-{}", g.id),
@@ -720,7 +745,52 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
                 .collect(),
         },
         built,
+        lore,
     })
+}
+
+/// Where a run of lore entries came from.
+#[derive(Clone, Copy)]
+enum LoreOrigin<'a> {
+    /// The book embedded in a character's card: the name and the character.
+    Card(&'a str, Option<i64>),
+    /// A lorebook from World Info: its name and id.
+    Book(&'a str, i64),
+}
+
+/// The record of the entries that fired, as stored with the reply and
+/// shown in the inspector. `origins` holds the first entry index of each
+/// book, in rising order.
+fn lore_uses(
+    entries: &[rt_prompt::lore::Entry],
+    origins: &[(usize, LoreOrigin<'_>)],
+    used: &[rt_prompt::lore::Used],
+) -> Vec<LoreUse> {
+    use rt_prompt::lore::Why;
+    used.iter()
+        .filter_map(|u| {
+            let e = entries.get(u.entry)?;
+            let (_, origin) = origins.iter().rev().find(|(start, _)| *start <= u.entry)?;
+            let (book, book_id, character_id) = match *origin {
+                LoreOrigin::Card(name, id) => (name, None, id),
+                LoreOrigin::Book(name, id) => (name, Some(id), None),
+            };
+            Some(LoreUse {
+                book: book.to_string(),
+                book_id,
+                character_id,
+                entry: e.label.clone(),
+                entry_id: e.id.clone(),
+                why: match u.why {
+                    Why::Keyword => LoreWhy::Keyword,
+                    Why::Constant => LoreWhy::Constant,
+                    Why::Recursion => LoreWhy::Recursion,
+                },
+                key: u.key.and_then(|k| e.keys.get(k)).cloned(),
+                via: u.via.and_then(|v| entries.get(v)).map(|v| v.source.clone()),
+            })
+        })
+        .collect()
 }
 
 /// A number in `[0, 100)` for World Info probability rolls. Not for
@@ -999,6 +1069,8 @@ pub struct Preview {
     pub diff: Option<Vec<rt_prompt::SegmentDiff>>,
     /// The generation whose request `diff` compares against.
     pub previous_generation_id: Option<i64>,
+    /// The lore entries in this prompt and why each one fired (PRM-08).
+    pub lore: Vec<LoreUse>,
 }
 
 impl Preview {
@@ -1023,6 +1095,7 @@ impl Preview {
             segments: sent.segments,
             diff,
             previous_generation_id,
+            lore: sent.lore,
         })
     }
 }
@@ -1126,6 +1199,30 @@ pub async fn preview(
         exact_tokens,
         previous.as_ref(),
     )?))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LoreQuery {
+    /// The swipe to look at; the active one by default.
+    pub swipe: Option<i64>,
+}
+
+/// `GET /api/messages/{id}/lore?swipe=`: the lore entries that were in the
+/// prompt of a reply (PRM-08). `recorded` is false for replies made before
+/// this was kept; that is not an error.
+pub async fn message_lore(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path(id): Path<i64>,
+    Query(q): Query<LoreQuery>,
+) -> ApiResult<Json<rt_store::lore_uses::SwipeLore>> {
+    let uid = user.id;
+    Ok(Json(
+        state
+            .store
+            .read(move |c| rt_store::lore_uses::for_swipe(c, uid, id, q.swipe))
+            .await?,
+    ))
 }
 
 /// `POST /api/chats/{id}/generate`

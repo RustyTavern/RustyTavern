@@ -54,6 +54,53 @@ export type SetResult = { revs: Array<number>, };
 
 export type SettingEvent = { scope: string, key: string, value: unknown, rev: number, };
 
+export type QuickReply = { label: string, 
+/**
+ * What the button sends, or a slash command when it starts with `/`.
+ */
+text: string, 
+/**
+ * Hover text.
+ */
+title?: string, 
+/**
+ * Position among the buttons of its scope, lowest first.
+ */
+order: number, 
+/**
+ * False puts the text in the message box instead of sending it.
+ */
+send: boolean, 
+/**
+ * Kept, but not shown by the message box.
+ */
+hidden?: boolean, 
+/**
+ * `st` for an entry imported from a SillyTavern Quick Reply set.
+ */
+origin?: string, 
+/**
+ * The set an imported entry came from.
+ */
+set?: string, 
+/**
+ * SillyTavern fields with no equivalent here (run on startup and the
+ * like). Kept for export; never acted on.
+ */
+st?: Record<string, unknown>, };
+
+export type ImportQuickReplies = { op_id: string, scope: string, 
+/**
+ * The set as SillyTavern exported it.
+ */
+set: unknown, name?: string, };
+
+export type QuickRepliesImported = { name: string, imported: number, unchanged: number, 
+/**
+ * Imported entries that start with a slash command.
+ */
+commands: number, skipped: Array<string>, };
+
 export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "persona" | "preset" | "connection";
 
 export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };
@@ -65,6 +112,44 @@ export type Approval = { origin: string, all_users: boolean, by_admin: boolean, 
 export type ApproveEndpoint = { op_id: string, url: string, all_users: boolean, };
 
 export type RevokeEndpoint = { op_id: string, origin: string, all_users: boolean, };
+
+export type Device = { id: number, name: string, created_at: number, last_seen_at: number, 
+/**
+ * The device this request came from.
+ */
+current: boolean, };
+
+export type Reach = { 
+/**
+ * The server only listens on this computer, so no phone can open it.
+ */
+loopback_only: boolean, 
+/**
+ * Network addresses such as `http://192.168.1.20:8800`. May be empty.
+ */
+origins: Array<string>, };
+
+export type DeviceList = { devices: Array<Device>, reach: Reach, };
+
+export type PairingCode = { code: string, expires_at: number, 
+/**
+ * Seconds until it expires, by the server's clock.
+ */
+expires_in: number, reach: Reach, };
+
+export type ClaimPairing = { code: string, 
+/**
+ * What to call the device in the list.
+ */
+name: string, };
+
+export type RevokeDevice = { op_id: string, };
+
+export type DeviceEvent = { 
+/**
+ * `paired` or `revoked`.
+ */
+op: string, id: number, name?: string, };
 
 export type ChatKind = "solo" | "group";
 
@@ -97,7 +182,12 @@ export type Message = { id: number, chat_id: number, parent_id: number | null, a
 /**
  * Live messages with the same parent (branches), this one included.
  */
-siblings: number, sibling_index: number, };
+siblings: number, sibling_index: number, 
+/**
+ * Lore entries in the prompt of the active swipe. Absent when that was
+ * not recorded (older replies, hand-written messages).
+ */
+lore_count?: number, };
 
 export type ChatView = { id: number, kind: ChatKind, group_id: number | null, title: string, rev: number, head_message_id: number | null, created_at: number, updated_at: number, members: Array<Member>, messages: Array<Message>, 
 /**
@@ -443,7 +533,45 @@ diff: Array<SegmentDiff> | null,
 /**
  * The generation whose request `diff` compares against.
  */
-previous_generation_id: number | null, };
+previous_generation_id: number | null, 
+/**
+ * The lore entries in this prompt and why each one fired.
+ */
+lore: Array<LoreUse>, };
+
+export type LoreWhy = "keyword" | "constant" | "recursion";
+
+export type LoreUse = { 
+/**
+ * The book's name when the reply was made.
+ */
+book: string, 
+/**
+ * The lorebook, for books in World Info.
+ */
+book_id?: number, 
+/**
+ * The character, for a book embedded in a card.
+ */
+character_id?: number, entry: string, 
+/**
+ * The entry's key in a lorebook, or its index in a card's book.
+ */
+entry_id: string, why: LoreWhy, 
+/**
+ * The key that matched.
+ */
+key?: string, 
+/**
+ * For recursion: the entry whose text held the key.
+ */
+via?: string, };
+
+export type MessageLore = { 
+/**
+ * False for replies made before this was recorded.
+ */
+recorded: boolean, entries: Array<LoreUse>, };
 
 export type SegmentChange = "same" | "added" | "removed" | "changed";
 
@@ -471,7 +599,7 @@ sent_at: number, request: PromptPreview, };
 
 export type Typing = { name: string, active: boolean, };
 
-export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" };
+export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" };
 
 export type TabSet = { tabs: Array<TabTarget>, 
 /**

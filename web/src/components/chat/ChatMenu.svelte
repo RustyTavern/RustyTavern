@@ -8,6 +8,7 @@
   import type { ChatState } from '../../lib/chat/chat.svelte';
   import { tabOverrides } from '../../lib/settings/tabOverrides.svelte';
   import { search } from '../../lib/chat/search.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
   import BranchTree from './BranchTree.svelte';
   import TabTweaks from './TabTweaks.svelte';
 
@@ -55,7 +56,7 @@
 
   async function rename() {
     open = false;
-    const title = prompt('Chat name', chat.title)?.trim();
+    const title = prompt(t('chat.menu.renamePrompt'), chat.title)?.trim();
     if (!title || title === chat.title) return;
     try {
       await chat.rename(title);
@@ -77,28 +78,28 @@
 </script>
 
 {#if personas.length > 0}
-  <label class="persona" title="Who you are in this chat">
-    <span class="muted">As</span>
-    <select value={chosen === null ? '' : String(chosen)} onchange={(e) => setPersona(e.currentTarget.value)} aria-label="Speak as persona">
-      <option value="">{current && chosen === null ? `${current.name} (default)` : 'Default'}</option>
+  <label class="persona" title={t('chat.persona.hint')}>
+    <span class="muted">{t('chat.persona.as')}</span>
+    <select value={chosen === null ? '' : String(chosen)} onchange={(e) => setPersona(e.currentTarget.value)} aria-label={t('chat.persona.label')}>
+      <option value="">{current && chosen === null ? t('chat.persona.defaultNamed', { name: current.name }) : t('chat.persona.default')}</option>
       {#each personas as p (p.id)}<option value={String(p.id)}>{p.name}</option>{/each}
     </select>
   </label>
 {/if}
 {#if tweaks}
-  <button class="tweak" onclick={() => (showTweaks = true)} title="Sampler values only this tab uses">{tweaks} tab {tweaks === 1 ? 'tweak' : 'tweaks'}</button>
+  <button class="tweak" onclick={() => (showTweaks = true)} title={t('chat.menu.tweaksHint')}>{t('chat.menu.tweaks', { count: tweaks })}</button>
 {/if}
 <div class="wrap">
-  <button class="icon" aria-label="Chat menu" aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>⋯</button>
+  <button class="icon" aria-label={t('chat.menu.label')} aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>⋯</button>
   {#if open}
     <div class="menu" role="menu" {@attach closable(() => (open = false))}>
-      <button role="menuitem" onclick={() => ((open = false), search.open({ kind: 'chat', id: chat.id, title: app.chatTitle(chat.id) }))}>Search this chat…</button>
-      <button role="menuitem" onclick={rename}>Rename…</button>
-      <button role="menuitem" onclick={duplicate}>Make a copy</button>
-      <button role="menuitem" onclick={() => ((open = false), (showTree = true))}>Branches…</button>
-      <button role="menuitem" onclick={() => ((open = false), (showTweaks = true))}>Try in this tab…</button>
-      <a role="menuitem" href="/api/chats/{chat.id}/export?format=st-jsonl" download onclick={() => (open = false)} title="The branch you are on, with every swipe">Export for SillyTavern (.jsonl)</a>
-      <a role="menuitem" href="/api/chats/{chat.id}/export?format=json" download onclick={() => (open = false)}>Export as RustyTavern JSON</a>
+      <button role="menuitem" onclick={() => ((open = false), search.open({ kind: 'chat', id: chat.id, title: app.chatTitle(chat.id) }))}>{t('chat.menu.search')}</button>
+      <button role="menuitem" onclick={rename}>{t('chat.menu.rename')}</button>
+      <button role="menuitem" onclick={duplicate}>{t('chat.menu.copy')}</button>
+      <button role="menuitem" onclick={() => ((open = false), (showTree = true))}>{t('chat.branches.menu')}</button>
+      <button role="menuitem" onclick={() => ((open = false), (showTweaks = true))}>{t('chat.menu.tryInTab')}</button>
+      <a role="menuitem" href="/api/chats/{chat.id}/export?format=st-jsonl" download onclick={() => (open = false)} title={t('terms.swipe.exportHint')}>{t('chat.menu.exportSt')}</a>
+      <a role="menuitem" href="/api/chats/{chat.id}/export?format=json" download onclick={() => (open = false)}>{t('chat.menu.exportJson')}</a>
     </div>
   {/if}
 </div>

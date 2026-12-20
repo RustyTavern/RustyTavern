@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Words and actions shared by every screen. A button that does the same thing
+// in two places uses the same key here.
+
+export const common = {
+  action: {
+    cancel: 'Cancel',
+    close: 'Close',
+    delete: 'Delete',
+    dismiss: 'Dismiss',
+    edit: 'Edit',
+    retry: 'Try again',
+    save: 'Save',
+    undo: 'Undo',
+  },
+  state: {
+    loading: 'Loading…',
+    saving: 'Saving…',
+  },
+  error: {
+    network: 'Could not reach the RustyTavern server. Check the connection; your change is kept and will be sent again.',
+  },
+} as const;

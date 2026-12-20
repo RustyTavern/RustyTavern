@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The English catalog: the source every other locale is checked against.
+// One file per screen area under en/ keeps parallel changes apart.
+
+import type { Tree } from './types';
+import { chat } from './en/chat';
+import { commands } from './en/commands';
+import { common } from './en/common';
+import { settings } from './en/settings';
+import { shell } from './en/shell';
+import { terms } from './en/terms';
+
+export const en = {
+  common,
+  terms,
+  shell,
+  chat,
+  commands,
+  settings,
+} as const satisfies Tree;
