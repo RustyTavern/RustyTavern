@@ -3,6 +3,7 @@
 //! HTTP API for RustyTavern.
 
 pub mod auth;
+pub mod chats;
 pub mod error;
 pub mod events;
 pub mod net;
@@ -112,6 +113,42 @@ pub fn router(state: AppState) -> Router {
         .route("/api/endpoints", get(net::list))
         .route("/api/endpoints/approve", post(net::approve))
         .route("/api/endpoints/revoke", post(net::revoke))
+        .route("/api/chats", get(chats::list).post(chats::create))
+        .route("/api/chats/{id}", get(chats::get))
+        .route("/api/chats/{id}/tree", get(chats::tree))
+        .route("/api/chats/{id}/rename", post(chats::rename))
+        .route("/api/chats/{id}/duplicate", post(chats::duplicate))
+        .route("/api/chats/{id}/messages", post(chats::send))
+        .route(
+            "/api/chats/{id}/messages/delete",
+            post(chats::delete_messages),
+        )
+        .route(
+            "/api/chats/{id}/messages/restore",
+            post(chats::restore_messages),
+        )
+        .route("/api/chats/{id}/head", post(chats::head))
+        .route("/api/chats/{id}/persona", get(chats::chat_persona))
+        .route("/api/messages/{id}", get(chats::get_message))
+        .route("/api/messages/{id}/edit", post(chats::edit))
+        .route("/api/messages/{id}/swipe", post(chats::select_swipe))
+        .route("/api/messages/{id}/swipes", post(chats::add_swipe))
+        .route(
+            "/api/messages/{id}/swipes/delete",
+            post(chats::delete_swipe),
+        )
+        .route("/api/messages/{id}/swipes/{index}", get(chats::get_swipe))
+        .route(
+            "/api/personas",
+            get(chats::list_personas).post(chats::create_persona),
+        )
+        .route("/api/personas/{id}/update", post(chats::update_persona))
+        .route(
+            "/api/personas/{id}/avatar",
+            post(chats::persona_avatar).layer(axum::extract::DefaultBodyLimit::max(
+                chats::MAX_AVATAR_BYTES,
+            )),
+        )
         .route("/api/trash", get(trash::list))
         .route("/api/trash/delete", post(trash::delete))
         .route("/api/trash/restore", post(trash::restore))
