@@ -563,3 +563,67 @@ pub fn set_watch(
     }
     library::emit_character(conn, user_id, character_id, "edited")
 }
+
+/// Characters without a source, with their current card JSON, for
+/// finding the ids their cards carry (LIB-12).
+pub fn unlinked(conn: &Connection, user_id: i64) -> Result<Vec<(i64, String, Vec<u8>)>> {
+    let mut st = conn.prepare(
+        "SELECT c.id, v.name, v.card_json FROM characters c
+         JOIN card_versions v ON v.id = c.current_version_id
+         WHERE c.user_id = ?1 AND c.deleted_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM sources s WHERE s.character_id = c.id)
+         ORDER BY c.id",
+    )?;
+    let rows = st.query_map(params![user_id], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, Vec<u8>>(2)?,
+        ))
+    })?;
+    rows.map(|r| {
+        let (id, name, json) = r?;
+        Ok((id, name, decompress(&json)?))
+    })
+    .collect()
+}
+
+/// Links a character you already have to its source. The current version
+/// is taken as what the source last sent, so the first check offers an
+/// update only if the source has changed since. The first check is spread
+/// over the coming interval, so a whole library linked at once does not
+/// come due on the same day. False when the character already has a
+/// source (it is left as it is).
+pub fn link_existing(
+    conn: &Connection,
+    user_id: i64,
+    character_id: i64,
+    kind: &str,
+    remote_id: &str,
+    url: &str,
+) -> Result<bool> {
+    let interval = user_interval(conn, user_id)?;
+    let spread = (character_id.unsigned_abs().wrapping_mul(2_654_435_761) % interval as u64) as i64;
+    let now = now_secs();
+    let n = conn.execute(
+        "INSERT INTO sources (character_id, kind, remote_id, url, last_checked, created_at,
+                              remote_card, remote_image)
+         SELECT c.id, ?3, ?4, ?5, ?6, ?7, v.card_json, v.image_hash
+         FROM characters c JOIN card_versions v ON v.id = c.current_version_id
+         WHERE c.id = ?1 AND c.user_id = ?2 AND c.deleted_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM sources s WHERE s.character_id = c.id)",
+        params![
+            character_id,
+            user_id,
+            kind,
+            remote_id,
+            url,
+            now - spread,
+            now
+        ],
+    )?;
+    if n == 1 {
+        library::emit_character(conn, user_id, character_id, "edited")?;
+    }
+    Ok(n == 1)
+}
