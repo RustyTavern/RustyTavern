@@ -183,6 +183,70 @@ pub struct Approval {
     pub created_at: i64,
 }
 
+// ---- paired devices ---------------------------------------------------------
+
+/// A device paired by QR code (OPS-12).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Device {
+    pub id: i64,
+    pub name: String,
+    pub created_at: i64,
+    pub last_seen_at: i64,
+    /// The device this request came from.
+    pub current: bool,
+}
+
+/// Where another device can reach the server.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Reach {
+    /// The server only listens on this computer, so no phone can open it.
+    pub loopback_only: bool,
+    /// Network addresses such as `http://192.168.1.20:8800`. May be empty.
+    pub origins: Vec<String>,
+}
+
+/// `GET /api/devices`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct DeviceList {
+    pub devices: Vec<Device>,
+    pub reach: Reach,
+}
+
+/// `POST /api/devices/pair`: a single-use code, shown once.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PairingCode {
+    pub code: String,
+    pub expires_at: i64,
+    /// Seconds until it expires, by the server's clock.
+    pub expires_in: i64,
+    pub reach: Reach,
+}
+
+/// `POST /api/auth/pair`: trades a pairing code for a signed-in device.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ClaimPairing {
+    pub code: String,
+    /// What to call the device in the list.
+    pub name: String,
+}
+
+/// `POST /api/devices/{id}/revoke`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct RevokeDevice {
+    pub op_id: String,
+}
+
+/// Payload of a `device` event.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct DeviceEvent {
+    /// `paired` or `revoked`.
+    pub op: String,
+    pub id: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct ApproveEndpoint {
     pub op_id: String,

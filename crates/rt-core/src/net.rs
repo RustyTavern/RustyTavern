@@ -4,7 +4,7 @@
 //! The server makes these requests on a user's behalf, so it must not become
 //! a way to reach things only the server can reach.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AddrClass {
@@ -73,6 +73,31 @@ fn classify_v6(ip: Ipv6Addr) -> AddrClass {
     }
 }
 
+/// The addresses another device on the network can open to reach a server
+/// listening on `listen`, as origins such as `http://192.168.1.20:8800`
+/// (OPS-12 puts one in the pairing QR code). `outbound` is this machine's
+/// address on its default route, used when the server listens on every
+/// interface. Empty when no other device can reach it: loopback only, or
+/// every interface with no usable network address.
+pub fn reachable_origins(listen: SocketAddr, outbound: Option<IpAddr>) -> Vec<String> {
+    let ip = if listen.ip().is_unspecified() {
+        match outbound {
+            Some(ip) => ip,
+            None => return Vec::new(),
+        }
+    } else {
+        listen.ip()
+    };
+    let ip = match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
+        v4 => v4,
+    };
+    if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() {
+        return Vec::new();
+    }
+    vec![format!("http://{}", SocketAddr::new(ip, listen.port()))]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,5 +125,26 @@ mod tests {
         assert_eq!(c("8.8.8.8"), AddrClass::Public);
         assert_eq!(c("2606:4700::1111"), AddrClass::Public);
         assert_eq!(c("172.32.0.1"), AddrClass::Public);
+    }
+
+    #[test]
+    fn origins_a_phone_can_reach() {
+        let lan = Some("192.168.1.20".parse().unwrap());
+        let o = |listen: &str, outbound| reachable_origins(listen.parse().unwrap(), outbound);
+        assert_eq!(o("127.0.0.1:8800", lan), Vec::<String>::new());
+        assert_eq!(o("[::1]:8800", lan), Vec::<String>::new());
+        assert_eq!(o("0.0.0.0:8800", lan), ["http://192.168.1.20:8800"]);
+        assert_eq!(o("[::]:8800", lan), ["http://192.168.1.20:8800"]);
+        assert_eq!(o("0.0.0.0:8800", None), Vec::<String>::new());
+        assert_eq!(
+            o("0.0.0.0:8800", Some("127.0.0.1".parse().unwrap())),
+            Vec::<String>::new()
+        );
+        assert_eq!(o("10.0.0.5:9000", None), ["http://10.0.0.5:9000"]);
+        assert_eq!(
+            o("[fd00::5]:8800", None),
+            ["http://[fd00::5]:8800"],
+            "an IPv6 address needs brackets to be a valid link"
+        );
     }
 }
