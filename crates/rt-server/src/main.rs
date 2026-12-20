@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 
 use anyhow::Context;
 use clap::Parser;
@@ -18,6 +19,10 @@ struct Args {
 
     #[arg(long, default_value_t = 8800)]
     port: u16,
+
+    /// Folder for the database, images and backups.
+    #[arg(long, default_value = "data")]
+    data_dir: PathBuf,
 }
 
 #[tokio::main]
@@ -29,6 +34,9 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let args = Args::parse();
+    let store = rt_store::Store::open(&args.data_dir)
+        .with_context(|| format!("could not open the database in {}", args.data_dir.display()))?;
+    tracing::info!(data_dir = %store.data_dir().display(), "database ready");
     let addr = SocketAddr::new(args.host, args.port);
     let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| {
         format!("could not listen on {addr}; is another program using that port? Try --port")
