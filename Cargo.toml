@@ -14,6 +14,7 @@ publish = false
 rt-core = { path = "crates/rt-core" }
 rt-store = { path = "crates/rt-store" }
 rt-interop = { path = "crates/rt-interop" }
+rt-gen = { path = "crates/rt-gen" }
 
 anyhow = "1"
 axum = "0.8"
