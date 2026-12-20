@@ -71,6 +71,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      # Nobody attaches a debugger to a CI test binary, and a failed test
+      # still prints its file and line. Without debug info the test
+      # binaries compile and link faster (most on Windows, where each one
+      # writes a PDB) and the cache is smaller.
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       # actions/checkout cannot fetch SHA-256 repositories yet
       # (actions/checkout#1843), and this repository uses SHA-256.
