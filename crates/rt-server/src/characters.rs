@@ -24,6 +24,10 @@ pub struct ListQuery {
     pub q: Option<String>,
     /// Only characters with this tag id.
     pub tag: Option<i64>,
+    /// Comma-separated tag ids that must all be on a character.
+    pub tags: Option<String>,
+    /// Comma-separated tag ids a character must not have.
+    pub not_tags: Option<String>,
     pub favorite: Option<bool>,
     /// `created` (default, newest first), `name`, `last_chat`, `chats`.
     pub sort: Option<String>,
@@ -47,10 +51,21 @@ pub fn filter(mut all: Vec<ListEntry>, q: &ListQuery) -> (usize, Vec<ListEntry>)
             .split_whitespace()
             .map(str::to_lowercase)
             .collect();
+    let ids = |s: &Option<String>| -> Vec<i64> {
+        s.as_deref()
+            .unwrap_or("")
+            .split(',')
+            .filter_map(|x| x.trim().parse().ok())
+            .collect()
+    };
+    let mut want = ids(&q.tags);
+    want.extend(q.tag);
+    let avoid = ids(&q.not_tags);
     all.retain(|e| {
         let hay = format!("{} {}", e.name, e.creator.as_deref().unwrap_or("")).to_lowercase();
         words.iter().all(|w| hay.contains(w))
-            && q.tag.is_none_or(|t| e.tags.contains(&t))
+            && want.iter().all(|t| e.tags.contains(t))
+            && !avoid.iter().any(|t| e.tags.contains(t))
             && q.favorite.is_none_or(|f| e.favorite == f)
     });
     match q.sort.as_deref() {
@@ -65,7 +80,7 @@ pub fn filter(mut all: Vec<ListEntry>, q: &ListQuery) -> (usize, Vec<ListEntry>)
     (total, all.drain(offset..end).collect())
 }
 
-/// `GET /api/characters?q=&tag=&favorite=&sort=&offset=&limit=`
+/// `GET /api/characters?q=&tags=&not_tags=&favorite=&sort=&offset=&limit=`
 pub async fn list(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
@@ -439,4 +454,138 @@ pub async fn export(
         h.insert(header::CONTENT_DISPOSITION, v);
     }
     Ok((h, bytes).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TagBody {
+    pub op_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub folder: bool,
+    pub color: Option<String>,
+    pub color2: Option<String>,
+}
+
+/// `POST /api/tags {op_id, name, folder?, color?, color2?}`
+pub async fn create_tag(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    headers: HeaderMap,
+    Json(b): Json<TagBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        "tags/new".into(),
+        move |tx| {
+            let tag = rt_store::tags::create(
+                tx,
+                uid,
+                &b.name,
+                b.folder,
+                b.color.as_deref(),
+                b.color2.as_deref(),
+            )?;
+            let rev = tag.rev;
+            Ok((tag, Some(rev)))
+        },
+    )
+    .await
+}
+
+/// `Some(None)` for an explicit `null`, so a color can be cleared.
+fn nullable<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(d).map(Some)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TagPatchBody {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub name: Option<String>,
+    pub folder: Option<bool>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub color: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub color2: Option<Option<String>>,
+}
+
+/// `POST /api/tags/{id}/update`: rename, recolor, or switch folder mode.
+pub async fn update_tag(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<TagPatchBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("tag/{id}/update"),
+        move |tx| {
+            let tag = rt_store::tags::update(
+                tx,
+                uid,
+                id,
+                b.base_rev,
+                &rt_store::tags::Patch {
+                    name: b.name,
+                    folder: b.folder,
+                    color: b.color,
+                    color2: b.color2,
+                },
+            )?;
+            let rev = tag.rev;
+            Ok((tag, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AssignBody {
+    pub op_id: String,
+    pub tag_id: i64,
+    pub character_ids: Vec<i64>,
+    /// `false` removes the tag.
+    #[serde(default = "yes")]
+    pub add: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// `POST /api/tags/assign {op_id, tag_id, character_ids, add?}`: tag or
+/// untag several characters at once.
+pub async fn assign(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    headers: HeaderMap,
+    Json(b): Json<AssignBody>,
+) -> ApiResult<Json<Value>> {
+    if b.character_ids.len() > 10_000 {
+        return Err(ApiError::bad_request(
+            "Tag at most 10,000 characters at once.",
+        ));
+    }
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("tag/{}/assign", b.tag_id),
+        move |tx| {
+            let changed = rt_store::tags::assign(tx, uid, b.tag_id, &b.character_ids, b.add)?;
+            Ok((json!({ "changed": changed }), None))
+        },
+    )
+    .await
 }

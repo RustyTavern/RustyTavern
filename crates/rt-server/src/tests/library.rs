@@ -340,3 +340,134 @@ async fn a_new_character_exports_as_a_v3_png() {
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn tags_create_assign_filter_recolor_and_trash() {
+    let h = harness(AuthMode::Local).await;
+    let me = local_user_id(&h.store).await;
+    let ann = character(&h.store, me, "Ann", None).await;
+    let bo = character(&h.store, me, "Bo", None).await;
+    let new_tag = |op: &'static str, body: serde_json::Value| {
+        let mut b = body;
+        b["op_id"] = json!(op);
+        post_local("/api/tags", b)
+    };
+    let (s, _, sea) = send(
+        &h.app,
+        new_tag("op-tag-0001", json!({"name": "Sea", "color": "#0af"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{sea}");
+    let (_, _, fav) = send(
+        &h.app,
+        new_tag("op-tag-0002", json!({"name": "Faves", "folder": true})),
+    )
+    .await;
+    assert_eq!(fav["kind"], "folder");
+    let (s, _, _) = send(&h.app, new_tag("op-tag-0003", json!({"name": "sea"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "names ignore case");
+    let (s, _, _) = send(
+        &h.app,
+        new_tag("op-tag-0004", json!({"name": "Red", "color": "red"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let (sid, fid) = (sea["id"].as_i64().unwrap(), fav["id"].as_i64().unwrap());
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/tags/assign",
+            json!({"op_id": "op-asg-0001", "tag_id": sid, "character_ids": [ann, bo]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["changed"], 2);
+    send(
+        &h.app,
+        post_local(
+            "/api/tags/assign",
+            json!({"op_id": "op-asg-0002", "tag_id": fid, "character_ids": [ann]}),
+        ),
+    )
+    .await;
+    let (_, _, j) = send(
+        &h.app,
+        get(&format!("/api/characters?tags={sid},{fid}"), None),
+    )
+    .await;
+    assert_eq!(j["total"], 1);
+    assert_eq!(j["characters"][0]["id"], ann);
+    let (_, _, j) = send(
+        &h.app,
+        get(&format!("/api/characters?tags={sid}&not_tags={fid}"), None),
+    )
+    .await;
+    assert_eq!(j["characters"][0]["id"], bo);
+    let (_, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/tags/assign",
+            json!({"op_id": "op-asg-0003", "tag_id": sid, "character_ids": [bo], "add": false}),
+        ),
+    )
+    .await;
+    assert_eq!(j["changed"], 1);
+
+    // Recolor with the right rev; clear a color with null.
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            &format!("/api/tags/{sid}/update"),
+            json!({"op_id": "op-tup-0001", "base_rev": 1, "name": "Ocean", "color2": "#112233"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["color"], "#0af");
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            &format!("/api/tags/{sid}/update"),
+            json!({"op_id": "op-tup-0002", "base_rev": 2, "color": null}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["color"], serde_json::Value::Null);
+    assert_eq!(j["name"], "Ocean");
+    let (s, _, _) = send(
+        &h.app,
+        post_local(
+            &format!("/api/tags/{sid}/update"),
+            json!({"op_id": "op-tup-0003", "base_rev": 1, "name": "Late"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    // A tag in the trash disappears from the list and from characters.
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/trash/delete",
+            json!({"op_id": "op-del-0001", "kind": "tag", "id": fid, "base_rev": 1}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (_, _, j) = send(&h.app, get("/api/characters", None)).await;
+    assert_eq!(j["tags"].as_array().unwrap().len(), 1);
+    let a = j["characters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == ann)
+        .unwrap()
+        .clone();
+    assert_eq!(a["tags"], json!([sid]));
+    let (s, _, j) = send(&h.app, new_tag("op-tag-0005", json!({"name": "Faves"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(j["message"].as_str().unwrap().contains("trash"), "{j}");
+}
