@@ -76,6 +76,11 @@ impl Engine {
         }
     }
 
+    /// True while any generation runs here; background jobs wait for it.
+    pub fn busy(&self) -> bool {
+        !self.running.lock().unwrap().is_empty()
+    }
+
     fn running_on(&self, connection_id: i64) -> usize {
         self.running
             .lock()

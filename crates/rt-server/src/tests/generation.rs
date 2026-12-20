@@ -35,7 +35,8 @@ async fn setup_at<F>(fake: F, url: &str, extra: Value) -> Gen<F> {
         store: store.clone(),
         events: state.events.clone(),
         tokens: state.tokens.clone(),
-        app: router(state),
+        app: router(state.clone()),
+        state,
     };
     let (s, _, j) = send(
         &h.app,
