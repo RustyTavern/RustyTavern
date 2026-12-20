@@ -2,8 +2,20 @@
 
 //! HTTP API for RustyTavern.
 
-use axum::{Json, Router, routing::get};
+pub mod auth;
+
+use axum::routing::{get, post};
+use axum::{Json, Router, middleware};
+use rt_store::Store;
 use serde::Serialize;
+
+pub use auth::AuthMode;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub store: Store,
+    pub auth: AuthMode,
+}
 
 #[derive(Debug, Serialize)]
 pub struct Health {
@@ -13,8 +25,19 @@ pub struct Health {
 
 /// Builds the API router. Kept separate from `main` so tests can call it
 /// without binding a socket.
-pub fn router() -> Router {
-    Router::new().route("/api/health", get(health))
+pub fn router(state: AppState) -> Router {
+    let api = Router::new()
+        .route("/api/auth/login", post(auth::login))
+        .route("/api/auth/logout", post(auth::logout))
+        .route("/api/auth/me", get(auth::me))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::authenticate,
+        ));
+    Router::new()
+        .route("/api/health", get(health))
+        .merge(api)
+        .with_state(state)
 }
 
 async fn health() -> Json<Health> {
@@ -25,23 +48,4 @@ async fn health() -> Json<Health> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::body::Body;
-    use axum::http::{Request, StatusCode};
-    use http_body_util::BodyExt;
-    use tower::ServiceExt;
-
-    #[tokio::test]
-    async fn health_reports_ok_and_version() {
-        let response = router()
-            .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = response.into_body().collect().await.unwrap().to_bytes();
-        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(json["status"], "ok");
-        assert_eq!(json["version"], rt_core::VERSION);
-    }
-}
+mod tests;

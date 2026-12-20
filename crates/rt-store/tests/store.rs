@@ -301,3 +301,84 @@ async fn blob_is_recorded_once_per_content() {
             .unwrap()
     );
 }
+
+mod users_and_sessions {
+    use super::*;
+    use rt_store::users::{self, Role};
+
+    #[tokio::test]
+    async fn handles_are_unique_ignoring_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let (a, b) = store
+            .write(Durability::Full, |tx| {
+                Ok((
+                    users::create(tx, "Rin", Some("h"), Role::Admin)?,
+                    users::create(tx, "rin", None, Role::User)?,
+                ))
+            })
+            .await
+            .unwrap();
+        let a = a.unwrap();
+        assert!(a.has_password);
+        assert_eq!(a.role, Role::Admin);
+        assert_eq!(b, None);
+        let found = store
+            .read(|c| users::by_handle(c, "RIN"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.id, a.id);
+    }
+
+    #[tokio::test]
+    async fn sessions_expire_and_end_on_password_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let user = store
+            .write(Durability::Full, |tx| {
+                let u = users::create(tx, "a", Some("h1"), Role::User)?.unwrap();
+                users::create_session(tx, "live", u.id, 3600)?;
+                users::create_session(tx, "old", u.id, -1)?;
+                Ok(u)
+            })
+            .await
+            .unwrap();
+        let live = store
+            .read(|c| users::session_user(c, "live"))
+            .await
+            .unwrap();
+        assert_eq!(live.map(|u| u.id), Some(user.id));
+        let old = store.read(|c| users::session_user(c, "old")).await.unwrap();
+        assert_eq!(old, None);
+
+        let id = user.id;
+        store
+            .write(Durability::Full, move |tx| {
+                users::set_password(tx, id, "h2")
+            })
+            .await
+            .unwrap();
+        let after = store
+            .read(|c| users::session_user(c, "live"))
+            .await
+            .unwrap();
+        assert_eq!(after, None, "a password change must end existing sessions");
+    }
+
+    #[tokio::test]
+    async fn users_without_password_are_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        store
+            .write(Durability::Full, |tx| {
+                users::create(tx, "default", None, Role::Admin)?;
+                users::create(tx, "b", Some("h"), Role::User)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let open = store.read(users::without_password).await.unwrap();
+        assert_eq!(open, vec!["default"]);
+    }
+}

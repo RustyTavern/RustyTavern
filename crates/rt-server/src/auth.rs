@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Accounts, sessions and request authentication (OPS-01).
+//!
+//! Two modes, chosen from the listen address:
+//! - Listening on localhost only: the `default` account works without a
+//!   password, so a single-user desktop install needs no setup. Once it has
+//!   a password, it must log in like everyone else.
+//! - Listening on any other address: every account must have a password and
+//!   every request needs a session. A reverse proxy on the same machine makes
+//!   remote requests look local, so the peer address is never trusted.
+//!
+//! Cross-site request forgery: every request that changes state must carry
+//! the `x-rt-csrf` header. Browsers cannot add custom headers to cross-site
+//! form posts without a CORS preflight, which this server never approves.
+
+use std::net::IpAddr;
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use argon2::Argon2;
+use argon2::password_hash::phc::PasswordHash;
+use argon2::password_hash::{PasswordHasher, PasswordVerifier};
+use axum::Json;
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use rt_store::users::{self, Role, User};
+use rt_store::{Durability, Store};
+use serde::{Deserialize, Serialize};
+
+use crate::AppState;
+
+pub const LOCAL_USER: &str = "default";
+pub const SESSION_COOKIE: &str = "rt_session";
+pub const CSRF_HEADER: &str = "x-rt-csrf";
+const SESSION_SECS: i64 = 30 * 24 * 60 * 60;
+const FAILED_LOGIN_DELAY: Duration = Duration::from_millis(300);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthMode {
+    /// Listening on loopback only.
+    Local,
+    /// Listening beyond localhost: passwords and sessions required.
+    Required,
+}
+
+impl AuthMode {
+    pub fn for_listen_addr(ip: IpAddr) -> Self {
+        if ip.is_loopback() {
+            AuthMode::Local
+        } else {
+            AuthMode::Required
+        }
+    }
+}
+
+/// The user a request runs as, added by `authenticate`.
+#[derive(Debug, Clone)]
+pub struct CurrentUser(pub User);
+
+/// Creates the `default` account on first start and refuses to listen
+/// beyond localhost while any account has no password.
+pub async fn prepare(store: &Store, mode: AuthMode) -> anyhow::Result<()> {
+    store
+        .write(Durability::Full, |tx| {
+            if users::count(tx)? == 0 {
+                users::create(tx, LOCAL_USER, None, Role::Admin)?;
+            }
+            Ok(())
+        })
+        .await?;
+    if mode == AuthMode::Required {
+        let open = store.read(users::without_password).await?;
+        if !open.is_empty() {
+            anyhow::bail!(
+                "RustyTavern is set to listen beyond this computer, but these accounts have no \
+                 password: {}. Set one with `rustytavern user passwd <name>`, or listen on \
+                 127.0.0.1 only.",
+                open.join(", ")
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Accepted account names: 1 to 32 of a-z, 0-9, `_`, `-` and `.`, starting
+/// with a letter or digit. Kept narrow because names appear in folder paths
+/// (`data/<user>/drop/`).
+pub fn valid_handle(handle: &str) -> bool {
+    (1..=32).contains(&handle.len())
+        && handle.as_bytes()[0].is_ascii_alphanumeric()
+        && handle
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-.".contains(&b))
+}
+
+/// Argon2id with a random salt, as a PHC string. Slow on purpose: call from
+/// a blocking thread.
+pub fn hash_password(password: &str) -> anyhow::Result<String> {
+    Argon2::default()
+        .hash_password(password.as_bytes())
+        .map(|h| h.to_string())
+        .map_err(|e| anyhow::anyhow!("could not hash the password: {e}"))
+}
+
+pub fn verify_password(password: &str, phc: &str) -> bool {
+    PasswordHash::new(phc).is_ok_and(|h| {
+        Argon2::default()
+            .verify_password(password.as_bytes(), &h)
+            .is_ok()
+    })
+}
+
+/// A hash to verify against when the account does not exist, so a failed
+/// login takes the same time whether or not the name is real.
+fn dummy_hash() -> &'static str {
+    static DUMMY: OnceLock<String> = OnceLock::new();
+    DUMMY.get_or_init(|| hash_password("not a real password").expect("hashing works"))
+}
+
+fn new_token() -> String {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).expect("the OS random source is available");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn token_hash(token: &str) -> String {
+    blake3::hash(token.as_bytes()).to_hex().to_string()
+}
+
+fn session_token(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(name, _)| *name == SESSION_COOKIE)
+        .map(|(_, value)| value)
+        .filter(|v| !v.is_empty())
+}
+
+fn session_cookie(token: &str, max_age: i64) -> HeaderValue {
+    HeaderValue::from_str(&format!(
+        "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}"
+    ))
+    .expect("token is hex")
+}
+
+#[derive(Debug, Serialize)]
+pub struct ApiError {
+    pub error: &'static str,
+    pub message: String,
+}
+
+pub fn api_error(status: StatusCode, error: &'static str, message: &str) -> Response {
+    (
+        status,
+        Json(ApiError {
+            error,
+            message: message.to_string(),
+        }),
+    )
+        .into_response()
+}
+
+fn internal(e: impl std::fmt::Display) -> Response {
+    tracing::error!(error = %e, "request failed");
+    api_error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "internal",
+        "Something went wrong on the server. Check the server log for details.",
+    )
+}
+
+/// Middleware for every `/api` route except health: checks the CSRF header
+/// on state-changing requests, then resolves the user.
+pub async fn authenticate(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
+    let safe = matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
+    if !safe && !req.headers().contains_key(CSRF_HEADER) {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "csrf",
+            "This request is missing the x-rt-csrf header. Use the RustyTavern app or API client.",
+        );
+    }
+    if req.uri().path() == "/api/auth/login" {
+        return next.run(req).await;
+    }
+
+    let user = match resolve_user(&state, req.headers()).await {
+        Ok(user) => user,
+        Err(e) => return internal(e),
+    };
+    match user {
+        Some(user) => {
+            req.extensions_mut().insert(CurrentUser(user));
+            next.run(req).await
+        }
+        None => api_error(
+            StatusCode::UNAUTHORIZED,
+            "auth_required",
+            "Log in to continue.",
+        ),
+    }
+}
+
+async fn resolve_user(state: &AppState, headers: &HeaderMap) -> rt_store::Result<Option<User>> {
+    if let Some(token) = session_token(headers) {
+        let hash = token_hash(token);
+        if let Some(user) = state
+            .store
+            .read(move |c| users::session_user(c, &hash))
+            .await?
+        {
+            return Ok(Some(user));
+        }
+    }
+    if state.auth == AuthMode::Local {
+        let local = state
+            .store
+            .read(|c| users::by_handle(c, LOCAL_USER))
+            .await?;
+        return Ok(local.filter(|u| !u.has_password));
+    }
+    Ok(None)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Login {
+    pub handle: String,
+    pub password: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Me {
+    pub id: i64,
+    pub handle: String,
+    pub admin: bool,
+}
+
+impl From<&User> for Me {
+    fn from(u: &User) -> Self {
+        Me {
+            id: u.id,
+            handle: u.handle.clone(),
+            admin: u.role == Role::Admin,
+        }
+    }
+}
+
+pub async fn login(State(state): State<AppState>, Json(body): Json<Login>) -> Response {
+    let handle = body.handle.trim().to_ascii_lowercase();
+    let lookup = state.store.read({
+        let handle = handle.clone();
+        move |c| {
+            let Some(user) = users::by_handle(c, &handle)? else {
+                return Ok(None);
+            };
+            let hash = users::password_hash(c, user.id)?;
+            Ok(Some((user, hash)))
+        }
+    });
+    let found = match lookup.await {
+        Ok(found) => found,
+        Err(e) => return internal(e),
+    };
+    let password = body.password;
+    let (user, ok) = match tokio::task::spawn_blocking(move || match found {
+        Some((user, Some(hash))) => {
+            let ok = verify_password(&password, &hash);
+            (Some(user), ok)
+        }
+        // No such account, or an account without a password (local only):
+        // spend the same time and fail.
+        other => {
+            let _ = verify_password(&password, dummy_hash());
+            (other.map(|(u, _)| u), false)
+        }
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(e) => return internal(e),
+    };
+
+    let Some(user) = user.filter(|_| ok) else {
+        tokio::time::sleep(FAILED_LOGIN_DELAY).await;
+        return api_error(
+            StatusCode::UNAUTHORIZED,
+            "bad_login",
+            "That name and password do not match an account.",
+        );
+    };
+
+    let token = new_token();
+    let hash = token_hash(&token);
+    let id = user.id;
+    if let Err(e) = state
+        .store
+        .write(Durability::Full, move |tx| {
+            users::delete_expired_sessions(tx)?;
+            users::create_session(tx, &hash, id, SESSION_SECS)
+        })
+        .await
+    {
+        return internal(e);
+    }
+    let mut res = Json(Me::from(&user)).into_response();
+    res.headers_mut()
+        .insert(header::SET_COOKIE, session_cookie(&token, SESSION_SECS));
+    res
+}
+
+pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(token) = session_token(&headers) {
+        let hash = token_hash(token);
+        if let Err(e) = state
+            .store
+            .write(Durability::Full, move |tx| users::delete_session(tx, &hash))
+            .await
+        {
+            return internal(e);
+        }
+    }
+    let mut res = StatusCode::NO_CONTENT.into_response();
+    res.headers_mut()
+        .insert(header::SET_COOKIE, session_cookie("", 0));
+    res
+}
+
+pub async fn me(axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>) -> Json<Me> {
+    Json(Me::from(&user))
+}
