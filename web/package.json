@@ -22,7 +22,7 @@
     "fake-indexeddb": "^6.0.0",
     "svelte": "^5.62.0",
     "svelte-check": "^4.8.1",
-    "typescript": "~5.9.3",
+    "typescript": "~7.0.2",
     "vite": "^8.4.4",
     "vitest": "^5.1.2"
   }
