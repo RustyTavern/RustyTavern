@@ -47,6 +47,8 @@
   let anchorKey: string | number | undefined;
   let anchorDelta = 0;
   let stick = true;
+  /** Where this list last scrolled itself; a scroll event landing there is ours, not the reader's. */
+  let ownTop = -1;
 
   const offsets = $derived.by(() => {
     const o = new Array<number>(items.length + 1);
@@ -77,8 +79,13 @@
     if (!el || !active || el.clientHeight === 0) return;
     scrollTop = el.scrollTop;
     viewH = el.clientHeight;
-    stick = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-    atBottom = stick;
+    // Rows measured after our own scroll can grow the list before its scroll
+    // event arrives; that must not count as the reader leaving the bottom.
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    if (near || Math.abs(el.scrollTop - ownTop) > 1) {
+      stick = near;
+      atBottom = near;
+    }
     const i = firstAfter(el.scrollTop);
     const it = items[i];
     if (it !== undefined) {
@@ -92,11 +99,15 @@
     if (!el || !active || el.clientHeight === 0) return;
     if (stick) {
       el.scrollTop = el.scrollHeight;
+      ownTop = el.scrollTop;
     } else if (anchorKey !== undefined) {
       const i = items.findIndex((x) => key(x) === anchorKey);
       if (i >= 0) {
         const y = offsets[i]! + anchorDelta;
-        if (Math.abs(el.scrollTop - y) > 1) el.scrollTop = y;
+        if (Math.abs(el.scrollTop - y) > 1) {
+          el.scrollTop = y;
+          ownTop = el.scrollTop;
+        }
       }
     }
     scrollTop = el.scrollTop;
@@ -161,7 +172,10 @@
   export function scrollToBottom() {
     stick = true;
     atBottom = true;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+      ownTop = el.scrollTop;
+    }
   }
 </script>
 

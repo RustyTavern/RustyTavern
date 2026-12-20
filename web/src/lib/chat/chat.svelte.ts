@@ -12,7 +12,13 @@ import type {
   ChatView,
   DeleteMessages,
   EditMessage,
+  Entry,
   Member,
+  MemberOp,
+  Rev,
+  ScopeView,
+  SetResult,
+  SetSettings,
   Message,
   MoveHead,
   Part,
@@ -68,6 +74,9 @@ export class ChatState {
   error = $state<string | null>(null);
   pending = $state<PendingMessage[]>([]);
   conflict = $state<Conflict | null>(null);
+  kind = $state<'solo' | 'group'>('solo');
+  /** This chat's own settings (scope `chat:<id>`), such as turn order. */
+  settings = $state<Record<string, Entry>>({});
   /** Why the last reply failed, until dismissed. */
   genError = $state<string | null>(null);
   private loaded = false;
@@ -122,6 +131,7 @@ export class ChatState {
     this.rev = v.rev;
     this.head = v.head_message_id;
     this.members = v.members;
+    this.kind = v.kind === 'group' ? 'group' : 'solo';
     if (mode === 'replace') {
       this.messages = v.messages;
       this.hasMore = v.has_more;
@@ -148,6 +158,11 @@ export class ChatState {
         break;
       case 'message_changed':
         this.replaceMessage(p.message);
+        break;
+      case 'members_changed':
+        this.members = p.members;
+        // Adding someone to a solo chat makes it a group.
+        if (p.members.length > 1) this.kind = 'group';
         break;
       default:
         // Deletes, restores and branch switches change the path; the
@@ -218,6 +233,69 @@ export class ChatState {
   /** A job for this chat ended. */
   applyFinished(g: Generation): void {
     if (g.status === 'error' && g.error) this.genError = g.error;
+  }
+
+  // ---- members and chat settings -------------------------------------------
+
+  /** Members still in the chat, in turn order. */
+  get activeMembers(): Member[] {
+    return this.members.filter((m) => m.left_at_message_id === null).sort((a, b) => a.position - b.position);
+  }
+
+  get scope(): string {
+    return `chat:${this.id}`;
+  }
+
+  async loadSettings(): Promise<void> {
+    try {
+      this.settings = (await http.get<ScopeView>('/api/settings' + qs({ scope: this.scope }))).entries;
+    } catch {
+      // Defaults apply until the next load.
+    }
+  }
+
+  /** From a `setting` event for this chat's scope. */
+  applySetting(key: string, value: unknown, rev: number): void {
+    if (value === null) delete this.settings[key];
+    else this.settings[key] = { value, rev };
+  }
+
+  /** Saves one chat setting; `null` clears it back to the inherited value. */
+  async setSetting(key: string, value: unknown): Promise<void> {
+    const base_rev = this.settings[key]?.rev ?? 0;
+    const body: SetSettings = { op_id: newOpId(), changes: [{ scope: this.scope, key, value, base_rev }] };
+    try {
+      const r = await outbox.send<SetResult>('settings', { path: '/api/settings', body: { ...body }, label: 'Save chat setting' });
+      this.applySetting(key, value, r.revs[0] ?? 0);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict') await this.loadSettings();
+      throw e;
+    }
+  }
+
+  /**
+   * Adds, removes or changes a member. Uses the chat's revision, so a
+   * change made elsewhere first comes back as a conflict; the members are
+   * then refetched and the user can try again.
+   */
+  async member(action: 'add' | 'remove' | 'update', character_id: number, patch: Partial<MemberOp> = {}): Promise<void> {
+    const path = `/api/chats/${this.id}/members${action === 'add' ? '' : `/${action}`}`;
+    const body: MemberOp = { ...patch, op_id: newOpId(), base_rev: this.rev, character_id };
+    try {
+      const r = await http.post<Rev>(path, body);
+      this.rev = Math.max(this.rev, r.rev);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict') await this.reload();
+      throw e;
+    }
+  }
+
+  /** Writes a message as one of the members (GRP-02). */
+  sendAs(character_id: number, text: string): Promise<void> {
+    const body: SendMessage = { op_id: newOpId(), text, send_as: 'character', character_id };
+    return outbox
+      .send<Changed>(this.lane, { path: `/api/chats/${this.id}/messages`, body: { ...body }, label: 'Send message' })
+      .then((c) => this.applyChanged(c));
   }
 
   // ---- operations ---------------------------------------------------------
