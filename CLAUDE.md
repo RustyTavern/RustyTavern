@@ -21,12 +21,13 @@ Status: design phase. Decisions marked **Proposed** in `ARCHITECTURE.md` are not
 9. **Tabs are views.** Switching, hiding or closing a tab never unloads server state or loses input. Hidden tabs keep their view alive.
 10. **Non-destructive by default.** Card updates notify only, old versions and images are kept, the SillyTavern folder is never written to unless the user turns on the JSONL destination.
 11. **Background work never jumps the queue.** Memory, tag and watcher jobs run at low priority behind chat replies.
+12. **Settings are saved per key with revisions.** Never save a whole settings object from a client; one tab must never overwrite another tab's settings.
 
 ## Stack
 
 - Rust stable, edition 2024. tokio, axum, rusqlite (bundled, WAL), reqwest, serde, tracing, thiserror (libraries) / anyhow (binary only), blake3, zstd, png/image, wasmtime, utoipa.
 - Frontend: Svelte 5 + TypeScript + Vite in `web/`, built and embedded into the binary. PWA, mobile first.
-- Desktop window: `wry`/`tao` system WebView from the same binary, with a tray icon; `--headless` for server only.
+- Desktop window: `rt-desktop` shell from the same binary, with a system webview (`wry`) backend and an experimental Servo backend; tray icon; `--headless` for server only.
 - Built-in embedder: candle or ONNX Runtime with a small embedding model, downloaded on first use.
 - One SQLite writer task; reads from a pool. Schema changes only through numbered migrations in `crates/rt-store/migrations/`.
 
