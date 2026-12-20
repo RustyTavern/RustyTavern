@@ -240,3 +240,20 @@ pub fn prune_ext_state(conn: &Connection) -> Result<usize> {
         params![now_secs()],
     )?)
 }
+/// One stored value at one scope, without inheritance.
+pub fn value(conn: &Connection, user_id: i64, scope: Scope, key: &str) -> Result<Option<Value>> {
+    Ok(current(conn, user_id, scope, key)?.map(|e| e.value))
+}
+
+/// Sets a key the server owns, such as macro variables, on top of whatever
+/// revision is stored. Only for values no client edits through a form.
+pub fn set_latest(
+    conn: &Connection,
+    user_id: i64,
+    scope: Scope,
+    key: &str,
+    value: &Value,
+) -> Result<i64> {
+    let rev = current(conn, user_id, scope, key)?.map_or(0, |e| e.rev);
+    set(conn, user_id, scope, key, Some(value), rev)
+}

@@ -18,7 +18,7 @@ mod desktop;
 /// RustyTavern: the server, and a desktop window onto it. With --headless (or
 /// in a build without the desktop window) it runs the server only.
 #[derive(Debug, Parser)]
-#[command(version, about)]
+#[command(name = "rustytavern", version, about)]
 struct Args {
     /// Folder for the database, images and backups.
     #[arg(
