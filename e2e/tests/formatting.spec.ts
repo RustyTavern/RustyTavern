@@ -4,35 +4,25 @@
 // The unit and DOM tests (src/lib/chat/format.test.ts) cover the rules
 // without a browser; this checks the real CSS at desktop width and 390 px.
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { startFakeKobold, type FakeKobold } from './fake-kobold';
+import { type Env, seededServer } from '../lib/fixtures.ts';
+import { cleanScratch } from '../lib/server.ts';
+import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 
 const SENT = '*She **really** smiles.* "Hello **there**," she says. "I *said* no." *She whispers "**run**" and leaves.*';
 const REPLY = '*She leans in, **very** close.* "I never **said** that," *she laughs.* "Not *once*."';
-const FAKE_PORT = Number(process.env.RT_E2E_PORT ?? '8810') + 9;
-const csrf = { 'x-rt-csrf': '1' };
+let env: Env;
+let model: FakeModel;
 
-let model: FakeKobold;
-
-test.beforeAll(async ({ request }) => {
-  model = await startFakeKobold(FAKE_PORT, REPLY, 120);
-  const approve = await request.post('/api/endpoints/approve', {
-    headers: csrf,
-    data: { op_id: 'e2e-format-approve', url: model.url },
-  });
-  expect(approve.ok()).toBe(true);
-  // Both projects share one server; add the connection once.
-  const existing = (await (await request.get('/api/connections')).json()) as { base_url: string }[];
-  if (!existing.some((c) => c.base_url.startsWith(model.url))) {
-    const made = await request.post('/api/connections', {
-      headers: csrf,
-      data: { op_id: 'e2e-format-connect', url: model.url, name: 'fake' },
-    });
-    expect(made.ok()).toBe(true);
-  }
+test.beforeAll(async () => {
+  env = await seededServer('format', { cards: 3, chats: 3, quickReplies: false });
+  model = await startFakeModel({ kind: 'kobold', reply: REPLY, delayMs: 120 });
+  await env.api.addConnection(model.url, { name: 'fake' });
 });
 
 test.afterAll(async () => {
+  await env?.server.stop();
   await model?.close();
+  cleanScratch();
 });
 
 async function openChat(page: Page, n: number): Promise<void> {
@@ -64,7 +54,7 @@ function colors(root: Locator): Promise<string[]> {
 }
 
 test('nested emphasis keeps its color, and typing, streaming and posting agree', async ({ page }) => {
-  await page.goto('/');
+  await page.goto(env.server.url);
   // Chat 2: the other tests type drafts into chats 0 and 1.
   await openChat(page, 2);
   await box(page).fill(SENT);

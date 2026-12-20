@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Starts and stops the real `rustytavern` binary on scratch data folders.
+
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import https from 'node:https';
+import http from 'node:http';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const exe = process.platform === 'win32' ? 'rustytavern.exe' : 'rustytavern';
+
+/** The server binary: `RT_BIN`, or the debug build of this checkout. */
+export function binary(): string {
+  const path = resolve(process.env.RT_BIN ?? join(here, '..', '..', 'target', 'debug', exe));
+  if (!existsSync(path)) {
+    throw new Error(
+      `No server binary at ${path}. Build it first (npm --prefix web run build, then cargo build -p rt-server), or set RT_BIN.`,
+    );
+  }
+  return path;
+}
+
+const scratchDirs: string[] = [];
+
+/** A new empty folder that `cleanScratch` removes. */
+export function scratch(label: string): string {
+  const dir = mkdtempSync(join(tmpdir(), `rt-e2e-${label}-`));
+  scratchDirs.push(dir);
+  return dir;
+}
+
+export function cleanScratch(): void {
+  for (const dir of scratchDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}
+
+export function freePort(): Promise<number> {
+  return new Promise((ok, fail) => {
+    const s = createServer();
+    s.once('error', fail);
+    s.listen(0, '127.0.0.1', () => {
+      const { port } = s.address() as { port: number };
+      s.close(() => ok(port));
+    });
+  });
+}
+
+export interface CliResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+/** Runs a `rustytavern` command (import-st, user passwd) to completion. */
+export function cli(dataDir: string, args: string[], input?: string): CliResult {
+  const r = spawnSync(binary(), ['--data-dir', dataDir, ...args], {
+    input,
+    encoding: 'utf8',
+    env: { ...process.env, RUST_LOG: process.env.RUST_LOG ?? 'warn' },
+  });
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+}
+
+export interface StartOptions {
+  dataDir: string;
+  /** Extra command line flags, such as `--safe-mode`. */
+  args?: string[];
+  env?: Record<string, string>;
+  /** Reuse a port (a restart that open pages should reconnect to). */
+  port?: number;
+  /** The server was given `--tls-cert`: check health over HTTPS. */
+  tls?: boolean;
+  host?: string;
+}
+
+export interface Server {
+  url: string;
+  port: number;
+  dataDir: string;
+  pid: number;
+  /** Everything the server has logged so far. */
+  logs(): string;
+  /**
+   * Stops this process (by its id) and waits for it to exit. SIGKILL is a
+   * crash: the server gets no chance to record anything.
+   */
+  stop(signal?: NodeJS.Signals): Promise<void>;
+}
+
+function healthy(url: string): Promise<boolean> {
+  return new Promise((done) => {
+    const get = url.startsWith('https') ? https.get : http.get;
+    const req = get(`${url}/api/health`, { rejectUnauthorized: false, timeout: 1000 }, (res) => {
+      res.resume();
+      done(res.statusCode === 200);
+    });
+    req.on('error', () => done(false));
+    req.on('timeout', () => req.destroy());
+  });
+}
+
+function exited(proc: ChildProcess): Promise<void> {
+  return new Promise((done) => {
+    if (proc.exitCode !== null || proc.signalCode !== null) return done();
+    proc.once('exit', () => done());
+  });
+}
+
+/** Starts a headless server and waits until it answers. */
+export async function startServer(options: StartOptions): Promise<Server> {
+  const port = options.port ?? (await freePort());
+  const host = options.host ?? '127.0.0.1';
+  const args = ['--headless', '--data-dir', options.dataDir, '--host', host, '--port', String(port), ...(options.args ?? [])];
+  const proc = spawn(binary(), args, {
+    env: { ...process.env, RUST_LOG: process.env.RUST_LOG ?? 'info', NO_COLOR: '1', ...options.env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let log = '';
+  proc.stdout!.on('data', (d) => (log += d));
+  proc.stderr!.on('data', (d) => (log += d));
+
+  const url = `${options.tls ? 'https' : 'http'}://127.0.0.1:${port}`;
+  const stop = async (signal: NodeJS.Signals = 'SIGTERM') => {
+    proc.kill(signal);
+    await exited(proc);
+  };
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    if (proc.exitCode !== null) throw new Error(`The server exited with code ${proc.exitCode} before it answered:\n${log}`);
+    if (await healthy(url)) break;
+    if (Date.now() > deadline) {
+      await stop();
+      throw new Error(`The server did not answer at ${url} within 30 seconds:\n${log}`);
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return { url, port, dataDir: options.dataDir, pid: proc.pid!, logs: () => log, stop };
+}
+
+/** Polls `check` until it returns something truthy. */
+export async function until<T>(what: string, check: () => Promise<T | false | null | undefined> | T | false | null | undefined, timeoutMs = 20_000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  let last: unknown;
+  for (;;) {
+    try {
+      const v = await check();
+      if (v) return v;
+      last = v;
+    } catch (e) {
+      last = e;
+    }
+    if (Date.now() > deadline) throw new Error(`Timed out after ${timeoutMs} ms waiting for ${what}. Last: ${String(last)}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}

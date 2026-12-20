@@ -257,14 +257,18 @@ pub async fn index_once(state: &AppState, max: usize) -> usize {
 }
 
 /// Runs [`index_once`] in the background: often while there is work,
-/// rarely when there is none.
+/// rarely when there is none, and right away when someone turns search by
+/// meaning on.
 pub fn spawn_indexer(state: AppState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        let mut wait = 60;
         loop {
+            tokio::select! {
+                _ = tokio::time::sleep(std::time::Duration::from_secs(wait)) => {}
+                _ = state.search_wake.notified() => {}
+            }
             let n = index_once(&state, 256).await;
-            let wait = if n > 0 { 2 } else { 60 };
-            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            wait = if n > 0 { 2 } else { 60 };
         }
     })
 }
