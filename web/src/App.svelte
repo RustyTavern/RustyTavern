@@ -3,6 +3,7 @@
   import { onMount } from 'svelte';
   import { app } from './lib/app.svelte';
   import { watchViewport } from './lib/ui/viewport';
+  import { t } from './lib/i18n/index.svelte';
   import Login from './components/Login.svelte';
   import Shell from './components/Shell.svelte';
 
@@ -20,11 +21,11 @@
   <Login />
 {:else if app.phase === 'offline'}
   <div class="center">
-    <p>Could not reach the RustyTavern server.</p>
-    <p class="muted">Check that it is running and that this device can reach it. Trying again…</p>
+    <p>{t('shell.start.offline')}</p>
+    <p class="muted">{t('shell.start.offlineHint')}</p>
   </div>
 {:else if app.phase === 'starting'}
-  <div class="center muted">Loading…</div>
+  <div class="center muted">{t('common.state.loading')}</div>
 {/if}
 
 <style>

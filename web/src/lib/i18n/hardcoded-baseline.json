@@ -1,22 +1,8 @@
 {
-  "App.svelte": 3,
-  "components/CharacterPicker.svelte": 6,
-  "components/ChatList.svelte": 10,
-  "components/LeaveDialog.svelte": 4,
-  "components/Login.svelte": 6,
-  "components/NewGroup.svelte": 7,
-  "components/Shell.svelte": 13,
-  "components/TabBar.svelte": 4,
-  "components/TabContent.svelte": 11,
   "components/pages/AddConnectionDialog.svelte": 15,
   "components/pages/AdminPage.svelte": 60,
   "components/pages/CleanupPage.svelte": 32,
   "components/pages/SearchPage.svelte": 33,
   "components/pages/SnapshotsSection.svelte": 18,
-  "components/pages/TrashPage.svelte": 9,
-  "components/ui/ModelPicker.svelte": 3,
-  "lib/app.svelte.ts": 3,
-  "lib/settings/scope.svelte.ts": 1,
-  "lib/sync/events.ts": 1,
-  "lib/sync/outbox.ts": 1
+  "components/pages/TrashPage.svelte": 9
 }

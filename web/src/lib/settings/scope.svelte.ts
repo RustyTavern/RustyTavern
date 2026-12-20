@@ -4,6 +4,7 @@
 // tabs editing different keys never overwrite each other (rule 12). A
 // conflict reloads the scope and says so.
 
+import { t } from '../i18n/index.svelte';
 import { ApiError, http, newOpId, qs } from '../api/http';
 import type { Entry, ScopeView, SetResult, SettingEvent } from '../api/types';
 import { app, errText } from '../app.svelte';
@@ -67,7 +68,7 @@ export class ScopeSettings {
       return true;
     } catch (e) {
       if (e instanceof ApiError && e.code === 'conflict') {
-        app.toast('This setting was changed somewhere else. The current value is shown; change it again if needed.', 'info');
+        app.toast(t('shell.settingConflict.elsewhere'), 'info');
         await this.load();
       } else {
         app.toast(errText(e), 'error');

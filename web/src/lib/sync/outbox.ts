@@ -96,7 +96,7 @@ export class Outbox {
   discard(op_id: string): void {
     if (this.queue.discard(op_id)) {
       void idb.del('ops', op_id);
-      this.waiters.get(op_id)?.reject(new Error('discarded'));
+      this.waiters.get(op_id)?.reject(new Error('discarded')); // i18n-ignore: internal, the caller never shows it
       this.waiters.delete(op_id);
       this.changed();
     }

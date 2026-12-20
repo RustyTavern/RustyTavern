@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import { t } from '../lib/i18n/index.svelte';
   import { closable } from '../lib/ui/back.svelte';
   import { app, errText } from '../lib/app.svelte';
   import { http, newOpId } from '../lib/api/http';
@@ -38,14 +39,14 @@
 
 <div class="modal" {@attach closable(onclose)} role="dialog" aria-modal="true" aria-labelledby="ng-title">
   <div class="dialog">
-    <h2 id="ng-title">New group chat</h2>
-    <input placeholder="Title (optional)" bind:value={title} aria-label="Group title" />
-    <p class="muted small">Pick two or more characters. The order you pick them is their turn order.</p>
+    <h2 id="ng-title">{t('shell.group.title')}</h2>
+    <input placeholder={t('shell.group.titlePlaceholder')} bind:value={title} aria-label={t('shell.group.titleLabel')} />
+    <p class="muted small">{t('shell.group.hint')}</p>
     <CharacterPicker multiple selected={picked} onpick={toggle} />
-    {#if picked.length}<p class="small">Turn order: {picked.map((id) => names[id]).join(', ')}</p>{/if}
+    {#if picked.length}<p class="small">{t('shell.group.order', { names: picked.map((id) => names[id]).join(', ') })}</p>{/if}
     <div class="row">
-      <button onclick={onclose}>Cancel</button>
-      <button class="primary" disabled={busy || picked.length < 2} onclick={create}>Start group</button>
+      <button onclick={onclose}>{t('common.action.cancel')}</button>
+      <button class="primary" disabled={busy || picked.length < 2} onclick={create}>{t('shell.group.start')}</button>
     </div>
   </div>
 </div>

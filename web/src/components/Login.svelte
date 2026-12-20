@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import { t } from '../lib/i18n/index.svelte';
   import { app, errText } from '../lib/app.svelte';
 
   let handle = $state('');
@@ -25,13 +26,13 @@
 <!-- Shown over the app when a session ends, so nothing open is lost. -->
 <div class={['backdrop', { over: !!app.me }]}>
   <form onsubmit={submit}>
-    <h1>RustyTavern</h1>
+    <h1>RustyTavern</h1><!-- i18n-ignore: product name -->
     {#if app.loginNote}<p class="error" role="alert">{app.loginNote}</p>{/if}
-    {#if app.me}<p class="muted">Your session ended. Log in again to continue; your open tabs and unsent text are kept.</p>{/if}
-    <label>Name <input type="text" autocomplete="username" autocapitalize="none" bind:value={handle} required /></label>
-    <label>Password <input type="password" autocomplete="current-password" bind:value={password} required /></label>
+    {#if app.me}<p class="muted">{t('shell.login.sessionEnded')}</p>{/if}
+    <label>{t('shell.login.name')} <input type="text" autocomplete="username" autocapitalize="none" bind:value={handle} required /></label>
+    <label>{t('shell.login.password')} <input type="password" autocomplete="current-password" bind:value={password} required /></label>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
-    <button class="primary" disabled={busy}>{busy ? 'Logging in…' : 'Log in'}</button>
+    <button class="primary" disabled={busy}>{busy ? t('shell.login.busy') : t('shell.login.submit')}</button>
   </form>
 </div>
 
