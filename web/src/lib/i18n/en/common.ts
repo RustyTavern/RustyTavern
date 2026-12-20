@@ -6,6 +6,7 @@ export const common = {
   action: {
     cancel: 'Cancel',
     close: 'Close',
+    retry: 'Try again',
     save: 'Save',
     undo: 'Undo',
   },

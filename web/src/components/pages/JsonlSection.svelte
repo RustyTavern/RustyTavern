@@ -8,6 +8,7 @@
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId } from '../../lib/api/http';
   import { closable } from '../../lib/ui/back.svelte';
+  import { around, fmt, t } from '../../lib/i18n/index.svelte';
 
   let { active = true }: { active?: boolean } = $props();
 
@@ -38,6 +39,9 @@
   let startError = $state('');
   let startBtn: HTMLButtonElement | undefined = $state();
   const target = $derived(folder.trim() || status?.default_folder || '');
+  // Text around the folder path, which shows as code.
+  const writingTo = $derived(around('settings.jsonl.writingTo', 'folder', { folder: '' }));
+  const willWrite = $derived(around('settings.jsonl.willWrite', 'folder', { count: status?.total ?? 0, folder: '' }));
 
   async function load() {
     try {
@@ -54,10 +58,10 @@
     void on;
     void savedFolder;
     void load();
-    const t = setInterval(() => {
+    const timer = setInterval(() => {
       if (on && status && status.written < status.total) void load();
     }, 3000);
-    return () => clearInterval(t);
+    return () => clearInterval(timer);
   });
 
   // A message or reply makes a chat's file stale; reload so the count says so.
@@ -101,12 +105,12 @@
   }
 
   function when(secs: number): string {
-    return new Date(secs * 1000).toLocaleString();
+    return fmt.dateTime(secs * 1000);
   }
 </script>
 
 <section>
-  <h2>Chat files for SillyTavern</h2>
+  <h2>{t('settings.jsonl.title')}</h2>
   <label class="opt">
     <input
       type="checkbox"
@@ -116,21 +120,21 @@
         else void stop();
       }}
     />
-    Also save my chats as SillyTavern .jsonl files
+    {t('settings.jsonl.toggle')}
   </label>
-  <p class="muted">
-    For tools that read SillyTavern chat files. Your chats stay in RustyTavern's database; the files are a copy, updated a few seconds after each change and paused while a reply is written.
-  </p>
+  <p class="muted">{t('settings.jsonl.about')}</p>
 
   {#if error}
-    <p class="error">{error} <button onclick={load}>Try again</button></p>
+    <p class="error">{error} <button onclick={load}>{t('common.action.retry')}</button></p>
   {:else if status?.enabled}
-    <p>Writing to <code>{status.folder}</code>.</p>
+    <p>{writingTo[0]}<code>{status.folder}</code>{writingTo[1]}</p>
     <p class="muted">
-      {status.written.toLocaleString()} of {status.total.toLocaleString()} chats up to date{#if status.last_written_at}, last file written {when(status.last_written_at)}{/if}.
+      {status.last_written_at
+        ? t('settings.jsonl.progressLast', { written: status.written, count: status.total, when: when(status.last_written_at) })
+        : t('settings.jsonl.progress', { written: status.written, count: status.total })}
     </p>
     {#if status.can_choose_folder}
-      <div class="row"><button onclick={ask}>Change folder…</button></div>
+      <div class="row"><button onclick={ask}>{t('settings.jsonl.changeFolder')}</button></div>
     {/if}
   {/if}
 </section>
@@ -138,31 +142,28 @@
 {#if confirming && status}
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="jsonl-q" {@attach closable(() => (confirming = false))}>
     <form class="dialog" onsubmit={(e) => (e.preventDefault(), void start())}>
-      <h3 id="jsonl-q">Write chat files</h3>
+      <h3 id="jsonl-q">{t('settings.jsonl.dialogTitle')}</h3>
       {#if status.can_choose_folder}
         <label class="field">
-          Folder
+          {t('settings.jsonl.folder')}
           <input
             type="text"
             bind:value={folder}
-            placeholder={status.default_folder ?? 'Full path of a folder'}
+            placeholder={status.default_folder ?? t('settings.jsonl.folderPlaceholder')}
             spellcheck="false"
           />
         </label>
-        <p class="muted">Leave empty for the data folder's own chats folder. You can point this at a SillyTavern user's chats folder: files RustyTavern did not write are never overwritten, and a chat whose name is taken gets another file name.</p>
+        <p class="muted">{t('settings.jsonl.folderHelp')}</p>
       {/if}
       {#if target}
-        <p>
-          {status.total.toLocaleString()}
-          {status.total === 1 ? 'chat' : 'chats'} will be written to <code>{target}</code>, then kept up to date.
-        </p>
+        <p>{willWrite[0]}<code>{target}</code>{willWrite[1]}</p>
       {:else}
-        <p class="error">Your account name is not a plain folder name, so the files need a folder. Ask an admin to set this up.</p>
+        <p class="error">{t('settings.jsonl.noFolder')}</p>
       {/if}
       {#if startError}<p class="error">{startError}</p>{/if}
       <div class="row">
-        <button bind:this={startBtn} type="submit" class="primary" disabled={!target || starting}>Start writing</button>
-        <button type="button" onclick={() => (confirming = false)}>Cancel</button>
+        <button bind:this={startBtn} type="submit" class="primary" disabled={!target || starting}>{t('settings.jsonl.start')}</button>
+        <button type="button" onclick={() => (confirming = false)}>{t('common.action.cancel')}</button>
       </div>
     </form>
   </div>

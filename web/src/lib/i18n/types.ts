@@ -42,3 +42,4 @@ export type ArgsIn<C, K extends string> = [ParamNames<At<C, K>>] extends [never]
 export type Catalog = typeof en;
 export type Key = Leaves<Catalog>;
 export type Args<K extends Key> = ArgsIn<Catalog, K>;
+export type ParamsOf<K extends Key> = ParamNames<At<Catalog, K>>;
