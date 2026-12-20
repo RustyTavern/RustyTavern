@@ -49,6 +49,8 @@ class App {
   phase = $state<Phase>('starting');
   me = $state<Me | null>(null);
   conn = $state<ConnState>('closed');
+  /** False while the first connection is still being made, so the reconnect banner does not flash on every load. */
+  connSettled = $state(false);
   chats = $state<ChatSummary[]>([]);
   chatsLoaded = $state(false);
   tabSet = $state<TabSet>(tabs.emptyTabs());
@@ -116,12 +118,14 @@ class App {
     const since = await EventClient.latest().catch(() => 0);
     this.restoreTabs();
     this.phase = 'ready';
+    setTimeout(() => (this.connSettled = true), 3000);
     this.events = new EventClient({
       event: (e) => this.onEvent(e),
       reload: () => void this.reloadAll(),
       status: (s) => {
         this.conn = s;
         if (s === 'open') {
+          this.connSettled = true;
           outbox.wake();
           this.retryDelay = 2000;
         }
