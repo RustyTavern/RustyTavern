@@ -9,6 +9,7 @@ import type {
   TagEvent,
   GenerationEvent,
   GenerationText,
+  Generation,
   Message,
   ChatEventPayload,
   ChatSummary,
@@ -24,6 +25,7 @@ import type {
 } from './api/types';
 import { allChats, chatState, chatsWithCharacter, forgetChat, knownChat } from './chat/chat.svelte';
 import { queue } from './chat/generation.svelte';
+import { unread } from './chat/unread.svelte';
 import { library, type TagRuleEvent } from './library/library.svelte';
 import { EventClient, type ConnState } from './sync/events';
 import { outbox } from './sync/outbox';
@@ -61,6 +63,8 @@ class App {
   pendingOps = $state(0);
   /** Set when the page shows a single chat in browser-tab mode. */
   soloTarget = $state<TabTarget | null>(null);
+  /** A phone is showing the chat list instead of the open tab. */
+  listShown = $state(false);
   private events: EventClient | undefined;
   private toastSeq = 0;
 
@@ -136,7 +140,10 @@ class App {
     this.events.start(since);
     await Promise.all([this.loadSettings(), this.loadChats(), this.loadQueue()]);
     this.syncTimeZone();
-    if (this.chatsLoaded) tabs.retainChats(this.tabSet, (id) => this.chats.some((c) => c.id === id));
+    if (this.chatsLoaded) {
+      tabs.retainChats(this.tabSet, (id) => this.chats.some((c) => c.id === id));
+      unread.retain((id) => this.chats.some((c) => c.id === id));
+    }
     this.saveTabs();
   }
 
@@ -239,7 +246,10 @@ class App {
       case 'generation': {
         const p = e.payload as GenerationEvent;
         queue.apply(p);
-        if (p.op === 'finished') knownChat(p.generation.chat_id)?.applyFinished(p.generation);
+        if (p.op === 'finished') {
+          knownChat(p.generation.chat_id)?.applyFinished(p.generation);
+          this.replyFinished(p.generation);
+        }
         break;
       }
       case 'character': {
@@ -281,6 +291,32 @@ class App {
         }
         break;
       }
+    }
+  }
+
+  /** The chat is on screen in this page right now. */
+  lookingAt(chatId: number): boolean {
+    const a = this.active;
+    return unread.pageVisible && !this.listShown && a?.kind === 'chat' && a.id === chatId;
+  }
+
+  /** A reply you are not looking at: mark it unread and tell you (GEN-08). */
+  private replyFinished(g: Generation): void {
+    // An impersonation lands in the input box of the page that asked.
+    if (g.kind === 'impersonate' || g.status !== 'done' || this.lookingAt(g.chat_id)) return;
+    unread.mark(g.chat_id);
+    const title = this.chatTitle(g.chat_id);
+    const preview = g.output.trim().replace(/\s+/g, ' ').slice(0, 140);
+    if (unread.pageVisible) {
+      this.toast(`New reply in ${title}`, 'info', { label: 'Open', run: () => this.open({ kind: 'chat', id: g.chat_id }) });
+    } else if (unread.notify && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      // The tag keeps one notification per chat when several pages are open.
+      const n = new Notification(`New reply in ${title}`, { body: preview, tag: `rt-chat-${g.chat_id}` });
+      n.onclick = () => {
+        window.focus();
+        this.open({ kind: 'chat', id: g.chat_id });
+        n.close();
+      };
     }
   }
 
