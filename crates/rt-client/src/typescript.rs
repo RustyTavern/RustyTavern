@@ -32,7 +32,7 @@ fn render() -> String {
         DeleteItem, DeleteMessages, RestoreMessages, MoveHead, EditMessage, SwipeOp, AddSwipe,
         ChatChange, ChatEventPayload, GenerateKind, GenerateRequest, GenerationStatus,
         Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration,
-        MoveGeneration, BackendKind, Caps, Connection, ProbeConnection, Probed, CreateConnection,
+        MoveGeneration, BackendKind, Caps, Connection, ProbeConnection, Probed, CreateConnection, UpdateConnection,
         Typing,
         TabTarget, TabSet,
     ];
