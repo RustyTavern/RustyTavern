@@ -134,7 +134,13 @@ pub async fn write_once(state: &AppState) -> usize {
 /// Writes one chat if its owner has the destination on and it is not in
 /// the trash. A trashed chat's file is left as it is.
 async fn write_chat(state: &AppState, dests: &[Destination], chat_id: i64) -> anyhow::Result<bool> {
-    let Some((uid, kind, title, character, deleted)) = state
+    let Some(jsonl::ChatInfo {
+        user_id: uid,
+        kind,
+        title,
+        character,
+        deleted,
+    }) = state
         .store
         .read(move |c| jsonl::chat_info(c, chat_id))
         .await?

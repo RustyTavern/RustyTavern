@@ -74,12 +74,18 @@ pub fn unwritten(conn: &Connection, user_id: i64, limit: usize) -> Result<Vec<i6
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// What naming a chat's file needs: `(user_id, kind, title, first
-/// character's name, deleted)`.
-pub fn chat_info(
-    conn: &Connection,
-    chat_id: i64,
-) -> Result<Option<(i64, String, String, Option<String>, bool)>> {
+/// What naming a chat's file needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatInfo {
+    pub user_id: i64,
+    pub kind: String,
+    pub title: String,
+    /// The first character's current name.
+    pub character: Option<String>,
+    pub deleted: bool,
+}
+
+pub fn chat_info(conn: &Connection, chat_id: i64) -> Result<Option<ChatInfo>> {
     Ok(conn
         .query_row(
             "SELECT c.user_id, c.kind, c.title,
@@ -90,7 +96,15 @@ pub fn chat_info(
                     c.deleted_at IS NOT NULL
              FROM chats c WHERE c.id = ?1",
             [chat_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| {
+                Ok(ChatInfo {
+                    user_id: r.get(0)?,
+                    kind: r.get(1)?,
+                    title: r.get(2)?,
+                    character: r.get(3)?,
+                    deleted: r.get(4)?,
+                })
+            },
         )
         .optional()?)
 }

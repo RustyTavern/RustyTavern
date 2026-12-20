@@ -67,7 +67,7 @@ async fn chats_are_mirrored_once_turned_on() {
     // A file already there with the chat's name is someone else's.
     let title = h
         .store
-        .read(move |c| Ok(rt_store::jsonl::chat_info(c, chat)?.unwrap().2))
+        .read(move |c| Ok(rt_store::jsonl::chat_info(c, chat)?.unwrap().title))
         .await
         .unwrap();
     let dir = root.join("Seraphina");
