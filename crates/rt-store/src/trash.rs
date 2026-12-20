@@ -26,10 +26,11 @@ pub enum Kind {
     Lorebook,
     Persona,
     Preset,
+    Connection,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 7] = [
+    pub const ALL: [Kind; 8] = [
         Kind::Chat,
         Kind::Group,
         Kind::Character,
@@ -37,6 +38,7 @@ impl Kind {
         Kind::Lorebook,
         Kind::Persona,
         Kind::Preset,
+        Kind::Connection,
     ];
 
     fn table(self) -> &'static str {
@@ -48,6 +50,7 @@ impl Kind {
             Kind::Lorebook => "lorebooks",
             Kind::Persona => "personas",
             Kind::Preset => "presets",
+            Kind::Connection => "connections",
         }
     }
 
@@ -71,6 +74,7 @@ impl Kind {
             Kind::Lorebook => "lorebook",
             Kind::Persona => "persona",
             Kind::Preset => "preset",
+            Kind::Connection => "connection",
         }
     }
 
@@ -83,6 +87,7 @@ impl Kind {
             Kind::Lorebook => "Lorebook",
             Kind::Persona => "Persona",
             Kind::Preset => "Preset",
+            Kind::Connection => "Connection",
         }
     }
 }
@@ -238,13 +243,14 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
         Kind::Tag => {
             conn.execute("DELETE FROM character_tags WHERE tag_id = ?1", params![id])?;
         }
-        Kind::Group | Kind::Lorebook | Kind::Persona | Kind::Preset => {}
+        Kind::Group | Kind::Lorebook | Kind::Persona | Kind::Preset | Kind::Connection => {}
     }
     let scope = match kind {
         Kind::Chat => Some("chat"),
         Kind::Group => Some("group"),
         Kind::Character => Some("character"),
         Kind::Preset => Some("preset"),
+        Kind::Connection => Some("connection"),
         _ => None,
     };
     if let Some(scope) = scope {

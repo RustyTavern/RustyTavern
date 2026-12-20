@@ -895,3 +895,100 @@ async fn persona_avatar_upload() {
     let (s, _, _) = send(&h.app, req).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn connections_probe_save_and_count() {
+    let h = harness(AuthMode::Local).await;
+    let fake = rt_gen::fake::FakeKobold::start(&["Hi"], std::time::Duration::ZERO).await;
+    let url = format!("{}/api/v1", fake.url());
+
+    let (s, _, j) = send(
+        &h.app,
+        post_local("/api/connections/probe", serde_json::json!({"url": url})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{j}");
+    assert_eq!(j["error"], "endpoint_not_approved");
+
+    send(
+        &h.app,
+        post_local(
+            "/api/endpoints/approve",
+            serde_json::json!({"op_id": "op-approve-k", "url": url}),
+        ),
+    )
+    .await;
+    let (s, _, j) = send(
+        &h.app,
+        post_local("/api/connections/probe", serde_json::json!({"url": url})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["caps"]["kind"], "koboldcpp");
+    assert_eq!(j["base_url"], format!("{}/", fake.url()));
+
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/connections",
+            serde_json::json!({"op_id": "op-conn-0001", "url": url}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["name"], "Fake-7B");
+    assert_eq!(j["caps"]["context_length"], 8192);
+    let id = j["id"].as_i64().unwrap();
+
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            &format!("/api/connections/{id}/update"),
+            serde_json::json!({"op_id": "op-conn-0002", "base_rev": 1, "name": "My Kobold"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["rev"], 2);
+    let (s, _, _) = send(
+        &h.app,
+        post_local(
+            &format!("/api/connections/{id}/update"),
+            serde_json::json!({"op_id": "op-conn-0003", "base_rev": 1, "name": "stale"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            &format!("/api/connections/{id}/tokens"),
+            serde_json::json!({"text": "a b c d"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["tokens"], 4);
+
+    let (_, _, list) = send(&h.app, get("/api/connections", None)).await;
+    assert_eq!(list[0]["name"], "My Kobold");
+
+    // Nothing answers here once approved: the error says the backend is down.
+    let dead = "http://127.0.0.1:9";
+    send(
+        &h.app,
+        post_local(
+            "/api/endpoints/approve",
+            serde_json::json!({"op_id": "op-approve-d", "url": dead}),
+        ),
+    )
+    .await;
+    let (s, _, j) = send(
+        &h.app,
+        post_local("/api/connections/probe", serde_json::json!({"url": dead})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY, "{j}");
+    assert_eq!(j["error"], "backend_unreachable");
+}
