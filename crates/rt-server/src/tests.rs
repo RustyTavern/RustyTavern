@@ -516,3 +516,77 @@ async fn extension_state_round_trips() {
     let (_, _, j) = send(&h.app, get("/api/ext/memory/state", None)).await;
     assert_eq!(j["job.1"]["value"]["chunk"], 3);
 }
+
+#[tokio::test]
+async fn trash_delete_restore_and_purge() {
+    let h = harness(AuthMode::Local).await;
+    let me = local_user_id(&h.store).await;
+    let chat = h
+        .store
+        .write(Durability::Full, move |tx| {
+            rt_store::chats::create_chat(
+                tx,
+                &rt_store::chats::NewChat {
+                    user_id: me,
+                    kind: rt_store::chats::ChatKind::Solo,
+                    group_id: None,
+                    title: "Tavern night",
+                    metadata: None,
+                    created_at: 1,
+                },
+            )
+        })
+        .await
+        .unwrap();
+    let body = |op: &str, base: Option<i64>| serde_json::json!({"op_id": op, "kind": "chat", "id": chat, "base_rev": base});
+    let (s, _, j) = send(
+        &h.app,
+        post_local("/api/trash/delete", body("op-trash-001", None)),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+    let (s, _, j) = send(
+        &h.app,
+        post_local("/api/trash/delete", body("op-trash-002", Some(1))),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (_, _, j) = send(&h.app, get("/api/trash", None)).await;
+    assert_eq!(j[0]["name"], "Tavern night");
+    assert_eq!(j[0]["kind"], "chat");
+    let (s, _, _) = send(
+        &h.app,
+        post_local("/api/trash/restore", body("op-trash-003", None)),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, _, j) = send(&h.app, get("/api/trash", None)).await;
+    assert_eq!(j, serde_json::json!([]));
+    // Purging something not in the trash is refused.
+    let (s, _, _) = send(
+        &h.app,
+        post_local("/api/trash/purge", body("op-trash-004", None)),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn maintenance_pass_runs_cleanly() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    auth::prepare(&store, AuthMode::Local).await.unwrap();
+    let state = AppState::new(store.clone(), AuthMode::Local);
+    maintain(&state).await;
+    assert_eq!(
+        store.snapshots().unwrap().len(),
+        1,
+        "first start wrote the local account"
+    );
+    maintain(&state).await;
+    assert_eq!(
+        store.snapshots().unwrap().len(),
+        1,
+        "idle database is not copied again"
+    );
+}

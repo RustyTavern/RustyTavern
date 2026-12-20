@@ -16,10 +16,12 @@ pub mod ops;
 pub mod outbox;
 pub mod settings;
 pub mod sync;
+pub mod trash;
 pub mod users;
 
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
@@ -68,7 +70,23 @@ struct Inner {
     readers: Mutex<Vec<Connection>>,
     reader_slots: Semaphore,
     data_dir: PathBuf,
+    /// Writer's `total_changes` at the last rotating snapshot, so an idle
+    /// database is not copied every hour.
+    snapshot_changes: Arc<AtomicU64>,
 }
+
+/// A snapshot file in the backups folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotFile {
+    pub path: PathBuf,
+    pub label: String,
+    pub at_ms: i64,
+    pub bytes: u64,
+}
+
+/// Label of rotating snapshots; every other label is a snapshot taken before
+/// a migration or bulk change.
+pub const AUTO_SNAPSHOT: &str = "auto";
 
 impl Drop for Inner {
     fn drop(&mut self) {
@@ -100,6 +118,7 @@ impl Store {
              PRAGMA synchronous = FULL;",
         )?;
         migrate::run(&mut writer, &data_dir.join(BACKUP_DIR))?;
+        let snapshot_changes = Arc::new(AtomicU64::new(writer.total_changes()));
 
         let mut readers = Vec::with_capacity(READERS);
         for _ in 0..READERS {
@@ -127,6 +146,7 @@ impl Store {
                 readers: Mutex::new(readers),
                 reader_slots: Semaphore::new(READERS),
                 data_dir,
+                snapshot_changes,
             }),
         })
     }
@@ -211,6 +231,98 @@ impl Store {
             .send(job)
             .map_err(|_| StoreError::WriterGone)?;
         result.await.map_err(|_| StoreError::WriterGone)?
+    }
+}
+
+impl Store {
+    /// Takes a rotating snapshot if anything was written since the last one,
+    /// then deletes snapshots the retention policy no longer needs. Meant to
+    /// run hourly.
+    pub async fn rotate_snapshots(&self) -> Result<Option<PathBuf>> {
+        let dir = self.inner.data_dir.join(BACKUP_DIR);
+        let seen = Arc::clone(&self.inner.snapshot_changes);
+        let (reply, result) = oneshot::channel();
+        let job: Job = Box::new(move |conn| {
+            let changes = conn.total_changes();
+            let out = if changes == seen.load(Ordering::Relaxed) {
+                Ok(None)
+            } else {
+                migrate::snapshot(conn, &dir, AUTO_SNAPSHOT).map(|p| {
+                    seen.store(changes, Ordering::Relaxed);
+                    Some(p)
+                })
+            };
+            let _ = reply.send(out);
+        });
+        self.inner
+            .jobs
+            .as_ref()
+            .ok_or(StoreError::WriterGone)?
+            .send(job)
+            .map_err(|_| StoreError::WriterGone)?;
+        let taken = result.await.map_err(|_| StoreError::WriterGone)??;
+        self.prune_snapshots()?;
+        Ok(taken)
+    }
+
+    /// Snapshots in the backups folder, newest first.
+    pub fn snapshots(&self) -> Result<Vec<SnapshotFile>> {
+        let dir = self.inner.data_dir.join(BACKUP_DIR);
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(source) => return Err(StoreError::Io { path: dir, source }),
+        };
+        let mut out = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(stem) = path
+                .extension()
+                .filter(|e| *e == "db")
+                .and_then(|_| path.file_stem())
+                .and_then(|s| s.to_str())
+            else {
+                continue;
+            };
+            let Some((label, ms)) = stem.rsplit_once('-') else {
+                continue;
+            };
+            let Ok(at_ms) = ms.parse() else { continue };
+            out.push(SnapshotFile {
+                label: label.to_string(),
+                at_ms,
+                bytes: entry.metadata().map_or(0, |m| m.len()),
+                path,
+            });
+        }
+        out.sort_by_key(|s| std::cmp::Reverse(s.at_ms));
+        Ok(out)
+    }
+
+    /// Deletes snapshots outside the retention policy (`rt_core::retention`).
+    pub fn prune_snapshots(&self) -> Result<usize> {
+        let snaps = self.snapshots()?;
+        let policy: Vec<_> = snaps
+            .iter()
+            .map(|s| rt_core::retention::Snap {
+                at_ms: s.at_ms,
+                auto: s.label == AUTO_SNAPSHOT,
+            })
+            .collect();
+        let now = migrate::now_secs() * 1000;
+        let mut removed = 0;
+        for (snap, keep) in snaps.iter().zip(rt_core::retention::keep(&policy, now)) {
+            if keep {
+                continue;
+            }
+            match std::fs::remove_file(&snap.path) {
+                Ok(()) => removed += 1,
+                Err(e) => {
+                    tracing::warn!(path = %snap.path.display(), error = %e, "could not delete old snapshot")
+                }
+            }
+        }
+        Ok(removed)
     }
 }
 
