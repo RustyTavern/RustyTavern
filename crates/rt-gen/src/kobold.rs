@@ -214,13 +214,14 @@ mod live_tests {
     use futures_util::StreamExt;
 
     use crate::fake::FakeKobold;
-    use crate::{Target, TextRequest, normalize_base};
+    use crate::{Target, TextRequest};
 
     fn target(f: &FakeKobold) -> Target {
-        Target {
-            client: reqwest::Client::new(),
-            base: normalize_base(&url::Url::parse(&format!("{}/api", f.url())).unwrap()),
-        }
+        Target::new(
+            reqwest::Client::new(),
+            &url::Url::parse(&format!("{}/api", f.url())).unwrap(),
+            None,
+        )
     }
 
     #[tokio::test]
@@ -254,10 +255,11 @@ mod live_tests {
 
     #[tokio::test]
     async fn unreachable_backend_says_so() {
-        let t = Target {
-            client: reqwest::Client::new(),
-            base: url::Url::parse("http://127.0.0.1:9/").unwrap(),
-        };
+        let t = Target::new(
+            reqwest::Client::new(),
+            &url::Url::parse("http://127.0.0.1:9/").unwrap(),
+            None,
+        );
         let err = crate::detect(&t, None).await.unwrap_err();
         assert!(
             matches!(err, crate::BackendError::Unreachable { .. }),

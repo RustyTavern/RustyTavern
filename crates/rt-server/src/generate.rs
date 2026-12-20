@@ -443,7 +443,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
             })
             .await?;
     let kind = crate::connections::kind_of(&conn_view)?;
-    let target = crate::connections::target(state, &user, &conn_view.base_url).await?;
+    let target = crate::connections::target_for(state, &user, &conn_view).await?;
 
     let req = &g.request;
     let caps = &conn_view.caps;
@@ -1014,6 +1014,8 @@ pub async fn preview(
     let body = match job.kind {
         Kind::Koboldcpp => rt_gen::kobold::request_body(&job.request),
         Kind::Ollama => rt_gen::ollama::request_body(&job.request),
+        Kind::Llamacpp => rt_gen::llamacpp::request_body(&job.request),
+        Kind::Openai => rt_gen::openai::request_body(&job.request),
     };
     Ok(Json(Preview {
         connection_id: g.connection_id,

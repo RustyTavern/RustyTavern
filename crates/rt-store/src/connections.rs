@@ -23,9 +23,13 @@ pub struct ConnectionView {
     pub rev: i64,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Whether an API key is stored. The key itself is never sent to a
+    /// client.
+    pub has_key: bool,
 }
 
-const COLUMNS: &str = "id, name, kind, base_url, caps, probed_at, rev, created_at, updated_at";
+const COLUMNS: &str = "id, name, kind, base_url, caps, probed_at, rev, created_at, updated_at,
+     EXISTS (SELECT 1 FROM connection_keys k WHERE k.connection_id = connections.id)";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ConnectionView> {
     let caps: String = r.get(4)?;
@@ -39,6 +43,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ConnectionView> {
         rev: r.get(6)?,
         created_at: r.get(7)?,
         updated_at: r.get(8)?,
+        has_key: r.get(9)?,
     })
 }
 
@@ -139,5 +144,54 @@ pub fn update(
     }
     let view = get(conn, user_id, id)?;
     emit(conn, user_id, &view, "changed")?;
+    Ok(view)
+}
+
+/// The connection's API key, for calling the backend only.
+pub fn key(conn: &Connection, user_id: i64, id: i64) -> Result<Option<String>> {
+    get(conn, user_id, id)?;
+    Ok(conn
+        .query_row(
+            "SELECT key FROM connection_keys WHERE connection_id = ?1",
+            params![id],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// Stores or (with an empty key) removes the connection's API key. Bumps
+/// the connection's revision so other apps see `has_key` change.
+pub fn set_key(conn: &Connection, user_id: i64, id: i64, key: &str) -> Result<ConnectionView> {
+    get(conn, user_id, id)?;
+    let key = key.trim();
+    if key.is_empty() {
+        conn.execute(
+            "DELETE FROM connection_keys WHERE connection_id = ?1",
+            params![id],
+        )?;
+    } else {
+        if key.len() > 4096 {
+            return Err(StoreError::Invalid(
+                "an API key can be at most 4,096 characters".into(),
+            ));
+        }
+        conn.execute(
+            "INSERT OR REPLACE INTO connection_keys (connection_id, key, updated_at) VALUES (?1, ?2, ?3)",
+            params![id, key, now_secs()],
+        )?;
+    }
+    conn.execute(
+        "UPDATE connections SET rev = rev + 1, updated_at = ?2 WHERE id = ?1",
+        params![id, now_secs()],
+    )?;
+    let view = get(conn, user_id, id)?;
+    sync::emit(
+        conn,
+        user_id,
+        "connection",
+        &format!("connection/{id}"),
+        Some(view.rev),
+        &json!({ "op": "updated", "connection": view }),
+    )?;
     Ok(view)
 }

@@ -230,15 +230,16 @@ mod live_tests {
     use futures_util::StreamExt;
 
     use crate::fake::FakeOllama;
-    use crate::{Target, TextRequest, normalize_base};
+    use crate::{Target, TextRequest};
 
     #[tokio::test]
     async fn probe_pick_model_and_stream() {
         let f = FakeOllama::start(&["Hi", " there"], Duration::from_millis(1)).await;
-        let t = Target {
-            client: reqwest::Client::new(),
-            base: normalize_base(&url::Url::parse(&f.url()).unwrap()),
-        };
+        let t = Target::new(
+            reqwest::Client::new(),
+            &url::Url::parse(&f.url()).unwrap(),
+            None,
+        );
         let caps = crate::detect(&t, None).await.unwrap();
         assert_eq!(caps.kind, crate::Kind::Ollama);
         assert_eq!(caps.model.as_deref(), Some("small:latest"));

@@ -45,6 +45,43 @@ impl SseReader {
     }
 }
 
+/// The reply of a streamed request as tokens: each `data:` event is JSON,
+/// and `token` picks the text out of it (`None` skips the event). A
+/// `[DONE]` event ends nothing early; the stream ends with the body.
+pub(crate) async fn json_tokens(
+    url: url::Url,
+    res: reqwest::Response,
+    token: fn(&serde_json::Value) -> Option<String>,
+) -> Result<crate::TokenStream, crate::BackendError> {
+    use futures_util::StreamExt;
+    if !res.status().is_success() {
+        return Err(crate::http_error(res).await);
+    }
+    let mut reader = SseReader::default();
+    let tokens = res.bytes_stream().flat_map(move |chunk| {
+        let items: Vec<Result<String, crate::BackendError>> = match chunk {
+            Err(e) => vec![Err(crate::BackendError::from_reqwest(&url, e))],
+            Ok(chunk) => reader
+                .push(&chunk)
+                .into_iter()
+                .filter_map(|ev| {
+                    let v: serde_json::Value = serde_json::from_str(&ev.data).ok()?;
+                    if let Some(msg) = v.get("error") {
+                        let m = msg
+                            .get("message")
+                            .and_then(serde_json::Value::as_str)
+                            .map_or_else(|| msg.to_string(), str::to_string);
+                        return Some(Err(crate::BackendError::BadResponse(m)));
+                    }
+                    token(&v).filter(|t| !t.is_empty()).map(Ok)
+                })
+                .collect(),
+        };
+        futures_util::stream::iter(items)
+    });
+    Ok(Box::pin(tokens))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

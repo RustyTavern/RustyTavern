@@ -7,7 +7,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use rt_gen::{BackendError, Caps, Kind, Target, normalize_base};
+use rt_gen::{BackendError, Caps, Kind, Target};
 use rt_store::connections::{self as store, ConnectionView, NewConnection};
 use rt_store::users::User;
 use serde::{Deserialize, Serialize};
@@ -41,13 +41,44 @@ fn capitalize(s: &str) -> String {
     }
 }
 
-/// A checked target for a user-entered address.
-pub async fn target(state: &AppState, user: &User, raw: &str) -> ApiResult<Target> {
+/// A checked target for a user-entered address, with the connection's API
+/// key when it has one.
+pub async fn target(
+    state: &AppState,
+    user: &User,
+    raw: &str,
+    key: Option<String>,
+) -> ApiResult<Target> {
     let g = guard(state, user, raw).await?;
-    Ok(Target {
-        client: g.client,
-        base: normalize_base(&g.url),
-    })
+    if key.is_some() && g.url.scheme() == "http" && !is_local(&g.url) {
+        return Err(ApiError::bad_request(
+            "An API key would be sent unencrypted over http to another machine. Use an https address.",
+        ));
+    }
+    Ok(Target::new(g.client, &g.url, key))
+}
+
+fn is_local(u: &url::Url) -> bool {
+    match u.host() {
+        Some(url::Host::Domain(d)) => d == "localhost" || d.ends_with(".localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback() || ip.is_private(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
+/// A saved connection's target, key included.
+pub async fn target_for(state: &AppState, user: &User, c: &ConnectionView) -> ApiResult<Target> {
+    let (uid, id) = (user.id, c.id);
+    let key = if c.has_key {
+        state
+            .store
+            .read(move |conn| store::key(conn, uid, id))
+            .await?
+    } else {
+        None
+    };
+    target(state, user, &c.base_url, key).await
 }
 
 pub fn kind_of(c: &ConnectionView) -> ApiResult<Kind> {
@@ -79,8 +110,10 @@ pub async fn list(
 #[derive(Debug, Deserialize)]
 pub struct ProbeBody {
     pub url: String,
-    /// For backends with several models (Ollama).
+    /// For backends with several models (Ollama, OpenAI-compatible).
     pub model: Option<String>,
+    /// For services that need one (OpenRouter, hosted APIs).
+    pub api_key: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -94,13 +127,17 @@ async fn probe_url(
     user: &User,
     url: &str,
     model: Option<&str>,
+    key: Option<String>,
 ) -> ApiResult<Probed> {
-    let t = target(state, user, url).await?;
+    let t = target(state, user, url, key).await?;
     let caps = rt_gen::detect(&t, model).await?;
-    Ok(Probed {
-        base_url: t.base.to_string(),
-        caps,
-    })
+    // OpenAI-compatible services keep their own API path; the rest are
+    // stored by server root.
+    let base_url = match caps.kind {
+        Kind::Openai => rt_gen::openai::api_root(&t).to_string(),
+        _ => t.base.to_string(),
+    };
+    Ok(Probed { base_url, caps })
 }
 
 /// `POST /api/connections/probe {url}`: what runs there, without saving.
@@ -110,7 +147,7 @@ pub async fn probe(
     Json(b): Json<ProbeBody>,
 ) -> ApiResult<Json<Probed>> {
     Ok(Json(
-        probe_url(&state, &user, &b.url, b.model.as_deref()).await?,
+        probe_url(&state, &user, &b.url, b.model.as_deref(), b.api_key).await?,
     ))
 }
 
@@ -120,16 +157,19 @@ pub struct CreateBody {
     pub url: String,
     pub name: Option<String>,
     pub model: Option<String>,
+    pub api_key: Option<String>,
 }
 
-/// `POST /api/connections {op_id, url, name?}`
+/// `POST /api/connections {op_id, url, name?, model?, api_key?}`. The key
+/// is stored apart and never sent back; views say `has_key`.
 pub async fn create(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): UserExt,
     headers: HeaderMap,
     Json(b): Json<CreateBody>,
 ) -> ApiResult<Json<Value>> {
-    let p = probe_url(&state, &user, &b.url, b.model.as_deref()).await?;
+    let key = b.api_key.filter(|k| !k.trim().is_empty());
+    let p = probe_url(&state, &user, &b.url, b.model.as_deref(), key.clone()).await?;
     let caps = serde_json::to_value(&p.caps).map_err(ApiError::internal)?;
     let name = b
         .name
@@ -145,7 +185,7 @@ pub async fn create(
         b.op_id,
         "connections/new".into(),
         move |tx| {
-            let view = store::create(
+            let mut view = store::create(
                 tx,
                 uid,
                 &NewConnection {
@@ -155,6 +195,9 @@ pub async fn create(
                     caps: &caps,
                 },
             )?;
+            if let Some(k) = &key {
+                view = store::set_key(tx, uid, view.id, k)?;
+            }
             let rev = view.rev;
             Ok((view, Some(rev)))
         },
@@ -171,6 +214,8 @@ pub struct UpdateBody {
     pub url: Option<String>,
     /// Switch to another of the backend's models (Ollama).
     pub model: Option<String>,
+    /// A new API key; an empty string removes it. Probed before saving.
+    pub api_key: Option<String>,
 }
 
 /// `POST /api/connections/{id}/update`
@@ -181,9 +226,13 @@ pub async fn update(
     headers: HeaderMap,
     Json(b): Json<UpdateBody>,
 ) -> ApiResult<Json<Value>> {
-    let probed = if b.url.is_some() || b.model.is_some() {
+    let probed = if b.url.is_some() || b.model.is_some() || b.api_key.is_some() {
         let uid = user.id;
         let current = state.store.read(move |c| store::get(c, uid, id)).await?;
+        let key = match &b.api_key {
+            Some(k) => Some(k.clone()).filter(|k| !k.trim().is_empty()),
+            None => state.store.read(move |c| store::key(c, uid, id)).await?,
+        };
         let url = b.url.clone().unwrap_or(current.base_url);
         let model = b.model.clone().or_else(|| {
             current
@@ -192,7 +241,7 @@ pub async fn update(
                 .and_then(Value::as_str)
                 .map(str::to_string)
         });
-        Some(probe_url(&state, &user, &url, model.as_deref()).await?)
+        Some(probe_url(&state, &user, &url, model.as_deref(), key).await?)
     } else {
         None
     };
@@ -205,6 +254,7 @@ pub async fn update(
         Some(b.base_rev),
         b.name,
         probed,
+        b.api_key,
     )
     .await
 }
@@ -225,8 +275,13 @@ pub async fn refresh(
 ) -> ApiResult<Json<Value>> {
     let uid = user.id;
     let current = state.store.read(move |c| store::get(c, uid, id)).await?;
-    let model = current.caps.get("model").and_then(Value::as_str);
-    let probed = probe_url(&state, &user, &current.base_url, model).await?;
+    let model = current
+        .caps
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let t = target_for(&state, &user, &current).await?;
+    let probed = probe_url(&state, &user, &current.base_url, model.as_deref(), t.key).await?;
     save(
         &state,
         &user,
@@ -236,6 +291,7 @@ pub async fn refresh(
         None,
         None,
         Some(probed),
+        None,
     )
     .await
 }
@@ -250,6 +306,7 @@ async fn save(
     base_rev: Option<i64>,
     name: Option<String>,
     probed: Option<Probed>,
+    api_key: Option<String>,
 ) -> ApiResult<Json<Value>> {
     let probe = match probed {
         Some(p) => Some((
@@ -267,7 +324,7 @@ async fn save(
         op_id,
         format!("connection/{id}"),
         move |tx| {
-            let view = store::update(
+            let mut view = store::update(
                 tx,
                 uid,
                 id,
@@ -275,6 +332,9 @@ async fn save(
                 name.as_deref(),
                 probe.as_ref().map(|(k, u, c)| (k.as_str(), u.as_str(), c)),
             )?;
+            if let Some(k) = &api_key {
+                view = store::set_key(tx, uid, id, k)?;
+            }
             let rev = view.rev;
             Ok((view, Some(rev)))
         },
@@ -307,7 +367,7 @@ pub async fn count_tokens(
         .read(move |conn| store::get(conn, uid, id))
         .await?;
     let kind = kind_of(&c)?;
-    let t = target(&state, &user, &c.base_url).await?;
+    let t = target_for(&state, &user, &c).await?;
     Ok(Json(Count {
         tokens: rt_gen::count_tokens(&t, kind, &b.text).await?,
     }))
