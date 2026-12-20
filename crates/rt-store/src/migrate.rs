@@ -141,6 +141,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "connection_keys",
         sql: include_str!("../migrations/0024_connection_keys.sql"),
     },
+    Migration {
+        version: 25,
+        name: "message_search",
+        sql: include_str!("../migrations/0025_message_search.sql"),
+    },
 ];
 
 pub fn latest_version() -> u32 {

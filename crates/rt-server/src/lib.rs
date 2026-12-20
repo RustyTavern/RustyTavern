@@ -15,6 +15,7 @@ pub mod generate;
 pub mod images;
 pub mod inbox;
 pub mod net;
+pub mod search;
 pub mod settings;
 pub mod sources;
 pub mod tags;
@@ -272,6 +273,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tags/suggestions", get(tags::suggestions))
         .route("/api/tags/review", get(tags::review))
         .route("/api/tags/find", get(tags::find))
+        .route("/api/search/messages", get(search::messages))
         .route("/api/tags/review/approve", post(tags::approve))
         .route("/api/tags/suggestions/reject", post(tags::reject))
         .route("/api/tags/rules/{id}/remove", post(tags::remove_rule))

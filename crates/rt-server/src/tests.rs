@@ -1016,6 +1016,7 @@ mod backends;
 mod generation;
 mod inbox;
 mod library;
+mod search;
 mod sources;
 mod tags;
 mod updates;
