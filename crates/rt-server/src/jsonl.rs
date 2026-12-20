@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 
 use crate::AppState;
 use crate::auth::CurrentUser;
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::settings::device;
 
 /// How often the log is drained.
@@ -356,9 +356,10 @@ pub async fn start(
     } else if user.role != Role::Admin {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
-            "admin_only",
+            ErrorCode::AdminOnly,
             "Only an admin can choose where chat files go. Leave the folder empty to use your own folder.",
-        ));
+        )
+        .with_variant("jsonl_folder"));
     } else if !Path::new(&folder).is_absolute() {
         return Err(ApiError::bad_request(format!(
             "{folder:?} is not a full path. Enter the whole path of the folder, for example the chats folder of a SillyTavern user."

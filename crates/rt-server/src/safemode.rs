@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 
 use crate::AppState;
 use crate::auth::CurrentUser;
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::settings::device;
 
 pub const FILE: &str = "start-state.json";
@@ -185,9 +185,10 @@ pub async fn leave(
     if user.role != Role::Admin {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
-            "admin_only",
+            ErrorCode::AdminOnly,
             "Only an admin can turn safe mode off. Ask an admin, or restart the server.",
-        ));
+        )
+        .with_variant("safe_mode"));
     }
     state.safe.leave();
     Ok(Json(state.safe.status()))

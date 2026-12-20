@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::AppState;
 use crate::auth::CurrentUser;
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::settings::device;
 
 const DAY: i64 = 24 * 60 * 60;
@@ -28,9 +28,10 @@ fn admin_only(user: &User) -> ApiResult<()> {
     } else {
         Err(ApiError::new(
             StatusCode::FORBIDDEN,
-            "admin_only",
+            ErrorCode::AdminOnly,
             "Images are shared by everyone on this server, so only an admin can archive them.",
-        ))
+        )
+        .with_variant("archive"))
     }
 }
 

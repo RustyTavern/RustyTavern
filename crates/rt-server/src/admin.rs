@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::AppState;
 use crate::auth::{CurrentUser, hash_password, valid_handle};
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::settings::device;
 
 /// Shortest password an admin may set for someone.
@@ -27,9 +27,10 @@ fn admin_only(user: &User) -> ApiResult<()> {
     } else {
         Err(ApiError::new(
             StatusCode::FORBIDDEN,
-            "admin_only",
+            ErrorCode::AdminOnly,
             "Only an admin can open the admin page.",
-        ))
+        )
+        .with_variant("admin_page"))
     }
 }
 

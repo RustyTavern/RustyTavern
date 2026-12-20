@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Thin fetch wrapper. Every state-changing request carries the CSRF header
 // and the device name; every error becomes an ApiError with the server's
-// stable code, so callers switch on `code`, never on message text.
+// stable code, so callers switch on `code`, never on message text. The
+// error's message is the catalog's sentence for that code (lib/api/errors.ts).
 
 import type { ApiErrorBody, Outcome } from './types';
 import { t } from '../i18n/index.svelte';
+import { errorMessage } from './errors';
 
 export const CSRF_HEADER = 'x-rt-csrf';
 export const DEVICE_HEADER = 'x-rt-device';
@@ -16,9 +18,12 @@ export class ApiError extends Error {
   readonly currentRev?: number;
   readonly current?: unknown;
   readonly details?: Record<string, unknown>;
+  /** The server's English message, for logs. Show `message` to people. */
+  readonly serverMessage: string;
 
   constructor(status: number, body: ApiErrorBody) {
-    super(body.message);
+    super(errorMessage(body.error, body.details, body.message));
+    this.serverMessage = body.message;
     this.name = 'ApiError';
     this.status = status;
     this.code = body.error;
@@ -113,17 +118,22 @@ function isErrorBody(v: unknown): v is ApiErrorBody {
   return typeof v === 'object' && v !== null && typeof (v as ApiErrorBody).error === 'string';
 }
 
-function fallbackError(status: number): ApiErrorBody {
-  // A proxy or an older server answered without the error shape. A 5xx may
-  // have run; anything else did not.
+/**
+ * A proxy or an older server answered without the error shape. A 5xx may
+ * have run; anything else did not.
+ */
+export function fallbackError(status: number): ApiErrorBody {
   return {
     error: status === 404 ? 'not_found' : 'http_' + status,
-    message:
-      status >= 500
-        ? 'The server had a problem. Your change may already be saved; it will be checked when sent again.'
-        : `The server answered ${status}. Reload the page; if it keeps happening, check the server log.`,
+    message: status >= 500 ? t('errors.http.serverProblem') : t('errors.http.status', { status: String(status) }),
     outcome: status >= 500 ? 'may_have_run' : 'not_applied',
   };
+}
+
+/** An ApiError from a response fetched by hand (raw uploads), whatever its body. */
+export async function responseError(res: Response): Promise<ApiError> {
+  const body: unknown = await res.json().catch(() => undefined);
+  return new ApiError(res.status, isErrorBody(body) ? body : fallbackError(res.status));
 }
 
 export const http = {

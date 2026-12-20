@@ -45,7 +45,7 @@ use rt_store::{Durability, Store, devices};
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
-use crate::error::ApiError;
+use crate::error::{ApiError, ErrorCode};
 
 pub const LOCAL_USER: &str = "default";
 pub const SESSION_COOKIE: &str = "rt_session";
@@ -237,7 +237,7 @@ pub(crate) fn session_cookie(token: &str, max_age: i64, secure: bool) -> HeaderV
     .expect("tokens are hex with an ASCII prefix")
 }
 
-pub fn api_error(status: StatusCode, error: &'static str, message: &str) -> Response {
+pub fn api_error(status: StatusCode, error: ErrorCode, message: &str) -> Response {
     ApiError::new(status, error, message).into_response()
 }
 
@@ -252,7 +252,7 @@ pub async fn authenticate(State(state): State<AppState>, mut req: Request, next:
     if !safe && !req.headers().contains_key(CSRF_HEADER) {
         return api_error(
             StatusCode::FORBIDDEN,
-            "csrf",
+            ErrorCode::Csrf,
             "This request is missing the x-rt-csrf header. Use the RustyTavern app or API client.",
         );
     }
@@ -266,7 +266,7 @@ pub async fn authenticate(State(state): State<AppState>, mut req: Request, next:
         Ok(Resolved::Nobody) => {
             return api_error(
                 StatusCode::UNAUTHORIZED,
-                "auth_required",
+                ErrorCode::AuthRequired,
                 "Log in to continue.",
             );
         }
@@ -282,7 +282,7 @@ pub async fn authenticate(State(state): State<AppState>, mut req: Request, next:
             });
             return api_error(
                 StatusCode::UNAUTHORIZED,
-                "proxy_untrusted",
+                ErrorCode::ProxyUntrusted,
                 "This request came through a proxy, and the account has no password, so it was refused. \
                  Set a password for every account (rustytavern user passwd default), \
                  then restart RustyTavern with --trust-proxy.",
@@ -421,7 +421,7 @@ pub async fn login(
         tokio::time::sleep(FAILED_LOGIN_DELAY).await;
         return api_error(
             StatusCode::UNAUTHORIZED,
-            "bad_login",
+            ErrorCode::BadLogin,
             "That name and password do not match an account.",
         );
     };

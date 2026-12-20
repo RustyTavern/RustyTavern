@@ -74,7 +74,7 @@
       await Promise.all([loadUsers(), loadStorage(), loadBackups(), loadJobs()]);
       error = '';
     } catch (e) {
-      error = e instanceof ApiError && e.code === 'admin_only' ? 'Only an administrator can open this page.' : errText(e);
+      error = errText(e);
     }
   }
 

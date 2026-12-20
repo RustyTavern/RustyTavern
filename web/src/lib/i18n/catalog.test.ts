@@ -37,7 +37,11 @@ test('every message is used somewhere in web/src', () => {
   const code = sources(SRC)
     .map((p) => readFileSync(p, 'utf8'))
     .join('\n');
-  const unused = keysOf(en).filter((k) => !code.includes(`'${k}'`) && !code.includes(`"${k}"`));
+  // errors.server keys are named after server error codes and looked up at
+  // runtime; their type ties them to ErrorCode instead (en/errors.ts).
+  const unused = keysOf(en).filter(
+    (k) => !k.startsWith('errors.server.') && !code.includes(`'${k}'`) && !code.includes(`"${k}"`),
+  );
   expect(unused, 'Remove these from the catalog or use them').toEqual([]);
 });
 

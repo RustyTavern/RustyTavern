@@ -4,7 +4,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
-  import { ApiError, CSRF_HEADER, http, newOpId, qs } from '../../lib/api/http';
+  import { ApiError, CSRF_HEADER, http, newOpId, qs, responseError } from '../../lib/api/http';
 
   interface Persona {
     id: number;
@@ -102,10 +102,7 @@
         body: file,
         credentials: 'same-origin',
       });
-      if (!res.ok) {
-        const body = await res.json().catch(() => null);
-        throw new Error(body?.message ?? `The upload failed (${res.status}).`);
-      }
+      if (!res.ok) throw await responseError(res);
       await load();
     } catch (e) {
       app.toast(errText(e), 'error');

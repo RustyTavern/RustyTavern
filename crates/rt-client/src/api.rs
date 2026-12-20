@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
+pub use rt_core::error_code::ErrorCode;
+
 /// Whether a failed request may have changed anything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -20,7 +22,8 @@ pub enum Outcome {
 /// Body of every error response.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct ApiErrorBody {
-    /// Stable code to switch on: `conflict`, `not_found`, `csrf`, ...
+    /// Stable code to switch on, one of [`ErrorCode`]. Kept a string so a
+    /// client still reads codes a newer server added.
     pub error: String,
     /// A sentence a person can act on.
     pub message: String,

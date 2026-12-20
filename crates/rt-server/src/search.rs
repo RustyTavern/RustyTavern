@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::AppState;
 use crate::auth::CurrentUser;
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, ErrorCode};
 
 #[derive(Debug, Deserialize)]
 pub struct Params {
@@ -88,11 +88,12 @@ async fn by_meaning(state: &AppState, uid: i64, p: Params) -> ApiResult<Json<Val
         .map_err(|e| {
             ApiError::new(
                 axum::http::StatusCode::SERVICE_UNAVAILABLE,
-                "embedder_unavailable",
+                ErrorCode::EmbedderUnavailable,
                 format!(
                     "Search by meaning needs the built-in model, which could not be loaded: {e}"
                 ),
             )
+            .with_details(serde_json::json!({ "reason": e.to_string() }))
         })?;
     let m = model.clone();
     let q = text.clone();

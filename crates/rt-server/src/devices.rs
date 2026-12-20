@@ -35,7 +35,7 @@ use crate::auth::{
     AuthMode, CurrentDevice, CurrentUser, FAILED_LOGIN_DELAY, Me, api_error, internal, new_token,
     session_cookie, token_hash,
 };
-use crate::error::ApiResult;
+use crate::error::{ApiResult, ErrorCode};
 use crate::settings::device as device_header;
 
 /// How long a pairing code can be claimed.
@@ -196,7 +196,7 @@ pub async fn claim(
             Ok(claim)
         })
         .await;
-    let refused = |error: &'static str, what: &str| {
+    let refused = |error: ErrorCode, what: &str| {
         api_error(
             StatusCode::GONE,
             error,
@@ -217,14 +217,17 @@ pub async fn claim(
             return res;
         }
         Ok(Claim::Used) => refused(
-            "pair_code_used",
+            ErrorCode::PairCodeUsed,
             "This pairing code was already used; each code works once.",
         ),
         Ok(Claim::Expired) => refused(
-            "pair_code_expired",
+            ErrorCode::PairCodeExpired,
             "This pairing code has expired; a code lasts 5 minutes.",
         ),
-        Ok(Claim::Unknown) => refused("pair_code_invalid", "This pairing code is not valid."),
+        Ok(Claim::Unknown) => refused(
+            ErrorCode::PairCodeInvalid,
+            "This pairing code is not valid.",
+        ),
         Err(e) => return internal(e),
     };
     tokio::time::sleep(FAILED_LOGIN_DELAY).await;

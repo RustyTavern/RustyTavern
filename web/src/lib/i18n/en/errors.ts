@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Error messages. `server` has one entry per server error code (ErrorCode in
+// crates/rt-core/src/error_code.rs), named in camelCase; params come from the
+// error's `details`. A code raised in more than one situation is a group
+// picked by `details.variant`, with `default` for the rest.
+
+import type { ErrorCode } from '../../api/types';
+import type { Message } from '../types';
+
+type Camel<S extends string> = S extends `${infer H}_${infer R}` ? `${H}${Capitalize<Camel<R>>}` : S;
+export type ErrorKey = Camel<ErrorCode>;
+type Entry = Message | { readonly default: Message; readonly [variant: string]: Message };
+
+const server = {
+  adminOnly: {
+    default: 'Only an admin can do this.',
+    adminPage: 'Only an admin can open the admin page.',
+    archive: 'Images are shared by everyone on this server, so only an admin can archive them.',
+    jsonlFolder: 'Only an admin can choose where chat files go. Leave the folder empty to use your own folder.',
+    safeMode: 'Only an admin can turn safe mode off. Ask an admin, or restart the server.',
+  },
+  adminRequired: 'Only an administrator can change this for every account.',
+  authRequired: 'Log in to continue.',
+  backendError: 'The backend answered {status}: {body}',
+  backendBadResponse: 'The backend sent something unexpected: {reason}',
+  backendUnknown:
+    'No supported backend answered at {url}. Check the address (for OpenAI-compatible services, the API root such as https://host/v1), the API key, and that the backend is running.',
+  backendUnreachable: 'Could not reach the backend at {url}: {reason}',
+  badImage: 'This image could not be read ({reason}). Replace it with a PNG, JPEG, GIF or WebP.',
+  badLogin: 'That name and password do not match an account.',
+  cardTooLarge: 'This card file is too large to import.',
+  conflict:
+    '{what} was changed on another device or tab. Compare with the current version, then keep one or merge by hand.',
+  csrf: 'This request is missing the x-rt-csrf header. Use the RustyTavern app or API client.',
+  embedderUnavailable: {
+    default: 'Search by meaning needs the built-in model, which could not be loaded: {reason}',
+    findByExample: 'Could not load the embedding model, so finding by example is off: {reason}',
+  },
+  endpointForbidden: '{origin} points to {ip}, which RustyTavern never contacts (link-local, multicast or reserved).',
+  endpointInternal: {
+    default: '{origin} is on this computer or the local network. Ask an administrator to allow it.',
+    download:
+      '{origin} is not on the open internet, so RustyTavern will not download cards from it. Download the file and import it instead.',
+  },
+  endpointNotApproved: 'RustyTavern has not been allowed to connect to {origin} yet. Approve it to continue.',
+  endpointUnresolved: {
+    default: 'Could not find {name}: {reason}. Check the address and your network.',
+    noAddress: '{name} did not resolve to any IP address. Check the address.',
+  },
+  inboxFull: 'Your inbox already has {max} cards waiting. Try again when some are imported.',
+  inboxTokenInvalid: 'This inbox token is not valid. Copy the current one from Library, Inbox.',
+  inboxTokenRequired: 'This request needs your inbox token in x-rt-inbox-token. Make one under Library, Inbox.',
+  internal: 'Something went wrong on the server. Check the server log for details.',
+  // Shown only when the server sent no message; its message names the check that failed.
+  invalid: 'The server could not use this request. Reload the page and try again.',
+  notFound: {
+    default: '{what} was not found. It may have been deleted; reload to see the latest.',
+    thumbnailSize: 'Thumbnail sizes are small and medium.',
+  },
+  opReused: 'The operation id {op} was already used for a different change. Send a new id.',
+  pairCodeExpired:
+    'This pairing code has expired; a code lasts 5 minutes. On a device that is signed in, open Settings, Paired devices and make a new code, then scan it again.',
+  pairCodeInvalid:
+    'This pairing code is not valid. On a device that is signed in, open Settings, Paired devices and make a new code, then scan it again.',
+  pairCodeUsed:
+    'This pairing code was already used; each code works once. On a device that is signed in, open Settings, Paired devices and make a new code, then scan it again.',
+  proxyUntrusted:
+    'This request came through a proxy, and the account has no password, so it was refused. Set a password for every account (rustytavern user passwd default), then restart RustyTavern with --trust-proxy.',
+  sourceFailed: 'Could not get the card from {site}: {reason}.',
+  sourceNotACard: 'The source now sends something that is not a character card ({reason}).',
+  sourceNotFound: 'Could not get the card from {site}: the site has no such card.',
+  sourceRateLimited: 'Could not get the card from {site}: the site asked us to slow down. Try again in a few minutes.',
+  sourceTooLarge: 'Could not get the card from {site}: {reason}.',
+  unavailable: 'The server is shutting down. Try again once it is back; your change may already be saved.',
+} as const satisfies Record<ErrorKey, Entry>;
+
+export const errors = {
+  server,
+  /** Answers without the error shape, from a proxy or a server too old to send one. */
+  http: {
+    serverProblem: 'The server had a problem. Your change may already be saved; it will be checked when sent again.',
+    status: 'The server answered {status}. Reload the page; if it keeps happening, check the server log.',
+  },
+} as const;
