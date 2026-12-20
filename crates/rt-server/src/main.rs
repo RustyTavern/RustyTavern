@@ -38,8 +38,8 @@ enum Command {
     /// Manage accounts.
     #[command(subcommand)]
     User(UserCommand),
-    /// Import characters, tags, chats and group chats from a SillyTavern
-    /// data folder. Only reads
+    /// Import characters, tags, chats, group chats, World Info, personas and
+    /// presets from a SillyTavern data folder. Only reads
     /// that folder. Safe to run again: unchanged cards are skipped and
     /// changed ones get a new version.
     ImportSt {
@@ -208,6 +208,16 @@ async fn import_st(store: &Store, path: &std::path::Path, user: &str) -> anyhow:
         "Chats: {} new, {} extended, {} unchanged, {} messages added. Groups: {}.",
         ch.imported, ch.updated, ch.unchanged, report.messages, report.groups
     );
+    for (label, c) in [
+        ("World Info books", &report.lorebooks),
+        ("Personas", &report.personas),
+        ("Presets", &report.presets),
+    ] {
+        println!(
+            "{label}: {} new, {} updated, {} unchanged.",
+            c.imported, c.updated, c.unchanged
+        );
+    }
     for n in &report.notes {
         println!("  Note, {}: {}", n.path, n.reason);
     }
