@@ -254,7 +254,7 @@ Ported in behavior from your Tag Merger and moved to the server, where tags belo
 2. Singular/plural pairs are proposed, never auto-merged.
 3. Embedding similarity (default threshold 0.80). **Default embedder is built in**: a small embedding model run in-process (candle or ONNX Runtime; candidates bge-small or a small Qwen3 embedding variant, chosen by benchmark on your 2,382-card tag set), downloaded on first use, so it works with no setup. Ollama, KoboldCpp and OpenAI-compatible embedding endpoints stay as options for bigger models. Embeddings are cached in `tag_embeddings` by model + text.
 
-   **Customizable embedder (proposed, see open question 2).** Three layers, so the built-in model can be tuned without retraining it:
+   **Customizable embedder (decided).** Three layers, so the built-in model can be tuned without retraining it:
    - *Base model*: built in by default, swappable for any supported model or endpoint.
    - *Personal adapter*: a small learned transform (a linear layer, kilobytes in size) applied on top of the base model's vectors. It trains in seconds on the CPU from your own decisions: every accepted merge is a "same" pair, every rejected suggestion and every co-occurrence cannot-link is a "different" pair. Suggestions improve as you review, and the adapter can be reset or exported. One adapter per base model.
    - *Full fine-tuning* (LoRA on the base model) is possible later for people with a GPU, but is not needed for tags.
@@ -357,7 +357,7 @@ First backends: **KoboldCpp and Ollama**, then OpenAI-compatible, Anthropic, Gem
 - starts the server, and
 - opens a **native desktop window**, not a browser. One window with in-app tabs (section 6.3), far lighter than one browser tab per chat.
 
-**Which engine draws the window (proposed, see open question 1).** The Svelte UI compiles to plain HTML, CSS and JavaScript, so any web engine can display it; the choice is which engine:
+**Which engine draws the window (decided: two backends, a benchmark picks the default).** The Svelte UI compiles to plain HTML, CSS and JavaScript, so any web engine can display it; the choice is which engine:
 
 | Option | Engine on Windows | Memory | Readiness | Same Svelte UI |
 |---|---|---|---|---|
@@ -455,11 +455,12 @@ From the owner's answers on 2026-12-19:
 - JSONL files are for users, not the system: RustyTavern only writes them (when enabled) and reads them back only through an explicit re-import.
 - Notifications are in-app for now; web push later.
 - Settings must never be overwritten by another tab (section 6.4).
+- Desktop window: one shell with a system webview backend and a Servo backend; a memory benchmark against Firefox picks the default.
+- Embedder: built-in base model plus a personal adapter trained from merge decisions; LoRA fine-tuning later and optional.
 - Live Markdown, Random Character and Chat Cleaner become core features.
 - Repo confirmed: `github.com/RustyTavern/RustyTavern`.
 - License: AGPL-3.0-or-later for the app, MIT OR Apache-2.0 for the SDK.
 
 ## 19. Open questions
 
-1. **Desktop engine** (section 14): build the shell with both backends and let a memory benchmark decide between the system webview and Servo (recommended), or commit to one now?
-2. **Embedder** (section 9): built-in base model plus a personal adapter trained from your merge decisions (recommended), with LoRA fine-tuning left for later?
+1. **Native desktop UI beside the web UI**: being assessed with spikes (`spikes/desktop-engine/`), including the cost of drawing the UI with our own engine.
