@@ -1,0 +1,90 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- A searchable model list: OpenAI-compatible services list hundreds of
+     models, too many for a plain select. Picking one calls onpick. -->
+<script lang="ts">
+  interface Props {
+    models: string[];
+    value: string;
+    label: string;
+    onpick: (m: string) => void;
+  }
+  let { models, value, label, onpick }: Props = $props();
+
+  const SHOWN = 50;
+  const listId = `models-${Math.random().toString(36).slice(2)}`;
+  let q = $state('');
+  let open = $state(false);
+  let active = $state(0);
+
+  const matches = $derived.by(() => {
+    const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return models.filter((m) => words.every((w) => m.toLowerCase().includes(w)));
+  });
+
+  function pick(m: string) {
+    open = false;
+    q = '';
+    if (m !== value) onpick(m);
+  }
+
+  function key(e: KeyboardEvent) {
+    if (e.key === 'ArrowDown') {
+      open = true;
+      active = Math.min(active + 1, Math.min(matches.length, SHOWN) - 1);
+      e.preventDefault();
+    } else if (e.key === 'ArrowUp') {
+      active = Math.max(active - 1, 0);
+      e.preventDefault();
+    } else if (e.key === 'Enter' && open && matches[active]) {
+      pick(matches[active]!);
+      e.preventDefault();
+    } else if (e.key === 'Escape') {
+      open = false;
+    }
+  }
+</script>
+
+<div class="picker">
+  <input
+    type="search"
+    role="combobox"
+    aria-label={label}
+    aria-expanded={open}
+    aria-controls={listId}
+    placeholder={value || 'Search models'}
+    bind:value={q}
+    onfocus={() => (open = true)}
+    oninput={() => {
+      open = true;
+      active = 0;
+    }}
+    onkeydown={key}
+    onblur={() => setTimeout(() => (open = false), 150)}
+  />
+  {#if value}<div class="current small" title={value}>{value}</div>{/if}
+  {#if open}
+    <ul role="listbox" id={listId}>
+      {#each matches.slice(0, SHOWN) as m, i (m)}
+        <li role="option" aria-selected={m === value} class={{ active: i === active, chosen: m === value }}>
+          <button type="button" onmousedown={(e) => e.preventDefault()} onclick={() => pick(m)}>{m}</button>
+        </li>
+      {:else}
+        <li class="muted small">No model matches “{q}”.</li>
+      {/each}
+      {#if matches.length > SHOWN}<li class="muted small">{matches.length - SHOWN} more; keep typing to narrow down.</li>{/if}
+    </ul>
+  {/if}
+</div>
+
+<style>
+  .picker { position: relative; min-width: 220px; flex: 1; }
+  .picker input { width: 100%; box-sizing: border-box; }
+  .current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.8; }
+  .small { font-size: 12px; }
+  ul { position: absolute; z-index: 5; left: 0; right: 0; top: 100%; max-height: 280px; overflow: auto; margin: 2px 0 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.25); }
+  li { padding: 0 6px; }
+  li.muted { padding: 4px 8px; }
+  li button { display: block; width: 100%; text-align: left; background: none; border: none; padding: 4px 6px; border-radius: 6px; cursor: pointer; color: inherit; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  li.active button, li button:hover { background: var(--panel); }
+  li.chosen button { color: var(--accent); }
+</style>
