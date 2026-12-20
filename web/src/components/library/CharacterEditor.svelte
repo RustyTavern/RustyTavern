@@ -13,7 +13,6 @@
   import { loreFocus } from '../../lib/library/loreFocus.svelte';
   import LorebookEditor from './LorebookEditor.svelte';
   import LorebookLinks from './LorebookLinks.svelte';
-  import { t } from '../../lib/i18n/index.svelte';
   import TagPicker from './TagPicker.svelte';
   import UpdatesPanel from './UpdatesPanel.svelte';
 

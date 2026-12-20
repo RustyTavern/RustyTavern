@@ -38,16 +38,16 @@ describe('chatRows', () => {
       [3, 'group', true, true, true],
       [4, 'chat', true, false, true],
     ]);
-    expect(rows[3].link?.rev).toBe(5);
+    expect(rows[3]!.link?.rev).toBe(5);
   });
 
   test('a solo chat does not edit group attachments', () => {
-    expect(chatRows(books, links, 7, null)[2].link).toBeNull();
+    expect(chatRows(books, links, 7, null)[2]!.link).toBeNull();
   });
 
   test('an attachment that is off is not an editable link', () => {
     const off = [link(4, 'chat:7', 'off')];
-    expect(chatRows([books[3]], off, 7, null)[0].link).toBeNull();
+    expect(chatRows([books[3]!], off, 7, null)[0]!.link).toBeNull();
   });
 });
 
@@ -67,7 +67,7 @@ describe('characterRows', () => {
   });
 
   test('an attachment without a priority uses the book priority', () => {
-    const [r] = characterRows([], all, [link(2, 'character:4', 'on')]);
+    const r = characterRows([], all, [link(2, 'character:4', 'on')])[0]!;
     expect(r.priority).toBe(10);
     expect(r.bookPriority).toBe(10);
   });
