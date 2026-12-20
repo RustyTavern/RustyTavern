@@ -34,6 +34,9 @@ pub struct ApiError {
     pub current_rev: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current: Option<Box<Value>>,
+    /// Extra facts the client needs to act, such as the origin to approve.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<Box<Value>>,
 }
 
 impl ApiError {
@@ -45,7 +48,13 @@ impl ApiError {
             outcome: Outcome::NotApplied,
             current_rev: None,
             current: None,
+            details: None,
         }
+    }
+
+    pub fn with_details(mut self, details: Value) -> Self {
+        self.details = Some(Box::new(details));
+        self
     }
 
     pub fn bad_request(message: impl Into<String>) -> Self {

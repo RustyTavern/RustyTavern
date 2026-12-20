@@ -66,6 +66,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "trash",
         sql: include_str!("../migrations/0009_trash.sql"),
     },
+    Migration {
+        version: 10,
+        name: "endpoint_approvals",
+        sql: include_str!("../migrations/0010_endpoint_approvals.sql"),
+    },
 ];
 
 pub fn latest_version() -> u32 {
