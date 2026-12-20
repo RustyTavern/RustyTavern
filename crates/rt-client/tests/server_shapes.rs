@@ -162,6 +162,7 @@ fn connection_view_parses() {
 #[test]
 fn prompt_segment_parses() {
     let s = rt_prompt::Segment {
+        role: rt_prompt::Role::System,
         source: "system".into(),
         text: "hi".into(),
         tokens: 1,

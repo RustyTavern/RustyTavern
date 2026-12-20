@@ -196,6 +196,7 @@ mod tests {
             samplers: s,
             stop: vec!["\nYou:".into()],
             key: "k1".into(),
+            messages: vec![],
         });
         assert_eq!(body["temperature"], 0.8);
         assert_eq!(body["typical"], 0.9);

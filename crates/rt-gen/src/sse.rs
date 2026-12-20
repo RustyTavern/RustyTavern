@@ -51,7 +51,7 @@ impl SseReader {
 pub(crate) async fn json_tokens(
     url: url::Url,
     res: reqwest::Response,
-    token: fn(&serde_json::Value) -> Option<String>,
+    token: fn(&serde_json::Value) -> Option<Result<String, crate::BackendError>>,
 ) -> Result<crate::TokenStream, crate::BackendError> {
     use futures_util::StreamExt;
     if !res.status().is_success() {
@@ -73,7 +73,7 @@ pub(crate) async fn json_tokens(
                             .map_or_else(|| msg.to_string(), str::to_string);
                         return Some(Err(crate::BackendError::BadResponse(m)));
                     }
-                    token(&v).filter(|t| !t.is_empty()).map(Ok)
+                    token(&v).filter(|t| t.as_ref().map_or(true, |t| !t.is_empty()))
                 })
                 .collect(),
         };

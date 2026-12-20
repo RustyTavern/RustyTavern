@@ -107,7 +107,9 @@ pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, B
         .await
         .map_err(|e| BackendError::from_reqwest(&url, e))?;
     crate::sse::json_tokens(url, res, |v| {
-        v.get("content").and_then(Value::as_str).map(str::to_string)
+        v.get("content")
+            .and_then(Value::as_str)
+            .map(|t| Ok(t.to_string()))
     })
     .await
 }

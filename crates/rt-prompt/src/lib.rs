@@ -17,9 +17,10 @@ use serde::Serialize;
 
 pub use format::Format;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
+    #[default]
     System,
     User,
     Character,
@@ -85,6 +86,9 @@ pub struct Input {
     pub context_length: usize,
     pub max_tokens: usize,
     pub macros: MacroEnv,
+    /// Also build the prompt as messages, for chat-completion backends.
+    /// Use [`Format::chat`] with it.
+    pub chat: bool,
 }
 
 /// What macros can see besides the names (PRM-03).
@@ -99,10 +103,63 @@ pub struct MacroEnv {
     pub globals: std::collections::BTreeMap<String, String>,
 }
 
+/// One message for a chat-completion backend. `Character` is the
+/// assistant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Message {
+    pub role: Role,
+    pub content: String,
+}
+
+/// The segments as messages: neighbours with the same role are joined,
+/// and the reply start becomes what the backend needs to write the right
+/// turn (nothing for the character, an instruction for the user's turn,
+/// the unfinished text to carry on from).
+fn messages(segments: &[Segment], input: &Input) -> Vec<Message> {
+    let mut out: Vec<Message> = Vec::new();
+    let mut push = |role: Role, text: &str| {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        match out.last_mut() {
+            Some(last) if last.role == role => {
+                last.content.push_str("\n\n");
+                last.content.push_str(text);
+            }
+            _ => out.push(Message {
+                role,
+                content: text.to_string(),
+            }),
+        }
+    };
+    for s in segments {
+        if s.source != "reply start" {
+            push(s.role, &s.text);
+            continue;
+        }
+        match &input.reply {
+            Reply::Character => {}
+            Reply::User => push(
+                Role::System,
+                &format!(
+                    "Write {}'s next message in the chat, as {}.",
+                    input.user_name, input.user_name
+                ),
+            ),
+            Reply::Continue { .. } => push(s.role, &s.text),
+        }
+    }
+    out
+}
+
 /// One labeled piece of the prompt, for the inspector.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Segment {
     pub source: String,
+    /// Who the piece speaks as, for chat-completion backends.
+    #[serde(skip)]
+    pub role: Role,
     pub text: String,
     pub tokens: usize,
 }
@@ -115,6 +172,9 @@ pub struct Built {
     pub tokens: usize,
     /// History messages that did not fit, counted from the oldest.
     pub dropped: usize,
+    /// The prompt as messages, when [`Input::chat`] is set.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<Message>,
     /// Chat variables after macros ran, when a macro changed them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vars: Option<std::collections::BTreeMap<String, String>>,
@@ -252,14 +312,19 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
         for (source, text) in list {
             if !text.trim().is_empty() {
                 let text = f.wrap(Role::System, "", &m(text), false);
-                head.push(seg(&format!("world info: {source}"), text, count));
+                head.push(seg(
+                    &format!("world info: {source}"),
+                    Role::System,
+                    text,
+                    count,
+                ));
             }
         }
     };
     lore(&input.lore_before, &mut head);
     if !system.is_empty() {
         let text = f.wrap(Role::System, "", &system, false);
-        head.push(seg("system prompt and card", text, count));
+        head.push(seg("system prompt and card", Role::System, text, count));
     }
     for (name, text) in &input.members {
         if !text.trim().is_empty() {
@@ -269,7 +334,12 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
                 &format!("{name}: {}", m(text).trim()),
                 false,
             );
-            head.push(seg(&format!("member card: {name}"), text, count));
+            head.push(seg(
+                &format!("member card: {name}"),
+                Role::System,
+                text,
+                count,
+            ));
         }
     }
     lore(&input.lore_after, &mut head);
@@ -283,9 +353,14 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
     let mut tail = Vec::new();
     if !input.post_history.trim().is_empty() {
         let text = f.wrap(Role::System, "", &m(&input.post_history), false);
-        tail.push(seg("post-history instructions", text, count));
+        tail.push(seg("post-history instructions", Role::System, text, count));
     }
-    tail.push(seg("reply start", tail_text, count));
+    let reply_role = match &input.reply {
+        Reply::Character => Role::Character,
+        Reply::User => Role::User,
+        Reply::Continue { role, .. } => *role,
+    };
+    tail.push(seg("reply start", reply_role, tail_text, count));
 
     let fixed: usize = head.iter().chain(&tail).map(|s| s.tokens).sum();
     let mut room = budget.saturating_sub(fixed);
@@ -301,7 +376,14 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
             .injections
             .iter()
             .filter(|i| i.depth == depth && !i.text.trim().is_empty())
-            .map(|i| seg(&i.source, f.wrap(i.role, "", &m(&i.text), false), count))
+            .map(|i| {
+                seg(
+                    &i.source,
+                    i.role,
+                    f.wrap(i.role, "", &m(&i.text), false),
+                    count,
+                )
+            })
             .collect()
     };
     let mut pending: Vec<Segment> = injected_at(0);
@@ -316,6 +398,7 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
         let last = i + 1 == n && !continuing;
         let msg = seg(
             &format!("message {}", i + 1),
+            turn.role,
             f.wrap(turn.role, &turn.name, &m(&turn.text), last),
             count,
         );
@@ -345,7 +428,7 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
     let mut examples = Vec::new();
     for block in example_blocks(&input.examples) {
         let text = f.wrap(Role::System, "", &m(&block), false);
-        let s = seg("example dialogue", text, count);
+        let s = seg("example dialogue", Role::System, text, count);
         if s.tokens > room {
             break;
         }
@@ -364,8 +447,14 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
     if matches!(input.reply, Reply::User) {
         stop = f.stop(&input.char_name, &input.user_name);
     }
+    let messages = if input.chat {
+        messages(&segments, input)
+    } else {
+        Vec::new()
+    };
     let ctx = ctx.into_inner();
     Built {
+        messages,
         tokens: segments.iter().map(|s| s.tokens).sum(),
         prompt,
         stop,
@@ -376,9 +465,10 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
     }
 }
 
-fn seg(source: &str, text: String, count: &dyn Fn(&str) -> usize) -> Segment {
+fn seg(source: &str, role: Role, text: String, count: &dyn Fn(&str) -> usize) -> Segment {
     Segment {
         source: source.to_string(),
+        role,
         tokens: count(&text),
         text,
     }
@@ -413,6 +503,46 @@ mod tests {
             macros: MacroEnv::default(),
             ..Input::default()
         }
+    }
+
+    #[test]
+    fn chat_messages_by_role() {
+        let mut i = input(3);
+        i.format = Format::chat(false);
+        i.chat = true;
+        i.post_history = "Stay in character.".into();
+        let b = build(&i, &estimate_tokens);
+        let roles: Vec<Role> = b.messages.iter().map(|m| m.role).collect();
+        assert_eq!(
+            roles,
+            [
+                Role::System,
+                Role::Character,
+                Role::User,
+                Role::Character,
+                Role::System
+            ]
+        );
+        assert!(
+            b.messages[0]
+                .content
+                .starts_with("You are Sera. Talk to Rin.")
+        );
+        assert_eq!(b.messages[1].content, "line 0");
+        assert_eq!(b.messages[4].content, "Stay in character.");
+
+        i.reply = Reply::Continue {
+            role: Role::Character,
+            name: "Sera".into(),
+            text: "And then".into(),
+        };
+        let b = build(&i, &estimate_tokens);
+        let last = b.messages.last().unwrap();
+        assert_eq!(
+            (last.role, last.content.as_str()),
+            (Role::Character, "And then")
+        );
+        assert!(build(&input(1), &estimate_tokens).messages.is_empty());
     }
 
     #[test]
@@ -552,6 +682,7 @@ mod story_tests {
             context_length: 4096,
             max_tokens: 100,
             macros: MacroEnv::default(),
+            chat: false,
         };
         let built = build(&input, &estimate_tokens);
         assert!(
@@ -599,6 +730,7 @@ mod macro_tests {
                 vars,
                 globals: Default::default(),
             },
+            chat: false,
         };
         let built = build(&input, &estimate_tokens);
         assert!(

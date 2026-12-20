@@ -7,8 +7,11 @@
 //! DNS). This crate never builds its own client, so it cannot reach anything
 //! the server did not approve.
 
+pub mod anthropic;
+pub mod chat;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
+pub mod gemini;
 pub mod kobold;
 pub mod llamacpp;
 pub mod ollama;
@@ -110,6 +113,20 @@ pub enum Kind {
     /// Any OpenAI-compatible text completion API: vLLM, TabbyAPI,
     /// LM Studio, OpenRouter and others.
     Openai,
+    /// OpenAI-compatible chat completions: OpenAI itself, OpenRouter and
+    /// most hosted services.
+    OpenaiChat,
+    /// Anthropic's Messages API.
+    Anthropic,
+    /// Google's Gemini API.
+    Gemini,
+}
+
+impl Kind {
+    /// Whether the backend takes a list of messages instead of one prompt.
+    pub fn is_chat(self) -> bool {
+        matches!(self, Kind::OpenaiChat | Kind::Anthropic | Kind::Gemini)
+    }
 }
 
 /// What a backend can do, found by probing it.
@@ -206,14 +223,48 @@ pub struct TextRequest {
     pub stop: Vec<String>,
     /// Identifies this request to the backend, so it can be aborted.
     pub key: String,
+    /// The prompt as messages, for chat backends ([`Kind::is_chat`]).
+    pub messages: Vec<chat::Message>,
 }
 
 /// Streamed pieces of a reply.
 pub type TokenStream = Pin<Box<dyn Stream<Item = Result<String, BackendError>> + Send>>;
 
+/// Probes `target` as the given kind only, for when the user picked it
+/// (an OpenAI-compatible service used for chat rather than text).
+pub async fn detect_as(
+    target: &Target,
+    kind: Kind,
+    model: Option<&str>,
+) -> Result<Caps, BackendError> {
+    let caps = match kind {
+        Kind::Koboldcpp => kobold::probe(target).await?,
+        Kind::Ollama => ollama::probe(target, model).await?,
+        Kind::Llamacpp => llamacpp::probe(target).await?,
+        Kind::Openai => openai::probe(target, model).await?,
+        Kind::OpenaiChat => openai::probe(target, model).await?.map(|c| Caps {
+            kind: Kind::OpenaiChat,
+            ..c
+        }),
+        Kind::Anthropic => anthropic::probe(target, model).await?,
+        Kind::Gemini => gemini::probe(target, model).await?,
+    };
+    caps.ok_or_else(|| BackendError::Unknown(target.api.to_string()))
+}
+
 /// Finds out which backend runs at `target` and what it can do. `model`
 /// picks a model on backends that serve several.
 pub async fn detect(target: &Target, model: Option<&str>) -> Result<Caps, BackendError> {
+    // Hosted APIs are known by their address; probing them as local
+    // servers would only produce confusing errors.
+    match target.api.host_str() {
+        Some("api.anthropic.com") => return detect_as(target, Kind::Anthropic, model).await,
+        Some("generativelanguage.googleapis.com") => {
+            return detect_as(target, Kind::Gemini, model).await;
+        }
+        Some("api.openai.com") => return detect_as(target, Kind::OpenaiChat, model).await,
+        _ => {}
+    }
     if let Some(caps) = kobold::probe(target).await? {
         return Ok(caps);
     }
@@ -240,6 +291,9 @@ pub async fn stream(
         Kind::Ollama => ollama::stream(target, req).await,
         Kind::Llamacpp => llamacpp::stream(target, req).await,
         Kind::Openai => openai::stream(target, req).await,
+        Kind::OpenaiChat => openai::stream_chat(target, req).await,
+        Kind::Anthropic => anthropic::stream(target, req).await,
+        Kind::Gemini => gemini::stream(target, req).await,
     }
 }
 
@@ -249,7 +303,7 @@ pub async fn abort(target: &Target, kind: Kind, key: &str) -> Result<(), Backend
     match kind {
         Kind::Koboldcpp => kobold::abort(target, key).await,
         // These stop when the stream is dropped.
-        Kind::Ollama | Kind::Llamacpp | Kind::Openai => Ok(()),
+        _ => Ok(()),
     }
 }
 
@@ -262,7 +316,7 @@ pub async fn count_tokens(
     match kind {
         Kind::Koboldcpp => kobold::count_tokens(target, text).await.map(Some),
         Kind::Llamacpp => llamacpp::count_tokens(target, text).await.map(Some),
-        Kind::Ollama | Kind::Openai => Ok(None),
+        _ => Ok(None),
     }
 }
 

@@ -206,6 +206,7 @@ mod tests {
             samplers,
             stop: vec!["\nYou:".into()],
             key: "k".into(),
+            messages: vec![],
         });
         assert_eq!(body["raw"], true);
         assert_eq!(body["model"], "llama3.2");

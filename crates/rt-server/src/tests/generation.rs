@@ -1308,3 +1308,65 @@ async fn tab_overrides_apply_to_one_request_and_are_never_saved() {
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{e}");
 }
+
+/// A stand-in OpenAI-compatible chat API under `/v1` that records requests.
+async fn fake_chat_api() -> (String, std::sync::Arc<std::sync::Mutex<Vec<Value>>>) {
+    use axum::routing::{get, post};
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<Value>>> = Default::default();
+    let rec = seen.clone();
+    let app = axum::Router::new()
+        .route(
+            "/v1/models",
+            get(|| async { axum::Json(json!({"data": [{"id": "chat-model"}]})) }),
+        )
+        .route(
+            "/v1/chat/completions",
+            post(move |axum::Json(b): axum::Json<Value>| {
+                let rec = rec.clone();
+                async move {
+                    rec.lock().unwrap().push(b);
+                    let body = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n\
+                                data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n\
+                                data: {\"choices\":[{\"delta\":{\"content\":\" Rin\"}}]}\n\n\
+                                data: [DONE]\n\n";
+                    ([("content-type", "text/event-stream")], body)
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (format!("http://{addr}/v1"), seen)
+}
+
+#[tokio::test]
+async fn chat_completion_replies_from_messages() {
+    let (url, seen) = fake_chat_api().await;
+    let g = setup_at((), &url, json!({"kind": "openai_chat"})).await;
+    g.say("op-say-c0001", "Hello there").await;
+
+    let path = format!("/api/chats/{}/prompt", g.chat);
+    let (s, _, p) = send(&g.h.app, post_local(&path, json!({"kind": "new"}))).await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert_eq!(p["backend"], "openai_chat");
+    let roles: Vec<&str> = p["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles.first(), Some(&"system"));
+    assert_eq!(roles.last(), Some(&"user"));
+    assert!(!p["prompt"].as_str().unwrap().contains("<|im_start|>"));
+
+    let (_, j) = g.generate("op-gen-c0001", json!({"kind": "new"})).await;
+    let done = g.finished(j["id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["output"], "Hi Rin");
+    let sent = seen.lock().unwrap()[0].clone();
+    assert_eq!(sent["model"], "chat-model");
+    let msgs = sent["messages"].as_array().unwrap();
+    assert_eq!(msgs.last().unwrap()["role"], "user");
+    assert_eq!(msgs.last().unwrap()["content"], "Hello there");
+    assert!(msgs.iter().all(|m| m["role"] != "character"));
+}

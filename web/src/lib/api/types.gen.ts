@@ -353,7 +353,7 @@ export type MoveGeneration = { op_id: string,
  */
 before?: number, };
 
-export type BackendKind = "koboldcpp" | "ollama" | "llamacpp" | "openai";
+export type BackendKind = "koboldcpp" | "ollama" | "llamacpp" | "openai" | "openai_chat" | "anthropic" | "gemini";
 
 export type Caps = { kind: BackendKind, model: string | null, version: string | null, context_length: number | null, max_context_length?: number, can_stream: boolean, can_abort: boolean, can_count_tokens: boolean, parallel: number, 
 /**
@@ -368,17 +368,32 @@ export type Connection = { id: number, name: string, kind: BackendKind, base_url
  */
 has_key: boolean, };
 
-export type ProbeConnection = { url: string, model?: string, api_key?: string, };
+export type ProbeConnection = { url: string, model?: string, api_key?: string, 
+/**
+ * Use the backend as this kind, e.g. `openai_chat` for an
+ * OpenAI-compatible service through chat completions.
+ */
+kind?: BackendKind, };
 
 export type Probed = { base_url: string, caps: Caps, };
 
-export type CreateConnection = { op_id: string, url: string, name?: string, model?: string, api_key?: string, };
+export type CreateConnection = { op_id: string, url: string, name?: string, model?: string, api_key?: string, 
+/**
+ * Use the backend as this kind, e.g. `openai_chat` for an
+ * OpenAI-compatible service through chat completions.
+ */
+kind?: BackendKind, };
 
 export type UpdateConnection = { op_id: string, base_rev: number, name?: string, url?: string, model?: string, 
 /**
  * A new API key; an empty string removes the stored one.
  */
-api_key?: string, };
+api_key?: string, 
+/**
+ * Use the backend as this kind, e.g. `openai_chat` for an
+ * OpenAI-compatible service through chat completions.
+ */
+kind?: BackendKind, };
 
 export type PreviewRequest = { kind: GenerateKind, target?: number, connection_id?: number, 
 /**
@@ -392,6 +407,10 @@ overrides?: Record<string, unknown>, };
 
 export type Segment = { source: string, text: string, tokens: number, };
 
+export type PromptMessage = { role: PromptRole, content: string, };
+
+export type PromptRole = "system" | "user" | "character";
+
 export type PromptPreview = { connection_id: number, backend: BackendKind, prompt: string, segments: Array<Segment>, 
 /**
  * Estimated tokens in the prompt.
@@ -401,6 +420,10 @@ tokens: number, exact_tokens: number | null,
  * History messages left out to fit the context.
  */
 dropped: number, context_length: number, max_tokens: number, stop: Array<string>, 
+/**
+ * The prompt as messages, for chat backends. Left out otherwise.
+ */
+messages?: Array<PromptMessage>, 
 /**
  * The JSON body the backend would receive.
  */
