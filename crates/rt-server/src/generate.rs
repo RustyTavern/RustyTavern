@@ -690,6 +690,9 @@ pub struct GenerateBody {
     pub connection_id: Option<i64>,
     /// Send this prompt instead of building one (edited in the inspector).
     pub prompt: Option<String>,
+    /// This tab's own overrides (the tab scope, ARCHITECTURE.md 6.4).
+    #[serde(default)]
+    pub overrides: Map<String, Value>,
 }
 
 /// Longest prompt accepted from the inspector.
@@ -745,6 +748,41 @@ fn merged_samplers(
     Ok(out)
 }
 
+/// The tab scope: overrides a tab sends with its request, applied over
+/// every stored scope and kept in the job like the rest, but never saved
+/// as a setting. Only keys that shape a reply are accepted; `null` drops a
+/// value so the backend default applies.
+fn apply_overrides(
+    snapshot: &mut Map<String, Value>,
+    samplers: &mut Map<String, Value>,
+    overrides: &Map<String, Value>,
+) -> rt_store::Result<()> {
+    for (k, v) in overrides {
+        if let Some(name) = k.strip_prefix(SAMPLER_PREFIX) {
+            if v.is_null() {
+                samplers.remove(name);
+            } else {
+                samplers.insert(name.to_string(), v.clone());
+            }
+        } else if k == "samplers" {
+            for (name, v) in v.as_object().into_iter().flatten() {
+                samplers.insert(name.clone(), v.clone());
+            }
+        } else if GEN_KEYS.contains(&k.as_str()) {
+            if v.is_null() {
+                snapshot.remove(k);
+            } else {
+                snapshot.insert(k.clone(), v.clone());
+            }
+        } else {
+            return Err(rt_store::StoreError::Invalid(format!(
+                "{k:?} cannot be set for one tab; tab overrides take reply settings such as sampler.temperature, max_tokens or instruct_format"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Who writes a new reply: the requested character, or in a group chat
 /// the one the turn order picks (GRP-02). Manual order asks the user.
 fn pick_speaker(
@@ -787,6 +825,7 @@ fn snapshot(
     chat_id: i64,
     connection_id: Option<i64>,
     speaker: Option<i64>,
+    overrides: &Map<String, Value>,
 ) -> rt_store::Result<(i64, Value)> {
     rt_store::conversation::chat_rev(c, uid, chat_id)?;
     let speaker: Option<i64> = speaker.or_else(|| {
@@ -837,7 +876,8 @@ fn snapshot(
                 .map(|r| ((*k).to_string(), r.value.clone()))
         })
         .collect();
-    let samplers = merged_samplers(c, uid, &scopes)?;
+    let mut samplers = merged_samplers(c, uid, &scopes)?;
+    apply_overrides(&mut snapshot, &mut samplers, overrides)?;
     if samplers.is_empty() {
         snapshot.remove("samplers");
     } else {
@@ -854,6 +894,9 @@ pub struct PreviewBody {
     /// Ask the backend for the exact token count (one extra request).
     #[serde(default)]
     pub exact: bool,
+    /// This tab's own overrides, as for a generation.
+    #[serde(default)]
+    pub overrides: Map<String, Value>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -892,7 +935,8 @@ pub async fn preview(
                 GenKind::New => pick_speaker(c, uid, chat_id, b.target)?,
                 _ => None,
             };
-            let (connection_id, request) = snapshot(c, uid, chat_id, b.connection_id, speaker)?;
+            let (connection_id, request) =
+                snapshot(c, uid, chat_id, b.connection_id, speaker, &b.overrides)?;
             let head = rt_store::conversation::chat(c, uid, chat_id, 1, None)?.head_message_id;
             let (message_id, prefix) = match b.kind {
                 GenKind::New | GenKind::Impersonate => (None, String::new()),
@@ -1016,6 +1060,7 @@ pub async fn generate(
                 chat_id,
                 b.connection_id,
                 target.filter(|_| b.kind == GenKind::New),
+                &b.overrides,
             )?;
             if let Some(p) = &b.prompt {
                 request["prompt"] = json!(p);

@@ -1223,3 +1223,60 @@ async fn chats_export_as_st_jsonl_and_native_json() {
     let (s, _, _) = send(&g.h.app, get("/api/chats/999999/export", None)).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn tab_overrides_apply_to_one_request_and_are_never_saved() {
+    let g = setup(&["One.", "Two."], 1).await;
+    send(
+        &g.h.app,
+        post_local(
+            "/api/settings",
+            json!({"op_id": "op-tab-0001", "changes": [
+                {"scope": "user", "key": "sampler.temperature", "value": 0.7, "base_rev": 0},
+                {"scope": "user", "key": "sampler.min_p", "value": 0.05, "base_rev": 0}
+            ]}),
+        ),
+    )
+    .await;
+    let (_, j) = g
+        .generate(
+            "op-gen-tab01",
+            json!({"kind": "new", "overrides": {"sampler.temperature": 1.4, "sampler.min_p": null, "max_tokens": 77}}),
+        )
+        .await;
+    g.finished(j["id"].as_i64().unwrap()).await;
+    let r = &g.fake.requests()[0];
+    assert_eq!(r["temperature"], 1.4);
+    assert!(r.get("min_p").is_none(), "{r}");
+    assert_eq!(r["max_length"], 77);
+
+    // The next request without overrides uses the stored values again.
+    let (_, j) = g.generate("op-gen-tab02", json!({"kind": "new"})).await;
+    g.finished(j["id"].as_i64().unwrap()).await;
+    let r = &g.fake.requests()[1];
+    assert_eq!(r["temperature"], 0.7);
+    assert_eq!(r["min_p"], 0.05);
+    let (_, _, user) = send(&g.h.app, get("/api/settings?scope=user", None)).await;
+    assert!(user["entries"].get("max_tokens").is_none(), "{user}");
+
+    // The preview takes them too, and unknown keys are refused.
+    let (s, _, p) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{}/prompt", g.chat),
+            json!({"kind": "new", "overrides": {"max_tokens": 55}}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert_eq!(p["max_tokens"], 55);
+    let (s, _, e) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{}/prompt", g.chat),
+            json!({"kind": "new", "overrides": {"connection": 3}}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{e}");
+}
