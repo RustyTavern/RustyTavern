@@ -166,7 +166,9 @@ pub async fn sent(
                  what the next request would send.",
                 gens::KEPT_REQUESTS
             ),
-        ));
+        )
+        .with_variant("request_not_stored")
+        .with_details(serde_json::json!({ "kept": gens::KEPT_REQUESTS })));
     };
     let request = crate::generate::Preview::new(parse(&stored)?, None, before.as_ref())?;
     let g = stored.generation;
