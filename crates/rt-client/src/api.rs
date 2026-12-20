@@ -619,13 +619,15 @@ pub struct SetFollowPolicy {
     pub policy: Option<FollowPolicy>,
 }
 
-/// Payload of a `character` sync event.
+/// Payload of a `character` sync event. `UpdateAvailable`: a newer card
+/// waits for review, from its source or the drop folder.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum CharacterEvent {
     Created { id: i64 },
     Edited { id: i64 },
     Favorite { id: i64, favorite: bool },
+    UpdateAvailable { id: i64, update_id: i64 },
 }
 
 /// Payload of a `tag` sync event.
@@ -1236,6 +1238,10 @@ pub struct InboxList {
     pub items: Vec<InboxItem>,
     /// When the current inbox token was made; `None` if there is none.
     pub token_created: Option<i64>,
+    /// The folder on the server watched for card files, or `None` when the
+    /// account's handle is not a plain folder name.
+    #[serde(default)]
+    pub drop_folder: Option<String>,
 }
 
 /// `POST /api/inbox/token`: shown once.
