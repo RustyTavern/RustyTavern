@@ -22,7 +22,7 @@ import type {
   TabSet,
   TabTarget,
 } from './api/types';
-import { allChats, chatState, forgetChat, knownChat } from './chat/chat.svelte';
+import { allChats, chatState, chatsWithCharacter, forgetChat, knownChat } from './chat/chat.svelte';
 import { queue } from './chat/generation.svelte';
 import { library } from './library/library.svelte';
 import { EventClient, type ConnState } from './sync/events';
@@ -243,7 +243,9 @@ class App {
         break;
       }
       case 'character': {
-        library.applyEvent(e.payload as CharacterEvent);
+        const p = e.payload as CharacterEvent;
+        library.applyEvent(p);
+        if (p.op === 'edited') for (const c of chatsWithCharacter(p.id)) void c.reload();
         break;
       }
       case 'tag': {

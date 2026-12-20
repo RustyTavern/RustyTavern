@@ -89,6 +89,15 @@
               <button class="danger" disabled={busy} onclick={() => remove(m)}>Remove</button>
             {/if}
           </div>
+          {#if m.card_version_id === null}
+            <p class="ver muted">Follows the newest card. <button class="link" disabled={busy || m.current_version_id === null} onclick={() => run(() => chat.pin(m.character_id, m.current_version_id))}>Keep this version</button></p>
+          {:else if m.current_version_id !== null && m.current_version_id !== m.card_version_id}
+            <p class="ver newer">
+              A newer version of {m.name}'s card is available.
+              <button class="link" disabled={busy} onclick={() => run(() => chat.pin(m.character_id, m.current_version_id))}>Use it here</button>
+              <button class="link" disabled={busy} onclick={() => run(() => chat.pin(m.character_id, null))}>Always use the newest</button>
+            </p>
+          {/if}
           {#if members.length > 1}
             <div class="opts">
               <label><input type="checkbox" checked={m.muted} disabled={busy} onchange={(e) => run(() => chat.member('update', m.character_id, { muted: e.currentTarget.checked }))} /> Muted</label>
@@ -136,6 +145,9 @@
 </div>
 
 <style>
+  .ver { margin: 2px 0 0; font-size: 12px; }
+  .ver.newer { color: var(--accent); }
+  .link { background: none; border: none; color: var(--accent); padding: 0 4px; font-size: 12px; cursor: pointer; text-decoration: underline; }
   .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 30; padding: 12px; }
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(560px, 100%); max-height: 90%; overflow-y: auto; display: grid; gap: 10px; align-content: start; }
   header { display: flex; align-items: center; }

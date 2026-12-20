@@ -291,6 +291,18 @@ export class ChatState {
     }
   }
 
+  /** Pins a member to a card version; `null` follows the character's newest version. */
+  async pin(character_id: number, version_id: number | null): Promise<void> {
+    try {
+      const r = await http.post<Rev>(`/api/chats/${this.id}/members/pin`, { op_id: newOpId(), base_rev: this.rev, character_id, version_id });
+      this.rev = Math.max(this.rev, r.rev);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict') await this.reload();
+      throw e;
+    }
+    await this.reload();
+  }
+
   /** Writes a message as one of the members (GRP-02). */
   sendAs(character_id: number, text: string): Promise<void> {
     const body: SendMessage = { op_id: newOpId(), text, send_as: 'character', character_id };
@@ -488,6 +500,11 @@ export class ChatState {
 }
 
 const open = new Map<number, ChatState>();
+
+/** Open chats with this character as a member: a card edit changes their "newer version" notice. */
+export function chatsWithCharacter(characterId: number): ChatState[] {
+  return [...open.values()].filter((c) => c.members.some((m) => m.character_id === characterId));
+}
 
 /** The one state object per chat in this page, shared by every view of it. */
 export function chatState(id: number): ChatState {

@@ -223,6 +223,22 @@
     }
   }
 
+  const SITES: Record<string, string> = { botbooru: 'Botbooru', chub: 'Chub', risu: 'RisuRealm', url: 'Link' };
+  const followDefault = $derived(app.userSettings['library.follow_latest']?.value === true);
+
+  /** Whether chats that start now pin this version or follow the latest card. */
+  async function setFollow(v: string) {
+    if (!view) return;
+    const policy = v === 'pin' || v === 'latest' ? v : null;
+    try {
+      await http.post(`/api/characters/${id}/follow`, { op_id: newOpId(), base_rev: view.rev, policy });
+      await catchUp();
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict') await catchUp();
+      app.toast(errText(e), 'error');
+    }
+  }
+
   async function trash() {
     const name = text(base, 'name') || 'this character';
     if (!confirm(`Move ${name} to the trash? Chats with them stay, and you can restore it from the trash.`)) return;
@@ -308,6 +324,20 @@
           <span>Library tags</span>
           <TagPicker characterId={id} />
         </div>
+        {#if view?.source}
+          <p class="source">
+            From <a href={view.source.url} target="_blank" rel="noopener noreferrer">{SITES[view.source.kind] ?? view.source.kind}</a>
+            {#if view.source.broken_since}<span class="broken" title={view.source.last_error ?? ''}>link broken since {when(view.source.broken_since)}</span>{/if}
+          </p>
+        {/if}
+        <label class="field">
+          <span>Chats use</span>
+          <select value={view?.follow_policy ?? ''} onchange={(e) => setFollow(e.currentTarget.value)} aria-label="Card version chats use">
+            <option value="">Your default ({followDefault ? 'always the newest card' : 'the card as it was when the chat started'})</option>
+            <option value="pin">The card as it was when the chat started</option>
+            <option value="latest">Always the newest card</option>
+          </select>
+        </label>
         <div class="actions">
           <button onclick={startChat} disabled={!entry}>Start a chat</button>
           <button aria-pressed={entry?.favorite} onclick={() => entry && library.setFavorite(entry, !entry.favorite).catch((e) => app.toast(errText(e), 'error'))}>
@@ -397,6 +427,8 @@
 {/if}
 
 <style>
+  .source { margin: 0; font-size: 13px; }
+  .broken { color: var(--danger); margin-left: 6px; font-size: 12px; }
   .pad { padding: 16px; }
   .editor { display: grid; gap: 12px; padding: 0 12px 24px; max-width: 900px; margin: 0 auto; }
   .bar { position: sticky; top: 0; z-index: 2; display: flex; gap: 8px; align-items: center; padding: 8px 0; background: var(--bg); border-bottom: 1px solid var(--border); flex-wrap: wrap; }

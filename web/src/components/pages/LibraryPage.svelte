@@ -105,6 +105,35 @@
     if (total === 1 && last !== undefined) app.open({ kind: 'character', id: last });
   }
 
+  let url = $state('');
+  let fetching = $state(false);
+
+  async function importUrl(again = false) {
+    const link = url.trim();
+    if (!link || fetching) return;
+    fetching = true;
+    try {
+      const r = await library.importUrl(link, again);
+      url = '';
+      if (r.existing) {
+        app.toast('You already have this card. It was not downloaded again.', 'info', {
+          label: 'Import a copy',
+          run: () => {
+            url = link;
+            void importUrl(true);
+          },
+        });
+      } else {
+        app.toast('Imported.');
+      }
+      app.open({ kind: 'character', id: r.id });
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    } finally {
+      fetching = false;
+    }
+  }
+
   async function newCharacter() {
     const name = prompt('Name of the new character');
     if (!name?.trim()) return;
@@ -175,6 +204,17 @@
     />
   </div>
 
+  <form
+    class="url"
+    onsubmit={(e) => {
+      e.preventDefault();
+      void importUrl();
+    }}
+  >
+    <input type="url" placeholder="Card link (Botbooru, Chub, RisuRealm or a .png)" bind:value={url} aria-label="Import from a link" />
+    <button type="submit" disabled={!url.trim() || fetching}>{fetching ? 'Downloading…' : 'Import link'}</button>
+  </form>
+
   {#if tagList.length}
     <div class="tags" aria-label="Filter by tag">
       {#each visibleTags as t (t.id)}
@@ -243,6 +283,8 @@
 {/if}
 
 <style>
+  .url { display: flex; gap: 6px; }
+  .url input { flex: 1; min-width: 0; }
   .lib.dragging { outline: 2px dashed var(--accent); outline-offset: -6px; }
   .lib { display: flex; flex-direction: column; height: 100%; min-height: 0; }
   .tools { display: flex; gap: 6px; padding: 8px; flex-wrap: wrap; flex: none; }
