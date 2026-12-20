@@ -1,0 +1,414 @@
+# RustyTavern Architecture (draft v0.2)
+
+Status: draft. v0.2 records the owner's answers to the v0.1 open questions (section 18). Items still marked **Proposed** need a yes before code starts. The feature list and priorities live in `FEATURES.md`; work is tracked in the GitHub Project.
+
+## 1. What RustyTavern is
+
+A new chat frontend for LLM roleplay, written from scratch in Rust and designed around its own goals: no lost replies, safe use across phone and PC, fast with large libraries, low memory, and memory, tags, groups and character management built in. SillyTavern (ST) is the inspiration and what people will be coming from, so RustyTavern interoperates with it: it reads and writes the formats people already have (PNG cards, `.jsonl` chats, World Info, presets) and offers the features they rely on. It does not copy ST's code or structure. Features are also drawn from other frontends and from the most popular ST extensions (see `FEATURES.md`).
+
+The design choice that most sets it apart: **the server owns all state, including generations in flight.** In ST the browser holds the chat, calls the model through the server, and uploads the whole chat file when it decides to save. Every problem below comes from that:
+
+| Problem today | Where it comes from in ST | RustyTavern answer |
+|---|---|---|
+| A reply is lost when the phone drops signal or sleeps | The reply only exists in the browser until it calls `/api/chats/save` | Server runs the generation and writes tokens to the DB as they arrive (section 5) |
+| A stale tab overwrites newer history | `/save` replaces the whole `.jsonl`; the integrity check is a per-chat UUID, not a version, so any tab with the same chat passes (`src/endpoints/chats.js` `checkChatIntegrity`) | Clients never upload a chat. They send small operations with a base revision (section 6) |
+| Slow list with 2,382 cards | Full avatars for APNGs, `no-store` in Firefox (PRs #6276, #6277) | Content-hashed immutable thumbnail URLs, static APNG thumbnails, compact list index (section 12) |
+| 4.3 MB settings re-uploaded on every save | One `settings.json` blob that every extension writes into (MemoryBooks PR #85) | Settings and extension state are rows, saved by key (section 4) |
+| Browser tabs eat memory, but tabs are how you queue chats on a slow GPU | Each chat needs its own browser tab and ST page | Desktop window with in-app tabs that never unload, plus a server-side generation queue (sections 5, 14) |
+| Stream Keeper, Botbooru Bridge, Tag Merger need server plugins plus UI extensions plus userscripts | ST has no server-side job model | Built in as core modules |
+
+## 2. Lessons from the reference and other projects
+
+**SillyTavern (AGPL-3.0).** Huge feature surface and the formats everyone uses. The frontend is jQuery over global state, and extensions import internals straight from `script.js` (`tags`, `tag_map`, `characters`, `deleteCharacter`, `eventSource`...). That is why drop-in extension compatibility is hard (section 10).
+
+**Vibely** (ST's `vibely` branch). Tool calling, MCP servers with per-tool permission (always / ask / off), skills, the model asking the user questions mid-reply, and an extension library that states whether an extension contacts servers, costs money or changes chats. Lessons: tool calls and tool results must be message parts from day one, and an extension catalog with declared capabilities maps onto a sandboxed permission model.
+
+**TauriTavern** (AGPL-3.0, about 2,700 stars, the largest Rust project in this space). Keeps ST's frontend unchanged (synced to 1.19.1) and rewrites the Node backend in Rust, shipping native apps for Windows, macOS, Linux, Android and iOS. That buys full UI extension compatibility, but it keeps ST's client-owned state model, so lost replies and stale overwrites stay. It shows real demand for "ST without Node" and for native mobile builds. RustyTavern takes the other path on purpose: own frontend, server-owned state.
+
+**SebastianElvis/rustytavern** (Apache-2.0, terminal app + library, SQLite). Ideas to borrow: messages as a tree (`parent_id`), an `idempotency_key` on generations, a lease/fence so two writers cannot both commit. No web UI or mobile.
+
+**0xSAW/RustyTavern** (Tauri desktop-first, vanilla JS, ST file layout). Copies ST's data model, so it inherits its overwrite and lost-reply problems; browser mode is a thin add-on.
+
+**Other frontends.** RisuAI (GPL-3.0): asset-heavy cards (CHARX), Lua triggers, emotion images, built-in memory. Agnai (AGPL-3.0): multi-user and multi-bot from the start. Otaku (AGPL-3.0): mobile-optimized web UI with minimal setup. LettuceAI (AGPL-3.0): native apps, long-term memory, many providers. Luker: an ST fork focused on power-user fixes. Their features feed `FEATURES.md`; no code is taken.
+
+**MemoryBooks** by Aiko Hanasaki (AGPL-3.0-only). The inspiration for the memory module. RustyTavern implements its own design from the feature set, with no code port, and credits Aiko in the docs and the app (section 7).
+
+**Your plugins.** Stream Keeper proves server-owned generation (replay from byte offset, job survives the reader). Tag Merger is more than a merge button: saved merge/delete rules re-applied on every import, a co-occurrence cannot-link that stops clusters chaining, optional LLM verification, rare-tag cleanup, find-by-text/regex and find-by-example. Botbooru Bridge is an import inbox with dedupe against the library and pacing. All three become core modules.
+
+## 3. System overview
+
+```
+ Desktop window (same binary)          rustytavern (one binary)
+ +------------------------+           +----------------------------------------------+
+ | WebView, in-app tabs   |<--+       | HTTP API (axum)        Auth, sessions        |
+ +------------------------+   |       |----------------------------------------------|
+ Phone / other browsers       +------>| Chat service   Generation queue and jobs     |
+ +------------------------+   |       | Prompt builder World Info / Memory pipeline  |
+ | Svelte UI (PWA)        |<--+       | Groups         Library (sources, versions)   |
+ | IndexedDB op queue     |           | Tags           Extension host (WASM), MCP    |
+ +------------------------+           | Scheduler      Folder watcher (drop folder)  |
+                                      |----------------------------------------------|
+ Userscript / button on               | SQLite (WAL) | Blob store | JSONL mirror (opt)|
+ Botbooru, Chub ---- inbox API ------>+----------------------------------------------+
+                                            |                        |
+                                     LLM backends            Botbooru, Chub, embedder
+```
+
+## 4. Storage
+
+### 4.1 Characters stay PNG
+
+Users import and export PNG cards, and a downloaded card is a normal PNG. Internally a card is split in two (details in 11.4):
+
+- the **image** (the PNG with the `chara`/`ccv3` text chunks removed), stored once by content hash in `data/blobs/`;
+- the **card JSON**, stored as versions in SQLite.
+
+Export splices the JSON back into the PNG as a `tEXt` chunk: a byte copy plus one chunk, no re-encode, fast even for 30 MB APNGs.
+
+**Copy-paste into a folder still works.** Each user has a watched **drop folder** (`data/<user>/drop/`). Any PNG, JSON or CHARX copied there is imported automatically (same duplicate check and tag rules as any import), then moved to `drop/imported/` or deleted, per setting. Dropping a card that matches an existing character (same source id, or same name and creator) becomes a pending update for that character instead of a duplicate.
+
+Optional **PNG library folder** (off by default, since it doubles disk use): keeps a plain PNG of each character's current version in `data/<user>/characters/`, for people who want to browse or back up cards as files. Replacing a file there is picked up as a local edit and saved as a new version.
+
+### 4.2 Chats: SQLite, with an optional JSONL destination
+
+Your data: 562 chat files, 60 MB total, the largest 1.2 MB. Size is not the issue; write patterns and concurrency are.
+
+| | JSONL per chat (ST today) | SQLite (WAL mode) |
+|---|---|---|
+| Human readable / hand-editable | Yes | No (needs export or a viewer) |
+| Diff and git friendly | Yes | No |
+| ST interop | Native | Import/export needed |
+| Save cost | Rewrite whole file per change, or an append-only log you must compact | One row insert/update |
+| Streaming tokens to disk every ~250 ms | Painful | Cheap row update |
+| Atomic multi-step change (swipe + metadata + memory link) | No | Transactions |
+| Revisions for sync conflict checks | Must build by hand | A column plus `WHERE rev = ?` |
+| "Recent chats", search across chats | Read every file | Index, FTS5 full-text search |
+| Crash safety | Torn write loses one file | WAL is crash-safe; one file to protect, so backups matter |
+| Backup | Copy folder | `VACUUM INTO` snapshot while running |
+
+**Decided: SQLite is the source of truth.** You asked whether we could offer JSONL with a WAL as well, or write to both. Yes, as a **second destination**, built so the two never disagree:
+
+- Every chat change is committed to SQLite together with an entry in an `outbox` table, in the same transaction. That outbox is the write-ahead log for the JSONL side.
+- A background writer drains the outbox and writes ST-compatible `.jsonl` files (temp file, fsync, rename, so a file is never half-written). If the app crashes, the outbox still holds the pending writes and the writer catches up on restart. The JSONL side lags by seconds at most and never loses a change.
+- Off by default; a per-user setting turns it on and picks the folder. Pointing it at an ST data folder gives live interop: ST can open the chats RustyTavern writes.
+
+Why not JSONL as an equal primary: two primaries that can each take writes will eventually disagree, and then one silently wins. With one source of truth and a log-fed mirror, the order of changes is always clear. Reading hand-edited JSONL back is a separate, explicit "re-import this file" action (open question 5).
+
+### 4.3 Data layout
+
+```
+data/
+  rustytavern.db          SQLite, WAL mode
+  blobs/ab/cd/<blake3>    card images and attachments, content-addressed
+  thumbs/<blake3>.webp    thumbnails, keyed by image hash
+  archive/                archived old image versions (11.4)
+  backups/                rotating VACUUM INTO snapshots
+  <user>/drop/            watched drop folder
+  <user>/characters/      optional PNG library folder
+  <user>/chats/           optional JSONL destination (or a folder you choose)
+config.toml
+```
+
+### 4.4 Core tables (sketch)
+
+- `users` (id, handle, password_hash argon2, role)
+- `characters` (id, user_id, current_version_id, follow_policy, favorite, created_at)
+- `card_versions` (id, character_id, parent_version_id, image_hash, card_json zstd, card_hash, source_ref, created_at, reason)
+- `sources` (character_id, kind botbooru|chub|url|file, remote_id, url, last_checked, check_interval, remote_hash, update_mode)
+- `chats` (id, user_id, kind solo|group, card_version pins, title, rev, head_message_id, updated_at)
+- `chat_members` (chat_id, character_id, card_version_id, joined_at_message_id, left_at_message_id, muted, talk_weight)
+- `messages` (id, chat_id, parent_id, author kind user|character|system|narrator, author_id, rev, status draft|queued|streaming|complete|interrupted|error, active_swipe, extra JSON)
+- `message_parts` (message_id, swipe_index, idx, kind text|reasoning|tool_call|tool_result|image, content)
+- `generations` (id, chat_id, message_id, idempotency_key, connection_id, queue_position, priority, request JSON, status, timings, error)
+- `connections` (id, user_id, kind, base_url, detected capabilities, default prompt format)
+- `tags`, `tag_aliases`, `tag_rules`, `entity_tags`, `tag_embeddings` (section 9)
+- `memory_books`, `memory_entries`, `memory_jobs` (section 7)
+- `settings` (scope, key, value JSON, rev) and `ext_state` (extension, key, value, rev)
+- `ops` (op_id, device_id, chat_id, applied_rev) for idempotent replays
+- `outbox` (seq, kind, target, payload) for the JSONL destination and other mirrors
+
+Swipes are parts on the same message; branching uses `parent_id`, so "branch from here" is a new child, not a file copy.
+
+### 4.5 Write path
+
+One writer task owns the SQLite connection for writes; readers use a small pool. `journal_mode=WAL`, `synchronous=NORMAL` for streaming token flushes, `FULL` for commits of user actions. Migrations are numbered SQL files run at startup, with a snapshot taken before any migration.
+
+## 5. Server-owned generation and the queue
+
+ST today (confirmed in the source): the browser posts to `/api/backends/*/generate`, the server proxies the stream, and the reply only reaches disk when the browser later calls `/api/chats/save` with the full chat. If the connection drops, the server aborts the model call and nothing is saved.
+
+**Flow:**
+
+1. Client sends `POST /api/chats/{id}/generate {op_id, kind: new|swipe|continue|impersonate, speaker?, base_rev}`. The `op_id` makes retries attach to the same job.
+2. Server creates the message row (`status=queued`) and a `generations` row **before** anything else, bumps `chat.rev`, then puts the job in the queue for that connection.
+3. When the job starts, the server builds the prompt and calls the backend. Tokens are flushed to the message row every 250 ms or 2 KB.
+4. Every connected device and tab gets the stream over SSE: `GET /api/chats/{id}/events?since_rev=N&offset=M`, resuming from its last offset after a reconnect. Readers leaving never cancel the job.
+5. On finish: `status=complete`, final text, token counts, timings. On error: `status=error`, partial text kept.
+6. Cancel is an explicit `POST /api/generations/{id}/cancel`.
+
+**Queue.** A local GPU usually serves one request at a time (KoboldCpp does), and you queue chats while you read others. So the queue is a first-class feature:
+
+- One queue per connection, with a concurrency limit per connection (default 1 for KoboldCpp and Ollama, higher for cloud APIs).
+- You can send in several chats in a row; each shows "queued, position 2" and starts on its own.
+- A queue panel lists jobs across all chats: reorder, cancel, bump to the top.
+- A notification (in-app, desktop and optional web push) when a reply finishes in a chat you are not looking at, with an unread marker on its tab.
+- Background jobs (memory, tag verification, card watching with LLM checks) go in the same queue at low priority, so they never jump ahead of a chat reply.
+
+Limits carried over from Stream Keeper: max bytes per job, a hard timeout for jobs nobody is watching.
+
+## 6. Crash recovery, multi-device and multi-tab sync
+
+### 6.1 Crash recovery
+
+- On startup, any message still `streaming` becomes `interrupted` with its partial text; `queued` jobs go back in the queue. The UI offers Continue, Regenerate or Keep.
+- Rotating `VACUUM INTO` snapshots (default: hourly while active, keep 24 hourly + 14 daily) and one before every migration or bulk operation.
+- Destructive operations are soft deletes with a trash and a retention period.
+
+### 6.2 Sync model
+
+The server is the only copy that matters. Clients hold a cache.
+
+- **Clients never upload a chat.** They send operations: `append_user_message`, `edit_message{message_id, base_rev}`, `select_swipe`, `delete_message{base_rev}`, `branch`, `generate`, `add_member`. A stale phone can at worst try to edit an old message, and that is rejected, not applied.
+- Every chat has a monotonic `rev`; every message has its own `rev`.
+- Edits carry the `rev` the client saw. If the message changed since, the server answers 409 with the current version and the UI offers: keep theirs, keep mine (as a new swipe), or merge by hand. Appends never conflict.
+- Each op has an `op_id`, so retries are safe.
+- On reconnect, `visibilitychange` (phone wakes) and network change, the client sends its last `rev` and gets the missing events.
+- Unsent input is kept per tab in IndexedDB (and optionally on the server per device), so a half-typed message survives the browser being killed.
+- Offline: user messages queue locally with their `op_id` and apply when the server is reachable.
+
+### 6.3 Tabs never unload
+
+Switching tabs must not unload the character or lose data, in the desktop window and in a browser:
+
+- All state is on the server, so a tab is only a view. Closing or reloading a tab loses nothing.
+- In the desktop window, in-app tabs keep their chat view alive when hidden (no re-render, no refetch); long chats are virtualized so ten open tabs stay cheap.
+- All tabs of one client share one event connection (SharedWorker, BroadcastChannel fallback), so many open chats do not mean many sockets.
+- Characters, presets and connections are cached once per client and updated by server events, not reloaded per tab.
+
+## 7. Memory
+
+Inspired by the feature set of **MemoryBooks by Aiko Hanasaki** (credited in the README, the docs and the memory settings page). RustyTavern implements its own design; no code or prompts are ported.
+
+Features to cover (detail in `FEATURES.md`): scene memories from a message range, automatic memories every N messages, catch-up over a long chat in chunks, topical clips (one evolving entry about a topic), consolidation tiers (scene to arc), side prompts / trackers, hiding summarized messages from the prompt, review before save, and recovery of interrupted runs.
+
+**Design:**
+
+- `memory_books` attach to a chat, a character or a group. `memory_entries` are rows with content, keywords, the message range they cover, tier, source entries, the connection and prompt used, and a content hash.
+- Memory entries feed the **same** World Info engine as lorebooks (shared activation, depth, order, budget), and can be exported as an ST lorebook.
+- "Hide summarized messages" is a prompt-builder rule ("exclude messages covered by an entry"), not a flag written into the chat.
+- All memory work runs as low-priority jobs in the generation queue: durable, resumable after restart, cancelable, visible in the queue panel. Job state has a retention policy, so a settings file can never grow from leftover checkpoints (the problem your PR #85 fixed in MemoryBooks).
+- Catch-up runs strictly ordered chunks, builds each prompt after the previous save, checks the target's content hash before saving, and skips chunks that report insufficient data (the behavior you designed in PR #84).
+- Each memory task can use its own connection (a small local model for summaries).
+- Review modes per trigger: auto-save, or hold drafts for review.
+
+## 8. Group chats (first usable version)
+
+- A group chat has members (characters), each pinned to a card version, with per-member settings: muted, talk frequency, whether their card is in the prompt when they are not speaking.
+- Turn order: natural (mentions and activation), list order, random, or manual ("who speaks next" picker); "send as" a member.
+- Group greetings, group scenario override, per-member World Info.
+- **Convert a solo chat to a group, keeping history.** "Add character to this chat" turns the chat into a group in place: the existing messages stay, are already attributed to the original character and the user, and the new member records the message where they joined (`joined_at_message_id`). Their prompt can include the earlier history, or only a summary of it (a memory entry), per setting. Members can also leave, and the chat can be branched before the change.
+- Memory books attach to the group, with per-member memories as an option.
+
+## 9. Tags: controlled, configurable vocabulary
+
+Ported in behavior from your Tag Merger and moved to the server, where tags belong.
+
+**Model:**
+- `tags`: canonical tags with kind (normal, folder, system), color, description.
+- `tag_aliases`: variant name to canonical. Keys are normalized (NFKC, lowercase, separators stripped).
+- `tag_rules`: `merge -> target` or `delete`, keyed by normalized name, followed through chains.
+- Card tags are never rewritten inside the card JSON. The library shows the mapped result, so a card update that brings an old tag back is mapped again automatically.
+
+**Vocabulary mode, configurable per user:**
+- `open`: any tag is accepted; exact-collision folding and saved rules still apply.
+- `suggest` (default): unknown tags are accepted and appear in a review inbox with a suggested canonical tag.
+- `strict`: unknown tags go to the inbox and stay hidden until approved.
+
+**Suggestions:**
+1. Exact collisions (normalized key) always fold.
+2. Singular/plural pairs are proposed, never auto-merged.
+3. Embedding similarity (default threshold 0.80). **Default embedder is built in**: a small embedding model run in-process (candle or ONNX Runtime; candidates bge-small or a small Qwen3 embedding variant, chosen by benchmark on your 2,382-card tag set), downloaded on first use, so it works with no setup. Ollama and OpenAI-compatible endpoints stay as options for bigger models. Embeddings are cached in `tag_embeddings` by model + text.
+4. Co-occurrence filter and cannot-link (default 0.10).
+5. Optional LLM yes/no verification for borderline pairs (below 0.90), as a background job.
+6. Union-find clustering, most-used tag wins.
+
+Plus the manual tools: find by text/regex, find by example, rare-tag cleanup (folder tags excluded), bulk merge/delete with a snapshot first. Every merge or delete is saved as a rule and applied to future imports. The built-in embedder is also used for duplicate-character detection and semantic chat search.
+
+## 10. Extensions
+
+### 10.1 Why ST extensions cannot just drop in
+
+ST UI extensions import internals directly from ST's frontend files and change its DOM with jQuery (your Tag Merger imports `tags`, `tag_map`, `eventSource`, `callGenericPopup`; Chat Cleaner imports `deleteCharacter`, `closeCurrentChat`, `groups`). Running them unchanged means recreating ST's frontend: its globals, DOM ids, events and its client-uploads-the-chat save model. TauriTavern does exactly that, and it is why it keeps ST's data problems. ST server plugins need Node, which RustyTavern does not have.
+
+### 10.2 Plan (decided: new model first, then an interop layer)
+
+1. **Popular extensions become built-in features.** The most used ST extensions are reviewed and their feature sets brought into core where they fit: memory, trackers, guided generation, character tools, lorebook helpers, chat organization, swipe management, translation, image generation, notifications and more. The list, with star counts and priorities, is in `FEATURES.md` section 7.
+2. **New extension model.**
+   - Server extensions: **WASM components** (wasmtime, WIT interfaces). They hook the pipeline (before prompt build, after generation, on import, scheduled jobs, own API routes). Capabilities are declared and granted by the user: network hosts allowed, storage namespace, data they can read or write. Language-neutral: Rust, TypeScript, Go, Python.
+   - UI extensions: **TypeScript ES modules** against a typed SDK (`@rustytavern/sdk`): panels, settings pages, message actions, slash commands, renderers. They use the API, never globals, so the SDK can promise stability across minor versions.
+   - **MCP and tools** built in, with per-tool permissions (always / ask / off).
+3. **ST interop API layer, versioned.** A separate compatibility package that implements a subset of ST's extension surface (`getContext()`, common events, `generateQuietPrompt`, slash command registration) on top of the SDK, versioned against ST releases (`st-compat@1.x` for ST 1.1x). Extensions that stay inside that surface work; a published list says which ones were tested. No promise beyond the list.
+
+Always supported: importing data that ST extensions produced (MemoryBooks books, Quick Replies, regex scripts, World Info, presets, Tag Merger rules).
+
+## 11. Character library
+
+### 11.1 Sources
+
+- **Botbooru** and **Chub**, public APIs first. A source link stores kind, remote id (Botbooru `post_id`, already present in cards as `extensions.botbooru.post_id`; Chub `fullPath`), URL and the last remote hash.
+- **Import by URL** for any page or direct card link, with source-specific parsers where they exist (Botbooru, Chub, RisuRealm, JanitorAI where possible) and a generic "PNG/JSON/CHARX at this URL" fallback.
+- **Signing in to Botbooru/Chub per user** (favorites, private cards) comes later; it needs per-user credential storage and possibly cooperation from those sites.
+- **Import inbox** (replaces the Botbooru Bridge queue): a userscript or bookmarklet posts to `/api/inbox` with a per-user token. Persisted in SQLite, processed by the server without an open tab, and the userscript can ask "do I already have this?".
+- **Linking an existing library**: match embedded ids first, then name + creator + text fingerprint, and let the user confirm uncertain matches in bulk.
+
+### 11.2 Watching for updates
+
+- Default check interval: **once a week per character**. Configurable per user and per character, but never more often than once a day.
+- Default update mode: **notify only**. Nothing changes until you accept. Optional modes per character or globally: auto-accept text changes, auto-accept text and image changes. Updates are non-destructive in every mode: the old version stays in history.
+- A pending update shows a field-level diff (description, personality, first message, alternate greetings, lorebook, tags, image changed yes/no).
+- Requests are spread over the interval and rate-limited per site (honoring Botbooru's `x-botbooru-pace` header). Broken links are flagged, never auto-deleted.
+
+### 11.3 Versions and chats
+
+- Every accepted change is a new `card_versions` row with its parent, so history is a chain you can roll back.
+- Each chat pins the card version it started with. **Default: pin**, changeable per user (and per character) to follow latest. A banner offers "this chat uses v3, v5 is available".
+- Local edits are versions too, so an upstream update never silently overwrites your edits; you get a three-way choice.
+
+### 11.4 Disk cost
+
+Your library: 2,380 PNGs, about 5.2 GB. 63 cards over 10 MB make up 854 MB; the rest average about 1.9 MB. Most card updates change text, not art.
+
+- The image blob is the PNG minus the card text chunks, hashed with BLAKE3. A text-only update reuses the same blob, so a new version costs a few KB of zstd-compressed JSON. Identical art used by several cards is stored once.
+- **Old image versions: keep all by default.** An **archive** action (per character or library-wide, by age or size) moves old image versions into `data/archive/` as compressed packs, or to any folder or drive you choose, and leaves a small preview in the library. Archived images can be restored. Nothing is deleted unless you ask.
+- Binary deltas between image versions were rejected: PNG data is already compressed, so deltas save little and make every read expensive.
+- Thumbnails are generated at import, keyed by image hash; APNGs get a static first-frame thumbnail (your PR #6276 approach, not relying on `acTL` being in the first 200 bytes).
+
+## 12. Performance targets
+
+These go in CI as benchmarks where possible.
+
+- Character list of 2,400 cards: first useful paint under 1 s on a phone over LAN. The list endpoint returns a compact index (id, name, mapped tags, thumbnail hash, favorite, last chat date); the UI virtualizes the list.
+- A reload with nothing changed transfers zero image bytes. Image URLs contain the content hash and are served `Cache-Control: public, max-age=31536000, immutable`; a changed avatar gets a new URL (also fixes the Firefox stale-image bug from PR #6277).
+- No endpoint sends a full-size original where a thumbnail is shown.
+- Settings saves send only changed keys.
+- Generation tokens reach disk within 250 ms.
+- Opening a chat with 5,000 messages loads only the last page; older messages page in on scroll.
+- Server idle memory under 100 MB with the full library indexed. Desktop window with 10 chat tabs open: under 300 MB for the whole app (to be measured against Firefox with 10 ST tabs as the baseline).
+
+## 13. Frontend and connections
+
+**Decided: Svelte 5 + TypeScript + Vite**, built to static files embedded in the binary, installable as a PWA on phones.
+
+- Mobile-first layout: one column with bottom navigation on phones, split panes and tabs on desktop.
+- The API client is generated from the server's OpenAPI spec (utoipa).
+- Theming with CSS variables; import of ST theme colors where they map cleanly.
+
+**Connections without the API-type split.** ST makes you first pick an API type (Text Completion, Chat Completion, NovelAI, AI Horde, KoboldAI Classic) and then a backend inside it. RustyTavern has one **Connections** list:
+
+- Add a connection by picking the backend you run (KoboldCpp, Ollama, llama.cpp, OpenAI, Anthropic, OpenRouter, ...) or pasting a URL. The server probes it and fills in what it supports: chat and/or text completion, model name, context size, tokenizer, tool calling, vision.
+- Prompt format (chat messages vs. an instruct template) is chosen automatically from what the backend supports and what the model is, with a single override.
+- Samplers shown are only the ones that backend accepts.
+- Connection profiles can be assigned per character, group or chat (character locks), and per background task.
+
+First backends: **KoboldCpp and Ollama**, then OpenAI-compatible, Anthropic, Gemini, OpenRouter, llama.cpp server.
+
+## 14. Deployment
+
+**Single binary with a desktop app.** Running `rustytavern`:
+
+- starts the server, and
+- opens a **native desktop window** (system WebView via `wry`/`tao`: WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux), not a browser. One window with in-app tabs (section 6.3), far lighter than one browser tab per chat.
+- Tray icon: closing the window keeps the server running so your phone can still connect; quit from the tray.
+- `rustytavern --headless` runs only the server (Docker, home server, Raspberry Pi).
+
+**Other targets:**
+- Phone: the same UI over LAN or Tailscale, installable as a PWA. Native mobile apps are not planned for now.
+- Docker image (static musl build, distroless base), `data/` as a volume.
+- **Multi-user with passwords** from the start: argon2 password hashes, session cookies, CSRF protection, per-user data. Auth is required when listening beyond localhost. HTTPS via a supplied certificate or behind Caddy/Tailscale Serve.
+- **ST interop**: `rustytavern import-st <path>` reads characters, chats, group chats, World Info, personas, presets, tags and `tag_map`, Tag Merger rules, MemoryBooks books and extension settings. Read-only on the ST folder, re-runnable, reports what it skipped. `export-st` writes the same data back out, and the JSONL destination (4.2) can keep chats live in an ST folder.
+- Release builds via GitHub Actions (cargo-dist) for Windows, macOS and Linux (x64/arm64).
+
+## 15. License (still open)
+
+No code is ported from ST or MemoryBooks anymore, so every option is now possible.
+
+| License | Others can make closed forks | Hosted forks must share source | Can later reuse ST/AGPL code | Adoption by companies |
+|---|---|---|---|---|
+| **AGPL-3.0-or-later** | No | Yes | Yes | Low |
+| GPL-3.0-or-later | No | No (hosting is not distribution) | Only as an AGPL-licensed combination | Low to medium |
+| MPL-2.0 | Partly (file-level copyleft) | No | No | Medium |
+| MIT / Apache-2.0 | Yes | No | No | High |
+
+**Recommendation: AGPL-3.0-or-later** for the app, **MIT OR Apache-2.0** for the extension SDK and WIT interfaces.
+
+- You do not plan to sell it. The main risk to a donation-funded project is someone taking it, hosting it as a paid service and keeping their changes closed. AGPL is the only license here that blocks that.
+- It matches the ecosystem: ST, TauriTavern, Agnai, Otaku, LettuceAI and MemoryBooks are all AGPL, so contributors already know it, and if you ever want to reuse ST presets or code it stays possible.
+- A permissive SDK lets extension authors choose their own license.
+- The cost: companies avoid AGPL. That does not matter for your goals.
+
+## 16. Repository and tracking
+
+**One repository**, `github.com/RustyTavern/RustyTavern`: a Cargo workspace plus the web app, so API and UI change in one pull request and one CI run.
+
+```
+crates/
+  rt-server/     binary: axum HTTP, auth, static files, desktop window, tray, CLI (import-st, export-st, backup)
+  rt-core/       domain types: cards (V1/V2/V3, CHARX), chats, groups, messages, World Info, macros
+  rt-store/      SQLite schema, migrations, writer task, outbox, blob store, backups
+  rt-prompt/     prompt builder, presets, instruct templates, tokenizers, World Info activation
+  rt-gen/        connections and backends, capability probing, generation queue, streaming
+  rt-memory/     memory books, jobs, catch-up, consolidation, trackers
+  rt-tags/       vocabulary, rules, suggestion pipeline
+  rt-embed/      built-in embedding model, vector cache
+  rt-library/    sources, watchers, inbox, drop folder, versions, archive, thumbnails
+  rt-ext/        WASM extension host, capability checks, MCP client
+  rt-interop/    SillyTavern import/export, JSONL destination, st-compat layer
+web/             Svelte app (PWA)
+sdk/             @rustytavern/sdk (TS types), wit/ interfaces
+docs/
+```
+
+Separate repositories later, when they need their own releases: the extension catalog, the docs site, the userscript.
+
+**Tracking:** a GitHub Project on the RustyTavern org, with one issue per feature from `FEATURES.md`, milestones per release, and labels for area and priority.
+
+## 17. Build order and milestones
+
+| Milestone | Contents |
+|---|---|
+| **M0 Foundation** | Workspace, CI, SQLite store and migrations, card parsing (PNG/APNG/CHARX, V1-V3), blob store, ST importer for characters and chats, auth and users |
+| **M1 First usable version** | Solo and group chats (incl. convert solo to group), swipes, branches, op-based sync, server-owned generation with queue, crash recovery, KoboldCpp and Ollama connections, prompt builder with presets and World Info, desktop window with tabs, mobile web UI, character list with thumbnails, ST export |
+| **M2 Library and tags** | Sources (Botbooru, Chub), import by URL, inbox, drop folder, watching, versions, archive, tag vocabulary with built-in embedder, duplicate finder |
+| **M3 Memory** | Memory books, auto memories, catch-up, topical clips, tiers, trackers |
+| **M4 Extensions and tools** | UI SDK, WASM host, MCP and tools, extension catalog, st-compat layer |
+| **Later** | Items marked P2/P3 in `FEATURES.md` |
+
+## 18. Decisions so far
+
+From the owner's answers on 2026-12-19:
+
+- Cards stay PNG at the edges; a drop folder keeps copy-paste working.
+- SQLite is the source of truth; JSONL as a second, log-fed destination, off by default.
+- No MemoryBooks port; its features inspire the memory module, and Aiko Hanasaki is credited. Not contacting the author for now; revisit at the memory milestone.
+- Popular extensions' features become built-in candidates; new extension model first, then a versioned ST interop layer.
+- Svelte 5 for the frontend.
+- Multi-user with passwords from the start.
+- Group chats in the first usable version, including converting a solo chat to a group with its history.
+- Chats pin card versions by default; user setting to follow latest.
+- Old character images: keep all by default, with an archive option.
+- Source checks weekly by default, never more than daily; notify-only by default, auto-update (with or without images) opt-in.
+- Built-in embedding model by default.
+- KoboldCpp and Ollama first; no API-type split in the connection UI.
+- Public Botbooru/Chub APIs and import by URL first; per-user site logins later.
+- Single binary with a native desktop window; tabs never unload; low memory is a goal.
+- Live Markdown, Random Character and Chat Cleaner become core features.
+- Repo confirmed: `github.com/RustyTavern/RustyTavern`.
+
+## 19. Open questions
+
+1. **License**: OK with AGPL-3.0-or-later for the app and MIT OR Apache-2.0 for the SDK (section 15)?
+2. **Desktop on Windows** uses WebView2 (Chromium-based, shipped with Windows). Fine, or do you want a check of its memory against Firefox before deciding?
+3. **Built-in embedder size**: is a download of about 100-150 MB on first use of tag suggestions acceptable?
+4. **Archive target**: compressed packs inside `data/archive/` by default, or ask for a folder the first time?
+5. **Hand-edited JSONL**: should RustyTavern ever read JSONL changes back (with a conflict check), or only through an explicit re-import?
+6. **Notifications**: do you want web push to your phone when a queued reply finishes (needs HTTPS), or is in-app enough?
