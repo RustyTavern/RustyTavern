@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, ErrorCode};
 
 /// Stands in for a secret wherever one would have been shown or stored.
 pub const REDACTED: &str = "[redacted]";
@@ -159,14 +159,16 @@ pub async fn sent(
     let Some(stored) = stored else {
         return Err(ApiError::new(
             StatusCode::NOT_FOUND,
-            "not_found",
+            ErrorCode::NotFound,
             format!(
                 "The request for this reply is not stored. The newest {} requests of a chat \
                  are kept, and a reply that never started has none. Open the preview to see \
                  what the next request would send.",
                 gens::KEPT_REQUESTS
             ),
-        ));
+        )
+        .with_variant("request_not_stored")
+        .with_details(serde_json::json!({ "kept": gens::KEPT_REQUESTS })));
     };
     let request = crate::generate::Preview::new(parse(&stored)?, None, before.as_ref())?;
     let g = stored.generation;
