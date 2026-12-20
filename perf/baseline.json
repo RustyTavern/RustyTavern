@@ -6,8 +6,8 @@
       "card_json_bytes": 2035535
     },
     "chat_41000": {
-      "alloc_bytes": 13017145,
-      "allocs": 41922,
+      "alloc_bytes": 384941,
+      "allocs": 963,
       "messages_sent": 100,
       "response_bytes": 70800
     },

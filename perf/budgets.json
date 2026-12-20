@@ -4,6 +4,8 @@
     "response_bytes": 800000
   },
   "chat_41000": {
+    "allocs": 4000,
+    "alloc_bytes": 2097152,
     "messages_sent": 200,
     "response_bytes": 262144
   },
