@@ -3,16 +3,20 @@
 //! The character library (LIB-03).
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
-use rt_store::library::{self, ListEntry, TagView};
+use axum::http::{HeaderMap, HeaderValue, header};
+use axum::response::{IntoResponse, Response};
+use rt_core::card::{self, CardJson};
+use rt_store::blobs;
+use rt_store::library::{self, CharacterView, ListEntry, TagView};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
 use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::chats::op;
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
 
 #[derive(Debug, Default, Deserialize)]
 pub struct ListQuery {
@@ -112,4 +116,327 @@ pub async fn favorite(
         },
     )
     .await
+}
+
+/// Largest card file or avatar accepted; big animated cards reach tens of MB.
+pub const MAX_CARD_BYTES: usize = 64 << 20;
+
+/// `GET /api/characters/{id}`: everything the editor shows.
+pub async fn get_one(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<CharacterView>> {
+    Ok(Json(
+        state
+            .store
+            .read(move |c| library::character(c, user.id, id))
+            .await?,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateBody {
+    pub op_id: String,
+    pub fields: Map<String, Value>,
+}
+
+/// `POST /api/characters {op_id, fields}`: a new character from scratch.
+pub async fn create(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    headers: HeaderMap,
+    Json(b): Json<CreateBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        "characters/new".into(),
+        move |tx| {
+            let (id, rev) = library::create_blank(tx, uid, b.fields)?;
+            Ok((json!({ "id": id, "rev": rev }), Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EditBody {
+    pub op_id: String,
+    pub base_rev: i64,
+    /// Card fields to set; `null` removes one.
+    pub fields: Map<String, Value>,
+}
+
+/// `POST /api/characters/{id}/update`: saves a new card version.
+pub async fn update(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<EditBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("character/{id}/update"),
+        move |tx| {
+            let rev = library::edit(tx, uid, id, b.base_rev, &b.fields)?;
+            Ok((Rev { rev }, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RestoreBody {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub version_id: i64,
+}
+
+/// `POST /api/characters/{id}/restore`: an older version becomes current.
+pub async fn restore(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<RestoreBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("character/{id}/restore"),
+        move |tx| {
+            let rev = library::restore_version(tx, uid, id, b.base_rev, b.version_id)?;
+            Ok((Rev { rev }, Some(rev)))
+        },
+    )
+    .await
+}
+
+/// An avatar as stored: a PNG without card chunks. Other formats are
+/// converted to PNG so the card can always be exported as a PNG.
+pub fn avatar_png(bytes: &[u8]) -> Result<(Vec<u8>, bool), String> {
+    if bytes.starts_with(b"\x89PNG") {
+        let split = rt_core::png::split(bytes).map_err(|e| e.to_string())?;
+        return Ok((split.image, split.animated));
+    }
+    let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    Ok((out.into_inner(), false))
+}
+
+fn bad_image(e: String) -> ApiError {
+    ApiError::bad_request(format!(
+        "This image could not be read ({e}). Send a PNG, JPEG, GIF or WebP image."
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ImageParams {
+    pub op_id: String,
+    pub base_rev: i64,
+}
+
+/// `POST /api/characters/{id}/image?op_id=..&base_rev=..` with the image as
+/// the body. The old image stays with the old version.
+pub async fn set_image(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path(id): Path<i64>,
+    Query(p): Query<ImageParams>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    let blob_store = state.store.blobs();
+    let (put, animated) = tokio::task::spawn_blocking(move || -> ApiResult<_> {
+        let (png, animated) = avatar_png(&body).map_err(bad_image)?;
+        Ok((blob_store.put(&png)?, animated))
+    })
+    .await
+    .map_err(ApiError::internal)??;
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        p.op_id,
+        format!("character/{id}/image"),
+        move |tx| {
+            blobs::record(tx, &put)?;
+            let rev = library::set_image(tx, uid, id, p.base_rev, &put.hash.to_hex(), animated)?;
+            Ok((Rev { rev }, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ImportParams {
+    pub op_id: String,
+}
+
+/// `POST /api/characters/import?op_id=..` with a card file as the body: a
+/// PNG card (V1, V2 or V3), card JSON or CHARX. Always a new character.
+pub async fn import(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Query(p): Query<ImportParams>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    let blob_store = state.store.blobs();
+    let (imported, put) = tokio::task::spawn_blocking(move || -> ApiResult<_> {
+        let imported = card::import(&body).map_err(|e| {
+            ApiError::bad_request(format!(
+                "This file is not a character card ({e}). Send a PNG card, card JSON or CHARX file."
+            ))
+        })?;
+        let put = match &imported.image {
+            Some(img) => {
+                let (png, _) = avatar_png(img).map_err(bad_image)?;
+                Some(blob_store.put(&png)?)
+            }
+            None => None,
+        };
+        Ok((imported, put))
+    })
+    .await
+    .map_err(ApiError::internal)??;
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        p.op_id,
+        "characters/import".into(),
+        move |tx| {
+            if let Some(put) = &put {
+                blobs::record(tx, put)?;
+            }
+            let image = put.map(|p| p.hash.to_hex());
+            let c = &imported.card;
+            let (id, _) = library::create_character(
+                tx,
+                uid,
+                false,
+                &library::NewVersion {
+                    spec: library::spec_name(c.spec()),
+                    name: c.name(),
+                    creator: c.creator(),
+                    image_hash: image.as_deref(),
+                    image_animated: imported.animated,
+                    card_json: c.raw(),
+                    v2_companion: imported.v2_companion.as_ref().map(CardJson::raw),
+                    source_ref: None,
+                    reason: "import-file",
+                },
+            )?;
+            let view = library::character(tx, uid, id)?;
+            let rev = view.rev;
+            Ok((json!({ "id": id, "rev": rev, "name": c.name() }), Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ExportParams {
+    /// `png` (default) or `json`.
+    pub format: Option<String>,
+    /// An older version; the current one when omitted.
+    pub version: Option<i64>,
+}
+
+/// A plain image for cards that never had one, since a card PNG needs one.
+fn placeholder_png() -> Vec<u8> {
+    let img = image::RgbImage::from_pixel(400, 600, image::Rgb([96, 96, 104]));
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(img)
+        .write_to(&mut out, image::ImageFormat::Png)
+        .expect("encoding a PNG in memory cannot fail");
+    out.into_inner()
+}
+
+fn file_name(name: &str, ext: &str) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let clean = clean.trim();
+    format!(
+        "{}.{ext}",
+        if clean.is_empty() { "character" } else { clean }
+    )
+}
+
+/// `GET /api/characters/{id}/export?format=png|json&version=`: a card file
+/// SillyTavern and other frontends read (LIB-21).
+pub async fn export(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path(id): Path<i64>,
+    Query(p): Query<ExportParams>,
+) -> ApiResult<Response> {
+    let uid = user.id;
+    let v = state
+        .store
+        .read(move |c| {
+            library::character(c, uid, id)?;
+            let v = match p.version {
+                Some(v) => library::version(c, v)?.filter(|v| v.character_id == id),
+                None => library::current_version(c, id)?,
+            };
+            v.ok_or_else(|| rt_store::StoreError::NotFound(format!("Character {id}")))
+        })
+        .await?;
+    let json_only = p.format.as_deref() == Some("json");
+    let blob_store = state.store.blobs();
+    let (bytes, ext, mime) = tokio::task::spawn_blocking(move || -> ApiResult<_> {
+        if json_only {
+            return Ok((v.card_json, "json", "application/json"));
+        }
+        let card = CardJson::parse(v.card_json).map_err(ApiError::internal)?;
+        let companion = v
+            .v2_companion
+            .map(CardJson::parse)
+            .transpose()
+            .map_err(ApiError::internal)?;
+        let image = match v.image_hash.as_deref().map(str::parse::<blobs::BlobHash>) {
+            Some(Ok(h)) => blob_store.get(&h)?,
+            _ => None,
+        }
+        .filter(|b| b.starts_with(b"\x89PNG"))
+        .unwrap_or_else(placeholder_png);
+        let out =
+            card::export_png(&image, &card, companion.as_ref()).map_err(ApiError::internal)?;
+        Ok((out, "png", "image/png"))
+    })
+    .await
+    .map_err(ApiError::internal)??;
+    let mut h = HeaderMap::new();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    let disposition = format!("attachment; filename=\"{}\"", file_name(&v.name, ext));
+    if let Ok(v) = HeaderValue::from_str(&disposition) {
+        h.insert(header::CONTENT_DISPOSITION, v);
+    }
+    Ok((h, bytes).into_response())
 }
