@@ -74,8 +74,12 @@
 
   async function del() {
     showActions = false;
-    if (confirm('Delete this message and everything after it on this branch? It goes to the trash and can be restored.')) {
-      await chat.deleteFrom(m);
+    if (confirm('Delete this message and everything after it on this branch?')) {
+      const ids = await chat.deleteFrom(m);
+      if (ids.length) {
+        const n = ids.length;
+        app.toast(`Deleted ${n} ${n === 1 ? 'message' : 'messages'}.`, 'info', { label: 'Undo', run: () => void chat.restoreMessages(ids) });
+      }
     }
   }
 </script>

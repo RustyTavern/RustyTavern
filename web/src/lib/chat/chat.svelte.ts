@@ -397,10 +397,10 @@ export class ChatState {
     }
   }
 
-  /** Deletes a message and everything after it on this path (to the trash). */
-  async deleteFrom(m: Message): Promise<void> {
+  /** Deletes a message and everything after it on this path. Resolves the deleted ids, for undo. */
+  async deleteFrom(m: Message): Promise<number[]> {
     const idx = this.messages.findIndex((x) => x.id === m.id);
-    if (idx < 0) return;
+    if (idx < 0) return [];
     const items = this.messages.slice(idx).map((x) => ({ id: x.id, base_rev: x.rev }));
     const body: DeleteMessages = { op_id: newOpId(), items };
     try {
@@ -411,8 +411,26 @@ export class ChatState {
       });
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
+      await this.reload();
+      return [];
     }
     await this.reload();
+    return items.map((i) => i.id);
+  }
+
+  /** Undoes a delete: the messages come back, on their branch. */
+  async restoreMessages(ids: number[]): Promise<void> {
+    try {
+      await outbox.send(this.lane, { path: `/api/chats/${this.id}/messages/restore`, body: { op_id: newOpId(), ids }, label: 'Restore messages' });
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : String(e);
+      await this.reload();
+      return;
+    }
+    // Restoring does not move the chat's end back, so go to the old last message.
+    const last = ids[ids.length - 1];
+    if (last !== undefined) await this.moveHead(last, true);
+    else await this.reload();
   }
 
   /** Makes `m` the end of the chat, so the next message starts a new branch there. */
