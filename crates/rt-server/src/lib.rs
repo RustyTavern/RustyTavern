@@ -274,6 +274,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tags/review", get(tags::review))
         .route("/api/tags/find", get(tags::find))
         .route("/api/search/messages", get(search::messages))
+        .route("/api/search/status", get(search::status))
         .route("/api/tags/review/approve", post(tags::approve))
         .route("/api/tags/suggestions/reject", post(tags::reject))
         .route("/api/tags/rules/{id}/remove", post(tags::remove_rule))

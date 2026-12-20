@@ -18,7 +18,19 @@ pub struct Params {
     pub character_id: Option<i64>,
     pub limit: Option<usize>,
     pub offset: Option<usize>,
+    /// `words` (the default) or `meaning`.
+    pub mode: Option<String>,
 }
+
+/// The user setting that turns on search by meaning: the server then
+/// embeds their messages in the background.
+pub const MEANING_KEY: &str = "search.meaning";
+/// Results by meaning below this similarity are left out.
+pub const MEANING_FLOOR: f32 = 0.5;
+/// Text given to the model per message: it reads at most 512 tokens.
+const EMBED_CHARS: usize = 2000;
+/// Messages embedded per batch, between checks for running replies.
+const INDEX_BATCH: usize = 16;
 
 const MAX_LIMIT: usize = 100;
 
@@ -33,6 +45,9 @@ pub async fn messages(
     axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
     Query(p): Query<Params>,
 ) -> ApiResult<Json<Value>> {
+    if p.mode.as_deref() == Some("meaning") {
+        return by_meaning(&state, user.id, p).await;
+    }
     let Some(query) = rt_store::search::fts_query(&p.q) else {
         return Err(ApiError::bad_request(
             "Type at least one word to search for (words starting with - only leave things out).",
@@ -59,4 +74,197 @@ pub async fn messages(
         "results": hits,
         "next_offset": more.then_some(offset + limit),
     })))
+}
+
+async fn by_meaning(state: &AppState, uid: i64, p: Params) -> ApiResult<Json<Value>> {
+    let text = p.q.trim().to_string();
+    if text.is_empty() {
+        return Err(ApiError::bad_request("Type what you are looking for."));
+    }
+    let model = state
+        .embedder
+        .model(state.store.data_dir())
+        .await
+        .map_err(|e| {
+            ApiError::new(
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                "embedder_unavailable",
+                format!(
+                    "Search by meaning needs the built-in model, which could not be loaded: {e}"
+                ),
+            )
+        })?;
+    let m = model.clone();
+    let q = text.clone();
+    let query = tokio::task::spawn_blocking(move || m.embed(&[q.as_str()]))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(ApiError::internal)?
+        .pop()
+        .unwrap_or_default();
+    let id = model.id().to_string();
+    let (character, chat) = (p.character_id, p.chat_id);
+    let rows = state
+        .store
+        .read(move |c| {
+            let only: Option<std::collections::HashSet<i64>> = match character {
+                Some(ch) => Some(
+                    rt_store::search::character_chats(c, uid, ch)?
+                        .into_iter()
+                        .collect(),
+                ),
+                None => None,
+            };
+            let all = rt_store::search::vectors(c, uid, &id)?;
+            Ok(all
+                .into_iter()
+                .filter(|(_, chat_id, _)| chat.is_none_or(|x| x == *chat_id))
+                .filter(|(_, chat_id, _)| only.as_ref().is_none_or(|s| s.contains(chat_id)))
+                .map(|(sid, _, v)| (sid, v))
+                .collect::<Vec<_>>())
+        })
+        .await?;
+    let limit = p.limit.unwrap_or(30).clamp(1, MAX_LIMIT);
+    let offset = p.offset.unwrap_or(0);
+    let mut scored: Vec<(f32, i64)> = tokio::task::spawn_blocking(move || {
+        rows.iter()
+            .map(|(sid, v)| {
+                let v = rt_embed::from_bytes(v);
+                (v.iter().zip(&query).map(|(a, b)| a * b).sum::<f32>(), *sid)
+            })
+            .filter(|(s, _)| *s >= MEANING_FLOOR)
+            .collect()
+    })
+    .await
+    .map_err(ApiError::internal)?;
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let more = scored.len() > offset + limit;
+    let page: Vec<(f32, i64)> = scored.into_iter().skip(offset).take(limit).collect();
+    let ids: Vec<i64> = page.iter().map(|(_, id)| *id).collect();
+    let terms = rt_store::search::terms(&text);
+    let hits = state
+        .store
+        .read(move |c| rt_store::search::hits_by_id(c, uid, &ids, &terms))
+        .await?;
+    let results: Vec<Value> = hits
+        .into_iter()
+        .zip(page.iter())
+        .filter_map(|(h, s)| Some((h?, s)))
+        .map(|(h, (score, _))| {
+            let mut v = serde_json::to_value(h).unwrap_or_default();
+            v["score"] = json!((*score * 100.0).round() / 100.0);
+            v
+        })
+        .collect();
+    Ok(Json(json!({
+        "results": results,
+        "next_offset": more.then_some(offset + limit),
+    })))
+}
+
+/// `GET /api/search/status`: whether search by meaning is on for you and
+/// how far the background index has got: `{meaning, indexed, total}`.
+pub async fn status(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    let model = state.embedder.model_id();
+    let (on, (indexed, total)) = state
+        .store
+        .read(move |c| {
+            let on =
+                rt_store::settings::value(c, uid, rt_core::settings::Scope::User, MEANING_KEY)?
+                    == Some(Value::Bool(true));
+            Ok((on, rt_store::search::index_status(c, uid, &model)?))
+        })
+        .await?;
+    Ok(Json(
+        json!({ "meaning": on, "indexed": indexed, "total": total }),
+    ))
+}
+
+/// Embeds messages of users who turned on search by meaning, a small
+/// batch at a time, and stops as soon as a reply is being generated
+/// (CLAUDE.md rule 11). Returns how many it embedded.
+pub async fn index_once(state: &AppState, max: usize) -> usize {
+    let users = match state
+        .store
+        .read(|c| rt_store::settings::users_with(c, MEANING_KEY, &Value::Bool(true)))
+        .await
+    {
+        Ok(u) if !u.is_empty() => u,
+        _ => return 0,
+    };
+    let model = match state.embedder.model(state.store.data_dir()).await {
+        Ok(m) => m,
+        Err(e) => {
+            tracing::warn!(error = %e, "search by meaning: the model could not be loaded");
+            return 0;
+        }
+    };
+    let id = model.id().to_string();
+    let mut done = 0;
+    while done < max && !state.engine.busy() {
+        let (u, mid) = (users.clone(), id.clone());
+        let todo = match state
+            .store
+            .read(move |c| rt_store::search::unembedded(c, &u, &mid, INDEX_BATCH))
+            .await
+        {
+            Ok(t) if !t.is_empty() => t,
+            _ => break,
+        };
+        let m = model.clone();
+        let texts: Vec<String> = todo
+            .iter()
+            .map(|(_, t)| t.chars().take(EMBED_CHARS).collect())
+            .collect();
+        let vectors = match tokio::task::spawn_blocking(move || {
+            let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+            m.embed(&refs)
+        })
+        .await
+        {
+            Ok(Ok(v)) => v,
+            other => {
+                tracing::warn!(
+                    ?other,
+                    "search by meaning: embedding failed; trying again later"
+                );
+                break;
+            }
+        };
+        let rows: Vec<(i64, Vec<u8>)> = todo
+            .iter()
+            .zip(&vectors)
+            .map(|((sid, _), v)| (*sid, rt_embed::to_bytes(v)))
+            .collect();
+        let mid = id.clone();
+        if state
+            .store
+            .write(rt_store::Durability::Normal, move |tx| {
+                rt_store::search::put_vectors(tx, &mid, &rows)
+            })
+            .await
+            .is_err()
+        {
+            break;
+        }
+        done += todo.len();
+    }
+    done
+}
+
+/// Runs [`index_once`] in the background: often while there is work,
+/// rarely when there is none.
+pub fn spawn_indexer(state: AppState) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        loop {
+            let n = index_once(&state, 256).await;
+            let wait = if n > 0 { 2 } else { 60 };
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+        }
+    })
 }

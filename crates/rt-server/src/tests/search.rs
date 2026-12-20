@@ -119,3 +119,87 @@ async fn finds_messages_and_follows_edits() {
     let (s, _, _) = send(&h.app, get("/api/search/messages?q=-only", None)).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }
+
+/// Puts texts about dragons and about the sea in different directions.
+struct Topics;
+
+impl crate::embed::Model for Topics {
+    fn id(&self) -> &str {
+        "topics"
+    }
+    fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
+        Ok(texts
+            .iter()
+            .map(|t| {
+                let t = t.to_lowercase();
+                if t.contains("wyrm") || t.contains("dragon") {
+                    vec![1.0, 0.0, 0.0]
+                } else if t.contains("ship") || t.contains("sea") {
+                    vec![0.0, 1.0, 0.0]
+                } else {
+                    vec![0.0, 0.0, 1.0]
+                }
+            })
+            .collect())
+    }
+}
+
+#[tokio::test]
+async fn search_by_meaning_once_indexed() {
+    let model: std::sync::Arc<dyn crate::embed::Model> = std::sync::Arc::new(Topics);
+    let h = harness_with(AuthMode::Local, move |s| {
+        s.embedder = std::sync::Arc::new(crate::embed::Embedder::with(model));
+    })
+    .await;
+    let me = local_user_id(&h.store).await;
+    let character = add_character(&h.store, me).await;
+    let (_, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/chats",
+            json!({"op_id": "op-chat-m001", "character_id": character}),
+        ),
+    )
+    .await;
+    let chat = j["chat_id"].as_i64().unwrap();
+    for (op, text) in [
+        ("op-say-m0001", "A wyrm circles the tower."),
+        ("op-say-m0002", "The ship leaves at dawn."),
+    ] {
+        send(
+            &h.app,
+            post_local(
+                &format!("/api/chats/{chat}/messages"),
+                json!({"op_id": op, "text": text}),
+            ),
+        )
+        .await;
+    }
+
+    // Off by default: nothing is embedded.
+    assert_eq!(crate::search::index_once(&h.state, 100).await, 0);
+    let (s, _, _) = send(
+        &h.app,
+        post_local(
+            "/api/settings",
+            json!({"op_id": "op-set-m001", "changes": [{"scope": "user", "key": "search.meaning", "value": true, "base_rev": 0}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, _, st) = send(&h.app, get("/api/search/status", None)).await;
+    assert_eq!(
+        st,
+        json!({"meaning": true, "indexed": 0, "total": 3}),
+        "the greeting counts too"
+    );
+    assert_eq!(crate::search::index_once(&h.state, 100).await, 3);
+    let (_, _, st) = send(&h.app, get("/api/search/status", None)).await;
+    assert_eq!(st["indexed"], 3);
+
+    let j = search(&h, "q=dragons+in+the+sky&mode=meaning").await;
+    let r = j["results"].as_array().unwrap();
+    assert_eq!(r.len(), 1, "{j}");
+    assert!(r[0]["snippet"].as_str().unwrap().contains("wyrm"));
+    assert_eq!(r[0]["score"], 1.0);
+}

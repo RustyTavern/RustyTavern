@@ -3,7 +3,7 @@
 //! Searching message text across all chats (CHAT-12) through the FTS5
 //! index that migration 0025 keeps up to date with triggers.
 
-use rusqlite::{Connection, params_from_iter, types::Value as Sql};
+use rusqlite::{Connection, OptionalExtension, params_from_iter, types::Value as Sql};
 use serde::Serialize;
 
 use crate::error::Result;
@@ -185,6 +185,139 @@ pub fn snippet(text: &str, terms: &[String], around: usize) -> String {
         body,
         if end < chars.len() { "…" } else { "" }
     )
+}
+
+/// Text parts of `users`' live chats that have no vector from `model`
+/// yet, newest first (recent chats are searched most): `(search_id,
+/// text)`.
+pub fn unembedded(
+    conn: &Connection,
+    users: &[i64],
+    model: &str,
+    limit: usize,
+) -> Result<Vec<(i64, String)>> {
+    if users.is_empty() {
+        return Ok(Vec::new());
+    }
+    let list = users
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut st = conn.prepare(&format!(
+        "SELECT m.id, p.content FROM search_map m
+         JOIN message_parts p
+           ON p.message_id = m.message_id AND p.swipe_index = m.swipe_index AND p.idx = m.idx
+         JOIN messages msg ON msg.id = m.message_id AND msg.deleted_at IS NULL
+           AND msg.status IN ('complete', 'interrupted')
+         JOIN chats c ON c.id = msg.chat_id AND c.deleted_at IS NULL AND c.user_id IN ({list})
+         LEFT JOIN message_vectors v ON v.search_id = m.id AND v.model = ?1
+         WHERE v.search_id IS NULL AND length(trim(p.content)) > 0
+         ORDER BY m.id DESC LIMIT ?2"
+    ))?;
+    let rows = st.query_map(rusqlite::params![model, limit as i64], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn put_vectors(conn: &Connection, model: &str, items: &[(i64, Vec<u8>)]) -> Result<()> {
+    let mut st = conn.prepare_cached(
+        "INSERT OR REPLACE INTO message_vectors (search_id, model, vector)
+         SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM search_map WHERE id = ?1)",
+    )?;
+    for (id, v) in items {
+        st.execute(rusqlite::params![id, model, v])?;
+    }
+    Ok(())
+}
+
+/// `(indexed, total)` text parts in the user's live chats.
+pub fn index_status(conn: &Connection, user_id: i64, model: &str) -> Result<(i64, i64)> {
+    Ok(conn.query_row(
+        "SELECT count(v.search_id), count(*) FROM search_map m
+         JOIN messages msg ON msg.id = m.message_id AND msg.deleted_at IS NULL
+         JOIN chats c ON c.id = msg.chat_id AND c.deleted_at IS NULL AND c.user_id = ?1
+         LEFT JOIN message_vectors v ON v.search_id = m.id AND v.model = ?2",
+        rusqlite::params![user_id, model],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?)
+}
+
+/// A stamp that changes whenever the user's vectors may have: used to
+/// know when a cached copy is stale.
+pub fn vectors_stamp(conn: &Connection, model: &str) -> Result<(i64, i64)> {
+    Ok(conn.query_row(
+        "SELECT count(*), coalesce(max(search_id), 0) FROM message_vectors WHERE model = ?1",
+        [model],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?)
+}
+
+/// Every vector of the user's live chats: `(search_id, chat_id, vector)`.
+pub fn vectors(conn: &Connection, user_id: i64, model: &str) -> Result<Vec<(i64, i64, Vec<u8>)>> {
+    let mut st = conn.prepare(
+        "SELECT v.search_id, msg.chat_id, v.vector FROM message_vectors v
+         JOIN search_map m ON m.id = v.search_id
+         JOIN messages msg ON msg.id = m.message_id AND msg.deleted_at IS NULL
+         JOIN chats c ON c.id = msg.chat_id AND c.deleted_at IS NULL AND c.user_id = ?1
+         WHERE v.model = ?2",
+    )?;
+    let rows = st.query_map(rusqlite::params![user_id, model], |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Chats a character is or was a member of.
+pub fn character_chats(conn: &Connection, user_id: i64, character_id: i64) -> Result<Vec<i64>> {
+    let mut st = conn.prepare(
+        "SELECT cm.chat_id FROM chat_members cm JOIN chats c ON c.id = cm.chat_id
+         WHERE c.user_id = ?1 AND cm.character_id = ?2",
+    )?;
+    let rows = st.query_map(rusqlite::params![user_id, character_id], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Hits for given text parts, in the order given; `None` for parts that
+/// went away meanwhile.
+pub fn hits_by_id(
+    conn: &Connection,
+    user_id: i64,
+    ids: &[i64],
+    terms: &[String],
+) -> Result<Vec<Option<Hit>>> {
+    let mut st = conn.prepare_cached(
+        "SELECT msg.chat_id, c.title, m.message_id, m.swipe_index, msg.active_swipe = m.swipe_index,
+                msg.author_kind, msg.author_name, msg.created_at, p.content
+         FROM search_map m
+         JOIN messages msg ON msg.id = m.message_id AND msg.deleted_at IS NULL
+         JOIN chats c ON c.id = msg.chat_id AND c.deleted_at IS NULL AND c.user_id = ?1
+         JOIN message_parts p
+           ON p.message_id = m.message_id AND p.swipe_index = m.swipe_index AND p.idx = m.idx
+         WHERE m.id = ?2",
+    )?;
+    let mut out = Vec::new();
+    for id in ids {
+        let hit = st
+            .query_row(rusqlite::params![user_id, id], |r| {
+                let content: String = r.get(8)?;
+                Ok(Hit {
+                    chat_id: r.get(0)?,
+                    chat_title: r.get(1)?,
+                    message_id: r.get(2)?,
+                    swipe_index: r.get(3)?,
+                    active: r.get(4)?,
+                    author_kind: r.get(5)?,
+                    author_name: r.get(6)?,
+                    created_at: r.get(7)?,
+                    snippet: snippet(&content, terms, 90),
+                })
+            })
+            .optional()?;
+        out.push(hit);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

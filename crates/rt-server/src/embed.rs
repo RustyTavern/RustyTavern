@@ -42,6 +42,15 @@ impl Embedder {
         }
     }
 
+    /// The id vectors are stored under: the loaded model's, or the
+    /// built-in one's before anything has loaded it.
+    pub fn model_id(&self) -> String {
+        self.model.get().map_or_else(
+            || rt_embed::BGE_SMALL.id.to_string(),
+            |m| m.id().to_string(),
+        )
+    }
+
     /// The model, downloading and loading the built-in one on first use.
     /// Concurrent first calls share one download.
     pub async fn model(&self, data_dir: &Path) -> Result<Arc<dyn Model>, String> {

@@ -159,6 +159,7 @@ impl Server {
         rt_server::generate::spawn_engine(self.state.clone());
         rt_server::updates::spawn_watcher(self.state.clone());
         rt_server::inbox::spawn_importer(self.state.clone());
+        rt_server::search::spawn_indexer(self.state.clone());
         axum::serve(self.listener, router(self.state))
             .with_graceful_shutdown(shutdown)
             .await
