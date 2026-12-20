@@ -15,8 +15,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Where a setting lives, from most general to most specific. Per-tab
-/// overrides are not a scope here: they stay in the tab until the user saves
-/// them into one of these.
+/// overrides are not stored: the tab sends them with each generation
+/// (`overrides`), they apply over every scope here, and they stay in the
+/// tab until the user saves them into one of these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Scope {
     User,

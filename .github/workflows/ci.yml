@@ -109,3 +109,54 @@ jobs:
           docker run -d --name rt-ci -p 8800:8800 -v rt-ci:/data rustytavern:ci
           for i in $(seq 1 30); do curl -fsS localhost:8800/api/health && exit 0; sleep 1; done
           docker logs rt-ci; exit 1
+
+  # Counts work on heavy fixtures against perf/baseline.json (SYS-14,
+  # ARCHITECTURE.md section 12). Timings are printed but never gate.
+  perf:
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout cannot fetch SHA-256 repositories yet
+      # (actions/checkout#1843), and this repository uses SHA-256.
+      - name: Checkout
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
+          git checkout -q FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Counts against the baseline and budgets
+        run: cargo run -p rt-perf --release --locked -- check
+      - name: Baseline increases need the perf-baseline-increase label
+        if: github.event_name == 'pull_request'
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.base_ref }}
+          LABELED: ${{ contains(github.event.pull_request.labels.*.name, 'perf-baseline-increase') }}
+        run: |
+          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${BASE}"
+          git show FETCH_HEAD:perf/baseline.json > /tmp/base.json 2>/dev/null || echo '{}' > /tmp/base.json
+          python3 - <<'PY'
+          import json, os, sys
+          old = json.load(open('/tmp/base.json'))
+          new = json.load(open('perf/baseline.json'))
+          raised = []
+          for osname, benches in new.items():
+              if osname.startswith('_'):
+                  continue
+              for bench, metrics in benches.items():
+                  for metric, value in metrics.items():
+                      before = old.get(osname, {}).get(bench, {}).get(metric)
+                      if before is not None and value > before:
+                          raised.append(f"{osname}.{bench}.{metric}: {before} -> {value}")
+          if raised and os.environ['LABELED'] != 'true':
+              print("perf/baseline.json raises these counts; add the perf-baseline-increase label, give the reason in the PR and log it in perf/CHANGELOG.md:")
+              print("\n".join(raised))
+              sys.exit(1)
+          print("\n".join(raised) or "no baseline increases")
+          PY

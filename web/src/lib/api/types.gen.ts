@@ -205,7 +205,12 @@ target?: number, connection_id?: number,
 /**
  * Send this prompt instead of building one (edited in the inspector).
  */
-prompt?: string, };
+prompt?: string, 
+/**
+ * This tab's own overrides of reply settings (`sampler.temperature`,
+ * `max_tokens`, ...). Used for this request only, never saved.
+ */
+overrides?: Record<string, unknown>, };
 
 export type GenerationStatus = "queued" | "running" | "done" | "error" | "cancelled" | "interrupted";
 
@@ -253,7 +258,11 @@ export type PreviewRequest = { kind: GenerateKind, target?: number, connection_i
 /**
  * Ask the backend's tokenizer for the exact count (one extra request).
  */
-exact: boolean, };
+exact: boolean, 
+/**
+ * This tab's own overrides, as for a generation.
+ */
+overrides?: Record<string, unknown>, };
 
 export type Segment = { source: string, text: string, tokens: number, };
 

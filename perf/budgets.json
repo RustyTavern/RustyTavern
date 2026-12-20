@@ -1,0 +1,14 @@
+{
+  "_note": "Fixed budgets from ARCHITECTURE.md section 12. They never move with the baseline; changing one is a design decision for the owner.",
+  "library_2400": {
+    "response_bytes": 800000
+  },
+  "chat_41000": {
+    "messages_sent": 200,
+    "response_bytes": 262144
+  },
+  "image_reload": {
+    "reload_body_bytes": 0,
+    "thumbnail_bytes": 32768
+  }
+}

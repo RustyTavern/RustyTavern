@@ -3084,6 +3084,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "rt-perf"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64",
+ "http-body-util",
+ "image",
+ "rt-core",
+ "rt-prompt",
+ "rt-server",
+ "rt-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tower",
+]
+
+[[package]]
 name = "rt-prompt"
 version = "0.0.0"
 dependencies = [
