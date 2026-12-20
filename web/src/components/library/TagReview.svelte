@@ -8,6 +8,7 @@
   import { http, newOpId } from '../../lib/api/http';
   import type { TagInfo } from '../../lib/api/types';
   import { library } from '../../lib/library/library.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
 
   interface Pending {
     tag: TagInfo;
@@ -15,10 +16,10 @@
   }
 
   const MODES = [
-    { value: 'open', label: 'Open', text: 'New tags from imported cards are added as they are.' },
-    { value: 'suggest', label: 'Review', text: 'New tags are added and shown, and listed here so you can keep, merge or delete them.' },
-    { value: 'strict', label: 'Strict', text: 'New tags stay hidden from your cards until you approve them here.' },
-  ];
+    { value: 'open', label: 'tags.review.mode.open.label', text: 'tags.review.mode.open.text' },
+    { value: 'suggest', label: 'tags.review.mode.suggest.label', text: 'tags.review.mode.suggest.text' },
+    { value: 'strict', label: 'tags.review.mode.strict.label', text: 'tags.review.mode.strict.text' },
+  ] as const;
 
   let mode = $state<string>('suggest');
   let pending = $state<Pending[] | null>(null);
@@ -79,7 +80,7 @@
   const sel = $derived((pending ?? []).filter((p) => picked.has(p.tag.id)));
   const ids = () => sel.map((p) => p.tag.id);
   // Merge targets: any live tag, approved ones first; the target is approved by the merge.
-  const targets = $derived([...library.tags].filter((t) => !picked.has(t.id)).sort((a, b) => Number(a.review !== null) - Number(b.review !== null) || a.name.localeCompare(b.name)));
+  const targets = $derived([...library.tags].filter((x) => !picked.has(x.id)).sort((a, b) => Number(a.review !== null) - Number(b.review !== null) || a.name.localeCompare(b.name)));
 
   async function act(f: () => Promise<unknown>, done: string) {
     busy = true;
@@ -98,65 +99,65 @@
   }
 
   const approve = (list: number[]) =>
-    act(() => http.post('/api/tags/review/approve', { op_id: newOpId(), ids: list }), list.length === 1 ? 'Tag kept.' : `${list.length} tags kept.`);
+    act(() => http.post('/api/tags/review/approve', { op_id: newOpId(), ids: list }), t('tags.review.kept', { count: list.length }));
 
   function merge() {
     const target = into;
     if (target === null || !sel.length) return;
-    const name = library.tags.find((t) => t.id === target)?.name ?? '';
-    if (!confirm(`Merge ${sel.length === 1 ? `"${sel[0]!.tag.name}"` : `${sel.length} tags`} into "${name}"? Later imports file ${sel.length === 1 ? 'this name' : 'these names'} under "${name}".`)) return;
-    void act(() => http.post('/api/tags/merge', { op_id: newOpId(), from: ids(), into: target }), `Merged into "${name}".`);
+    const name = library.tags.find((x) => x.id === target)?.name ?? '';
+    if (!confirm(t('tags.review.mergeConfirm', { count: sel.length, name: sel[0]!.tag.name, into: name }))) return;
+    void act(() => http.post('/api/tags/merge', { op_id: newOpId(), from: ids(), into: target }), t('tags.review.merged', { name }));
   }
 
   function remove() {
     if (!sel.length) return;
-    if (!confirm(`Delete ${sel.length === 1 ? `"${sel[0]!.tag.name}"` : `${sel.length} tags`}? Later imports leave ${sel.length === 1 ? 'this name' : 'these names'} off. You can restore from the trash.`)) return;
-    void act(() => http.post('/api/tags/delete', { op_id: newOpId(), ids: ids() }), 'Deleted.');
+    if (!confirm(t('tags.review.deleteConfirm', { count: sel.length, name: sel[0]!.tag.name }))) return;
+    void act(() => http.post('/api/tags/delete', { op_id: newOpId(), ids: ids() }), t('tags.review.deleted'));
   }
 </script>
 
 <section class="review">
-  <h3>New tags from imports</h3>
-  <div class="modes" role="radiogroup" aria-label="How to treat new tags">
+  <h3>{t('tags.review.title')}</h3>
+  <div class="modes" role="radiogroup" aria-label={t('tags.review.modes')}>
     {#each MODES as m (m.value)}
       <label class="mode">
         <input type="radio" name="tags-vocabulary" value={m.value} checked={mode === m.value} onchange={() => setMode(m.value)} />
-        <span><b>{m.label}</b> <span class="muted small">{m.text}</span></span>
+        <span><b>{t(m.label)}</b> <span class="muted small">{t(m.text)}</span></span>
       </label>
     {/each}
   </div>
-  <p class="muted small">Merge and delete rules and spelling variants apply in every mode.</p>
+  <p class="muted small">{t('tags.review.rulesApply')}</p>
 
   {#if error}
-    <p class="error small">{error} <button class="icon" onclick={load}>Retry</button></p>
+    <p class="error small">{error} <button class="icon" onclick={load}>{t('tags.retry')}</button></p>
   {:else if pending && pending.length}
     <div class="row">
-      <span class="small">{pending.length} waiting{sel.length ? `, ${sel.length} selected` : ''}</span>
+      <span class="small">{sel.length ? t('tags.review.waitingSelected', { count: pending.length, selected: sel.length }) : t('tags.review.waiting', { count: pending.length })}</span>
       <span class="grow"></span>
-      <button disabled={busy} onclick={() => approve(sel.length ? ids() : pending!.map((p) => p.tag.id))}>{sel.length ? 'Keep selected' : 'Keep all'}</button>
+      <button disabled={busy} onclick={() => approve(sel.length ? ids() : pending!.map((p) => p.tag.id))}>{sel.length ? t('tags.review.keepSelected') : t('tags.review.keepAll')}</button>
       {#if sel.length}
-        <select value={into === null ? '' : String(into)} onchange={(e) => (into = e.currentTarget.value ? Number(e.currentTarget.value) : null)} aria-label="Merge into">
-          <option value="">Merge into…</option>
-          {#each targets as t (t.id)}<option value={String(t.id)}>{t.name}{t.review ? ' (new)' : ''}</option>{/each}
+        <select value={into === null ? '' : String(into)} onchange={(e) => (into = e.currentTarget.value ? Number(e.currentTarget.value) : null)} aria-label={t('tags.review.mergeInto')}>
+          <option value="">{t('tags.review.mergeIntoPick')}</option>
+          {#each targets as x (x.id)}<option value={String(x.id)}>{x.review ? t('tags.review.isNew', { name: x.name }) : x.name}</option>{/each}
         </select>
-        <button disabled={busy || into === null} onclick={merge}>Merge</button>
-        <button disabled={busy} onclick={remove}>Delete</button>
+        <button disabled={busy || into === null} onclick={merge}>{t('tags.review.merge')}</button>
+        <button disabled={busy} onclick={remove}>{t('common.action.delete')}</button>
       {/if}
     </div>
     <ul>
       {#each pending as p (p.tag.id)}
         <li>
-          <input type="checkbox" checked={picked.has(p.tag.id)} onchange={(e) => toggle(p.tag.id, e.currentTarget.checked)} aria-label="Select {p.tag.name}" />
+          <input type="checkbox" checked={picked.has(p.tag.id)} onchange={(e) => toggle(p.tag.id, e.currentTarget.checked)} aria-label={t('tags.review.select', { name: p.tag.name })} />
           <span class="name">{p.tag.name}</span>
-          {#if p.tag.review === 'hidden'}<span class="badge small" title="Hidden from your cards until you keep it">hidden</span>{/if}
-          <span class="muted small">{p.characters} {p.characters === 1 ? 'card' : 'cards'}</span>
+          {#if p.tag.review === 'hidden'}<span class="badge small" title={t('tags.review.hiddenHint')}>{t('tags.review.hidden')}</span>{/if}
+          <span class="muted small">{t('tags.review.cards', { count: p.characters })}</span>
           <span class="grow"></span>
-          <button class="link" disabled={busy} onclick={() => approve([p.tag.id])}>Keep</button>
+          <button class="link" disabled={busy} onclick={() => approve([p.tag.id])}>{t('tags.review.keep')}</button>
         </li>
       {/each}
     </ul>
   {:else if pending}
-    <p class="muted small">No new tags waiting.</p>
+    <p class="muted small">{t('tags.review.none')}</p>
   {/if}
 </section>
 

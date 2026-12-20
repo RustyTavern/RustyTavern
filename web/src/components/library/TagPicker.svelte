@@ -4,6 +4,7 @@
 <script lang="ts">
   import { app, errText } from '../../lib/app.svelte';
   import { library } from '../../lib/library/library.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
 
   let { characterId }: { characterId: number } = $props();
 
@@ -12,9 +13,9 @@
   const listId = `tags-${Math.random().toString(36).slice(2)}`;
 
   const tags = $derived(
-    (library.byId(characterId)?.tags ?? []).map((id) => library.tag(id)).filter((t) => t !== undefined),
+    (library.byId(characterId)?.tags ?? []).map((id) => library.tag(id)).filter((x) => x !== undefined),
   );
-  const suggestions = $derived(library.tags.filter((t) => !tags.includes(t)).map((t) => t.name));
+  const suggestions = $derived(library.tags.filter((x) => !tags.includes(x)).map((x) => x.name));
 
   async function add() {
     const name = input.trim();
@@ -22,7 +23,7 @@
     busy = true;
     try {
       const lower = name.toLowerCase();
-      const tag = library.tags.find((t) => t.name.toLowerCase() === lower) ?? (await library.createTag(name));
+      const tag = library.tags.find((x) => x.name.toLowerCase() === lower) ?? (await library.createTag(name));
       await library.assign(tag.id, [characterId], true);
       input = '';
     } catch (e) {
@@ -42,15 +43,15 @@
 </script>
 
 <div class="tags">
-  {#each tags as t (t.id)}
-    <span class="chip" style:--chip={t.color ?? undefined}>
-      {#if t.kind === 'folder'}<span aria-label="folder">▸</span>{/if}{t.name}{#if t.review}<span class="pend" title="New from an import, waiting for review on the Tags page">•</span>{/if}
-      <button class="x" onclick={() => remove(t.id)} aria-label="Remove tag {t.name}">✕</button>
+  {#each tags as tag (tag.id)}
+    <span class="chip" style:--chip={tag.color ?? undefined}>
+      {#if tag.kind === 'folder'}<span aria-label={t('tags.picker.folder')}>▸</span>{/if}{tag.name}{#if tag.review}<span class="pend" title={t('tags.picker.pending')}>•</span>{/if}
+      <button class="x" onclick={() => remove(tag.id)} aria-label={t('tags.picker.remove', { name: tag.name })}>✕</button>
     </span>
   {/each}
   <input
     list={listId}
-    placeholder="Add a tag"
+    placeholder={t('tags.picker.add')}
     bind:value={input}
     disabled={busy}
     onkeydown={(e) => {
@@ -62,7 +63,7 @@
     onchange={() => {
       if (suggestions.includes(input)) void add();
     }}
-    aria-label="Add a tag"
+    aria-label={t('tags.picker.add')}
   />
   <datalist id={listId}>
     {#each suggestions as s (s)}<option value={s}></option>{/each}

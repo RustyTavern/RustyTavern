@@ -6,6 +6,7 @@
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId } from '../../lib/api/http';
   import { library } from '../../lib/library/library.svelte';
+  import { around, t } from '../../lib/i18n/index.svelte';
 
   interface Member {
     id: number;
@@ -33,9 +34,9 @@
     loading = true;
     error = '';
     try {
-      const t = Math.min(1, Math.max(0.5, threshold));
+      const th = Math.min(1, Math.max(0.5, threshold));
       const r = await http.get<{ groups: Group[]; embed_error: string | null }>(
-        `/api/tags/suggestions?threshold=${t}&embeddings=true`,
+        `/api/tags/suggestions?threshold=${th}&embeddings=true`,
       );
       groups = r.groups;
       embedError = r.embed_error;
@@ -79,26 +80,27 @@
     if (await run(m, () => http.post('/api/tags/suggestions/reject', { op_id: newOpId(), a: g.into, b: m.id }))) drop(g, m);
   }
 
+  const keepText = $derived(around('tags.suggest.keep', 'name', { name: '' }));
   const total = $derived((groups ?? []).reduce((n, g) => n + g.members.length, 0));
 </script>
 
 <section class="suggest">
   <div class="row">
-    <h3>Similar tags</h3>
+    <h3>{t('tags.suggest.title')}</h3>
     <label class="small">
-      Match at least
-      <input type="number" min="0.5" max="1" step="0.01" bind:value={threshold} aria-label="Similarity threshold" />
+      {t('tags.suggest.threshold')}
+      <input type="number" min="0.5" max="1" step="0.01" bind:value={threshold} aria-label={t('tags.suggest.thresholdLabel')} />
     </label>
-    <button onclick={find} disabled={loading}>{groups ? 'Look again' : 'Find similar tags'}</button>
+    <button onclick={find} disabled={loading}>{groups ? t('tags.suggest.again') : t('tags.suggest.find')}</button>
   </div>
   <p class="muted small">
-    Finds plurals and tags that mean the same thing. Lower numbers find more, with more wrong guesses. Merging works like the Merge button above and saves an import rule; "Different" stops that pair from being suggested again.
+    {t('tags.suggest.about')}
   </p>
 
   {#if loading}
     <p class="muted small" role="status">
       <span class="spinner" aria-hidden="true"></span>
-      {firstRun ? 'Looking… The first time downloads the matching model (about 130 MB), which can take a few minutes.' : 'Looking…'}
+      {firstRun ? t('tags.suggest.firstRun') : t('tags.looking')}
     </p>
   {:else if error}
     <p class="error small">{error}</p>
@@ -107,21 +109,21 @@
 
   {#if groups && !loading}
     {#if groups.length === 0}
-      <p class="muted small">No suggestions at {threshold}. Try a lower number.</p>
+      <p class="muted small">{t('tags.suggest.none', { threshold })}</p>
     {:else}
-      <p class="muted small">{total} {total === 1 ? 'suggestion' : 'suggestions'}.</p>
+      <p class="muted small">{t('tags.suggest.count', { count: total })}</p>
       <ul class="groups">
         {#each groups as g (g.into)}
           <li>
-            <div class="into">Keep <b>{g.name}</b> <span class="muted small">({g.count})</span></div>
+            <div class="into">{keepText[0]}<b>{g.name}</b>{keepText[1]} <span class="muted small">({g.count})</span></div>
             <ul>
               {#each g.members as m (m.id)}
                 <li class="member">
                   <span>{m.name} <span class="muted small">({m.count})</span></span>
-                  <span class="small muted">{m.reason === 'plural' ? 'plural' : `${Math.round(m.score * 100)}% alike`}</span>
+                  <span class="small muted">{m.reason === 'plural' ? t('tags.suggest.plural') : t('tags.suggest.alike', { percent: Math.round(m.score * 100) })}</span>
                   <span class="grow"></span>
-                  <button disabled={busy.has(m.id)} onclick={() => accept(g, m)} title="Move its characters to {g.name}">Merge</button>
-                  <button disabled={busy.has(m.id)} onclick={() => reject(g, m)} title="Not the same; do not suggest again">Different</button>
+                  <button disabled={busy.has(m.id)} onclick={() => accept(g, m)} title={t('tags.suggest.mergeHint', { name: g.name })}>{t('tags.suggest.merge')}</button>
+                  <button disabled={busy.has(m.id)} onclick={() => reject(g, m)} title={t('tags.suggest.differentHint')}>{t('tags.suggest.different')}</button>
                 </li>
               {/each}
             </ul>

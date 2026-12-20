@@ -6,6 +6,7 @@
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId } from '../../lib/api/http';
   import { avatarUrl, library } from '../../lib/library/library.svelte';
+  import { fmt, t } from '../../lib/i18n/index.svelte';
   import VirtualList from '../ui/VirtualList.svelte';
 
   interface Match {
@@ -38,7 +39,7 @@
   const rows = $derived(
     ids.map((id) => {
       const c = library.byId(id);
-      return { id, name: c?.name ?? `Character ${id}`, creator: c?.creator ?? null, image: c?.image ?? null };
+      return { id, name: c?.name ?? t('tags.sources.character', { id }), creator: c?.creator ?? null, image: c?.image ?? null };
     }),
   );
   const shown = $derived(rows.filter((r) => !q.trim() || r.name.toLowerCase().includes(q.trim().toLowerCase())));
@@ -77,7 +78,7 @@
         op_id: newOpId(),
         links: [{ character_id: id, url: m.url }],
       });
-      app.toast(r.linked ? `Linked to ${m.name} on Chub.` : 'This card already has a source.');
+      app.toast(r.linked ? t('tags.sources.linked', { name: m.name }) : t('tags.sources.alreadyLinked'));
       onlinked(id);
     } catch (e) {
       app.toast(errText(e), 'error');
@@ -91,24 +92,23 @@
 
 <div class="head">
   <p class="muted small">
-    These cards carry no source id. RustyTavern can search Chub for each by name, read the closest results and compare their text with yours. Nothing is downloaded into your library and
-    nothing is linked until you pick a match. Only Chub is searched: Botbooru does not allow automated searches and RisuRealm has no public search.
+    {t('tags.sources.about')}
   </p>
   {#if ids.length === 0}
-    <p class="muted">Every card without a source id has been linked or there are none.</p>
+    <p class="muted">{t('tags.sources.allLinked')}</p>
   {:else}
     <div class="row">
-      <input type="search" placeholder="Find a card" bind:value={q} aria-label="Find a card" />
+      <input type="search" placeholder={t('tags.findCard')} bind:value={q} aria-label={t('tags.findCard')} />
       {#if running}
-        <button onclick={() => (stopAsked = true)}>Stop after this card</button>
+        <button onclick={() => (stopAsked = true)}>{t('tags.sources.stop')}</button>
       {:else}
         <button class="primary" disabled={left === 0} onclick={searchAll}>
-          {left === rows.length ? 'Search Chub for each card' : `Search the ${left.toLocaleString()} left`}
+          {left === rows.length ? t('tags.sources.searchAll') : t('tags.sources.searchLeft', { count: left })}
         </button>
       {/if}
     </div>
     <p class="small muted">
-      {ids.length.toLocaleString()} {ids.length === 1 ? 'card' : 'cards'} without a source id{#if found}, {found.toLocaleString()} with possible matches{/if}. Searches run one card at a time and take a few seconds each.
+      {found ? t('tags.sources.summaryFound', { count: ids.length, found }) : t('tags.sources.summary', { count: ids.length })}
     </p>
   {/if}
 </div>
@@ -125,11 +125,11 @@
         <div class="item">
           <div class="me">
             {#if avatarUrl(r.image)}<img src={avatarUrl(r.image)} alt="" width="32" height="32" loading="lazy" />{:else}<span class="ph"></span>{/if}
-            <span class="name">{r.name}{#if r.creator}{" "}<span class="muted small">by {r.creator}</span>{/if}</span>
+            <span class="name">{r.name}{#if r.creator}{" "}<span class="muted small">{t('tags.by', { name: r.creator })}</span>{/if}</span>
             {#if !s || s.kind === 'error'}
-              <button disabled={running} onclick={() => search(r.id)}>{s ? 'Try again' : 'Find on Chub'}</button>
+              <button disabled={running} onclick={() => search(r.id)}>{s ? t('common.action.retry') : t('tags.sources.find')}</button>
             {:else if s.kind === 'searching'}
-              <span class="small muted" role="status"><span class="spin" aria-hidden="true"></span>Searching Chub…</span>
+              <span class="small muted" role="status"><span class="spin" aria-hidden="true"></span>{t('tags.sources.searching')}</span>
             {/if}
           </div>
           {#if s?.kind === 'error'}
@@ -137,7 +137,7 @@
           {:else if s?.kind === 'done'}
             {#if s.found.matches.length === 0}
               <p class="small muted">
-                No match on Chub ({s.found.searched.toLocaleString()} {s.found.searched === 1 ? 'result' : 'results'} looked at, {s.found.compared.toLocaleString()} read and compared). It may not be on Chub, or its title there may differ.
+                {t('tags.sources.noMatch', { count: s.found.searched, compared: s.found.compared })}
               </p>
             {:else}
               <ul class="matches">
@@ -145,17 +145,17 @@
                   <li>
                     <div class="minfo">
                       <a href={m.url} target="_blank" rel="noopener noreferrer">{m.name}</a>
-                      {#if m.creator}{" "}<span class="small muted">by {m.creator}</span>{/if}
+                      {#if m.creator}{" "}<span class="small muted">{t('tags.by', { name: m.creator })}</span>{/if}
                       <div class="badges small">
-                        <span class="badge" title="How closely the name, creator and notes match">{pct(m.score)}</span>
-                        {#if m.verified}<span class="badge good" title="The card text at Chub matches yours">Same text</span>
-                        {:else if m.likely}<span class="badge good">Likely</span>{/if}
-                        {#if m.stars}<span class="muted">★ {m.stars.toLocaleString()}</span>{/if}
+                        <span class="badge" title={t('tags.sources.scoreHint')}>{pct(m.score)}</span>
+                        {#if m.verified}<span class="badge good" title={t('tags.sources.sameTextHint')}>{t('tags.sources.sameText')}</span>
+                        {:else if m.likely}<span class="badge good">{t('tags.sources.likely')}</span>{/if}
+                        {#if m.stars}<span class="muted">★ {fmt.number(m.stars)}</span>{/if}
                       </div>
                       {#if m.tagline}<div class="small muted tagline">{m.tagline}</div>{/if}
                     </div>
                     <button class={{ primary: m.likely || m.verified }} disabled={linking !== null} onclick={() => link(r.id, m)}>
-                      {linking === r.id ? 'Linking…' : 'Link'}
+                      {linking === r.id ? t('tags.linking') : t('tags.sources.link')}
                     </button>
                   </li>
                 {/each}
