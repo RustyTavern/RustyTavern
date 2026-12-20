@@ -38,6 +38,8 @@ describe('library filter', () => {
   it('needs every chosen tag', () => {
     expect(apply(all, { ...emptyFilter(), tags: [1, 2] }).map((x) => x.id)).toEqual([1]);
     expect(apply(all, { ...emptyFilter(), tags: [2] }).map((x) => x.id)).toEqual([2, 1]);
+    expect(apply(all, { ...emptyFilter(), notTags: [1] }).map((x) => x.id)).toEqual([2, 3]);
+    expect(apply(all, { ...emptyFilter(), tags: [2], notTags: [1] }).map((x) => x.id)).toEqual([2]);
   });
 
   it('puts favorites first and sorts names naturally', () => {
