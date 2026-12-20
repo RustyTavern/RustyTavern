@@ -314,7 +314,7 @@ fn card_text(card: &Option<CardJson>, key: &str) -> String {
 
 async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
     let gc = g.clone();
-    let (conn_view, user, history, card, char_name, persona) = state
+    let (conn_view, user, history, card, char_name, persona, books) = state
         .store
         .read(move |c| {
             let conn_view = connections::get(c, gc.user_id, gc.connection_id)?;
@@ -342,7 +342,23 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
             let name = version.as_ref().map(|v| v.name.clone()).unwrap_or_default();
             let card = version.and_then(|v| CardJson::parse(v.card_json).ok());
             let persona = personas::for_chat(c, gc.user_id, gc.chat_id)?;
-            Ok((conn_view, user, history, card, name, persona))
+            let ids: Vec<i64> = setting(&gc.request, "lorebooks")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_i64).collect())
+                .unwrap_or_default();
+            let mut books = Vec::new();
+            for id in ids {
+                let row: Option<(String, String)> = c
+                    .query_row(
+                        "SELECT name, data FROM lorebooks
+                         WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+                        rt_store::rusqlite::params![id, gc.user_id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .ok();
+                books.extend(row);
+            }
+            Ok((conn_view, user, history, card, name, persona, books))
         })
         .await?;
     let kind = crate::connections::kind_of(&conn_view)?;
@@ -424,6 +440,45 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
             role: Role::System,
         });
     }
+    // World Info: the card's own book, then the books the settings name.
+    let mut entries = Vec::new();
+    if let Some(book) = card.as_ref().and_then(|c| c.fields().get("character_book")) {
+        entries.extend(rt_prompt::lore::parse_book(&char_name, book));
+    }
+    for (name, data) in &books {
+        if let Ok(v) = serde_json::from_str::<Value>(data) {
+            entries.extend(rt_prompt::lore::parse_book(name, &v));
+        }
+    }
+    let mut scanned: Vec<String> = turns.iter().map(|t| t.text.clone()).collect();
+    if !g.prefix.is_empty() {
+        scanned.push(g.prefix.clone());
+    }
+    let lore_settings = rt_prompt::lore::Settings {
+        scan_depth: setting(req, "lore_scan_depth")
+            .and_then(Value::as_u64)
+            .unwrap_or(2) as usize,
+        budget: setting(req, "lore_budget")
+            .and_then(Value::as_u64)
+            .unwrap_or(context_length / 4) as usize,
+        ..rt_prompt::lore::Settings::default()
+    };
+    let activated = rt_prompt::lore::activate(
+        &entries,
+        &scanned,
+        &lore_settings,
+        &rt_prompt::estimate_tokens,
+        &mut || rand_percent(),
+    );
+    for (source, text, depth, role) in activated.depth.iter().cloned() {
+        injections.push(Injection {
+            source: format!("world info: {source}"),
+            text,
+            depth,
+            role,
+        });
+    }
+
     let input = Input {
         format: format_from(setting(req, "instruct_format")),
         char_name: char_name.clone(),
@@ -439,6 +494,8 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         persona: persona.map(|p| p.description).unwrap_or_default(),
         examples: card_text(&card, "mes_example"),
         post_history: card_text(&card, "post_history_instructions"),
+        lore_before: activated.before,
+        lore_after: activated.after,
         history: turns,
         injections,
         reply,
@@ -477,6 +534,19 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         },
         built,
     })
+}
+
+/// A number in `[0, 100)` for World Info probability rolls. Not for
+/// anything security related.
+fn rand_percent() -> f64 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos()),
+    );
+    (h.finish() % 10_000) as f64 / 100.0
 }
 
 async fn continued_author(state: &AppState, g: &GenView) -> ApiResult<(Role, String)> {
@@ -521,6 +591,9 @@ const GEN_KEYS: &[&str] = &[
     "samplers",
     "authors_note",
     "model",
+    "lorebooks",
+    "lore_scan_depth",
+    "lore_budget",
 ];
 
 /// Picks the connection and copies the settings a reply uses, so a queued
