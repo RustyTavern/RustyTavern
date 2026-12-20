@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
   import { app } from '../lib/app.svelte';
+  import { queue } from '../lib/chat/generation.svelte';
   import { tabKey } from '../lib/tabs';
   import type { TabTarget } from '../lib/api/types';
   import ChatList from './ChatList.svelte';
@@ -32,7 +33,7 @@
     phoneView = 'tabs';
   }
 
-  function openPage(kind: 'settings' | 'trash' | 'endpoints' | 'library') {
+  function openPage(kind: 'settings' | 'trash' | 'endpoints' | 'library' | 'queue') {
     app.open({ kind });
     phoneView = 'tabs';
   }
@@ -46,6 +47,9 @@
         <button class="icon" onclick={() => openPage('library')}>Characters</button>
         <button class="icon" onclick={() => openPage('settings')}>Settings</button>
         <button class="icon" onclick={() => openPage('trash')}>Trash</button>
+        {#if queue.items.length}
+          <button class="icon" onclick={() => openPage('queue')} title="Replies being written or waiting">Queue ({queue.items.length})</button>
+        {/if}
         {#if app.pendingOps > 0}<span class="pending" title="Changes waiting to be sent">{app.pendingOps} unsent</span>{/if}
       </div>
     </aside>

@@ -13,6 +13,7 @@
     connections: 'Connections',
     library: 'Characters',
     tags: 'Tags',
+    queue: 'Replies queue',
     world_info: 'World Info',
     generation: 'Generation',
     prompt_format: 'Prompt format',
