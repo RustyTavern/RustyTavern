@@ -44,7 +44,7 @@
 <div class="tags">
   {#each tags as t (t.id)}
     <span class="chip" style:--chip={t.color ?? undefined}>
-      {#if t.kind === 'folder'}<span aria-label="folder">▸</span>{/if}{t.name}
+      {#if t.kind === 'folder'}<span aria-label="folder">▸</span>{/if}{t.name}{#if t.review}<span class="pend" title="New from an import, waiting for review on the Tags page">•</span>{/if}
       <button class="x" onclick={() => remove(t.id)} aria-label="Remove tag {t.name}">✕</button>
     </span>
   {/each}
@@ -70,6 +70,7 @@
 </div>
 
 <style>
+  .pend { color: var(--accent); margin-left: 2px; }
   .tags { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
   .chip { font-size: 12px; padding: 1px 4px 1px 8px; border-radius: 12px; border: 1px solid var(--chip, var(--border)); display: inline-flex; gap: 2px; align-items: center; }
   .x { background: none; border: none; padding: 0 4px; font-size: 11px; cursor: pointer; color: inherit; }
