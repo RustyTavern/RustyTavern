@@ -19,7 +19,7 @@ use serde::Deserialize;
 use tokio::sync::broadcast;
 
 use crate::AppState;
-use crate::auth::CurrentUser;
+use crate::auth::{CurrentDevice, CurrentUser};
 use crate::error::ApiResult;
 
 /// Wakes event streams after a commit. Clone freely.
@@ -73,6 +73,9 @@ pub async fn catch_up(
 struct StreamState {
     state: AppState,
     user_id: i64,
+    /// Set when the stream belongs to a paired device, so it can end when
+    /// the device is unpaired instead of streaming to it for good.
+    device_id: Option<i64>,
     after: i64,
     wake: broadcast::Receiver<i64>,
     pending: VecDeque<SseEvent>,
@@ -83,6 +86,7 @@ struct StreamState {
 pub async fn stream(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    axum::Extension(CurrentDevice(device_id)): axum::Extension<CurrentDevice>,
     headers: HeaderMap,
     Query(q): Query<SinceQuery>,
 ) -> (
@@ -99,6 +103,7 @@ pub async fn stream(
     let wake = state.events.subscribe();
     let init = StreamState {
         user_id: user.id,
+        device_id,
         after,
         wake,
         pending: VecDeque::new(),
@@ -110,6 +115,18 @@ pub async fn stream(
                 return Some((Ok(ev), s));
             }
             let (user_id, after) = (s.user_id, s.after);
+            if let Some(device_id) = s.device_id {
+                let paired = s
+                    .state
+                    .store
+                    .read(move |c| rt_store::devices::exists(c, device_id))
+                    .await;
+                // Unpairing emits an event for the user, which wakes this
+                // loop. The client reconnects and gets a 401.
+                if !paired.unwrap_or(false) {
+                    return None;
+                }
+            }
             let page = match s
                 .state
                 .store

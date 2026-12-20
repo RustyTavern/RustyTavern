@@ -276,3 +276,43 @@ fn a_trusted_proxy_requires_passwords_even_on_localhost() {
         AuthMode::Required
     );
 }
+
+#[tokio::test]
+async fn pairing_over_https_gives_https_addresses_and_a_secure_cookie() {
+    let h = harness_with(AuthMode::Required, |s| {
+        s.transport.tls = true;
+        s.listen = Some("10.0.0.5:8800".parse().unwrap());
+    })
+    .await;
+    add_user(&h.store, "rin", "pw").await;
+    let (_, rin) = login(&h.app, "rin", "pw").await;
+    let (status, _, made) = send(
+        &h.app,
+        post_json(
+            "/api/devices/pair",
+            serde_json::json!({}),
+            true,
+            rin.as_deref(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        made["reach"]["origins"],
+        serde_json::json!(["https://10.0.0.5:8800"])
+    );
+
+    let (status, headers, _) = send(
+        &h.app,
+        post_json(
+            "/api/auth/pair",
+            serde_json::json!({"code": made["code"], "name": "phone"}),
+            true,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let cookie = headers[header::SET_COOKIE].to_str().unwrap();
+    assert!(cookie.contains("; Secure"), "{cookie}");
+}

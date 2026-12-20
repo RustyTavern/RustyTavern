@@ -133,7 +133,11 @@
   <section>
     <h2>Account</h2>
     <p>Signed in as <b>{app.me?.handle}</b>{app.me?.admin ? ' (administrator)' : ''}.</p>
-    <button onclick={() => app.logout()}>Log out</button>
+    <div class="row">
+      <button onclick={() => app.open({ kind: 'devices' })}>Paired devices…</button>
+      <button onclick={() => app.logout()}>Log out</button>
+    </div>
+    <p class="muted">Pair a phone by scanning a QR code, and unpair devices you no longer use. Logging out on a paired device unpairs it.</p>
   </section>
 </div>
 

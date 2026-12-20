@@ -1016,6 +1016,7 @@ mod admin;
 mod archive;
 mod backends;
 mod cleanup;
+mod devices;
 mod drop;
 mod generation;
 mod inbox;

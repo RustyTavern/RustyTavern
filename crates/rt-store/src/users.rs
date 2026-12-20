@@ -121,14 +121,15 @@ pub fn without_password(conn: &Connection) -> Result<Vec<String>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Sets a new password and ends all of the user's sessions, so a changed
-/// password locks out anyone who had the old one.
+/// Sets a new password, ends all of the user's sessions and unpairs their
+/// devices, so a changed password locks out everything that was signed in.
 pub fn set_password(conn: &Connection, user_id: i64, password_hash: &str) -> Result<bool> {
     let changed = conn.execute(
         "UPDATE users SET password_hash = ?2, rev = rev + 1 WHERE id = ?1",
         params![user_id, password_hash],
     )?;
     conn.execute("DELETE FROM sessions WHERE user_id = ?1", params![user_id])?;
+    crate::devices::revoke_all(conn, user_id)?;
     Ok(changed == 1)
 }
 

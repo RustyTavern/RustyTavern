@@ -242,6 +242,7 @@ impl Server {
         let mut state = AppState::new(store, mode);
         state.transport = transport;
         state.safe = safe;
+        state.listen = Some(addr);
         Ok(Server { listener, state })
     }
 
