@@ -5,7 +5,7 @@ $d = $PSScriptRoot
 $m = "$d\measure.ps1"
 $wry = "$d\target-wry\release\host-wry.exe"; $servo = "$d\target\release\host-servo.exe"
 $ff = "C:\Program Files\Mozilla Firefox\firefox.exe"
-$prof = "C:\Users\rihoj\AppData\Local\Temp\claude\s\354946792751\scratchpad\ffprofile"
+$prof = Join-Path ([IO.Path]::GetTempPath()) "rt-spike-ffprofile"
 $u = "http://127.0.0.1:5199/"
 $ffTabs = @("-no-remote", "-new-instance", "-profile", "`"$prof`"") + (1..10 | ForEach-Object { "${u}?tabs=1&t=$_" })
 "label`tprocesses`tprivate_MB_median`tworkingset_MB_median`tprivate_spread_MB`tfree_RAM_before_MB`tfree_RAM_after_MB"
