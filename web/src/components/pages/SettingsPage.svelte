@@ -1,5 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import ArchiveSection from '../library/ArchiveSection.svelte';
+  import JsonlSection from './JsonlSection.svelte';
   import { app } from '../../lib/app.svelte';
   import { unread } from '../../lib/chat/unread.svelte';
   import RangeField from '../ui/RangeField.svelte';
@@ -118,6 +120,10 @@
     <div class="row"><button onclick={() => app.open({ kind: 'cleanup' })}>Clean up chats and characters…</button></div>
     <p class="muted">Find empty, tiny and copied chats and characters imported twice, and move them to the trash.</p>
   </section>
+
+  <JsonlSection />
+
+  {#if app.me?.admin}<ArchiveSection />{/if}
 
   <section>
     <h2>Account</h2>
