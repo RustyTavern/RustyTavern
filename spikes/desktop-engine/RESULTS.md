@@ -48,3 +48,38 @@ A smaller version of the idea already exists: Blitz is a Rust HTML and CSS rende
 1. Keep one Svelte UI. Default desktop backend: the system webview (WebView2 on Windows, WebKit on macOS and Linux), because it used the least private memory here and is mature. Keep Servo as a second backend behind a flag and rerun this benchmark each Servo release; switch if it wins.
 2. Put client logic in a shared `rt-client` crate from the start, so a native UI (Slint or Blitz) stays possible later without duplicating logic. Do not build one now.
 3. Do not build our own web engine.
+
+## Stress test (2026-12-19)
+
+The owner asked what happens well past 10 chats. Same page, each chat 3000 messages, 3 replies streaming in background chats at once (20 in the last two rows). Each run opens every chat one by one, switches tabs 30 times, measures frames for 5 s idle and 20 s while streaming, then posts its numbers back. Memory is sampled every 2 s for the host and the processes it started; the table shows the peak. 5 runs per row, 60 runs in all, run by `stress.ps1` with `serve.py`. Windows were shown without taking focus. Free system RAM during the runs: 2.9 to 5.1 GB. Raw data: `results-stress-mem.tsv`, `results-stress.jsonl`.
+
+| Engine | Chats | Streaming | Runs passed | Peak memory MB, median (range) | Open all chats, ms | Tab switch p95, ms | Frame p50 / p95 / worst, ms | Frames over 50 ms |
+|---|---|---|---|---|---|---|---|---|
+| Servo | 10 | 3 | 5/5 | 302 (282-307) | 370 | 66.5 | 31.8 / 32.8 / 46.4 | 0 |
+| WebView2 | 10 | 3 | 5/5 | 295 (254-300) | 417 | 33.8 | 16.7 / 18 / 27.3 | 0 |
+| Servo | 25 | 3 | 5/5 | 345 (341-352) | 970 | 67 | 31.8 / 32.8 / 56.6 | 1 |
+| WebView2 | 25 | 3 | 5/5 | 344 (338-347) | 919 | 33.7 | 16.7 / 17.6 / 26.5 | 0 |
+| Servo | 50 | 3 | 5/5 | 431 (426-444) | 1840 | 66.6 | 31.8 / 32.8 / 46.5 | 0 |
+| WebView2 | 50 | 3 | 5/5 | 385 (382-393) | 1756 | 33.8 | 16.7 / 17.6 / 25.4 | 0 |
+| Servo | 100 | 3 | 5/5 | 574 (565-577) | 3705 | 66 | 31.8 / 35.5 / 46.6 | 0 |
+| WebView2 | 100 | 3 | 5/5 | 502 (501-509) | 3402 | 33.6 | 16.7 / 17.7 / 34.9 | 0 |
+| Servo | 250 | 3 | 5/5 | 1023 (1008-1025) | 8006 | 32.5 | 31.9 / 32.8 / 47.1 | 0 |
+| WebView2 | 250 | 3 | 5/5 | 779 (774-788) | 8866 | 36.2 | 17.6 / 18.3 / 322.4 | 5 |
+| Servo | 100 | 20 | 5/5 | 723 (701-745) | 3188 | 32.5 | 16 / 17.8 / 25 | 0 |
+| WebView2 | 100 | 20 | 5/5 | 717 (713-800) | 3600 | 36.1 | 17.6 / 18.3 / 39.8 | 0 |
+
+How to read it: a tab switch needs two frames to show, so about 33 ms at 60 frames per second is the floor. A frame over 50 ms is a visible stutter.
+
+### What it shows
+
+1. **Nothing broke.** All 60 runs finished, no crash, no hang, up to 250 chats with 750,000 messages loaded.
+2. **Memory grows slowly with chats**: about 2 MB per extra chat on WebView2 and 3 MB on Servo, almost all of it the chat data held in the page. At 100 chats both stay under 600 MB, still less than Firefox with 10 SillyTavern tabs.
+3. **WebView2 is lighter at scale** (779 MB against 1023 MB at 250 chats) but showed a few stutters at 250 chats (5 frames over 50 ms in 500 seconds of streaming, worst 322 ms). Servo had none.
+4. **Servo often draws at 30 frames per second** (32 ms frames, 67 ms tab switches) and sometimes at 60; this looks like Servo's frame pacing, not load, since its heaviest rows were at 60. Fine for chat, but less smooth than WebView2.
+5. **20 replies streaming at once cost about 200 MB more** than 3 and did not slow either engine.
+
+### Consequences for RustyTavern
+
+- Neither engine is a limit for realistic use. The real cost is chat data in the page, so the web UI keeps only the visible window of a long chat in memory and fetches the rest from the server on scroll; hidden tabs keep their view and scroll position but can drop far-off messages. That keeps memory flat however many chats are open.
+- Opening many chats at once should be lazy: a tab loads its chat the first time it is shown.
+- The decision stands: system webview by default, Servo as an option, rerun on new Servo releases.
