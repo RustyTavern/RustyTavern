@@ -259,6 +259,20 @@ export type SetWatch = { op_id: string, watch: boolean,
  */
 check_interval_days: number | null, };
 
+export type InboxItem = { id: number, url: string, kind: string, remote_id: string, 
+/**
+ * `queued`, `importing`, `imported`, `existing` or `failed`.
+ */
+status: string, character_id: number | null, message: string | null, created_at: number, updated_at: number, };
+
+export type InboxList = { items: Array<InboxItem>, 
+/**
+ * When the current inbox token was made; `None` if there is none.
+ */
+token_created: number | null, };
+
+export type InboxToken = { token: string, };
+
 export type CharacterEvent = { "op": "created", id: number, } | { "op": "edited", id: number, } | { "op": "favorite", id: number, favorite: boolean, };
 
 export type TagEvent = { "op": "created", tag: TagInfo, } | { "op": "updated", tag: TagInfo, } | { "op": "assigned", tag_id: number, characters: Array<number>, } | { "op": "unassigned", tag_id: number, characters: Array<number>, };

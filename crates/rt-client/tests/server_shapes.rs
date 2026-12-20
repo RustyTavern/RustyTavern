@@ -237,3 +237,20 @@ fn character_view_parses() {
     assert_eq!(c.follow_policy, Some(api::FollowPolicy::Latest));
     assert_eq!(c.versions.len(), 1);
 }
+
+#[test]
+fn inbox_items() {
+    let v = rt_store::inbox::Item {
+        id: 1,
+        url: "https://chub.ai/characters/ann/cat".into(),
+        kind: "chub".into(),
+        remote_id: "ann/cat".into(),
+        status: "imported".into(),
+        character_id: Some(2),
+        message: None,
+        created_at: 1,
+        updated_at: 2,
+    };
+    let c: api::InboxItem = round_trip(&v);
+    assert_eq!(c.character_id, Some(2));
+}

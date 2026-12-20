@@ -12,6 +12,7 @@ pub mod events;
 pub mod export;
 pub mod generate;
 pub mod images;
+pub mod inbox;
 pub mod net;
 pub mod settings;
 pub mod sources;
@@ -43,6 +44,8 @@ pub struct AppState {
     /// Card sites (Botbooru, Chub, RisuRealm), shared so pacing is global.
     pub fetcher: std::sync::Arc<rt_library::Fetcher>,
     pub sites: std::sync::Arc<rt_library::sites::Sites>,
+    /// Wakes the inbox importer when a card is queued.
+    pub inbox_wake: std::sync::Arc<tokio::sync::Notify>,
 }
 
 impl AppState {
@@ -55,6 +58,7 @@ impl AppState {
             tokens: Default::default(),
             fetcher: Default::default(),
             sites: Default::default(),
+            inbox_wake: Default::default(),
         }
     }
 }
@@ -90,7 +94,7 @@ pub async fn maintain(state: &AppState) {
         .write(rt_store::Durability::Normal, |tx| {
             let events = rt_store::sync::prune(tx, EVENT_RETENTION_SECS)?;
             let ops = rt_store::sync::prune_ops(tx, OP_RETENTION_SECS)?;
-            let jobs = rt_store::settings::prune_ext_state(tx)?;
+            let jobs = rt_store::settings::prune_ext_state(tx)? + rt_store::inbox::prune(tx)?;
             let (users, trashed) =
                 rt_store::trash::purge_expired(tx, rt_store::trash::RETENTION_SECS)?;
             Ok((events, ops + jobs, users, trashed))
@@ -217,6 +221,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/characters/{id}/follow", post(characters::follow))
         .route("/api/characters/import-url", post(sources::import_url))
         .route("/api/sources/lookup", get(sources::lookup))
+        .route("/api/inbox", get(inbox::list))
+        .route("/api/inbox/token", post(inbox::new_inbox_token))
         .route("/api/sources/suggest", get(sources::suggest))
         .route("/api/sources/link", post(sources::link))
         .route("/api/characters/{id}/check", post(updates::check))
@@ -269,9 +275,23 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             auth::authenticate,
         ));
+    let inbox_api = Router::new()
+        .route(
+            "/api/inbox/add",
+            post(inbox::add).layer(axum::extract::DefaultBodyLimit::max(
+                characters::MAX_CARD_BYTES * 4 / 3 + 4096,
+            )),
+        )
+        .route("/api/inbox/items/{id}", get(inbox::item))
+        .route("/api/inbox/have", post(inbox::have))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            inbox::authenticate,
+        ));
     Router::new()
         .route("/api/health", get(health))
         .merge(api)
+        .merge(inbox_api)
         .fallback(web::serve)
         .layer(middleware::from_fn(security_headers))
         .with_state(state)

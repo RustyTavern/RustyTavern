@@ -16,7 +16,7 @@ use crate::characters::{ImportSource, import_card};
 use crate::error::{ApiError, ApiResult};
 use crate::net;
 
-fn parse(raw: &str) -> ApiResult<SourceRef> {
+pub(crate) fn parse(raw: &str) -> ApiResult<SourceRef> {
     SourceRef::from_url(raw).ok_or_else(|| {
         ApiError::bad_request(format!(
             "{raw:?} is not a link. Paste a card page from Botbooru, Chub or RisuRealm, \
@@ -25,7 +25,7 @@ fn parse(raw: &str) -> ApiResult<SourceRef> {
     })
 }
 
-async fn existing(state: &AppState, uid: i64, s: &SourceRef) -> ApiResult<Option<i64>> {
+pub(crate) async fn existing(state: &AppState, uid: i64, s: &SourceRef) -> ApiResult<Option<i64>> {
     let (kind, id) = (s.kind.as_str(), s.remote_id.clone());
     Ok(state
         .store
@@ -45,6 +45,45 @@ pub(crate) fn fetch_error(site: &str, e: FetchError) -> ApiError {
         code,
         format!("Could not get the card from {site}: {e}."),
     )
+}
+
+/// The card file behind a link: `(bytes, etag, remote_updated, site)`.
+/// Plain URLs go through the guarded public client; known sites through
+/// their paced downloaders.
+pub(crate) async fn download_new(
+    state: &AppState,
+    source: &SourceRef,
+) -> ApiResult<(Vec<u8>, Option<String>, Option<String>, String)> {
+    Ok(match source.kind {
+        SourceKind::Url => {
+            let guarded = net::public_client(&source.remote_id).await?;
+            match state
+                .fetcher
+                .get_with(&guarded.client, &guarded.url, None)
+                .await
+                .map_err(|e| fetch_error(&guarded.origin, e))?
+            {
+                Fetched::Body { bytes, etag, .. } => (bytes, etag, None, guarded.origin),
+                Fetched::NotModified => {
+                    return Err(ApiError::bad_request("The site sent no file."));
+                }
+            }
+        }
+        kind => {
+            let site = match kind {
+                SourceKind::Botbooru => "Botbooru",
+                SourceKind::Chub => "Chub",
+                _ => "RisuRealm",
+            };
+            let card = state
+                .sites
+                .download(&state.fetcher, source, None)
+                .await
+                .map_err(|e| fetch_error(site, e))?
+                .ok_or_else(|| ApiError::bad_request("The site sent no file."))?;
+            (card.bytes, card.etag, card.remote_updated, site.to_string())
+        }
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -71,36 +110,7 @@ pub async fn import_url(
     {
         return Ok(Json(json!({ "id": id, "existing": true })));
     }
-    let (bytes, etag, remote_updated, site) = match source.kind {
-        SourceKind::Url => {
-            let guarded = net::public_client(&source.remote_id).await?;
-            match state
-                .fetcher
-                .get_with(&guarded.client, &guarded.url, None)
-                .await
-                .map_err(|e| fetch_error(&guarded.origin, e))?
-            {
-                Fetched::Body { bytes, etag, .. } => (bytes, etag, None, guarded.origin),
-                Fetched::NotModified => {
-                    return Err(ApiError::bad_request("The site sent no file."));
-                }
-            }
-        }
-        kind => {
-            let site = match kind {
-                SourceKind::Botbooru => "Botbooru",
-                SourceKind::Chub => "Chub",
-                _ => "RisuRealm",
-            };
-            let card = state
-                .sites
-                .download(&state.fetcher, &source, None)
-                .await
-                .map_err(|e| fetch_error(site, e))?
-                .ok_or_else(|| ApiError::bad_request("The site sent no file."))?;
-            (card.bytes, card.etag, card.remote_updated, site.to_string())
-        }
-    };
+    let (bytes, etag, remote_updated, site) = download_new(&state, &source).await?;
     tracing::info!(kind = source.kind.as_str(), %site, bytes = bytes.len(), "card downloaded");
     import_card(
         &state,
