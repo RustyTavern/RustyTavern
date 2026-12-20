@@ -151,6 +151,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "message_vectors",
         sql: include_str!("../migrations/0026_message_vectors.sql"),
     },
+    Migration {
+        version: 28,
+        name: "jsonl_destination",
+        sql: include_str!("../migrations/0028_jsonl_destination.sql"),
+    },
 ];
 
 pub fn latest_version() -> u32 {

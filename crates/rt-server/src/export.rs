@@ -21,7 +21,11 @@ pub struct ExportQuery {
     pub format: Option<String>,
 }
 
-fn gather(c: &rt_store::rusqlite::Connection, uid: i64, id: i64) -> rt_store::Result<ExportChat> {
+pub(crate) fn gather(
+    c: &rt_store::rusqlite::Connection,
+    uid: i64,
+    id: i64,
+) -> rt_store::Result<ExportChat> {
     let view = conversation::chat(c, uid, id, usize::MAX, None)?;
     let metadata: Option<String> = c
         .query_row(

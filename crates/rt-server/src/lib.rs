@@ -16,6 +16,7 @@ pub mod export;
 pub mod generate;
 pub mod images;
 pub mod inbox;
+pub mod jsonl;
 pub mod net;
 pub mod search;
 pub mod settings;
@@ -285,6 +286,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/images/{hash}/{size}", get(images::thumb))
         .route("/api/cleanup", get(cleanup::find))
         .route("/api/cleanup/trash", post(cleanup::trash_many))
+        .route("/api/jsonl/status", get(jsonl::status))
         .route("/api/trash", get(trash::list))
         .route("/api/trash/delete", post(trash::delete))
         .route("/api/trash/restore", post(trash::restore))
