@@ -1,6 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
-  import ArchiveSection from '../library/ArchiveSection.svelte';
   import JsonlSection from './JsonlSection.svelte';
   import { app } from '../../lib/app.svelte';
   import { unread } from '../../lib/chat/unread.svelte';
@@ -123,7 +122,13 @@
 
   <JsonlSection />
 
-  {#if app.me?.admin}<ArchiveSection />{/if}
+  {#if app.me?.admin}
+    <section>
+      <h2>Server</h2>
+      <div class="row"><button onclick={() => app.open({ kind: 'admin' })}>Server administration…</button></div>
+      <p class="muted">Accounts, storage, backups, background work and the image archive.</p>
+    </section>
+  {/if}
 
   <section>
     <h2>Account</h2>
