@@ -899,7 +899,18 @@ pub async fn preview(
         .await?;
     let job = prepare(&state, &g).await?;
     let exact_tokens = if b.exact {
-        rt_gen::count_tokens(&job.target, job.kind, &job.request.prompt).await?
+        match state.tokens.exact(g.connection_id, &job.request.prompt) {
+            Some(n) => Some(n),
+            None => {
+                let n = rt_gen::count_tokens(&job.target, job.kind, &job.request.prompt).await?;
+                if let Some(n) = n {
+                    state
+                        .tokens
+                        .put_exact(g.connection_id, &job.request.prompt, n);
+                }
+                n
+            }
+        }
     } else {
         None
     };
