@@ -5,6 +5,7 @@
   import { ApiError, http, newOpId } from '../../lib/api/http';
   import type { ApproveEndpoint, BackendKind, Caps, Connection, CreateConnection, ProbeConnection, Probed, TrashTarget, UpdateConnection } from '../../lib/api/types';
   import ModelPicker from '../ui/ModelPicker.svelte';
+  import { BACKEND_NAMES, isOpenAiFamily } from '../../lib/api/backends';
 
   let list = $state<Connection[]>([]);
   let url = $state('');
@@ -38,7 +39,11 @@
     error = e instanceof ApiError ? e.message : errText(e);
   }
 
+  /** For OpenAI-compatible services: the API style to use, or null to let the server detect it. */
+  let kindHint = $state<BackendKind | null>(null);
+
   async function probe(e?: SubmitEvent) {
+    if (e) kindHint = null;
     e?.preventDefault();
     busy = true;
     error = '';
@@ -47,6 +52,7 @@
     try {
       const body: ProbeConnection = { url };
       if (apiKey.trim()) body.api_key = apiKey.trim();
+      if (kindHint) body.kind = kindHint;
       probed = await http.post<Probed>('/api/connections/probe', body);
       model = probed.caps.model ?? probed.caps.models?.[0] ?? '';
     } catch (err) {
@@ -74,12 +80,14 @@
     if (name.trim()) body.name = name.trim();
     if (model) body.model = model;
     if (apiKey.trim()) body.api_key = apiKey.trim();
+    if (probed) body.kind = probed.caps.kind;
     try {
       const c = await http.post<Connection>('/api/connections', body);
       if (list.length === 0 || chosen === undefined) await app.setUserSetting('connection', c.id);
       url = '';
       name = '';
       apiKey = '';
+      kindHint = null;
       probed = null;
       await load();
     } catch (err) {
@@ -124,6 +132,17 @@
     await load();
   }
 
+  /** Switches an OpenAI-compatible connection between text and chat completions. */
+  async function setStyle(c: Connection, chat: boolean) {
+    const body: UpdateConnection = { op_id: newOpId(), base_rev: c.rev, kind: chat ? 'openai_chat' : 'openai' };
+    try {
+      await http.post(`/api/connections/${c.id}/update`, body);
+    } catch (err) {
+      app.toast(errText(err), 'error');
+    }
+    await load();
+  }
+
   async function remove(c: Connection) {
     const body: TrashTarget = { op_id: newOpId(), kind: 'connection', id: c.id };
     try {
@@ -134,15 +153,8 @@
     }
   }
 
-  const KINDS: Record<BackendKind, string> = {
-    koboldcpp: 'KoboldCpp',
-    ollama: 'Ollama',
-    llamacpp: 'llama.cpp',
-    openai: 'OpenAI-compatible',
-  };
-
   function summary(c: Caps): string {
-    const bits = [KINDS[c.kind] ?? c.kind];
+    const bits = [BACKEND_NAMES[c.kind] ?? c.kind];
     if (c.model) bits.push(c.model);
     if (c.context_length) bits.push(`${c.context_length.toLocaleString()} tokens of context`);
     if (!c.can_stream) bits.push('no streaming');
@@ -153,7 +165,7 @@
 <div class="cn">
   <h1>Connections</h1>
   <p class="muted">
-    The model servers that write replies. Enter the address of a KoboldCpp, Ollama or llama.cpp server, or the API root of an OpenAI-compatible text-completion service (vLLM, TabbyAPI, LM Studio, OpenRouter, for example <code>https://openrouter.ai/api/v1</code>). RustyTavern checks what it is before adding it.
+    The model servers that write replies. Enter the address of a KoboldCpp, Ollama or llama.cpp server, the API root of an OpenAI-compatible service (vLLM, TabbyAPI, LM Studio, OpenRouter, for example <code>https://openrouter.ai/api/v1</code>), or <code>api.openai.com</code>, <code>api.anthropic.com</code> or <code>generativelanguage.googleapis.com</code> with your key. RustyTavern checks what it is before adding it.
   </p>
 
   <form onsubmit={probe}>
@@ -171,6 +183,20 @@
   {#if probed}
     <div class="found">
       <div>Found <b>{summary(probed.caps)}</b> at <code>{probed.base_url}</code>.</div>
+      {#if isOpenAiFamily(probed.caps.kind)}
+        <label class="small">
+          <input
+            type="checkbox"
+            checked={probed.caps.kind === 'openai_chat'}
+            disabled={busy}
+            onchange={(e) => {
+              kindHint = e.currentTarget.checked ? 'openai_chat' : 'openai';
+              void probe();
+            }}
+          />
+          Use chat completions. Most hosted models (OpenRouter, OpenAI) are made for chat; text completion gives full control of the prompt format.
+        </label>
+      {/if}
       <div class="row">
         {#if probed.caps.models?.length}
           {#if probed.caps.models.length > 12}
@@ -194,6 +220,12 @@
           <div><b>{c.name}</b>{#if chosen === c.id}<span class="tag">used for replies</span>{/if}</div>
           <div class="muted small">{summary(c.caps)}</div>
           <code class="small">{c.base_url}</code>
+          {#if isOpenAiFamily(c.kind)}
+            <label class="small">
+              <input type="checkbox" checked={c.kind === 'openai_chat'} onchange={(e) => setStyle(c, e.currentTarget.checked)} />
+              Chat completions
+            </label>
+          {/if}
           <div class="small key">
             {#if keyFor === c.id}
               <form
