@@ -12,6 +12,7 @@ pub mod generate;
 pub mod images;
 pub mod net;
 pub mod settings;
+pub mod tokens;
 pub mod trash;
 pub mod web;
 
@@ -34,6 +35,7 @@ pub struct AppState {
     pub auth: AuthMode,
     pub events: EventHub,
     pub engine: generate::SharedEngine,
+    pub tokens: std::sync::Arc<tokens::TokenCache>,
 }
 
 impl AppState {
@@ -43,6 +45,7 @@ impl AppState {
             auth,
             events: EventHub::default(),
             engine: Default::default(),
+            tokens: Default::default(),
         }
     }
 }
@@ -173,6 +176,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/chats/{id}/generate", post(generate::generate))
         .route("/api/chats/{id}/prompt", post(generate::preview))
+        .route("/api/chats/{id}/tokens", get(tokens::chat_tokens))
         .route("/api/formats", get(generate::formats))
         .route("/api/generations", get(generate::queue))
         .route("/api/generations/{id}", get(generate::get_one))
