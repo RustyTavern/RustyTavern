@@ -7,6 +7,7 @@
 //! read-only connections; with WAL they never block the writer.
 
 pub mod blobs;
+pub mod chats;
 mod error;
 pub mod library;
 pub mod migrate;

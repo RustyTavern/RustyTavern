@@ -815,6 +815,7 @@ name = "rt-interop"
 version = "0.0.0"
 dependencies = [
  "base64",
+ "blake3",
  "rt-core",
  "rt-store",
  "serde_json",
