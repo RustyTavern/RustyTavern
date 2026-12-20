@@ -30,8 +30,15 @@ pub fn latest_version() -> u32 {
     MIGRATIONS.last().map_or(0, |m| m.version)
 }
 
+/// Hash of a migration with line endings normalized, so a checkout with
+/// CRLF line endings (Windows) and one with LF agree on the same file.
 fn checksum(sql: &str) -> String {
-    blake3::hash(sql.as_bytes()).to_hex().to_string()
+    let mut hasher = blake3::Hasher::new();
+    for line in sql.lines() {
+        hasher.update(line.trim_end_matches('\r').as_bytes());
+        hasher.update(b"\n");
+    }
+    hasher.finalize().to_hex().to_string()
 }
 
 fn ensure_table(conn: &Connection) -> Result<()> {
@@ -179,6 +186,12 @@ mod tests {
         assert_eq!(report.applied, vec![1, 2]);
         assert_eq!(report.snapshot, None);
         assert_eq!(current_version(&conn).unwrap(), 2);
+    }
+
+    #[test]
+    fn checksum_ignores_line_endings() {
+        assert_eq!(checksum("a;\nb;\n"), checksum("a;\r\nb;\r\n"));
+        assert_ne!(checksum("a;\n"), checksum("b;\n"));
     }
 
     #[test]
