@@ -314,7 +314,7 @@ fn card_text(card: &Option<CardJson>, key: &str) -> String {
 
 async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
     let gc = g.clone();
-    let (conn_view, user, history, card, char_name, persona, books) = state
+    let (conn_view, user, history, card, char_name, persona, books, others) = state
         .store
         .read(move |c| {
             let conn_view = connections::get(c, gc.user_id, gc.connection_id)?;
@@ -326,7 +326,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
             let speaker: Option<(i64, Option<i64>)> = c
                 .query_row(
                     "SELECT cm.character_id, cm.card_version_id FROM chat_members cm
-                     WHERE cm.chat_id = ?1
+                     WHERE cm.chat_id = ?1 AND cm.left_at_message_id IS NULL
                      ORDER BY cm.character_id = (SELECT author_id FROM messages WHERE id = ?2) DESC,
                               cm.muted, cm.position
                      LIMIT 1",
@@ -358,7 +358,21 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
                     .ok();
                 books.extend(row);
             }
-            Ok((conn_view, user, history, card, name, persona, books))
+            // The other members still in the chat: their names stop the
+            // reply, and their cards and books can join the prompt.
+            let mut others = Vec::new();
+            for m in rt_store::conversation::members(c, gc.chat_id)? {
+                if m.left_at_message_id.is_some() || Some(m.character_id) == speaker.map(|s| s.0) {
+                    continue;
+                }
+                let v = match m.card_version_id {
+                    Some(v) => library::version(c, v)?,
+                    None => library::current_version(c, m.character_id)?,
+                };
+                let card = v.and_then(|v| CardJson::parse(v.card_json).ok());
+                others.push((m.name, card, m.include_card));
+            }
+            Ok((conn_view, user, history, card, name, persona, books, others))
         })
         .await?;
     let kind = crate::connections::kind_of(&conn_view)?;
@@ -445,6 +459,14 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
     if let Some(book) = card.as_ref().and_then(|c| c.fields().get("character_book")) {
         entries.extend(rt_prompt::lore::parse_book(&char_name, book));
     }
+    for (name, other, _) in &others {
+        if let Some(book) = other
+            .as_ref()
+            .and_then(|c| c.fields().get("character_book"))
+        {
+            entries.extend(rt_prompt::lore::parse_book(name, book));
+        }
+    }
     for (name, data) in &books {
         if let Ok(v) = serde_json::from_str::<Value>(data) {
             entries.extend(rt_prompt::lore::parse_book(name, &v));
@@ -490,12 +512,22 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
             .unwrap_or_else(|| DEFAULT_SYSTEM_PROMPT.to_string()),
         description: card_text(&card, "description"),
         personality: card_text(&card, "personality"),
-        scenario: card_text(&card, "scenario"),
+        // A group can set one scenario for everyone instead of each card's.
+        scenario: setting(req, "group_scenario")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| card_text(&card, "scenario")),
         persona: persona.map(|p| p.description).unwrap_or_default(),
         examples: card_text(&card, "mes_example"),
         post_history: card_text(&card, "post_history_instructions"),
         lore_before: activated.before,
         lore_after: activated.after,
+        members: others
+            .iter()
+            .filter(|(_, _, include)| *include)
+            .map(|(name, c, _)| (name.clone(), card_text(c, "description")))
+            .collect(),
         history: turns,
         injections,
         reply,
@@ -529,7 +561,11 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
             max_tokens: max_tokens as u32,
             context_length: context_length as u32,
             samplers,
-            stop: built.stop.clone(),
+            stop: {
+                let mut stop = built.stop.clone();
+                stop.extend(others.iter().map(|(name, _, _)| format!("\n{name}:")));
+                stop
+            },
             key: format!("rustytavern-{}", g.id),
         },
         built,
@@ -594,7 +630,42 @@ const GEN_KEYS: &[&str] = &[
     "lorebooks",
     "lore_scan_depth",
     "lore_budget",
+    "group_scenario",
 ];
+
+/// Who writes a new reply: the requested character, or in a group chat
+/// the one the turn order picks (GRP-02). Manual order asks the user.
+fn pick_speaker(
+    c: &rt_store::rusqlite::Connection,
+    uid: i64,
+    chat_id: i64,
+    requested: Option<i64>,
+) -> rt_store::Result<Option<i64>> {
+    if requested.is_some() {
+        return Ok(requested);
+    }
+    let view = rt_store::conversation::chat(c, uid, chat_id, 1, None)?;
+    if view.kind != "group" {
+        return Ok(None);
+    }
+    let order: rt_core::group::TurnOrder =
+        settings::resolve(c, uid, &[Scope::User, Scope::Chat(chat_id)])?
+            .get("turn_order")
+            .and_then(|r| serde_json::from_value(r.value.clone()).ok())
+            .unwrap_or_default();
+    let (members, text, speaker) = rt_store::groups::turn_state(c, chat_id, view.head_message_id)?;
+    let last = rt_core::group::Last {
+        text: &text,
+        speaker,
+    };
+    match rt_core::group::next_speaker(&members, order, &last, rand_percent() / 100.0) {
+        Some(id) => Ok(Some(id)),
+        None => Err(rt_store::StoreError::Invalid(
+            "pick who speaks next (the chat uses manual turn order, or every member is muted)"
+                .into(),
+        )),
+    }
+}
 
 /// Picks the connection and copies the settings a reply uses, so a queued
 /// job keeps them even if they change while it waits.
@@ -603,16 +674,19 @@ fn snapshot(
     uid: i64,
     chat_id: i64,
     connection_id: Option<i64>,
+    speaker: Option<i64>,
 ) -> rt_store::Result<(i64, Value)> {
     rt_store::conversation::chat_rev(c, uid, chat_id)?;
-    let speaker: Option<i64> = c
-        .query_row(
-            "SELECT character_id FROM chat_members WHERE chat_id = ?1
+    let speaker: Option<i64> = speaker.or_else(|| {
+        c.query_row(
+            "SELECT character_id FROM chat_members
+             WHERE chat_id = ?1 AND left_at_message_id IS NULL
              ORDER BY muted, position LIMIT 1",
             rt_store::rusqlite::params![chat_id],
             |r| r.get(0),
         )
-        .ok();
+        .ok()
+    });
     let mut scopes = vec![Scope::User];
     if let Some(s) = speaker {
         scopes.push(Scope::Character(s));
@@ -687,7 +761,11 @@ pub async fn preview(
     let g = state
         .store
         .read(move |c| {
-            let (connection_id, request) = snapshot(c, uid, chat_id, b.connection_id)?;
+            let speaker = match b.kind {
+                GenKind::New => pick_speaker(c, uid, chat_id, b.target)?,
+                _ => None,
+            };
+            let (connection_id, request) = snapshot(c, uid, chat_id, b.connection_id, speaker)?;
             let head = rt_store::conversation::chat(c, uid, chat_id, 1, None)?.head_message_id;
             let (message_id, prefix) = match b.kind {
                 GenKind::New | GenKind::Impersonate => (None, String::new()),
@@ -790,7 +868,17 @@ pub async fn generate(
         b.op_id,
         format!("chat/{chat_id}/generate"),
         move |tx| {
-            let (connection_id, mut request) = snapshot(tx, uid, chat_id, b.connection_id)?;
+            let target = match b.kind {
+                GenKind::New => pick_speaker(tx, uid, chat_id, b.target)?,
+                _ => b.target,
+            };
+            let (connection_id, mut request) = snapshot(
+                tx,
+                uid,
+                chat_id,
+                b.connection_id,
+                target.filter(|_| b.kind == GenKind::New),
+            )?;
             if let Some(p) = &b.prompt {
                 request["prompt"] = json!(p);
             }
@@ -800,7 +888,7 @@ pub async fn generate(
                 &Enqueue {
                     chat_id,
                     kind: b.kind,
-                    target: b.target,
+                    target,
                     connection_id,
                     request,
                     priority: 0,

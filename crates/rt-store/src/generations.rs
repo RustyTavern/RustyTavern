@@ -279,7 +279,8 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
                      JOIN characters ch ON ch.id = cm.character_id
                      LEFT JOIN card_versions v
                           ON v.id = coalesce(cm.card_version_id, ch.current_version_id)
-                     WHERE cm.chat_id = ?1 AND (?2 IS NULL OR cm.character_id = ?2)
+                     WHERE cm.chat_id = ?1 AND cm.left_at_message_id IS NULL
+                       AND (?2 IS NULL OR cm.character_id = ?2)
                      ORDER BY cm.muted, cm.position LIMIT 1",
                     params![e.chat_id, e.target],
                     |r| Ok((r.get(0)?, r.get(1)?)),

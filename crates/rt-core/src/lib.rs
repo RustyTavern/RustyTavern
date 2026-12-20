@@ -7,6 +7,7 @@
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod card;
+pub mod group;
 pub mod net;
 pub mod png;
 pub mod retention;
