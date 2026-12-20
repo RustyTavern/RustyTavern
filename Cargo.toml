@@ -18,6 +18,7 @@ rt-core = { path = "crates/rt-core" }
 rt-store = { path = "crates/rt-store" }
 rt-interop = { path = "crates/rt-interop" }
 rt-gen = { path = "crates/rt-gen" }
+rt-library = { path = "crates/rt-library" }
 rt-prompt = { path = "crates/rt-prompt" }
 rt-desktop = { path = "crates/rt-desktop" }
 

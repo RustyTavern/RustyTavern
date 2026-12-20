@@ -133,6 +133,38 @@ fn is_admin(user: &User) -> bool {
     user.role == Role::Admin
 }
 
+/// A client for a card link someone pasted: only addresses on the open
+/// internet, pinned so DNS cannot change between check and connect, no
+/// redirects. Card sites have their own client.
+pub async fn public_client(raw: &str) -> ApiResult<Guarded> {
+    let (url, origin) = origin_of(raw)?;
+    let addrs = resolve(&url).await?;
+    for addr in &addrs {
+        if classify(addr.ip()) != AddrClass::Public {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "endpoint_internal",
+                format!(
+                    "{origin} is not on the open internet, so RustyTavern will not download \
+                     cards from it. Download the file and import it instead."
+                ),
+            ));
+        }
+    }
+    let mut builder = rt_library::fetch::client_builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some(Host::Domain(name)) = url.host() {
+        builder = builder.resolve_to_addrs(name, &addrs);
+    }
+    let client = builder.build().map_err(ApiError::internal)?;
+    Ok(Guarded {
+        url,
+        origin,
+        client,
+    })
+}
+
 /// Checks `raw` for `user` and returns a client pinned to its addresses.
 pub async fn guard(state: &AppState, user: &User, raw: &str) -> ApiResult<Guarded> {
     let (url, origin) = origin_of(raw)?;
