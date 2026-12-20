@@ -113,12 +113,12 @@ pub struct TreeNode {
     pub deleted: bool,
 }
 
-struct ChatRow {
-    rev: i64,
-    head: Option<i64>,
+pub(crate) struct ChatRow {
+    pub(crate) rev: i64,
+    pub(crate) head: Option<i64>,
 }
 
-fn chat_row(conn: &Connection, user_id: i64, chat_id: i64) -> Result<ChatRow> {
+pub(crate) fn chat_row(conn: &Connection, user_id: i64, chat_id: i64) -> Result<ChatRow> {
     conn.query_row(
         "SELECT rev, head_message_id FROM chats
          WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
@@ -139,14 +139,14 @@ pub fn chat_rev(conn: &Connection, user_id: i64, chat_id: i64) -> Result<i64> {
     Ok(chat_row(conn, user_id, chat_id)?.rev)
 }
 
-struct MessageRow {
-    chat_id: i64,
-    rev: i64,
-    active_swipe: i64,
-    deleted: bool,
+pub(crate) struct MessageRow {
+    pub(crate) chat_id: i64,
+    pub(crate) rev: i64,
+    pub(crate) active_swipe: i64,
+    pub(crate) deleted: bool,
 }
 
-fn message_row(conn: &Connection, user_id: i64, message_id: i64) -> Result<MessageRow> {
+pub(crate) fn message_row(conn: &Connection, user_id: i64, message_id: i64) -> Result<MessageRow> {
     conn.query_row(
         "SELECT m.chat_id, m.rev, m.active_swipe, m.deleted_at IS NOT NULL
          FROM messages m JOIN chats c ON c.id = m.chat_id
@@ -167,7 +167,7 @@ fn message_row(conn: &Connection, user_id: i64, message_id: i64) -> Result<Messa
 
 /// Bumps the chat revision (and optionally moves the head), emits the
 /// event, and returns the new revision.
-fn touch(
+pub(crate) fn touch(
     conn: &Connection,
     user_id: i64,
     chat_id: i64,
@@ -239,7 +239,7 @@ fn part_str(kind: PartKind) -> &'static str {
     }
 }
 
-struct Tree {
+pub(crate) struct Tree {
     parent: HashMap<i64, Option<i64>>,
     deleted: HashMap<i64, bool>,
     /// All children per parent (`None` for roots), in id order.
@@ -247,7 +247,7 @@ struct Tree {
 }
 
 impl Tree {
-    fn load(conn: &Connection, chat_id: i64) -> Result<Tree> {
+    pub(crate) fn load(conn: &Connection, chat_id: i64) -> Result<Tree> {
         let mut stmt = conn.prepare_cached(
             "SELECT id, parent_id, deleted_at IS NOT NULL FROM messages
              WHERE chat_id = ?1 ORDER BY id",
@@ -273,12 +273,12 @@ impl Tree {
         Ok(t)
     }
 
-    fn is_live(&self, id: i64) -> bool {
+    pub(crate) fn is_live(&self, id: i64) -> bool {
         !self.deleted.get(&id).copied().unwrap_or(true)
     }
 
     /// Live message ids from the root to `head`, oldest first.
-    fn path(&self, head: Option<i64>) -> Vec<i64> {
+    pub(crate) fn path(&self, head: Option<i64>) -> Vec<i64> {
         let mut out = Vec::new();
         let mut at = head;
         while let Some(id) = at {
@@ -293,7 +293,7 @@ impl Tree {
 
     /// The nearest live ancestor of `id` (or `None` for the root level):
     /// the parent the path shows.
-    fn live_parent(&self, id: i64) -> Option<i64> {
+    pub(crate) fn live_parent(&self, id: i64) -> Option<i64> {
         let mut at = self.parent.get(&id).copied().flatten();
         while let Some(p) = at {
             if self.is_live(p) {
@@ -394,7 +394,7 @@ fn load_messages(conn: &Connection, ids: &[i64], tree: &Tree) -> Result<Vec<Mess
     Ok(out)
 }
 
-fn view_one(conn: &Connection, chat_id: i64, message_id: i64) -> Result<MessageView> {
+pub(crate) fn view_one(conn: &Connection, chat_id: i64, message_id: i64) -> Result<MessageView> {
     let tree = Tree::load(conn, chat_id)?;
     Ok(load_messages(conn, &[message_id], &tree)?.remove(0))
 }
@@ -956,12 +956,28 @@ fn changed(conn: &Connection, user_id: i64, chat_id: i64, message_id: i64) -> Re
     Ok(Changed { chat_rev, message })
 }
 
-fn swipe_count(conn: &Connection, message_id: i64) -> Result<i64> {
+pub(crate) fn swipe_count(conn: &Connection, message_id: i64) -> Result<i64> {
     Ok(conn.query_row(
         "SELECT count(DISTINCT swipe_index) FROM message_parts WHERE message_id = ?1",
         params![message_id],
         |r| r.get(0),
     )?)
+}
+
+/// Changes to a message a reply is still being written into would be
+/// overwritten by the next flush, so they wait until it ends.
+fn ensure_idle(conn: &Connection, message_id: i64) -> Result<()> {
+    let status: String = conn.query_row(
+        "SELECT status FROM messages WHERE id = ?1",
+        params![message_id],
+        |r| r.get(0),
+    )?;
+    if status == "queued" || status == "streaming" {
+        return Err(StoreError::Invalid(
+            "this message is still being written; stop the reply first".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Edits a message. `base_rev` must match the message's revision; on a
@@ -974,6 +990,7 @@ pub fn edit(
     e: &Edit,
 ) -> Result<Changed> {
     let row = message_row(conn, user_id, message_id)?;
+    ensure_idle(conn, message_id)?;
     if row.deleted {
         return Err(StoreError::NotFound(format!("Message {message_id}")));
     }
@@ -1044,6 +1061,7 @@ pub fn select_swipe(
     base_rev: i64,
 ) -> Result<Changed> {
     let row = message_row(conn, user_id, message_id)?;
+    ensure_idle(conn, message_id)?;
     sync::check_rev(&format!("Message {message_id}"), base_rev, row.rev, || None)?;
     let count = swipe_count(conn, message_id)?.max(1);
     if !(0..count).contains(&index) {
@@ -1068,6 +1086,7 @@ pub fn add_swipe(
     parts: &[Part],
 ) -> Result<(i64, Changed)> {
     let row = message_row(conn, user_id, message_id)?;
+    ensure_idle(conn, message_id)?;
     for p in parts {
         check_text(&p.content)?;
     }
@@ -1106,6 +1125,7 @@ pub fn delete_swipe(
     base_rev: i64,
 ) -> Result<Changed> {
     let row = message_row(conn, user_id, message_id)?;
+    ensure_idle(conn, message_id)?;
     sync::check_rev(&format!("Message {message_id}"), base_rev, row.rev, || None)?;
     let count = swipe_count(conn, message_id)?;
     if count <= 1 {

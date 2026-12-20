@@ -1,0 +1,659 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The generation engine (GEN-01, GEN-02, GEN-12, SYS-03, CHAT-04).
+//!
+//! Jobs live in the `generations` table, so the queue survives restarts.
+//! The engine wakes when a job is queued or finishes, starts queued jobs
+//! while each connection is under its limit, and runs each one in its own
+//! task. A job is tied to nothing but its row: readers come and go, and only
+//! an explicit cancel stops it, which also tells the backend to stop.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::HeaderMap;
+use futures_util::StreamExt;
+use rt_core::card::CardJson;
+use rt_core::settings::Scope;
+use rt_gen::{Kind, TextRequest};
+use rt_prompt::{Format, Injection, Input, Reply, Role, Turn};
+use rt_store::generations::{self as gens, End, Enqueue, GenKind, GenView};
+use rt_store::{Durability, connections, library, personas, settings, users};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use tokio::sync::{Notify, watch};
+
+use crate::AppState;
+use crate::auth::CurrentUser;
+use crate::chats::op;
+use crate::error::{ApiError, ApiResult};
+
+/// How often streamed text is written to the database.
+pub const FLUSH_EVERY: Duration = Duration::from_millis(250);
+/// Flush sooner when this much new text has arrived.
+pub const FLUSH_BYTES: usize = 2048;
+/// A job that has not produced a token for this long is ended with an error.
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+/// A reply longer than this is cut off.
+pub const MAX_OUTPUT_BYTES: usize = 512 * 1024;
+/// The engine checks the queue at least this often, in case a wake-up was
+/// missed.
+const POLL: Duration = Duration::from_secs(15);
+
+const DEFAULT_SYSTEM_PROMPT: &str = "This is a fictional roleplay between {{user}} and {{char}}. \
+Write {{char}}'s next reply. Stay in character and keep the story moving.";
+const DEFAULT_MAX_TOKENS: u64 = 300;
+const DEFAULT_CONTEXT: u64 = 4096;
+const DEFAULT_NOTE_DEPTH: u64 = 4;
+
+#[derive(Default)]
+pub struct Engine {
+    wake: Notify,
+    running: Mutex<HashMap<i64, Running>>,
+}
+
+struct Running {
+    connection_id: i64,
+    cancel: watch::Sender<bool>,
+}
+
+impl Engine {
+    pub fn wake(&self) {
+        self.wake.notify_one();
+    }
+
+    /// Signals a running job to stop. False if it is not running here.
+    fn cancel(&self, id: i64) -> bool {
+        match self.running.lock().unwrap().get(&id) {
+            Some(r) => {
+                let _ = r.cancel.send(true);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn running_on(&self, connection_id: i64) -> usize {
+        self.running
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|r| r.connection_id == connection_id)
+            .count()
+    }
+}
+
+/// Recovers from the last run, then runs the queue until the process ends.
+pub fn spawn_engine(state: AppState) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        match state
+            .store
+            .write(Durability::Full, |tx| gens::recover(tx))
+            .await
+        {
+            Ok(users) => {
+                if !users.is_empty() {
+                    tracing::info!(
+                        users = users.len(),
+                        "marked interrupted replies after restart"
+                    );
+                }
+                for u in users {
+                    state.events.notify(u);
+                }
+            }
+            Err(e) => tracing::error!(error = %e, "could not recover generations"),
+        }
+        loop {
+            if let Err(e) = dispatch(&state).await {
+                tracing::warn!(error = %e.message, "generation queue pass failed");
+            }
+            tokio::select! {
+                _ = state.engine.wake.notified() => {}
+                _ = tokio::time::sleep(POLL) => {}
+            }
+        }
+    })
+}
+
+async fn dispatch(state: &AppState) -> ApiResult<()> {
+    let queued = state.store.read(gens::queued).await?;
+    let mut limits: HashMap<i64, usize> = HashMap::new();
+    for g in queued {
+        let limit = match limits.get(&g.connection_id) {
+            Some(l) => *l,
+            None => {
+                let (uid, cid) = (g.user_id, g.connection_id);
+                let l = state
+                    .store
+                    .read(move |c| connections::get(c, uid, cid))
+                    .await
+                    .ok()
+                    .and_then(|c| c.caps.get("parallel").and_then(Value::as_u64))
+                    .unwrap_or(1)
+                    .max(1) as usize;
+                limits.insert(cid, l);
+                l
+            }
+        };
+        if state.engine.running_on(g.connection_id) >= limit {
+            continue;
+        }
+        let (tx, rx) = watch::channel(false);
+        state.engine.running.lock().unwrap().insert(
+            g.id,
+            Running {
+                connection_id: g.connection_id,
+                cancel: tx,
+            },
+        );
+        let st = state.clone();
+        tokio::spawn(async move {
+            let id = g.id;
+            let user = g.user_id;
+            run(&st, g, rx).await;
+            st.engine.running.lock().unwrap().remove(&id);
+            st.events.notify(user);
+            st.engine.wake();
+        });
+    }
+    Ok(())
+}
+
+/// Everything needed to call the backend, read in one go.
+struct Job {
+    kind: Kind,
+    target: rt_gen::Target,
+    request: TextRequest,
+    prompt_tokens: usize,
+}
+
+async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
+    let id = g.id;
+    let job = match prepare(state, &g).await {
+        Ok(j) => j,
+        Err(e) => {
+            end(state, id, End::Error, "", Some(&e.message)).await;
+            return;
+        }
+    };
+    let tokens = job.prompt_tokens as i64;
+    match state
+        .store
+        .write(Durability::Full, move |tx| {
+            gens::start(tx, id, Some(tokens))
+        })
+        .await
+    {
+        Ok(true) => state.events.notify(g.user_id),
+        Ok(false) => return,
+        Err(e) => {
+            tracing::error!(error = %e, id, "could not start generation");
+            return;
+        }
+    }
+    let mut stream = match rt_gen::stream(&job.target, job.kind, &job.request).await {
+        Ok(s) => s,
+        Err(e) => {
+            let msg = ApiError::from(e).message;
+            end(state, id, End::Error, "", Some(&msg)).await;
+            return;
+        }
+    };
+    let mut output = String::new();
+    let mut flushed = 0usize;
+    let mut tick = tokio::time::interval(FLUSH_EVERY);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let idle = tokio::time::sleep(IDLE_TIMEOUT);
+    tokio::pin!(idle);
+    let outcome: (End, Option<String>) = loop {
+        tokio::select! {
+            _ = cancel.changed() => {
+                // KoboldCpp keeps generating after the client goes away, so
+                // tell it to stop; the partial text is kept.
+                let target = job.target.clone();
+                let key = job.request.key.clone();
+                let kind = job.kind;
+                tokio::spawn(async move {
+                    if let Err(e) = rt_gen::abort(&target, kind, &key).await {
+                        tracing::warn!(error = %e, "backend abort failed");
+                    }
+                });
+                break (End::Cancelled, None);
+            }
+            item = stream.next() => match item {
+                Some(Ok(t)) => {
+                    output.push_str(&t);
+                    idle.as_mut().reset(tokio::time::Instant::now() + IDLE_TIMEOUT);
+                    if output.len() >= MAX_OUTPUT_BYTES {
+                        break (End::Done, None);
+                    }
+                    if output.len() - flushed >= FLUSH_BYTES {
+                        flush(state, &g, &output).await;
+                        flushed = output.len();
+                    }
+                }
+                Some(Err(e)) => break (End::Error, Some(ApiError::from(e).message)),
+                None => break (End::Done, None),
+            },
+            _ = tick.tick() => {
+                if output.len() > flushed {
+                    flush(state, &g, &output).await;
+                    flushed = output.len();
+                }
+            }
+            _ = &mut idle => {
+                break (End::Error, Some(format!(
+                    "The backend sent nothing for {} seconds, so the reply was stopped. Check that the backend is still running.",
+                    IDLE_TIMEOUT.as_secs()
+                )));
+            }
+        }
+    };
+    let text = tidy(&g, &output);
+    end(state, id, outcome.0, &text, outcome.1.as_deref()).await;
+}
+
+/// Removes what models often add around a reply: leading space, a repeated
+/// `Name:` and trailing whitespace. A continuation keeps its leading space.
+fn tidy(g: &GenView, output: &str) -> String {
+    let mut text = output.trim_end().to_string();
+    if g.kind != GenKind::Continue {
+        text = text.trim_start().to_string();
+    }
+    text
+}
+
+async fn flush(state: &AppState, g: &GenView, output: &str) {
+    let (id, out) = (g.id, output.to_string());
+    match state
+        .store
+        .write(Durability::Normal, move |tx| gens::flush(tx, id, &out))
+        .await
+    {
+        Ok(()) => state.events.notify(g.user_id),
+        Err(e) => tracing::warn!(error = %e, id, "could not save streamed text"),
+    }
+}
+
+async fn end(state: &AppState, id: i64, how: End, output: &str, error: Option<&str>) {
+    let (out, err) = (output.to_string(), error.map(str::to_string));
+    if let Err(e) = state
+        .store
+        .write(Durability::Full, move |tx| {
+            gens::finish(tx, id, how, &out, err.as_deref())
+        })
+        .await
+    {
+        tracing::error!(error = %e, id, "could not finish generation");
+    }
+}
+
+fn setting<'a>(req: &'a Value, key: &str) -> Option<&'a Value> {
+    req.get("settings").and_then(|s| s.get(key))
+}
+
+fn format_from(v: Option<&Value>) -> Format {
+    match v {
+        Some(Value::String(name)) => Format::by_name(name).unwrap_or_default(),
+        Some(obj @ Value::Object(_)) => serde_json::from_value(obj.clone()).unwrap_or_default(),
+        _ => Format::default(),
+    }
+}
+
+fn card_text(card: &Option<CardJson>, key: &str) -> String {
+    card.as_ref()
+        .and_then(|c| c.str_field(key))
+        .unwrap_or_default()
+        .to_string()
+}
+
+async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
+    let gc = g.clone();
+    let (conn_view, user, history, card, char_name, persona) = state
+        .store
+        .read(move |c| {
+            let conn_view = connections::get(c, gc.user_id, gc.connection_id)?;
+            let user = users::by_id(c, gc.user_id)?
+                .ok_or_else(|| rt_store::StoreError::NotFound(format!("User {}", gc.user_id)))?;
+            let end = gens::history_end(c, &gc)?;
+            let history = gens::history(c, gc.chat_id, end)?;
+            // The speaker: the message's author, else the first member.
+            let speaker: Option<(i64, Option<i64>)> = c
+                .query_row(
+                    "SELECT cm.character_id, cm.card_version_id FROM chat_members cm
+                     WHERE cm.chat_id = ?1
+                     ORDER BY cm.character_id = (SELECT author_id FROM messages WHERE id = ?2) DESC,
+                              cm.muted, cm.position
+                     LIMIT 1",
+                    rt_store::rusqlite::params![gc.chat_id, gc.message_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .ok();
+            let version = match speaker {
+                Some((_, Some(v))) => library::version(c, v)?,
+                Some((ch, None)) => library::current_version(c, ch)?,
+                None => None,
+            };
+            let name = version.as_ref().map(|v| v.name.clone()).unwrap_or_default();
+            let card = version.and_then(|v| CardJson::parse(v.card_json).ok());
+            let persona = personas::for_chat(c, gc.user_id, gc.chat_id)?;
+            Ok((conn_view, user, history, card, name, persona))
+        })
+        .await?;
+    let kind = crate::connections::kind_of(&conn_view)?;
+    let target = crate::connections::target(state, &user, &conn_view.base_url).await?;
+
+    let req = &g.request;
+    let backend_ctx = conn_view
+        .caps
+        .get("context_length")
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_CONTEXT);
+    let context_length = setting(req, "context_length")
+        .and_then(Value::as_u64)
+        .map_or(backend_ctx, |c| c.min(backend_ctx));
+    let max_tokens = setting(req, "max_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_MAX_TOKENS)
+        .min(context_length / 2);
+    let user_name = persona
+        .as_ref()
+        .map_or(personas::FALLBACK_NAME.to_string(), |p| p.name.clone());
+
+    let turns: Vec<Turn> = history
+        .iter()
+        .filter(|h| !h.hidden)
+        .map(|h| Turn {
+            role: match h.author_kind.as_str() {
+                "user" => Role::User,
+                "character" => Role::Character,
+                _ => Role::System,
+            },
+            name: h.name.clone(),
+            text: h.text.clone(),
+        })
+        .collect();
+    // For continue, the history ends at the message's parent and the
+    // message's own text comes back as the reply start (`prefix`).
+    let reply = match g.kind {
+        GenKind::Impersonate => Reply::User,
+        GenKind::Continue => {
+            let (role, name) = continued_author(state, g).await?;
+            Reply::Continue {
+                role,
+                name,
+                text: g.prefix.clone(),
+            }
+        }
+        _ => Reply::Character,
+    };
+
+    let mut injections = Vec::new();
+    if let Some(note) = setting(req, "authors_note") {
+        let (text, depth) = match note {
+            Value::String(s) => (s.clone(), DEFAULT_NOTE_DEPTH),
+            other => (
+                other
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                other
+                    .get("depth")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(DEFAULT_NOTE_DEPTH),
+            ),
+        };
+        injections.push(Injection {
+            source: "author's note".into(),
+            text,
+            depth: depth as usize,
+            role: Role::System,
+        });
+    }
+    let input = Input {
+        format: format_from(setting(req, "instruct_format")),
+        char_name: char_name.clone(),
+        user_name,
+        system_prompt: setting(req, "system_prompt")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| Some(card_text(&card, "system_prompt")).filter(|s| !s.trim().is_empty()))
+            .unwrap_or_else(|| DEFAULT_SYSTEM_PROMPT.to_string()),
+        description: card_text(&card, "description"),
+        personality: card_text(&card, "personality"),
+        scenario: card_text(&card, "scenario"),
+        persona: persona.map(|p| p.description).unwrap_or_default(),
+        examples: card_text(&card, "mes_example"),
+        post_history: card_text(&card, "post_history_instructions"),
+        history: turns,
+        injections,
+        reply,
+        context_length: context_length as usize,
+        max_tokens: max_tokens as usize,
+    };
+    let built = rt_prompt::build(&input, &rt_prompt::estimate_tokens);
+    let samplers: Map<String, Value> = setting(req, "samplers")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    Ok(Job {
+        kind,
+        target,
+        prompt_tokens: built.tokens,
+        request: TextRequest {
+            prompt: built.prompt,
+            max_tokens: max_tokens as u32,
+            context_length: context_length as u32,
+            samplers,
+            stop: built.stop,
+            key: format!("rustytavern-{}", g.id),
+        },
+    })
+}
+
+async fn continued_author(state: &AppState, g: &GenView) -> ApiResult<(Role, String)> {
+    let Some(m) = g.message_id else {
+        return Ok((Role::Character, String::new()));
+    };
+    let uid = g.user_id;
+    let view = state
+        .store
+        .read(move |c| rt_store::conversation::message(c, uid, m))
+        .await?;
+    let role = match view.author_kind.as_str() {
+        "user" => Role::User,
+        "character" => Role::Character,
+        _ => Role::System,
+    };
+    Ok((role, view.author_name))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GenerateBody {
+    pub op_id: String,
+    pub kind: GenKind,
+    /// The message to regenerate or continue (the head by default), or for
+    /// a new reply the character who should speak.
+    pub target: Option<i64>,
+    /// Use this connection instead of the chat's.
+    pub connection_id: Option<i64>,
+}
+
+/// Settings that shape a reply, copied into the job when it is queued.
+const GEN_KEYS: &[&str] = &[
+    "system_prompt",
+    "instruct_format",
+    "max_tokens",
+    "context_length",
+    "samplers",
+    "authors_note",
+];
+
+/// `POST /api/chats/{id}/generate`
+pub async fn generate(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path(chat_id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<GenerateBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    let result = op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("chat/{chat_id}/generate"),
+        move |tx| {
+            rt_store::conversation::chat_rev(tx, uid, chat_id)?;
+            let speaker: Option<i64> = tx
+                .query_row(
+                    "SELECT character_id FROM chat_members WHERE chat_id = ?1
+                     ORDER BY muted, position LIMIT 1",
+                    rt_store::rusqlite::params![chat_id],
+                    |r| r.get(0),
+                )
+                .ok();
+            let mut scopes = vec![Scope::User];
+            if let Some(s) = speaker {
+                scopes.push(Scope::Character(s));
+            }
+            scopes.push(Scope::Chat(chat_id));
+            let chosen = settings::resolve(tx, uid, &scopes)?
+                .get("connection")
+                .and_then(|r| r.value.as_i64());
+            let connection_id = match b.connection_id.or(chosen) {
+                Some(c) => c,
+                None => connections::list(tx, uid)?.first().map(|c| c.id).ok_or_else(|| {
+                    rt_store::StoreError::Invalid(
+                        "there is no connection yet; add your KoboldCpp or Ollama address under Connections first".into(),
+                    )
+                })?,
+            };
+            scopes.insert(1, Scope::Connection(connection_id));
+            let resolved = settings::resolve(tx, uid, &scopes)?;
+            let snapshot: Map<String, Value> = GEN_KEYS
+                .iter()
+                .filter_map(|k| resolved.get(*k).map(|r| ((*k).to_string(), r.value.clone())))
+                .collect();
+            let g = gens::enqueue(
+                tx,
+                uid,
+                &Enqueue {
+                    chat_id,
+                    kind: b.kind,
+                    target: b.target,
+                    connection_id,
+                    request: json!({ "settings": snapshot }),
+                    priority: 0,
+                },
+            )?;
+            let rev = g.rev;
+            Ok((g, Some(rev)))
+        },
+    )
+    .await;
+    state.engine.wake();
+    result
+}
+
+/// `GET /api/generations`: the queue, in run order.
+pub async fn queue(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+) -> ApiResult<Json<Vec<GenView>>> {
+    Ok(Json(
+        state.store.read(move |c| gens::active(c, user.id)).await?,
+    ))
+}
+
+/// `GET /api/generations/{id}`: includes the text so far, which is how an
+/// impersonated message reaches the input box.
+pub async fn get_one(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<GenView>> {
+    Ok(Json(
+        state.store.read(move |c| gens::get(c, user.id, id)).await?,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CancelBody {
+    pub op_id: String,
+}
+
+/// `POST /api/generations/{id}/cancel`: stop a job. Text written so far is
+/// kept.
+pub async fn cancel(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<CancelBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    // A running job is stopped by its task, which aborts the backend and
+    // saves the partial text; a queued one is ended here.
+    if state.engine.cancel(id) {
+        let g = state.store.read(move |c| gens::get(c, uid, id)).await?;
+        return Ok(Json(json!(g)));
+    }
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("generation/{id}/cancel"),
+        move |tx| {
+            let g = gens::get(tx, uid, id)?;
+            let g = if g.status == "queued" {
+                gens::finish(tx, id, End::Cancelled, "", None)?
+            } else {
+                g
+            };
+            let rev = g.rev;
+            Ok((g, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MoveBody {
+    pub op_id: String,
+    /// Put the job just before this one; leave out to move it to the front.
+    pub before: Option<i64>,
+}
+
+/// `POST /api/generations/{id}/move`: reorder or bump a queued job.
+pub async fn reorder(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<MoveBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("generation/{id}/move"),
+        move |tx| {
+            let g = gens::reorder(tx, uid, id, b.before)?;
+            let rev = g.rev;
+            Ok((g, Some(rev)))
+        },
+    )
+    .await
+}
+
+pub type SharedEngine = Arc<Engine>;

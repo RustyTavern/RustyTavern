@@ -117,13 +117,26 @@ pub struct StoredVersion {
 }
 
 pub fn current_version(conn: &Connection, character_id: i64) -> Result<Option<StoredVersion>> {
+    load_version(
+        conn,
+        "FROM characters c JOIN card_versions v ON v.id = c.current_version_id WHERE c.id = ?1",
+        character_id,
+    )
+}
+
+/// One version by id, e.g. the one a chat member is pinned to.
+pub fn version(conn: &Connection, version_id: i64) -> Result<Option<StoredVersion>> {
+    load_version(conn, "FROM card_versions v WHERE v.id = ?1", version_id)
+}
+
+fn load_version(conn: &Connection, from: &str, id: i64) -> Result<Option<StoredVersion>> {
     let row = conn
         .query_row(
-            "SELECT v.id, v.character_id, v.parent_version_id, v.name, v.image_hash,
-                    v.card_json, v.v2_companion
-             FROM characters c JOIN card_versions v ON v.id = c.current_version_id
-             WHERE c.id = ?1",
-            params![character_id],
+            &format!(
+                "SELECT v.id, v.character_id, v.parent_version_id, v.name, v.image_hash,
+                        v.card_json, v.v2_companion {from}"
+            ),
+            params![id],
             |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
