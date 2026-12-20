@@ -29,6 +29,13 @@ import { unread } from './chat/unread.svelte';
 import { library, type TagRuleEvent } from './library/library.svelte';
 import { EventClient, type ConnState } from './sync/events';
 import { outbox } from './sync/outbox';
+export interface SafeMode {
+  active: boolean;
+  reason: 'failed_starts' | 'requested' | null;
+  failed_starts: number;
+  limit: number;
+}
+
 import * as tabs from './tabs';
 import { Guards, type LeaveChoice } from './ui/leave';
 
@@ -139,7 +146,7 @@ class App {
       },
     });
     this.events.start(since);
-    await Promise.all([this.loadSettings(), this.loadChats(), this.loadQueue()]);
+    await Promise.all([this.loadSettings(), this.loadChats(), this.loadQueue(), this.loadSafeMode()]);
     this.syncTimeZone();
     if (this.chatsLoaded) {
       tabs.retainChats(this.tabSet, (id) => this.chats.some((c) => c.id === id));
@@ -149,6 +156,31 @@ class App {
   }
 
   private retryDelay = 2000;
+
+  /**
+   * Safe mode (SYS-11): the server started in it after failed starts, or
+   * was asked to. Code that loads extensions or custom CSS must check
+   * `safeMode?.active` first and load nothing while it is set.
+   */
+  safeMode = $state<SafeMode | null>(null);
+
+  async loadSafeMode(): Promise<void> {
+    try {
+      this.safeMode = await http.get<SafeMode>('/api/safe-mode');
+    } catch {
+      // An older server has no safe mode.
+      this.safeMode = null;
+    }
+  }
+
+  async leaveSafeMode(): Promise<void> {
+    try {
+      this.safeMode = await http.post<SafeMode>('/api/safe-mode/leave', {});
+      this.toast('Safe mode is off. Reload the page to load extensions and custom CSS again.');
+    } catch (e) {
+      this.toast(errText(e), 'error');
+    }
+  }
 
   private async checkSession(): Promise<void> {
     try {

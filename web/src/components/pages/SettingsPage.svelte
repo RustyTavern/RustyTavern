@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
   import JsonlSection from './JsonlSection.svelte';
+  import SnapshotsSection from './SnapshotsSection.svelte';
   import { app } from '../../lib/app.svelte';
   import { unread } from '../../lib/chat/unread.svelte';
   import RangeField from '../ui/RangeField.svelte';
@@ -121,6 +122,8 @@
   </section>
 
   <JsonlSection />
+
+  <SnapshotsSection />
 
   {#if app.me?.admin}
     <section>
