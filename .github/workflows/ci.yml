@@ -140,7 +140,16 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Counts against the baseline and budgets
+        env:
+          RT_PERF_RESULTS: perf-results.json
         run: cargo run -p rt-perf --release --locked -- check
+      - name: Keep the measured counts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: perf-results-linux
+          path: perf-results.json
+          if-no-files-found: ignore
       - name: Baseline increases need the perf-baseline-increase label
         if: github.event_name == 'pull_request'
         env:

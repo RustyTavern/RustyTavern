@@ -1,4 +1,31 @@
 {
+  "linux": {
+    "card_2m": {
+      "alloc_bytes": 17024263,
+      "allocs": 6452,
+      "card_json_bytes": 2035535
+    },
+    "chat_41000": {
+      "alloc_bytes": 385461,
+      "allocs": 963,
+      "messages_sent": 100,
+      "response_bytes": 70800
+    },
+    "image_reload": {
+      "reload_body_bytes": 0,
+      "thumbnail_bytes": 9814
+    },
+    "library_2400": {
+      "alloc_bytes": 3502873,
+      "allocs": 17486,
+      "response_bytes": 678325
+    },
+    "lore_200": {
+      "activated": 200,
+      "alloc_bytes": 10388058,
+      "allocs": 2579
+    }
+  },
   "windows": {
     "card_2m": {
       "alloc_bytes": 17024263,

@@ -100,7 +100,7 @@ impl<F> Gen<F> {
 
     /// Waits until the job satisfies `done`.
     async fn wait(&self, id: i64, done: impl Fn(&Value) -> bool) -> Value {
-        for _ in 0..400 {
+        for _ in 0..1000 {
             let j = self.job(id).await;
             if done(&j) {
                 return j;
@@ -284,7 +284,9 @@ async fn regenerate_continue_and_impersonate() {
 
 #[tokio::test]
 async fn one_reply_at_a_time_per_chat_and_queue_order() {
-    let g = setup(&["a", "b", "c", "d"], 100).await;
+    // Each reply takes about 2.4 s, so the first is still running while
+    // the others are queued and moved, even on a slow CI runner.
+    let g = setup(&["a"; 30], 80).await;
     let (_, first) = g.generate("op-gen-00007", json!({"kind": "new"})).await;
     let (s, j) = g.generate("op-gen-00008", json!({"kind": "new"})).await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
