@@ -2,6 +2,7 @@
 
 //! HTTP API for RustyTavern.
 
+pub mod archive;
 pub mod auth;
 pub mod books;
 pub mod characters;
@@ -285,6 +286,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/images/{hash}/{size}", get(images::thumb))
         .route("/api/cleanup", get(cleanup::find))
         .route("/api/cleanup/trash", post(cleanup::trash_many))
+        .route("/api/archive", get(archive::status))
+        .route("/api/archive/run", post(archive::run))
+        .route("/api/archive/restore", post(archive::restore))
         .route("/api/trash", get(trash::list))
         .route("/api/trash/delete", post(trash::delete))
         .route("/api/trash/restore", post(trash::restore))

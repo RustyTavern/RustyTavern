@@ -134,12 +134,102 @@ impl BlobStore {
         })
     }
 
-    /// Reads a blob. `Ok(None)` when it is not stored.
+    /// Reads a blob, from the archive when it was archived. `Ok(None)`
+    /// when it is not stored (or its archive folder is not reachable).
     pub fn get(&self, hash: &BlobHash) -> Result<Option<Vec<u8>>> {
         let path = self.path(hash);
         match fs::read(&path) {
             Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == ErrorKind::NotFound => self.get_archived(hash),
+            Err(source) => Err(io(&path, source)),
+        }
+    }
+
+    /// `data/archive`, next to the blob folder.
+    pub fn archive_root(&self) -> PathBuf {
+        self.root
+            .parent()
+            .map_or_else(|| self.root.join("archive"), |p| p.join("archive"))
+    }
+
+    pub fn archive_path(&self, hash: &BlobHash) -> PathBuf {
+        let hex = hash.to_hex();
+        self.archive_root()
+            .join(&hex[0..2])
+            .join(format!("{hex}.zst"))
+    }
+
+    fn get_archived(&self, hash: &BlobHash) -> Result<Option<Vec<u8>>> {
+        let path = self.archive_path(hash);
+        match fs::read(&path) {
+            Ok(packed) => zstd::decode_all(&packed[..])
+                .map(Some)
+                .map_err(|source| io(&path, source)),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(source) => Err(io(&path, source)),
+        }
+    }
+
+    /// Writes a compressed copy of a blob into the archive and returns its
+    /// size there; the original stays until [`BlobStore::drop_original`].
+    /// `Ok(None)` when the blob is not stored. Blocking.
+    pub fn archive(&self, hash: &BlobHash) -> Result<Option<u64>> {
+        let path = self.path(hash);
+        let bytes = match fs::read(&path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(source) => return Err(io(&path, source)),
+        };
+        let packed = zstd::encode_all(&bytes[..], 9).map_err(|source| io(&path, source))?;
+        let to = self.archive_path(hash);
+        let dir = to.parent().expect("archive paths have a parent");
+        fs::create_dir_all(dir).map_err(|source| io(dir, source))?;
+        let tmp = dir.join(format!(".{}.{}.tmp", hash.to_hex(), std::process::id()));
+        let written = (|| {
+            let mut f = File::create(&tmp)?;
+            f.write_all(&packed)?;
+            f.sync_all()
+        })();
+        if let Err(source) = written.and_then(|_| fs::rename(&tmp, &to)) {
+            let _ = fs::remove_file(&tmp);
+            return Err(io(&to, source));
+        }
+        sync_dir(dir);
+        Ok(Some(packed.len() as u64))
+    }
+
+    /// Removes the original of an archived blob. Call only once the
+    /// archive copy is recorded.
+    pub fn drop_original(&self, hash: &BlobHash) -> Result<()> {
+        let path = self.path(hash);
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(source) => Err(io(&path, source)),
+        }
+    }
+
+    /// Puts an archived blob back in place, checking its hash first.
+    /// False when there is no archive copy. The archive copy stays until
+    /// [`BlobStore::drop_archived`].
+    pub fn unarchive(&self, hash: &BlobHash) -> Result<bool> {
+        let Some(bytes) = self.get_archived(hash)? else {
+            return Ok(false);
+        };
+        if BlobHash::of(&bytes) != *hash {
+            return Err(StoreError::Invalid(format!(
+                "the archived copy of image {hash} is damaged; it was left in the archive"
+            )));
+        }
+        self.put(&bytes)?;
+        Ok(true)
+    }
+
+    pub fn drop_archived(&self, hash: &BlobHash) -> Result<()> {
+        let path = self.archive_path(hash);
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
             Err(source) => Err(io(&path, source)),
         }
     }
