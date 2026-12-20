@@ -7,6 +7,7 @@
   import { http } from '../../lib/api/http';
   import type { GenerateKind, PreviewRequest, PromptPreview } from '../../lib/api/types';
   import { tabOverrides } from '../../lib/settings/tabOverrides.svelte';
+  import { BACKEND_NAMES } from '../../lib/api/backends';
 
   interface Props {
     chatId: number;
@@ -30,6 +31,9 @@
   /** The prompt as edited; null while it matches the built one. */
   let edited = $state<string | null>(null);
 
+  const ROLES = { system: 'System', user: 'You', character: 'Character' } as const;
+  /** Chat services get messages; editing them as one text would flatten the roles. */
+  const messages = $derived(preview?.messages ?? null);
   const used = $derived(preview ? (preview.exact_tokens ?? preview.tokens) : 0);
   const budget = $derived(preview ? Math.max(1, preview.context_length - preview.max_tokens) : 1);
   const pct = $derived(Math.min(100, Math.round((used / budget) * 100)));
@@ -96,7 +100,9 @@
 
       <div class="tabs" role="tablist">
         <button role="tab" aria-selected={view === 'parts'} class={{ on: view === 'parts' }} onclick={() => (view = 'parts')}>Parts</button>
-        <button role="tab" aria-selected={view === 'text'} class={{ on: view === 'text' }} onclick={() => (view = 'text')}>Edit{edited !== null ? ' •' : ''}</button>
+        <button role="tab" aria-selected={view === 'text'} class={{ on: view === 'text' }} onclick={() => (view = 'text')}>
+          {messages ? 'Messages' : `Edit${edited !== null ? ' •' : ''}`}
+        </button>
         <button role="tab" aria-selected={view === 'body'} class={{ on: view === 'body' }} onclick={() => (view = 'body')}>Request</button>
       </div>
 
@@ -107,6 +113,14 @@
               <summary><span class="src">{s.source}</span><span class="muted small">{s.tokens.toLocaleString()} tokens</span></summary>
               <pre>{s.text}</pre>
             </details>
+          {/each}
+        {:else if view === 'text' && messages}
+          <p class="muted small">{BACKEND_NAMES[preview.backend] ?? preview.backend} takes the prompt as {messages.length} messages. Editing is for text-completion services.</p>
+          {#each messages as m, i (i)}
+            <div class="msg {m.role}">
+              <div class="role small">{ROLES[m.role] ?? m.role}</div>
+              <pre>{m.content}</pre>
+            </div>
           {/each}
         {:else if view === 'text'}
           <textarea
@@ -146,6 +160,10 @@
   .small { font-size: 12px; }
   .link { background: none; border: none; color: var(--accent); padding: 0 4px; cursor: pointer; font-size: 12px; }
   .body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+  .msg { background: var(--bg-2); border-radius: 6px; padding: 4px 8px; border-left: 3px solid var(--border); }
+  .msg.system { border-left-color: var(--muted, var(--border)); }
+  .msg.user { border-left-color: var(--accent); }
+  .msg .role { font-weight: 600; }
   details { background: var(--bg-2); border-radius: 6px; padding: 4px 8px; }
   summary { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
   .src { font-weight: 600; }
