@@ -8,3 +8,6 @@ license = "AGPL-3.0-or-later"
 [dependencies]
 tao = "0.38"
 wry = "0.58"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
