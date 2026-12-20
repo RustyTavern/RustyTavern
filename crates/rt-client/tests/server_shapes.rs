@@ -64,6 +64,7 @@ fn message_and_chat_views_parse() {
             name: "Ava".into(),
             position: 0,
             muted: false,
+            include_card: true,
             talk_weight: 1.0,
             joined_at_message_id: None,
             left_at_message_id: None,
