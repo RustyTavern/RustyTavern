@@ -1014,6 +1014,7 @@ async fn connections_probe_save_and_count() {
 
 mod backends;
 mod cleanup;
+mod drop;
 mod generation;
 mod inbox;
 mod library;

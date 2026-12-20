@@ -225,6 +225,9 @@ pub async fn have(
 
 /// Imports one queued item. Returns its final status and message.
 async fn import_one(state: &AppState, job: inbox::Job) -> (String, Option<i64>, Option<String>) {
+    if job.kind == crate::drop::KIND {
+        return crate::drop::import(state, job).await;
+    }
     let source = rt_library::SourceRef {
         kind: match rt_library::SourceKind::parse(&job.kind) {
             Some(k) => k,

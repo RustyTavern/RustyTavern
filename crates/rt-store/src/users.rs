@@ -179,3 +179,10 @@ pub fn delete_expired_sessions(conn: &Connection) -> Result<usize> {
         params![now_secs()],
     )?)
 }
+
+/// Every account as `(id, handle)`.
+pub fn handles(conn: &Connection) -> Result<Vec<(i64, String)>> {
+    let mut st = conn.prepare("SELECT id, handle FROM users ORDER BY id")?;
+    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
