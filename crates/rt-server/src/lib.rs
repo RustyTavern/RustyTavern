@@ -7,6 +7,7 @@ pub mod chats;
 pub mod connections;
 pub mod error;
 pub mod events;
+pub mod generate;
 pub mod net;
 pub mod settings;
 pub mod trash;
@@ -29,6 +30,7 @@ pub struct AppState {
     pub store: Store,
     pub auth: AuthMode,
     pub events: EventHub,
+    pub engine: generate::SharedEngine,
 }
 
 impl AppState {
@@ -37,6 +39,7 @@ impl AppState {
             store,
             auth,
             events: EventHub::default(),
+            engine: Default::default(),
         }
     }
 }
@@ -161,6 +164,11 @@ pub fn router(state: AppState) -> Router {
             "/api/connections/{id}/tokens",
             post(connections::count_tokens),
         )
+        .route("/api/chats/{id}/generate", post(generate::generate))
+        .route("/api/generations", get(generate::queue))
+        .route("/api/generations/{id}", get(generate::get_one))
+        .route("/api/generations/{id}/cancel", post(generate::cancel))
+        .route("/api/generations/{id}/move", post(generate::reorder))
         .route("/api/trash", get(trash::list))
         .route("/api/trash/delete", post(trash::delete))
         .route("/api/trash/restore", post(trash::restore))

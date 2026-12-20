@@ -96,6 +96,7 @@ async fn serve(store: Store, host: IpAddr, port: u16) -> anyhow::Result<()> {
 
     let state = AppState::new(store, mode);
     rt_server::spawn_maintenance(state.clone());
+    rt_server::generate::spawn_engine(state.clone());
     axum::serve(listener, router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;

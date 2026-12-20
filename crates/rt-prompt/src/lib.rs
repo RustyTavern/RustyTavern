@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The prompt builder (PRM-01), first version: one text-completion prompt
+//! from the system prompt, card fields, persona, chat history, author's note
+//! and depth injections, wrapped in an instruct format and fitted to the
+//! context size by dropping the oldest history first.
+//!
+//! Pure: callers pass everything in, including how to count tokens, so the
+//! same code runs in the server, in tests and in the prompt inspector.
+
+pub mod format;
+pub mod macros;
+
+use serde::Serialize;
+
+pub use format::Format;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    System,
+    User,
+    Character,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Turn {
+    pub role: Role,
+    pub name: String,
+    pub text: String,
+}
+
+/// Text placed `depth` messages from the end of the history (0 = after the
+/// last message).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Injection {
+    pub source: String,
+    pub text: String,
+    pub depth: usize,
+    pub role: Role,
+}
+
+/// What the next reply is.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Reply {
+    /// The character answers.
+    #[default]
+    Character,
+    /// Write the user's next message (impersonate).
+    User,
+    /// Carry on from this text, which ends the prompt as is.
+    Continue {
+        role: Role,
+        name: String,
+        text: String,
+    },
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Input {
+    pub format: Format,
+    pub char_name: String,
+    pub user_name: String,
+    pub system_prompt: String,
+    pub description: String,
+    pub personality: String,
+    pub scenario: String,
+    pub persona: String,
+    /// The card's example dialogue, `<START>` separated.
+    pub examples: String,
+    /// The card's post-history instructions (V2 `post_history_instructions`).
+    pub post_history: String,
+    /// Oldest first, hidden messages already left out.
+    pub history: Vec<Turn>,
+    pub injections: Vec<Injection>,
+    pub reply: Reply,
+    pub context_length: usize,
+    pub max_tokens: usize,
+}
+
+/// One labeled piece of the prompt, for the inspector.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Segment {
+    pub source: String,
+    pub text: String,
+    pub tokens: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Built {
+    pub prompt: String,
+    pub stop: Vec<String>,
+    pub segments: Vec<Segment>,
+    pub tokens: usize,
+    /// History messages that did not fit, counted from the oldest.
+    pub dropped: usize,
+}
+
+/// A quick token estimate for when the backend cannot count: about 3.5
+/// bytes per token for English, rounded up so prompts err on the short side.
+pub fn estimate_tokens(text: &str) -> usize {
+    (text.len() * 2).div_ceil(7)
+}
+
+fn story(input: &Input) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for (label, text) in [
+        ("", &input.description),
+        ("Personality", &input.personality),
+        ("Scenario", &input.scenario),
+    ] {
+        let text = text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        parts.push(if label.is_empty() {
+            text.to_string()
+        } else {
+            format!("{}'s {}: {text}", input.char_name, label.to_lowercase()).replacen(
+                "'s scenario",
+                " scenario",
+                1,
+            )
+        });
+    }
+    if !input.persona.trim().is_empty() {
+        parts.push(format!(
+            "About {}: {}",
+            input.user_name,
+            input.persona.trim()
+        ));
+    }
+    parts.join("\n")
+}
+
+fn example_blocks(examples: &str) -> Vec<String> {
+    examples
+        .split("<START>")
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Builds the prompt. `count` returns the token count of a piece of text.
+pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
+    let f = &input.format;
+    let m = |t: &str| macros::apply(t, &input.char_name, &input.user_name);
+    let budget = input.context_length.saturating_sub(input.max_tokens);
+
+    // Fixed head: system prompt and story. Always kept.
+    let mut head: Vec<Segment> = Vec::new();
+    let system = [m(&input.system_prompt), m(&story(input))]
+        .into_iter()
+        .filter(|s| !s.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    if !system.is_empty() {
+        let text = f.wrap(Role::System, "", &system, false);
+        head.push(seg("system prompt and card", text, count));
+    }
+
+    // The tail after the history: what the model continues from.
+    let tail_text = match &input.reply {
+        Reply::Character => f.open(Role::Character, &input.char_name),
+        Reply::User => f.open(Role::User, &input.user_name),
+        Reply::Continue { role, name, text } => f.resume(*role, name, &m(text)),
+    };
+    let mut tail = Vec::new();
+    if !input.post_history.trim().is_empty() {
+        let text = f.wrap(Role::System, "", &m(&input.post_history), false);
+        tail.push(seg("post-history instructions", text, count));
+    }
+    tail.push(seg("reply start", tail_text, count));
+
+    let fixed: usize = head.iter().chain(&tail).map(|s| s.tokens).sum();
+    let mut room = budget.saturating_sub(fixed);
+
+    // History, newest first, with injections at their depth. Injections are
+    // counted with the message they sit next to.
+    let mut kept: Vec<Segment> = Vec::new();
+    let mut dropped = input.history.len();
+    let continuing = matches!(input.reply, Reply::Continue { .. });
+    let n = input.history.len();
+    let injected_at = |depth: usize| -> Vec<Segment> {
+        input
+            .injections
+            .iter()
+            .filter(|i| i.depth == depth && !i.text.trim().is_empty())
+            .map(|i| seg(&i.source, f.wrap(i.role, "", &m(&i.text), false), count))
+            .collect()
+    };
+    let mut pending: Vec<Segment> = injected_at(0);
+    let mut pulled = 0;
+    let deepest = input.injections.iter().map(|i| i.depth).max().unwrap_or(0);
+    for (i, turn) in input.history.iter().enumerate().rev() {
+        let depth_after = n - 1 - i;
+        if depth_after > pulled {
+            pending.extend(injected_at(depth_after));
+            pulled = depth_after;
+        }
+        let last = i + 1 == n && !continuing;
+        let msg = seg(
+            &format!("message {}", i + 1),
+            f.wrap(turn.role, &turn.name, &m(&turn.text), last),
+            count,
+        );
+        let cost = msg.tokens + pending.iter().map(|s| s.tokens).sum::<usize>();
+        if cost > room {
+            break;
+        }
+        room -= cost;
+        kept.extend(pending.drain(..).rev());
+        kept.push(msg);
+        dropped = i;
+    }
+    // Injections deeper than the history that fits go right after the head,
+    // deepest first, as long as they fit.
+    for d in pulled + 1..=deepest {
+        pending.extend(injected_at(d));
+    }
+    for s in pending {
+        if s.tokens <= room {
+            room -= s.tokens;
+            kept.push(s);
+        }
+    }
+    kept.reverse();
+
+    // Example dialogue fills what room is left, whole blocks only.
+    let mut examples = Vec::new();
+    for block in example_blocks(&input.examples) {
+        let text = f.wrap(Role::System, "", &m(&block), false);
+        let s = seg("example dialogue", text, count);
+        if s.tokens > room {
+            break;
+        }
+        room -= s.tokens;
+        examples.push(s);
+    }
+
+    let segments: Vec<Segment> = head
+        .into_iter()
+        .chain(examples)
+        .chain(kept)
+        .chain(tail)
+        .collect();
+    let prompt: String = segments.iter().map(|s| s.text.as_str()).collect();
+    let mut stop = f.stop(&input.user_name, &input.char_name);
+    if matches!(input.reply, Reply::User) {
+        stop = f.stop(&input.char_name, &input.user_name);
+    }
+    Built {
+        tokens: segments.iter().map(|s| s.tokens).sum(),
+        prompt,
+        stop,
+        segments,
+        dropped,
+    }
+}
+
+fn seg(source: &str, text: String, count: &dyn Fn(&str) -> usize) -> Segment {
+    Segment {
+        source: source.to_string(),
+        tokens: count(&text),
+        text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(history: usize) -> Input {
+        Input {
+            format: Format::chatml(),
+            char_name: "Sera".into(),
+            user_name: "Rin".into(),
+            system_prompt: "You are {{char}}. Talk to {{user}}.".into(),
+            description: "A guardian of the forest.".into(),
+            scenario: "A clearing at dusk.".into(),
+            persona: "A traveler.".into(),
+            history: (0..history)
+                .map(|i| Turn {
+                    role: if i % 2 == 0 {
+                        Role::Character
+                    } else {
+                        Role::User
+                    },
+                    name: if i % 2 == 0 { "Sera" } else { "Rin" }.into(),
+                    text: format!("line {i}"),
+                })
+                .collect(),
+            context_length: 4096,
+            max_tokens: 256,
+            ..Input::default()
+        }
+    }
+
+    #[test]
+    fn whole_prompt_in_order() {
+        let b = build(&input(2), &estimate_tokens);
+        assert!(
+            b.prompt
+                .starts_with("<|im_start|>system\nYou are Sera. Talk to Rin.\n\nA guardian")
+        );
+        assert!(b.prompt.contains("About Rin: A traveler."));
+        let first = b.prompt.find("line 0").unwrap();
+        let second = b.prompt.find("line 1").unwrap();
+        assert!(first < second);
+        assert!(b.prompt.ends_with("<|im_start|>assistant\nSera:"));
+        assert_eq!(b.dropped, 0);
+        assert!(b.stop.contains(&"<|im_end|>".to_string()));
+    }
+
+    #[test]
+    fn oldest_history_drops_first() {
+        let mut i = input(200);
+        i.context_length = 600;
+        let b = build(&i, &estimate_tokens);
+        assert!(b.dropped > 0);
+        assert!(b.tokens <= 600 - 256, "{} tokens", b.tokens);
+        assert!(b.prompt.contains("line 199"));
+        assert!(!b.prompt.contains("line 0\n"));
+    }
+
+    #[test]
+    fn injections_sit_at_their_depth() {
+        let mut i = input(4);
+        i.injections.push(Injection {
+            source: "author's note".into(),
+            text: "[Keep it short]".into(),
+            depth: 1,
+            role: Role::System,
+        });
+        let b = build(&i, &estimate_tokens);
+        let note = b.prompt.find("[Keep it short]").unwrap();
+        assert!(b.prompt.find("line 2").unwrap() < note);
+        assert!(note < b.prompt.find("line 3").unwrap());
+        assert!(b.segments.iter().any(|s| s.source == "author's note"));
+    }
+
+    #[test]
+    fn deep_injection_with_short_history_still_appears() {
+        let mut i = input(1);
+        i.injections.push(Injection {
+            source: "author's note".into(),
+            text: "[Deep]".into(),
+            depth: 4,
+            role: Role::System,
+        });
+        let b = build(&i, &estimate_tokens);
+        assert!(b.prompt.find("[Deep]").unwrap() < b.prompt.find("line 0").unwrap());
+    }
+
+    #[test]
+    fn continue_and_impersonate() {
+        let mut i = input(2);
+        i.reply = Reply::Continue {
+            role: Role::Character,
+            name: "Sera".into(),
+            text: "She smiled and".into(),
+        };
+        let b = build(&i, &estimate_tokens);
+        assert!(b.prompt.ends_with("Sera: She smiled and"));
+        i.reply = Reply::User;
+        let b = build(&i, &estimate_tokens);
+        assert!(b.prompt.ends_with("<|im_start|>user\nRin:"));
+        assert!(b.stop.iter().any(|s| s.contains("Sera:")));
+    }
+
+    #[test]
+    fn examples_fill_leftover_room() {
+        let mut i = input(2);
+        i.examples = "<START>\n{{user}}: Hi\n{{char}}: Hello\n<START>\n{{char}}: Again".into();
+        let b = build(&i, &estimate_tokens);
+        assert!(b.prompt.contains("Rin: Hi\nSera: Hello"));
+        assert!(b.prompt.find("Again").unwrap() < b.prompt.find("line 0").unwrap());
+    }
+}
