@@ -148,3 +148,106 @@ async fn suggestions_group_similar_tags_and_remember_a_no() {
     let (s, _, _) = send(&h.app, get("/api/tags/suggestions?threshold=2", None)).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }
+
+fn import(op: &str, name: &str, tags: &[&str]) -> Request<Body> {
+    let card = json!({"spec": "chara_card_v2", "spec_version": "2.0",
+                      "data": {"name": name, "tags": tags}});
+    Request::post(format!("/api/characters/import?op_id={op}"))
+        .header(CSRF_HEADER, "1")
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from(card.to_string()))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn vocabulary_modes_decide_what_card_tags_do() {
+    let h = harness(AuthMode::Local).await;
+    let kept = h
+        .store
+        .write(rt_store::Durability::Full, |tx| {
+            let kept = rt_store::library::ensure_tag(tx, 1, "Cat Girl", false, None, None)?;
+            let gone = rt_store::library::ensure_tag(tx, 1, "nsfw", false, None, None)?;
+            rt_store::tag_rules::delete(tx, 1, &[gone])?;
+            Ok(kept)
+        })
+        .await
+        .unwrap();
+    let tags_of = |j: &Value| {
+        let mut v: Vec<i64> = j["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t.as_i64().unwrap())
+            .collect();
+        v.sort();
+        v
+    };
+
+    // suggest (the default): new tags show, and are listed for review.
+    let (s, _, j) = send(
+        &h.app,
+        import("op-voc-0001", "Ann", &["cat-girl", "NSFW", "Pirate", ""]),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let ann = j["id"].as_i64().unwrap();
+    let (_, _, review) = send(&h.app, get("/api/tags/review", None)).await;
+    assert_eq!(review["mode"], "suggest");
+    assert_eq!(review["tags"].as_array().unwrap().len(), 1, "{review}");
+    assert_eq!(review["tags"][0]["tag"]["name"], "Pirate");
+    assert_eq!(review["tags"][0]["tag"]["review"], "pending");
+    assert_eq!(review["tags"][0]["characters"], 1);
+    let pirate = review["tags"][0]["tag"]["id"].as_i64().unwrap();
+    let (_, _, view) = send(&h.app, get(&format!("/api/characters/{ann}"), None)).await;
+    assert_eq!(
+        tags_of(&view),
+        [kept, pirate],
+        "folded onto Cat Girl, NSFW dropped by its rule"
+    );
+
+    // strict: a new tag stays out of the library until approved.
+    let (s, _, _) = send(&h.app, post_local("/api/settings", json!({"op_id": "op-voc-set1", "changes": [{"scope": "user", "key": "tags.vocabulary", "value": "strict", "base_rev": 0}]}))).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, _, j) = send(&h.app, import("op-voc-0002", "Bea", &["Ninja", "pirate"])).await;
+    let bea = j["id"].as_i64().unwrap();
+    let (_, _, view) = send(&h.app, get(&format!("/api/characters/{bea}"), None)).await;
+    assert_eq!(tags_of(&view), [pirate]);
+    let (_, _, list) = send(&h.app, get("/api/characters", None)).await;
+    assert!(
+        list["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["name"] != "Ninja")
+    );
+    let (_, _, review) = send(&h.app, get("/api/tags/review", None)).await;
+    let ninja = review["tags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["tag"]["name"] == "Ninja")
+        .unwrap()["tag"]["id"]
+        .as_i64()
+        .unwrap();
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/tags/review/approve",
+            json!({"op_id": "op-voc-appr", "ids": [ninja, pirate]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["approved"], 2);
+    let (_, _, view) = send(&h.app, get(&format!("/api/characters/{bea}"), None)).await;
+    assert_eq!(tags_of(&view), [pirate, ninja]);
+    let (_, _, review) = send(&h.app, get("/api/tags/review", None)).await;
+    assert_eq!(review["tags"], json!([]));
+
+    // open: new tags are plain tags.
+    send(&h.app, post_local("/api/settings", json!({"op_id": "op-voc-set2", "changes": [{"scope": "user", "key": "tags.vocabulary", "value": "open", "base_rev": 1}]}))).await;
+    send(&h.app, import("op-voc-0003", "Cy", &["Samurai"])).await;
+    let (_, _, review) = send(&h.app, get("/api/tags/review", None)).await;
+    assert_eq!(review["mode"], "open");
+    assert_eq!(review["tags"], json!([]));
+}

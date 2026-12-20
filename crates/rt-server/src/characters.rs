@@ -419,6 +419,7 @@ pub async fn import_card(
                 reason,
             },
         )?;
+        rt_store::tag_rules::tag_card(tx, uid, id, &c.tags())?;
         if let Some(s) = &source {
             rt_store::sources::link(
                 tx,

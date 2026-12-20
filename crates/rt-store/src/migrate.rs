@@ -126,6 +126,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "embeddings",
         sql: include_str!("../migrations/0021_embeddings.sql"),
     },
+    Migration {
+        version: 22,
+        name: "tag_review",
+        sql: include_str!("../migrations/0022_tag_review.sql"),
+    },
 ];
 
 pub fn latest_version() -> u32 {

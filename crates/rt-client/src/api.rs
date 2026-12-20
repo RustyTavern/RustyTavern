@@ -581,6 +581,10 @@ pub struct TagInfo {
     pub color: Option<String>,
     pub color2: Option<String>,
     pub rev: i64,
+    /// `pending` (shown) or `hidden` while a tag from an imported card
+    /// waits for review; null once approved.
+    #[serde(default)]
+    pub review: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

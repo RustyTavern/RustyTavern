@@ -41,7 +41,7 @@ fn kind(folder: bool) -> &'static str {
 
 pub fn get(conn: &Connection, user_id: i64, id: i64) -> Result<TagView> {
     conn.query_row(
-        "SELECT id, name, kind, color, color2, rev FROM tags
+        "SELECT id, name, kind, color, color2, rev, review FROM tags
          WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
         params![id, user_id],
         |r| {
@@ -52,6 +52,7 @@ pub fn get(conn: &Connection, user_id: i64, id: i64) -> Result<TagView> {
                 color: r.get(3)?,
                 color2: r.get(4)?,
                 rev: r.get(5)?,
+                review: r.get(6)?,
             })
         },
     )

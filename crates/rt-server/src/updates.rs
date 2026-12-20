@@ -315,7 +315,19 @@ pub async fn accept(
         format!("characters/{id}/remote-update/accept"),
         move |tx| {
             let rev = sources::accept(tx, uid, id, b.base_rev, b.update_id, &b.keep, b.keep_image)?;
-            let version = library::character(tx, uid, id)?.version_id;
+            let view = library::character(tx, uid, id)?;
+            // Tags the update brought get mapped like any import; tags the
+            // character already has stay.
+            let names: Vec<&str> = view
+                .fields
+                .get("tags")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            rt_store::tag_rules::tag_card(tx, uid, id, &names)?;
+            let version = view.version_id;
             Ok((
                 json!({ "id": id, "rev": rev, "version_id": version }),
                 Some(rev),
