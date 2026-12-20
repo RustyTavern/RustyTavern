@@ -8,6 +8,8 @@
   import { app, errText } from '../../lib/app.svelte';
   import { http, qs } from '../../lib/api/http';
   import { ScopeSettings } from '../../lib/settings/scope.svelte';
+  import { BACKEND_NAMES, isChatKind } from '../../lib/api/backends';
+  import type { Connection } from '../../lib/api/types';
 
   interface Format {
     name: string;
@@ -64,7 +66,21 @@
     }
   }
 
+  // Chat services take messages, so no instruct format applies to them.
+  let connections = $state<Connection[]>([]);
+  const replyConn = $derived(connections.find((c) => c.id === app.userSettings['connection']?.value));
+  const chatConn = $derived(replyConn && isChatKind(replyConn.kind) ? replyConn : null);
+
+  const loadConnections = () => void http.get<Connection[]>('/api/connections').then((l) => (connections = l)).catch(() => undefined);
+  // Pages stay open in tabs: follow connection changes made elsewhere.
+  $effect(() =>
+    app.onAnyEvent((e) => {
+      if (e.kind === 'connection') loadConnections();
+    }),
+  );
+
   onMount(() => {
+    loadConnections();
     user.load();
     loadFormats();
     return user.follow();
@@ -164,7 +180,13 @@
   <section>
     <h2>Instruct format</h2>
     <p class="muted">How turns are wrapped for the model. Auto picks one from the model name. A character or chat can choose its own.</p>
-    <select value={current} onchange={(e) => pickFormat(e.currentTarget.value)}>
+    {#if chatConn}
+      <p class="note" role="note">
+        Replies use <b>{chatConn.name}</b> ({BACKEND_NAMES[chatConn.kind]}), which takes the chat as messages, so the instruct format is not used.
+        It applies again with a text-completion connection, and templates can still be edited below.
+      </p>
+    {/if}
+    <select value={current} disabled={!!chatConn} onchange={(e) => pickFormat(e.currentTarget.value)}>
       <option value="auto">Auto (from the model name)</option>
       {#each builtIn as f (f.name)}<option value={f.name}>{f.name}</option>{/each}
       {#each Object.keys(custom) as n (n)}<option value={n}>{n} (yours)</option>{/each}
@@ -261,6 +283,7 @@
 </div>
 
 <style>
+  .note { border-left: 3px solid var(--accent); padding: 4px 8px; background: var(--bg-2); border-radius: 4px; }
   .pf { padding: 16px; max-width: 760px; display: grid; gap: 18px; padding-bottom: calc(16px + var(--kb)); }
   h1 { margin: 0; font-size: 22px; }
   h2 { margin: 0 0 6px; font-size: 15px; }
