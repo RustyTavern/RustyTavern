@@ -1,0 +1,21 @@
+[package]
+name = "rt-client"
+description = "Client logic shared by every RustyTavern UI: API types, op queue, event cursor, tab model. No I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ts-rs = "12"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+rt-store.workspace = true
+rt-gen.workspace = true

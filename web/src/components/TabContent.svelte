@@ -1,0 +1,50 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<script lang="ts">
+  import type { TabTarget } from '../lib/api/types';
+
+  let { target, active }: { target: TabTarget; active: boolean } = $props();
+
+  // The shell paints first; the chat view (and the markdown parser it
+  // needs) and the other pages load their code when first shown (UI-13).
+  const chatId = $derived(target.kind === 'chat' ? target.id : 0);
+  const chatView = $derived(target.kind === 'chat' ? import('./chat/ChatView.svelte') : null);
+  const page = $derived.by(() => {
+    switch (target.kind) {
+      case 'settings':
+        return import('./pages/SettingsPage.svelte');
+      case 'trash':
+        return import('./pages/TrashPage.svelte');
+      case 'endpoints':
+        return import('./pages/EndpointsPage.svelte');
+      case 'connections':
+        return import('./pages/ConnectionsPage.svelte');
+      default:
+        return null;
+    }
+  });
+</script>
+
+{#if chatView && target.kind === 'chat'}
+  {#await chatView}
+    <p class="muted pad">Loading…</p>
+  {:then m}
+    <m.default id={chatId} {active} />
+  {:catch}
+    <p class="error pad">The chat could not load. Reload the app; if the server was updated, the new version will load.</p>
+  {/await}
+{:else if page}
+  {#await page}
+    <p class="muted pad">Loading…</p>
+  {:then m}
+    <div class="page"><m.default /></div>
+  {:catch}
+    <p class="error pad">This page could not load. Reload the app; if the server was updated, the new version will load.</p>
+  {/await}
+{:else}
+  <p class="muted pad">Coming in a later update.</p>
+{/if}
+
+<style>
+  .pad { padding: 16px; }
+  .page { overflow-y: auto; height: 100%; }
+</style>
