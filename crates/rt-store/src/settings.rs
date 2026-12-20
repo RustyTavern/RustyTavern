@@ -257,3 +257,12 @@ pub fn set_latest(
     let rev = current(conn, user_id, scope, key)?.map_or(0, |e| e.rev);
     set(conn, user_id, scope, key, Some(value), rev)
 }
+
+/// Users whose own (`user` scope) value for `key` is exactly `value`.
+pub fn users_with(conn: &Connection, key: &str, value: &Value) -> Result<Vec<i64>> {
+    let mut st = conn.prepare_cached(
+        "SELECT user_id FROM settings WHERE scope = 'user' AND key = ?1 AND value = ?2",
+    )?;
+    let rows = st.query_map(params![key, value.to_string()], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
