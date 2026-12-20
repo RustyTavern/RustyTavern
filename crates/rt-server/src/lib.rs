@@ -269,6 +269,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tags/delete", post(tags::delete))
         .route("/api/tags/rules", get(tags::rules))
         .route("/api/tags/suggestions", get(tags::suggestions))
+        .route("/api/tags/review", get(tags::review))
+        .route("/api/tags/review/approve", post(tags::approve))
         .route("/api/tags/suggestions/reject", post(tags::reject))
         .route("/api/tags/rules/{id}/remove", post(tags::remove_rule))
         .route("/api/tags/{id}/update", post(characters::update_tag))

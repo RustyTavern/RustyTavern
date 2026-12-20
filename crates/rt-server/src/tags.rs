@@ -237,3 +237,57 @@ pub async fn reject(
     )
     .await
 }
+
+/// `GET /api/tags/review`: the vocabulary mode and the tags from imported
+/// cards that wait for review, most used first. Merge or delete one with
+/// the usual endpoints, or approve it.
+pub async fn review(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    let (mode, tags) = state
+        .store
+        .read(move |c| {
+            Ok((
+                rt_store::tag_rules::mode(c, uid)?,
+                rt_store::tag_rules::review_list(c, uid)?,
+            ))
+        })
+        .await?;
+    Ok(Json(json!({ "mode": mode.as_str(), "tags": tags })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ApproveBody {
+    pub op_id: String,
+    pub ids: Vec<i64>,
+}
+
+/// `POST /api/tags/review/approve {op_id, ids}`: the tags become normal
+/// tags, shown everywhere.
+pub async fn approve(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    headers: HeaderMap,
+    Json(b): Json<ApproveBody>,
+) -> ApiResult<Json<Value>> {
+    if b.ids.is_empty() || b.ids.len() > MAX_TAGS {
+        return Err(ApiError::bad_request(format!(
+            "Approve 1 to {MAX_TAGS} tags at a time."
+        )));
+    }
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        "tags/review/approve".into(),
+        move |tx| {
+            let n = rt_store::tag_rules::approve(tx, uid, &b.ids)?;
+            Ok((json!({ "approved": n }), None))
+        },
+    )
+    .await
+}

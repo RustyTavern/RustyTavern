@@ -297,12 +297,17 @@ pub struct TagView {
     pub color: Option<String>,
     pub color2: Option<String>,
     pub rev: i64,
+    /// `pending` or `hidden` while a tag from an imported card waits for
+    /// review; `None` once approved.
+    #[serde(default)]
+    pub review: Option<String>,
 }
 
 pub fn tags(conn: &Connection, user_id: i64) -> Result<Vec<TagView>> {
     let mut st = conn.prepare(
-        "SELECT id, name, kind, color, color2, rev FROM tags
-         WHERE user_id = ?1 AND deleted_at IS NULL ORDER BY name",
+        "SELECT id, name, kind, color, color2, rev, review FROM tags
+         WHERE user_id = ?1 AND deleted_at IS NULL AND (review IS NULL OR review = 'pending')
+         ORDER BY name",
     )?;
     let rows = st.query_map(params![user_id], |r| {
         Ok(TagView {
@@ -312,6 +317,7 @@ pub fn tags(conn: &Connection, user_id: i64) -> Result<Vec<TagView>> {
             color: r.get(3)?,
             color2: r.get(4)?,
             rev: r.get(5)?,
+            review: r.get(6)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -326,7 +332,8 @@ pub fn list(conn: &Connection, user_id: i64) -> Result<Vec<ListEntry>> {
             "SELECT ct.character_id, ct.tag_id FROM character_tags ct
              JOIN characters c ON c.id = ct.character_id
              JOIN tags t ON t.id = ct.tag_id
-             WHERE c.user_id = ?1 AND c.deleted_at IS NULL AND t.deleted_at IS NULL",
+             WHERE c.user_id = ?1 AND c.deleted_at IS NULL AND t.deleted_at IS NULL
+               AND (t.review IS NULL OR t.review <> 'hidden')",
         )?;
         let rows = st.query_map(params![user_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         for row in rows {
@@ -484,7 +491,8 @@ pub fn character(conn: &Connection, user_id: i64, id: i64) -> Result<CharacterVi
     let mut tags: Vec<i64> = conn
         .prepare(
             "SELECT ct.tag_id FROM character_tags ct JOIN tags t ON t.id = ct.tag_id
-             WHERE ct.character_id = ?1 AND t.deleted_at IS NULL",
+             WHERE ct.character_id = ?1 AND t.deleted_at IS NULL
+               AND (t.review IS NULL OR t.review <> 'hidden')",
         )?
         .query_map(params![id], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;

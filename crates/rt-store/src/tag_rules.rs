@@ -103,6 +103,8 @@ pub struct Merged {
 /// the trash, and a rule sends their names to `into` on later imports.
 pub fn merge(conn: &Connection, user_id: i64, from: &[i64], into: i64) -> Result<Merged> {
     live_tag(conn, user_id, into)?;
+    // Choosing a tag as a merge target approves it.
+    conn.execute("UPDATE tags SET review = NULL WHERE id = ?1", params![into])?;
     let mut merged = Vec::new();
     let mut links_added = 0;
     for &id in from {
@@ -419,4 +421,140 @@ pub fn suggest_input(conn: &Connection, user_id: i64) -> Result<SuggestInput> {
         together,
         rejected,
     })
+}
+
+/// The per-user setting that picks the vocabulary mode (TAG-02).
+pub const VOCABULARY_KEY: &str = "tags.vocabulary";
+
+/// How tags that arrive with imported cards are treated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Accepted as they are; folding and saved rules still apply.
+    Open,
+    /// Accepted and shown, and listed for review (the default).
+    Suggest,
+    /// Kept out of the library until approved.
+    Strict,
+}
+
+impl Mode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Mode::Open => "open",
+            Mode::Suggest => "suggest",
+            Mode::Strict => "strict",
+        }
+    }
+}
+
+pub fn mode(conn: &Connection, user_id: i64) -> Result<Mode> {
+    let v = crate::settings::value(
+        conn,
+        user_id,
+        rt_core::settings::Scope::User,
+        VOCABULARY_KEY,
+    )?;
+    Ok(match v.as_ref().and_then(serde_json::Value::as_str) {
+        Some("open") => Mode::Open,
+        Some("strict") => Mode::Strict,
+        _ => Mode::Suggest,
+    })
+}
+
+/// Gives a character the library tags for the names its card carries:
+/// saved rules and folding first, then new tags per the vocabulary mode.
+/// Existing tags on the character stay. Returns how many links were added.
+pub fn tag_card(
+    conn: &Connection,
+    user_id: i64,
+    character_id: i64,
+    names: &[&str],
+) -> Result<usize> {
+    if names.is_empty() {
+        return Ok(0);
+    }
+    let review = match mode(conn, user_id)? {
+        Mode::Open => None,
+        Mode::Suggest => Some("pending"),
+        Mode::Strict => Some("hidden"),
+    };
+    let mut index = Index::load(conn, user_id)?;
+    let mut added = 0;
+    for name in names {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 100 {
+            continue;
+        }
+        let id = match index.resolve(name) {
+            Resolved::Drop => continue,
+            Resolved::Tag(id) => id,
+            Resolved::New => {
+                let id = index
+                    .apply(conn, name, false, None, None)?
+                    .expect("a new name resolves to a tag");
+                conn.execute(
+                    "UPDATE tags SET review = ?2 WHERE id = ?1",
+                    params![id, review],
+                )?;
+                id
+            }
+        };
+        added += library::tag_character(conn, character_id, id)? as usize;
+    }
+    if added > 0 {
+        emit(
+            conn,
+            user_id,
+            "card_tagged",
+            json!({ "character_id": character_id }),
+        )?;
+    }
+    Ok(added)
+}
+
+/// A tag waiting for review and how many live characters carry it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Pending {
+    pub tag: library::TagView,
+    pub characters: i64,
+}
+
+/// Tags from imported cards that wait for review, most used first.
+pub fn review_list(conn: &Connection, user_id: i64) -> Result<Vec<Pending>> {
+    let mut st = conn.prepare(
+        "SELECT t.id, t.name, t.kind, t.color, t.color2, t.rev, t.review,
+                (SELECT count(*) FROM character_tags ct JOIN characters c ON c.id = ct.character_id
+                  WHERE ct.tag_id = t.id AND c.deleted_at IS NULL) AS n
+         FROM tags t WHERE t.user_id = ?1 AND t.deleted_at IS NULL AND t.review IS NOT NULL
+         ORDER BY n DESC, t.name COLLATE NOCASE",
+    )?;
+    let rows = st.query_map(params![user_id], |r| {
+        Ok(Pending {
+            tag: library::TagView {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                kind: r.get(2)?,
+                color: r.get(3)?,
+                color2: r.get(4)?,
+                rev: r.get(5)?,
+                review: r.get(6)?,
+            },
+            characters: r.get(7)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Approves tags: they become normal tags, shown everywhere.
+pub fn approve(conn: &Connection, user_id: i64, ids: &[i64]) -> Result<usize> {
+    let mut n = 0;
+    for &id in ids {
+        live_tag(conn, user_id, id)?;
+        n += conn.execute(
+            "UPDATE tags SET review = NULL, rev = rev + 1 WHERE id = ?1 AND review IS NOT NULL",
+            params![id],
+        )?;
+    }
+    emit(conn, user_id, "approved", json!({ "tags": ids }))?;
+    Ok(n)
 }

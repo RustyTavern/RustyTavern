@@ -167,7 +167,12 @@ image: string | null, animated: boolean, favorite: boolean, tags: Array<number>,
 
 export type TagKind = "normal" | "folder";
 
-export type TagInfo = { id: number, name: string, kind: TagKind, color: string | null, color2: string | null, rev: number, };
+export type TagInfo = { id: number, name: string, kind: TagKind, color: string | null, color2: string | null, rev: number, 
+/**
+ * `pending` (shown) or `hidden` while a tag from an imported card
+ * waits for review; null once approved.
+ */
+review: string | null, };
 
 export type CharacterList = { total: number, characters: Array<CharacterEntry>, tags: Array<TagInfo>, };
 

@@ -193,6 +193,7 @@ fn character_list_parses() {
         color: None,
         color2: None,
         rev: 1,
+        review: Some("pending".into()),
     };
     let c: api::TagInfo = round_trip(&t);
     assert_eq!(c.kind, api::TagKind::Folder);
