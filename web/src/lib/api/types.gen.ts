@@ -282,7 +282,7 @@ body: unknown, };
 
 export type Typing = { name: string, active: boolean, };
 
-export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "tags" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" };
+export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" };
 
 export type TabSet = { tabs: Array<TabTarget>, 
 /**

@@ -28,6 +28,8 @@ pub enum TabTarget {
     },
     /// Rename, color and delete library tags.
     Tags,
+    /// Every waiting and running reply, across chats.
+    Queue,
     WorldInfo,
     Generation,
     PromptFormat,
@@ -45,6 +47,7 @@ impl TabTarget {
             TabTarget::Connections => "connections".into(),
             TabTarget::Character { id } => format!("character:{id}"),
             TabTarget::Tags => "tags".into(),
+            TabTarget::Queue => "queue".into(),
             TabTarget::WorldInfo => "world_info".into(),
             TabTarget::Generation => "generation".into(),
             TabTarget::PromptFormat => "prompt_format".into(),

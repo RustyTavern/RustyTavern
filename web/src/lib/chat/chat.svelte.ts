@@ -6,6 +6,7 @@
 
 import { ApiError, http, newOpId, qs } from '../api/http';
 import type {
+  Created,
   AddSwipe,
   Changed,
   ChatEventPayload,
@@ -300,8 +301,8 @@ export class ChatState {
 
   // ---- operations ---------------------------------------------------------
 
-  /** Sends a message. It shows at once as pending and survives a reload. */
-  send(text: string): Promise<void> {
+  /** Sends a message. It shows at once as pending and survives a reload. Resolves true once stored. */
+  send(text: string): Promise<boolean> {
     const op_id = newOpId();
     const body: SendMessage = { op_id, text };
     this.pending.push({ op_id, text });
@@ -310,10 +311,12 @@ export class ChatState {
       .then((c) => {
         this.pending = this.pending.filter((p) => p.op_id !== op_id);
         this.applyChanged(c);
+        return true;
       })
       .catch((e: unknown) => {
         const p = this.pending.find((x) => x.op_id === op_id);
         if (p) p.failed = e instanceof Error ? e.message : 'Not sent.';
+        return false;
       });
   }
 
@@ -410,6 +413,47 @@ export class ChatState {
       this.error = e instanceof Error ? e.message : String(e);
     }
     await this.reload();
+  }
+
+  /** Makes `m` the end of the chat, so the next message starts a new branch there. */
+  async branchFrom(m: Message): Promise<void> {
+    await this.moveHead(m.id, true);
+  }
+
+  /** Opens the branch through `nodeId`, at its newest message. */
+  async goTo(nodeId: number): Promise<void> {
+    await this.moveHead(nodeId, false);
+  }
+
+  private async moveHead(messageId: number, exact: boolean): Promise<void> {
+    const body: MoveHead = { op_id: newOpId(), message_id: messageId, exact };
+    try {
+      await outbox.send(this.lane, { path: `/api/chats/${this.id}/head`, body: { ...body }, label: exact ? 'Branch from here' : 'Switch branch' });
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : String(e);
+    }
+    await this.reload();
+  }
+
+  tree(): Promise<TreeNode[]> {
+    return http.get<TreeNode[]>(`/api/chats/${this.id}/tree`);
+  }
+
+  async rename(title: string): Promise<void> {
+    try {
+      const r = await http.post<{ rev: number }>(`/api/chats/${this.id}/rename`, { op_id: newOpId(), title, base_rev: this.rev });
+      this.title = title;
+      this.rev = Math.max(this.rev, r.rev);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict') await this.reload();
+      throw e;
+    }
+  }
+
+  /** Copies the chat (up to `upto` when given) into a new chat and returns its id. */
+  async duplicate(upto?: number): Promise<number> {
+    const r = await http.post<Created>(`/api/chats/${this.id}/duplicate`, { op_id: newOpId(), upto: upto ?? null });
+    return r.chat_id;
   }
 
   /** Branch navigation: moves the head to a sibling branch of `m`. */
