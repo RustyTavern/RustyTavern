@@ -6,6 +6,7 @@
 import { ApiError, NetworkError, http, newOpId, onAuthRequired, qs, setDevice } from './api/http';
 import type {
   CharacterEvent,
+  TagEvent,
   GenerationEvent,
   GenerationText,
   Message,
@@ -225,6 +226,10 @@ class App {
         library.applyEvent(e.payload as CharacterEvent);
         break;
       }
+      case 'tag': {
+        library.applyTagEvent(e.payload as TagEvent);
+        break;
+      }
       case 'generation_text': {
         const p = e.payload as GenerationText;
         knownChat(p.chat_id)?.applyText(p);
@@ -232,6 +237,17 @@ class App {
       }
       case 'trash': {
         const p = e.payload as { kind: string; id: number; action: string };
+        if (p.kind === 'tag') {
+          if (p.action !== 'restored') library.forgetTag(p.id);
+          else if (library.loaded) void library.load().catch(() => undefined);
+        }
+        if (p.kind === 'character' && library.loaded) {
+          if (p.action !== 'restored') {
+            library.characters = library.characters.filter((c) => c.id !== p.id);
+            tabs.retain(this.tabSet, (t) => !(t.kind === 'character' && t.id === p.id));
+            this.saveTabs();
+          } else void library.refresh(p.id);
+        }
         if (p.kind === 'chat') {
           void this.loadChats().then(() => {
             if (p.action === 'deleted') {
