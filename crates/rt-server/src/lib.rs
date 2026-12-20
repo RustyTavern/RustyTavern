@@ -131,6 +131,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/chats/{id}/members", post(chats::add_member))
         .route("/api/chats/{id}/members/remove", post(chats::remove_member))
         .route("/api/chats/{id}/members/update", post(chats::update_member))
+        .route("/api/chats/{id}/members/pin", post(chats::pin_member))
         .route("/api/chats/{id}/tree", get(chats::tree))
         .route("/api/chats/{id}/rename", post(chats::rename))
         .route("/api/chats/{id}/duplicate", post(chats::duplicate))
@@ -206,6 +207,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/characters/{id}/export", get(characters::export))
         .route("/api/characters/{id}/favorite", post(characters::favorite))
+        .route("/api/characters/{id}/follow", post(characters::follow))
         .route("/api/lorebooks", get(books::list).post(books::create))
         .route(
             "/api/lorebooks/import",

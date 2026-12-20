@@ -61,7 +61,11 @@ pub struct MessageView {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MemberView {
     pub character_id: i64,
+    /// The pinned version; `None` follows the character's latest.
     pub card_version_id: Option<i64>,
+    /// The character's latest version, so a client can offer "this chat
+    /// uses an older version, a newer one is available".
+    pub current_version_id: Option<i64>,
     pub name: String,
     pub position: i64,
     pub muted: bool,
@@ -518,7 +522,8 @@ pub fn members(conn: &Connection, chat_id: i64) -> Result<Vec<MemberView>> {
     let mut stmt = conn.prepare_cached(
         "SELECT cm.character_id, cm.card_version_id,
                 coalesce(v.name, cv.name, ''), cm.position, cm.muted, cm.talk_weight,
-                cm.joined_at_message_id, cm.left_at_message_id, cm.include_card
+                cm.joined_at_message_id, cm.left_at_message_id, cm.include_card,
+                ch.current_version_id
          FROM chat_members cm
          JOIN characters ch ON ch.id = cm.character_id
          LEFT JOIN card_versions v ON v.id = cm.card_version_id
@@ -536,6 +541,7 @@ pub fn members(conn: &Connection, chat_id: i64) -> Result<Vec<MemberView>> {
             joined_at_message_id: r.get(6)?,
             left_at_message_id: r.get(7)?,
             include_card: r.get(8)?,
+            current_version_id: r.get(9)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -823,7 +829,8 @@ pub fn create_chat(
         params![user_id, title, now],
     )?;
     let chat_id = conn.last_insert_rowid();
-    crate::chats::add_member(conn, chat_id, character_id, Some(version.id), 0, false)?;
+    let pin = library::pin_for(conn, user_id, character_id, version.id)?;
+    crate::chats::add_member(conn, chat_id, character_id, pin, 0, false)?;
     let mut head = None;
     if !greetings.is_empty() {
         let swipes: Vec<Vec<Part>> = greetings.into_iter().map(text_part).collect();

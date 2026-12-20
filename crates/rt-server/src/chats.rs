@@ -833,6 +833,47 @@ pub async fn remove_member(
     .await
 }
 
+#[derive(Debug, Deserialize)]
+pub struct PinBody {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub character_id: i64,
+    /// The card version this member uses from now on; `null` follows the
+    /// character's latest version.
+    pub version_id: Option<i64>,
+}
+
+/// `POST /api/chats/{id}/members/pin`: move a member to another card
+/// version (LIB-06), for example after accepting an update.
+pub async fn pin_member(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<PinBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("chat/{id}/members/pin"),
+        move |tx| {
+            let rev = rt_store::groups::pin_member(
+                tx,
+                uid,
+                id,
+                b.character_id,
+                b.base_rev,
+                b.version_id,
+            )?;
+            Ok((Rev { rev }, Some(rev)))
+        },
+    )
+    .await
+}
+
 /// `POST /api/chats/{id}/members/update`: mute, talk frequency, card in
 /// the prompt when not speaking, order.
 pub async fn update_member(

@@ -133,6 +133,38 @@ pub async fn favorite(
     .await
 }
 
+#[derive(Debug, Deserialize)]
+pub struct FollowBody {
+    pub op_id: String,
+    pub base_rev: i64,
+    /// `pin`, `latest`, or `null` for the user's default.
+    pub policy: Option<String>,
+}
+
+/// `POST /api/characters/{id}/follow`: whether new chats pin the version
+/// they start with or follow the latest (LIB-06).
+pub async fn follow(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<FollowBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("character/{id}/follow"),
+        move |tx| {
+            let rev = library::set_follow_policy(tx, uid, id, b.base_rev, b.policy.as_deref())?;
+            Ok((Rev { rev }, Some(rev)))
+        },
+    )
+    .await
+}
+
 /// Largest card file or avatar accepted; big animated cards reach tens of MB.
 pub const MAX_CARD_BYTES: usize = 64 << 20;
 
