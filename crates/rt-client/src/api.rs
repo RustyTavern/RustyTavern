@@ -731,6 +731,11 @@ pub struct GenerateRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub prompt: Option<String>,
+    /// This tab's own overrides of reply settings (`sampler.temperature`,
+    /// `max_tokens`, ...). Used for this request only, never saved.
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    #[ts(optional, type = "Record<string, unknown>")]
+    pub overrides: serde_json::Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -826,6 +831,10 @@ pub struct PreviewRequest {
     /// Ask the backend's tokenizer for the exact count (one extra request).
     #[serde(default)]
     pub exact: bool,
+    /// This tab's own overrides, as for a generation.
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    #[ts(optional, type = "Record<string, unknown>")]
+    pub overrides: serde_json::Map<String, Value>,
 }
 
 /// One labeled piece of the prompt.
