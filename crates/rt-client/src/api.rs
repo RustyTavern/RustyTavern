@@ -753,6 +753,17 @@ pub struct DismissUpdate {
     pub update_id: i64,
 }
 
+/// `POST /api/characters/{id}/watch`. Botbooru cards are never checked
+/// automatically, whatever this says.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SetWatch {
+    pub op_id: String,
+    pub watch: bool,
+    /// Days between checks, at least 1; `None` uses
+    /// `library.check_interval_days` (7 unless set).
+    pub check_interval_days: Option<f64>,
+}
+
 /// One entry of `GET /api/remote-updates`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct PendingUpdate {

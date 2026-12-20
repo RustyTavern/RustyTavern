@@ -259,3 +259,129 @@ async fn updates_wait_for_the_user_and_keep_what_they_choose() {
         .unwrap();
     assert!(broken.is_some());
 }
+
+#[tokio::test]
+async fn the_watcher_checks_due_sources_but_never_botbooru() {
+    let first = json!({"name": "Cat", "description": "a"});
+    let remote: Remote = Arc::new(Mutex::new(Some(("\"e1\"".into(), card_png(first, 1)))));
+    let sites = stand_in(remote.clone()).await;
+    let h = harness_with(AuthMode::Local, move |s| {
+        s.sites = Arc::new(sites);
+        s.fetcher = Arc::new(rt_library::Fetcher::with_pacer(Pacer::with_policy(
+            Policy {
+                min_gap: Duration::ZERO,
+                max_gap: Duration::ZERO,
+                slow_gap: Duration::ZERO,
+                slow_for: Duration::ZERO,
+            },
+        )));
+    })
+    .await;
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/characters/import-url",
+            json!({"op_id": "op-wat-0001", "url": "https://chub.ai/characters/ann/cat"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let chub = j["id"].as_i64().unwrap();
+    // A Botbooru-linked character, without contacting Botbooru.
+    let booru = h
+        .store
+        .write(rt_store::Durability::Full, move |tx| {
+            let (id, _) = rt_store::library::create_blank(
+                tx,
+                1,
+                json!({"name": "Bea"}).as_object().unwrap().clone(),
+            )?;
+            tx.execute(
+                "INSERT INTO sources (character_id, kind, remote_id, url, last_checked, created_at)
+                 VALUES (?1, 'botbooru', '5', 'https://botbooru.com/character/5', 0, 0)",
+                [id],
+            )?;
+            Ok(id)
+        })
+        .await
+        .unwrap();
+    let last_checked = |id: i64| {
+        let store = h.store.clone();
+        async move {
+            store
+                .read(move |c| {
+                    Ok(c.query_row(
+                        "SELECT last_checked FROM sources WHERE character_id = ?1",
+                        [id],
+                        |r| r.get::<_, i64>(0),
+                    )?)
+                })
+                .await
+                .unwrap()
+        }
+    };
+    let age = |id: i64, days: i64| {
+        let store = h.store.clone();
+        async move {
+            store
+                .write(rt_store::Durability::Full, move |tx| {
+                    tx.execute(
+                        "UPDATE sources SET last_checked = last_checked - ?2 WHERE character_id = ?1",
+                        [id, days * 86_400],
+                    )?;
+                    Ok(())
+                })
+                .await
+                .unwrap()
+        }
+    };
+
+    // Just imported: nothing is due.
+    assert_eq!(crate::updates::watch_once(&h.state).await, 0);
+
+    // A week later the Chub card is checked and its change found; the
+    // Botbooru one, overdue since forever, is left alone.
+    *remote.lock().unwrap() = Some((
+        "\"e2\"".into(),
+        card_png(json!({"name": "Cat", "description": "b"}), 1),
+    ));
+    age(chub, 7).await;
+    assert_eq!(crate::updates::watch_once(&h.state).await, 1);
+    assert_eq!(last_checked(booru).await, 0);
+    let (_, _, v) = send(&h.app, get(&format!("/api/characters/{chub}"), None)).await;
+    assert!(v["source"]["update_id"].is_i64(), "{v}");
+    assert_eq!(crate::updates::watch_once(&h.state).await, 0);
+
+    // Your own interval, never under a day; opting out stops checks.
+    let watch = |op: &'static str, body: Value| {
+        let mut body = body;
+        body["op_id"] = json!(op);
+        post_local(&format!("/api/characters/{chub}/watch"), body)
+    };
+    let (s, _, _) = send(
+        &h.app,
+        watch(
+            "op-wat-0002",
+            json!({"watch": true, "check_interval_days": 0.5}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _, j) = send(
+        &h.app,
+        watch(
+            "op-wat-0003",
+            json!({"watch": true, "check_interval_days": 2}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    age(chub, 2).await;
+    assert_eq!(crate::updates::watch_once(&h.state).await, 1);
+    let (s, _, _) = send(&h.app, watch("op-wat-0004", json!({"watch": false}))).await;
+    assert_eq!(s, StatusCode::OK);
+    age(chub, 30).await;
+    assert_eq!(crate::updates::watch_once(&h.state).await, 0);
+    let (_, _, v) = send(&h.app, get(&format!("/api/characters/{chub}"), None)).await;
+    assert_eq!(v["source"]["watch"], false);
+}
