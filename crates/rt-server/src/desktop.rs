@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Runs the server behind the desktop window (UI-01, UI-15).
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+
+use anyhow::Context;
+use rt_desktop::{Engine, Options, QuitHandle, Url};
+use rt_store::Store;
+
+use crate::Server;
+
+#[derive(Debug, clap::Args)]
+pub struct WindowArgs {
+    /// Engine for the desktop window: "servo" (the default when installed)
+    /// or "system" (the operating system's webview).
+    #[arg(long, env = "RUSTYTAVERN_WEBVIEW", value_parser = parse_engine)]
+    webview: Option<Engine>,
+
+    /// Start with only the tray icon; open the window from there.
+    #[arg(long)]
+    start_hidden: bool,
+
+    /// Show the window without taking keyboard focus. For tests and scripts.
+    #[arg(long, hide = true)]
+    no_focus: bool,
+
+    /// Servo window only: save a PNG of the first page once it has loaded.
+    /// For smoke tests.
+    #[arg(long, hide = true)]
+    screenshot: Option<PathBuf>,
+}
+
+fn parse_engine(s: &str) -> Result<Engine, String> {
+    s.parse()
+}
+
+pub fn run(
+    rt: &tokio::runtime::Runtime,
+    store: Store,
+    host: IpAddr,
+    port: u16,
+    data_dir: &Path,
+    args: WindowArgs,
+) -> anyhow::Result<()> {
+    let server = rt.block_on(Server::bind(store, host, port))?;
+    let url = window_url(server.local_addr()?);
+    let quit = QuitHandle::new();
+
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let mut serving = {
+        let quit = quit.clone();
+        rt.spawn(async move {
+            let result = server
+                .serve(async {
+                    let _ = stop_rx.await;
+                })
+                .await;
+            // The window shows nothing without the server.
+            quit.quit();
+            result
+        })
+    };
+    {
+        let quit = quit.clone();
+        rt.spawn(async move {
+            if tokio::signal::ctrl_c().await.is_ok() {
+                quit.quit();
+            }
+        });
+    }
+
+    let options = Options {
+        url: url.clone(),
+        engine: args.webview,
+        title: "RustyTavern".into(),
+        profile_dir: data_dir.join("desktop"),
+        start_hidden: args.start_hidden,
+        no_focus: args.no_focus,
+        screenshot: args.screenshot,
+    };
+    match rt_desktop::run(&options, &quit) {
+        Ok(()) => {}
+        Err(e @ rt_desktop::Error::NotInstalled(_)) => {
+            let _ = stop_tx.send(());
+            let _ = rt.block_on(serving);
+            return Err(e.into());
+        }
+        Err(e) if quit.is_requested() => {
+            tracing::warn!(error = %e, "the desktop window ended while shutting down");
+        }
+        Err(e) => {
+            // The browser is always the fallback: keep serving.
+            tracing::error!(error = %e, %url, "no desktop window; still serving for browsers");
+            rt_desktop::show_message(&format!(
+                "{e}\n\nRustyTavern is still running: open {url} in a browser. \
+                 Stop it with Ctrl+C in its terminal."
+            ));
+            let ended = rt.block_on(async {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => None,
+                    r = &mut serving => Some(r),
+                }
+            });
+            if let Some(r) = ended {
+                return joined(r);
+            }
+        }
+    }
+
+    let _ = stop_tx.send(());
+    joined(rt.block_on(serving))
+}
+
+fn joined(r: Result<anyhow::Result<()>, tokio::task::JoinError>) -> anyhow::Result<()> {
+    r.context("the server task failed")?
+}
+
+/// The address the window loads. A server listening on every interface is
+/// reached locally through loopback.
+fn window_url(addr: SocketAddr) -> Url {
+    let ip = match addr.ip() {
+        IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        ip => ip,
+    };
+    Url::parse(&format!("http://{}/", SocketAddr::new(ip, addr.port())))
+        .expect("a socket address always forms a valid URL")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_url_uses_loopback_for_wildcard_listeners() {
+        let u = |s: &str| window_url(s.parse().unwrap()).to_string();
+        assert_eq!(u("127.0.0.1:8800"), "http://127.0.0.1:8800/");
+        assert_eq!(u("0.0.0.0:8800"), "http://127.0.0.1:8800/");
+        assert_eq!(u("[::]:9000"), "http://[::1]:9000/");
+        assert_eq!(u("192.168.1.20:8800"), "http://192.168.1.20:8800/");
+    }
+}

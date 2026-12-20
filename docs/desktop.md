@@ -1,0 +1,44 @@
+# Desktop window
+
+Running `rustytavern` starts the server and opens a desktop window onto it. The window is only a frame around the same web UI that browsers and phones use; the server owns all data.
+
+## Engines
+
+| Engine | What draws the window | When it is used |
+|---|---|---|
+| Servo | `rustytavern-servo`, a separate program shipped next to `rustytavern` | Default whenever that program is installed (release builds) |
+| System webview | WebView2 (Windows), WKWebView (macOS), WebKitGTK (Linux), built into `rustytavern` | When Servo is not installed (dev builds), when picked with `--webview=system`, or automatically when Servo cannot start |
+
+Pick one with `--webview=servo|system` or the `RUSTYTAVERN_WEBVIEW` environment variable. If Servo fails to start, or stops within 30 seconds of starting, the window switches to the system webview and says why.
+
+**Why Servo is a separate program.** Servo links its own, older SQLite, and Cargo allows only one SQLite per program, so Servo cannot be built into the server binary. Running it as its own process has two side benefits: a Servo crash never takes the server down, and Servo upgrades never have to agree with the server's dependency versions. `rustytavern` starts it, talks to it over standard input and output (`crates/rt-servo-host/src/main.rs` describes the protocol), and it quits when its standard input closes, so it never outlives the server.
+
+## Tray icon and closing
+
+Closing the window hides it; the server keeps running so phones and browsers stay connected. The tray icon brings the window back (left click, or "Open RustyTavern"), opens the same address in your browser, or quits. Where no tray is available, closing the window quits.
+
+Other options:
+
+- `--start-hidden`: start with only the tray icon, for example from a login item.
+- `--headless`: no window at all; open the address in any browser. See [docker.md](docker.md) for the server-only image.
+
+If the window cannot open at all, RustyTavern keeps serving and shows the address to open in a browser.
+
+## Where window data lives
+
+Each engine keeps its cache, cookies and local storage under `data/desktop/` (`servo/` and `system/`), never next to the executable or in a browser profile.
+
+## Building
+
+```
+cargo build -p rt-server                    # rustytavern with the system webview
+cargo build --release --manifest-path crates/rt-servo-host/Cargo.toml --target-dir target/servo-host
+```
+
+The second command builds `rustytavern-servo` (a first build takes a long time; Servo is large). Put it next to `rustytavern`, or point `RUSTYTAVERN_SERVO_HOST` at it, to use Servo in a dev build. Linux needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` to build the system webview.
+
+## Known limits
+
+- In the Servo window, `<select>` pickers use a native menu on Windows only; on macOS and Linux they do not open yet. The web UI should use its own dropdown component.
+- `window.prompt()` returns `null` in the Servo window. `alert()` and `confirm()` use native message boxes, and file inputs use the native file picker.
+- Only Windows has been run so far. The release workflow builds macOS and Linux; they need a manual check before each release.
