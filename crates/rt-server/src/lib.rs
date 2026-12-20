@@ -165,6 +165,7 @@ pub fn router(state: AppState) -> Router {
             post(connections::count_tokens),
         )
         .route("/api/chats/{id}/generate", post(generate::generate))
+        .route("/api/chats/{id}/prompt", post(generate::preview))
         .route("/api/generations", get(generate::queue))
         .route("/api/generations/{id}", get(generate::get_one))
         .route("/api/generations/{id}/cancel", post(generate::cancel))
