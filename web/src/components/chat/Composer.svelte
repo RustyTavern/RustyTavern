@@ -11,10 +11,11 @@
     onsend: (text: string) => void;
     ongenerate: (kind: 'new' | 'continue' | 'impersonate') => void;
     onstop: () => void;
+    oninspect: () => void;
     /** A reply is queued or being written for this chat. */
     busy?: boolean;
   }
-  let { chatId, draftKey, onsend, ongenerate, onstop, busy = false }: Props = $props();
+  let { chatId, draftKey, onsend, ongenerate, onstop, oninspect, busy = false }: Props = $props();
 
   let text = $state('');
   let restored = $state(false);
@@ -66,6 +67,7 @@
       <div class="menu" role="menu">
         <button role="menuitem" onclick={() => ((menu = false), ongenerate('continue'))}>Continue the last reply</button>
         <button role="menuitem" onclick={() => ((menu = false), ongenerate('impersonate'))}>Write my reply for me</button>
+        <button role="menuitem" onclick={() => ((menu = false), oninspect())}>See and edit the prompt…</button>
       </div>
     {/if}
   </div>

@@ -154,3 +154,14 @@ fn connection_view_parses() {
     assert_eq!(c.caps.context_length, Some(8192));
     assert_eq!(c.caps.models, ["a", "b"]);
 }
+
+#[test]
+fn prompt_segment_parses() {
+    let s = rt_prompt::Segment {
+        source: "system".into(),
+        text: "hi".into(),
+        tokens: 1,
+    };
+    let c: api::Segment = round_trip(&s);
+    assert_eq!(c.source, "system");
+}

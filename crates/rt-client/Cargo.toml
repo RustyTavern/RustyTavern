@@ -19,3 +19,4 @@ workspace = true
 [dev-dependencies]
 rt-store.workspace = true
 rt-gen.workspace = true
+rt-prompt.workspace = true

@@ -8,6 +8,7 @@
   import Composer from './Composer.svelte';
   import MessageBody from './MessageBody.svelte';
   import MessageRow from './MessageRow.svelte';
+  import PromptInspector from './PromptInspector.svelte';
   import TypingIndicator from './TypingIndicator.svelte';
 
   let { id, active }: { id: number; active: boolean } = $props();
@@ -31,10 +32,12 @@
 
   const gen = $derived(chat.gen);
 
-  async function ask(kind: 'new' | 'swipe' | 'continue' | 'impersonate', target?: number) {
+  let inspecting = $state(false);
+
+  async function ask(kind: 'new' | 'swipe' | 'continue' | 'impersonate', target?: number, prompt?: string) {
     chat.genError = null;
     try {
-      await queue.generate(chat.id, kind, target);
+      await queue.generate(chat.id, kind, target, prompt);
       if (kind !== 'impersonate') list?.scrollToBottom();
     } catch (e) {
       chat.genError = errText(e);
@@ -138,8 +141,12 @@
        phone keyboard does not cover the edit box (UI-12). -->
   {#if editingId === null}
     <div class="composer-wrap">
-      <Composer chatId={id} draftKey={`chat:${id}`} onsend={send} ongenerate={(k) => ask(k)} onstop={stop} busy={!!gen} />
+      <Composer chatId={id} draftKey={`chat:${id}`} onsend={send} ongenerate={(k) => ask(k)} onstop={stop} oninspect={() => (inspecting = true)} busy={!!gen} />
     </div>
+  {/if}
+
+  {#if inspecting}
+    <PromptInspector chatId={id} onclose={() => (inspecting = false)} onsend={(k, p) => ((inspecting = false), ask(k, undefined, p))} />
   {/if}
 
   {#if conflict}
