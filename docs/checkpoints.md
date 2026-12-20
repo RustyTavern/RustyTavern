@@ -44,7 +44,9 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 
 ## JSONL destination
 
+- [ ] Ticking the option writes nothing until the folder is confirmed with Start writing.
 - [ ] Turned on with a scratch folder: every chat is written, and status counts match the files on disk.
+- [ ] A new message or reply shows as not yet written, then reaches the file within seconds.
 - [ ] SillyTavern opens a written chat and shows the same messages and swipes.
 - [ ] Changing the folder, or turning it off and on, rewrites all chats in the new place.
 - [ ] Only after the above: point it at the live SillyTavern chats folder, if wanted.
