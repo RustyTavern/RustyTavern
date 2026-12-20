@@ -5,14 +5,20 @@
 use unicode_normalization::UnicodeNormalization;
 
 /// The key two tag names fold on: NFKC, lowercase, with spaces, hyphens,
-/// underscores, dots and slashes removed. "Cat Girl", "cat-girl" and
+/// underscores, dots, slashes, apostrophes and backticks removed (the same
+/// folding Tag Merger uses, so its saved rules line up). "Cat Girl", "cat-girl" and
 /// "CATGIRL" share a key; "cat" and "cats" do not (plurals are only ever
 /// suggested).
 pub fn key(name: &str) -> String {
     name.nfkc()
         .flat_map(char::to_lowercase)
         .filter(|c| {
-            !c.is_whitespace() && !matches!(c, '-' | '_' | '.' | '/' | '\u{2010}'..='\u{2015}')
+            !c.is_whitespace()
+                && !matches!(
+                    c,
+                    '-' | '_' | '.' | '/' | '\\' | '\'' | '`' | '\u{b7}' | '\u{2019}' | '\u{2010}'
+                        ..='\u{2015}'
+                )
         })
         .collect()
 }
@@ -53,6 +59,7 @@ mod tests {
         assert_eq!(key("Ｃａｔ　Ｇｉｒｌ"), "catgirl");
         assert_eq!(key("Sci-Fi / Space"), "scifispace");
         assert_ne!(key("cat"), key("cats"));
+        assert_eq!(key("Don\u{2019}t\u{b7}Stop"), "dontstop");
     }
 
     #[test]
