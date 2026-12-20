@@ -6,7 +6,7 @@
 import type { TabSet, TabTarget } from './api/types';
 
 export function tabKey(t: TabTarget): string {
-  return t.kind === 'chat' ? `chat:${t.id}` : t.kind;
+  return t.kind === 'chat' || t.kind === 'character' ? `${t.kind}:${t.id}` : t.kind;
 }
 
 export function emptyTabs(): TabSet {
