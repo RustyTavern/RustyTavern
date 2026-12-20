@@ -17,6 +17,7 @@ use servo::{
 };
 use tracing::warn;
 use url::Url;
+mod noactivate { include!("../../noactivate.rs"); }
 use webrender_api::units::{DevicePixel, DevicePoint};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -68,9 +69,12 @@ impl ApplicationHandler<WakerEvent> for App {
                 .display_handle()
                 .expect("Failed to get display handle");
             let window = event_loop
-                .create_window(Window::default_attributes().with_title("spike-servo").with_inner_size(PhysicalSize::new(1280u32, 900u32)))
+                .create_window(Window::default_attributes().with_title("spike-servo").with_active(false).with_visible(false).with_inner_size(PhysicalSize::new(1280u32, 900u32)))
                 .expect("Failed to create winit Window");
             let window_handle = window.window_handle().expect("Failed to get window handle");
+            if let winit::raw_window_handle::RawWindowHandle::Win32(h) = window_handle.as_raw() {
+                noactivate::show_without_focus(h.hwnd.get());
+            }
 
             let rendering_context = Rc::new(
                 WindowRenderingContext::new(display_handle, window_handle, window.inner_size())
