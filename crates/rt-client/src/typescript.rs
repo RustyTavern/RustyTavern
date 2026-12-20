@@ -25,6 +25,7 @@ fn render() -> String {
         Outcome, ApiErrorBody, Login, Me,
         Event, Since,
         Entry, ScopeView, Resolved, SettingChange, SetSettings, SetResult, SettingEvent,
+        QuickReply, ImportQuickReplies, QuickRepliesImported,
         TrashKind, TrashItem, TrashTarget,
         Approval, ApproveEndpoint, RevokeEndpoint,
         Device, Reach, DeviceList, PairingCode, ClaimPairing, RevokeDevice, DeviceEvent,

@@ -161,6 +161,10 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/settings/resolve", get(settings::resolve))
         .route(
+            "/api/quick-replies/import",
+            post(settings::import_quick_replies),
+        )
+        .route(
             "/api/settings/snapshots",
             get(safemode::list_snapshots).post(safemode::take_snapshot),
         )

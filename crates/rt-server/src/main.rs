@@ -317,6 +317,13 @@ async fn import_st(store: &Store, path: &std::path::Path, user: &str) -> anyhow:
             c.imported, c.updated, c.unchanged
         );
     }
+    let q = &report.quick_replies;
+    if q.imported + q.unchanged > 0 {
+        println!(
+            "Quick replies: {} new, {} unchanged. {} of the new ones are slash commands; they run only when every command in them is built in, and are shown as not runnable otherwise.",
+            q.imported, q.unchanged, report.quick_reply_commands
+        );
+    }
     for n in &report.notes {
         println!("  Note, {}: {}", n.path, n.reason);
     }

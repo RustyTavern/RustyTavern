@@ -54,6 +54,53 @@ export type SetResult = { revs: Array<number>, };
 
 export type SettingEvent = { scope: string, key: string, value: unknown, rev: number, };
 
+export type QuickReply = { label: string, 
+/**
+ * What the button sends, or a slash command when it starts with `/`.
+ */
+text: string, 
+/**
+ * Hover text.
+ */
+title?: string, 
+/**
+ * Position among the buttons of its scope, lowest first.
+ */
+order: number, 
+/**
+ * False puts the text in the message box instead of sending it.
+ */
+send: boolean, 
+/**
+ * Kept, but not shown by the message box.
+ */
+hidden?: boolean, 
+/**
+ * `st` for an entry imported from a SillyTavern Quick Reply set.
+ */
+origin?: string, 
+/**
+ * The set an imported entry came from.
+ */
+set?: string, 
+/**
+ * SillyTavern fields with no equivalent here (run on startup and the
+ * like). Kept for export; never acted on.
+ */
+st?: Record<string, unknown>, };
+
+export type ImportQuickReplies = { op_id: string, scope: string, 
+/**
+ * The set as SillyTavern exported it.
+ */
+set: unknown, name?: string, };
+
+export type QuickRepliesImported = { name: string, imported: number, unchanged: number, 
+/**
+ * Imported entries that start with a slash command.
+ */
+commands: number, skipped: Array<string>, };
+
 export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "persona" | "preset" | "connection";
 
 export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };

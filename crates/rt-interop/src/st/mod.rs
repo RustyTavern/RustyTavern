@@ -11,6 +11,7 @@
 pub mod chats;
 pub mod documents;
 pub mod export;
+pub mod quick_replies;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -97,6 +98,10 @@ pub struct Report {
     pub lorebooks: Counts,
     pub personas: Counts,
     pub presets: Counts,
+    /// Quick Reply entries brought in as global quick-reply buttons.
+    pub quick_replies: Counts,
+    /// How many of those start with a slash command.
+    pub quick_reply_commands: usize,
     pub skipped: Vec<Skipped>,
     /// Things that were imported, but differently than a user might expect.
     pub notes: Vec<Skipped>,
@@ -111,6 +116,7 @@ pub async fn import_all(
     let mut report = import_characters(store, user_id, folder).await?;
     chats::import_chats(store, user_id, folder, &mut report).await?;
     documents::import_documents(store, user_id, folder, &mut report).await?;
+    quick_replies::import_quick_replies(store, user_id, folder, &mut report).await?;
     Ok(report)
 }
 
