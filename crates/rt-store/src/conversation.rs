@@ -66,6 +66,7 @@ pub struct MemberView {
     pub position: i64,
     pub muted: bool,
     pub talk_weight: f64,
+    pub include_card: bool,
     pub joined_at_message_id: Option<i64>,
     pub left_at_message_id: Option<i64>,
 }
@@ -434,11 +435,11 @@ pub fn swipe(
     Ok(parts)
 }
 
-fn members(conn: &Connection, chat_id: i64) -> Result<Vec<MemberView>> {
+pub fn members(conn: &Connection, chat_id: i64) -> Result<Vec<MemberView>> {
     let mut stmt = conn.prepare_cached(
         "SELECT cm.character_id, cm.card_version_id,
                 coalesce(v.name, cv.name, ''), cm.position, cm.muted, cm.talk_weight,
-                cm.joined_at_message_id, cm.left_at_message_id
+                cm.joined_at_message_id, cm.left_at_message_id, cm.include_card
          FROM chat_members cm
          JOIN characters ch ON ch.id = cm.character_id
          LEFT JOIN card_versions v ON v.id = cm.card_version_id
@@ -455,6 +456,7 @@ fn members(conn: &Connection, chat_id: i64) -> Result<Vec<MemberView>> {
             talk_weight: r.get(5)?,
             joined_at_message_id: r.get(6)?,
             left_at_message_id: r.get(7)?,
+            include_card: r.get(8)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -819,8 +821,8 @@ pub fn duplicate(
     )?;
     conn.execute(
         "INSERT INTO chat_members (chat_id, character_id, card_version_id, position, muted,
-            talk_weight)
-         SELECT ?2, character_id, card_version_id, position, muted, talk_weight
+            talk_weight, include_card)
+         SELECT ?2, character_id, card_version_id, position, muted, talk_weight, include_card
          FROM chat_members WHERE chat_id = ?1",
         params![chat_id, new_chat],
     )?;

@@ -218,6 +218,8 @@ pub enum SendAs {
     User,
     System,
     Narrator,
+    /// Write as a member of the chat (`character_id`).
+    Character,
 }
 
 #[derive(Debug, Deserialize)]
@@ -230,6 +232,8 @@ pub struct SendBody {
     pub send_as: SendAs,
     /// Speak as this persona instead of the chat's own.
     pub persona_id: Option<i64>,
+    /// With `send_as: character`, the member who speaks.
+    pub character_id: Option<i64>,
 }
 
 /// `POST /api/chats/{id}/messages`: the user sends a message.
@@ -265,6 +269,20 @@ pub async fn send(
                 }
                 SendAs::System => (AuthorKind::System, "System".to_string(), None),
                 SendAs::Narrator => (AuthorKind::Narrator, "Narrator".to_string(), None),
+                SendAs::Character => {
+                    let who = b.character_id.ok_or_else(|| {
+                        rt_store::StoreError::Invalid(
+                            "say which member to send as (character_id)".into(),
+                        )
+                    })?;
+                    let member = conv::members(tx, id)?
+                        .into_iter()
+                        .find(|m| m.character_id == who && m.left_at_message_id.is_none())
+                        .ok_or_else(|| {
+                            rt_store::StoreError::NotFound(format!("Character {who} in chat {id}"))
+                        })?;
+                    (AuthorKind::Character, member.name, None)
+                }
             };
             let changed = conv::append(
                 tx,
@@ -720,6 +738,132 @@ pub async fn persona_avatar(
             )?;
             let rev = view.rev;
             Ok((json!(view), Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GroupBody {
+    pub op_id: String,
+    pub character_ids: Vec<i64>,
+    pub title: Option<String>,
+}
+
+/// `POST /api/chats/group`: start a group chat.
+pub async fn create_group(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    headers: HeaderMap,
+    Json(b): Json<GroupBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        "chats/new-group".into(),
+        move |tx| {
+            let created =
+                rt_store::groups::create_group_chat(tx, uid, &b.character_ids, b.title.as_deref())?;
+            let rev = created.rev;
+            Ok((created, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MemberBody {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub character_id: i64,
+    pub muted: Option<bool>,
+    pub talk_weight: Option<f64>,
+    pub include_card: Option<bool>,
+    pub position: Option<i64>,
+}
+
+/// `POST /api/chats/{id}/members`: add a character. A solo chat becomes a
+/// group chat and keeps its history.
+pub async fn add_member(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<MemberBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("chat/{id}/members/add"),
+        move |tx| {
+            let rev = rt_store::groups::add_member(tx, uid, id, b.character_id, b.base_rev)?;
+            Ok((Rev { rev }, Some(rev)))
+        },
+    )
+    .await
+}
+
+/// `POST /api/chats/{id}/members/remove`: a member leaves; their messages
+/// stay.
+pub async fn remove_member(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<MemberBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("chat/{id}/members/remove"),
+        move |tx| {
+            let rev = rt_store::groups::remove_member(tx, uid, id, b.character_id, b.base_rev)?;
+            Ok((Rev { rev }, Some(rev)))
+        },
+    )
+    .await
+}
+
+/// `POST /api/chats/{id}/members/update`: mute, talk frequency, card in
+/// the prompt when not speaking, order.
+pub async fn update_member(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<MemberBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("chat/{id}/members/update"),
+        move |tx| {
+            let rev = rt_store::groups::update_member(
+                tx,
+                uid,
+                id,
+                b.character_id,
+                b.base_rev,
+                &rt_store::groups::MemberPatch {
+                    muted: b.muted,
+                    talk_weight: b.talk_weight,
+                    include_card: b.include_card,
+                    position: b.position,
+                },
+            )?;
+            Ok((Rev { rev }, Some(rev)))
         },
     )
     .await
