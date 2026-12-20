@@ -1,0 +1,261 @@
+# RustyTavern Feature List (draft v0.1)
+
+What RustyTavern should do, where each idea comes from, and when. Design details are in `ARCHITECTURE.md`. Each row becomes a GitHub issue with the same ID.
+
+Nothing here is copied code. "Inspired by" names where a feature idea was seen, so credit is clear.
+
+## Priorities and milestones
+
+| Priority | Meaning | Milestone |
+|---|---|---|
+| **P0** | Needed for the first usable version | M0 Foundation, M1 First usable |
+| **P1** | Right after; part of the core promise | M2 Library and tags, M3 Memory |
+| **P2** | Planned, after the core is solid | M4 Extensions and tools, Later |
+| **P3** | Ideas; revisit when someone asks | Later |
+
+Sources: **ST** SillyTavern, **VB** ST's Vibely branch, **RA** RisuAI, **AG** Agnai, **OT** Otaku, **LA** LettuceAI, **TT** TauriTavern, **KL** KoboldAI Lite, **OW** Open WebUI / LibreChat, **EXT** a popular ST extension (named), **OWN** the owner's plugins and PRs, **NEW** our own.
+
+## 1. Chat
+
+| ID | Feature | P | M | Inspired by |
+|---|---|---|---|---|
+| CHAT-01 | Send, edit, delete messages; edit any message inline | P0 | M1 | ST |
+| CHAT-02 | Swipes (alternate replies), keep tool calls when swiping | P0 | M1 | ST, VB |
+| CHAT-03 | Branches: branch from any message, switch branches, branch tree view | P0 | M1 | ST, OW, EXT Timelines |
+| CHAT-04 | Continue, impersonate, regenerate, stop | P0 | M1 | ST |
+| CHAT-05 | Multiple chats per character, chat list with search, rename, duplicate | P0 | M1 | ST |
+| CHAT-06 | Personas with avatar, description, pronouns; quick switch from the input box | P0 | M1 | ST, EXT Quick Persona, EXT Pronouns |
+| CHAT-07 | Markdown rendering, live markdown preview while typing | P0 | M1 | ST, OWN Live Markdown |
+| CHAT-08 | Reasoning / thinking blocks, collapsible | P0 | M1 | ST |
+| CHAT-09 | Unsent input saved per tab and device | P0 | M1 | NEW |
+| CHAT-10 | Swipe manager: delete all but this swipe, preview and reroll earlier messages without losing later ones | P1 | M2 | EXT Echoes, EXT all-but-this-swipe, EXT deep-swipe |
+| CHAT-11 | Chat folders and collections, per-character chat organization | P1 | M2 | EXT Chat Folders, EXT Chat Collections, EXT Too-Many-Chats |
+| CHAT-12 | Full-text and semantic search across all chats | P1 | M2 | OW, NEW |
+| CHAT-13 | Message collapse for long messages, bookmarks | P2 | Later | EXT Message Collapser, ST |
+| CHAT-14 | Chat cleanup: find empty, tiny and duplicate chats and characters | P1 | M2 | OWN Chat Cleaner, EXT Duplicate Finder |
+| CHAT-15 | Nicknames for characters and personas | P2 | Later | EXT Nicknames |
+| CHAT-16 | Out-of-character questions to the model without polluting the chat | P2 | Later | EXT direct-ask |
+| CHAT-17 | Idle / proactive messages from the character after inactivity | P3 | Later | EXT Idle, LA |
+
+## 2. Group chats
+
+| ID | Feature | P | M | Inspired by |
+|---|---|---|---|---|
+| GRP-01 | Group chats with several characters | P0 | M1 | ST, AG |
+| GRP-02 | Turn order: natural, list, random, manual picker; send as a member | P0 | M1 | ST, EXT Group SendAs |
+| GRP-03 | Per-member mute, talk frequency, card in prompt when not speaking | P0 | M1 | ST |
+| GRP-04 | Convert a solo chat into a group, keeping history; members join and leave mid-chat | P0 | M1 | OWN request |
+| GRP-05 | Group greetings and group scenario override | P1 | M2 | EXT Group Greetings, ST |
+| GRP-06 | Narrator as a member | P2 | Later | RA, MemoryBooks narrator mode |
+
+## 3. Connections and generation
+
+| ID | Feature | P | M | Inspired by |
+|---|---|---|---|---|
+| GEN-01 | Server-owned generation, tokens saved every 250 ms, survives disconnects | P0 | M1 | OWN Stream Keeper |
+| GEN-02 | Generation queue per connection with reorder, cancel, bump; queue panel | P0 | M1 | OWN request |
+| GEN-03 | One Connections list, no API-type split; backend probing for capabilities | P0 | M1 | OWN request |
+| GEN-04 | KoboldCpp connection (text completion, samplers, token counting) | P0 | M1 | ST |
+| GEN-05 | Ollama connection (native API, keep-alive, context size, no surprise reloads) | P0 | M1 | ST, OWN ollama-lore-server |
+| GEN-06 | OpenAI-compatible, OpenRouter, Anthropic, Gemini, llama.cpp server | P1 | M2 | ST |
+| GEN-07 | Connection profiles locked to character, group or chat | P1 | M2 | ST, EXT Character Locks |
+| GEN-08 | Notifications when a reply finishes in another tab; unread markers; web push | P1 | M2 | EXT Push Notifications, EXT MYTURN |
+| GEN-09 | Parameter randomizer, quick context-size buttons, custom sliders | P3 | Later | EXT Randomizer, EXT Quick Context, EXT Custom Sliders |
+| GEN-10 | More backends: NovelAI, AI Horde, Mistral, DeepSeek, xAI, Groq, vLLM, TabbyAPI | P2 | Later | ST |
+| GEN-11 | Token usage and cost stats per chat and connection | P2 | Later | EXT TokenUsage, ST stats |
+
+## 4. Prompting and lore
+
+| ID | Feature | P | M | Inspired by |
+|---|---|---|---|---|
+| PRM-01 | Prompt builder: system prompt, card fields, persona, history, author's note, depth injections | P0 | M1 | ST |
+| PRM-02 | Instruct and context templates, auto-picked per model with override | P0 | M1 | ST |
+| PRM-03 | Macros (`{{char}}`, `{{user}}`, random, roll, time, variables) | P0 | M1 | ST |
+| PRM-04 | World Info / lorebooks: keywords, regex, recursion, depth, order, budget | P0 | M1 | ST |
+| PRM-05 | Prompt inspector: see and edit the exact request before sending | P0 | M1 | EXT Prompt Inspector |
+| PRM-06 | Presets (import ST presets), preset organization with sections and dropdowns | P1 | M2 | ST, EXT NemoPresetExt |
+| PRM-07 | Regex scripts on input, output and prompt | P1 | M2 | ST |
+| PRM-08 | Show which lore entries fired for each reply | P1 | M2 | EXT World Info Info |
+| PRM-09 | Lorebook-level priority and locks per character, group, chat | P1 | M2 | EXT Lorebook Ordering, EXT World Info Locks |
+| PRM-10 | AI lorebook helper: suggest new and updated entries from the chat | P2 | Later | EXT WorldInfo Recommender, EXT DynamicLore |
+| PRM-11 | Model activates lore entries on demand through tool calls | P2 | Later | EXT WI Function Call |
+| PRM-12 | Bulk move, copy and delete lore entries | P2 | Later | EXT WI Bulk Mover |
+| PRM-13 | Stepped thinking (character plans before replying) | P3 | Later | EXT Stepped Thinking |
+| PRM-14 | Output post-processing: slop filters, prose clean-up rules | P2 | Later | EXT recast, EXT redpen |
+
+## 5. Reliability, storage and sync
+
+| ID | Feature | P | M | Inspired by |
+|---|---|---|---|---|
+| SYS-01 | SQLite store with migrations and a single writer | P0 | M0 | NEW |
+| SYS-02 | Op-based sync with revisions; stale clients rejected, never overwrite | P0 | M1 | OWN request |
+| SYS-03 | Crash recovery: interrupted replies kept, queue restored | P0 | M1 | NEW |
+| SYS-04 | Rotating snapshots, snapshot before migrations and bulk changes | P0 | M1 | NEW |
+| SYS-05 | Trash with retention for deleted chats, characters, tags | P0 | M1 | NEW |
+| SYS-06 | Tabs never unload; shared event connection across tabs | P0 | M1 | OWN request |
+| SYS-07 | Offline queue for user messages on phones | P1 | M2 | NEW |
+| SYS-08 | JSONL destination (log-fed, off by default), optionally into an ST folder | P1 | M2 | OWN request |
+| SYS-09 | Content-hashed immutable image URLs, static APNG thumbnails | P0 | M1 | OWN PRs #6276, #6277 |
+| SYS-10 | Settings and extension state saved per key, with retention for job state | P0 | M1 | OWN MemoryBooks PR #85 |
+
+## 6. Character library
+
+| ID | Feature | P | M | Inspired by |
+|---|---|---|---|---|
+| LIB-01 | Import PNG, APNG, JSON, CHARX (V1/V2/V3); export PNG | P0 | M0 | ST, RA |
+| LIB-02 | Image/text split with content-hash dedupe | P0 | M0 | NEW |
+| LIB-03 | Fast character list for thousands of cards: virtualized, filters, favorites, sort | P0 | M1 | ST, OWN PRs |
+| LIB-04 | Character editor with all card fields, alternate greetings, embedded lorebook | P0 | M1 | ST |
+| LIB-05 | Watched drop folder for copy-paste import | P1 | M2 | OWN request |
+| LIB-06 | Card versions; chats pin a version, user setting to follow latest | P1 | M2 | OWN request |
+| LIB-07 | Botbooru source: link, import, update check | P1 | M2 | OWN Botbooru Bridge |
+| LIB-08 | Chub source: link, import, update check | P1 | M2 | ST, OWN request |
+| LIB-09 | Import by URL (Botbooru, Chub, RisuRealm, generic card URL) | P1 | M2 | ST |
+| LIB-10 | Import inbox with userscript button and "already have it" marks | P1 | M2 | OWN Botbooru Bridge |
+| LIB-11 | Update watcher: weekly default, never under daily, notify only by default, field diff | P1 | M2 | OWN request |
+| LIB-12 | Link an existing library to sources (match ids, then fuzzy, confirm in bulk) | P1 | M2 | OWN request |
+| LIB-13 | Image archive: keep all by default, archive old versions to save space | P1 | M2 | OWN request |
+| LIB-14 | Optional PNG library folder mirror | P2 | Later | OWN request |
+| LIB-15 | Random character / random chat picker over the current filter | P1 | M2 | OWN Random Character |
+| LIB-16 | Rich library browser: gallery view, creator pages, notes, collections | P2 | Later | EXT CharacterLibrary, EXT Another Character Library |
+| LIB-17 | AI-assisted card creation and card review (find contradictions, missing fields) | P2 | Later | EXT Character Creator, EXT CharacterTools, EXT CharCardStudio |
+| LIB-18 | Per-user Botbooru / Chub sign-in (favorites, private cards) | P3 | Later | OWN request |
+| LIB-19 | Character gallery (extra images per character) | P2 | Later | ST |
+
+## 7. Tags
+
+| ID | Feature | P | M | Inspired by |
+|---|---|---|---|---|
+| TAG-01 | Tags, folder tags, colors; tag filters in the library | P0 | M1 | ST |
+| TAG-02 | Vocabulary modes: open, suggest (default), strict | P1 | M2 | OWN Tag Merger |
+| TAG-03 | Merge and delete rules saved and re-applied on every import | P1 | M2 | OWN Tag Merger |
+| TAG-04 | Suggestions: exact folding, plural pairs, embeddings, co-occurrence cannot-link, union-find | P1 | M2 | OWN Tag Merger |
+| TAG-05 | Built-in embedding model (no setup); Ollama and OpenAI-compatible as options | P1 | M2 | OWN request |
+| TAG-06 | Optional LLM verification of borderline pairs as a background job | P2 | Later | OWN Tag Merger |
+| TAG-07 | Manual tools: find by text/regex, by example, rare tags; bulk merge/delete | P1 | M2 | OWN Tag Merger |
+| TAG-08 | Import Tag Merger rules and ST `tag_map` | P1 | M2 | OWN |
+
+## 8. Memory and story state
+
+Memory features are inspired by **MemoryBooks by Aiko Hanasaki**, and by Message Summarize, Smart-Memory, character-memory, Horae and st-memory-enhancement. Own implementation.
+
+| ID | Feature | P | M | Inspired by |
+|---|---|---|---|---|
+| MEM-01 | Memory books per chat, character or group; entries as lore with message ranges | P1 | M3 | EXT MemoryBooks |
+| MEM-02 | Scene memory from a selected range, review before save | P1 | M3 | EXT MemoryBooks |
+| MEM-03 | Automatic memories every N messages or on idle | P1 | M3 | EXT MemoryBooks, EXT Message Summarize |
+| MEM-04 | Hide summarized messages from the prompt (rule, not a chat edit) | P1 | M3 | EXT MemoryBooks |
+| MEM-05 | Catch-up over a long chat in ordered chunks | P1 | M3 | EXT MemoryBooks, OWN PR #84 |
+| MEM-06 | Topical clips: one evolving entry about a topic | P2 | M3 | EXT MemoryBooks |
+| MEM-07 | Consolidation tiers (scene to arc) | P2 | M3 | EXT MemoryBooks, EXT Smart-Memory |
+| MEM-08 | Per-character structured memories (facts, relationships) | P2 | M3 | EXT character-memory, LA |
+| MEM-09 | Trackers: state panels (location, time, outfit, stats, quests, inventory, relationships) updated per message | P2 | M3 | EXT RPG Companion, EXT SimTracker, EXT WTracker, EXT BlazeTracker, EXT story-tracker |
+| MEM-10 | Memory jobs in the queue: resumable, cancelable, low priority | P1 | M3 | NEW |
+| MEM-11 | Import MemoryBooks books and settings from ST | P1 | M3 | OWN request |
+
+## 9. Story direction and assistance
+
+| ID | Feature | P | M | Inspired by |
+|---|---|---|---|---|
+| AST-01 | Guided generation: instruct the next reply, impersonate with guidance, correct a reply | P1 | M3 | EXT Guided Generations |
+| AST-02 | Suggested next actions / story choices | P2 | Later | EXT Roadway, EXT Pathweaver, dsh action cards |
+| AST-03 | Translation of messages with an LLM | P2 | Later | EXT Magic Translation |
+| AST-04 | Objectives / goals split into tasks | P3 | Later | EXT Objective |
+| AST-05 | Audience reaction sidebar | P3 | Later | EXT EchoChamber |
+| AST-06 | Interactive scenario cards (questions before start) | P3 | Later | EXT Custom Scenario |
+
+## 10. Interface
+
+| ID | Feature | P | M | Inspired by |
+|---|---|---|---|---|
+| UI-01 | Native desktop window from the single binary, tray icon | P0 | M1 | OWN request |
+| UI-02 | In-app tabs, each a chat, kept alive when hidden | P0 | M1 | OWN request, EXT ProbablyTooManyTabs |
+| UI-03 | Mobile-first web UI, installable PWA | P0 | M1 | OT, EXT mobilyze |
+| UI-04 | Themes with CSS variables; import ST theme colors; fonts per element | P1 | M2 | ST, EXT TypefaceR |
+| UI-05 | Dialogue coloring per character | P2 | Later | EXT Smart Dialogue Colorizer |
+| UI-06 | Chat top bar with chat actions; avatar banners | P2 | Later | EXT Top Info Bar, EXT AvatarBanner |
+| UI-07 | Slash commands and quick-reply buttons | P1 | M2 | ST Quick Replies, STscript |
+| UI-08 | Keyboard shortcuts; Esc and back-button behavior on phones | P1 | M2 | ST |
+| UI-09 | Visual novel mode, expressions / sprites | P2 | Later | ST, RA, EXT SceneCast |
+| UI-10 | Localization | P2 | Later | ST |
+| UI-11 | Typing indicator | P1 | M1 | EXT Typing Indicator |
+
+## 11. Media
+
+| ID | Feature | P | M | Inspired by |
+|---|---|---|---|---|
+| MED-01 | Image attachments and vision models | P1 | M2 | ST |
+| MED-02 | Image generation (Stable Diffusion / ComfyUI / OpenAI), inline and auto-illustrate | P2 | Later | ST, EXT sillyimages, EXT auto-illustrator |
+| MED-03 | Text to speech (local and API) | P2 | Later | ST |
+| MED-04 | Speech recognition in the input box | P3 | Later | EXT Speech Recognition |
+| MED-05 | Background music and ambient sound | P3 | Later | EXT Dynamic Audio |
+| MED-06 | LaTeX and Mermaid rendering | P3 | Later | EXT LaTeX, EXT Mermaid |
+
+## 12. Extensions, tools and scripting
+
+| ID | Feature | P | M | Inspired by |
+|---|---|---|---|---|
+| EXT-01 | UI extension SDK (TypeScript) | P2 | M4 | NEW |
+| EXT-02 | WASM server extensions with declared, user-granted capabilities | P2 | M4 | NEW, VB |
+| EXT-03 | Tool calling with per-tool permission; tool calls shown in messages | P2 | M4 | VB |
+| EXT-04 | MCP servers and skills | P2 | M4 | VB |
+| EXT-05 | Model asks the user questions mid-reply | P2 | M4 | VB |
+| EXT-06 | Extension catalog with capability disclosure and updates | P2 | M4 | VB |
+| EXT-07 | Versioned ST interop layer (`getContext()` subset, events, quiet prompts) with a tested list | P2 | M4 | OWN request |
+| EXT-08 | Scripting: variables, events, interactive HTML in messages | P3 | Later | EXT JS-Slash-Runner (Tavern Helper), EXT Script Events, RA triggers |
+| EXT-09 | Web search tool | P3 | Later | EXT Web Search |
+
+## 13. Interop and operations
+
+| ID | Feature | P | M | Inspired by |
+|---|---|---|---|---|
+| OPS-01 | Multi-user with passwords; per-user data; auth required off localhost | P0 | M0 | ST, AG |
+| OPS-02 | Import from ST: characters, chats, groups, World Info, personas, presets, tags | P0 | M0 | ST |
+| OPS-03 | Export to ST formats | P0 | M1 | ST |
+| OPS-04 | Headless server mode, Docker image | P0 | M1 | ST |
+| OPS-05 | Release builds for Windows, macOS, Linux | P0 | M1 | TT |
+| OPS-06 | HTTPS with own certificate; Tailscale / reverse proxy docs | P1 | M2 | ST |
+| OPS-07 | Admin page: users, storage use, backups, jobs | P1 | M2 | ST |
+| OPS-08 | Import from other frontends (RisuAI, Agnai) | P3 | Later | RA, AG |
+
+## 14. Popular ST extensions reviewed
+
+Star counts from GitHub on 2026-12-19. "Core" means the feature set is planned as built-in; the IDs show where.
+
+| Extension | Stars | What it does | Plan |
+|---|---|---|---|
+| st-memory-enhancement (muyoou) | 1,577 | Long-term memory with tables | Core: MEM-01, MEM-09 |
+| JS-Slash-Runner / Tavern Helper | 1,550 | Scripts and interactive HTML in chats | Later: EXT-08 |
+| MemoryBooks (Aiko Hanasaki) | 343 | Scene memories as lorebook entries | Core: MEM-01 to MEM-07 |
+| RPG Companion | 340 | Characters, quests, inventory tracking | Core: MEM-09 |
+| Horae | 216 | Memory enhancement | Core: MEM-01 |
+| Summaryception | 202 | Layered summaries | Core: MEM-07 |
+| Character Creator | 190 | Create cards with an LLM | Later: LIB-17 |
+| CharacterLibrary | 184 | Discover, organize, manage characters | Core: LIB-16 |
+| Stepped Thinking | 174 | Character thinks before replying | Later: PRM-13 |
+| Message Summarize | 172 | Per-message automatic summaries | Core: MEM-03 |
+| WorldInfo Recommender | 139 | LLM-managed lorebook | Later: PRM-10 |
+| Pathweaver | 134 | Turns story into an adventure with choices | Later: AST-02 |
+| EchoChamber | 109 | Audience reactions | Idea: AST-05 |
+| NemoPresetExt | 101 | Preset dropdowns and sections | Core: PRM-06 |
+| Roadway | 84 | Story decision suggestions | Later: AST-02 |
+| Smart-Memory | 83 | Multi-tier memory | Core: MEM-07 |
+| character-memory | 79 | Structured character memories | Core: MEM-08 |
+| recast post-processing | 75 | Prose post-processing | Later: PRM-14 |
+| SimTracker | 65 | Visual tracker cards | Core: MEM-09 |
+| WTracker | 48 | LLM stat tracking | Core: MEM-09 |
+| Magic Translation | 38 | LLM translation | Later: AST-03 |
+| Guided Generations | (official list) | Guide replies, impersonate, corrections | Core: AST-01 |
+| Prompt Inspector | (official) | View and edit the prompt | Core: PRM-05 |
+| World Info Info, Lorebook Ordering, WI Locks, Character Locks | (official, by Aiko Hanasaki) | Lore visibility and locks | Core: PRM-08, PRM-09, GEN-07 |
+| ProbablyTooManyTabs | (official) | Tabbed workspace | Core: UI-02 |
+| Chat Folders, Chat Collections | (official) | Chat organization | Core: CHAT-11 |
+| Timelines | (official) | Chat timeline view | Core: CHAT-03 |
+| Duplicate Finder | (official) | Similar characters | Core: CHAT-14 |
+| Push Notifications, MYTURN, Typing Indicator | (official) | Reply status | Core: GEN-08, UI-11 |
+| Group Greetings, Group SendAs | (official) | Group helpers | Core: GRP-02, GRP-05 |
+| Quick Persona, Pronouns, Nicknames | (official) | Persona helpers | Core: CHAT-06, CHAT-15 |
+| Echoes, all-but-this-swipe, deep-swipe | 11-15 | Swipe management | Core: CHAT-10 |
+| Owner's: Stream Keeper, Tag Merger, Botbooru Bridge, Chat Cleaner, Live Markdown, Random Character | n/a | | Core: GEN-01, TAG-02..08, LIB-07/10, CHAT-14, CHAT-07, LIB-15 |
+
+Not planned as core: emulators and games (EmulatorJS, Chess), Live2D and VRM models, Spotify, device control integrations. They fit the extension model instead.
