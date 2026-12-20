@@ -372,6 +372,22 @@ The desktop shell sits behind a small `rt-desktop` interface with two backends: 
 
 First benchmark (`spikes/desktop-engine/RESULTS.md`, Windows, 10 chats): WebView2 227 MB, Servo 299 MB, Firefox with 10 browser tabs about 930 MB. Both embedded engines use about a quarter of Firefox; the in-app tab design matters more than the engine. Servo drew the Svelte UI correctly but is not lighter yet, so the system webview stays the default. A stress test (10 to 250 chats, 3 to 20 replies streaming, 60 runs) had no crashes or hangs on either engine; at 100 chats WebView2 used 502 MB and Servo 574 MB. Memory grows with chat data held in the page, so the client keeps only a window of each long chat in memory and loads a tab's chat the first time it is shown.
 
+**Each platform (decided approach; only Windows measured so far).** The system webview backend uses whatever engine the OS provides, through `wry`:
+
+| Platform | Engine | How users get it | Updates | Known issues |
+|---|---|---|---|---|
+| Windows 10/11 | WebView2 (Chromium) | Preinstalled on Windows 11; the installer adds the runtime on Windows 10 | Evergreen, updates itself | Several processes; measured here (section above) |
+| macOS | WKWebView (Safari's WebKit) | Part of macOS | Only with OS updates, so old macOS keeps an old WebKit | Some newer web features arrive later than in Chromium; not measured yet |
+| Linux | WebKitGTK | Distro package, a dependency of the app package | Depends on the distro, versions vary widely | Blank windows or glitches on some GPU and driver setups (often NVIDIA or Wayland); workarounds are environment variables such as `WEBKIT_DISABLE_DMABUF_RENDERER=1` at the cost of slower rendering; not measured yet |
+| Android (later, if a wrapped app is wanted) | System WebView (Chromium) | Part of Android | Through Play Store | Phones use the PWA in the browser first |
+
+What this means for RustyTavern:
+
+- **The UI targets the oldest engine we support**, which is WebKit on macOS and Linux. The Vite build sets a fixed Safari and WebKitGTK baseline, and UI code avoids features that baseline lacks (or ships a fallback). Chrome-only features are not used.
+- **Servo is the uniform option**: the same engine and version on every desktop platform, shipped inside the binary, so Linux users with a broken WebKitGTK setup can switch to it. Servo lists Windows, macOS, Linux and Android as supported (unverified here beyond Windows).
+- **The browser is always the fallback**: if the desktop window misbehaves on a system, `--headless` plus any browser gives the same UI.
+- **Testing**: CI builds the desktop shell on Windows, macOS and Linux runners. UI tests run in Playwright against its Chromium, WebKit and Firefox engines, which covers the engines behind every webview. A smoke test drives the real desktop window through WebDriver where the platform has one (WebView2 and WebKitGTK; macOS WKWebView has no WebDriver, so it gets a manual checklist each release). The memory benchmark is rerun on macOS and Linux before the M1 release.
+
 **Browser access is unchanged.** The server serves the same web UI to any browser, including phones; the desktop window is an optional frame around it. In a browser the user picks the tab mode (section 6.3): in-app tabs, or one chat per real browser tab.
 
 **Native UI later, not now.** Client logic (API types, op queue, events, settings scopes, view models) lives in a shared `rt-client` crate, so a native UI (Slint, or Blitz from Dioxus) could be added later without duplicating logic; only the screens would be written twice. Writing our own web engine was assessed and rejected: it is years of work for several people before any RustyTavern feature. Whatever the engine, the UI is kept lean: one renderer, virtualized chats, hidden tabs kept but parked, no heavy iframes by default.
