@@ -28,6 +28,7 @@ pub mod outbox;
 pub mod personas;
 pub mod search;
 pub mod settings;
+pub mod settings_snapshots;
 pub mod sources;
 pub mod sync;
 pub mod tag_adapters;

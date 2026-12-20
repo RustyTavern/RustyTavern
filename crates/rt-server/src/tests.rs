@@ -1020,6 +1020,7 @@ mod generation;
 mod inbox;
 mod jsonl;
 mod library;
+mod safemode;
 mod search;
 mod sources;
 mod tags;
