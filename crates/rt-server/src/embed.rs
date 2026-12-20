@@ -105,3 +105,112 @@ impl Embedder {
         Ok(out)
     }
 }
+
+/// Booru-style tags (`long_hair`) read as words to the model.
+pub fn text(name: &str) -> String {
+    name.replace('_', " ").trim().to_string()
+}
+
+/// The setting that turns the personal layer on. It is off by default:
+/// on the owner's library it did not yet separate held-out decisions
+/// better than the model alone (see examples/adapter_eval.rs), so it waits
+/// for more decisions or a better base model before it becomes the default.
+pub const PERSONAL_KEY: &str = "tags.personal_layer";
+
+impl Embedder {
+    /// The user's personal layer for the current model, retrained first
+    /// when their tag decisions changed since it was trained. `None` when
+    /// it is off or they have no decisions.
+    pub async fn personal(
+        &self,
+        store: &Store,
+        user_id: i64,
+    ) -> Result<Option<(rt_core::tag_adapter::Adapter, i64)>, String> {
+        let model = self.model(store.data_dir()).await?;
+        let id = model.id().to_string();
+        let mid = id.clone();
+        let (on, stamp, stored) = store
+            .read(move |c| {
+                let on = rt_store::settings::value(
+                    c,
+                    user_id,
+                    rt_core::settings::Scope::User,
+                    PERSONAL_KEY,
+                )?
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+                Ok((
+                    on,
+                    rt_store::tag_adapters::decision_stamp(c, user_id)?,
+                    rt_store::tag_adapters::get(c, user_id, &mid)?,
+                ))
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        if !on || stamp.0 == 0 {
+            return Ok(None);
+        }
+        if let Some(s) = stored
+            && s.stamp == stamp
+        {
+            return Ok(Some((s.adapter, s.info.pairs)));
+        }
+        let decisions = store
+            .read(move |c| rt_store::tag_adapters::decisions(c, user_id))
+            .await
+            .map_err(|e| e.to_string())?;
+        // The user's live tags anchor the layer: their similarities should
+        // stay as the model gave them.
+        let vocabulary: Vec<String> = store
+            .read(move |c| rt_store::library::tags(c, user_id))
+            .await
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|t| text(&t.name))
+            .collect();
+        let mut texts: Vec<String> = decisions
+            .iter()
+            .flat_map(|(a, b, _)| [text(a), text(b)])
+            .chain(vocabulary.iter().cloned())
+            .collect();
+        texts.sort();
+        texts.dedup();
+        let vectors = self.vectors(store, texts).await?;
+        let started = std::time::Instant::now();
+        let adapter = tokio::task::spawn_blocking(move || {
+            let pairs: Vec<rt_core::tag_adapter::Pair> = decisions
+                .iter()
+                .filter_map(|(a, b, same)| {
+                    Some(rt_core::tag_adapter::Pair {
+                        a: vectors.get(&text(a))?,
+                        b: vectors.get(&text(b))?,
+                        same: *same,
+                    })
+                })
+                .collect();
+            let vocab: Vec<&[f32]> = vocabulary
+                .iter()
+                .filter_map(|t| vectors.get(t).map(Vec::as_slice))
+                .collect();
+            rt_core::tag_adapter::train(&pairs, &vocab, rt_core::tag_adapter::Train::default())
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        let Some(adapter) = adapter else {
+            return Ok(None);
+        };
+        tracing::info!(
+            pairs = stamp.0,
+            took_ms = started.elapsed().as_millis() as u64,
+            "personal tag layer trained"
+        );
+        let stored = adapter.clone();
+        store
+            .write(Durability::Normal, move |tx| {
+                rt_store::tag_adapters::put(tx, user_id, &id, &stored, stamp)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(Some((adapter, stamp.0)))
+    }
+}
