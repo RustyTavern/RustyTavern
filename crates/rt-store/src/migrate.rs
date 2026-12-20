@@ -36,6 +36,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "users",
         sql: include_str!("../migrations/0003_users.sql"),
     },
+    Migration {
+        version: 4,
+        name: "library",
+        sql: include_str!("../migrations/0004_library.sql"),
+    },
 ];
 
 pub fn latest_version() -> u32 {

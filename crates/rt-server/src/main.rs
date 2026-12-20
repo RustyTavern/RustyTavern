@@ -38,6 +38,17 @@ enum Command {
     /// Manage accounts.
     #[command(subcommand)]
     User(UserCommand),
+    /// Import characters and tags from a SillyTavern data folder. Only reads
+    /// that folder. Safe to run again: unchanged cards are skipped and
+    /// changed ones get a new version.
+    ImportSt {
+        /// The SillyTavern folder, its `data` folder or a user folder such as
+        /// `data/default-user`.
+        path: PathBuf,
+        /// Account to import into.
+        #[arg(long, default_value = auth::LOCAL_USER)]
+        user: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -67,6 +78,7 @@ async fn main() -> anyhow::Result<()> {
 
     match args.command {
         Some(Command::User(cmd)) => user_command(&store, cmd).await,
+        Some(Command::ImportSt { path, user }) => import_st(&store, &path, &user).await,
         None => serve(store, args.host, args.port).await,
     }
 }
@@ -152,4 +164,49 @@ fn read_new_password() -> anyhow::Result<String> {
         "the password is empty; nothing was changed"
     );
     auth::hash_password(&password)
+}
+
+async fn import_st(store: &Store, path: &std::path::Path, user: &str) -> anyhow::Result<()> {
+    use rt_interop::st;
+
+    auth::prepare(store, AuthMode::Local).await?;
+    let handle = user.to_ascii_lowercase();
+    let account = store
+        .read({
+            let handle = handle.clone();
+            move |c| users::by_handle(c, &handle)
+        })
+        .await?
+        .with_context(|| {
+            format!("there is no account named \"{handle}\"; create it with `rustytavern user add`")
+        })?;
+    let folder = st::StFolder::locate(path)?;
+    println!(
+        "Importing from {} into \"{}\"...",
+        folder.root().display(),
+        account.handle
+    );
+
+    let started = std::time::Instant::now();
+    let report = st::import_characters(store, account.id, &folder).await?;
+    let c = &report.characters;
+    if let Some(snapshot) = &report.snapshot {
+        println!("Snapshot before import: {}", snapshot.display());
+    }
+    println!(
+        "Characters: {} new, {} updated, {} unchanged. Tags: {}, tag links added: {}. Took {:.1} s.",
+        c.imported,
+        c.updated,
+        c.unchanged,
+        report.tags,
+        report.tag_links,
+        started.elapsed().as_secs_f64()
+    );
+    if !report.skipped.is_empty() {
+        println!("Skipped {} files:", report.skipped.len());
+        for s in &report.skipped {
+            println!("  {}: {}", s.path, s.reason);
+        }
+    }
+    Ok(())
 }
