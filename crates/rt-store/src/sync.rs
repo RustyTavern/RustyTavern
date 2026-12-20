@@ -200,6 +200,21 @@ where
     })
 }
 
+/// The stored result of an op already applied, for work that has to
+/// happen outside the write transaction (such as a snapshot) and must not
+/// run twice on a retry.
+pub fn replayed(conn: &Connection, user_id: i64, op_id: &str) -> Result<Option<Value>> {
+    let Some(prev) = ops::lookup(conn, &format!("u{user_id}:{op_id}"))? else {
+        return Ok(None);
+    };
+    Ok(Some(
+        prev.result
+            .as_deref()
+            .and_then(|r| serde_json::from_str(r).ok())
+            .unwrap_or(Value::Null),
+    ))
+}
+
 /// Refuses a change based on an old revision. `current` is only called on a
 /// mismatch, to give the client the version it should compare with.
 pub fn check_rev(

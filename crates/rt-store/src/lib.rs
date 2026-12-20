@@ -6,6 +6,7 @@
 //! race or hit `SQLITE_BUSY` against each other. Reads use a small pool of
 //! read-only connections; with WAL they never block the writer.
 
+pub mod admin;
 pub mod archive;
 pub mod blobs;
 pub mod books;
