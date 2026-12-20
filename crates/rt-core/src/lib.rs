@@ -6,4 +6,5 @@
 /// Version of the RustyTavern build, shown in the API and logs.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub mod card;
 pub mod png;
