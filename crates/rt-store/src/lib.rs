@@ -14,6 +14,7 @@ pub mod documents;
 pub mod endpoints;
 mod error;
 pub mod generations;
+pub mod groups;
 pub mod library;
 pub mod migrate;
 pub mod ops;
