@@ -67,6 +67,39 @@
     filter = { ...emptyFilter(), sort: filter.sort };
   }
 
+  let importing = $state<{ done: number; total: number; failed: string[] } | null>(null);
+  let fileInput: HTMLInputElement | undefined = $state();
+  let dragging = $state(false);
+
+  async function importFiles(files: File[]) {
+    if (!files.length || importing) return;
+    importing = { done: 0, total: files.length, failed: [] };
+    let last: number | undefined;
+    for (const f of files) {
+      try {
+        last = (await library.importFile(f)).id;
+      } catch (e) {
+        importing.failed.push(`${f.name}: ${errText(e)}`);
+      }
+      importing.done++;
+    }
+    const { total, failed } = importing;
+    importing = null;
+    if (failed.length) app.toast(`${total - failed.length} of ${total} imported. ${failed.join(' ')}`, 'error');
+    else app.toast(total === 1 ? 'Imported.' : `${total} characters imported.`);
+    if (total === 1 && last !== undefined) app.open({ kind: 'character', id: last });
+  }
+
+  async function newCharacter() {
+    const name = prompt('Name of the new character');
+    if (!name?.trim()) return;
+    try {
+      app.open({ kind: 'character', id: await library.create(name.trim()) });
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    }
+  }
+
   async function star(c: CharacterEntry) {
     try {
       await library.setFavorite(c, !c.favorite);
@@ -83,13 +116,48 @@
   ];
 </script>
 
-<div class="lib" bind:clientWidth={width}>
+<div
+  class={['lib', { dragging }]}
+  bind:clientWidth={width}
+  role="region"
+  aria-label="Characters"
+  ondragover={(e) => {
+    if (e.dataTransfer?.types.includes('Files')) {
+      e.preventDefault();
+      dragging = true;
+    }
+  }}
+  ondragleave={(e) => {
+    if (e.currentTarget === e.target) dragging = false;
+  }}
+  ondrop={(e) => {
+    e.preventDefault();
+    dragging = false;
+    void importFiles([...(e.dataTransfer?.files ?? [])]);
+  }}
+>
   <div class="tools">
     <input type="search" placeholder="Search name or creator" bind:value={filter.q} aria-label="Search characters" />
     <select bind:value={filter.sort} aria-label="Sort by">
       {#each SORTS as s (s.value)}<option value={s.value}>{s.label}</option>{/each}
     </select>
     <button class={{ on: filter.favorites }} aria-pressed={filter.favorites} onclick={() => (filter.favorites = !filter.favorites)}>★ Favorites</button>
+    <button onclick={newCharacter}>New</button>
+    <button onclick={() => fileInput?.click()} disabled={!!importing}>
+      {importing ? `Importing ${importing.done} of ${importing.total}…` : 'Import'}
+    </button>
+    <input
+      bind:this={fileInput}
+      type="file"
+      multiple
+      accept=".png,.json,.charx,image/png,application/json"
+      hidden
+      onchange={(e) => {
+        const files = [...(e.currentTarget.files ?? [])];
+        e.currentTarget.value = '';
+        void importFiles(files);
+      }}
+    />
   </div>
 
   {#if tagList.length}
@@ -126,7 +194,7 @@
       <p class="muted pad">Loading characters…</p>
     {:else if shown.length === 0}
       <p class="muted pad">
-        {library.characters.length ? 'No character matches these filters.' : 'No characters yet. Import your SillyTavern folder with rustytavern import-st.'}
+        {library.characters.length ? 'No character matches these filters.' : 'No characters yet. Drop card files here, press Import, or bring in your SillyTavern folder with rustytavern import-st.'}
       </p>
     {:else}
       <VirtualList items={rows} key={(r) => r.map((c) => c.id).join(',')} estimate={252} overscan={600} {active} bottom={false}>
@@ -158,6 +226,7 @@
 {/if}
 
 <style>
+  .lib.dragging { outline: 2px dashed var(--accent); outline-offset: -6px; }
   .lib { display: flex; flex-direction: column; height: 100%; min-height: 0; }
   .tools { display: flex; gap: 6px; padding: 8px; flex-wrap: wrap; flex: none; }
   .tools input { flex: 1; min-width: 160px; }
