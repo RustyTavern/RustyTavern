@@ -45,6 +45,7 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 npm --prefix web run dev | build | check
+cargo run -p rt-perf --release -- check   # counts vs perf/baseline.json; `bless` writes it
 ```
 
 The Servo window program is outside the workspace (`docs/desktop.md`):
