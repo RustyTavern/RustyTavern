@@ -57,7 +57,7 @@
       <dt><kbd>Esc</kbd></dt><dd>Close the open menu or dialog</dd>
       <dt><kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd></dt><dd>Send / new line (phones: the Send button sends)</dd>
       <dt><kbd>↑</kbd> in an empty message box</dt><dd>Edit your last message</dd>
-      <dt><kbd>←</kbd> <kbd>→</kbd> in an empty message box</dt><dd>Previous or next swipe of the last reply; → past the last asks for a new one</dd>
+      <dt><kbd>←</kbd> <kbd>→</kbd> in an empty message box</dt><dd>Previous or next alternate reply; → past the last asks for a new one</dd>
       <dt><kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd></dt><dd>Go to tab 1 to 8; 9 is the last tab</dd>
       <dt><kbd>/</kbd></dt><dd>Search chats</dd>
       <dt><kbd>Ctrl</kbd>+<kbd>S</kbd> in the character editor</dt><dd>Save</dd>
