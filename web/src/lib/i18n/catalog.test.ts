@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
 import { en } from './en';
 import { isPlural, keysOf, lookup } from './format';
-import { fmt, locale, setLocale, t } from './index.svelte';
+import { around, fmt, locale, setLocale, t } from './index.svelte';
 import type { Tree } from './types';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -57,4 +57,12 @@ test('fmt follows the locale', async () => {
   expect(fmt.relative(Date.now() + 86_400_000 * 1.2)).toBe('tomorrow');
   const d = new Date(Date.UTC(2026, 11, 20, 12));
   expect(fmt.date(d, { dateStyle: 'medium', timeZone: 'UTC' })).toBe('Dec 20, 2026');
+});
+
+test('around() splits a message at one placeholder', () => {
+  expect(around('settings.jsonl.writingTo', 'folder', { folder: '' })).toEqual(['Writing to ', '.']);
+  expect(around('settings.jsonl.willWrite', 'folder', { count: 1234, folder: '' })).toEqual([
+    '1,234 chats will be written to ',
+    ', then kept up to date.',
+  ]);
 });

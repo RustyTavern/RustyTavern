@@ -6,7 +6,7 @@
 import { en } from './en';
 import { dateFormat, format, lookup, numberFormat, relativeFormat, type Params } from './format';
 import { pseudoCatalog } from './pseudo';
-import type { Args, DeepPartial, Key, Tree } from './types';
+import type { Args, DeepPartial, Key, ParamsOf, Tree } from './types';
 
 export type { Key } from './types';
 
@@ -61,6 +61,19 @@ export function t<K extends Key>(key: K, ...args: Args<K>): string {
     return key;
   }
   return format(state.locale, msg, args[0] as Params | undefined);
+}
+
+const SLOT = '\u0000';
+
+/**
+ * The text before and after one placeholder, so a component can put markup
+ * (a <code>, a link) in the gap without the message holding any HTML.
+ */
+export function around<K extends Key>(key: K, slot: ParamsOf<K>, ...args: Args<K>): [string, string] {
+  const params = { ...(args[0] as Params | undefined), [slot as string]: SLOT } as Params;
+  const text = t(key, ...([params] as unknown as Args<K>));
+  const at = text.indexOf(SLOT);
+  return at === -1 ? [text, ''] : [text.slice(0, at), text.slice(at + SLOT.length)];
 }
 
 /** Numbers and dates for the current locale. Use these, never toLocale*String(). */

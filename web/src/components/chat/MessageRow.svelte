@@ -5,7 +5,7 @@
   import { app, errText } from '../../lib/app.svelte';
   import type { Message } from '../../lib/api/types';
   import { reasoningOf, textOf, type ChatState } from '../../lib/chat/chat.svelte';
-  import { S } from '../../lib/ui/strings';
+  import { t } from '../../lib/i18n/index.svelte';
   import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
   import LiveTextarea from './LiveTextarea.svelte';
   import LoreUsed from './LoreUsed.svelte';
@@ -80,7 +80,7 @@
   async function branch() {
     showActions = false;
     await chat.branchFrom(m);
-    app.toast(S.message.branched);
+    app.toast(t('chat.message.branched'));
   }
 
   async function newChat() {
@@ -95,10 +95,10 @@
 
   async function del() {
     showActions = false;
-    if (confirm(isLast ? S.message.delConfirm : S.message.delFromConfirm)) {
+    if (confirm(isLast ? t('chat.message.delConfirm') : t('chat.message.delFromConfirm'))) {
       const ids = await chat.deleteFrom(m);
       if (ids.length) {
-        app.toast(S.message.deleted(ids.length), 'info', { label: S.message.undo, run: () => void chat.restoreMessages(ids) });
+        app.toast(t('chat.message.deleted', { count: ids.length }), 'info', { label: t('common.action.undo'), run: () => void chat.restoreMessages(ids) });
       }
     }
   }
@@ -109,25 +109,25 @@
   <div class="main">
     <header>
       <span class="name">{m.author_name}</span>
-      {#if m.hidden}<span class="tag" title="Not sent to the model">hidden</span>{/if}
-      {#if m.status === 'interrupted'}<span class="tag warn" title="The server stopped while writing this reply">interrupted</span>{/if}
-      {#if m.status === 'error'}<span class="tag err">error</span>{/if}
-      {#if m.status === 'queued'}<span class="tag">queued</span>{/if}
+      {#if m.hidden}<span class="tag" title={t('chat.message.status.hiddenHint')}>{t('chat.message.status.hidden')}</span>{/if}
+      {#if m.status === 'interrupted'}<span class="tag warn" title={t('chat.message.status.interruptedHint')}>{t('chat.message.status.interrupted')}</span>{/if}
+      {#if m.status === 'error'}<span class="tag err">{t('chat.message.status.error')}</span>{/if}
+      {#if m.status === 'queued'}<span class="tag">{t('chat.message.status.queued')}</span>{/if}
       {#if m.lore_count}
-        <button class="tag lore" aria-expanded={showLore} title="Lore entries used for this reply" onclick={() => (showLore = !showLore)}>
-          {m.lore_count} lore
+        <button class="tag lore" aria-expanded={showLore} title={t('chat.message.loreHint')} onclick={() => (showLore = !showLore)}>
+          {t('chat.message.lore', { count: m.lore_count })}
         </button>
       {/if}
       {#if m.siblings > 1}
-        <span class="nav" title={S.branches.title}>
-          <button class="icon" aria-label="Previous branch" disabled={m.sibling_index === 0} onclick={() => chat.switchBranch(m, -1)}>⟨</button>
-          branch {m.sibling_index + 1}/{m.siblings}
-          <button class="icon" aria-label="Next branch" disabled={m.sibling_index + 1 >= m.siblings} onclick={() => chat.switchBranch(m, 1)}>⟩</button>
+        <span class="nav" title={t('chat.branches.title')}>
+          <button class="icon" aria-label={t('chat.message.branchPrevious')} disabled={m.sibling_index === 0} onclick={() => chat.switchBranch(m, -1)}>⟨</button>
+          {t('chat.message.branchPosition', { index: m.sibling_index + 1, total: m.siblings })}
+          <button class="icon" aria-label={t('chat.message.branchNext')} disabled={m.sibling_index + 1 >= m.siblings} onclick={() => chat.switchBranch(m, 1)}>⟩</button>
         </span>
       {/if}
       <span class="spacer"></span>
       {#if !editing && !streaming}
-        <button class="icon" aria-label={S.message.actions} title={S.message.actions} aria-expanded={showActions} onclick={() => (showActions = !showActions)}>⋯</button>
+        <button class="icon" aria-label={t('chat.message.actions')} title={t('chat.message.actions')} aria-expanded={showActions} onclick={() => (showActions = !showActions)}>⋯</button>
       {/if}
     </header>
     {#if showActions}
@@ -149,10 +149,10 @@
     {#if reasoning}<Reasoning text={reasoning} streaming={streaming && !text} />{/if}
     {#if editing}
       <div class="edit" bind:this={editEl}>
-        <LiveTextarea bind:value={draft} maxRows={16} label="Edit message" oninput={(v) => saveDraft(`edit:${m.id}`, v)} />
+        <LiveTextarea bind:value={draft} maxRows={16} label={t('chat.message.editLabel')} oninput={(v) => saveDraft(`edit:${m.id}`, v)} />
         <div class="edit-actions">
-          <button onclick={cancel} disabled={saving}>Cancel</button>
-          <button class="primary" onclick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+          <button onclick={cancel} disabled={saving}>{t('common.action.cancel')}</button>
+          <button class="primary" onclick={save} disabled={saving}>{saving ? t('common.state.saving') : t('common.action.save')}</button>
         </div>
       </div>
     {:else if text || !streaming}
@@ -160,9 +160,9 @@
     {/if}
     {#if m.author_kind === 'character' && (m.swipe_count > 1 || isLast) && !streaming}
       <div class="swipes">
-        <button class="icon" aria-label="Previous swipe" disabled={m.active_swipe === 0} onclick={() => swipe(-1)}>‹</button>
+        <button class="icon" aria-label={t('terms.swipe.previous')} disabled={m.active_swipe === 0} onclick={() => swipe(-1)}>‹</button>
         <span class="muted">{m.active_swipe + 1}/{m.swipe_count}</span>
-        <button class="icon" aria-label={m.active_swipe + 1 >= m.swipe_count ? 'New swipe' : 'Next swipe'} disabled={!isLast && m.active_swipe + 1 >= m.swipe_count} onclick={() => swipe(1)}>›</button>
+        <button class="icon" aria-label={m.active_swipe + 1 >= m.swipe_count ? t('terms.swipe.new') : t('terms.swipe.next')} disabled={!isLast && m.active_swipe + 1 >= m.swipe_count} onclick={() => swipe(1)}>›</button>
       </div>
     {/if}
   </div>

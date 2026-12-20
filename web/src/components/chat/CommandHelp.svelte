@@ -2,7 +2,7 @@
 <!-- What /help shows: every slash command with its line of help (UI-07). -->
 <script lang="ts">
   import { COMMANDS } from '../../lib/chat/commands';
-  import { S } from '../../lib/ui/strings';
+  import { t } from '../../lib/i18n/index.svelte';
   import { closable } from '../../lib/ui/back.svelte';
 
   let { onclose }: { onclose: () => void } = $props();
@@ -11,15 +11,15 @@
 <div class="modal" {@attach closable(onclose)} role="dialog" aria-modal="true" aria-labelledby="ch-title">
   <div class="dialog">
     <header>
-      <h2 id="ch-title">Slash commands</h2>
-      <button class="icon" aria-label="Close" onclick={onclose}>✕</button>
+      <h2 id="ch-title">{t('chat.help.title')}</h2>
+      <button class="icon" aria-label={t('common.action.close')} onclick={onclose}>✕</button>
     </header>
-    <p class="muted">Type a command in the message box and send it. Each one does what the matching button does. Several can run in a row: put each on its own line, or a | between them.</p>
+    <p class="muted">{t('chat.help.intro')}</p>
     <dl>
       {#each COMMANDS as c (c.name)}
         <dt>
           <code>{c.usage}</code>
-          {#each c.aliases as a (a)}{' '}<span class="alias"><span class="muted">{S.help.or}</span> <code>/{a}</code></span>{/each}
+          {#each c.aliases as a (a)}{' '}<span class="alias"><span class="muted">{t('chat.help.or')}</span> <code>/{a}</code></span>{/each}
         </dt>
         <dd>{c.help}</dd>
       {/each}

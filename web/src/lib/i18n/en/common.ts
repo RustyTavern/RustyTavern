@@ -3,6 +3,17 @@
 // in two places uses the same key here.
 
 export const common = {
+  action: {
+    cancel: 'Cancel',
+    close: 'Close',
+    retry: 'Try again',
+    save: 'Save',
+    undo: 'Undo',
+  },
+  state: {
+    loading: 'Loading…',
+    saving: 'Saving…',
+  },
   error: {
     network: 'Could not reach the RustyTavern server. Check the connection; your change is kept and will be sent again.',
   },

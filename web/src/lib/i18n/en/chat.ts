@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The chat screen: messages, branches, the chat menu, slash command help.
+
+export const chat = {
+  message: {
+    actions: 'Message actions',
+    edit: 'Edit',
+    editLabel: 'Edit message',
+    copyText: 'Copy text',
+    loreShow: 'Show lore used',
+    loreHide: 'Hide lore used',
+    branch: 'Branch from here',
+    copyChat: 'Copy chat up to here',
+    del: 'Delete message',
+    delFrom: 'Delete this and later messages',
+    delConfirm: 'Delete this message?',
+    delFromConfirm: 'Delete this message and everything after it on this branch?',
+    deleted: { one: 'Deleted {count} message.', other: 'Deleted {count} messages.' },
+    branched: 'Branching here: what you send next starts a new branch. The old messages stay on their branch.',
+    status: {
+      hidden: 'hidden',
+      hiddenHint: 'Not sent to the model',
+      interrupted: 'interrupted',
+      interruptedHint: 'The server stopped while writing this reply',
+      error: 'error',
+      queued: 'queued',
+    },
+    lore: { other: '{count} lore' },
+    loreHint: 'Lore entries used for this reply',
+    branchPrevious: 'Previous branch',
+    branchNext: 'Next branch',
+    branchPosition: 'branch {index}/{total}',
+  },
+  branches: {
+    title: 'Branches',
+    menu: 'Branches…',
+    one: 'This chat has one branch. Use "{action}" on an earlier message, or edit an earlier message, to start another.',
+    pick: 'Pick a branch to continue it. The one you are on is marked.',
+    folded: { one: '+{count} message', other: '+{count} messages' },
+  },
+  menu: {
+    label: 'Chat menu',
+    search: 'Search this chat…',
+    rename: 'Rename…',
+    renamePrompt: 'Chat name',
+    copy: 'Copy chat',
+    tryInTab: 'Try in this tab…',
+    exportSt: 'Export for SillyTavern (.jsonl)',
+    exportStHint: 'The branch you are on, with every swipe',
+    exportJson: 'Export as RustyTavern JSON',
+    tweaks: { one: '{count} tab tweak', other: '{count} tab tweaks' },
+    tweaksHint: 'Sampler values only this tab uses',
+  },
+  persona: {
+    hint: 'Who you are in this chat',
+    as: 'As',
+    label: 'Speak as persona',
+    default: 'Default',
+    defaultNamed: '{name} (default)',
+  },
+  help: {
+    title: 'Slash commands',
+    intro:
+      'Type a command in the message box and send it. Each one does what the matching button does. Several can run in a row: put each on its own line, or a | between them.',
+    or: 'or',
+  },
+} as const;
