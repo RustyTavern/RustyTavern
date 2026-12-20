@@ -14,6 +14,7 @@ pub mod library;
 pub mod migrate;
 pub mod ops;
 pub mod outbox;
+pub mod settings;
 pub mod sync;
 pub mod users;
 

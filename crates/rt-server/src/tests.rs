@@ -418,3 +418,101 @@ fn store_errors_map_to_codes_and_outcomes() {
         StatusCode::NOT_FOUND
     );
 }
+
+fn post_local(path: &str, body: serde_json::Value) -> Request<Body> {
+    post_json(path, body, true, None)
+}
+
+#[tokio::test]
+async fn settings_save_per_key_and_conflict_on_stale_rev() {
+    let h = harness(AuthMode::Local).await;
+    let set = |op: &str, key: &str, value: serde_json::Value, base: i64| {
+        post_local(
+            "/api/settings",
+            serde_json::json!({
+                "op_id": op,
+                "changes": [{"scope": "preset:1", "key": key, "value": value, "base_rev": base}]
+            }),
+        )
+    };
+    let (s, _, j) = send(
+        &h.app,
+        set("op-set-0001", "temp", serde_json::json!(0.7), 0),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["revs"], serde_json::json!([1]));
+    // Retrying the same op is a no-op that returns the first answer.
+    let (s, _, j) = send(
+        &h.app,
+        set("op-set-0001", "temp", serde_json::json!(0.7), 0),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["revs"], serde_json::json!([1]));
+    // A stale tab gets 409 with the current value.
+    let (s, _, j) = send(
+        &h.app,
+        set("op-set-0002", "temp", serde_json::json!(2.0), 0),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(j["error"], "conflict");
+    assert_eq!(j["current_rev"], 1);
+    assert_eq!(j["current"], serde_json::json!(0.7));
+
+    let (s, _, j) = send(&h.app, get("/api/settings?scope=preset:1", None)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["entries"]["temp"]["value"], serde_json::json!(0.7));
+
+    let (s, _, j) = send(
+        &h.app,
+        get("/api/settings/resolve?scopes=user,preset:1", None),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["temp"]["from"], "preset:1");
+
+    let (s, _, j) = send(&h.app, get("/api/settings?scope=tab:1", None)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(j["outcome"], "not_applied");
+}
+
+#[tokio::test]
+async fn a_failed_change_applies_none_of_the_batch() {
+    let h = harness(AuthMode::Local).await;
+    let (s, _, _) = send(
+        &h.app,
+        post_local(
+            "/api/settings",
+            serde_json::json!({
+                "op_id": "op-batch-001",
+                "changes": [
+                    {"scope": "user", "key": "a", "value": 1, "base_rev": 0},
+                    {"scope": "user", "key": "b", "value": 2, "base_rev": 5}
+                ]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (_, _, j) = send(&h.app, get("/api/settings?scope=user", None)).await;
+    assert_eq!(j["entries"], serde_json::json!({}));
+}
+
+#[tokio::test]
+async fn extension_state_round_trips() {
+    let h = harness(AuthMode::Local).await;
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/ext/memory/state",
+            serde_json::json!({"op_id": "op-ext-0001", "key": "job.1", "value": {"chunk": 3}, "base_rev": 0, "ttl_secs": 3600}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["rev"], 1);
+    let (_, _, j) = send(&h.app, get("/api/ext/memory/state", None)).await;
+    assert_eq!(j["job.1"]["value"]["chunk"], 3);
+}

@@ -5,6 +5,7 @@
 pub mod auth;
 pub mod error;
 pub mod events;
+pub mod settings;
 
 use std::time::Duration;
 
@@ -52,7 +53,8 @@ pub fn spawn_maintenance(store: Store) -> tokio::task::JoinHandle<()> {
                 .write(rt_store::Durability::Normal, |tx| {
                     let events = rt_store::sync::prune(tx, EVENT_RETENTION_SECS)?;
                     let ops = rt_store::sync::prune_ops(tx, OP_RETENTION_SECS)?;
-                    Ok((events, ops))
+                    let jobs = rt_store::settings::prune_ext_state(tx)?;
+                    Ok((events, ops + jobs))
                 })
                 .await;
             match result {
@@ -81,6 +83,15 @@ pub fn router(state: AppState) -> Router {
         .route("/api/auth/me", get(auth::me))
         .route("/api/sync", get(events::catch_up))
         .route("/api/events", get(events::stream))
+        .route(
+            "/api/settings",
+            get(settings::get_scope).post(settings::set),
+        )
+        .route("/api/settings/resolve", get(settings::resolve))
+        .route(
+            "/api/ext/{name}/state",
+            get(settings::get_ext).post(settings::set_ext),
+        )
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::authenticate,
