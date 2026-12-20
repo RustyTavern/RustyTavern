@@ -21,6 +21,8 @@
     generation: 'Generation',
     prompt_format: 'Prompt format',
     personas: 'Personas',
+    search: 'Search',
+    cleanup: 'Clean up',
   };
 
   function title(t: TabTarget): string {

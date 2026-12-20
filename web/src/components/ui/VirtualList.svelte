@@ -173,6 +173,20 @@
     return () => r.disconnect();
   }
 
+  /** Brings a row into view near the top and keeps it there while rows around it are measured. False if it is not in the list. */
+  export function scrollToKey(k: string | number): boolean {
+    const i = items.findIndex((x) => key(x) === k);
+    if (i < 0 || !el) return false;
+    stick = false;
+    atBottom = false;
+    anchorKey = k;
+    anchorDelta = -48;
+    el.scrollTop = Math.max(0, offsets[i]! - 48);
+    ownTop = el.scrollTop;
+    scrollTop = el.scrollTop;
+    return true;
+  }
+
   export function scrollToBottom() {
     stick = true;
     atBottom = true;

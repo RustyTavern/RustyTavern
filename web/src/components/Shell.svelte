@@ -5,6 +5,7 @@
   import { tabKey } from '../lib/tabs';
   import { back, guardHistory, typing } from '../lib/ui/back.svelte';
   import { unread } from '../lib/chat/unread.svelte';
+  import { search } from '../lib/chat/search.svelte';
   import type { TabTarget } from '../lib/api/types';
   import ChatList from './ChatList.svelte';
   import TabBar from './TabBar.svelte';
@@ -100,6 +101,7 @@
       <ChatList onopen={openChat} />
       <div class="side-foot">
         <button class="icon" onclick={() => openPage('library')}>Characters</button>
+        <button class="icon" onclick={() => ((phoneView = 'tabs'), search.open())} title="Search messages in all chats">Search</button>
         <button class="icon" onclick={() => openPage('settings')}>Settings</button>
         <button class="icon" onclick={() => openPage('trash')}>Trash</button>
         {#if queue.items.length}
