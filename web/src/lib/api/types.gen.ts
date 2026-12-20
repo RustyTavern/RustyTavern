@@ -430,9 +430,44 @@ dropped: number, context_length: number, max_tokens: number, stop: Array<string>
  */
 messages?: Array<PromptMessage>, 
 /**
- * The JSON body the backend would receive.
+ * The JSON body the backend would receive, or did. Never holds the
+ * connection's key.
  */
-body: unknown, };
+body: unknown, 
+/**
+ * Each segment against the request before this one in the chat, in
+ * send order with removed segments where they were. Null when no
+ * earlier request is stored.
+ */
+diff: Array<SegmentDiff> | null, 
+/**
+ * The generation whose request `diff` compares against.
+ */
+previous_generation_id: number | null, };
+
+export type SegmentChange = "same" | "added" | "removed" | "changed";
+
+export type SegmentDiff = { change: SegmentChange, source: string, 
+/**
+ * Index into `segments`. Null for a removed segment.
+ */
+index: number | null, 
+/**
+ * The text before, for removed and changed segments.
+ */
+previous?: string, previous_tokens?: number, };
+
+export type SentSummary = { generation_id: number, message_id: number | null, swipe_index: number | null, kind: GenerateKind, status: GenerationStatus, prompt_tokens: number | null, 
+/**
+ * Unix seconds.
+ */
+sent_at: number, };
+
+export type SentRequest = { generation_id: number, chat_id: number, message_id: number | null, swipe_index: number | null, kind: GenerateKind, status: GenerationStatus, 
+/**
+ * Unix seconds.
+ */
+sent_at: number, request: PromptPreview, };
 
 export type Typing = { name: string, active: boolean, };
 

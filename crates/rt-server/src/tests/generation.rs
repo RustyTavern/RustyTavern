@@ -1372,3 +1372,306 @@ async fn chat_completion_replies_from_messages() {
     assert_eq!(msgs.last().unwrap()["content"], "Hello there");
     assert!(msgs.iter().all(|m| m["role"] != "character"));
 }
+
+async fn sent_request(g: &Gen, id: i64) -> (StatusCode, Value) {
+    let (s, _, j) = send(
+        &g.h.app,
+        get(&format!("/api/generations/{id}/request"), None),
+    )
+    .await;
+    (s, j)
+}
+
+fn changes(diff: &Value) -> Vec<(String, String)> {
+    diff.as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["change"] != "same")
+        .map(|d| {
+            (
+                d["change"].as_str().unwrap().to_string(),
+                d["source"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_sent_request_is_stored_and_diffed_against_the_one_before() {
+    let g = setup(&["ok"], 1).await;
+    g.say("op-say-r0001", "Hello there").await;
+    let (_, j) = g.generate("op-gen-r0001", json!({"kind": "new"})).await;
+    let first = j["id"].as_i64().unwrap();
+    assert_eq!(g.finished(first).await["status"], "done");
+
+    // The stored request is the one the backend received, segment by
+    // segment in the order sent, and the counts add up to the total.
+    let (s, v) = sent_request(&g, first).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["generation_id"], first);
+    assert_eq!(v["kind"], "new");
+    let r = &v["request"];
+    let received = g.fake.requests()[0].clone();
+    assert_eq!(r["body"], received);
+    assert_eq!(r["prompt"], received["prompt"]);
+    let segments = r["segments"].as_array().unwrap();
+    let joined: String = segments
+        .iter()
+        .map(|s| s["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(joined, received["prompt"].as_str().unwrap());
+    let sum: u64 = segments.iter().map(|s| s["tokens"].as_u64().unwrap()).sum();
+    assert_eq!(r["tokens"], sum);
+    assert_eq!(g.job(first).await["prompt_tokens"], sum);
+    let sources: Vec<&str> = segments
+        .iter()
+        .map(|s| s["source"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            "system prompt and card",
+            "message 1",
+            "message 2",
+            "reply start"
+        ],
+        "{r}"
+    );
+    // Nothing was sent before it in this chat.
+    assert_eq!(r["diff"], Value::Null);
+    assert_eq!(r["previous_generation_id"], Value::Null);
+
+    // The preview of the next request is compared with it: the reply that
+    // came back is new history.
+    let path = format!("/api/chats/{}/prompt", g.chat);
+    let (_, _, p) = send(&g.h.app, post_local(&path, json!({"kind": "new"}))).await;
+    assert_eq!(p["previous_generation_id"], first);
+    assert_eq!(
+        changes(&p["diff"]),
+        [("added".to_string(), "message 3".to_string())]
+    );
+
+    // A changed system prompt and one more turn.
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/settings",
+            json!({"op_id": "op-set-r0001", "changes": [
+                {"scope": "user", "key": "system_prompt", "value": "Write as a pirate.", "base_rev": 0}
+            ]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    g.say("op-say-r0002", "And then?").await;
+    let (_, j) = g.generate("op-gen-r0002", json!({"kind": "new"})).await;
+    let second = j["id"].as_i64().unwrap();
+    g.finished(second).await;
+    let (_, v) = sent_request(&g, second).await;
+    let r = &v["request"];
+    assert_eq!(r["previous_generation_id"], first);
+    assert_eq!(
+        changes(&r["diff"]),
+        [
+            ("changed", "system prompt and card"),
+            ("added", "message 3"),
+            ("added", "message 4"),
+        ]
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+    );
+    let changed = &r["diff"][0];
+    assert!(
+        !changed["previous"].as_str().unwrap().contains("pirate"),
+        "{changed}"
+    );
+    let now = &r["segments"][changed["index"].as_u64().unwrap() as usize];
+    assert!(now["text"].as_str().unwrap().contains("pirate"), "{now}");
+    // The first request still reads as it was sent.
+    let (_, v1) = sent_request(&g, first).await;
+    assert!(!v1["request"]["prompt"].as_str().unwrap().contains("pirate"));
+
+    // An edited prompt replaces every segment.
+    let (_, j) = g
+        .generate(
+            "op-gen-r0003",
+            json!({"kind": "swipe", "prompt": "Only this\nSeraphina:"}),
+        )
+        .await;
+    let third = j["id"].as_i64().unwrap();
+    g.finished(third).await;
+    let (_, v) = sent_request(&g, third).await;
+    let d = changes(&v["request"]["diff"]);
+    let (last, gone) = d.split_last().unwrap();
+    assert_eq!(
+        last,
+        &("added".to_string(), "edited in the inspector".to_string())
+    );
+    assert!(gone.iter().all(|(c, _)| c == "removed"), "{d:?}");
+    assert_eq!(d.len(), 1 + r["segments"].as_array().unwrap().len());
+
+    // The chat's list, newest first.
+    let (s, _, list) = send(
+        &g.h.app,
+        get(&format!("/api/chats/{}/requests", g.chat), None),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{list}");
+    let ids: Vec<i64> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["generation_id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, [third, second, first]);
+    assert_eq!(list[0]["kind"], "swipe");
+    assert_eq!(list[2]["prompt_tokens"], sum);
+
+    let (s, v) = sent_request(&g, third + 100).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+}
+
+#[tokio::test]
+async fn a_stopped_reply_keeps_its_request_and_old_requests_are_pruned() {
+    let g = setup(&["a", "b", "c", "d"], 200).await;
+    g.say("op-say-q0001", "Hello there").await;
+    let (_, j) = g.generate("op-gen-q0001", json!({"kind": "new"})).await;
+    let id = j["id"].as_i64().unwrap();
+    // Stored as soon as the job runs, before any reply text exists.
+    g.wait(id, |j| j["status"] == "running").await;
+    let (s, v) = sent_request(&g, id).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["status"], "running");
+    send(
+        &g.h.app,
+        post_local(
+            &format!("/api/generations/{id}/cancel"),
+            json!({"op_id": "op-stop-q001"}),
+        ),
+    )
+    .await;
+    g.finished(id).await;
+    let (s, v) = sent_request(&g, id).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["status"], "cancelled");
+
+    // Only the newest requests of a chat are kept.
+    let me = g.me;
+    let chat = g.chat;
+    let kept = rt_store::generations::KEPT_REQUESTS;
+    let bytes =
+        g.h.store
+            .read(move |c| Ok(rt_store::generations::request(c, me, id)?.unwrap().sent))
+            .await
+            .unwrap();
+    g.h.store
+        .write(rt_store::Durability::Normal, move |tx| {
+            for n in 0..kept {
+                tx.execute(
+                    "INSERT INTO generations (user_id, chat_id, connection_id, kind, status,
+                        position, request, created_at)
+                     SELECT user_id, chat_id, connection_id, 'swipe', 'done', ?2, '{}', 0
+                     FROM generations WHERE id = ?1",
+                    rt_store::rusqlite::params![id, n as f64],
+                )?;
+                rt_store::generations::save_request(tx, tx.last_insert_rowid(), &bytes)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (_, _, list) = send(&g.h.app, get(&format!("/api/chats/{chat}/requests"), None)).await;
+    assert_eq!(list.as_array().unwrap().len() as i64, kept);
+    let (s, v) = sent_request(&g, id).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+    assert!(
+        v["message"].as_str().unwrap().contains("is not stored"),
+        "{v}"
+    );
+    // The job itself is untouched.
+    assert_eq!(g.job(id).await["status"], "cancelled");
+}
+
+#[tokio::test]
+async fn the_inspector_never_shows_or_stores_the_api_key() {
+    use axum::http::HeaderMap;
+    use axum::routing::{get as route_get, post};
+    const KEY: &str = "sk-inspector-secret-0001";
+
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>> = Default::default();
+    let rec = seen.clone();
+    let app = axum::Router::new()
+        .route(
+            "/v1/models",
+            route_get(|| async { axum::Json(json!({"data": [{"id": "chat-model"}]})) }),
+        )
+        .route(
+            "/v1/chat/completions",
+            post(move |h: HeaderMap, axum::Json(b): axum::Json<Value>| {
+                let rec = rec.clone();
+                async move {
+                    let auth = h
+                        .get("authorization")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or_default()
+                        .to_string();
+                    rec.lock().unwrap().push((auth, b));
+                    let body = "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n\
+                                data: [DONE]\n\n";
+                    ([("content-type", "text/event-stream")], body)
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let url = format!("http://{addr}/v1");
+    let g = setup_at((), &url, json!({"kind": "openai_chat", "api_key": KEY})).await;
+    // Even a key pasted into the chat is masked in the inspector.
+    g.say("op-say-k0001", &format!("Hello, is {KEY} my key?"))
+        .await;
+
+    let path = format!("/api/chats/{}/prompt", g.chat);
+    let (s, _, p) = send(&g.h.app, post_local(&path, json!({"kind": "new"}))).await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert!(!p.to_string().contains(KEY), "{p}");
+    assert!(p["prompt"].as_str().unwrap().contains("[redacted]"), "{p}");
+
+    let (_, j) = g.generate("op-gen-k0001", json!({"kind": "new"})).await;
+    let id = j["id"].as_i64().unwrap();
+    assert_eq!(g.finished(id).await["status"], "done");
+    // The key was used for the call itself.
+    let (auth, _) = seen.lock().unwrap()[0].clone();
+    assert_eq!(auth, format!("Bearer {KEY}"));
+
+    let (s, _, v) = send(
+        &g.h.app,
+        get(&format!("/api/generations/{id}/request"), None),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(!v.to_string().contains(KEY), "{v}");
+    assert!(!v.to_string().to_lowercase().contains("bearer"), "{v}");
+    assert!(
+        v["request"]["messages"]
+            .as_array()
+            .is_some_and(|m| !m.is_empty())
+    );
+    let (_, _, list) = send(
+        &g.h.app,
+        get(&format!("/api/chats/{}/requests", g.chat), None),
+    )
+    .await;
+    assert!(!list.to_string().contains(KEY));
+    let (_, _, p) = send(&g.h.app, post_local(&path, json!({"kind": "new"}))).await;
+    assert!(!p.to_string().contains(KEY), "{p}");
+    assert!(p["diff"].is_array(), "{p}");
+
+    // Nor is it in what was written to disk for the inspector.
+    let me = g.me;
+    let stored =
+        g.h.store
+            .read(move |c| Ok(rt_store::generations::request(c, me, id)?.unwrap().sent))
+            .await
+            .unwrap();
+    assert!(!String::from_utf8_lossy(&stored).contains(KEY));
+}

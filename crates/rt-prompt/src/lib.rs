@@ -8,16 +8,18 @@
 //! Pure: callers pass everything in, including how to count tokens, so the
 //! same code runs in the server, in tests and in the prompt inspector.
 
+pub mod diff;
 pub mod format;
 pub mod lore;
 pub mod macros;
 pub mod st;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
+pub use diff::{Change, SegmentDiff, diff};
 pub use format::Format;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     #[default]
@@ -105,7 +107,7 @@ pub struct MacroEnv {
 
 /// One message for a chat-completion backend. `Character` is the
 /// assistant.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
     pub role: Role,
     pub content: String,
@@ -154,7 +156,7 @@ fn messages(segments: &[Segment], input: &Input) -> Vec<Message> {
 }
 
 /// One labeled piece of the prompt, for the inspector.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Segment {
     pub source: String,
     /// Who the piece speaks as, for chat-completion backends.

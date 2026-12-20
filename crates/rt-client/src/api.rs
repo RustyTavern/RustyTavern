@@ -1060,9 +1060,68 @@ pub struct PromptPreview {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<PromptMessage>>", optional)]
     pub messages: Vec<PromptMessage>,
-    /// The JSON body the backend would receive.
+    /// The JSON body the backend would receive, or did. Never holds the
+    /// connection's key.
     #[ts(type = "unknown")]
     pub body: serde_json::Value,
+    /// Each segment against the request before this one in the chat, in
+    /// send order with removed segments where they were. Null when no
+    /// earlier request is stored.
+    pub diff: Option<Vec<SegmentDiff>>,
+    /// The generation whose request `diff` compares against.
+    pub previous_generation_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SegmentChange {
+    Same,
+    Added,
+    Removed,
+    Changed,
+}
+
+/// One segment compared with the previous request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SegmentDiff {
+    pub change: SegmentChange,
+    pub source: String,
+    /// Index into `segments`. Null for a removed segment.
+    pub index: Option<u32>,
+    /// The text before, for removed and changed segments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub previous: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub previous_tokens: Option<u32>,
+}
+
+/// `GET /api/chats/{id}/requests`: one stored request, newest first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SentSummary {
+    pub generation_id: i64,
+    pub message_id: Option<i64>,
+    pub swipe_index: Option<i64>,
+    pub kind: GenerateKind,
+    pub status: GenerationStatus,
+    pub prompt_tokens: Option<i64>,
+    /// Unix seconds.
+    pub sent_at: i64,
+}
+
+/// `GET /api/generations/{id}/request`: the request a reply sent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SentRequest {
+    pub generation_id: i64,
+    pub chat_id: i64,
+    pub message_id: Option<i64>,
+    pub swipe_index: Option<i64>,
+    pub kind: GenerateKind,
+    pub status: GenerationStatus,
+    /// Unix seconds.
+    pub sent_at: i64,
+    pub request: PromptPreview,
 }
 
 // ---- connections ------------------------------------------------------------
