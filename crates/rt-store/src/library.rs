@@ -269,3 +269,136 @@ pub fn set_import_link(
     )?;
     Ok(())
 }
+
+/// One row of the character list (LIB-03): only what a list needs, so
+/// 2,400 cards stay a small response. Card text is fetched on open.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ListEntry {
+    pub id: i64,
+    pub name: String,
+    pub creator: Option<String>,
+    /// Content hash of the avatar; show `/api/images/{image}/small`.
+    pub image: Option<String>,
+    pub animated: bool,
+    pub favorite: bool,
+    pub tags: Vec<i64>,
+    pub chats: i64,
+    pub last_chat_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub rev: i64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TagView {
+    pub id: i64,
+    pub name: String,
+    pub kind: String,
+    pub color: Option<String>,
+    pub color2: Option<String>,
+    pub rev: i64,
+}
+
+pub fn tags(conn: &Connection, user_id: i64) -> Result<Vec<TagView>> {
+    let mut st = conn.prepare(
+        "SELECT id, name, kind, color, color2, rev FROM tags WHERE user_id = ?1 ORDER BY name",
+    )?;
+    let rows = st.query_map(params![user_id], |r| {
+        Ok(TagView {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            kind: r.get(2)?,
+            color: r.get(3)?,
+            color2: r.get(4)?,
+            rev: r.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Every live character of a user, newest first. Sorting and filtering
+/// happen in the client over this index, which needs no round trip.
+pub fn list(conn: &Connection, user_id: i64) -> Result<Vec<ListEntry>> {
+    let mut tag_map: std::collections::HashMap<i64, Vec<i64>> = std::collections::HashMap::new();
+    {
+        let mut st = conn.prepare(
+            "SELECT ct.character_id, ct.tag_id FROM character_tags ct
+             JOIN characters c ON c.id = ct.character_id
+             WHERE c.user_id = ?1 AND c.deleted_at IS NULL",
+        )?;
+        let rows = st.query_map(params![user_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        for row in rows {
+            let (c, t) = row?;
+            tag_map.entry(c).or_default().push(t);
+        }
+    }
+    let mut st = conn.prepare(
+        "SELECT c.id, v.name, v.creator, v.image_hash, v.image_animated, c.favorite,
+                coalesce(s.n, 0), s.last, c.created_at, v.created_at, c.rev
+         FROM characters c
+         JOIN card_versions v ON v.id = c.current_version_id
+         LEFT JOIN (SELECT m.character_id AS id, count(*) AS n, max(ch.updated_at) AS last
+                    FROM chat_members m JOIN chats ch ON ch.id = m.chat_id
+                    WHERE ch.user_id = ?1 AND ch.deleted_at IS NULL
+                    GROUP BY m.character_id) s ON s.id = c.id
+         WHERE c.user_id = ?1 AND c.deleted_at IS NULL
+         ORDER BY c.created_at DESC, c.id DESC",
+    )?;
+    let rows = st.query_map(params![user_id], |r| {
+        Ok(ListEntry {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            creator: r.get(2)?,
+            image: r.get(3)?,
+            animated: r.get(4)?,
+            favorite: r.get(5)?,
+            tags: Vec::new(),
+            chats: r.get(6)?,
+            last_chat_at: r.get(7)?,
+            created_at: r.get(8)?,
+            updated_at: r.get(9)?,
+            rev: r.get(10)?,
+        })
+    })?;
+    let mut out: Vec<ListEntry> = rows.collect::<rusqlite::Result<_>>()?;
+    for e in &mut out {
+        if let Some(mut t) = tag_map.remove(&e.id) {
+            t.sort_unstable();
+            e.tags = t;
+        }
+    }
+    Ok(out)
+}
+
+/// Marks or unmarks a favorite, checking the revision the client saw.
+pub fn favorite(
+    conn: &Connection,
+    user_id: i64,
+    character_id: i64,
+    base_rev: i64,
+    favorite: bool,
+) -> Result<i64> {
+    let rev: i64 = conn
+        .query_row(
+            "SELECT rev FROM characters WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+            params![character_id, user_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| crate::StoreError::NotFound(format!("Character {character_id}")))?;
+    crate::sync::check_rev(&format!("Character {character_id}"), base_rev, rev, || None)?;
+    conn.execute(
+        "UPDATE characters SET favorite = ?2, rev = rev + 1 WHERE id = ?1",
+        params![character_id, favorite],
+    )?;
+    let rev = rev + 1;
+    crate::sync::emit(
+        conn,
+        user_id,
+        "character",
+        &format!("character/{character_id}"),
+        Some(rev),
+        &serde_json::json!({ "op": "favorite", "id": character_id, "favorite": favorite }),
+    )?;
+    Ok(rev)
+}
