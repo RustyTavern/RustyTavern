@@ -8,6 +8,7 @@
 
 pub mod blobs;
 pub mod chats;
+pub mod connections;
 pub mod conversation;
 pub mod documents;
 pub mod endpoints;

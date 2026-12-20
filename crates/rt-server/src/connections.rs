@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Connections endpoints (GEN-03). Adding a connection probes it first, so
+//! the list only holds backends that answered; every probe goes through the
+//! endpoint checks in [`crate::net`].
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use rt_gen::{BackendError, Caps, Kind, Target, normalize_base};
+use rt_store::connections::{self as store, ConnectionView, NewConnection};
+use rt_store::users::User;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::AppState;
+use crate::auth::CurrentUser;
+use crate::chats::op;
+use crate::error::{ApiError, ApiResult};
+use crate::net::guard;
+
+type UserExt = axum::Extension<CurrentUser>;
+
+impl From<BackendError> for ApiError {
+    fn from(e: BackendError) -> Self {
+        let code = match e {
+            BackendError::Unreachable { .. } => "backend_unreachable",
+            BackendError::Http { .. } => "backend_error",
+            BackendError::BadResponse(_) => "backend_bad_response",
+            BackendError::Unknown(_) => "backend_unknown",
+        };
+        ApiError::new(StatusCode::BAD_GATEWAY, code, capitalize(&e.to_string()))
+    }
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
+/// A checked target for a user-entered address.
+pub async fn target(state: &AppState, user: &User, raw: &str) -> ApiResult<Target> {
+    let g = guard(state, user, raw).await?;
+    Ok(Target {
+        client: g.client,
+        base: normalize_base(&g.url),
+    })
+}
+
+pub fn kind_of(c: &ConnectionView) -> ApiResult<Kind> {
+    serde_json::from_value(Value::String(c.kind.clone())).map_err(|_| {
+        ApiError::bad_request(format!(
+            "Connection {} uses a backend this version does not support ({}).",
+            c.name, c.kind
+        ))
+    })
+}
+
+fn kind_str(k: Kind) -> String {
+    serde_json::to_value(k)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// `GET /api/connections`
+pub async fn list(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): UserExt,
+) -> ApiResult<Json<Vec<ConnectionView>>> {
+    Ok(Json(
+        state.store.read(move |c| store::list(c, user.id)).await?,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProbeBody {
+    pub url: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Probed {
+    pub base_url: String,
+    pub caps: Caps,
+}
+
+async fn probe_url(state: &AppState, user: &User, url: &str) -> ApiResult<Probed> {
+    let t = target(state, user, url).await?;
+    let caps = rt_gen::detect(&t).await?;
+    Ok(Probed {
+        base_url: t.base.to_string(),
+        caps,
+    })
+}
+
+/// `POST /api/connections/probe {url}`: what runs there, without saving.
+pub async fn probe(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): UserExt,
+    Json(b): Json<ProbeBody>,
+) -> ApiResult<Json<Probed>> {
+    Ok(Json(probe_url(&state, &user, &b.url).await?))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateBody {
+    pub op_id: String,
+    pub url: String,
+    pub name: Option<String>,
+}
+
+/// `POST /api/connections {op_id, url, name?}`
+pub async fn create(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): UserExt,
+    headers: HeaderMap,
+    Json(b): Json<CreateBody>,
+) -> ApiResult<Json<Value>> {
+    let p = probe_url(&state, &user, &b.url).await?;
+    let caps = serde_json::to_value(&p.caps).map_err(ApiError::internal)?;
+    let name = b
+        .name
+        .filter(|n| !n.trim().is_empty())
+        .or_else(|| p.caps.model.clone())
+        .unwrap_or_else(|| p.base_url.clone());
+    let kind = kind_str(p.caps.kind);
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        "connections/new".into(),
+        move |tx| {
+            let view = store::create(
+                tx,
+                uid,
+                &NewConnection {
+                    name: &name,
+                    kind: &kind,
+                    base_url: &p.base_url,
+                    caps: &caps,
+                },
+            )?;
+            let rev = view.rev;
+            Ok((view, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateBody {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub name: Option<String>,
+    /// A new address; it is probed before saving.
+    pub url: Option<String>,
+}
+
+/// `POST /api/connections/{id}/update`
+pub async fn update(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): UserExt,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<UpdateBody>,
+) -> ApiResult<Json<Value>> {
+    let probed = match &b.url {
+        Some(url) => Some(probe_url(&state, &user, url).await?),
+        None => None,
+    };
+    save(
+        &state,
+        &user,
+        id,
+        &headers,
+        b.op_id,
+        Some(b.base_rev),
+        b.name,
+        probed,
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RefreshBody {
+    pub op_id: String,
+}
+
+/// `POST /api/connections/{id}/refresh`: probe again, e.g. after loading
+/// another model.
+pub async fn refresh(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): UserExt,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<RefreshBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    let current = state.store.read(move |c| store::get(c, uid, id)).await?;
+    let probed = probe_url(&state, &user, &current.base_url).await?;
+    save(
+        &state,
+        &user,
+        id,
+        &headers,
+        b.op_id,
+        None,
+        None,
+        Some(probed),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn save(
+    state: &AppState,
+    user: &User,
+    id: i64,
+    headers: &HeaderMap,
+    op_id: String,
+    base_rev: Option<i64>,
+    name: Option<String>,
+    probed: Option<Probed>,
+) -> ApiResult<Json<Value>> {
+    let probe = match probed {
+        Some(p) => Some((
+            kind_str(p.caps.kind),
+            p.base_url,
+            serde_json::to_value(&p.caps).map_err(ApiError::internal)?,
+        )),
+        None => None,
+    };
+    let uid = user.id;
+    op(
+        state,
+        uid,
+        headers,
+        op_id,
+        format!("connection/{id}"),
+        move |tx| {
+            let view = store::update(
+                tx,
+                uid,
+                id,
+                base_rev,
+                name.as_deref(),
+                probe.as_ref().map(|(k, u, c)| (k.as_str(), u.as_str(), c)),
+            )?;
+            let rev = view.rev;
+            Ok((view, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CountBody {
+    pub text: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Count {
+    /// `null` when the backend has no tokenizer endpoint.
+    pub tokens: Option<u32>,
+}
+
+/// `POST /api/connections/{id}/tokens {text}`: exact count from the
+/// backend's tokenizer.
+pub async fn count_tokens(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): UserExt,
+    Path(id): Path<i64>,
+    Json(b): Json<CountBody>,
+) -> ApiResult<Json<Count>> {
+    let uid = user.id;
+    let c = state
+        .store
+        .read(move |conn| store::get(conn, uid, id))
+        .await?;
+    let kind = kind_of(&c)?;
+    let t = target(&state, &user, &c.base_url).await?;
+    Ok(Json(Count {
+        tokens: rt_gen::count_tokens(&t, kind, &b.text).await?,
+    }))
+}

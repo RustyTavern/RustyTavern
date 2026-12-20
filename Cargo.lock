@@ -1323,6 +1323,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rt-gen"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "rt-interop"
 version = "0.0.0"
 dependencies = [
@@ -1352,6 +1366,7 @@ dependencies = [
  "reqwest",
  "rpassword",
  "rt-core",
+ "rt-gen",
  "rt-interop",
  "rt-store",
  "serde",
