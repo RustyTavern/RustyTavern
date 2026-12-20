@@ -1018,6 +1018,7 @@ mod cleanup;
 mod drop;
 mod generation;
 mod inbox;
+mod jsonl;
 mod library;
 mod search;
 mod sources;

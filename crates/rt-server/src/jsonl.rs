@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The JSONL destination (SYS-08, ARCHITECTURE.md 4.2). Off by default.
+//! With `chats.jsonl` on, each of the user's chats is mirrored to a
+//! SillyTavern `.jsonl` file under `<data dir>/<handle>/chats/` (or, for an
+//! admin, the folder in `chats.jsonl_folder`, such as an ST `chats`
+//! folder). SQLite stays the source of truth: triggers log every change in
+//! the outbox in the same transaction, and this writer catches up from
+//! that log, so after a crash it resumes where it stopped.
+//!
+//! The writer never overwrites a file it did not write: if a chat's file
+//! name is taken by someone else's file, it picks another name.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use axum::Json;
+use axum::extract::State;
+use rt_store::jsonl::{self, Destination};
+use rt_store::{Durability, outbox};
+use serde_json::{Value, json};
+
+use crate::AppState;
+use crate::auth::CurrentUser;
+use crate::error::ApiResult;
+
+/// How often the log is drained.
+pub const TICK: Duration = Duration::from_secs(2);
+/// Chats written per tick for a user who just turned the destination on.
+const BACKFILL: usize = 25;
+const BATCH: u32 = 5000;
+
+/// The folder a user's chats are written to.
+pub fn root(data_dir: &Path, d: &Destination) -> Option<PathBuf> {
+    if d.admin
+        && let Some(f) = &d.folder
+    {
+        return Some(PathBuf::from(f));
+    }
+    let plain = !d.handle.is_empty()
+        && d.handle != "."
+        && d.handle != ".."
+        && d.handle
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    plain.then(|| data_dir.join(&d.handle).join("chats"))
+}
+
+/// A name that is safe as one path component on every platform.
+pub fn file_safe(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_end_matches('.').trim();
+    let short: String = trimmed.chars().take(120).collect();
+    if short.is_empty() || short == "." || short == ".." {
+        "chat".into()
+    } else {
+        short
+    }
+}
+
+/// Writes logged changes, then a few never-written chats. Returns how
+/// many files it wrote. Waits while a reply is generating (rule 11).
+pub async fn write_once(state: &AppState) -> usize {
+    if state.engine.busy() {
+        return 0;
+    }
+    let dests = match state.store.read(jsonl::destinations).await {
+        Ok(d) => d,
+        Err(e) => {
+            tracing::warn!(error = %e, "jsonl: could not read settings");
+            return 0;
+        }
+    };
+    let (last, changed) = match state.store.read(|c| jsonl::changed(c, BATCH)).await {
+        Ok(x) => x,
+        Err(e) => {
+            tracing::warn!(error = %e, "jsonl: could not read the log");
+            return 0;
+        }
+    };
+    let mut written = 0;
+    let mut all_ok = true;
+    for chat_id in changed {
+        match write_chat(state, &dests, chat_id).await {
+            Ok(true) => written += 1,
+            Ok(false) => {}
+            Err(e) => {
+                all_ok = false;
+                tracing::warn!(chat_id, error = %e, "jsonl: could not write a chat; trying again");
+            }
+        }
+    }
+    if last > 0 && all_ok {
+        let _ = state
+            .store
+            .write(Durability::Normal, move |tx| {
+                outbox::ack(tx, jsonl::KIND, last)
+            })
+            .await;
+    }
+    for d in &dests {
+        let uid = d.user_id;
+        let todo = state
+            .store
+            .read(move |c| jsonl::unwritten(c, uid, BACKFILL))
+            .await
+            .unwrap_or_default();
+        for chat_id in todo {
+            if state.engine.busy() {
+                return written;
+            }
+            match write_chat(state, &dests, chat_id).await {
+                Ok(true) => written += 1,
+                Ok(false) => {}
+                Err(e) => {
+                    tracing::warn!(chat_id, error = %e, "jsonl: could not write a chat");
+                    break;
+                }
+            }
+        }
+    }
+    written
+}
+
+/// Writes one chat if its owner has the destination on and it is not in
+/// the trash. A trashed chat's file is left as it is.
+async fn write_chat(state: &AppState, dests: &[Destination], chat_id: i64) -> anyhow::Result<bool> {
+    let Some(jsonl::ChatInfo {
+        user_id: uid,
+        kind,
+        title,
+        character,
+        deleted,
+    }) = state
+        .store
+        .read(move |c| jsonl::chat_info(c, chat_id))
+        .await?
+    else {
+        return Ok(false);
+    };
+    let Some(dest) = dests.iter().find(|d| d.user_id == uid) else {
+        return Ok(false);
+    };
+    if deleted {
+        return Ok(false);
+    }
+    let Some(root) = root(state.store.data_dir(), dest) else {
+        return Ok(false);
+    };
+    let (chat, known) = state
+        .store
+        .read(move |c| {
+            Ok((
+                crate::export::gather(c, uid, chat_id)?,
+                jsonl::file_of(c, chat_id)?,
+            ))
+        })
+        .await?;
+    let body = rt_interop::st::export::to_st_jsonl(&chat);
+    let path = match known.map(PathBuf::from).filter(|p| p.starts_with(&root)) {
+        Some(p) => p,
+        None => {
+            let dir = if kind == "group" {
+                root.join("group chats")
+            } else {
+                root.join(file_safe(character.as_deref().unwrap_or("Unknown")))
+            };
+            free_name(state, &dir, &file_safe(&title), chat_id).await?
+        }
+    };
+    let to = path.clone();
+    tokio::task::spawn_blocking(move || write_atomic(&to, body.as_bytes())).await??;
+    let p = path.to_string_lossy().into_owned();
+    state
+        .store
+        .write(Durability::Normal, move |tx| {
+            jsonl::set_file(tx, chat_id, &p)
+        })
+        .await?;
+    Ok(true)
+}
+
+/// `<dir>/<stem>.jsonl`, or a variant of it no file and no other chat
+/// uses yet.
+async fn free_name(
+    state: &AppState,
+    dir: &Path,
+    stem: &str,
+    chat_id: i64,
+) -> anyhow::Result<PathBuf> {
+    for n in 0..1000 {
+        let name = match n {
+            0 => format!("{stem}.jsonl"),
+            1 => format!("{stem} (RustyTavern).jsonl"),
+            n => format!("{stem} (RustyTavern {n}).jsonl"),
+        };
+        let path = dir.join(name);
+        let p = path.to_string_lossy().into_owned();
+        let taken = state
+            .store
+            .read(move |c| jsonl::taken(c, &p, chat_id))
+            .await?;
+        if !taken && !path.exists() {
+            return Ok(path);
+        }
+    }
+    anyhow::bail!("no free file name for chat {chat_id} in {}", dir.display())
+}
+
+/// Temp file, fsync, rename: a file is never seen half-written.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!(
+        ".{}.{}.tmp",
+        path.file_name().unwrap_or_default().to_string_lossy(),
+        std::process::id()
+    ));
+    let result = (|| {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Runs [`write_once`] every [`TICK`].
+pub fn spawn_writer(state: AppState) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            write_once(&state).await;
+        }
+    })
+}
+
+/// `GET /api/jsonl/status`: `{enabled, folder, written, total}`.
+pub async fn status(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    let (dest, (written, total)) = state
+        .store
+        .read(move |c| {
+            let d = jsonl::destinations(c)?
+                .into_iter()
+                .find(|d| d.user_id == uid);
+            Ok((d, jsonl::status(c, uid)?))
+        })
+        .await?;
+    let folder = dest
+        .as_ref()
+        .and_then(|d| root(state.store.data_dir(), d))
+        .map(|p| p.to_string_lossy().into_owned());
+    Ok(Json(json!({
+        "enabled": dest.is_some(),
+        "folder": folder,
+        "written": written,
+        "total": total,
+    })))
+}
