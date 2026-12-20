@@ -848,3 +848,74 @@ async fn a_solo_chat_becomes_a_group_and_keeps_its_history() {
         "Ann"
     );
 }
+
+#[tokio::test]
+async fn instruct_format_is_picked_by_model_unless_set() {
+    let g = setup(&["Hi."], 1).await;
+    // The stand-in's model name matches nothing: plain.
+    let p = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{}/prompt", g.chat),
+            json!({"kind": "new"}),
+        ),
+    )
+    .await
+    .2;
+    assert!(
+        !p["prompt"].as_str().unwrap().contains("<|im_start|>"),
+        "{p}"
+    );
+    // A model setting that names a ChatML tune switches to ChatML.
+    send(&g.h.app, post_local("/api/settings", json!({"op_id": "op-set-f0001", "changes": [{"scope": "user", "key": "model", "value": "magnum-v4-12b", "base_rev": 0}]}))).await;
+    let p = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{}/prompt", g.chat),
+            json!({"kind": "new"}),
+        ),
+    )
+    .await
+    .2;
+    assert!(
+        p["prompt"].as_str().unwrap().contains("<|im_start|>system"),
+        "{p}"
+    );
+    // A custom template chosen by name wins.
+    let custom = json!({"shout": {"name": "shout", "system_prefix": "SYS>", "system_suffix": "\n", "user_prefix": "U>", "user_suffix": "\n", "char_prefix": "C>", "char_suffix": "\n", "names": false, "stop": [], "story": "Who: {{description}}"}});
+    // (The test card has no description, so the template line is left out.)
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/settings",
+            json!({"op_id": "op-set-f0002", "changes": [
+                {"scope": "user", "key": "instruct_templates", "value": custom, "base_rev": 0},
+                {"scope": "user", "key": "instruct_format", "value": "shout", "base_rev": 0}
+            ]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let p = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{}/prompt", g.chat),
+            json!({"kind": "new"}),
+        ),
+    )
+    .await
+    .2;
+    let text = p["prompt"].as_str().unwrap();
+    assert!(
+        text.starts_with("SYS>") && !text.contains("Who:") && text.ends_with("C>"),
+        "{text}"
+    );
+
+    let (_, _, f) = send(
+        &g.h.app,
+        get("/api/formats?model=Cydonia-24B-v4zg-Q4_K_M", None),
+    )
+    .await;
+    assert_eq!(f["auto"], "mistral");
+    assert_eq!(f["built_in"].as_array().unwrap().len(), 7);
+}
