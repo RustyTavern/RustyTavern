@@ -420,6 +420,9 @@ pub async fn import_card(
             },
         )?;
         rt_store::tag_rules::tag_card(tx, uid, id, &c.tags())?;
+        // Every import path (file, link, inbox) lands here; other open
+        // apps learn of the card from this event.
+        library::emit_character(tx, uid, id, "created")?;
         if let Some(s) = &source {
             rt_store::sources::link(
                 tx,
