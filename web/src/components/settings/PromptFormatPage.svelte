@@ -33,6 +33,10 @@
 
   const user = new ScopeSettings('user');
   let builtIn = $state<Format[]>([]);
+  // Imported SillyTavern templates and system prompts (#273). Picking one
+  // copies it into your templates, so later edits there do not change it.
+  let imported = $state<{ preset_id: number; format: Format }[]>([]);
+  let systemPrompts = $state<{ preset_id: number; name: string; content: string }[]>([]);
   let auto = $state('plain');
   let model = $state('');
   let draft = $state<Format | null>(null);
@@ -45,9 +49,16 @@
 
   async function loadFormats() {
     try {
-      const r = await http.get<{ built_in: Format[]; auto: string }>('/api/formats' + qs({ model: model || undefined }));
+      const r = await http.get<{
+        built_in: Format[];
+        auto: string;
+        imported?: { preset_id: number; format: Format }[];
+        system_prompts?: { preset_id: number; name: string; content: string }[];
+      }>('/api/formats' + qs({ model: model || undefined }));
       builtIn = r.built_in;
       auto = r.auto;
+      imported = r.imported ?? [];
+      systemPrompts = r.system_prompts ?? [];
     } catch (e) {
       app.toast(errText(e), 'error');
     }
@@ -58,6 +69,38 @@
     loadFormats();
     return user.follow();
   });
+
+  /** A name for an adopted template that does not clash with a built-in
+   *  format or a different template of yours. */
+  function adoptName(f: Format): string {
+    let name = f.name.trim() || 'imported';
+    const taken = (n: string) => n === 'auto' || builtIn.some((b) => b.name === n) || (custom[n] && JSON.stringify(custom[n]) !== JSON.stringify({ ...f, name: n }));
+    if (taken(name)) name = `${name} (imported)`;
+    let i = 2;
+    const base = name;
+    while (taken(name)) name = `${base} ${i++}`;
+    return name;
+  }
+
+  async function pickFormat(value: string) {
+    if (value.startsWith('imported:')) {
+      const item = imported.find((x) => String(x.preset_id) === value.slice('imported:'.length));
+      if (!item) return;
+      const name = adoptName(item.format);
+      if (!custom[name] && !(await user.set('instruct_templates', { ...custom, [name]: { ...item.format, name } }))) return;
+      await user.set('instruct_format', name);
+      app.toast(`"${name}" is now in your templates and in use.`);
+      return;
+    }
+    await user.set('instruct_format', value === 'auto' ? null : value);
+  }
+
+  const systemPrompt = $derived(user.get<string>('system_prompt', ''));
+
+  async function pickSystemPrompt(id: string) {
+    const p = systemPrompts.find((x) => String(x.preset_id) === id);
+    if (p && (await user.set('system_prompt', p.content))) app.toast(`System prompt set from "${p.name}".`);
+  }
 
   function startNew(from?: Format) {
     const base = from ?? builtIn.find((f) => f.name === 'chatml') ?? builtIn[0];
@@ -121,10 +164,15 @@
   <section>
     <h2>Instruct format</h2>
     <p class="muted">How turns are wrapped for the model. Auto picks one from the model name. A character or chat can choose its own.</p>
-    <select value={current} onchange={(e) => user.set('instruct_format', e.currentTarget.value === 'auto' ? null : e.currentTarget.value)}>
+    <select value={current} onchange={(e) => pickFormat(e.currentTarget.value)}>
       <option value="auto">Auto (from the model name)</option>
       {#each builtIn as f (f.name)}<option value={f.name}>{f.name}</option>{/each}
       {#each Object.keys(custom) as n (n)}<option value={n}>{n} (yours)</option>{/each}
+      {#if imported.length}
+        <optgroup label="Imported from SillyTavern">
+          {#each imported as x (x.preset_id)}<option value={`imported:${x.preset_id}`}>{x.format.name}{x.format.story ? ' (with story layout)' : ''}</option>{/each}
+        </optgroup>
+      {/if}
     </select>
     <form class="row" onsubmit={(e) => { e.preventDefault(); loadFormats(); }}>
       <input placeholder="Model name, to see what auto picks" bind:value={model} />
@@ -170,6 +218,18 @@
       </div>
     {/if}
   </section>
+
+  {#if systemPrompts.length}
+    <section>
+      <h2>System prompt</h2>
+      <p class="muted">Use one of your imported SillyTavern system prompts for every chat. A preset, character or chat can still set its own on the Generation page.</p>
+      <select value="" onchange={(e) => { pickSystemPrompt(e.currentTarget.value); e.currentTarget.value = ''; }}>
+        <option value="" disabled>Pick an imported system prompt ({systemPrompts.length})</option>
+        {#each systemPrompts as p (p.preset_id)}<option value={String(p.preset_id)}>{p.name}</option>{/each}
+      </select>
+      {#if systemPrompt}<p class="muted current">Now: {systemPrompt.length > 160 ? systemPrompt.slice(0, 160) + '...' : systemPrompt}</p>{/if}
+    </section>
+  {/if}
 
   <section>
     <h2>Time zone</h2>
@@ -218,4 +278,5 @@
   textarea { width: 100%; font-family: var(--mono); font-size: 13px; }
   small { font-size: 11px; }
   .danger { color: var(--danger); }
+  .current { overflow-wrap: anywhere; white-space: pre-wrap; }
 </style>

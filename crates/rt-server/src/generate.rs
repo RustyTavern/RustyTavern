@@ -1187,9 +1187,15 @@ pub struct FormatsQuery {
     pub model: Option<String>,
 }
 
-/// `GET /api/formats?model=`: the built-in instruct formats in full, and
-/// which one `auto` picks for a model.
-pub async fn formats(Query(q): Query<FormatsQuery>) -> Json<Value> {
+/// `GET /api/formats?model=`: the built-in instruct formats in full, which
+/// one `auto` picks for a model, and the user's imported SillyTavern
+/// instruct templates (with the story layout of the context template of
+/// the same name) and system prompts, ready to adopt.
+pub async fn formats(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Query(q): Query<FormatsQuery>,
+) -> ApiResult<Json<Value>> {
     let built_in: Vec<Format> = Format::BUILT_IN
         .iter()
         .filter_map(|n| Format::by_name(n))
@@ -1199,5 +1205,41 @@ pub async fn formats(Query(q): Query<FormatsQuery>) -> Json<Value> {
         .as_deref()
         .and_then(Format::detect)
         .unwrap_or("plain");
-    Json(json!({ "built_in": built_in, "auto": auto }))
+    let presets = state
+        .store
+        .read(move |c| rt_store::books::list_presets(c, user.id))
+        .await?;
+    let stories: std::collections::HashMap<String, String> = presets
+        .iter()
+        .filter(|p| p.kind == "context")
+        .filter_map(|p| {
+            Some((
+                p.name.to_lowercase(),
+                rt_prompt::st::context_story(&p.data)?,
+            ))
+        })
+        .collect();
+    let imported: Vec<Value> = presets
+        .iter()
+        .filter(|p| p.kind == "instruct")
+        .map(|p| {
+            let mut f = rt_prompt::st::instruct_format(&p.name, &p.data);
+            f.story = stories.get(&p.name.to_lowercase()).cloned();
+            json!({ "preset_id": p.id, "format": f })
+        })
+        .collect();
+    let system_prompts: Vec<Value> = presets
+        .iter()
+        .filter(|p| p.kind == "system_prompt")
+        .filter_map(|p| {
+            let content = p.data.get("content").and_then(Value::as_str)?;
+            Some(json!({ "preset_id": p.id, "name": p.name, "content": content }))
+        })
+        .collect();
+    Ok(Json(json!({
+        "built_in": built_in,
+        "auto": auto,
+        "imported": imported,
+        "system_prompts": system_prompts,
+    })))
 }
