@@ -12,14 +12,14 @@ Add-Type -AssemblyName System.Drawing
 $scriptStart = Get-Date
 function Get-Tree($rootId) {
   $all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, CreationDate, CommandLine
-  $byId = @{}; foreach ($x in $all) { $byId[$x.ProcessId] = $x }
-  if (-not $byId.ContainsKey($rootId)) { return @() }
+  $byId = @{}; foreach ($x in $all) { $byId[[int]$x.ProcessId] = $x }
+  if (-not $byId.ContainsKey([int]$rootId)) { return @() }
   $tree = @($rootId); $added = $true
   while ($added) { $added = $false
     foreach ($x in $all) {
       if ($tree -contains $x.ProcessId -or -not ($tree -contains $x.ParentProcessId)) { continue }
       if ($x.CreationDate -lt $scriptStart) { continue }
-      if ($x.CreationDate -lt $byId[$x.ParentProcessId].CreationDate) { continue }
+      if ($x.CreationDate -lt $byId[[int]$x.ParentProcessId].CreationDate) { continue }
       if ($Marker -and ($x.CommandLine -notlike "*$Marker*")) { continue }
       $tree += $x.ProcessId; $added = $true } }
   $tree
