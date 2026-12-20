@@ -3,6 +3,7 @@
 //! HTTP API for RustyTavern.
 
 pub mod auth;
+pub mod books;
 pub mod characters;
 pub mod chats;
 pub mod connections;
@@ -203,6 +204,27 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/characters/{id}/export", get(characters::export))
         .route("/api/characters/{id}/favorite", post(characters::favorite))
+        .route("/api/lorebooks", get(books::list).post(books::create))
+        .route(
+            "/api/lorebooks/import",
+            post(books::import).layer(axum::extract::DefaultBodyLimit::max(
+                rt_store::books::MAX_BOOK_BYTES,
+            )),
+        )
+        .route("/api/lorebooks/{id}", get(books::get_one))
+        .route(
+            "/api/lorebooks/{id}/update",
+            post(books::update).layer(axum::extract::DefaultBodyLimit::max(
+                rt_store::books::MAX_BOOK_BYTES,
+            )),
+        )
+        .route("/api/lorebooks/{id}/export", get(books::export))
+        .route(
+            "/api/presets",
+            get(books::presets).post(books::create_preset),
+        )
+        .route("/api/presets/{id}/rename", post(books::rename_preset))
+        .route("/api/presets/{id}/adopt", post(books::adopt))
         .route("/api/tags", post(characters::create_tag))
         .route("/api/tags/assign", post(characters::assign))
         .route("/api/tags/{id}/update", post(characters::update_tag))
