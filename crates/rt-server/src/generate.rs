@@ -786,6 +786,15 @@ fn snapshot(
             })?,
     };
     scopes.insert(1, Scope::Connection(connection_id));
+    // The active preset (SYS-17) sits between the connection and the
+    // character, so a chat can still override one value.
+    let preset = settings::resolve(c, uid, &scopes)?
+        .get("preset")
+        .and_then(|r| r.value.as_i64())
+        .filter(|p| rt_store::books::preset(c, uid, *p).is_ok());
+    if let Some(p) = preset {
+        scopes.insert(2, Scope::Preset(p));
+    }
     let resolved = settings::resolve(c, uid, &scopes)?;
     let snapshot: Map<String, Value> = GEN_KEYS
         .iter()
