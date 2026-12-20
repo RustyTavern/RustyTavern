@@ -196,8 +196,20 @@ Switching tabs must not unload the character or lose data, in the desktop window
 
 - All state is on the server, so a tab is only a view. Closing or reloading a tab loses nothing.
 - In the desktop window, in-app tabs keep their chat view alive when hidden (no re-render, no refetch); long chats are virtualized so ten open tabs stay cheap.
+- **Two tab modes, chosen in settings (decided):** *in-app tabs* (chats as tabs inside one page) or *browser tabs* (each chat in its own real browser tab, no tabs inside the page). Both are fully supported in a browser. The desktop window always uses in-app tabs, since it has no browser tabs. Browser-tab mode costs more memory because every browser tab loads its own copy of the page, so it stays lean: shared connection, shared caches, nothing loaded per tab that could be shared.
 - All tabs of one client share one event connection (SharedWorker, BroadcastChannel fallback), so many open chats do not mean many sockets.
 - Characters, presets and connections are cached once per client and updated by server events, not reloaded per tab.
+
+### 6.4 Settings in several tabs never overwrite each other
+
+In ST, model and response settings (connection, preset, samplers, max tokens, context size) are one global object that every tab holds in full and saves back whole. Two tabs means the last save wins, even for settings the other tab never touched. RustyTavern avoids this in four ways:
+
+- **Settings have scopes.** User defaults, then the connection, then a named preset, then the character or group, then the chat. A chat stores which connection and preset it uses, plus its own overrides. Picking a different preset in one tab changes that chat only; "make this the default" is a separate, explicit action.
+- **Settings are saved per key, never as a whole object.** A change is an op such as `set{scope, key, value, base_rev}`. Two tabs that change different keys of the same preset both succeed. Changing the same key from a stale tab returns 409 and the tab shows "changed in another tab: keep theirs / use mine".
+- **Every tab stays current.** A settings change is broadcast as an event, so other tabs showing the same preset update in place. Because no tab ever saves a full copy, a stale tab has nothing to write back.
+- **Queued generations keep their settings.** When a generation is queued, the resolved settings are copied into its `generations.request` row, so editing a preset while three chats are waiting in the queue does not change replies already requested. A "regenerate with current settings" action is available.
+
+Optional per-tab overrides (for example "try this temperature in this tab only") live in the tab's session and are never written to shared scopes unless the user saves them.
 
 ## 7. Memory
 
@@ -241,7 +253,12 @@ Ported in behavior from your Tag Merger and moved to the server, where tags belo
 **Suggestions:**
 1. Exact collisions (normalized key) always fold.
 2. Singular/plural pairs are proposed, never auto-merged.
-3. Embedding similarity (default threshold 0.80). **Default embedder is built in**: a small embedding model run in-process (candle or ONNX Runtime; candidates bge-small or a small Qwen3 embedding variant, chosen by benchmark on your 2,382-card tag set), downloaded on first use, so it works with no setup. Ollama and OpenAI-compatible endpoints stay as options for bigger models. Embeddings are cached in `tag_embeddings` by model + text.
+3. Embedding similarity (default threshold 0.80). **Default embedder is built in**: a small embedding model run in-process (candle or ONNX Runtime; candidates bge-small or a small Qwen3 embedding variant, chosen by benchmark on your 2,382-card tag set), downloaded on first use, so it works with no setup. Ollama, KoboldCpp and OpenAI-compatible embedding endpoints stay as options for bigger models. Embeddings are cached in `tag_embeddings` by model + text.
+
+   **Customizable embedder (decided).** Three layers, so the built-in model can be tuned without retraining it:
+   - *Base model*: built in by default, swappable for any supported model or endpoint.
+   - *Personal adapter*: a small learned transform (a linear layer, kilobytes in size) applied on top of the base model's vectors. It trains in seconds on the CPU from your own decisions: every accepted merge is a "same" pair, every rejected suggestion and every co-occurrence cannot-link is a "different" pair. Suggestions improve as you review, and the adapter can be reset or exported. One adapter per base model.
+   - *Full fine-tuning* (LoRA on the base model) is possible later for people with a GPU, but is not needed for tags.
 4. Co-occurrence filter and cannot-link (default 0.10).
 5. Optional LLM yes/no verification for borderline pairs (below 0.90), as a background job.
 6. Union-find clustering, most-used tag wins.
@@ -260,6 +277,7 @@ ST UI extensions import internals directly from ST's frontend files and change i
 2. **New extension model.**
    - Server extensions: **WASM components** (wasmtime, WIT interfaces). They hook the pipeline (before prompt build, after generation, on import, scheduled jobs, own API routes). Capabilities are declared and granted by the user: network hosts allowed, storage namespace, data they can read or write. Language-neutral: Rust, TypeScript, Go, Python.
    - UI extensions: **TypeScript ES modules** against a typed SDK (`@rustytavern/sdk`): panels, settings pages, message actions, slash commands, renderers. They use the API, never globals, so the SDK can promise stability across minor versions.
+   - **Declarative UI first.** The SDK's main way to add UI is a small set of described pieces (panel, section, button, toggle, slider, text input, select, list, message action, badge) that the host draws. The web UI draws them as HTML; a native UI could draw the same description with native widgets, so extensions written this way would work in both. Raw HTML and DOM access stay available as an escape hatch, but only in the web UI. A shim that turns DOM calls into native widgets was considered and rejected: extensions also inject HTML and CSS, measure layout and rely on browser event behavior, so a full shim becomes a browser engine.
    - **MCP and tools** built in, with per-tool permissions (always / ask / off).
 3. **ST interop API layer, versioned.** A separate compatibility package that implements a subset of ST's extension surface (`getContext()`, common events, `generateQuietPrompt`, slash command registration) on top of the SDK, versioned against ST releases (`st-compat@1.x` for ST 1.1x). Extensions that stay inside that surface work; a published list says which ones were tested. No promise beyond the list.
 
@@ -339,7 +357,53 @@ First backends: **KoboldCpp and Ollama**, then OpenAI-compatible, Anthropic, Gem
 **Single binary with a desktop app.** Running `rustytavern`:
 
 - starts the server, and
-- opens a **native desktop window** (system WebView via `wry`/`tao`: WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux), not a browser. One window with in-app tabs (section 6.3), far lighter than one browser tab per chat.
+- opens a **native desktop window**, not a browser. One window with in-app tabs (section 6.3), far lighter than one browser tab per chat.
+
+**Which engine draws the window (decided: two backends, a benchmark picks the default).** The Svelte UI compiles to plain HTML, CSS and JavaScript, so any web engine can display it; the choice is which engine:
+
+| Option | Engine on Windows | Memory | Readiness | Same Svelte UI |
+|---|---|---|---|---|
+| System webview (`wry`) | WebView2 (Chromium) | Chromium-level: its own browser, renderer and GPU processes, close to Electron on Windows | Mature | Yes |
+| Embedded **Servo** (Rust engine, on crates.io since April 2026, monthly releases) | Servo (not Chromium) | Not measured yet; one process, no separate browser runtime | Usable but young: the embedding API still has breaking changes, and some web features may be missing | Yes, if Servo renders it correctly |
+| Native Rust GUI (Slint, iced) | None | Lowest | Mature | No: a second UI to build and maintain, and UI extensions could not use the SDK |
+| User's own browser in app mode | Whatever they use | Same as that browser | Mature | Yes |
+
+The desktop shell sits behind a small `rt-desktop` interface with two backends: **Servo (default on every platform, decided by the owner for one consistent engine everywhere)** and the system webview (WebView2, WKWebView, WebKitGTK) as a fallback the user can pick in settings or with `--webview=system`.
+
+First benchmark (`spikes/desktop-engine/RESULTS.md`, Windows, 10 chats): WebView2 227 MB, Servo 299 MB, Firefox with 10 browser tabs about 930 MB. Both embedded engines use about a quarter of Firefox; the in-app tab design matters more than the engine. Servo drew the Svelte UI correctly and is slightly heavier than WebView2 on Windows; the owner accepted that for a uniform engine. A stress test (10 to 250 chats, 3 to 20 replies streaming, 60 runs) had no crashes or hangs on either engine; at 100 chats WebView2 used 502 MB and Servo 574 MB. Memory grows with chat data held in the page, so the client keeps only a window of each long chat in memory and loads a tab's chat the first time it is shown.
+
+**Each platform (decided approach; only Windows measured so far).** The system webview backend uses whatever engine the OS provides, through `wry`:
+
+| Platform | Engine | How users get it | Updates | Known issues |
+|---|---|---|---|---|
+| Windows 10/11 | WebView2 (Chromium) | Preinstalled on Windows 11; the installer adds the runtime on Windows 10 | Evergreen, updates itself | Several processes; measured here (section above) |
+| macOS | WKWebView (Safari's WebKit) | Part of macOS | Only with OS updates, so old macOS keeps an old WebKit | Some newer web features arrive later than in Chromium; not measured yet |
+| Linux | WebKitGTK | Distro package, a dependency of the app package | Depends on the distro, versions vary widely | Blank windows or glitches on some GPU and driver setups (often NVIDIA or Wayland); workarounds are environment variables such as `WEBKIT_DISABLE_DMABUF_RENDERER=1` at the cost of slower rendering; not measured yet |
+| Android (later, if a wrapped app is wanted) | System WebView (Chromium) | Part of Android | Through Play Store | Phones use the PWA in the browser first |
+
+What this means for RustyTavern:
+
+- **The UI targets the oldest engine we support**, which is WebKit on macOS and Linux. The Vite build sets a fixed Safari and WebKitGTK baseline, and UI code avoids features that baseline lacks (or ships a fallback). Chrome-only features are not used.
+- **Servo is the default**: the same engine and version on every desktop platform, shipped inside the binary, so the UI only has to target one desktop engine plus the browsers people use. The system webview is the fallback if Servo misbehaves on a machine. Servo lists Windows, macOS, Linux and Android as supported (unverified here beyond Windows).
+- **The browser is always the fallback**: if the desktop window misbehaves on a system, `--headless` plus any browser gives the same UI.
+- **Testing**: CI builds the desktop shell on Windows, macOS and Linux runners. UI tests run in Playwright against its Chromium, WebKit and Firefox engines, which covers the engines behind every webview. A smoke test drives the real desktop window through WebDriver where the platform has one (WebView2 and WebKitGTK; macOS WKWebView has no WebDriver, so it gets a manual checklist each release). The memory benchmark is rerun on macOS and Linux before the M1 release.
+
+**Servo as default: risks and how they are handled.**
+
+| Risk | Handling |
+|---|---|
+| Young engine, embedding API changes every month | Pin an exact Servo version in `Cargo.lock`; all Servo calls live in one `rt-desktop` module; upgrade on a schedule (at most once per RustyTavern minor release) after the UI test suite and memory benchmark pass on the new version |
+| Missing or buggy web features | UI tests run on Servo in CI; any feature Servo lacks gets a fallback or is avoided; extension UI uses the declarative kit (section 10.2), which only needs basic HTML and CSS |
+| Draws at 30 frames per second in some cases (stress test) | Investigate as a Servo setting or report upstream; acceptable for chat, tracked |
+| Heavier than WebView2 on Windows (about 15% at 100 chats) | Accepted; client keeps only a window of each long chat in memory |
+| Bigger binary (Servo host was 117 MB) and longer builds | Release builds only; dev builds can use the system webview |
+| A machine where Servo fails to start or draw | Automatic fallback to the system webview with a notice, plus the setting |
+
+**Reconsider the default if** Servo stops publishing releases for six months, a Servo upgrade breaks the UI and cannot be fixed within one release cycle, Servo uses more than 25% more memory than the system webview in the benchmark, or users report crashes or rendering bugs that the fallback has to cover on more than one platform.
+
+**Browser access is unchanged.** The server serves the same web UI to any browser, including phones; the desktop window is an optional frame around it. In a browser the user picks the tab mode (section 6.3): in-app tabs, or one chat per real browser tab.
+
+**Native UI later, not now.** Client logic (API types, op queue, events, settings scopes, view models) lives in a shared `rt-client` crate, so a native UI (Slint, or Blitz from Dioxus) could be added later without duplicating logic; only the screens would be written twice. Writing our own web engine was assessed and rejected: it is years of work for several people before any RustyTavern feature. Whatever the engine, the UI is kept lean: one renderer, virtualized chats, hidden tabs kept but parked, no heavy iframes by default.
 - Tray icon: closing the window keeps the server running so your phone can still connect; quit from the tray.
 - `rustytavern --headless` runs only the server (Docker, home server, Raspberry Pi).
 
@@ -423,15 +487,18 @@ From the owner's answers on 2026-12-19:
 - Built-in embedding model by default.
 - KoboldCpp and Ollama first; no API-type split in the connection UI.
 - Public Botbooru/Chub APIs and import by URL first; per-user site logins later.
-- Single binary with a native desktop window; tabs never unload; low memory is a goal.
+- Single binary with a native desktop window; tabs never unload; low memory is a goal. Owner prefers no Chromium-based engine (open question 1).
+- Old image archive goes to `data/archive/` by default.
+- JSONL files are for users, not the system: RustyTavern only writes them (when enabled) and reads them back only through an explicit re-import.
+- Notifications are in-app for now; web push later.
+- Settings must never be overwritten by another tab (section 6.4).
+- Desktop window: Servo is the default engine on every platform; the system webview is a selectable fallback (risks and review criteria in section 14).
+- Client logic in a shared `rt-client` crate so a native UI stays possible; no native UI and no own web engine for now.
+- Embedder: built-in base model plus a personal adapter trained from merge decisions; LoRA fine-tuning later and optional.
 - Live Markdown, Random Character and Chat Cleaner become core features.
 - Repo confirmed: `github.com/RustyTavern/RustyTavern`.
 - License: AGPL-3.0-or-later for the app, MIT OR Apache-2.0 for the SDK.
 
 ## 19. Open questions
 
-1. **Desktop on Windows** uses WebView2 (Chromium-based, shipped with Windows). Fine, or do you want a check of its memory against Firefox before deciding?
-2. **Built-in embedder size**: is a download of about 100-150 MB on first use of tag suggestions acceptable?
-3. **Archive target**: compressed packs inside `data/archive/` by default, or ask for a folder the first time?
-4. **Hand-edited JSONL**: should RustyTavern ever read JSONL changes back (with a conflict check), or only through an explicit re-import?
-5. **Notifications**: do you want web push to your phone when a queued reply finishes (needs HTTPS), or is in-app enough?
+None right now.
