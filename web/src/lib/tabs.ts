@@ -6,7 +6,7 @@
 import type { TabSet, TabTarget } from './api/types';
 
 export function tabKey(t: TabTarget): string {
-  return t.kind === 'chat' ? `chat:${t.id}` : t.kind;
+  return t.kind === 'chat' || t.kind === 'character' ? `${t.kind}:${t.id}` : t.kind;
 }
 
 export function emptyTabs(): TabSet {
@@ -70,6 +70,16 @@ export function retainChats(s: TabSet, exists: (id: number) => boolean): void {
   while (i < s.tabs.length) {
     const t = s.tabs[i];
     if (t && t.kind === 'chat' && !exists(t.id)) close(s, i);
+    else i++;
+  }
+}
+
+/** Closes every tab `keep` rejects. */
+export function retain(s: TabSet, keep: (t: TabTarget) => boolean): void {
+  let i = 0;
+  while (i < s.tabs.length) {
+    const t = s.tabs[i];
+    if (t && !keep(t)) close(s, i);
     else i++;
   }
 }

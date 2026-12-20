@@ -4,13 +4,14 @@
   import { tabKey } from '../lib/tabs';
   import type { TabTarget } from '../lib/api/types';
   import { knownChat } from '../lib/chat/chat.svelte';
+  import { library } from '../lib/library/library.svelte';
 
   const PAGE_TITLES: Record<string, string> = {
     settings: 'Settings',
     trash: 'Trash',
     endpoints: 'Approved addresses',
     connections: 'Connections',
-    library: 'Library',
+    library: 'Characters',
     world_info: 'World Info',
     generation: 'Generation',
     prompt_format: 'Prompt format',
@@ -18,7 +19,9 @@
   };
 
   function title(t: TabTarget): string {
-    return t.kind === 'chat' ? app.chatTitle(t.id) : (PAGE_TITLES[t.kind] ?? t.kind);
+    if (t.kind === 'chat') return app.chatTitle(t.id);
+    if (t.kind === 'character') return library.byId(t.id)?.name ?? 'Character';
+    return PAGE_TITLES[t.kind] ?? t.kind;
   }
 
   function busy(t: TabTarget): boolean {

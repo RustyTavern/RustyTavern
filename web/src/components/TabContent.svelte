@@ -8,6 +8,7 @@
   // needs) and the other pages load their code when first shown (UI-13).
   const chatId = $derived(target.kind === 'chat' ? target.id : 0);
   const chatView = $derived(target.kind === 'chat' ? import('./chat/ChatView.svelte') : null);
+  const editor = $derived(target.kind === 'character' ? import('./library/CharacterEditor.svelte') : null);
   const libraryPage = $derived(target.kind === 'library' ? import('./pages/LibraryPage.svelte') : null);
   const page = $derived.by(() => {
     switch (target.kind) {
@@ -40,6 +41,14 @@
     <m.default id={chatId} {active} />
   {:catch}
     <p class="error pad">The chat could not load. Reload the app; if the server was updated, the new version will load.</p>
+  {/await}
+{:else if editor && target.kind === 'character'}
+  {#await editor}
+    <p class="muted pad">Loading…</p>
+  {:then m}
+    <div class="page"><m.default id={target.id} /></div>
+  {:catch}
+    <p class="error pad">This page could not load. Reload the app; if the server was updated, the new version will load.</p>
   {/await}
 {:else if libraryPage}
   {#await libraryPage}
