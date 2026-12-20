@@ -29,7 +29,7 @@ A closer review (section 2.1) found how it works: data stays in ST's file layout
 
 ### 2.1 TauriTavern review: lessons we apply
 
-- **Count work, not time, in performance tests.** They track allocations, layouts, style recalcs, IPC bytes and disk bytes, and fail CI on a change over 10%, with heavy fixtures (200 lore entries with one of 100k characters, a card with 2M characters of embedded lore, a 41,000-message chat). Results they got: incremental streaming render cut a 90k-character reply from 76 s to 11 s of main-thread time; thumbnails in lists cut RAM from 1.8 GB to 0.24 GB for 186 cards; a 41,000-message chat opened on Android in 3.9 s instead of over 10 s. We adopt the method and the fixture types (SYS-14).
+- **Count work, not time, in performance tests.** They track allocations, layouts, style recalcs, IPC bytes and disk bytes, and fail CI on a change over 10% against the previous run, with heavy fixtures (200 lore entries with one of 100k characters, a card with 2M characters of embedded lore, a 41,000-message chat). Results they got: incremental streaming render cut a 90k-character reply from 76 s to 11 s of main-thread time; thumbnails in lists cut RAM from 1.8 GB to 0.24 GB for 186 cards; a 41,000-message chat opened on Android in 3.9 s instead of over 10 s. We adopt the method and the fixture types, but with a committed baseline, 2% thresholds and fixed budgets to stop slow creep (section 12, SYS-14).
 - **Virtualize the chat list from day one with a renderer lifecycle contract.** Adding virtualization later caused scroll jumps and iOS crashes with extension renderers (their issues #235, #341). Heavy HTML card renderers need resource budgets (#476: WebView2 CPU burn).
 - **Round-trip JSON exactly.** Cards lost key order through serde (#263). We keep the original card JSON bytes and only write a new serialization when the user edits (SYS-13).
 - **Security for user-entered endpoints.** Any extension could reach `custom_url` and proxies (SSRF, #184). On a multi-user server this matters more: per-origin approval and an admin allowlist (SYS-15). Send `Referrer-Policy: no-referrer`, or hotlinked card images return 403 (#350).
@@ -299,7 +299,15 @@ Your library: 2,380 PNGs, about 5.2 GB. 63 cards over 10 MB make up 854 MB; the 
 
 ## 12. Performance targets
 
-These go in CI as benchmarks. Following TauriTavern's method, CI counts work (allocations, layouts, bytes over the wire and to disk) on heavy fixtures and fails on a change over 10%, since timings on CI machines are noisy.
+These go in CI as benchmarks. Following TauriTavern's method, CI counts work (allocations, instructions, layouts, bytes over the wire and to disk) on heavy fixtures, since timings on CI machines are noisy.
+
+**No slow creep.** A rule like "fail on more than 10% versus the previous commit" lets ten PRs each add 9% and nobody is ever stopped. So:
+
+- **Compare against a committed baseline, not the previous commit.** `perf/baseline.json` holds the expected count for every metric of every benchmark. Every PR is measured against that same file, so small increases add up against it and get caught.
+- **Tight thresholds for counts.** Deterministic counts (allocations, instruction counts, bytes, layouts) fail on more than 2% over baseline (with a small absolute floor for tiny numbers). Wall-clock timings are reported but never gate a PR.
+- **Fixed budgets that never move by themselves.** Each benchmark also has an absolute budget taken from the targets above (for example "character list index for 2,400 cards under N KB"). CI fails if a benchmark goes over its budget, whatever the baseline says.
+- **The baseline is a ratchet.** When a PR improves a metric by more than 2%, CI asks for the baseline to be lowered in the same PR, so the gain is locked in. Raising the baseline is only possible by editing `perf/baseline.json` in a PR labeled `perf-baseline-increase`, with the reason in the description and the owner's review.
+- **Drift is visible.** Every baseline increase is logged in `perf/CHANGELOG.md`, and results from each `main` commit are kept as a trend chart, with total drift since the last release shown in release notes.
 
 - Character list of 2,400 cards: first useful paint under 1 s on a phone over LAN. The list endpoint returns a compact index (id, name, mapped tags, thumbnail hash, favorite, last chat date); the UI virtualizes the list.
 - A reload with nothing changed transfers zero image bytes. Image URLs contain the content hash and are served `Cache-Control: public, max-age=31536000, immutable`; a changed avatar gets a new URL (also fixes the Firefox stale-image bug from PR #6277).

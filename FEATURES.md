@@ -269,7 +269,7 @@ TauriTavern keeps SillyTavern's frontend on a Rust backend. These ideas came fro
 | SYS-11 | Safe mode after repeated failed starts: disable extensions and custom CSS, restore a settings snapshot, keep replaced files | P1 | M2 | TT |
 | SYS-12 | Move the data folder from the UI, with a resumable migration; portable mode | P2 | Later | TT |
 | SYS-13 | Card and chat JSON round-trip keeps key order and unknown fields byte-for-byte where possible | P0 | M0 | TT issue #263 |
-| SYS-14 | Performance CI that counts work (allocations, layouts, bytes sent) on heavy fixtures, failing on >10% change | P0 | M1 | TT |
+| SYS-14 | Performance CI that counts work (allocations, layouts, bytes sent) on heavy fixtures, against a committed baseline (2% threshold) and fixed budgets; the baseline only moves down unless raised in a reviewed PR | P0 | M1 | TT, OWN |
 | SYS-15 | Per-origin approval for user-entered endpoints (custom URLs, proxies, MCP), SSRF protection, `Referrer-Policy: no-referrer` | P0 | M1 | TT issues #184, #350 |
 | SYS-16 | Error hub: errors raised before the UI is ready are shown once it is; explicit error codes; "may have run" outcomes never retried | P1 | M1 | TT |
 | CHAT-18 | Load non-current swipes and old message parts lazily | P1 | M1 | TT cold swipes |
