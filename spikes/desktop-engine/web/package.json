@@ -1,0 +1,12 @@
+{
+  "name": "spike-desktop-web",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-or-later",
+  "scripts": { "build": "vite build", "dev": "vite" },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "latest",
+    "svelte": "^5",
+    "vite": "latest"
+  }
+}
