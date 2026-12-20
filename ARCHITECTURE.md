@@ -25,6 +25,20 @@ The design choice that most sets it apart: **the server owns all state, includin
 
 **TauriTavern** (AGPL-3.0, about 2,700 stars, the largest Rust project in this space). Keeps ST's frontend unchanged (synced to 1.19.1) and rewrites the Node backend in Rust, shipping native apps for Windows, macOS, Linux, Android and iOS. That buys full UI extension compatibility, but it keeps ST's client-owned state model, so lost replies and stale overwrites stay. It shows real demand for "ST without Node" and for native mobile builds. RustyTavern takes the other path on purpose: own frontend, server-owned state.
 
+A closer review (section 2.1) found how it works: data stays in ST's file layout, the frontend still sends the whole chat to save (with temp file, fsync and rename), and its sync copies whole files between devices by size and modified time, with no record merge. So the lost-reply and stale-overwrite problems remain, and its "prefer newer" sync depends on device clocks. It has many good ideas, listed below and added to `FEATURES.md` section 15.
+
+### 2.1 TauriTavern review: lessons we apply
+
+- **Count work, not time, in performance tests.** They track allocations, layouts, style recalcs, IPC bytes and disk bytes, and fail CI on a change over 10%, with heavy fixtures (200 lore entries with one of 100k characters, a card with 2M characters of embedded lore, a 41,000-message chat). Results they got: incremental streaming render cut a 90k-character reply from 76 s to 11 s of main-thread time; thumbnails in lists cut RAM from 1.8 GB to 0.24 GB for 186 cards; a 41,000-message chat opened on Android in 3.9 s instead of over 10 s. We adopt the method and the fixture types (SYS-14).
+- **Virtualize the chat list from day one with a renderer lifecycle contract.** Adding virtualization later caused scroll jumps and iOS crashes with extension renderers (their issues #235, #341). Heavy HTML card renderers need resource budgets (#476: WebView2 CPU burn).
+- **Round-trip JSON exactly.** Cards lost key order through serde (#263). We keep the original card JSON bytes and only write a new serialization when the user edits (SYS-13).
+- **Security for user-entered endpoints.** Any extension could reach `custom_url` and proxies (SSRF, #184). On a multi-user server this matters more: per-origin approval and an admin allowlist (SYS-15). Send `Referrer-Policy: no-referrer`, or hotlinked card images return 403 (#350).
+- **KoboldCpp keeps generating after the client disconnects**; cancel must call its abort endpoint (GEN-12).
+- **Mobile WebViews**: apply the keyboard height once rather than per animation frame (iOS restyles the whole page on every resize), only width changes should trigger layout, avoid `modulepreload`, and Android WebView cannot return 3xx (so no 304s inside a native Android shell).
+- **Safe mode** after repeated failed starts, and settings snapshots you can restore (SYS-11).
+- **Fail loudly**: explicit error codes, and a tool call or request whose outcome is unknown is recorded as "may have run" and never retried automatically.
+- **Caching caveat**: they rejected `immutable` caching because outside tools write into the data folder. Ours is safe because images are content-addressed blobs that only the server writes; the drop folder and PNG library folder are inputs that get imported, never served directly.
+
 **SebastianElvis/rustytavern** (Apache-2.0, terminal app + library, SQLite). Ideas to borrow: messages as a tree (`parent_id`), an `idempotency_key` on generations, a lease/fence so two writers cannot both commit. No web UI or mobile.
 
 **0xSAW/RustyTavern** (Tauri desktop-first, vanilla JS, ST file layout). Copies ST's data model, so it inherits its overwrite and lost-reply problems; browser mode is a thin add-on.
@@ -285,7 +299,7 @@ Your library: 2,380 PNGs, about 5.2 GB. 63 cards over 10 MB make up 854 MB; the 
 
 ## 12. Performance targets
 
-These go in CI as benchmarks where possible.
+These go in CI as benchmarks. Following TauriTavern's method, CI counts work (allocations, layouts, bytes over the wire and to disk) on heavy fixtures and fails on a change over 10%, since timings on CI machines are noisy.
 
 - Character list of 2,400 cards: first useful paint under 1 s on a phone over LAN. The list endpoint returns a compact index (id, name, mapped tags, thumbnail hash, favorite, last chat date); the UI virtualizes the list.
 - A reload with nothing changed transfers zero image bytes. Image URLs contain the content hash and are served `Cache-Control: public, max-age=31536000, immutable`; a changed avatar gets a new URL (also fixes the Firefox stale-image bug from PR #6277).
@@ -322,13 +336,14 @@ First backends: **KoboldCpp and Ollama**, then OpenAI-compatible, Anthropic, Gem
 - `rustytavern --headless` runs only the server (Docker, home server, Raspberry Pi).
 
 **Other targets:**
-- Phone: the same UI over LAN or Tailscale, installable as a PWA. Native mobile apps are not planned for now.
+- Phone: the same UI over LAN or Tailscale, installable as a PWA. Connect a phone by scanning a QR code shown on the desktop (OPS-12). Native mobile apps are an idea for later (OPS-11).
 - Docker image (static musl build, distroless base), `data/` as a volume.
+- **Security**: `Referrer-Policy: no-referrer`; user-entered endpoints (custom URLs, proxies, MCP) need per-origin approval, and an admin can restrict which hosts users may reach.
 - **Multi-user with passwords** from the start: argon2 password hashes, session cookies, CSRF protection, per-user data. Auth is required when listening beyond localhost. HTTPS via a supplied certificate or behind Caddy/Tailscale Serve.
 - **ST interop**: `rustytavern import-st <path>` reads characters, chats, group chats, World Info, personas, presets, tags and `tag_map`, Tag Merger rules, MemoryBooks books and extension settings. Read-only on the ST folder, re-runnable, reports what it skipped. `export-st` writes the same data back out, and the JSONL destination (4.2) can keep chats live in an ST folder.
 - Release builds via GitHub Actions (cargo-dist) for Windows, macOS and Linux (x64/arm64).
 
-## 15. License (still open)
+## 15. License (decided)
 
 No code is ported from ST or MemoryBooks anymore, so every option is now possible.
 
@@ -339,7 +354,7 @@ No code is ported from ST or MemoryBooks anymore, so every option is now possibl
 | MPL-2.0 | Partly (file-level copyleft) | No | No | Medium |
 | MIT / Apache-2.0 | Yes | No | No | High |
 
-**Recommendation: AGPL-3.0-or-later** for the app, **MIT OR Apache-2.0** for the extension SDK and WIT interfaces.
+**Decided (2026-12-19): AGPL-3.0-or-later** for the app (`LICENSE`), **MIT OR Apache-2.0** for the extension SDK and WIT interfaces (`sdk/`).
 
 - You do not plan to sell it. The main risk to a donation-funded project is someone taking it, hosting it as a paid service and keeping their changes closed. AGPL is the only license here that blocks that.
 - It matches the ecosystem: ST, TauriTavern, Agnai, Otaku, LettuceAI and MemoryBooks are all AGPL, so contributors already know it, and if you ever want to reuse ST presets or code it stays possible.
@@ -403,12 +418,12 @@ From the owner's answers on 2026-12-19:
 - Single binary with a native desktop window; tabs never unload; low memory is a goal.
 - Live Markdown, Random Character and Chat Cleaner become core features.
 - Repo confirmed: `github.com/RustyTavern/RustyTavern`.
+- License: AGPL-3.0-or-later for the app, MIT OR Apache-2.0 for the SDK.
 
 ## 19. Open questions
 
-1. **License**: OK with AGPL-3.0-or-later for the app and MIT OR Apache-2.0 for the SDK (section 15)?
-2. **Desktop on Windows** uses WebView2 (Chromium-based, shipped with Windows). Fine, or do you want a check of its memory against Firefox before deciding?
-3. **Built-in embedder size**: is a download of about 100-150 MB on first use of tag suggestions acceptable?
-4. **Archive target**: compressed packs inside `data/archive/` by default, or ask for a folder the first time?
-5. **Hand-edited JSONL**: should RustyTavern ever read JSONL changes back (with a conflict check), or only through an explicit re-import?
-6. **Notifications**: do you want web push to your phone when a queued reply finishes (needs HTTPS), or is in-app enough?
+1. **Desktop on Windows** uses WebView2 (Chromium-based, shipped with Windows). Fine, or do you want a check of its memory against Firefox before deciding?
+2. **Built-in embedder size**: is a download of about 100-150 MB on first use of tag suggestions acceptable?
+3. **Archive target**: compressed packs inside `data/archive/` by default, or ask for a folder the first time?
+4. **Hand-edited JSONL**: should RustyTavern ever read JSONL changes back (with a conflict check), or only through an explicit re-import?
+5. **Notifications**: do you want web push to your phone when a queued reply finishes (needs HTTPS), or is in-app enough?
