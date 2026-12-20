@@ -834,6 +834,7 @@ dependencies = [
  "axum",
  "blake3",
  "clap",
+ "futures-util",
  "getrandom",
  "http-body-util",
  "rpassword",
@@ -855,6 +856,8 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "rusqlite",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
  "tokio",
