@@ -680,6 +680,96 @@ pub struct SourceInfo {
     /// Set when the link stopped working; it is flagged, never removed.
     pub broken_since: Option<i64>,
     pub last_error: Option<String>,
+    /// An update from the source waiting for you
+    /// (`GET /api/characters/{id}/remote-update`).
+    pub update_id: Option<i64>,
+}
+
+/// `POST /api/characters/{id}/check`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct UpdateCheck {
+    /// `unchanged`, `update` or `gone`.
+    pub status: String,
+}
+
+/// One card field in an update.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct FieldUpdate {
+    pub field: String,
+    /// `added`, `removed` or `changed`.
+    pub change: String,
+    #[ts(type = "unknown")]
+    pub current: Option<serde_json::Value>,
+    #[ts(type = "unknown")]
+    pub new: Option<serde_json::Value>,
+}
+
+/// A field you changed since the last sync.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FieldChange {
+    pub field: String,
+    pub change: String,
+}
+
+/// An update from a character's source, waiting for you.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct RemoteUpdate {
+    pub id: i64,
+    pub found_at: i64,
+    pub remote_updated: Option<String>,
+    #[ts(type = "unknown")]
+    pub name: Option<serde_json::Value>,
+    /// What changed at the source, with your current value and the new one.
+    pub changes: Vec<FieldUpdate>,
+    /// What you changed since the last sync.
+    pub yours: Vec<FieldChange>,
+    /// Fields both sides changed: offer to keep yours.
+    pub conflicts: Vec<String>,
+    pub image_changed: bool,
+    pub image_hash: Option<String>,
+}
+
+/// `GET /api/characters/{id}/remote-update`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct RemoteUpdateView {
+    pub update: Option<RemoteUpdate>,
+}
+
+/// `POST /api/characters/{id}/remote-update/accept`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AcceptUpdate {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub update_id: i64,
+    /// Fields to keep as they are now.
+    pub keep: Vec<String>,
+    pub keep_image: bool,
+}
+
+/// `POST /api/characters/{id}/remote-update/dismiss`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DismissUpdate {
+    pub op_id: String,
+    pub update_id: i64,
+}
+
+/// `POST /api/characters/{id}/watch`. Botbooru cards are never checked
+/// automatically, whatever this says.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SetWatch {
+    pub op_id: String,
+    pub watch: bool,
+    /// Days between checks, at least 1; `None` uses
+    /// `library.check_interval_days` (7 unless set).
+    pub check_interval_days: Option<f64>,
+}
+
+/// One entry of `GET /api/remote-updates`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PendingUpdate {
+    pub character_id: i64,
+    pub update_id: i64,
+    pub found_at: i64,
 }
 
 /// `POST /api/characters/import-url`

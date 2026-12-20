@@ -285,7 +285,7 @@ pub fn avatar_png(bytes: &[u8]) -> Result<(Vec<u8>, bool), String> {
     Ok((out.into_inner(), false))
 }
 
-fn bad_image(e: String) -> ApiError {
+pub(crate) fn bad_image(e: String) -> ApiError {
     ApiError::bad_request(format!(
         "This image could not be read ({e}). Send a PNG, JPEG, GIF or WebP image."
     ))
@@ -430,6 +430,8 @@ pub async fn import_card(
                     etag: s.etag.as_deref(),
                     remote_updated: s.remote_updated.as_deref(),
                     remote_hash: &hash,
+                    remote_card: c.raw(),
+                    remote_image: image.as_deref(),
                 },
             )?;
         }

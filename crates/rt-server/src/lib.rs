@@ -17,6 +17,7 @@ pub mod settings;
 pub mod sources;
 pub mod tokens;
 pub mod trash;
+pub mod updates;
 pub mod web;
 
 use std::time::Duration;
@@ -216,6 +217,18 @@ pub fn router(state: AppState) -> Router {
         .route("/api/characters/{id}/follow", post(characters::follow))
         .route("/api/characters/import-url", post(sources::import_url))
         .route("/api/sources/lookup", get(sources::lookup))
+        .route("/api/characters/{id}/check", post(updates::check))
+        .route("/api/characters/{id}/remote-update", get(updates::get_one))
+        .route(
+            "/api/characters/{id}/remote-update/accept",
+            post(updates::accept),
+        )
+        .route(
+            "/api/characters/{id}/remote-update/dismiss",
+            post(updates::dismiss),
+        )
+        .route("/api/remote-updates", get(updates::list))
+        .route("/api/characters/{id}/watch", post(updates::set_watch))
         .route("/api/lorebooks", get(books::list).post(books::create))
         .route(
             "/api/lorebooks/import",
