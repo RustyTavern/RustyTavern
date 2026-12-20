@@ -531,6 +531,65 @@ pub struct ChatEventPayload {
     pub change: ChatChange,
 }
 
+// ---- library --------------------------------------------------------------
+
+/// One row of `GET /api/characters`: only what a list needs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CharacterEntry {
+    pub id: i64,
+    pub name: String,
+    pub creator: Option<String>,
+    /// Avatar content hash; lists use `/api/images/{image}/small`.
+    pub image: Option<String>,
+    pub animated: bool,
+    pub favorite: bool,
+    pub tags: Vec<i64>,
+    pub chats: i64,
+    pub last_chat_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub rev: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum TagKind {
+    Normal,
+    Folder,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct TagInfo {
+    pub id: i64,
+    pub name: String,
+    pub kind: TagKind,
+    pub color: Option<String>,
+    pub color2: Option<String>,
+    pub rev: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CharacterList {
+    pub total: u32,
+    pub characters: Vec<CharacterEntry>,
+    pub tags: Vec<TagInfo>,
+}
+
+/// `POST /api/characters/{id}/favorite`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SetFavorite {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub favorite: bool,
+}
+
+/// Payload of a `character` sync event.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum CharacterEvent {
+    Favorite { id: i64, favorite: bool },
+}
+
 // ---- generation -----------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
