@@ -84,15 +84,13 @@ function split(text: string): string[] {
   return out.map((s) => s.trim()).filter((s) => s !== '');
 }
 
-/** STscript that the built-in commands do not cover, by what gives it away. */
-function stscript(segment: string, arg: string): string | null {
+/** Script syntax that the built-in commands do not cover, by what gives it away. */
+function scriptSyntax(segment: string, arg: string): string | null {
   if (segment.includes('{{')) return 'it uses a {{macro}}';
   if (segment.includes('{:') || segment.includes(':}')) return 'it uses a script block';
   if (/^[A-Za-z_][\w-]*=\S/.test(arg)) return `it uses a named argument (${arg.split(/[=\s]/, 1)[0]}=...)`;
   return null;
 }
-
-const NEEDS_STSCRIPT = 'RustyTavern runs its built-in commands only, not full STscript';
 
 /** Parses a command line. Every command in it must be valid, or none runs. */
 export function parseCommands(text: string): ParseResult {
@@ -111,8 +109,8 @@ export function parseCommands(text: string): ParseResult {
       };
     }
     // A message sent as written may hold anything; only commands are checked.
-    const why = spec.name === 'send' ? null : stscript(segment, arg);
-    if (why) return fail('unsupported', `/${word} cannot run here because ${why}. ${NEEDS_STSCRIPT}.`);
+    const why = spec.name === 'send' ? null : scriptSyntax(segment, arg);
+    if (why) return fail('unsupported', `/${word} was not run because ${why}. Nothing was sent. Type /help to see what the commands take.`);
     if (spec.arg === 'none' && arg !== '') return fail('usage', `/${spec.name} takes nothing after it. Usage: ${spec.usage}`);
     if (spec.arg === 'required' && arg === '') return fail('usage', `/${spec.name} needs text after it. Usage: ${spec.usage}`);
     if (spec.name === 'swipe' && !/^(|left|right|next|previous|prev|new|\d+)$/i.test(arg)) {
@@ -149,15 +147,15 @@ export type Runnable = { runnable: true; command: boolean } | { runnable: false;
 
 /**
  * Checks a quick reply's text. A command must be made of built-in commands
- * only, or it is held back instead of run blindly. Plain text is a message
- * like any typed one.
+ * only, or it is held back instead of run blindly, and the message box
+ * does not offer it. Plain text is a message like any typed one.
  */
 export function checkQuickReply(text: string): Runnable {
   if (text.trim() === '') return { runnable: false, reason: 'It has no text.' };
   if (!isCommand(text)) return { runnable: true, command: false };
   const p = parseCommands(text);
   if (p.ok) return { runnable: true, command: true };
-  if (p.kind === 'unknown') return { runnable: false, reason: `It uses /${p.word}, which is not a built-in command. ${NEEDS_STSCRIPT}.` };
+  if (p.kind === 'unknown') return { runnable: false, reason: `There is no command /${p.word}.` };
   return { runnable: false, reason: p.error };
 }
 

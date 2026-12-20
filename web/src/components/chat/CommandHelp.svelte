@@ -24,7 +24,6 @@
         <dd>{c.help}</dd>
       {/each}
     </dl>
-    <p class="muted">These are RustyTavern's own commands. SillyTavern scripts (STscript) that need variables, macros or other commands are kept when imported, but do not run.</p>
   </div>
 </div>
 

@@ -62,6 +62,8 @@ cargo build --release --manifest-path crates/rt-servo-host/Cargo.toml --target-d
 - Pure logic lives in crates with no I/O so it can be unit tested (the same split the owner's ST extensions use: `pipeline.js`, `keeper-core.js`, `library.js`).
 - Comments explain why, not what. No comments that restate the code.
 - Errors shown to users say what happened and what to do.
+- No disclaimers in the GUI. Text in the web client says what a control does, never what RustyTavern lacks or how it differs from SillyTavern. Interop limits go in `docs/interop.md`.
+- Never display a control that cannot work. Imported data that has no working control stays stored (core rule 6) and shows only in its editor, quietly. `web/src/lib/ui/copy.test.ts` guards both rules; add new wording to it when you find some.
 - Keep the API documented through utoipa; the web client is generated from it.
 
 ## Writing style (docs, commit messages, PR text, UI strings)
