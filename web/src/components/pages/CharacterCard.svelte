@@ -67,6 +67,7 @@
         {/if}
         <div class="actions">
           <button class="primary" disabled={busy} onclick={start}>Start a new chat</button>
+          <button onclick={() => { app.open({ kind: 'character', id: c.id }); onclose(); }}>Edit</button>
           <button aria-pressed={c.favorite} onclick={onstar}>{c.favorite ? '★ Favorite' : '☆ Favorite'}</button>
           <button onclick={onclose}>Close</button>
         </div>

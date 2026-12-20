@@ -73,3 +73,13 @@ export function retainChats(s: TabSet, exists: (id: number) => boolean): void {
     else i++;
   }
 }
+
+/** Closes every tab `keep` rejects. */
+export function retain(s: TabSet, keep: (t: TabTarget) => boolean): void {
+  let i = 0;
+  while (i < s.tabs.length) {
+    const t = s.tabs[i];
+    if (t && !keep(t)) close(s, i);
+    else i++;
+  }
+}
