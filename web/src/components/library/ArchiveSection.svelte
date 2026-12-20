@@ -7,6 +7,7 @@
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId, qs } from '../../lib/api/http';
   import { library } from '../../lib/library/library.svelte';
+  import { around, fmt, t } from '../../lib/i18n/index.svelte';
   import { closable } from '../../lib/ui/back.svelte';
 
   interface Totals {
@@ -56,17 +57,21 @@
   });
 
   function size(bytes: number): string {
-    if (bytes < 1024 * 1024) return `${Math.max(0, Math.round(bytes / 1024)).toLocaleString()} KB`;
-    if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-    return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+    if (bytes < 1024 * 1024) return t('tags.archive.kb', { n: Math.max(0, Math.round(bytes / 1024)) });
+    if (bytes < 1024 ** 3) return t('tags.archive.mb', { n: fmt.number(bytes / 1024 ** 2, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) });
+    return t('tags.archive.gb', { n: fmt.number(bytes / 1024 ** 3, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) });
   }
-  const images = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'image' : 'images'}`;
+  const images = (n: number) => t('tags.archive.images', { count: n });
 
   async function run() {
     busy = true;
     try {
       const r = await http.post<Totals>('/api/archive/run', { op_id: newOpId(), ...limits() });
-      app.toast(r.images ? `Archived ${images(r.images)}: ${size(r.bytes)} now takes ${size(r.archived_bytes)}.` : 'Nothing to archive with these limits.');
+      app.toast(
+        r.images
+          ? t('tags.archive.archived', { images: images(r.images), size: size(r.bytes), stored: size(r.archived_bytes) })
+          : t('tags.archive.nothing'),
+      );
     } catch (e) {
       app.toast(errText(e), 'error');
     } finally {
@@ -80,8 +85,8 @@
     busy = true;
     try {
       const r = await http.post<{ images: number; damaged: string[] }>('/api/archive/restore', { op_id: newOpId(), character_id: character ?? undefined });
-      if (r.damaged.length) app.toast(`Put back ${images(r.images)}. ${images(r.damaged.length)} could not be read and stayed in the archive.`, 'error');
-      else app.toast(r.images ? `Put back ${images(r.images)}.` : 'Nothing was archived.');
+      if (r.damaged.length) app.toast(t('tags.archive.damaged', { images: images(r.images), damaged: images(r.damaged.length) }), 'error');
+      else app.toast(r.images ? t('tags.archive.restored', { images: images(r.images) }) : t('tags.archive.nothingArchived'));
     } catch (e) {
       app.toast(errText(e), 'error');
     } finally {
@@ -92,61 +97,68 @@
   }
 
   const sorted = $derived([...library.characters].sort((a, b) => a.name.localeCompare(b.name)));
-  const whose = $derived(character === null ? '' : ` of ${library.byId(character)?.name ?? 'this character'}`);
+  // The chosen character's name, or null for all characters.
+  const whose = $derived(character === null ? null : (library.byId(character)?.name ?? t('tags.archive.thisCharacter')));
+  const replaced = $derived(around('tags.archive.replaced', 'days', { days: '' }));
+  const minSize = $derived(around('tags.archive.minSize', 'size', { size: '' }));
 </script>
 
 <section>
-  <h2>Image archive</h2>
+  <h2>{t('tags.archive.title')}</h2>
   <p class="muted">
-    Old card images that no current card, persona or waiting update uses can move into the archive as compressed copies. They keep their links and still open; thumbnails stay as they are. Shared by everyone on this server.
+    {t('tags.archive.about')}
   </p>
   <div class="row">
-    <label>Replaced at least <input type="number" min="0" step="1" bind:value={days} aria-label="Days since replaced" /> days ago</label>
-    <label>and at least <input type="number" min="0" step="1" bind:value={minKb} aria-label="Smallest size in KB" /> KB</label>
+    <label>{replaced[0]}<input type="number" min="0" step="1" bind:value={days} aria-label={t('tags.archive.replacedLabel')} />{replaced[1]}</label>
+    <label>{minSize[0]}<input type="number" min="0" step="1" bind:value={minKb} aria-label={t('tags.archive.minSizeLabel')} />{minSize[1]}</label>
   </div>
   <label>
-    Character
+    {t('tags.archive.character')}
     <select value={character ?? ''} onchange={(e) => (character = e.currentTarget.value ? Number(e.currentTarget.value) : null)}>
-      <option value="">All characters</option>
+      <option value="">{t('tags.archive.all')}</option>
       {#each sorted as c (c.id)}<option value={c.id}>{c.name}{c.creator ? ` (${c.creator})` : ''}</option>{/each}
     </select>
   </label>
 
   {#if error}
-    <p class="error">{error} <button onclick={load}>Try again</button></p>
+    <p class="error">{error} <button onclick={load}>{t('common.action.retry')}</button></p>
   {:else if status}
     <p>
       {#if status.candidates.images}
-        {images(status.candidates.images)}{whose} ({size(status.candidates.bytes)}) can be archived.
+        {whose === null
+          ? t('tags.archive.canArchive', { images: images(status.candidates.images), size: size(status.candidates.bytes) })
+          : t('tags.archive.canArchiveOf', { images: images(status.candidates.images), name: whose, size: size(status.candidates.bytes) })}
       {:else}
-        Nothing{whose} to archive with these limits.
+        {whose === null ? t('tags.archive.nothing') : t('tags.archive.nothingOf', { name: whose })}
       {/if}
-      <span class="muted">In the archive: {images(status.archived.images)}, {size(status.archived.bytes)} stored in {size(status.archived.archived_bytes)}.</span>
+      <span class="muted">{t('tags.archive.inArchive', { images: images(status.archived.images), size: size(status.archived.bytes), stored: size(status.archived.archived_bytes) })}</span>
     </p>
     {#if confirming}
-      <div class="confirm" role="alertdialog" aria-label="Confirm" {@attach closable(() => (confirming = null))}>
+      <div class="confirm" role="alertdialog" aria-label={t('tags.archive.confirm')} {@attach closable(() => (confirming = null))}>
         <p>
           {#if confirming === 'run'}
-            Move {images(status.candidates.images)}{whose} into the archive? You can put {status.candidates.images === 1 ? 'it' : 'them'} back at any time.
+            {whose === null
+              ? t('tags.archive.confirmRun', { count: status.candidates.images, images: images(status.candidates.images) })
+              : t('tags.archive.confirmRunOf', { count: status.candidates.images, images: images(status.candidates.images), name: whose })}
           {:else}
-            Put back every archived image{whose}?
+            {whose === null ? t('tags.archive.confirmRestore') : t('tags.archive.confirmRestoreOf', { name: whose })}
           {/if}
         </p>
         <div class="row">
           <button class="primary" disabled={busy} onclick={confirming === 'run' ? run : restore}>
-            {busy ? 'Working…' : confirming === 'run' ? 'Archive' : 'Put back'}
+            {busy ? t('tags.archive.working') : confirming === 'run' ? t('tags.archive.run') : t('tags.archive.putBack')}
           </button>
-          <button disabled={busy} onclick={() => (confirming = null)}>Cancel</button>
+          <button disabled={busy} onclick={() => (confirming = null)}>{t('common.action.cancel')}</button>
         </div>
       </div>
     {:else}
       <div class="row">
-        <button disabled={!status.candidates.images} onclick={() => (confirming = 'run')}>Archive {images(status.candidates.images)}…</button>
-        <button disabled={!status.archived.images} onclick={() => (confirming = 'restore')}>Put back archived images{whose}…</button>
+        <button disabled={!status.candidates.images} onclick={() => (confirming = 'run')}>{t('tags.archive.runCount', { images: images(status.candidates.images) })}</button>
+        <button disabled={!status.archived.images} onclick={() => (confirming = 'restore')}>{whose === null ? t('tags.archive.putBackAll') : t('tags.archive.putBackAllOf', { name: whose })}</button>
       </div>
     {/if}
   {:else}
-    <p class="muted">Looking…</p>
+    <p class="muted">{t('tags.looking')}</p>
   {/if}
 </section>
 

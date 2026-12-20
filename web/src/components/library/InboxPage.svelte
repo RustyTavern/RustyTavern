@@ -9,6 +9,7 @@
   import { http } from '../../lib/api/http';
   import type { InboxItem, InboxList, InboxToken } from '../../lib/api/types';
   import { library } from '../../lib/library/library.svelte';
+  import { fmt, t } from '../../lib/i18n/index.svelte';
 
   let items = $state<InboxItem[] | null>(null);
   let tokenCreated = $state<number | null>(null);
@@ -17,14 +18,22 @@
   let error = $state('');
   let busy = $state(false);
 
-  const STATUS: Record<string, string> = {
-    queued: 'Waiting',
-    importing: 'Importing…',
-    imported: 'Imported',
-    existing: 'Already in your library',
-    failed: 'Failed',
-  };
-  const SITES: Record<string, string> = { chub: 'Chub', botbooru: 'Botbooru', risu: 'RisuRealm', url: 'Link', drop: 'Folder' };
+  const STATUS = {
+    queued: 'tags.inbox.status.queued',
+    importing: 'tags.inbox.status.importing',
+    imported: 'tags.inbox.status.imported',
+    existing: 'tags.inbox.status.existing',
+    failed: 'tags.inbox.status.failed',
+  } as const;
+  const SITES = {
+    chub: 'tags.sites.chub',
+    botbooru: 'tags.sites.botbooru',
+    risu: 'tags.sites.risu',
+    url: 'tags.sites.url',
+    drop: 'tags.sites.drop',
+  } as const;
+  const status = (s: string) => (s in STATUS ? t(STATUS[s as keyof typeof STATUS]) : s);
+  const site = (k: string) => (k in SITES ? t(SITES[k as keyof typeof SITES]) : k);
   const AFTER_KEY = 'library.drop_after';
   const dropAfter = $derived(app.userSettings[AFTER_KEY]?.value === 'delete' ? 'delete' : 'move');
 
@@ -80,7 +89,7 @@
   });
 
   async function makeToken() {
-    if (tokenCreated && !confirm('Make a new token? The old one stops working, so the userscript needs the new one.')) return;
+    if (tokenCreated && !confirm(t('tags.inbox.newConfirm'))) return;
     busy = true;
     try {
       token = (await http.post<InboxToken>('/api/inbox/token', {})).token;
@@ -92,82 +101,82 @@
     }
   }
 
-  async function copy(text = token, what = 'Token') {
+  async function copy(text = token, folder = false) {
     try {
       await navigator.clipboard.writeText(text);
-      app.toast(`${what} copied.`);
+      app.toast(folder ? t('tags.inbox.folderCopied') : t('tags.inbox.tokenCopied'));
     } catch {
-      app.toast('Could not copy. Select the token and copy it by hand.', 'error');
+      app.toast(t('tags.inbox.copyFailed'), 'error');
     }
   }
 
-  const when = (s: number) => new Date(s * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  const when = (s: number) => fmt.dateTime(s * 1000);
 </script>
 
 <div class="inbox">
   <section>
-    <h2>Drop folder</h2>
+    <h2>{t('tags.inbox.dropTitle')}</h2>
     <p class="muted small">
-      Copy card files (PNG, JSON, CHARX or WebP) into this folder on the computer running RustyTavern and they are imported within a few seconds. A card you already have is matched instead of added twice; if it changed, the changes wait as an update on that character.
+      {t('tags.inbox.dropAbout')}
     </p>
     {#if dropFolder}
       <div class="row">
-        <input readonly value={dropFolder} aria-label="Drop folder" onfocus={(e) => e.currentTarget.select()} />
-        <button onclick={() => copy(dropFolder!, 'Folder path')}>Copy</button>
+        <input readonly value={dropFolder} aria-label={t('tags.inbox.dropTitle')} onfocus={(e) => e.currentTarget.select()} />
+        <button onclick={() => copy(dropFolder!, true)}>{t('tags.inbox.copy')}</button>
       </div>
     {:else if items}
-      <p class="muted small">Your account name is not a plain folder name, so it has no drop folder.</p>
+      <p class="muted small">{t('tags.inbox.noFolder')}</p>
     {/if}
     <label class="small">
-      After a file is imported,
+      {t('tags.inbox.after')}
       <select value={dropAfter} onchange={(e) => void app.setUserSetting(AFTER_KEY, e.currentTarget.value === 'delete' ? 'delete' : null)}>
-        <option value="move">move it to the imported folder inside</option>
-        <option value="delete">delete it</option>
+        <option value="move">{t('tags.inbox.afterMove')}</option>
+        <option value="delete">{t('tags.inbox.afterDelete')}</option>
       </select>
     </label>
-    <p class="muted small">Files that are not cards are left alone; a file too large to be a card goes to the failed folder.</p>
+    <p class="muted small">{t('tags.inbox.notCards')}</p>
   </section>
 
   <section>
-    <h2>Send cards from a card site</h2>
+    <h2>{t('tags.inbox.sendTitle')}</h2>
     <p class="muted small">
-      A userscript adds a "Send to RustyTavern" button on Botbooru, Chub and RisuRealm card pages. The card is imported here on the server, even with no RustyTavern tab open, and cards you already have are marked on those sites.
-      <b>Experimental:</b> the userscript has not been tried on the live sites yet.
+      {t('tags.inbox.sendAbout')}
+      <b>{t('tags.inbox.experimental')}</b> {t('tags.inbox.experimentalText')}
     </p>
     <ol class="small">
-      <li>Install a userscript manager such as Tampermonkey or Violentmonkey.</li>
-      <li><a href="/rustytavern-inbox.user.js" target="_blank" rel="noopener">Install the RustyTavern userscript</a>.</li>
-      <li>Make a token below, then in the script's menu set this server's address ({location.origin}) and paste the token.</li>
+      <li>{t('tags.inbox.step1')}</li>
+      <li><a href="/rustytavern-inbox.user.js" target="_blank" rel="noopener">{t('tags.inbox.step2')}</a>.</li>
+      <li>{t('tags.inbox.step3', { origin: location.origin })}</li>
     </ol>
     <div class="row">
-      <button onclick={makeToken} disabled={busy}>{tokenCreated ? 'Make a new token' : 'Make a token'}</button>
-      {#if tokenCreated}<span class="muted small">Current token made {when(tokenCreated)}.</span>{:else}<span class="muted small">No token yet.</span>{/if}
+      <button onclick={makeToken} disabled={busy}>{tokenCreated ? t('tags.inbox.makeNew') : t('tags.inbox.make')}</button>
+      {#if tokenCreated}<span class="muted small">{t('tags.inbox.tokenMade', { when: when(tokenCreated) })}</span>{:else}<span class="muted small">{t('tags.inbox.noToken')}</span>{/if}
     </div>
     {#if token}
       <div class="token" role="alert">
-        <p class="small"><b>Copy this token now.</b> It is shown only once. Anyone with it can add cards to your inbox, so keep it to your userscript.</p>
+        <p class="small"><b>{t('tags.inbox.copyNow')}</b> {t('tags.inbox.copyNowText')}</p>
         <div class="row">
-          <input readonly value={token} aria-label="Inbox token" onfocus={(e) => e.currentTarget.select()} />
-          <button onclick={() => copy()}>Copy</button>
-          <button onclick={() => (token = '')}>Done</button>
+          <input readonly value={token} aria-label={t('tags.inbox.tokenLabel')} onfocus={(e) => e.currentTarget.select()} />
+          <button onclick={() => copy()}>{t('tags.inbox.copy')}</button>
+          <button onclick={() => (token = '')}>{t('tags.inbox.done')}</button>
         </div>
       </div>
     {/if}
   </section>
 
   <section>
-    <h2>Arrived</h2>
+    <h2>{t('tags.inbox.arrived')}</h2>
     {#if error}
-      <p class="error">{error} <button class="icon" onclick={load}>Retry</button></p>
+      <p class="error">{error} <button class="icon" onclick={load}>{t('tags.retry')}</button></p>
     {:else if !items}
-      <p class="muted">Loading…</p>
+      <p class="muted">{t('common.state.loading')}</p>
     {:else if items.length === 0}
-      <p class="muted">Nothing yet. Cards sent with the userscript or dropped in the folder show up here.</p>
+      <p class="muted">{t('tags.inbox.nothing')}</p>
     {:else}
       <ul>
         {#each items as i (i.id)}
           <li class={i.status}>
-            <span class="kind">{SITES[i.kind] ?? i.kind}</span>
+            <span class="kind">{site(i.kind)}</span>
             {#if i.character_id && (i.status === 'imported' || i.status === 'existing')}
               <button class="link" onclick={() => app.open({ kind: 'character', id: i.character_id! })}>
                 {library.byId(i.character_id)?.name ?? i.remote_id}
@@ -178,15 +187,15 @@
               <a href={i.url} target="_blank" rel="noopener noreferrer" class="rid">{i.remote_id}</a>
             {/if}
             {#if waiting(i)}
-              <button class="small" onclick={() => app.open({ kind: 'character', id: i.character_id! })} title={i.message ?? ''}>Review the update</button>
+              <button class="small" onclick={() => app.open({ kind: 'character', id: i.character_id! })} title={i.message ?? ''}>{t('tags.inbox.review')}</button>
             {/if}
             <span class="grow"></span>
-            <span class="status small" title={i.message ?? ''}>{waiting(i) ? 'Matched; it changed' : (STATUS[i.status] ?? i.status)}{i.status === 'failed' && i.message ? `: ${i.message}` : ''}</span>
+            <span class="status small" title={i.message ?? ''}>{waiting(i) ? t('tags.inbox.changed') : status(i.status)}{i.status === 'failed' && i.message ? `: ${i.message}` : ''}</span>
             <span class="muted small">{when(i.updated_at)}</span>
           </li>
         {/each}
       </ul>
-      <p class="muted small">Finished items are kept for 30 days.</p>
+      <p class="muted small">{t('tags.inbox.kept')}</p>
     {/if}
   </section>
 </div>

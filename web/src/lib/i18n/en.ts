@@ -9,6 +9,7 @@ import { common } from './en/common';
 import { errors } from './en/errors';
 import { settings } from './en/settings';
 import { shell } from './en/shell';
+import { tags } from './en/tags';
 import { terms } from './en/terms';
 
 export const en = {
@@ -19,4 +20,5 @@ export const en = {
   chat,
   commands,
   settings,
+  tags,
 } as const satisfies Tree;
