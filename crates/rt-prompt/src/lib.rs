@@ -9,6 +9,7 @@
 //! same code runs in the server, in tests and in the prompt inspector.
 
 pub mod format;
+pub mod lore;
 pub mod macros;
 
 use serde::Serialize;
@@ -70,6 +71,10 @@ pub struct Input {
     pub examples: String,
     /// The card's post-history instructions (V2 `post_history_instructions`).
     pub post_history: String,
+    /// World Info placed before and after the card, as `(source, text)`.
+    /// Entries placed at a depth go in `injections`.
+    pub lore_before: Vec<(String, String)>,
+    pub lore_after: Vec<(String, String)>,
     /// Oldest first, hidden messages already left out.
     pub history: Vec<Turn>,
     pub injections: Vec<Injection>,
@@ -155,10 +160,20 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
         .filter(|s| !s.trim().is_empty())
         .collect::<Vec<_>>()
         .join("\n\n");
+    let lore = |list: &[(String, String)], head: &mut Vec<Segment>| {
+        for (source, text) in list {
+            if !text.trim().is_empty() {
+                let text = f.wrap(Role::System, "", &m(text), false);
+                head.push(seg(&format!("world info: {source}"), text, count));
+            }
+        }
+    };
+    lore(&input.lore_before, &mut head);
     if !system.is_empty() {
         let text = f.wrap(Role::System, "", &system, false);
         head.push(seg("system prompt and card", text, count));
     }
+    lore(&input.lore_after, &mut head);
 
     // The tail after the history: what the model continues from.
     let tail_text = match &input.reply {
@@ -376,5 +391,29 @@ mod tests {
         let b = build(&i, &estimate_tokens);
         assert!(b.prompt.contains("Rin: Hi\nSera: Hello"));
         assert!(b.prompt.find("Again").unwrap() < b.prompt.find("line 0").unwrap());
+    }
+}
+
+#[cfg(test)]
+mod lore_tests {
+    use super::*;
+
+    #[test]
+    fn world_info_sits_around_the_card() {
+        let input = Input {
+            char_name: "Sera".into(),
+            user_name: "Rin".into(),
+            system_prompt: "SYS".into(),
+            lore_before: vec![("Book: A".into(), "Before {{char}}".into())],
+            lore_after: vec![("Book: B".into(), "After".into())],
+            context_length: 1000,
+            max_tokens: 100,
+            ..Input::default()
+        };
+        let b = build(&input, &estimate_tokens);
+        let p = &b.prompt;
+        assert!(p.find("Before Sera").unwrap() < p.find("SYS").unwrap());
+        assert!(p.find("SYS").unwrap() < p.find("After").unwrap());
+        assert!(b.segments.iter().any(|s| s.source == "world info: Book: B"));
     }
 }

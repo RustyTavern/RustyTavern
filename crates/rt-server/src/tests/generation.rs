@@ -540,3 +540,100 @@ async fn inspector_shows_the_request_and_sends_an_edited_prompt() {
         "{p}"
     );
 }
+
+#[tokio::test]
+async fn world_info_from_the_card_and_linked_books_reaches_the_prompt() {
+    let g = setup(&["ok"], 1).await;
+    let me = g.me;
+    let book = g
+        .h
+        .store
+        .write(Durability::Full, move |tx| {
+            rt_store::documents::create_lorebook(
+                tx,
+                me,
+                "Atlas",
+                r#"{"entries": {"0": {"uid": 0, "key": ["harbor"], "content": "The harbor smells of salt.", "comment": "Harbor", "position": 4, "depth": 0}}}"#,
+            )
+        })
+        .await
+        .unwrap();
+    // A character whose card carries its own book.
+    let card = r#"{"spec":"chara_card_v2","spec_version":"2.0","data":{"name":"Mira","first_mes":"Hi.","character_book":{"entries":[{"keys":["lantern"],"content":"Mira's lantern never goes out.","enabled":true,"insertion_order":1,"position":"before_char"}]}}}"#;
+    let character =
+        g.h.store
+            .write(Durability::Full, move |tx| {
+                let (id, _) = rt_store::library::create_character(
+                    tx,
+                    me,
+                    false,
+                    &rt_store::library::NewVersion {
+                        spec: "v2",
+                        name: "Mira",
+                        creator: None,
+                        image_hash: None,
+                        image_animated: false,
+                        card_json: card.as_bytes(),
+                        v2_companion: None,
+                        source_ref: None,
+                        reason: "test",
+                    },
+                )?;
+                Ok(id)
+            })
+            .await
+            .unwrap();
+    let (_, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/chats",
+            json!({"op_id": "op-chat-w001", "character_id": character}),
+        ),
+    )
+    .await;
+    let chat = j["chat_id"].as_i64().unwrap();
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/settings",
+            json!({"op_id": "op-set-w0001", "changes": [{"scope": format!("chat:{chat}"), "key": "lorebooks", "value": [book], "base_rev": 0}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{chat}/messages"),
+            json!({"op_id": "op-say-w0001", "text": "I lift the lantern toward the harbor."}),
+        ),
+    )
+    .await;
+
+    let (s, _, p) = send(
+        &g.h.app,
+        post_local(&format!("/api/chats/{chat}/prompt"), json!({"kind": "new"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    let prompt = p["prompt"].as_str().unwrap();
+    let lantern = prompt.find("lantern never goes out").expect(prompt);
+    let harbor = prompt.find("smells of salt").expect(prompt);
+    let said = prompt.find("I lift the lantern").unwrap();
+    assert!(lantern < said, "card book goes before the card");
+    assert!(harbor > said, "depth 0 goes after the last message");
+    let sources: Vec<&str> = p["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["source"].as_str().unwrap())
+        .collect();
+    assert!(
+        sources.contains(&"world info: Mira: lantern"),
+        "{sources:?}"
+    );
+    assert!(
+        sources.contains(&"world info: Atlas: Harbor"),
+        "{sources:?}"
+    );
+}
