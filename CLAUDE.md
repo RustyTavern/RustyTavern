@@ -6,7 +6,7 @@ Guidance for Claude (and other agents) working in this repository.
 
 RustyTavern is a self-hosted chat frontend for LLM roleplay, written from scratch in Rust and used from its own desktop window, other browsers and a phone against the same server. SillyTavern is the inspiration and the format users come from: RustyTavern imports and exports its formats and covers the features people rely on, but it has its own design and does not copy SillyTavern's code or structure. Read `ARCHITECTURE.md` before changing anything structural; it holds the decisions and the reasons for them.
 
-Status: design phase. Decisions marked **Proposed** in `ARCHITECTURE.md` are not final until the owner approves them; section 18 lists what is decided. `FEATURES.md` holds the feature list and priorities. Work is tracked as GitHub issues and in the RustyTavern GitHub Project; reference the issue in each PR.
+Status: early development; the first usable version (M1) is nearly done. Decisions marked **Proposed** in `ARCHITECTURE.md` are not final until the owner approves them; section 18 lists what is decided. `FEATURES.md` holds the feature list and priorities. Work is tracked as GitHub issues and in the RustyTavern GitHub Project; reference the issue in each PR.
 
 ## Core rules (do not break these)
 
@@ -37,7 +37,7 @@ See `ARCHITECTURE.md` section 16. Crates are `rt-*` under `crates/`; the binary 
 
 ## Commands
 
-Not set up yet. When they are, keep this section current:
+Keep this section current:
 
 ```
 cargo build --workspace
@@ -70,12 +70,14 @@ cargo build --release --manifest-path crates/rt-servo-host/Cargo.toml --target-d
 
 ## Reference material (read-only)
 
-- SillyTavern checkout: `C:\Users\rihoj\SillyTavern\SillyTavern` (branch `local/prs-6276-6277`). Useful files: `src/endpoints/chats.js` (save and integrity check), `src/endpoints/characters.js`, `src/endpoints/thumbnails.js`, `public/scripts/st-context.js` (extension API), `public/script.js`.
-- Owner's ST server plugins: `C:\Users\rihoj\SillyTavern\SillyTavern\plugins\` (stream-keeper, tag-merger-server, botbooru-bridge, ollama-lore-server). Never read or copy `botbooru-bridge/bridge-key.txt`; it is a secret.
-- Owner's ST UI extensions: `C:\Users\rihoj\SillyTavern\SillyTavern\public\scripts\extensions\third-party\` (tag-merger, stream-keeper, botbooru-bridge, chat-cleaner, live-markdown, random-character).
+Local paths to these live in `CLAUDE.local.md` (untracked, one per machine); the names below refer to them.
+
+- A SillyTavern checkout (`<ST>`). Useful files: `src/endpoints/chats.js` (save and integrity check), `src/endpoints/characters.js`, `src/endpoints/thumbnails.js`, `public/scripts/st-context.js` (extension API), `public/script.js`.
+- The owner's ST server plugins in `<ST>/plugins/` (stream-keeper, tag-merger-server, botbooru-bridge, ollama-lore-server). Never read or copy `botbooru-bridge/bridge-key.txt`; it is a secret.
+- The owner's ST UI extensions in `<ST>/public/scripts/extensions/third-party/` (tag-merger, stream-keeper, botbooru-bridge, chat-cleaner, live-markdown, random-character).
 - MemoryBooks: https://github.com/aikohanasaki/SillyTavern-MemoryBooks (AGPL-3.0-only; features as inspiration only, credit Aiko Hanasaki).
 - Vibely branch: https://github.com/SillyTavern/SillyTavern/tree/vibely (tools, MCP, skills, extension library).
-- Owner's live data: `C:\Users\rihoj\SillyTavern\SillyTavern\data\default-user\`. Read only, for measuring and importer testing. Never write to it. Never paste card or chat contents into commits, issues or external services.
+- The owner's live data in `<ST>/data/default-user/`. Read only, for measuring and importer testing. Never write to it. Never paste card or chat contents into commits, issues or external services.
 
 ## Licensing care
 
@@ -86,5 +88,6 @@ cargo build --release --manifest-path crates/rt-servo-host/Cargo.toml --target-d
 
 ## Git
 
-- Repo: `https://github.com/RustyTavern/RustyTavern` (private for now). Work on a branch and open a PR into `main`.
+- Repo: `https://github.com/RustyTavern/RustyTavern`. Work on a branch and open a PR into `main`.
+- Commit with the GitHub noreply address (set `user.email` in the repository's local config), never a personal email.
 - Branch per change, small PRs, CI green before review.
