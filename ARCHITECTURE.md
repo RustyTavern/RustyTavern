@@ -368,9 +368,9 @@ First backends: **KoboldCpp and Ollama**, then OpenAI-compatible, Anthropic, Gem
 | Native Rust GUI (Slint, iced) | None | Lowest | Mature | No: a second UI to build and maintain, and UI extensions could not use the SDK |
 | User's own browser in app mode | Whatever they use | Same as that browser | Mature | Yes |
 
-The desktop shell sits behind a small `rt-desktop` interface with two backends: the system webview (default, works today on every platform) and Servo (behind a flag). A memory benchmark (desktop window with 10 chat tabs open, compared with Firefox) runs on both; if Servo wins, it becomes the default.
+The desktop shell sits behind a small `rt-desktop` interface with two backends: **Servo (default on every platform, decided by the owner for one consistent engine everywhere)** and the system webview (WebView2, WKWebView, WebKitGTK) as a fallback the user can pick in settings or with `--webview=system`.
 
-First benchmark (`spikes/desktop-engine/RESULTS.md`, Windows, 10 chats): WebView2 227 MB, Servo 299 MB, Firefox with 10 browser tabs about 930 MB. Both embedded engines use about a quarter of Firefox; the in-app tab design matters more than the engine. Servo drew the Svelte UI correctly but is not lighter yet, so the system webview stays the default. A stress test (10 to 250 chats, 3 to 20 replies streaming, 60 runs) had no crashes or hangs on either engine; at 100 chats WebView2 used 502 MB and Servo 574 MB. Memory grows with chat data held in the page, so the client keeps only a window of each long chat in memory and loads a tab's chat the first time it is shown.
+First benchmark (`spikes/desktop-engine/RESULTS.md`, Windows, 10 chats): WebView2 227 MB, Servo 299 MB, Firefox with 10 browser tabs about 930 MB. Both embedded engines use about a quarter of Firefox; the in-app tab design matters more than the engine. Servo drew the Svelte UI correctly and is slightly heavier than WebView2 on Windows; the owner accepted that for a uniform engine. A stress test (10 to 250 chats, 3 to 20 replies streaming, 60 runs) had no crashes or hangs on either engine; at 100 chats WebView2 used 502 MB and Servo 574 MB. Memory grows with chat data held in the page, so the client keeps only a window of each long chat in memory and loads a tab's chat the first time it is shown.
 
 **Each platform (decided approach; only Windows measured so far).** The system webview backend uses whatever engine the OS provides, through `wry`:
 
@@ -384,9 +384,22 @@ First benchmark (`spikes/desktop-engine/RESULTS.md`, Windows, 10 chats): WebView
 What this means for RustyTavern:
 
 - **The UI targets the oldest engine we support**, which is WebKit on macOS and Linux. The Vite build sets a fixed Safari and WebKitGTK baseline, and UI code avoids features that baseline lacks (or ships a fallback). Chrome-only features are not used.
-- **Servo is the uniform option**: the same engine and version on every desktop platform, shipped inside the binary, so Linux users with a broken WebKitGTK setup can switch to it. Servo lists Windows, macOS, Linux and Android as supported (unverified here beyond Windows).
+- **Servo is the default**: the same engine and version on every desktop platform, shipped inside the binary, so the UI only has to target one desktop engine plus the browsers people use. The system webview is the fallback if Servo misbehaves on a machine. Servo lists Windows, macOS, Linux and Android as supported (unverified here beyond Windows).
 - **The browser is always the fallback**: if the desktop window misbehaves on a system, `--headless` plus any browser gives the same UI.
 - **Testing**: CI builds the desktop shell on Windows, macOS and Linux runners. UI tests run in Playwright against its Chromium, WebKit and Firefox engines, which covers the engines behind every webview. A smoke test drives the real desktop window through WebDriver where the platform has one (WebView2 and WebKitGTK; macOS WKWebView has no WebDriver, so it gets a manual checklist each release). The memory benchmark is rerun on macOS and Linux before the M1 release.
+
+**Servo as default: risks and how they are handled.**
+
+| Risk | Handling |
+|---|---|
+| Young engine, embedding API changes every month | Pin an exact Servo version in `Cargo.lock`; all Servo calls live in one `rt-desktop` module; upgrade on a schedule (at most once per RustyTavern minor release) after the UI test suite and memory benchmark pass on the new version |
+| Missing or buggy web features | UI tests run on Servo in CI; any feature Servo lacks gets a fallback or is avoided; extension UI uses the declarative kit (section 10.2), which only needs basic HTML and CSS |
+| Draws at 30 frames per second in some cases (stress test) | Investigate as a Servo setting or report upstream; acceptable for chat, tracked |
+| Heavier than WebView2 on Windows (about 15% at 100 chats) | Accepted; client keeps only a window of each long chat in memory |
+| Bigger binary (Servo host was 117 MB) and longer builds | Release builds only; dev builds can use the system webview |
+| A machine where Servo fails to start or draw | Automatic fallback to the system webview with a notice, plus the setting |
+
+**Reconsider the default if** Servo stops publishing releases for six months, a Servo upgrade breaks the UI and cannot be fixed within one release cycle, Servo uses more than 25% more memory than the system webview in the benchmark, or users report crashes or rendering bugs that the fallback has to cover on more than one platform.
 
 **Browser access is unchanged.** The server serves the same web UI to any browser, including phones; the desktop window is an optional frame around it. In a browser the user picks the tab mode (section 6.3): in-app tabs, or one chat per real browser tab.
 
@@ -479,7 +492,7 @@ From the owner's answers on 2026-12-19:
 - JSONL files are for users, not the system: RustyTavern only writes them (when enabled) and reads them back only through an explicit re-import.
 - Notifications are in-app for now; web push later.
 - Settings must never be overwritten by another tab (section 6.4).
-- Desktop window: one shell with a system webview backend (default) and a Servo backend; the benchmark is rerun on new Servo releases.
+- Desktop window: Servo is the default engine on every platform; the system webview is a selectable fallback (risks and review criteria in section 14).
 - Client logic in a shared `rt-client` crate so a native UI stays possible; no native UI and no own web engine for now.
 - Embedder: built-in base model plus a personal adapter trained from merge decisions; LoRA fine-tuning later and optional.
 - Live Markdown, Random Character and Chat Cleaner become core features.
