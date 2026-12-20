@@ -169,6 +169,7 @@ impl Server {
         tracing::info!(%addr, ?mode, version = rt_core::VERSION, "RustyTavern listening");
         let mut state = AppState::new(store, mode);
         state.safe = safe;
+        state.listen = listener.local_addr().ok();
         Ok(Server { listener, state })
     }
 
