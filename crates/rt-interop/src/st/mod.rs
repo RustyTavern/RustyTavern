@@ -10,6 +10,7 @@
 
 pub mod chats;
 pub mod documents;
+pub mod export;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
