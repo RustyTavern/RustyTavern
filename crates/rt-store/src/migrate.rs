@@ -56,6 +56,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "events",
         sql: include_str!("../migrations/0007_events.sql"),
     },
+    Migration {
+        version: 8,
+        name: "settings",
+        sql: include_str!("../migrations/0008_settings.sql"),
+    },
 ];
 
 pub fn latest_version() -> u32 {

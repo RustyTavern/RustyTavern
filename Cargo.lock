@@ -805,6 +805,7 @@ dependencies = [
  "base64",
  "crc32fast",
  "flate2",
+ "serde",
  "serde_json",
  "thiserror",
  "zip",
@@ -855,6 +856,7 @@ name = "rt-store"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "rt-core",
  "rusqlite",
  "serde",
  "serde_json",

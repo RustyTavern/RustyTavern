@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Settings and extension state endpoints (SYS-17, SYS-10). Clients send
+//! one change per key with the revision they saw; there is no endpoint that
+//! takes a whole settings object.
+
+use std::collections::BTreeMap;
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
+use rt_core::settings::{Entry, Resolved, Scope};
+use rt_store::{Durability, settings, sync};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::auth::CurrentUser;
+use crate::error::{ApiError, ApiResult};
+use crate::{AppState, DEVICE_HEADER};
+
+/// Most changes in one request.
+const MAX_CHANGES: usize = 200;
+
+pub(crate) fn device(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(DEVICE_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| v.len() <= 100)
+        .map(str::to_string)
+}
+
+fn parse_scope(s: &str) -> ApiResult<Scope> {
+    s.parse()
+        .map_err(|e: rt_core::settings::BadScope| ApiError::bad_request(e.to_string()))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ScopeQuery {
+    pub scope: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ScopeView {
+    pub scope: Scope,
+    pub entries: BTreeMap<String, Entry>,
+}
+
+/// `GET /api/settings?scope=preset:3`
+pub async fn get_scope(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Query(q): Query<ScopeQuery>,
+) -> ApiResult<Json<ScopeView>> {
+    let scope = parse_scope(&q.scope)?;
+    let entries = state
+        .store
+        .read(move |c| settings::scope(c, user.id, scope))
+        .await?;
+    Ok(Json(ScopeView { scope, entries }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ResolveQuery {
+    /// Comma-separated, e.g. `user,preset:3,chat:5`.
+    pub scopes: String,
+}
+
+/// `GET /api/settings/resolve?scopes=user,preset:3,chat:5`
+pub async fn resolve(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Query(q): Query<ResolveQuery>,
+) -> ApiResult<Json<BTreeMap<String, Resolved>>> {
+    let scopes = q
+        .scopes
+        .split(',')
+        .filter(|s| !s.is_empty())
+        .map(parse_scope)
+        .collect::<ApiResult<Vec<_>>>()?;
+    let resolved = state
+        .store
+        .read(move |c| settings::resolve(c, user.id, &scopes))
+        .await?;
+    Ok(Json(resolved))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Change {
+    pub scope: String,
+    pub key: String,
+    /// `null` removes the key.
+    #[serde(default)]
+    pub value: Option<Value>,
+    /// The revision the client saw; 0 for a key it believes is unset.
+    pub base_rev: i64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SetBody {
+    pub op_id: String,
+    pub changes: Vec<Change>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SetResult {
+    /// New revision per change, in order; 0 for a removed key.
+    pub revs: Vec<i64>,
+}
+
+/// `POST /api/settings`: all changes apply together or none do.
+pub async fn set(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    headers: HeaderMap,
+    Json(body): Json<SetBody>,
+) -> ApiResult<Json<Value>> {
+    if body.changes.is_empty() || body.changes.len() > MAX_CHANGES {
+        return Err(ApiError::bad_request(format!(
+            "send between 1 and {MAX_CHANGES} changes"
+        )));
+    }
+    let changes = body
+        .changes
+        .into_iter()
+        .map(|c| Ok((parse_scope(&c.scope)?, c.key, c.value, c.base_rev)))
+        .collect::<ApiResult<Vec<_>>>()?;
+    let device = device(&headers);
+    let user_id = user.id;
+    let outcome = state
+        .store
+        .write(Durability::Full, move |tx| {
+            sync::once(
+                tx,
+                user_id,
+                &body.op_id,
+                device.as_deref(),
+                "settings",
+                || {
+                    let revs = changes
+                        .iter()
+                        .map(|(scope, key, value, base)| {
+                            settings::set(tx, user_id, *scope, key, value.as_ref(), *base)
+                        })
+                        .collect::<rt_store::Result<Vec<_>>>()?;
+                    Ok((SetResult { revs }, None))
+                },
+            )
+        })
+        .await?;
+    if !outcome.replayed {
+        state.events.notify(user_id);
+    }
+    Ok(Json(outcome.value))
+}
+
+/// `GET /api/ext/{name}/state`
+pub async fn get_ext(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path(name): Path<String>,
+) -> ApiResult<Json<BTreeMap<String, Entry>>> {
+    let entries = state
+        .store
+        .read(move |c| settings::ext_state(c, user.id, &name))
+        .await?;
+    Ok(Json(entries))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ExtBody {
+    pub op_id: String,
+    pub key: String,
+    #[serde(default)]
+    pub value: Option<Value>,
+    pub base_rev: i64,
+    /// Seconds until the key expires, for job state.
+    #[serde(default)]
+    pub ttl_secs: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExtResult {
+    pub rev: i64,
+}
+
+/// `POST /api/ext/{name}/state`
+pub async fn set_ext(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<ExtBody>,
+) -> ApiResult<Json<Value>> {
+    let device = device(&headers);
+    let user_id = user.id;
+    let target = format!("ext/{name}/{}", body.key);
+    let outcome = state
+        .store
+        .write(Durability::Full, move |tx| {
+            sync::once(tx, user_id, &body.op_id, device.as_deref(), &target, || {
+                let rev = settings::set_ext_state(
+                    tx,
+                    user_id,
+                    &name,
+                    &body.key,
+                    body.value.as_ref(),
+                    body.base_rev,
+                    body.ttl_secs,
+                )?;
+                Ok((ExtResult { rev }, Some(rev)))
+            })
+        })
+        .await?;
+    if !outcome.replayed {
+        state.events.notify(user_id);
+    }
+    Ok(Json(outcome.value))
+}
