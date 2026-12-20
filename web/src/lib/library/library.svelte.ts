@@ -158,6 +158,17 @@ export class Library {
     return r;
   }
 
+  /** Imports a card from a Botbooru, Chub, RisuRealm or plain card link. A card you already have is not downloaded again. */
+  async importUrl(url: string, allowDuplicate = false): Promise<{ id: number; existing: boolean }> {
+    const r = await http.post<{ id: number; existing?: boolean }>('/api/characters/import-url', {
+      op_id: newOpId(),
+      url,
+      allow_duplicate: allowDuplicate,
+    });
+    if (!r.existing) await this.refresh(r.id);
+    return { id: r.id, existing: !!r.existing };
+  }
+
   async createTag(name: string, folder = false): Promise<TagInfo> {
     const body: NewTag = { op_id: newOpId(), name, folder, color: null, color2: null };
     const t = await http.post<TagInfo>('/api/tags', body);

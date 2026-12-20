@@ -49,6 +49,15 @@
   </section>
 
   <section>
+    <h2>Character library</h2>
+    <label class="opt">
+      <input type="checkbox" checked={app.userSettings['library.follow_latest']?.value === true} onchange={(e) => app.setUserSetting('library.follow_latest', e.currentTarget.checked)} />
+      New chats follow the newest version of a card
+    </label>
+    <p class="muted">Off: a chat keeps the card as it was when the chat started, and shows when a newer version is available. Each character can override this in its editor.</p>
+  </section>
+
+  <section>
     <h2>Account</h2>
     <p>Signed in as <b>{app.me?.handle}</b>{app.me?.admin ? ' (administrator)' : ''}.</p>
     <button onclick={() => app.logout()}>Log out</button>

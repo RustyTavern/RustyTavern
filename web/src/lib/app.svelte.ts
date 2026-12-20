@@ -22,7 +22,7 @@ import type {
   TabSet,
   TabTarget,
 } from './api/types';
-import { allChats, chatState, forgetChat, knownChat } from './chat/chat.svelte';
+import { allChats, chatState, chatsWithCharacter, forgetChat, knownChat } from './chat/chat.svelte';
 import { queue } from './chat/generation.svelte';
 import { library } from './library/library.svelte';
 import { EventClient, type ConnState } from './sync/events';
@@ -57,7 +57,7 @@ class App {
   tabSet = $state<TabSet>(tabs.emptyTabs());
   /** User-scope settings, kept current by events. */
   userSettings = $state<Record<string, Entry>>({});
-  toasts = $state<{ id: number; text: string; kind: 'info' | 'error' }[]>([]);
+  toasts = $state<{ id: number; text: string; kind: 'info' | 'error'; action?: { label: string; run: () => void } }[]>([]);
   pendingOps = $state(0);
   /** Set when the page shows a single chat in browser-tab mode. */
   soloTarget = $state<TabTarget | null>(null);
@@ -243,7 +243,9 @@ class App {
         break;
       }
       case 'character': {
-        library.applyEvent(e.payload as CharacterEvent);
+        const p = e.payload as CharacterEvent;
+        library.applyEvent(p);
+        if (p.op === 'edited') for (const c of chatsWithCharacter(p.id)) void c.reload();
         break;
       }
       case 'tag': {
@@ -367,10 +369,11 @@ class App {
     return knownChat(id)?.title || this.chats.find((c) => c.id === id)?.title || `Chat ${id}`;
   }
 
-  toast(text: string, kind: 'info' | 'error' = 'info'): void {
+  toast(text: string, kind: 'info' | 'error' = 'info', action?: { label: string; run: () => void }): void {
     const id = ++this.toastSeq;
-    this.toasts.push({ id, text, kind });
-    setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), kind === 'error' ? 8000 : 4000);
+    this.toasts.push({ id, text, kind, action });
+    // An action needs time to be reached, on a phone too.
+    setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), kind === 'error' || action ? 8000 : 4000);
   }
 }
 

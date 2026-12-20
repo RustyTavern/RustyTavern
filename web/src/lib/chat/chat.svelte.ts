@@ -291,6 +291,18 @@ export class ChatState {
     }
   }
 
+  /** Pins a member to a card version; `null` follows the character's newest version. */
+  async pin(character_id: number, version_id: number | null): Promise<void> {
+    try {
+      const r = await http.post<Rev>(`/api/chats/${this.id}/members/pin`, { op_id: newOpId(), base_rev: this.rev, character_id, version_id });
+      this.rev = Math.max(this.rev, r.rev);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict') await this.reload();
+      throw e;
+    }
+    await this.reload();
+  }
+
   /** Writes a message as one of the members (GRP-02). */
   sendAs(character_id: number, text: string): Promise<void> {
     const body: SendMessage = { op_id: newOpId(), text, send_as: 'character', character_id };
@@ -397,10 +409,10 @@ export class ChatState {
     }
   }
 
-  /** Deletes a message and everything after it on this path (to the trash). */
-  async deleteFrom(m: Message): Promise<void> {
+  /** Deletes a message and everything after it on this path. Resolves the deleted ids, for undo. */
+  async deleteFrom(m: Message): Promise<number[]> {
     const idx = this.messages.findIndex((x) => x.id === m.id);
-    if (idx < 0) return;
+    if (idx < 0) return [];
     const items = this.messages.slice(idx).map((x) => ({ id: x.id, base_rev: x.rev }));
     const body: DeleteMessages = { op_id: newOpId(), items };
     try {
@@ -411,8 +423,26 @@ export class ChatState {
       });
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
+      await this.reload();
+      return [];
     }
     await this.reload();
+    return items.map((i) => i.id);
+  }
+
+  /** Undoes a delete: the messages come back, on their branch. */
+  async restoreMessages(ids: number[]): Promise<void> {
+    try {
+      await outbox.send(this.lane, { path: `/api/chats/${this.id}/messages/restore`, body: { op_id: newOpId(), ids }, label: 'Restore messages' });
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : String(e);
+      await this.reload();
+      return;
+    }
+    // Restoring does not move the chat's end back, so go to the old last message.
+    const last = ids[ids.length - 1];
+    if (last !== undefined) await this.moveHead(last, true);
+    else await this.reload();
   }
 
   /** Makes `m` the end of the chat, so the next message starts a new branch there. */
@@ -470,6 +500,11 @@ export class ChatState {
 }
 
 const open = new Map<number, ChatState>();
+
+/** Open chats with this character as a member: a card edit changes their "newer version" notice. */
+export function chatsWithCharacter(characterId: number): ChatState[] {
+  return [...open.values()].filter((c) => c.members.some((m) => m.character_id === characterId));
+}
 
 /** The one state object per chat in this page, shared by every view of it. */
 export function chatState(id: number): ChatState {
