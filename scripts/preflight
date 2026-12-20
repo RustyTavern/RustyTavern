@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Runs the checks CI runs, limited to what this branch changed, so a push
+# does not wait on CI to find a formatting slip or a raised i18n count.
+#
+#   scripts/preflight          fmt, clippy, tests of changed crates, web check and tests
+#   scripts/preflight --fast   fmt, clippy, web check and tests (the pre-push hook)
+#   scripts/preflight --full   everything CI runs, including perf and e2e
+#
+# Changes are measured against origin/main (BASE=<ref> overrides).
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+mode=default
+case "${1:-}" in
+  --fast) mode=fast ;;
+  --full) mode=full ;;
+  "") ;;
+  *) echo "usage: scripts/preflight [--fast|--full]" >&2; exit 2 ;;
+esac
+
+base=${BASE:-origin/main}
+changed=$( { git diff --name-only "$(git merge-base HEAD "$base")" HEAD; git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u)
+
+has() { grep -qE "$1" <<<"$changed"; }
+step() { printf '\n== %s\n' "$*"; "$@"; }
+
+rust=false; web=false; e2e=false
+if [ "$mode" = full ]; then rust=true; web=true; e2e=true; fi
+has '^(crates/|Cargo\.(toml|lock)$|rust-toolchain)' && rust=true
+has '^web/' && web=true
+has '^e2e/' && e2e=true
+
+if $web && [ ! -d web/node_modules ]; then step npm --prefix web ci --no-audit --no-fund; fi
+
+if $rust; then
+  step cargo fmt --all --check
+  step cargo clippy --workspace --all-targets --locked -- -D warnings
+fi
+
+if $web; then
+  step npm --prefix web run check
+  step npm --prefix web test
+fi
+
+if [ "$mode" = default ] && $rust; then
+  # Tests of the crates this branch touched. CI runs the whole workspace.
+  crates=$(grep -oE '^crates/[^/]+' <<<"$changed" | sort -u | while read -r dir; do
+    [ -f "$dir/Cargo.toml" ] && sed -n 's/^name = "\(.*\)"/\1/p' "$dir/Cargo.toml" | head -1
+  done | grep -v '^rt-servo-host$' || true)
+  if [ -n "$crates" ]; then
+    # shellcheck disable=SC2046
+    step cargo test --locked $(printf -- '-p %s ' $crates)
+  fi
+fi
+
+if $e2e && [ "$mode" != fast ]; then
+  if [ ! -d e2e/node_modules ]; then step npm --prefix e2e ci --no-audit --no-fund; fi
+  step npm --prefix e2e run check
+fi
+
+if [ "$mode" = full ]; then
+  step cargo test --workspace --locked
+  step cargo run -p rt-perf --release --locked -- check
+  step npm --prefix web run build
+  step cargo build -p rt-server --locked
+  step npm --prefix e2e test
+fi
+
+printf '\npreflight (%s) passed\n' "$mode"
