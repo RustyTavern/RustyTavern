@@ -8,7 +8,15 @@
 //!   a password, it must log in like everyone else.
 //! - Listening on any other address: every account must have a password and
 //!   every request needs a session. A reverse proxy on the same machine makes
-//!   remote requests look local, so the peer address is never trusted.
+//!   remote requests look local, so the peer address is never trusted, and
+//!   `--trust-proxy` (which says such a proxy exists) selects this mode even
+//!   on localhost.
+//!
+//! The session cookie is `Secure` whenever the browser reached us over
+//! HTTPS: always when the server holds the certificate itself, and behind a
+//! trusted proxy when it reports `X-Forwarded-Proto: https`. Forwarded
+//! headers are ignored unless `--trust-proxy` is set, because any client can
+//! send them.
 //!
 //! A paired device (OPS-12, `devices.rs`) carries a device token in the same
 //! cookie instead of a session token. It stays valid until the device is
@@ -59,6 +67,42 @@ impl AuthMode {
             AuthMode::Required
         }
     }
+
+    /// The mode for a listen address and transport. A trusted proxy in front
+    /// means other machines can reach a localhost listener, so it requires
+    /// passwords like any other open address.
+    pub fn for_listener(ip: IpAddr, transport: Transport) -> Self {
+        if transport.trust_proxy {
+            AuthMode::Required
+        } else {
+            Self::for_listen_addr(ip)
+        }
+    }
+}
+
+/// How requests reach the server, fixed at startup.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Transport {
+    /// The server answers HTTPS itself (`--tls-cert`, `--tls-key`).
+    pub tls: bool,
+    /// A reverse proxy sits in front and its forwarded headers are believed
+    /// (`--trust-proxy`). Off by default: without a proxy that overwrites
+    /// them, these headers are whatever the client chose to send.
+    pub trust_proxy: bool,
+}
+
+impl Transport {
+    /// Whether the browser's side of this request is HTTPS.
+    pub fn is_https(self, headers: &HeaderMap) -> bool {
+        self.tls || (self.trust_proxy && forwarded_proto(headers) == Some("https"))
+    }
+}
+
+/// The scheme the outermost proxy saw. Proxies that append give a list with
+/// the client-facing hop first.
+fn forwarded_proto(headers: &HeaderMap) -> Option<&str> {
+    let value = headers.get("x-forwarded-proto")?.to_str().ok()?;
+    value.split(',').next().map(str::trim)
 }
 
 /// The user a request runs as, added by `authenticate`.
@@ -85,9 +129,10 @@ pub async fn prepare(store: &Store, mode: AuthMode) -> anyhow::Result<()> {
         let open = store.read(users::without_password).await?;
         if !open.is_empty() {
             anyhow::bail!(
-                "RustyTavern is set to listen beyond this computer, but these accounts have no \
-                 password: {}. Set one with `rustytavern user passwd <name>`, or listen on \
-                 127.0.0.1 only.",
+                "RustyTavern is set to be reachable from other computers (it listens beyond \
+                 localhost or trusts a proxy), but these accounts have no password: {}. Set one \
+                 with `rustytavern user passwd <name>`, or listen on 127.0.0.1 only without \
+                 --trust-proxy.",
                 open.join(", ")
             );
         }
@@ -152,9 +197,10 @@ pub(crate) fn session_token(headers: &HeaderMap) -> Option<&str> {
         .filter(|v| !v.is_empty())
 }
 
-pub(crate) fn session_cookie(token: &str, max_age: i64) -> HeaderValue {
+pub(crate) fn session_cookie(token: &str, max_age: i64, secure: bool) -> HeaderValue {
+    let secure = if secure { "; Secure" } else { "" };
     HeaderValue::from_str(&format!(
-        "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}"
+        "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
     ))
     .expect("tokens are hex with an ASCII prefix")
 }
@@ -208,7 +254,9 @@ pub async fn authenticate(State(state): State<AppState>, mut req: Request, next:
                 tracing::warn!(error = %e, "could not record that a paired device was used");
             }
             // Sent again so the browser's copy lasts as long as the server's.
-            session_token(req.headers()).map(|t| session_cookie(t, crate::devices::COOKIE_SECS))
+            let secure = state.transport.is_https(req.headers());
+            session_token(req.headers())
+                .map(|t| session_cookie(t, crate::devices::COOKIE_SECS, secure))
         }
         _ => None,
     };
@@ -277,7 +325,11 @@ impl From<&User> for Me {
     }
 }
 
-pub async fn login(State(state): State<AppState>, Json(body): Json<Login>) -> Response {
+pub async fn login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Login>,
+) -> Response {
     let handle = body.handle.trim().to_ascii_lowercase();
     let lookup = state.store.read({
         let handle = handle.clone();
@@ -335,8 +387,10 @@ pub async fn login(State(state): State<AppState>, Json(body): Json<Login>) -> Re
         return internal(e);
     }
     let mut res = Json(Me::from(&user)).into_response();
-    res.headers_mut()
-        .insert(header::SET_COOKIE, session_cookie(&token, SESSION_SECS));
+    res.headers_mut().insert(
+        header::SET_COOKIE,
+        session_cookie(&token, SESSION_SECS, state.transport.is_https(&headers)),
+    );
     res
 }
 
@@ -364,8 +418,10 @@ pub async fn logout(
         }
     }
     let mut res = StatusCode::NO_CONTENT.into_response();
-    res.headers_mut()
-        .insert(header::SET_COOKIE, session_cookie("", 0));
+    res.headers_mut().insert(
+        header::SET_COOKIE,
+        session_cookie("", 0, state.transport.is_https(&headers)),
+    );
     res
 }
 

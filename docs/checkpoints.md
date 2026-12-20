@@ -54,6 +54,13 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] Restoring one archived image brings back the exact file (same hash).
 - [ ] Nothing was deleted that was not asked for: version history is complete.
 
+## HTTPS and remote access
+
+- [ ] Tailscale Serve in front of `rustytavern --trust-proxy` ([https.md](https.md)): the phone opens the `ts.net` address, logs in, and the `rt_session` cookie is `Secure`.
+- [ ] Through Serve, a reply streams token by token on the phone and a message sent on the desktop appears on the phone within a second.
+- [ ] The same two checks through Caddy or nginx with a real certificate, if one is used.
+- [ ] The PWA installs from the HTTPS address.
+
 ## Pairing a phone
 
 - [ ] With the server listening on the LAN (`--host 0.0.0.0`, every account with a password): Settings, Paired devices, Pair a phone shows a QR code whose address is this computer's LAN address.

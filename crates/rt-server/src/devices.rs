@@ -86,7 +86,15 @@ fn reach(state: &AppState) -> Reach {
     let origins = match state.listen {
         Some(listen) if !loopback_only => {
             let outbound = listen.ip().is_unspecified().then(outbound_ip).flatten();
-            rt_core::net::reachable_origins(listen, outbound)
+            let mut origins = rt_core::net::reachable_origins(listen, outbound);
+            if state.transport.tls {
+                // A phone that opened plain HTTP on the HTTPS port would get
+                // nothing back.
+                for origin in &mut origins {
+                    *origin = origin.replacen("http://", "https://", 1);
+                }
+            }
+            origins
         }
         _ => Vec::new(),
     };
@@ -161,7 +169,11 @@ pub struct ClaimBody {
 
 /// `POST /api/auth/pair {code, name}`: trades a pairing code for a device
 /// token, set as the session cookie. Needs no login; the code is the proof.
-pub async fn claim(State(state): State<AppState>, Json(body): Json<ClaimBody>) -> Response {
+pub async fn claim(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<ClaimBody>,
+) -> Response {
     let token = format!("{TOKEN_PREFIX}{}", new_token());
     let hash = token_hash(&token);
     // Hashing an oversized code is wasted work; no real code is this long.
@@ -198,8 +210,10 @@ pub async fn claim(State(state): State<AppState>, Json(body): Json<ClaimBody>) -
         Ok(Claim::Paired { user, .. }) => {
             state.events.notify(user.id);
             let mut res = Json(Me::from(&user)).into_response();
-            res.headers_mut()
-                .insert(header::SET_COOKIE, session_cookie(&token, COOKIE_SECS));
+            res.headers_mut().insert(
+                header::SET_COOKIE,
+                session_cookie(&token, COOKIE_SECS, state.transport.is_https(&headers)),
+            );
             return res;
         }
         Ok(Claim::Used) => refused(

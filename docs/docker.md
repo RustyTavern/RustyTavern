@@ -42,4 +42,4 @@ docker run --rm -v rustytavern-data:/data -v /path/to/SillyTavern:/st:ro rustyta
 
 The container runs as an unprivileged user (uid 65532). A named volume gets the right owner automatically; for a bind mount, give that uid write access to the folder first.
 
-For HTTPS, put RustyTavern behind a reverse proxy such as Caddy or Tailscale Serve.
+For HTTPS, give RustyTavern a certificate or put it behind Tailscale Serve, Caddy or nginx: see [https.md](https.md).
