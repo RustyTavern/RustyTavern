@@ -31,6 +31,7 @@ use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::chats::op;
 use crate::error::{ApiError, ApiResult};
+use crate::inspector::Sent;
 
 /// How often streamed text is written to the database.
 pub const FLUSH_EVERY: Duration = Duration::from_millis(250);
@@ -181,6 +182,42 @@ struct Job {
     lore: Option<Vec<LoreUse>>,
 }
 
+impl Job {
+    /// The JSON body the backend receives.
+    fn body(&self) -> Value {
+        match self.kind {
+            Kind::Koboldcpp => rt_gen::kobold::request_body(&self.request),
+            Kind::Ollama => rt_gen::ollama::request_body(&self.request),
+            Kind::Llamacpp => rt_gen::llamacpp::request_body(&self.request),
+            Kind::Openai => rt_gen::openai::request_body(&self.request),
+            Kind::OpenaiChat => rt_gen::openai::chat_body(
+                &self.request,
+                self.target.api.host_str() == Some("api.openai.com"),
+            ),
+            Kind::Anthropic => rt_gen::anthropic::request_body(&self.request),
+            Kind::Gemini => rt_gen::gemini::request_body(&self.request),
+        }
+    }
+
+    /// The request for the inspector and for storage, secrets removed.
+    fn sent(&self, connection_id: i64) -> Sent {
+        Sent {
+            connection_id,
+            backend: self.kind,
+            segments: self.built.segments.clone(),
+            tokens: self.built.tokens,
+            dropped: self.built.dropped,
+            context_length: self.request.context_length,
+            max_tokens: self.request.max_tokens,
+            stop: self.request.stop.clone(),
+            messages: self.built.messages.clone(),
+            body: self.body(),
+            lore: self.lore.clone().unwrap_or_default(),
+        }
+        .redacted(self.target.key.as_deref())
+    }
+}
+
 async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
     let id = g.id;
     let job = match prepare(state, &g).await {
@@ -217,10 +254,17 @@ async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
             tracing::warn!(error = %e, id, "could not save macro variables");
         }
     }
+    // The request is stored in the write that marks the job running, so
+    // the inspector can show what was sent even after a crash mid-reply.
+    let sent = serde_json::to_vec(&job.sent(g.connection_id)).unwrap_or_default();
     match state
         .store
         .write(Durability::Full, move |tx| {
-            gens::start(tx, id, Some(tokens), lore.as_deref())
+            let started = gens::start(tx, id, Some(tokens), lore.as_deref())?;
+            if started && !sent.is_empty() {
+                gens::save_request(tx, id, &sent)?;
+            }
+            Ok(started)
         })
         .await
     {
@@ -1019,12 +1063,46 @@ pub struct Preview {
     pub messages: Vec<rt_prompt::Message>,
     /// The JSON body that would be sent to the backend.
     pub body: Value,
+    /// Each segment against the request before this one in the chat, in
+    /// send order with removed segments where they were. None when no
+    /// earlier request is stored.
+    pub diff: Option<Vec<rt_prompt::SegmentDiff>>,
+    /// The generation whose request `diff` compares against.
+    pub previous_generation_id: Option<i64>,
     /// The lore entries in this prompt and why each one fired (PRM-08).
     pub lore: Vec<LoreUse>,
 }
 
+impl Preview {
+    pub fn new(
+        sent: Sent,
+        exact_tokens: Option<u32>,
+        previous: Option<&gens::SentRequest>,
+    ) -> ApiResult<Preview> {
+        let (diff, previous_generation_id) = crate::inspector::compare(&sent.segments, previous)?;
+        Ok(Preview {
+            connection_id: sent.connection_id,
+            backend: sent.backend,
+            prompt: sent.prompt(),
+            tokens: sent.tokens,
+            exact_tokens,
+            dropped: sent.dropped,
+            context_length: sent.context_length,
+            max_tokens: sent.max_tokens,
+            stop: sent.stop,
+            messages: sent.messages,
+            body: sent.body,
+            segments: sent.segments,
+            diff,
+            previous_generation_id,
+            lore: sent.lore,
+        })
+    }
+}
+
 /// `POST /api/chats/{id}/prompt`: the exact request a reply would send,
-/// labeled by where each part came from, without queuing anything (PRM-05).
+/// labeled by where each part came from, without queuing anything (PRM-05),
+/// and compared with the last request the chat sent (PRM-15).
 /// To send an edited version, pass it as `prompt` to `generate`.
 pub async fn preview(
     State(state): State<AppState>,
@@ -1111,33 +1189,16 @@ pub async fn preview(
     } else {
         None
     };
-    let body = match job.kind {
-        Kind::Koboldcpp => rt_gen::kobold::request_body(&job.request),
-        Kind::Ollama => rt_gen::ollama::request_body(&job.request),
-        Kind::Llamacpp => rt_gen::llamacpp::request_body(&job.request),
-        Kind::Openai => rt_gen::openai::request_body(&job.request),
-        Kind::OpenaiChat => rt_gen::openai::chat_body(
-            &job.request,
-            job.target.api.host_str() == Some("api.openai.com"),
-        ),
-        Kind::Anthropic => rt_gen::anthropic::request_body(&job.request),
-        Kind::Gemini => rt_gen::gemini::request_body(&job.request),
-    };
-    Ok(Json(Preview {
-        connection_id: g.connection_id,
-        backend: job.kind,
-        prompt: job.request.prompt.clone(),
-        segments: job.built.segments,
-        tokens: job.built.tokens,
+    let (uid, chat) = (g.user_id, g.chat_id);
+    let previous = state
+        .store
+        .read(move |c| gens::request_before(c, uid, chat, None))
+        .await?;
+    Ok(Json(Preview::new(
+        job.sent(g.connection_id),
         exact_tokens,
-        dropped: job.built.dropped,
-        context_length: job.request.context_length,
-        max_tokens: job.request.max_tokens,
-        stop: job.request.stop,
-        messages: job.built.messages,
-        body,
-        lore: job.lore.unwrap_or_default(),
-    }))
+        previous.as_ref(),
+    )?))
 }
 
 #[derive(Debug, Deserialize)]

@@ -186,6 +186,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "lorebook_links",
         sql: include_str!("../migrations/0033_lorebook_links.sql"),
     },
+    Migration {
+        version: 34,
+        name: "generation_requests",
+        sql: include_str!("../migrations/0034_generation_requests.sql"),
+    },
 ];
 
 pub fn latest_version() -> u32 {

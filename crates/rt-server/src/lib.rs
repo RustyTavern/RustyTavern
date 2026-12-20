@@ -19,6 +19,7 @@ pub mod export;
 pub mod generate;
 pub mod images;
 pub mod inbox;
+pub mod inspector;
 pub mod jsonl;
 pub mod net;
 pub mod safemode;
@@ -239,11 +240,13 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/chats/{id}/generate", post(generate::generate))
         .route("/api/chats/{id}/prompt", post(generate::preview))
+        .route("/api/chats/{id}/requests", get(inspector::list))
         .route("/api/chats/{id}/tokens", get(tokens::chat_tokens))
         .route("/api/chats/{id}/export", get(export::chat_export))
         .route("/api/formats", get(generate::formats))
         .route("/api/generations", get(generate::queue))
         .route("/api/generations/{id}", get(generate::get_one))
+        .route("/api/generations/{id}/request", get(inspector::sent))
         .route("/api/generations/{id}/cancel", post(generate::cancel))
         .route("/api/generations/{id}/move", post(generate::reorder))
         .route(

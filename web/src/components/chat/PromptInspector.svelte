@@ -1,12 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- The exact request a reply would send, labeled by where each part came
-     from, with the option to edit it and send that instead (PRM-05). -->
+     from, with the option to edit it and send that instead (PRM-05). It also
+     shows the requests the chat already sent, read from the stored
+     generations, and marks what changed since the one before (PRM-15). -->
 <script lang="ts">
   import { closable } from '../../lib/ui/back.svelte';
   import { onMount } from 'svelte';
   import { errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
-  import type { GenerateKind, PreviewRequest, PromptPreview } from '../../lib/api/types';
+  import type { GenerateKind, PreviewRequest, PromptPreview, SegmentChange, SegmentDiff, SentRequest, SentSummary } from '../../lib/api/types';
   import { tabOverrides } from '../../lib/settings/tabOverrides.svelte';
   import { BACKEND_NAMES } from '../../lib/api/backends';
   import { fmt, t } from '../../lib/i18n/index.svelte';
@@ -26,7 +28,19 @@
     { kind: 'impersonate', label: 'chat.prompt.kinds.impersonate' },
   ] as const satisfies readonly { kind: GenerateKind; label: string }[];
 
+  const KIND_LABELS = Object.fromEntries(KINDS.map((k) => [k.kind, k.label])) as Record<GenerateKind, (typeof KINDS)[number]['label']>;
+  const CHANGE_LABELS = {
+    added: 'chat.prompt.change.added',
+    removed: 'chat.prompt.change.removed',
+    changed: 'chat.prompt.change.changed',
+  } as const satisfies Record<Exclude<SegmentChange, 'same'>, string>;
+
   let kind = $state<GenerateKind>('new');
+  /** The preview of the next request, or the generation whose sent request is shown. */
+  let which = $state<'next' | number>('next');
+  let sentList = $state<SentSummary[]>([]);
+  let sent = $state<SentRequest | null>(null);
+  let onlyChanges = $state(false);
   let preview = $state<PromptPreview | null>(null);
   let loading = $state(false);
   let error = $state('');
@@ -41,23 +55,68 @@
   const budget = $derived(preview ? Math.max(1, preview.context_length - preview.max_tokens) : 1);
   const pct = $derived(Math.min(100, Math.round((used / budget) * 100)));
 
+  /** One row per segment in send order; removed segments sit where they were. */
+  const rows = $derived.by(() => {
+    if (!preview) return [];
+    const p = preview;
+    const all: SegmentDiff[] = p.diff ?? p.segments.map((s, i) => ({ change: 'same', source: s.source, index: i }));
+    return all
+      .filter((d) => !onlyChanges || d.change !== 'same')
+      .map((d) => ({ ...d, segment: d.index === null ? null : p.segments[d.index] }));
+  });
+  /** The sum of the parts, which is the estimate the server reports. */
+  const partsTotal = $derived(preview ? preview.segments.reduce((n, s) => n + s.tokens, 0) : 0);
+  const counts = $derived.by(() => {
+    const c = { added: 0, removed: 0, changed: 0 };
+    for (const d of preview?.diff ?? []) if (d.change !== 'same') c[d.change] += 1;
+    return c;
+  });
+
   async function load(exact = false) {
     loading = true;
     error = '';
-    const body: PreviewRequest = { kind, exact };
-    const overrides = tabOverrides.forRequest(chatId);
-    if (overrides) body.overrides = overrides;
     try {
-      preview = await http.post<PromptPreview>(`/api/chats/${chatId}/prompt`, body);
-      if (!exact) edited = null;
+      if (which === 'next') {
+        const body: PreviewRequest = { kind, exact };
+        const overrides = tabOverrides.forRequest(chatId);
+        if (overrides) body.overrides = overrides;
+        preview = await http.post<PromptPreview>(`/api/chats/${chatId}/prompt`, body);
+        sent = null;
+        if (!exact) edited = null;
+      } else {
+        sent = await http.get<SentRequest>(`/api/generations/${which}/request`);
+        preview = sent.request;
+        edited = null;
+      }
     } catch (e) {
       error = errText(e);
       preview = null;
+      sent = null;
     } finally {
       loading = false;
     }
   }
-  onMount(() => void load());
+  onMount(() => {
+    void load();
+    // The list is extra: without it the preview still works.
+    http
+      .get<SentSummary[]>(`/api/chats/${chatId}/requests`)
+      .then((l) => (sentList = l))
+      .catch(() => (sentList = []));
+  });
+
+  function choose(value: string) {
+    const next = value === 'next' ? 'next' : Number(value);
+    if (next === which) return;
+    if (edited !== null && !confirm(t('chat.prompt.switchConfirm'))) return;
+    which = next;
+    if (view === 'text' && which !== 'next') view = 'parts';
+    void load();
+  }
+
+  function when(seconds: number): string {
+    return fmt.dateTime(seconds * 1000, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
 
   function pick(k: GenerateKind) {
     if (k === kind) return;
@@ -74,11 +133,28 @@
       <button class="icon" aria-label={t('common.action.close')} onclick={onclose}>✕</button>
     </header>
 
-    <div class="kinds" role="radiogroup" aria-label={t('chat.prompt.kind')}>
-      {#each KINDS as k (k.kind)}
-        <button role="radio" aria-checked={kind === k.kind} class={{ on: kind === k.kind }} onclick={() => pick(k.kind)}>{t(k.label)}</button>
-      {/each}
-    </div>
+    {#if sentList.length}
+      <select class="which" aria-label={t('chat.prompt.which')} value={String(which)} onchange={(e) => choose(e.currentTarget.value)}>
+        <option value="next">{t('chat.prompt.next')}</option>
+        {#each sentList as r (r.generation_id)}
+          <option value={String(r.generation_id)}>
+            {r.prompt_tokens === null
+              ? t('chat.prompt.sentOption', { when: when(r.sent_at), kind: t(KIND_LABELS[r.kind]) })
+              : t('chat.prompt.sentOptionTokens', { when: when(r.sent_at), kind: t(KIND_LABELS[r.kind]), count: r.prompt_tokens })}
+          </option>
+        {/each}
+      </select>
+    {/if}
+
+    {#if which === 'next'}
+      <div class="kinds" role="radiogroup" aria-label={t('chat.prompt.kind')}>
+        {#each KINDS as k (k.kind)}
+          <button role="radio" aria-checked={kind === k.kind} class={{ on: kind === k.kind }} onclick={() => pick(k.kind)}>{t(k.label)}</button>
+        {/each}
+      </div>
+    {:else if sent}
+      <p class="muted small sentline">{t('chat.prompt.sentNote', { when: when(sent.sent_at), kind: t(KIND_LABELS[sent.kind]) })}</p>
+    {/if}
 
     {#if error}
       <p class="error" role="alert">{error}</p>
@@ -91,14 +167,14 @@
           {t(preview.exact_tokens === null ? 'chat.prompt.tokensEstimate' : 'chat.prompt.tokens', { used, budget })}
           {t('chat.prompt.room', { context: preview.context_length, reply: preview.max_tokens })}
           {#if preview.dropped}{t('chat.prompt.dropped', { count: preview.dropped })}{/if}
-          {#if preview.exact_tokens === null}<button class="link" onclick={() => load(true)} disabled={loading}>{t('chat.prompt.countExactly')}</button>{/if}
+          {#if preview.exact_tokens === null && which === 'next'}<button class="link" onclick={() => load(true)} disabled={loading}>{t('chat.prompt.countExactly')}</button>{/if}
         </div>
       </div>
 
       <div class="tabs" role="tablist">
         <button role="tab" aria-selected={view === 'parts'} class={{ on: view === 'parts' }} onclick={() => (view = 'parts')}>{t('chat.prompt.parts')}</button>
         <button role="tab" aria-selected={view === 'text'} class={{ on: view === 'text' }} onclick={() => (view = 'text')}>
-          {messages ? t('chat.prompt.messages') : edited !== null ? t('chat.prompt.editChanged') : t('chat.prompt.edit')}
+          {messages ? t('chat.prompt.messages') : which !== 'next' ? t('chat.prompt.textTab') : edited !== null ? t('chat.prompt.editChanged') : t('chat.prompt.edit')}
         </button>
         <button role="tab" aria-selected={view === 'body'} class={{ on: view === 'body' }} onclick={() => (view = 'body')}>{t('chat.prompt.request')}</button>
       </div>
@@ -109,11 +185,34 @@
             <summary><span class="src">{t('chat.prompt.loreEntries')}</span><span class="muted small">{t(edited !== null ? 'chat.prompt.loreUsedBefore' : 'chat.prompt.loreUsed', { count: preview.lore.length })}</span></summary>
             <div class="lore-list"><LoreList entries={preview.lore} onopen={onclose} /></div>
           </details>
-          {#each preview.segments as s, i (i)}
-            <details>
-              <summary><span class="src">{s.source}</span><span class="muted small">{t('chat.prompt.segmentTokens', { count: s.tokens })}</span></summary>
-              <pre>{s.text}</pre>
+          <div class="partsbar small">
+            <span>
+              {t('chat.prompt.partsCount', { count: preview.segments.length })}
+              <strong>{t('chat.prompt.partsTotal', { count: partsTotal })}</strong>
+            </span>
+            {#if preview.diff}
+              <span class="muted">{t('chat.prompt.diffSummary', counts)}</span>
+              <label class="only"><input type="checkbox" bind:checked={onlyChanges} /> {t('chat.prompt.onlyChanges')}</label>
+            {:else}
+              <span class="muted">{t('chat.prompt.noEarlier')}</span>
+            {/if}
+          </div>
+          {#each rows as r, i (i)}
+            <details class={r.change}>
+              <summary>
+                {#if r.change !== 'same'}<span class="badge {r.change}">{t(CHANGE_LABELS[r.change])}</span>{/if}
+                <span class="src">{r.source}</span>
+                <span class="muted small">{t('chat.prompt.segmentTokens', { count: r.segment?.tokens ?? r.previous_tokens ?? 0 })}</span>
+              </summary>
+              {#if r.change === 'changed'}
+                <div class="muted small">{t('chat.prompt.before', { count: r.previous_tokens ?? 0 })}</div>
+                <pre class="before">{r.previous}</pre>
+                <div class="muted small">{t('chat.prompt.now')}</div>
+              {/if}
+              {#if r.segment}<pre>{r.segment.text}</pre>{:else}<pre class="before">{r.previous}</pre>{/if}
             </details>
+          {:else}
+            <p class="muted small">{t('chat.prompt.noChanges')}</p>
           {/each}
         {:else if view === 'text' && messages}
           <p class="muted small">{t('chat.prompt.asMessages', { backend: BACKEND_NAMES[preview.backend] ?? preview.backend, count: messages.length })}</p>
@@ -123,6 +222,8 @@
               <pre>{m.content}</pre>
             </div>
           {/each}
+        {:else if view === 'text' && which !== 'next'}
+          <pre>{preview.prompt}</pre>
         {:else if view === 'text'}
           <textarea
             aria-label={t('chat.prompt.text')}
@@ -139,9 +240,11 @@
     <footer>
       <span class="muted small">{edited !== null ? t('chat.prompt.editedOnce') : ''}</span>
       <button onclick={onclose}>{t('common.action.close')}</button>
-      <button class="primary" disabled={!preview || loading} onclick={() => onsend(kind, edited ?? undefined)}>
-        {edited !== null ? t('chat.prompt.sendEdited') : t('chat.prompt.send')}
-      </button>
+      {#if which === 'next'}
+        <button class="primary" disabled={!preview || loading} onclick={() => onsend(kind, edited ?? undefined)}>
+          {edited !== null ? t('chat.prompt.sendEdited') : t('chat.prompt.send')}
+        </button>
+      {/if}
     </footer>
   </div>
 </div>
@@ -165,9 +268,23 @@
   .msg.system { border-left-color: var(--muted, var(--border)); }
   .msg.user { border-left-color: var(--accent); }
   .msg .role { font-weight: 600; }
-  details { background: var(--bg-2); border-radius: 6px; padding: 4px 8px; }
-  summary { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
-  .src { font-weight: 600; }
+  .which { width: 100%; min-width: 0; }
+  .sentline { margin: 0; }
+  .partsbar { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 2px 0 4px; }
+  .only { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
+  details { background: var(--bg-2); border-radius: 6px; padding: 4px 8px; border-left: 3px solid transparent; }
+  details.added { border-left-color: var(--ok, #5a5); }
+  details.removed { border-left-color: var(--danger, #d66); }
+  details.changed { border-left-color: var(--accent); }
+  summary { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; cursor: pointer; }
+  .src { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+  /* The word carries the meaning; the color only helps scanning. */
+  .badge { font-size: 11px; font-weight: 600; border-radius: 4px; padding: 0 6px; border: 1px solid currentColor; }
+  .badge.added { color: var(--ok, #5a5); }
+  .badge.removed { color: var(--danger, #d66); }
+  .badge.changed { color: var(--accent); }
+  details.removed .src { text-decoration: line-through; }
+  pre.before { opacity: 0.7; border-left: 2px solid var(--border); padding-left: 6px; }
   .lore-list { margin: 6px 0; }
   pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; margin: 6px 0; }
   textarea { flex: 1; min-height: 240px; width: 100%; resize: none; font-family: ui-monospace, monospace; font-size: 12px; }
