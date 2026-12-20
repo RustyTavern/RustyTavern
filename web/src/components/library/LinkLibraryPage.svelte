@@ -1,12 +1,15 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- "Link your library": cards imported before sources existed often carry
      their Chub or Botbooru id. Review what was found, untick any you do not
-     want, and link them all in one request. Nothing is downloaded. -->
+     want, and link them all in one request. Nothing is downloaded. Cards
+     that name no source get searched for by name on the second view. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId } from '../../lib/api/http';
+  import { library } from '../../lib/library/library.svelte';
   import VirtualList from '../ui/VirtualList.svelte';
+  import SourceMatches from './SourceMatches.svelte';
 
   interface Candidate {
     kind: string;
@@ -26,7 +29,9 @@
   const ORDER = ['chub', 'risu', 'url', 'botbooru'];
 
   let items = $state<Suggestion[] | null>(null);
-  let without = $state(0);
+  let withoutIds = $state<number[]>([]);
+  let view = $state<'ids' | 'search'>('ids');
+  const without = $derived(withoutIds.length);
   let off = $state<Set<number>>(new Set());
   let pick = $state<Record<number, number>>({});
   let q = $state('');
@@ -36,10 +41,13 @@
   async function load() {
     error = '';
     try {
-      const r = await http.get<{ suggestions: Suggestion[]; without: number }>('/api/sources/suggest');
+      const r = await http.get<{ suggestions: Suggestion[]; without: number; without_ids: number[] }>('/api/sources/suggest');
+      // Names and avatars for the cards without ids come from the index.
+      await library.ensure();
       for (const s of r.suggestions) s.candidates.sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
       items = r.suggestions;
-      without = r.without;
+      withoutIds = r.without_ids;
+      if (r.suggestions.length === 0 && r.without_ids.length > 0) view = 'search';
       off = new Set();
       pick = {};
     } catch (e) {
@@ -93,6 +101,15 @@
 </script>
 
 <div class="link-page">
+  {#if items && withoutIds.length}
+    <div class="views" role="group" aria-label="Which cards">
+      <button aria-pressed={view === 'ids'} onclick={() => (view = 'ids')}>With a source id ({items.length.toLocaleString()})</button>
+      <button aria-pressed={view === 'search'} onclick={() => (view = 'search')}>Without one ({withoutIds.length.toLocaleString()})</button>
+    </div>
+  {/if}
+  {#if view === 'search'}
+    <SourceMatches ids={withoutIds} {active} onlinked={(id) => (withoutIds = withoutIds.filter((x) => x !== id))} />
+  {:else}
   <div class="head">
     <p class="muted small">
       These cards carry the id of the site they came from. Linking lets RustyTavern check them for updates and spot cards you already have. Nothing is downloaded now.
@@ -148,10 +165,13 @@
       </VirtualList>
     </div>
   {/if}
+  {/if}
 </div>
 
 <style>
   .link-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .views { display: flex; gap: 4px; padding: 12px 12px 0; flex: none; flex-wrap: wrap; }
+  .views button[aria-pressed='true'] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
   .head { padding: 12px; display: grid; gap: 8px; flex: none; max-width: 900px; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .row input[type='search'] { flex: 1; min-width: 160px; }
