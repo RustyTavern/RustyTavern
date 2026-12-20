@@ -237,17 +237,23 @@ pub async fn get_one(
             let Some(u) = sources::pending(c, uid, id)? else {
                 return Ok(None);
             };
-            let sync = sources::sync_state(c, uid, id)?;
+            // A card from the drop folder can update a character with
+            // no source; the current card is then the base.
+            let remote_card = match sources::sync_state(c, uid, id) {
+                Ok(s) => s.remote_card,
+                Err(rt_store::StoreError::NotFound(_)) => None,
+                Err(e) => return Err(e),
+            };
             let current = library::current_version(c, id)?;
-            Ok(Some((u, sync, current)))
+            Ok(Some((u, remote_card, current)))
         })
         .await?;
-    let Some((u, sync, current)) = found else {
+    let Some((u, remote_card, current)) = found else {
         return Ok(Json(json!({ "update": null })));
     };
     let theirs = fields_of(Some(u.card_json.clone()));
     let mine = fields_of(current.as_ref().map(|v| v.card_json.clone()));
-    let base = match sync.remote_card {
+    let base = match remote_card {
         Some(b) => fields_of(Some(b)),
         None => mine.clone(),
     };

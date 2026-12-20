@@ -7,6 +7,7 @@ pub mod books;
 pub mod characters;
 pub mod chats;
 pub mod connections;
+pub mod drop;
 pub mod embed;
 pub mod error;
 pub mod events;

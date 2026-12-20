@@ -762,3 +762,22 @@ pub fn set_image(
     )?;
     emit_character(conn, user_id, id, "edited")
 }
+
+/// The user's live characters whose current card has this name and
+/// creator, ignoring case and surrounding spaces.
+pub fn same_name(
+    conn: &Connection,
+    user_id: i64,
+    name: &str,
+    creator: Option<&str>,
+) -> Result<Vec<i64>> {
+    let mut st = conn.prepare_cached(
+        "SELECT c.id FROM characters c JOIN card_versions v ON v.id = c.current_version_id
+         WHERE c.user_id = ?1 AND c.deleted_at IS NULL
+           AND lower(trim(v.name)) = lower(trim(?2))
+           AND lower(trim(coalesce(v.creator, ''))) = lower(trim(?3))
+         ORDER BY c.id",
+    )?;
+    let rows = st.query_map(params![user_id, name, creator.unwrap_or("")], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}

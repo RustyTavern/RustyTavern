@@ -385,11 +385,15 @@ pub fn accept(
     } else {
         (u.image_hash.clone(), u.image_animated)
     };
-    let url: String = conn.query_row(
-        "SELECT url FROM sources WHERE character_id = ?1",
-        params![character_id],
-        |r| r.get(0),
-    )?;
+    // A card dropped into the drop folder can update a character that
+    // has no source.
+    let url: Option<String> = conn
+        .query_row(
+            "SELECT url FROM sources WHERE character_id = ?1",
+            params![character_id],
+            |r| r.get(0),
+        )
+        .optional()?;
     let version_id = library::add_version(
         conn,
         character_id,
@@ -405,7 +409,7 @@ pub fn accept(
             } else {
                 None
             },
-            source_ref: Some(&url),
+            source_ref: url.as_deref(),
             reason: "update",
         },
     )?;
