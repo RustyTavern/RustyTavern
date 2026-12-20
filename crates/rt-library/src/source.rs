@@ -106,6 +106,56 @@ impl SourceRef {
     }
 }
 
+/// The sources a card names itself, best first: ids that importers write
+/// into `extensions` (Chub's `full_path`, Botbooru's `post_id`, RisuRealm
+/// links), then any card link in the V3 `source` list. Chub comes first
+/// because it can be watched; Botbooru cannot (ARCHITECTURE.md 11.2).
+pub fn from_card(fields: &serde_json::Map<String, serde_json::Value>) -> Vec<SourceRef> {
+    use serde_json::Value;
+    let ext = fields.get("extensions").and_then(Value::as_object);
+    let ext_str = |site: &str, key: &str| -> Option<String> {
+        let v = ext?.get(site)?.get(key)?;
+        match v {
+            Value::String(s) => Some(s.trim().to_string()),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        }
+    };
+    let mut out: Vec<SourceRef> = Vec::new();
+    let mut push = |s: Option<SourceRef>| {
+        if let Some(s) = s
+            && !out.contains(&s)
+        {
+            out.push(s);
+        }
+    };
+    push(
+        ext_str("chub", "full_path")
+            .and_then(|p| SourceRef::from_url(&format!("https://chub.ai/characters/{p}")))
+            .filter(|s| s.kind == SourceKind::Chub),
+    );
+    push(
+        ext_str("botbooru", "post_id")
+            .and_then(|id| numeric(&id))
+            .map(|remote_id| SourceRef {
+                kind: SourceKind::Botbooru,
+                remote_id,
+            }),
+    );
+    let mut links: Vec<String> = fields
+        .get("source")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect();
+    links.sort_by_key(|l| !l.contains("risuai.net"));
+    for l in links {
+        push(SourceRef::from_url(&l).filter(|s| s.kind != SourceKind::Url));
+    }
+    out
+}
+
 fn numeric(s: &str) -> Option<String> {
     (!s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.to_string())
 }
@@ -173,6 +223,35 @@ mod tests {
         assert_eq!(r("https://chub.ai/characters/../x/y").0, SourceKind::Url);
         assert!(SourceRef::from_url("ftp://example.com/a.png").is_none());
         assert!(SourceRef::from_url("not a url").is_none());
+    }
+
+    #[test]
+    fn cards_name_their_sources() {
+        let fields = serde_json::json!({
+            "extensions": {
+                "botbooru": {"post_id": 24821, "full_path": "ignored"},
+                "chub": {"full_path": "ann/cat-girl-1a2b", "id": 5}
+            },
+            "source": ["https://realm.risuai.net/character/7adb0ed8-d818-55c8-20b3-506980fb40f0", "lettuceai:x", "https://example.com/a.png"]
+        });
+        let found: Vec<(SourceKind, String)> = from_card(fields.as_object().unwrap())
+            .into_iter()
+            .map(|s| (s.kind, s.remote_id))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (SourceKind::Chub, "ann/cat-girl-1a2b".into()),
+                (SourceKind::Botbooru, "24821".into()),
+                (
+                    SourceKind::Risu,
+                    "7adb0ed8-d818-55c8-20b3-506980fb40f0".into()
+                ),
+            ]
+        );
+        let odd = serde_json::json!({"extensions": {"chub": {"full_path": "../x"}, "botbooru": {"post_id": "abc"}}});
+        assert!(from_card(odd.as_object().unwrap()).is_empty());
+        assert!(from_card(&serde_json::Map::new()).is_empty());
     }
 
     #[test]

@@ -141,3 +141,108 @@ pub async fn lookup(
         "character_id": id,
     })))
 }
+
+/// `GET /api/sources/suggest`: characters without a source whose cards
+/// name one (Chub, Botbooru or RisuRealm ids written by those sites), best
+/// candidate first: `{suggestions: [{character_id, name, candidates:
+/// [{kind, remote_id, url}]}], without: n}`. Reads only; nothing is
+/// downloaded.
+pub async fn suggest(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    let cards = state
+        .store
+        .read(move |c| rt_store::sources::unlinked(c, uid))
+        .await?;
+    let (suggestions, without) = tokio::task::spawn_blocking(move || {
+        let mut out = Vec::new();
+        let mut without = 0usize;
+        for (id, name, json) in cards {
+            let found = rt_core::card::CardJson::parse(json)
+                .map(|c| rt_library::source::from_card(c.fields()))
+                .unwrap_or_default();
+            if found.is_empty() {
+                without += 1;
+                continue;
+            }
+            let candidates: Vec<Value> = found
+                .iter()
+                .map(|s| json!({ "kind": s.kind.as_str(), "remote_id": s.remote_id, "url": s.page_url() }))
+                .collect();
+            out.push(json!({ "character_id": id, "name": name, "candidates": candidates }));
+        }
+        (out, without)
+    })
+    .await
+    .map_err(ApiError::internal)?;
+    Ok(Json(
+        json!({ "suggestions": suggestions, "without": without }),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LinkItem {
+    pub character_id: i64,
+    /// A card page or download link, as for import by link.
+    pub url: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LinkBody {
+    pub op_id: String,
+    pub links: Vec<LinkItem>,
+}
+
+/// Links in one request, enough for a whole library.
+const MAX_LINKS: usize = 10_000;
+
+/// `POST /api/sources/link {op_id, links: [{character_id, url}]}`: links
+/// characters you already have to their sources, all or nothing. A
+/// character that already has a source keeps it (`skipped`). Nothing is
+/// downloaded; the watcher checks them over the coming interval.
+pub async fn link(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    headers: HeaderMap,
+    Json(b): Json<LinkBody>,
+) -> ApiResult<Json<Value>> {
+    if b.links.len() > MAX_LINKS {
+        return Err(ApiError::bad_request(format!(
+            "At most {MAX_LINKS} links at a time; send the rest in another request."
+        )));
+    }
+    let parsed: Vec<(i64, SourceRef)> = b
+        .links
+        .iter()
+        .map(|l| Ok((l.character_id, parse(&l.url)?)))
+        .collect::<ApiResult<_>>()?;
+    let uid = user.id;
+    crate::chats::op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        "sources/link".into(),
+        move |tx| {
+            let (mut linked, mut skipped) = (0usize, 0usize);
+            for (id, s) in &parsed {
+                if rt_store::sources::link_existing(
+                    tx,
+                    uid,
+                    *id,
+                    s.kind.as_str(),
+                    &s.remote_id,
+                    &s.page_url(),
+                )? {
+                    linked += 1;
+                } else {
+                    skipped += 1;
+                }
+            }
+            Ok((json!({ "linked": linked, "skipped": skipped }), None))
+        },
+    )
+    .await
+}
