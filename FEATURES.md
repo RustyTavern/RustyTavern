@@ -304,3 +304,4 @@ TauriTavern keeps SillyTavern's frontend on a Rust backend. These ideas came fro
 | SYS-17 | Settings scopes (user, connection, preset, character, chat, tab) saved per key with revisions; tabs never overwrite each other; queued generations keep the settings they were queued with | P0 | M1 | OWN request |
 | UI-15 | Desktop shell with two engines (system webview, Servo) and a memory benchmark against Firefox to pick the default | P0 | M1 | OWN request |
 | TAG-09 | Personal embedding adapter trained from accepted and rejected merges | P2 | M2 | OWN request |
+| UI-16 | Shared `rt-client` crate (API types, op queue, events, settings, view models) used by every UI shell | P1 | M1 | OWN spike |
