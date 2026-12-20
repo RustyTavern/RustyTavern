@@ -9,3 +9,4 @@ Throwaway code that answers open question 1 in ARCHITECTURE.md: which engine sho
 - `runall.ps1`: runs every case 3 times.
 
 Safety: `measure.ps1` stops only processes that started after the script and after their parent. An earlier version matched on parent process id alone; because Windows reuses ids, it counted and closed the owner's own Firefox once. Do not run the Firefox cases while other Firefox windows are open, and ask the owner first.
+- `stress.ps1` + `serve.py`: stress test (10 to 250 chats, 5 runs each). Start `python -I serve.py 5199`, then run `stress.ps1`. Results go to `results-stress-mem.tsv` and `results-stress.jsonl`. `noactivate.rs` makes the test windows appear without taking focus.
