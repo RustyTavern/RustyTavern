@@ -210,11 +210,15 @@ fn chat_paths(conn: &Connection, user_id: i64) -> Result<Vec<ChatPath>> {
     Ok(out)
 }
 
+/// A chat as duplicate detection sees it: id, characters (sorted),
+/// last update, and one hash per message of its active branch.
+pub type DupKey = (i64, Vec<i64>, i64, Vec<[u8; 16]>);
+
 /// For each chat (as hash sequences), the chat that contains it as a
 /// prefix, if any. Only chats with the same characters are compared; a
 /// chat is never the duplicate of itself, and of two identical chats the
 /// most recently updated one is kept.
-pub fn prefix_duplicates(chats: &[(i64, Vec<i64>, i64, Vec<[u8; 16]>)]) -> HashMap<i64, i64> {
+pub fn prefix_duplicates(chats: &[DupKey]) -> HashMap<i64, i64> {
     let mut groups: HashMap<&[i64], Vec<usize>> = HashMap::new();
     for (i, c) in chats.iter().enumerate() {
         groups.entry(c.1.as_slice()).or_default().push(i);
@@ -253,7 +257,7 @@ pub fn prefix_duplicates(chats: &[(i64, Vec<i64>, i64, Vec<[u8; 16]>)]) -> HashM
 /// the user wrote in may have and still be listed as tiny (0 lists none).
 pub fn chats(conn: &Connection, user_id: i64, tiny: usize) -> Result<Vec<ChatFinding>> {
     let paths = chat_paths(conn, user_id)?;
-    let keys: Vec<(i64, Vec<i64>, i64, Vec<[u8; 16]>)> = paths
+    let keys: Vec<DupKey> = paths
         .iter()
         .map(|c| (c.id, c.members.clone(), c.updated_at, c.hashes.clone()))
         .collect();
@@ -322,12 +326,17 @@ pub fn characters(conn: &Connection, user_id: i64) -> Result<Vec<CharacterFindin
     )?;
     let rows = st.query_map([user_id], |r| {
         let json: Vec<u8> = r.get(6)?;
-        let text_chars = CardJson::parse(json).map_or(0, |card| {
-            ["description", "personality", "scenario", "first_mes"]
-                .iter()
-                .map(|k| card.str_field(k).map_or(0, |s| s.trim().chars().count()))
-                .sum()
-        });
+        // An unreadable card counts as full, so it is never offered for
+        // removal by mistake.
+        let text_chars = crate::library::decompress(&json)
+            .ok()
+            .and_then(|j| CardJson::parse(j).ok())
+            .map_or(usize::MAX, |card| {
+                ["description", "personality", "scenario", "first_mes"]
+                    .iter()
+                    .map(|k| card.str_field(k).map_or(0, |s| s.trim().chars().count()))
+                    .sum()
+            });
         Ok(Row {
             id: r.get(0)?,
             rev: r.get(1)?,
