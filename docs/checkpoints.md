@@ -11,6 +11,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] No file under the SillyTavern folder changed (compare modified times or a file listing from before and after).
 - [ ] Groups, World Info, personas, presets, tags and Tag Merger rules arrived: spot-check five of each against SillyTavern.
 - [ ] A snapshot from before the import is in `backups/`.
+- [ ] World Info bindings arrived as attachments: pick three characters with a linked book (and extra books, if any are set) and two chats with a bound book, and compare `GET /api/chats/<id>/lorebooks` with what SillyTavern shows for them.
 
 ## Card library
 

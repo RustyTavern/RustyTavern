@@ -6,6 +6,11 @@
 //! activate more entries), probability, placement before or after the card
 //! or at a depth, insertion order and a token budget.
 //!
+//! Books (PRM-09): a chat uses the global books plus the books attached to
+//! its characters, its group or itself, minus the ones the chat turned
+//! off. Each book has a priority, and when the budget is short the entries
+//! of higher priority books are kept first ([`resolve_books`]).
+//!
 //! Reads SillyTavern world files and V2/V3 embedded `character_book`s;
 //! the field meanings follow those documented formats.
 
@@ -62,6 +67,9 @@ pub struct Entry {
     pub exclude_recursion: bool,
     /// Messages to scan for this entry, overriding the default.
     pub scan_depth: Option<usize>,
+    /// The priority of the book this entry is in. When the budget is
+    /// short, entries of higher priority books are kept first.
+    pub book_priority: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -259,9 +267,18 @@ pub fn activate(
         }
     }
 
-    // Budget: always-on entries first, then by order, highest first.
+    // Budget: higher priority books first. Inside one priority the entry
+    // rules decide: always-on entries, then by order, highest first.
     let mut by_priority = active.clone();
-    by_priority.sort_by_key(|i| (!entries[*i].constant, -entries[*i].order, *i));
+    by_priority.sort_by_key(|i| {
+        let e = &entries[*i];
+        (
+            std::cmp::Reverse(e.book_priority),
+            !e.constant,
+            std::cmp::Reverse(e.order),
+            *i,
+        )
+    });
     let mut used = 0;
     let mut kept = Vec::new();
     let mut out = Activated::default();
@@ -283,6 +300,158 @@ pub fn activate(
             Place::AfterCard => out.after.push(item),
             Place::Depth { depth, role } => out.depth.push((item.0, item.1, depth, role)),
         }
+    }
+    out
+}
+
+/// What a book can be attached to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BookScope {
+    Character(i64),
+    Group(i64),
+    Chat(i64),
+}
+
+/// One saved attachment of a book to a scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BookLink {
+    pub book: i64,
+    pub scope: BookScope,
+    /// `false` turns the book off. Only a chat can do that.
+    pub on: bool,
+    /// Replaces the book's own priority in this scope.
+    pub priority: Option<i64>,
+}
+
+/// The scopes one chat is in.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChatScopes {
+    pub chat: i64,
+    pub group: Option<i64>,
+    /// The characters still in the chat.
+    pub characters: Vec<i64>,
+}
+
+/// Why a book applies to a chat. Ordered from widest to narrowest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BookSource {
+    Global,
+    Character(i64),
+    Group(i64),
+    Chat,
+}
+
+/// A book that applies to a chat, or would if the chat had not turned it
+/// off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResolvedBook {
+    pub book: i64,
+    pub priority: i64,
+    /// The narrowest scope that brings the book in.
+    pub source: BookSource,
+    /// `false` when the chat turned the book off.
+    pub active: bool,
+}
+
+fn narrowness(s: BookSource) -> u8 {
+    match s {
+        BookSource::Global => 0,
+        BookSource::Character(_) => 1,
+        BookSource::Group(_) => 2,
+        BookSource::Chat => 3,
+    }
+}
+
+/// The books for one chat: `globals` (active everywhere) and the books
+/// attached to the chat's characters, its group or the chat itself.
+/// Attachments to other characters, groups or chats are ignored. A chat
+/// attachment that is off turns the book off whatever brought it in; such
+/// books are returned with `active: false` so a client can show them.
+///
+/// A book's priority is `base_priority(book)` unless an attachment sets
+/// one; the narrowest attachment with a priority wins. The result is
+/// ordered by priority, highest first, then by first appearance.
+pub fn resolve_books(
+    globals: &[i64],
+    links: &[BookLink],
+    base_priority: &dyn Fn(i64) -> i64,
+    chat: &ChatScopes,
+) -> Vec<ResolvedBook> {
+    struct Found {
+        book: i64,
+        source: BookSource,
+        // The priority override and how narrow the scope that set it is.
+        priority: Option<(u8, i64)>,
+        off: bool,
+    }
+    let mut found: Vec<Found> = Vec::new();
+    let slot = |found: &mut Vec<Found>, book: i64, source: BookSource| -> usize {
+        match found.iter().position(|f| f.book == book) {
+            Some(i) => {
+                if narrowness(source) > narrowness(found[i].source) {
+                    found[i].source = source;
+                }
+                i
+            }
+            None => {
+                found.push(Found {
+                    book,
+                    source,
+                    priority: None,
+                    off: false,
+                });
+                found.len() - 1
+            }
+        }
+    };
+    for book in globals {
+        slot(&mut found, *book, BookSource::Global);
+    }
+    let mut off = Vec::new();
+    for l in links {
+        let source = match l.scope {
+            BookScope::Character(id) if chat.characters.contains(&id) => BookSource::Character(id),
+            BookScope::Group(id) if chat.group == Some(id) => BookSource::Group(id),
+            BookScope::Chat(id) if id == chat.chat => BookSource::Chat,
+            _ => continue,
+        };
+        if !l.on {
+            // Turning off is the chat's call alone.
+            if source == BookSource::Chat {
+                off.push(l.book);
+            }
+            continue;
+        }
+        let i = slot(&mut found, l.book, source);
+        if let Some(p) = l.priority {
+            let rank = narrowness(source);
+            if found[i].priority.is_none_or(|(r, _)| rank > r) {
+                found[i].priority = Some((rank, p));
+            }
+        }
+    }
+    for f in &mut found {
+        f.off = off.contains(&f.book);
+    }
+    let mut out: Vec<ResolvedBook> = found
+        .into_iter()
+        .map(|f| ResolvedBook {
+            book: f.book,
+            priority: f.priority.map_or_else(|| base_priority(f.book), |(_, p)| p),
+            source: f.source,
+            active: !f.off,
+        })
+        .collect();
+    // Stable, so books of one priority keep the order they came in.
+    out.sort_by_key(|b| std::cmp::Reverse(b.priority));
+    out
+}
+
+/// [`parse_book`] for a stored book with a priority.
+pub fn parse_book_at(name: &str, book: &Value, priority: i64) -> Vec<Entry> {
+    let mut out = parse_book(name, book);
+    for e in &mut out {
+        e.book_priority = priority;
     }
     out
 }
@@ -409,6 +578,7 @@ fn parse_entry(book: &str, e: &Value) -> Option<Entry> {
             .and_then(Value::as_bool)
             .unwrap_or(false),
         scan_depth: int(field("scanDepth")).map(|d| d.max(0) as usize),
+        book_priority: 0,
     })
 }
 
@@ -521,6 +691,203 @@ mod tests {
         let texts: Vec<&str> = out.before.iter().map(|(_, t)| t.as_str()).collect();
         assert_eq!(texts, ["always here", "short"]);
         assert_eq!(out.over_budget.len(), 1);
+    }
+
+    #[test]
+    fn budget_keeps_higher_priority_books_first() {
+        // Three entries that each take most of the budget. Without book
+        // priorities the highest order would win.
+        let text = |c: &str| format!("{c} ").repeat(40);
+        let mut low = entry(&["x"], &text("low"));
+        low.order = 900;
+        let mut high = entry(&["x"], &text("high"));
+        high.order = 1;
+        high.book_priority = 10;
+        let mut high_constant = entry(&[], "from the high book, always on");
+        high_constant.constant = true;
+        high_constant.book_priority = 10;
+        let mut low_constant = entry(&[], &text("lowconstant"));
+        low_constant.constant = true;
+        let h = vec!["x".to_string()];
+        let cost = crate::estimate_tokens(&high.content);
+        let s = Settings {
+            budget: cost + crate::estimate_tokens(&high_constant.content),
+            ..Settings::default()
+        };
+        let out = activate(
+            &[low.clone(), high.clone(), high_constant, low_constant],
+            &h,
+            &s,
+            &crate::estimate_tokens,
+            &mut || 0.0,
+        );
+        let kept: Vec<&str> = out.before.iter().map(|(s, _)| s.as_str()).collect();
+        assert_eq!(
+            kept,
+            [high.source.as_str(), "from the high book, always on"],
+            "the high book's entries fit; the low book's do not, not even its always-on one"
+        );
+        assert_eq!(out.over_budget.len(), 2);
+
+        // Inside one book the entry rules still decide: higher order wins.
+        let mut a = entry(&["x"], &text("a"));
+        a.order = 5;
+        let mut b = entry(&["x"], &text("b"));
+        b.order = 50;
+        let s = Settings {
+            budget: crate::estimate_tokens(&b.content),
+            ..Settings::default()
+        };
+        let out = activate(
+            &[a, b.clone()],
+            &h,
+            &s,
+            &crate::estimate_tokens,
+            &mut || 0.0,
+        );
+        assert_eq!(out.before, [(b.source.clone(), b.content.clone())]);
+    }
+
+    #[test]
+    fn budget_priority_does_not_change_prompt_order() {
+        let mut first = entry(&["x"], "first");
+        first.order = 1;
+        let mut second = entry(&["x"], "second");
+        second.order = 2;
+        second.book_priority = 99;
+        let out = run(&[second, first], &["x"]);
+        let texts: Vec<&str> = out.before.iter().map(|(_, t)| t.as_str()).collect();
+        assert_eq!(texts, ["first", "second"]);
+    }
+
+    fn link(book: i64, scope: BookScope) -> BookLink {
+        BookLink {
+            book,
+            scope,
+            on: true,
+            priority: None,
+        }
+    }
+
+    fn chat() -> ChatScopes {
+        ChatScopes {
+            chat: 7,
+            group: Some(3),
+            characters: vec![1, 2],
+        }
+    }
+
+    #[test]
+    fn attached_books_apply_only_in_their_scope() {
+        let links = [
+            link(10, BookScope::Character(1)),
+            link(11, BookScope::Character(99)),
+            link(12, BookScope::Group(3)),
+            link(13, BookScope::Group(4)),
+            link(14, BookScope::Chat(7)),
+            link(15, BookScope::Chat(8)),
+        ];
+        let got = resolve_books(&[20], &links, &|_| 0, &chat());
+        let ids: Vec<(i64, BookSource)> = got.iter().map(|b| (b.book, b.source)).collect();
+        assert_eq!(
+            ids,
+            [
+                (20, BookSource::Global),
+                (10, BookSource::Character(1)),
+                (12, BookSource::Group(3)),
+                (14, BookSource::Chat),
+            ]
+        );
+        assert!(got.iter().all(|b| b.active));
+
+        // A solo chat with another character sees only the global book.
+        let solo = ChatScopes {
+            chat: 8,
+            group: None,
+            characters: vec![5],
+        };
+        let got = resolve_books(&[20], &links[..5], &|_| 0, &solo);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].book, 20);
+    }
+
+    #[test]
+    fn a_chat_can_turn_off_any_book_that_would_apply() {
+        let off = |book| BookLink {
+            on: false,
+            ..link(book, BookScope::Chat(7))
+        };
+        let links = [
+            link(10, BookScope::Character(1)),
+            link(12, BookScope::Group(3)),
+            off(10),
+            off(20),
+            // Off in another chat, and "off" on a character, change nothing.
+            BookLink {
+                on: false,
+                ..link(12, BookScope::Chat(8))
+            },
+            BookLink {
+                on: false,
+                ..link(12, BookScope::Character(1))
+            },
+            // Turning off a book that does not apply adds nothing.
+            off(77),
+        ];
+        let got = resolve_books(&[20, 21], &links, &|_| 0, &chat());
+        let state: Vec<(i64, bool)> = got.iter().map(|b| (b.book, b.active)).collect();
+        assert_eq!(state, [(20, false), (21, true), (10, false), (12, true)]);
+    }
+
+    #[test]
+    fn a_book_is_listed_once_with_its_narrowest_source() {
+        let links = [
+            link(20, BookScope::Character(2)),
+            link(20, BookScope::Chat(7)),
+            link(20, BookScope::Group(3)),
+        ];
+        let got = resolve_books(&[20], &links, &|_| 0, &chat());
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].source, BookSource::Chat);
+    }
+
+    #[test]
+    fn priority_comes_from_the_narrowest_attachment_that_sets_one() {
+        let with = |book, scope, p| BookLink {
+            priority: Some(p),
+            ..link(book, scope)
+        };
+        let links = [
+            with(10, BookScope::Character(1), 5),
+            with(10, BookScope::Chat(7), 50),
+            with(10, BookScope::Group(3), 20),
+            with(11, BookScope::Character(2), 30),
+            link(11, BookScope::Chat(7)),
+            link(12, BookScope::Group(3)),
+        ];
+        let base = |book: i64| if book == 12 { 40 } else { 1 };
+        let got = resolve_books(&[20], &links, &base, &chat());
+        let order: Vec<(i64, i64)> = got.iter().map(|b| (b.book, b.priority)).collect();
+        assert_eq!(order, [(10, 50), (12, 40), (11, 30), (20, 1)]);
+    }
+
+    #[test]
+    fn equal_priorities_keep_their_order() {
+        let links = [
+            link(3, BookScope::Chat(7)),
+            link(1, BookScope::Chat(7)),
+            link(2, BookScope::Chat(7)),
+        ];
+        let got = resolve_books(&[9], &links, &|_| 0, &chat());
+        let ids: Vec<i64> = got.iter().map(|b| b.book).collect();
+        assert_eq!(ids, [9, 3, 1, 2]);
+    }
+
+    #[test]
+    fn stored_books_carry_their_priority_into_entries() {
+        let book = json!({"entries": {"0": {"key": ["a"], "content": "A"}}});
+        assert_eq!(parse_book_at("B", &book, 7)[0].book_priority, 7);
+        assert_eq!(parse_book("B", &book)[0].book_priority, 0);
     }
 
     #[test]

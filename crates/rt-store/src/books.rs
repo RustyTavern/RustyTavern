@@ -4,7 +4,13 @@
 //! lorebook is stored in the SillyTavern world file layout
 //! (`{"entries": {"<uid>": {...}}}`) so it exports unchanged. A preset is a
 //! named settings scope: its values are settings at `preset:<id>`.
+//!
+//! A book can be attached to a character, a group or a chat, and a chat
+//! can turn a book off (PRM-09). Which books a chat ends up with is
+//! decided in `rt_prompt::lore::resolve_books`; this module only stores
+//! the attachments.
 
+use rt_core::settings::Scope;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -22,6 +28,9 @@ pub struct BookSummary {
     pub name: String,
     pub rev: i64,
     pub entries: usize,
+    /// Higher priority books keep their entries first when the lore
+    /// budget is short.
+    pub priority: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -29,7 +38,20 @@ pub struct BookView {
     pub id: i64,
     pub name: String,
     pub rev: i64,
+    pub priority: i64,
     pub data: Value,
+}
+
+/// Priorities are small whole numbers a person types.
+pub const MAX_PRIORITY: i64 = 1_000_000;
+
+fn priority_ok(p: i64) -> Result<i64> {
+    if p.abs() > MAX_PRIORITY {
+        return Err(StoreError::Invalid(format!(
+            "a lorebook priority must be between -{MAX_PRIORITY} and {MAX_PRIORITY}"
+        )));
+    }
+    Ok(p)
 }
 
 fn name_ok(name: &str, what: &str) -> Result<String> {
@@ -94,7 +116,8 @@ pub fn normalize(data: Option<Value>) -> Result<Value> {
 
 pub fn list_books(conn: &Connection, user_id: i64) -> Result<Vec<BookSummary>> {
     let mut st = conn.prepare(
-        "SELECT id, name, rev, data FROM lorebooks WHERE user_id = ?1 AND deleted_at IS NULL
+        "SELECT id, name, rev, data, priority FROM lorebooks
+         WHERE user_id = ?1 AND deleted_at IS NULL
          ORDER BY name COLLATE NOCASE",
     )?;
     let rows = st.query_map(params![user_id], |r| {
@@ -104,18 +127,19 @@ pub fn list_books(conn: &Connection, user_id: i64) -> Result<Vec<BookSummary>> {
             name: r.get(1)?,
             rev: r.get(2)?,
             entries: serde_json::from_str(&data).map_or(0, |v| entries_of(&v)),
+            priority: r.get(4)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 pub fn book(conn: &Connection, user_id: i64, id: i64) -> Result<BookView> {
-    let (name, rev, data): (String, i64, String) = conn
+    let (name, rev, data, priority): (String, i64, String, i64) = conn
         .query_row(
-            "SELECT name, rev, data FROM lorebooks
+            "SELECT name, rev, data, priority FROM lorebooks
              WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
             params![id, user_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?
         .ok_or_else(|| StoreError::NotFound(format!("Lorebook {id}")))?;
@@ -125,6 +149,7 @@ pub fn book(conn: &Connection, user_id: i64, id: i64) -> Result<BookView> {
         id,
         name,
         rev,
+        priority,
         data,
     })
 }
@@ -158,11 +183,12 @@ pub fn create_book(
     book(conn, user_id, id)
 }
 
-/// Changes to a book: a new name, and entries to add or replace (by uid)
-/// or delete. Other entries stay as they are.
+/// Changes to a book: a new name or priority, and entries to add or
+/// replace (by uid) or delete. Other entries stay as they are.
 #[derive(Debug, Default, Clone)]
 pub struct BookPatch {
     pub name: Option<String>,
+    pub priority: Option<i64>,
     pub upsert: Map<String, Value>,
     pub delete: Vec<String>,
 }
@@ -179,6 +205,10 @@ pub fn update_book(
     let name = match &p.name {
         Some(n) => name_ok(n, "lorebook")?,
         None => cur.name.clone(),
+    };
+    let priority = match p.priority {
+        Some(n) => priority_ok(n)?,
+        None => cur.priority,
     };
     let mut data = cur.data;
     let entries = data
@@ -205,11 +235,301 @@ pub fn update_book(
     }
     let data = normalize(Some(data))?;
     conn.execute(
-        "UPDATE lorebooks SET name = ?2, data = ?3, rev = rev + 1 WHERE id = ?1",
-        params![id, name, data.to_string()],
+        "UPDATE lorebooks SET name = ?2, data = ?3, priority = ?4, rev = rev + 1 WHERE id = ?1",
+        params![id, name, data.to_string(), priority],
     )?;
     emit_book(conn, user_id, id, cur.rev + 1, "updated")?;
     book(conn, user_id, id)
+}
+
+/// What an attachment does in its scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkMode {
+    /// The book is active in the scope's chats.
+    On,
+    /// The chat turned the book off.
+    Off,
+    /// Detached. The row stays so its revision keeps counting.
+    None,
+}
+
+impl LinkMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LinkMode::On => "on",
+            LinkMode::Off => "off",
+            LinkMode::None => "none",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self> {
+        match s {
+            "on" => Ok(LinkMode::On),
+            "off" => Ok(LinkMode::Off),
+            "none" => Ok(LinkMode::None),
+            _ => Err(StoreError::Invalid(format!(
+                "unknown mode {s:?}; use \"on\" to attach, \"off\" to turn the book off in a chat or \"none\" to detach"
+            ))),
+        }
+    }
+}
+
+/// One book attached to (or turned off in) one scope.
+#[derive(Debug, Clone, Serialize)]
+pub struct LinkView {
+    pub lorebook_id: i64,
+    pub name: String,
+    /// `character:<id>`, `group:<id>` or `chat:<id>`.
+    pub scope: Scope,
+    pub mode: LinkMode,
+    /// Replaces the book's own priority in this scope.
+    pub priority: Option<i64>,
+    /// The book's own priority.
+    pub book_priority: i64,
+    pub rev: i64,
+}
+
+fn scope_parts(scope: Scope) -> Result<(&'static str, i64)> {
+    match scope {
+        Scope::Character(id) => Ok(("character", id)),
+        Scope::Group(id) => Ok(("group", id)),
+        Scope::Chat(id) => Ok(("chat", id)),
+        other => Err(StoreError::Invalid(format!(
+            "a lorebook cannot be attached to {other}; attach it to character:<id>, group:<id> or chat:<id>. Books that are active everywhere are the \"lorebooks\" setting"
+        ))),
+    }
+}
+
+fn scope_from(kind: &str, id: i64) -> Scope {
+    match kind {
+        "character" => Scope::Character(id),
+        "group" => Scope::Group(id),
+        _ => Scope::Chat(id),
+    }
+}
+
+const LINK_COLUMNS: &str =
+    "l.lorebook_id, b.name, l.scope_kind, l.scope_id, l.mode, l.priority, b.priority, l.rev";
+const LINK_FROM: &str = "FROM lorebook_links l JOIN lorebooks b ON b.id = l.lorebook_id
+     WHERE l.user_id = ?1 AND b.deleted_at IS NULL";
+
+fn link_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<LinkView> {
+    let kind: String = r.get(2)?;
+    let mode: String = r.get(4)?;
+    Ok(LinkView {
+        lorebook_id: r.get(0)?,
+        name: r.get(1)?,
+        scope: scope_from(&kind, r.get(3)?),
+        mode: match mode.as_str() {
+            "on" => LinkMode::On,
+            "off" => LinkMode::Off,
+            _ => LinkMode::None,
+        },
+        priority: r.get(5)?,
+        book_priority: r.get(6)?,
+        rev: r.get(7)?,
+    })
+}
+
+fn links_where(
+    conn: &Connection,
+    user_id: i64,
+    filter: &str,
+    args: &[&dyn rusqlite::ToSql],
+) -> Result<Vec<LinkView>> {
+    let mut st = conn.prepare(&format!(
+        "SELECT {LINK_COLUMNS} {LINK_FROM} AND l.mode != 'none' AND {filter}
+         ORDER BY l.scope_kind, l.scope_id, b.name COLLATE NOCASE, l.id"
+    ))?;
+    let mut all: Vec<&dyn rusqlite::ToSql> = vec![&user_id];
+    all.extend_from_slice(args);
+    let rows = st.query_map(all.as_slice(), link_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The books attached to (or turned off in) one scope.
+pub fn links_for_scope(conn: &Connection, user_id: i64, scope: Scope) -> Result<Vec<LinkView>> {
+    let (kind, id) = scope_parts(scope)?;
+    links_where(
+        conn,
+        user_id,
+        "l.scope_kind = ?2 AND l.scope_id = ?3",
+        &[&kind, &id],
+    )
+}
+
+/// Everywhere one book is attached or turned off.
+pub fn links_for_book(conn: &Connection, user_id: i64, book_id: i64) -> Result<Vec<LinkView>> {
+    book(conn, user_id, book_id)?;
+    links_where(conn, user_id, "l.lorebook_id = ?2", &[&book_id])
+}
+
+/// The scopes a chat is in: its group and the characters still in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatScopes {
+    pub chat_id: i64,
+    pub group_id: Option<i64>,
+    pub characters: Vec<i64>,
+}
+
+pub fn chat_scopes(conn: &Connection, user_id: i64, chat_id: i64) -> Result<ChatScopes> {
+    let group_id: Option<i64> = conn
+        .query_row(
+            "SELECT group_id FROM chats WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+            params![chat_id, user_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| StoreError::NotFound(format!("Chat {chat_id}")))?;
+    let mut st = conn.prepare_cached(
+        "SELECT character_id FROM chat_members
+         WHERE chat_id = ?1 AND left_at_message_id IS NULL ORDER BY position",
+    )?;
+    let characters = st
+        .query_map(params![chat_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(ChatScopes {
+        chat_id,
+        group_id,
+        characters,
+    })
+}
+
+/// Every attachment that can matter to one chat: its own, its group's and
+/// its characters'.
+pub fn links_for_chat(conn: &Connection, user_id: i64, s: &ChatScopes) -> Result<Vec<LinkView>> {
+    let mut out = Vec::new();
+    for c in &s.characters {
+        out.extend(links_for_scope(conn, user_id, Scope::Character(*c))?);
+    }
+    if let Some(g) = s.group_id {
+        out.extend(links_for_scope(conn, user_id, Scope::Group(g))?);
+    }
+    out.extend(links_for_scope(conn, user_id, Scope::Chat(s.chat_id))?);
+    Ok(out)
+}
+
+fn scope_exists(conn: &Connection, user_id: i64, scope: Scope) -> Result<()> {
+    let (kind, id) = scope_parts(scope)?;
+    let (table, what) = match kind {
+        "character" => ("characters", "Character"),
+        "group" => ("chat_groups", "Group"),
+        _ => ("chats", "Chat"),
+    };
+    let found: Option<i64> = conn
+        .query_row(
+            &format!(
+                "SELECT id FROM {table} WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL"
+            ),
+            params![id, user_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    found
+        .map(|_| ())
+        .ok_or_else(|| StoreError::NotFound(format!("{what} {id}")))
+}
+
+fn link(conn: &Connection, user_id: i64, book_id: i64, scope: Scope) -> Result<Option<LinkView>> {
+    let (kind, id) = scope_parts(scope)?;
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT {LINK_COLUMNS} {LINK_FROM}
+                 AND l.lorebook_id = ?2 AND l.scope_kind = ?3 AND l.scope_id = ?4"
+            ),
+            params![user_id, book_id, kind, id],
+            link_row,
+        )
+        .optional()?)
+}
+
+/// Attaches a book to a scope, turns it off in a chat or detaches it, and
+/// sets the priority it has there. `base_rev` is the attachment's revision
+/// as the client last saw it, 0 when it never existed.
+pub fn set_link(
+    conn: &Connection,
+    user_id: i64,
+    book_id: i64,
+    scope: Scope,
+    base_rev: i64,
+    mode: LinkMode,
+    priority: Option<i64>,
+) -> Result<LinkView> {
+    let (kind, id) = scope_parts(scope)?;
+    book(conn, user_id, book_id)?;
+    scope_exists(conn, user_id, scope)?;
+    if mode == LinkMode::Off && kind != "chat" {
+        return Err(StoreError::Invalid(
+            "only a chat can turn a lorebook off; detach it from the character or group instead"
+                .into(),
+        ));
+    }
+    let priority = match (mode, priority) {
+        (LinkMode::On, Some(p)) => Some(priority_ok(p)?),
+        // A book that is off or detached has no use for a priority.
+        _ => None,
+    };
+    let cur = link(conn, user_id, book_id, scope)?;
+    sync::check_rev(
+        &format!("The attachment of lorebook {book_id} to {scope}"),
+        base_rev,
+        cur.as_ref().map_or(0, |l| l.rev),
+        || cur.as_ref().and_then(|l| serde_json::to_value(l).ok()),
+    )?;
+    conn.execute(
+        "INSERT INTO lorebook_links (user_id, lorebook_id, scope_kind, scope_id, mode, priority, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT (lorebook_id, scope_kind, scope_id) DO UPDATE SET
+            mode = excluded.mode, priority = excluded.priority,
+            updated_at = excluded.updated_at, rev = rev + 1",
+        params![user_id, book_id, kind, id, mode.as_str(), priority, now_secs()],
+    )?;
+    let now = link(conn, user_id, book_id, scope)?
+        .ok_or_else(|| StoreError::NotFound(format!("Lorebook {book_id}")))?;
+    sync::emit(
+        conn,
+        user_id,
+        "lorebook_link",
+        &format!("lorebook/{book_id}/{scope}"),
+        Some(now.rev),
+        &json!({ "id": book_id, "scope": scope, "mode": mode, "priority": priority }),
+    )?;
+    Ok(now)
+}
+
+/// For importers: attaches a book unless that scope already has a row for
+/// it, so a re-run never undoes a detach or a priority the user set.
+/// Returns whether it attached.
+pub fn link_if_new(conn: &Connection, user_id: i64, book_id: i64, scope: Scope) -> Result<bool> {
+    if link(conn, user_id, book_id, scope)?.is_some() {
+        return Ok(false);
+    }
+    set_link(conn, user_id, book_id, scope, 0, LinkMode::On, None)?;
+    Ok(true)
+}
+
+/// The name, priority and data of the listed books that still exist.
+pub fn book_rows(
+    conn: &Connection,
+    user_id: i64,
+    ids: &[i64],
+) -> Result<Vec<(i64, String, i64, String)>> {
+    let mut st = conn.prepare_cached(
+        "SELECT id, name, priority, data FROM lorebooks
+         WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+    )?;
+    let mut out = Vec::new();
+    for id in ids {
+        let row = st
+            .query_row(params![id, user_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })
+            .optional()?;
+        out.extend(row);
+    }
+    Ok(out)
 }
 
 #[derive(Debug, Clone, Serialize)]

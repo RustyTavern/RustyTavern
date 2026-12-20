@@ -316,6 +316,10 @@ async fn import_st(store: &Store, path: &std::path::Path, user: &str) -> anyhow:
             c.imported, c.updated, c.unchanged
         );
     }
+    println!(
+        "World Info books attached to characters and chats: {}.",
+        report.lore_attachments
+    );
     for n in &report.notes {
         println!("  Note, {}: {}", n.path, n.reason);
     }

@@ -391,18 +391,14 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
                     .and_then(Value::as_array)
                     .map(|a| a.iter().filter_map(Value::as_i64).collect())
                     .unwrap_or_default();
-                let mut books = Vec::new();
-                for id in ids {
-                    let row: Option<(String, String)> = c
-                        .query_row(
-                            "SELECT name, data FROM lorebooks
-                         WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
-                            rt_store::rusqlite::params![id, gc.user_id],
-                            |r| Ok((r.get(0)?, r.get(1)?)),
-                        )
-                        .ok();
-                    books.extend(row);
-                }
+                // The global books plus the ones attached to this chat, its
+                // group or its characters, minus the ones the chat turned
+                // off (PRM-09).
+                let books: Vec<crate::books::ChatBook> =
+                    crate::books::for_chat(c, gc.user_id, gc.chat_id, &ids)?
+                        .into_iter()
+                        .filter(|b| b.active)
+                        .collect();
                 // The other members still in the chat: their names stop the
                 // reply, and their cards and books can join the prompt.
                 let mut others = Vec::new();
@@ -521,7 +517,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
             role: Role::System,
         });
     }
-    // World Info: the card's own book, then the books the settings name.
+    // World Info: the card's own book, then the global and attached books.
     let mut entries = Vec::new();
     if let Some(book) = card.as_ref().and_then(|c| c.fields().get("character_book")) {
         entries.extend(rt_prompt::lore::parse_book(&char_name, book));
@@ -534,9 +530,9 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
             entries.extend(rt_prompt::lore::parse_book(name, book));
         }
     }
-    for (name, data) in &books {
-        if let Ok(v) = serde_json::from_str::<Value>(data) {
-            entries.extend(rt_prompt::lore::parse_book(name, &v));
+    for b in &books {
+        if let Ok(v) = serde_json::from_str::<Value>(&b.data) {
+            entries.extend(rt_prompt::lore::parse_book_at(&b.name, &v, b.priority));
         }
     }
     let mut scanned: Vec<String> = turns.iter().map(|t| t.text.clone()).collect();
