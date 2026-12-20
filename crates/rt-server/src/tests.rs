@@ -15,6 +15,13 @@ struct Harness {
     store: Store,
     app: Router,
     events: EventHub,
+    tokens: std::sync::Arc<crate::tokens::TokenCache>,
+}
+
+impl Harness {
+    fn state_tokens(&self) -> &crate::tokens::TokenCache {
+        &self.tokens
+    }
 }
 
 async fn harness(mode: AuthMode) -> Harness {
@@ -23,12 +30,14 @@ async fn harness(mode: AuthMode) -> Harness {
     auth::prepare(&store, AuthMode::Local).await.unwrap();
     let state = AppState::new(store.clone(), mode);
     let events = state.events.clone();
+    let tokens = state.tokens.clone();
     let app = router(state);
     Harness {
         _dir: dir,
         store,
         app,
         events,
+        tokens,
     }
 }
 

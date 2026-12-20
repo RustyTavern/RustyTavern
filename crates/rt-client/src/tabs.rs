@@ -14,14 +14,22 @@ use ts_rs::TS;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TabTarget {
-    Chat { id: i64 },
+    Chat {
+        id: i64,
+    },
     Library,
     Settings,
     Trash,
     Endpoints,
     Connections,
     /// The editor for one character.
-    Character { id: i64 },
+    Character {
+        id: i64,
+    },
+    WorldInfo,
+    Generation,
+    PromptFormat,
+    Personas,
 }
 
 impl TabTarget {
@@ -34,6 +42,10 @@ impl TabTarget {
             TabTarget::Endpoints => "endpoints".into(),
             TabTarget::Connections => "connections".into(),
             TabTarget::Character { id } => format!("character:{id}"),
+            TabTarget::WorldInfo => "world_info".into(),
+            TabTarget::Generation => "generation".into(),
+            TabTarget::PromptFormat => "prompt_format".into(),
+            TabTarget::Personas => "personas".into(),
         }
     }
 }

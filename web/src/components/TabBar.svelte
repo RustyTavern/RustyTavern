@@ -12,6 +12,10 @@
     endpoints: 'Approved addresses',
     connections: 'Connections',
     library: 'Characters',
+    world_info: 'World Info',
+    generation: 'Generation',
+    prompt_format: 'Prompt format',
+    personas: 'Personas',
   };
 
   function title(t: TabTarget): string {
