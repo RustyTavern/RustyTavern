@@ -330,6 +330,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/archive/run", post(archive::run))
         .route("/api/archive/restore", post(archive::restore))
         .route("/api/jsonl/status", get(jsonl::status))
+        .route("/api/jsonl/start", post(jsonl::start))
         .route(
             "/api/admin/users",
             get(admin::list_users).post(admin::create_user),
