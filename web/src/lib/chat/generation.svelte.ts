@@ -6,6 +6,7 @@
 
 import { http, newOpId } from '../api/http';
 import type { GenerateKind, GenerateRequest, Generation, GenerationEvent } from '../api/types';
+import { tabOverrides } from '../settings/tabOverrides.svelte';
 
 function active(g: Generation): boolean {
   return g.status === 'queued' || g.status === 'running';
@@ -65,6 +66,8 @@ export class GenQueue {
     const body: GenerateRequest = { op_id: newOpId(), kind };
     if (target !== undefined) body.target = target;
     if (prompt !== undefined) body.prompt = prompt;
+    const overrides = tabOverrides.forRequest(chatId);
+    if (overrides) body.overrides = overrides;
     const g = await http.post<Generation>(`/api/chats/${chatId}/generate`, body);
     this.mine.add(g.id);
     // A fast backend can finish before this answer arrives.
