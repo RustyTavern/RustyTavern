@@ -14,20 +14,21 @@ struct Harness {
     _dir: tempfile::TempDir,
     store: Store,
     app: Router,
+    events: EventHub,
 }
 
 async fn harness(mode: AuthMode) -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
     auth::prepare(&store, AuthMode::Local).await.unwrap();
-    let app = router(AppState {
-        store: store.clone(),
-        auth: mode,
-    });
+    let state = AppState::new(store.clone(), mode);
+    let events = state.events.clone();
+    let app = router(state);
     Harness {
         _dir: dir,
         store,
         app,
+        events,
     }
 }
 
@@ -281,5 +282,139 @@ fn listen_address_picks_the_mode() {
     assert_eq!(
         AuthMode::for_listen_addr("192.168.1.5".parse().unwrap()),
         AuthMode::Required
+    );
+}
+
+async fn emit(store: &Store, user: i64, n: i64) {
+    store
+        .write(Durability::Full, move |tx| {
+            rt_store::sync::emit(
+                tx,
+                user,
+                "test",
+                "t/1",
+                Some(n),
+                &serde_json::json!({ "n": n }),
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+async fn local_user_id(store: &Store) -> i64 {
+    store
+        .read(|c| users::by_handle(c, LOCAL_USER))
+        .await
+        .unwrap()
+        .unwrap()
+        .id
+}
+
+/// Reads SSE frames until `n` data lines arrived, or fails after 5 s.
+async fn read_sse(body: &mut Body, n: usize) -> Vec<String> {
+    let mut data = Vec::new();
+    let mut buf = String::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while data.len() < n {
+        let frame = tokio::time::timeout_at(deadline, body.frame())
+            .await
+            .expect("event arrived in time")
+            .unwrap()
+            .unwrap();
+        if let Ok(bytes) = frame.into_data() {
+            buf.push_str(std::str::from_utf8(&bytes).unwrap());
+            while let Some(end) = buf.find("\n\n") {
+                let block: String = buf.drain(..end + 2).collect();
+                data.extend(
+                    block
+                        .lines()
+                        .filter_map(|l| l.strip_prefix("data: ").or(l.strip_prefix("data:")))
+                        .map(str::to_string),
+                );
+            }
+        }
+    }
+    data
+}
+
+#[tokio::test]
+async fn sync_returns_missed_events() {
+    let h = harness(AuthMode::Local).await;
+    let me = local_user_id(&h.store).await;
+    for n in 1..=3 {
+        emit(&h.store, me, n).await;
+    }
+    let (status, _, json) = send(&h.app, get("/api/sync?since=1", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let events = json["events"].as_array().unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["payload"]["n"], 2);
+    assert_eq!(json["resync"], false);
+}
+
+#[tokio::test]
+async fn event_stream_replays_then_goes_live() {
+    let h = harness(AuthMode::Local).await;
+    let me = local_user_id(&h.store).await;
+    emit(&h.store, me, 1).await;
+    emit(&h.store, me, 2).await;
+
+    let res = h
+        .app
+        .clone()
+        .oneshot(get("/api/events?since=1", None))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let mut body = res.into_body();
+    let first = read_sse(&mut body, 1).await;
+    let ev: serde_json::Value = serde_json::from_str(&first[0]).unwrap();
+    assert_eq!(ev["payload"]["n"], 2, "replays only what the client missed");
+
+    emit(&h.store, me, 3).await;
+    h.events.notify(me);
+    let live = read_sse(&mut body, 1).await;
+    let ev: serde_json::Value = serde_json::from_str(&live[0]).unwrap();
+    assert_eq!(ev["payload"]["n"], 3);
+}
+
+#[tokio::test]
+async fn event_stream_resumes_from_last_event_id() {
+    let h = harness(AuthMode::Local).await;
+    let me = local_user_id(&h.store).await;
+    for n in 1..=3 {
+        emit(&h.store, me, n).await;
+    }
+    let req = Request::get("/api/events?since=0")
+        .header("last-event-id", "2")
+        .body(Body::empty())
+        .unwrap();
+    let res = h.app.clone().oneshot(req).await.unwrap();
+    let mut body = res.into_body();
+    let got = read_sse(&mut body, 1).await;
+    let ev: serde_json::Value = serde_json::from_str(&got[0]).unwrap();
+    assert_eq!(ev["payload"]["n"], 3);
+}
+
+#[test]
+fn store_errors_map_to_codes_and_outcomes() {
+    use crate::error::{ApiError, Outcome};
+    let e = ApiError::from(rt_store::StoreError::Conflict {
+        what: "chat 1".into(),
+        current_rev: 5,
+        current: Some(serde_json::json!({"title": "x"})),
+    });
+    assert_eq!(e.status, StatusCode::CONFLICT);
+    assert_eq!(e.error, "conflict");
+    assert_eq!(e.current_rev, Some(5));
+    assert_eq!(e.outcome, Outcome::NotApplied);
+    let e = ApiError::from(rt_store::StoreError::WriterGone);
+    assert_eq!(e.outcome, Outcome::MayHaveRun);
+    let json = serde_json::to_value(&e).unwrap();
+    assert_eq!(json["outcome"], "may_have_run");
+    assert_eq!(
+        ApiError::from(rt_store::StoreError::NotFound("chat 9".into())).status,
+        StatusCode::NOT_FOUND
     );
 }

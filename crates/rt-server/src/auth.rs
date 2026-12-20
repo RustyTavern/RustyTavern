@@ -31,6 +31,7 @@ use rt_store::{Durability, Store};
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
+use crate::error::ApiError;
 
 pub const LOCAL_USER: &str = "default";
 pub const SESSION_COOKIE: &str = "rt_session";
@@ -149,30 +150,12 @@ fn session_cookie(token: &str, max_age: i64) -> HeaderValue {
     .expect("token is hex")
 }
 
-#[derive(Debug, Serialize)]
-pub struct ApiError {
-    pub error: &'static str,
-    pub message: String,
-}
-
 pub fn api_error(status: StatusCode, error: &'static str, message: &str) -> Response {
-    (
-        status,
-        Json(ApiError {
-            error,
-            message: message.to_string(),
-        }),
-    )
-        .into_response()
+    ApiError::new(status, error, message).into_response()
 }
 
 fn internal(e: impl std::fmt::Display) -> Response {
-    tracing::error!(error = %e, "request failed");
-    api_error(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "internal",
-        "Something went wrong on the server. Check the server log for details.",
-    )
+    ApiError::internal(e).into_response()
 }
 
 /// Middleware for every `/api` route except health: checks the CSRF header
