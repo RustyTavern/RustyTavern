@@ -56,6 +56,7 @@
   onMount(() => {
     user.load();
     loadFormats();
+    return user.follow();
   });
 
   function startNew(from?: Format) {

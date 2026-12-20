@@ -5,7 +5,7 @@
 // conflict reloads the scope and says so.
 
 import { ApiError, http, newOpId, qs } from '../api/http';
-import type { Entry, ScopeView, SetResult } from '../api/types';
+import type { Entry, ScopeView, SetResult, SettingEvent } from '../api/types';
 import { app, errText } from '../app.svelte';
 
 export class ScopeSettings {
@@ -28,6 +28,19 @@ export class ScopeSettings {
     } finally {
       this.loaded = true;
     }
+  }
+
+  /** Keeps this view current with saves from other tabs and devices. Call
+   *  the returned function when the page goes away. */
+  follow(): () => void {
+    return app.onAnyEvent((e) => {
+      if (e.kind !== 'setting') return;
+      const p = e.payload as SettingEvent;
+      if (p.scope !== this.scope) return;
+      const have = this.entries[p.key]?.rev ?? 0;
+      if (p.value === null) delete this.entries[p.key];
+      else if (p.rev > have) this.entries[p.key] = { value: p.value, rev: p.rev } as Entry;
+    });
   }
 
   get<T>(key: string, fallback: T): T {
