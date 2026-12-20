@@ -9,6 +9,7 @@
 //! listed with the reason.
 
 pub mod chats;
+pub mod documents;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -89,6 +90,9 @@ pub struct Report {
     pub chats: Counts,
     pub groups: usize,
     pub messages: usize,
+    pub lorebooks: Counts,
+    pub personas: Counts,
+    pub presets: Counts,
     pub skipped: Vec<Skipped>,
     /// Things that were imported, but differently than a user might expect.
     pub notes: Vec<Skipped>,
@@ -102,6 +106,7 @@ pub async fn import_all(
 ) -> Result<Report, ImportError> {
     let mut report = import_characters(store, user_id, folder).await?;
     chats::import_chats(store, user_id, folder, &mut report).await?;
+    documents::import_documents(store, user_id, folder, &mut report).await?;
     Ok(report)
 }
 
