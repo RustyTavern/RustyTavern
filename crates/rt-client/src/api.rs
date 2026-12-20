@@ -226,7 +226,11 @@ pub struct ChatSummary {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Member {
     pub character_id: i64,
+    /// The pinned card version; `null` follows the character's latest.
     pub card_version_id: Option<i64>,
+    /// The character's latest version. When it differs from the pin, a
+    /// newer version is available for this chat.
+    pub current_version_id: Option<i64>,
     pub name: String,
     pub position: i64,
     pub muted: bool,
@@ -422,6 +426,17 @@ pub struct MemberOp {
     pub position: Option<i64>,
 }
 
+/// `POST /api/chats/{id}/members/pin`: move a member to another card
+/// version, or `null` to follow the latest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PinMember {
+    pub op_id: String,
+    /// The chat's revision.
+    pub base_rev: i64,
+    pub character_id: i64,
+    pub version_id: Option<i64>,
+}
+
 /// Answer to a member operation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Rev {
@@ -583,6 +598,23 @@ pub struct SetFavorite {
     pub favorite: bool,
 }
 
+/// Whether new chats with a character pin the version they start with or
+/// follow the latest. Unset uses the `library.follow_latest` user setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum FollowPolicy {
+    Pin,
+    Latest,
+}
+
+/// `POST /api/characters/{id}/follow`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SetFollowPolicy {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub policy: Option<FollowPolicy>,
+}
+
 /// Payload of a `character` sync event.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -628,6 +660,7 @@ pub struct CharacterView {
     pub fields: serde_json::Map<String, serde_json::Value>,
     pub tags: Vec<i64>,
     pub versions: Vec<VersionInfo>,
+    pub follow_policy: Option<FollowPolicy>,
 }
 
 /// `POST /api/characters/{id}/update`. A `null` field removes the key.

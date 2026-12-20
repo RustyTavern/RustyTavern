@@ -110,7 +110,8 @@ pub fn create_group_chat(
     let chat_id = conn.last_insert_rowid();
     let mut head = None;
     for (pos, v) in versions.iter().enumerate() {
-        crate::chats::add_member(conn, chat_id, v.character_id, Some(v.id), pos as i64, false)?;
+        let pin = library::pin_for(conn, user_id, v.character_id, v.id)?;
+        crate::chats::add_member(conn, chat_id, v.character_id, pin, pos as i64, false)?;
         let g = greetings(v);
         if g.is_empty() {
             continue;
@@ -217,7 +218,13 @@ pub fn add_member(
                 "INSERT INTO chat_members (chat_id, character_id, card_version_id, position,
                     joined_at_message_id)
                  VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![chat_id, character_id, version.id, position, chat.head],
+                params![
+                    chat_id,
+                    character_id,
+                    library::pin_for(conn, user_id, character_id, version.id)?,
+                    position,
+                    chat.head
+                ],
             )?;
         }
     }
@@ -225,6 +232,39 @@ pub fn add_member(
         "UPDATE chats SET kind = 'group' WHERE id = ?1",
         params![chat_id],
     )?;
+    members_changed(conn, user_id, chat_id)
+}
+
+/// Moves a member to another version of their card, or to `None` to follow
+/// the latest. Messages already written keep what they said; only later
+/// prompts use the new version.
+pub fn pin_member(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    character_id: i64,
+    base_rev: i64,
+    version_id: Option<i64>,
+) -> Result<i64> {
+    let chat = conv::chat_row(conn, user_id, chat_id)?;
+    sync::check_rev(&format!("Chat {chat_id}"), base_rev, chat.rev, || None)?;
+    if let Some(v) = version_id {
+        let ok = library::version(conn, v)?.is_some_and(|v| v.character_id == character_id);
+        if !ok {
+            return Err(StoreError::NotFound(format!(
+                "Version {v} of character {character_id}"
+            )));
+        }
+    }
+    let n = conn.execute(
+        "UPDATE chat_members SET card_version_id = ?3 WHERE chat_id = ?1 AND character_id = ?2",
+        params![chat_id, character_id, version_id],
+    )?;
+    if n == 0 {
+        return Err(StoreError::NotFound(format!(
+            "Character {character_id} in chat {chat_id}"
+        )));
+    }
     members_changed(conn, user_id, chat_id)
 }
 

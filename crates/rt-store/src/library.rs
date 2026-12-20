@@ -437,6 +437,8 @@ pub struct CharacterView {
     pub fields: serde_json::Map<String, serde_json::Value>,
     pub tags: Vec<i64>,
     pub versions: Vec<VersionInfo>,
+    /// `pin`, `latest`, or `None` for the user's default.
+    pub follow_policy: Option<String>,
 }
 
 fn character_rev(conn: &Connection, user_id: i64, id: i64) -> Result<i64> {
@@ -451,12 +453,13 @@ fn character_rev(conn: &Connection, user_id: i64, id: i64) -> Result<i64> {
 
 pub fn character(conn: &Connection, user_id: i64, id: i64) -> Result<CharacterView> {
     let rev = character_rev(conn, user_id, id)?;
-    let (favorite, spec, animated): (bool, String, bool) = conn.query_row(
-        "SELECT c.favorite, v.spec, v.image_animated FROM characters c
-         JOIN card_versions v ON v.id = c.current_version_id WHERE c.id = ?1",
-        params![id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )?;
+    let (favorite, spec, animated, follow_policy): (bool, String, bool, Option<String>) = conn
+        .query_row(
+            "SELECT c.favorite, v.spec, v.image_animated, c.follow_policy FROM characters c
+             JOIN card_versions v ON v.id = c.current_version_id WHERE c.id = ?1",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
     let v = current_version(conn, id)?
         .ok_or_else(|| crate::StoreError::NotFound(format!("Character {id}")))?;
     let card = rt_core::card::CardJson::parse(v.card_json)
@@ -495,7 +498,68 @@ pub fn character(conn: &Connection, user_id: i64, id: i64) -> Result<CharacterVi
         fields: card.fields().clone(),
         tags,
         versions,
+        follow_policy,
     })
+}
+
+/// The user setting that makes new chats follow a character's latest
+/// version instead of pinning the one they start with.
+pub const FOLLOW_LATEST_KEY: &str = "library.follow_latest";
+
+/// The version a new chat member is pinned to: `version_id`, or `None` when
+/// the character (or, failing that, the user's default) follows latest.
+pub fn pin_for(
+    conn: &Connection,
+    user_id: i64,
+    character_id: i64,
+    version_id: i64,
+) -> Result<Option<i64>> {
+    let policy: Option<String> = conn
+        .query_row(
+            "SELECT follow_policy FROM characters WHERE id = ?1",
+            params![character_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    let latest = match policy.as_deref() {
+        Some(p) => p == "latest",
+        None => crate::settings::value(
+            conn,
+            user_id,
+            rt_core::settings::Scope::User,
+            FOLLOW_LATEST_KEY,
+        )?
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false),
+    };
+    Ok((!latest).then_some(version_id))
+}
+
+/// Sets whether new chats with this character pin or follow latest;
+/// `None` goes back to the user's default. Existing chats keep their pins.
+pub fn set_follow_policy(
+    conn: &Connection,
+    user_id: i64,
+    id: i64,
+    base_rev: i64,
+    policy: Option<&str>,
+) -> Result<i64> {
+    if let Some(p) = policy
+        && p != "pin"
+        && p != "latest"
+    {
+        return Err(crate::StoreError::Invalid(format!(
+            "follow policy must be \"pin\", \"latest\" or null, not \"{p}\""
+        )));
+    }
+    let rev = character_rev(conn, user_id, id)?;
+    crate::sync::check_rev(&format!("Character {id}"), base_rev, rev, || None)?;
+    conn.execute(
+        "UPDATE characters SET follow_policy = ?2, rev = rev + 1 WHERE id = ?1",
+        params![id, policy],
+    )?;
+    emit_character(conn, user_id, id, "edited")
 }
 
 fn emit_character(conn: &Connection, user_id: i64, id: i64, op: &str) -> Result<i64> {

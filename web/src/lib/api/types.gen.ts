@@ -70,7 +70,16 @@ export type ChatKind = "solo" | "group";
 
 export type ChatSummary = { id: number, kind: ChatKind, group_id: number | null, title: string, rev: number, created_at: number, updated_at: number, members: Array<string>, message_count: number, last_preview: string | null, };
 
-export type Member = { character_id: number, card_version_id: number | null, name: string, position: number, muted: boolean, talk_weight: number, 
+export type Member = { character_id: number, 
+/**
+ * The pinned card version; `null` follows the character's latest.
+ */
+card_version_id: number | null, 
+/**
+ * The character's latest version. When it differs from the pin, a
+ * newer version is available for this chat.
+ */
+current_version_id: number | null, name: string, position: number, muted: boolean, talk_weight: number, 
 /**
  * Card text goes into the prompt even when this member is not speaking.
  */
@@ -164,6 +173,16 @@ export type CharacterList = { total: number, characters: Array<CharacterEntry>, 
 
 export type SetFavorite = { op_id: string, base_rev: number, favorite: boolean, };
 
+export type FollowPolicy = "pin" | "latest";
+
+export type SetFollowPolicy = { op_id: string, base_rev: number, policy: FollowPolicy | null, };
+
+export type PinMember = { op_id: string, 
+/**
+ * The chat's revision.
+ */
+base_rev: number, character_id: number, version_id: number | null, };
+
 export type CharacterEvent = { "op": "created", id: number, } | { "op": "edited", id: number, } | { "op": "favorite", id: number, favorite: boolean, };
 
 export type TagEvent = { "op": "created", tag: TagInfo, } | { "op": "updated", tag: TagInfo, } | { "op": "assigned", tag_id: number, characters: Array<number>, } | { "op": "unassigned", tag_id: number, characters: Array<number>, };
@@ -178,7 +197,7 @@ export type CharacterView = { id: number, rev: number, favorite: boolean, versio
 /**
  * The card's character fields (`data` for V2 and V3).
  */
-fields: Record<string, unknown>, tags: Array<number>, versions: Array<VersionInfo>, };
+fields: Record<string, unknown>, tags: Array<number>, versions: Array<VersionInfo>, follow_policy: FollowPolicy | null, };
 
 export type EditCharacter = { op_id: string, base_rev: number, fields: Record<string, unknown>, };
 

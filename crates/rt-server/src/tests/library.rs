@@ -3,7 +3,7 @@
 //! The character list, favorites and image URLs.
 
 use rt_core::card::CardJson;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
 
@@ -127,6 +127,42 @@ async fn character_list_filters_sorts_and_pages() {
     let (_, _, j) = send(&h.app, get("/api/characters?favorite=true", None)).await;
     assert_eq!(j["total"], 1);
     assert_eq!(j["characters"][0]["id"], bo);
+
+    // LIB-06: follow latest, then pin a chat back to a version.
+    let (_, _, c) = send(&h.app, get(&format!("/api/characters/{bo}"), None)).await;
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            &format!("/api/characters/{bo}/follow"),
+            json!({"op_id": "op-follow-01", "base_rev": c["rev"], "policy": "latest"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (_, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/chats",
+            json!({"op_id": "op-chat-pin1", "character_id": bo}),
+        ),
+    )
+    .await;
+    let chat = j["chat_id"].as_i64().unwrap();
+    let (_, _, v) = send(&h.app, get(&format!("/api/chats/{chat}"), None)).await;
+    assert_eq!(v["members"][0]["card_version_id"], Value::Null, "{v}");
+    assert_eq!(v["members"][0]["current_version_id"], c["version_id"]);
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            &format!("/api/chats/{chat}/members/pin"),
+            json!({"op_id": "op-pin-0001", "base_rev": v["rev"], "character_id": bo,
+                   "version_id": c["version_id"]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (_, _, v) = send(&h.app, get(&format!("/api/chats/{chat}"), None)).await;
+    assert_eq!(v["members"][0]["card_version_id"], c["version_id"]);
 }
 
 #[tokio::test]
