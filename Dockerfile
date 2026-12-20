@@ -24,6 +24,12 @@ RUN cargo chef prepare --recipe-path /recipe.json
 # The image's own stable toolchain is used; rust-toolchain.toml is left out
 # by .dockerignore so the build does not download another one.
 FROM chef AS build
+# Release images keep the workspace's release profile. CI passes lighter
+# values on pull requests, where the image is only smoke tested.
+ARG RELEASE_LTO=thin
+ARG RELEASE_CODEGEN_UNITS=1
+ENV CARGO_PROFILE_RELEASE_LTO=$RELEASE_LTO \
+    CARGO_PROFILE_RELEASE_CODEGEN_UNITS=$RELEASE_CODEGEN_UNITS
 COPY --from=plan /recipe.json /recipe.json
 RUN cargo chef cook --release --locked -p rt-server --no-default-features \
     --recipe-path /recipe.json
