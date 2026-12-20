@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The client types must parse what the server sends. These build the
+//! server's own response structs and read them back as client types, so a
+//! field renamed on one side fails here instead of in the browser.
+
+use rt_client::api;
+use rt_store::conversation::{ChatSummary, ChatView, MemberView, MessageView, PartView};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+fn round_trip<S: Serialize, C: DeserializeOwned>(server: &S) -> C {
+    let json = serde_json::to_value(server).expect("server type serializes");
+    serde_json::from_value(json).expect("client type parses the server's JSON")
+}
+
+fn message() -> MessageView {
+    MessageView {
+        id: 7,
+        chat_id: 1,
+        parent_id: Some(6),
+        author_kind: "character".into(),
+        author_id: Some(3),
+        author_name: "Ava".into(),
+        hidden: false,
+        status: "complete".into(),
+        active_swipe: 1,
+        swipe_count: 2,
+        parts: vec![
+            PartView {
+                kind: "reasoning",
+                content: "think".into(),
+            },
+            PartView {
+                kind: "text",
+                content: "hello".into(),
+            },
+        ],
+        rev: 4,
+        created_at: 100,
+        extra: Some(serde_json::json!({ "gen": 1 })),
+        siblings: 2,
+        sibling_index: 0,
+    }
+}
+
+#[test]
+fn message_and_chat_views_parse() {
+    let m: api::Message = round_trip(&message());
+    assert_eq!(m.author_kind, api::AuthorKind::Character);
+    assert_eq!(m.parts[0].kind, api::PartKind::Reasoning);
+    let view = ChatView {
+        id: 1,
+        kind: "solo".into(),
+        group_id: None,
+        title: "t".into(),
+        rev: 9,
+        head_message_id: Some(7),
+        created_at: 1,
+        updated_at: 2,
+        members: vec![MemberView {
+            character_id: 3,
+            card_version_id: Some(1),
+            name: "Ava".into(),
+            position: 0,
+            muted: false,
+            include_card: true,
+            talk_weight: 1.0,
+            joined_at_message_id: None,
+            left_at_message_id: None,
+        }],
+        messages: vec![message()],
+        has_more: true,
+    };
+    let v: api::ChatView = round_trip(&view);
+    assert!(v.has_more);
+    assert_eq!(v.members[0].name, "Ava");
+    let s: api::ChatSummary = round_trip(&ChatSummary {
+        id: 1,
+        kind: "group".into(),
+        group_id: Some(2),
+        title: "t".into(),
+        rev: 1,
+        created_at: 1,
+        updated_at: 1,
+        members: vec!["Ava".into()],
+        message_count: 3,
+        last_preview: None,
+    });
+    assert_eq!(s.kind, api::ChatKind::Group);
+}
+
+#[test]
+fn trash_kinds_match() {
+    for kind in rt_store::trash::Kind::ALL {
+        let _: api::TrashKind = round_trip(&kind);
+    }
+}
+
+#[test]
+fn generation_view_parses() {
+    use rt_store::generations::{GenKind, GenView};
+    let g = GenView {
+        id: 1,
+        chat_id: 2,
+        message_id: Some(3),
+        swipe_index: Some(0),
+        connection_id: 4,
+        kind: GenKind::Swipe,
+        status: "running".into(),
+        priority: 0,
+        position: 1.5,
+        request: serde_json::json!({}),
+        prefix: String::new(),
+        output: "hi".into(),
+        error: None,
+        prompt_tokens: Some(10),
+        rev: 2,
+        created_at: 1,
+        started_at: Some(2),
+        finished_at: None,
+        user_id: 1,
+    };
+    let c: api::Generation = round_trip(&g);
+    assert_eq!(c.status, api::GenerationStatus::Running);
+    assert_eq!(c.kind, api::GenerateKind::Swipe);
+}
+
+#[test]
+fn connection_view_parses() {
+    let caps = rt_gen::Caps {
+        kind: rt_gen::Kind::Koboldcpp,
+        model: Some("m".into()),
+        version: None,
+        context_length: Some(8192),
+        can_stream: true,
+        can_abort: true,
+        can_count_tokens: true,
+        parallel: 1,
+        max_context_length: Some(32768),
+        models: vec!["a".into(), "b".into()],
+    };
+    let v = rt_store::connections::ConnectionView {
+        id: 1,
+        name: "k".into(),
+        kind: "koboldcpp".into(),
+        base_url: "http://127.0.0.1:5001".into(),
+        caps: serde_json::to_value(&caps).unwrap(),
+        probed_at: 1,
+        rev: 1,
+        created_at: 1,
+        updated_at: 1,
+    };
+    let c: api::Connection = round_trip(&v);
+    assert_eq!(c.caps.context_length, Some(8192));
+    assert_eq!(c.caps.models, ["a", "b"]);
+}

@@ -1,0 +1,58 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<script lang="ts">
+  import { app } from '../lib/app.svelte';
+
+  let { onopen }: { onopen: (id: number) => void } = $props();
+  let q = $state('');
+
+  const shown = $derived.by(() => {
+    const needle = q.trim().toLowerCase();
+    if (!needle) return app.chats;
+    return app.chats.filter(
+      (c) => c.title.toLowerCase().includes(needle) || c.members.some((m) => m.toLowerCase().includes(needle)),
+    );
+  });
+
+  function when(secs: number): string {
+    const d = new Date(secs * 1000);
+    const today = new Date();
+    return d.toDateString() === today.toDateString()
+      ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : d.toLocaleDateString();
+  }
+</script>
+
+<div class="head">
+  <input type="search" placeholder="Search chats" bind:value={q} aria-label="Search chats" />
+</div>
+<ul class="list">
+  {#each shown as c (c.id)}
+    <li>
+      <button class="row" onclick={() => onopen(c.id)}>
+        <span class="title">{c.title || c.members.join(', ') || `Chat ${c.id}`}</span>
+        <span class="when muted">{when(c.updated_at)}</span>
+        <span class="preview muted">{c.members.join(', ')}{c.last_preview ? `: ${c.last_preview}` : ''}</span>
+      </button>
+    </li>
+  {:else}
+    <li class="none muted">
+      {#if !app.chatsLoaded}Loading chats…{:else if q}No chat matches “{q}”.{:else}No chats yet. Import from SillyTavern with
+        <code>rustytavern import-st</code>, or start one from a character.{/if}
+    </li>
+  {/each}
+</ul>
+
+<style>
+  .head { padding: 8px; border-bottom: 1px solid var(--border); }
+  .head input { width: 100%; }
+  .list { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 0; }
+  .row {
+    width: 100%; text-align: left; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px;
+    border: 0; border-radius: 0; border-bottom: 1px solid var(--border); background: transparent; padding: 10px 12px;
+  }
+  .row:hover { background: var(--panel); }
+  .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .when { font-size: 12px; }
+  .preview { grid-column: 1 / -1; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .none { padding: 16px; font-size: 14px; }
+</style>

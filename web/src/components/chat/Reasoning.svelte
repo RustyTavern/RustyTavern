@@ -1,0 +1,24 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<script lang="ts">
+  import MessageBody from './MessageBody.svelte';
+
+  let { text, streaming = false }: { text: string; streaming?: boolean } = $props();
+  // Open while the model is thinking and nothing else has arrived; closed
+  // otherwise, unless the user opens it (CHAT-08).
+  let userOpen = $state<boolean | null>(null);
+  const open = $derived(userOpen ?? streaming);
+  const words = $derived(text.trim() ? text.trim().split(/\s+/).length : 0);
+</script>
+
+<details class="reasoning" {open} ontoggle={(e) => (userOpen = (e.currentTarget as HTMLDetailsElement).open)}>
+  <summary>{streaming ? 'Thinking…' : 'Thought'} <span class="muted">({words} words)</span></summary>
+  {#if open}
+    <div class="body"><MessageBody {text} {streaming} /></div>
+  {/if}
+</details>
+
+<style>
+  .reasoning { margin: 0 0 8px; border-left: 2px solid var(--border); padding-left: 10px; font-size: 0.92em; }
+  summary { cursor: pointer; color: var(--muted); user-select: none; }
+  .body { color: var(--muted); margin-top: 6px; }
+</style>
