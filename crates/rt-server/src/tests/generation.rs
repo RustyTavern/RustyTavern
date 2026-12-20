@@ -637,3 +637,214 @@ async fn world_info_from_the_card_and_linked_books_reaches_the_prompt() {
         "{sources:?}"
     );
 }
+
+async fn named_character(
+    store: &Store,
+    user: i64,
+    name: &'static str,
+    description: &'static str,
+) -> i64 {
+    store
+        .write(Durability::Full, move |tx| {
+            let card = json!({"spec": "chara_card_v2", "spec_version": "2.0", "data": {
+                "name": name, "description": description, "first_mes": format!("{name} waves.")
+            }})
+            .to_string();
+            let (id, _) = rt_store::library::create_character(
+                tx,
+                user,
+                false,
+                &rt_store::library::NewVersion {
+                    spec: "v2",
+                    name,
+                    creator: None,
+                    image_hash: None,
+                    image_animated: false,
+                    card_json: card.as_bytes(),
+                    v2_companion: None,
+                    source_ref: None,
+                    reason: "test",
+                },
+            )?;
+            Ok(id)
+        })
+        .await
+        .unwrap()
+}
+
+async fn chat_view(g: &Gen, chat: i64) -> Value {
+    send(&g.h.app, get(&format!("/api/chats/{chat}"), None))
+        .await
+        .2
+}
+
+#[tokio::test]
+async fn group_chats_take_turns_and_members_come_and_go() {
+    let g = setup(&["Sure."], 1).await;
+    let ann = named_character(&g.h.store, g.me, "Ann", "A sailor.").await;
+    let bo = named_character(&g.h.store, g.me, "Bo", "A baker.").await;
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/chats/group",
+            json!({"op_id": "op-group-001", "character_ids": [ann, bo]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let chat = j["chat_id"].as_i64().unwrap();
+    let view = chat_view(&g, chat).await;
+    assert_eq!(view["kind"], "group");
+    assert_eq!(view["title"], "Ann, Bo");
+    let names: Vec<&str> = view["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["author_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Ann", "Bo"]);
+
+    // List order: Bo spoke last, so Ann is next.
+    send(&g.h.app, post_local("/api/settings", json!({"op_id": "op-set-g0001", "changes": [{"scope": format!("chat:{chat}"), "key": "turn_order", "value": "list", "base_rev": 0}]}))).await;
+    let (_, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{chat}/generate"),
+            json!({"op_id": "op-gen-g0001", "kind": "new"}),
+        ),
+    )
+    .await;
+    let done = g.finished(j["id"].as_i64().unwrap()).await;
+    let msg = g.message(done["message_id"].as_i64().unwrap()).await;
+    assert_eq!(msg["author_name"], "Ann");
+    let stop = g.fake.requests()[0]["stop_sequence"].clone();
+    assert!(stop.as_array().unwrap().contains(&json!("\nBo:")), "{stop}");
+
+    // Bo's card joins Ann's prompt once include_card is on.
+    let rev = chat_view(&g, chat).await["rev"].as_i64().unwrap();
+    let (s, _, j) = send(&g.h.app, post_local(&format!("/api/chats/{chat}/members/update"), json!({"op_id": "op-mem-0001", "base_rev": rev, "character_id": bo, "include_card": true}))).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (_, _, p) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{chat}/prompt"),
+            json!({"kind": "new", "target": ann}),
+        ),
+    )
+    .await;
+    assert!(
+        p["prompt"].as_str().unwrap().contains("Bo: A baker."),
+        "{p}"
+    );
+
+    // Send as a member.
+    let (s, _, j) = send(&g.h.app, post_local(&format!("/api/chats/{chat}/messages"), json!({"op_id": "op-say-g0001", "text": "Fresh bread!", "send_as": "character", "character_id": bo}))).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["message"]["author_name"], "Bo");
+    assert_eq!(j["message"]["author_kind"], "character");
+
+    // Manual order needs a pick.
+    send(&g.h.app, post_local("/api/settings", json!({"op_id": "op-set-g0002", "changes": [{"scope": format!("chat:{chat}"), "key": "turn_order", "value": "manual", "base_rev": 1}]}))).await;
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{chat}/generate"),
+            json!({"op_id": "op-gen-g0002", "kind": "new"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{chat}/generate"),
+            json!({"op_id": "op-gen-g0003", "kind": "new", "target": bo}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let done = g.finished(j["id"].as_i64().unwrap()).await;
+    assert_eq!(
+        g.message(done["message_id"].as_i64().unwrap()).await["author_name"],
+        "Bo"
+    );
+
+    // Bo leaves; their messages stay. The last member cannot leave.
+    let rev = chat_view(&g, chat).await["rev"].as_i64().unwrap();
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{chat}/members/remove"),
+            json!({"op_id": "op-mem-0002", "base_rev": rev, "character_id": bo}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let view = chat_view(&g, chat).await;
+    assert!(
+        view["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["author_name"] == "Bo")
+    );
+    let rev = view["rev"].as_i64().unwrap();
+    let (s, _, _) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{chat}/members/remove"),
+            json!({"op_id": "op-mem-0003", "base_rev": rev, "character_id": ann}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_solo_chat_becomes_a_group_and_keeps_its_history() {
+    let g = setup(&["Hello."], 1).await;
+    g.say("op-say-c0001", "Hi").await;
+    let ann = named_character(&g.h.store, g.me, "Ann", "A sailor.").await;
+    let before = chat_view(&g, g.chat).await;
+    assert_eq!(before["kind"], "solo");
+    let head = before["head_message_id"].clone();
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{}/members", g.chat),
+            json!({"op_id": "op-mem-c0001", "base_rev": before["rev"], "character_id": ann}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let after = chat_view(&g, g.chat).await;
+    assert_eq!(after["kind"], "group");
+    assert_eq!(after["messages"], before["messages"]);
+    let joined = after["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["character_id"] == ann)
+        .unwrap()
+        .clone();
+    assert_eq!(joined["joined_at_message_id"], head);
+    // A stale rev is a conflict, and adding twice is refused.
+    let (s, _, _) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{}/members", g.chat),
+            json!({"op_id": "op-mem-c0002", "base_rev": before["rev"], "character_id": ann}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    // The new member can be asked to speak.
+    let (_, j) = g
+        .generate("op-gen-c0001", json!({"kind": "new", "target": ann}))
+        .await;
+    let done = g.finished(j["id"].as_i64().unwrap()).await;
+    assert_eq!(
+        g.message(done["message_id"].as_i64().unwrap()).await["author_name"],
+        "Ann"
+    );
+}

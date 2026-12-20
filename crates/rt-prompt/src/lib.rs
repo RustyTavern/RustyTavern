@@ -75,6 +75,8 @@ pub struct Input {
     /// Entries placed at a depth go in `injections`.
     pub lore_before: Vec<(String, String)>,
     pub lore_after: Vec<(String, String)>,
+    /// Other group members whose cards stay in the prompt, as `(name, text)`.
+    pub members: Vec<(String, String)>,
     /// Oldest first, hidden messages already left out.
     pub history: Vec<Turn>,
     pub injections: Vec<Injection>,
@@ -172,6 +174,17 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
     if !system.is_empty() {
         let text = f.wrap(Role::System, "", &system, false);
         head.push(seg("system prompt and card", text, count));
+    }
+    for (name, text) in &input.members {
+        if !text.trim().is_empty() {
+            let text = f.wrap(
+                Role::System,
+                "",
+                &format!("{name}: {}", m(text).trim()),
+                false,
+            );
+            head.push(seg(&format!("member card: {name}"), text, count));
+        }
     }
     lore(&input.lore_after, &mut head);
 
