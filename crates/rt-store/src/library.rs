@@ -11,14 +11,14 @@ use crate::migrate::now_secs;
 /// often than written, so a middling level is plenty.
 const ZSTD_LEVEL: i32 = 9;
 
-fn compress(bytes: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn compress(bytes: &[u8]) -> Result<Vec<u8>> {
     zstd::encode_all(bytes, ZSTD_LEVEL).map_err(|source| StoreError::Io {
         path: "card_json".into(),
         source,
     })
 }
 
-fn decompress(bytes: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn decompress(bytes: &[u8]) -> Result<Vec<u8>> {
     zstd::decode_all(bytes).map_err(|source| StoreError::Io {
         path: "card_json".into(),
         source,
@@ -443,7 +443,7 @@ pub struct CharacterView {
     pub source: Option<crate::sources::SourceView>,
 }
 
-fn character_rev(conn: &Connection, user_id: i64, id: i64) -> Result<i64> {
+pub(crate) fn character_rev(conn: &Connection, user_id: i64, id: i64) -> Result<i64> {
     conn.query_row(
         "SELECT rev FROM characters WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
         params![id, user_id],
@@ -565,7 +565,7 @@ pub fn set_follow_policy(
     emit_character(conn, user_id, id, "edited")
 }
 
-fn emit_character(conn: &Connection, user_id: i64, id: i64, op: &str) -> Result<i64> {
+pub(crate) fn emit_character(conn: &Connection, user_id: i64, id: i64, op: &str) -> Result<i64> {
     let rev = character_rev(conn, user_id, id)?;
     crate::sync::emit(
         conn,

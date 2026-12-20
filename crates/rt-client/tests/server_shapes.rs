@@ -230,6 +230,7 @@ fn character_view_parses() {
             update_mode: None,
             broken_since: None,
             last_error: None,
+            update_id: Some(4),
         }),
     };
     let c: api::CharacterView = round_trip(&v);
