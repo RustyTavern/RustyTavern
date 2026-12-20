@@ -139,7 +139,11 @@ export type GenerateRequest = { op_id: string, kind: GenerateKind,
  * The message to regenerate or continue (the head by default), or for a
  * new reply the character who should speak.
  */
-target?: number, connection_id?: number, };
+target?: number, connection_id?: number, 
+/**
+ * Send this prompt instead of building one (edited in the inspector).
+ */
+prompt?: string, };
 
 export type GenerationStatus = "queued" | "running" | "done" | "error" | "cancelled" | "interrupted";
 
@@ -166,7 +170,12 @@ before?: number, };
 
 export type BackendKind = "koboldcpp" | "ollama";
 
-export type Caps = { kind: BackendKind, model: string | null, version: string | null, context_length: number | null, can_stream: boolean, can_abort: boolean, can_count_tokens: boolean, parallel: number, };
+export type Caps = { kind: BackendKind, model: string | null, version: string | null, context_length: number | null, max_context_length?: number, can_stream: boolean, can_abort: boolean, can_count_tokens: boolean, parallel: number, 
+/**
+ * Models the backend can switch between (Ollama).
+ * Left out by the server when empty.
+ */
+models?: Array<string>, };
 
 export type Connection = { id: number, name: string, kind: BackendKind, base_url: string, caps: Caps, probed_at: number, rev: number, created_at: number, updated_at: number, };
 
@@ -174,7 +183,9 @@ export type ProbeConnection = { url: string, };
 
 export type Probed = { base_url: string, caps: Caps, };
 
-export type CreateConnection = { op_id: string, url: string, name?: string, };
+export type CreateConnection = { op_id: string, url: string, name?: string, model?: string, };
+
+export type UpdateConnection = { op_id: string, base_rev: number, name?: string, url?: string, model?: string, };
 
 export type Typing = { name: string, active: boolean, };
 

@@ -3,11 +3,12 @@
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http, newOpId } from '../../lib/api/http';
-  import type { ApproveEndpoint, Caps, Connection, CreateConnection, Probed, TrashTarget } from '../../lib/api/types';
+  import type { ApproveEndpoint, Caps, Connection, CreateConnection, Probed, TrashTarget, UpdateConnection } from '../../lib/api/types';
 
   let list = $state<Connection[]>([]);
   let url = $state('');
   let name = $state('');
+  let model = $state('');
   let probed = $state<Probed | null>(null);
   let error = $state('');
   /** An address the server needs approved before it will contact it. */
@@ -40,6 +41,7 @@
     probed = null;
     try {
       probed = await http.post<Probed>('/api/connections/probe', { url });
+      model = probed.caps.model ?? probed.caps.models?.[0] ?? '';
     } catch (err) {
       fail(err);
     } finally {
@@ -63,6 +65,7 @@
     error = '';
     const body: CreateConnection = { op_id: newOpId(), url: probed?.base_url ?? url };
     if (name.trim()) body.name = name.trim();
+    if (model) body.model = model;
     try {
       const c = await http.post<Connection>('/api/connections', body);
       if (list.length === 0 || chosen === undefined) await app.setUserSetting('connection', c.id);
@@ -84,6 +87,16 @@
     } catch (err) {
       app.toast(errText(err), 'error');
     }
+  }
+
+  async function switchModel(c: Connection, m: string) {
+    const body: UpdateConnection = { op_id: newOpId(), base_rev: c.rev, model: m };
+    try {
+      await http.post(`/api/connections/${c.id}/update`, body);
+    } catch (err) {
+      app.toast(errText(err), 'error');
+    }
+    await load();
   }
 
   async function remove(c: Connection) {
@@ -123,6 +136,11 @@
     <div class="found">
       <div>Found <b>{summary(probed.caps)}</b> at <code>{probed.base_url}</code>.</div>
       <div class="row">
+        {#if probed.caps.models?.length}
+          <select bind:value={model} aria-label="Model">
+            {#each probed.caps.models as m (m)}<option value={m}>{m}</option>{/each}
+          </select>
+        {/if}
         <input placeholder="Name (optional)" bind:value={name} aria-label="Connection name" />
         <button class="primary" onclick={add} disabled={busy}>Add connection</button>
       </div>
@@ -138,6 +156,11 @@
           <code class="small">{c.base_url}</code>
         </div>
         <div class="row">
+          {#if c.caps.models && c.caps.models.length > 1}
+            <select value={c.caps.model ?? ''} aria-label="Model for {c.name}" onchange={(e) => switchModel(c, e.currentTarget.value)}>
+              {#each c.caps.models as m (m)}<option value={m}>{m}</option>{/each}
+            </select>
+          {/if}
           {#if chosen !== c.id}<button onclick={() => app.setUserSetting('connection', c.id)}>Use for replies</button>{/if}
           <button onclick={() => refresh(c)}>Check again</button>
           <button class="danger" onclick={() => remove(c)}>Remove</button>

@@ -136,6 +136,8 @@ fn connection_view_parses() {
         can_abort: true,
         can_count_tokens: true,
         parallel: 1,
+        max_context_length: Some(32768),
+        models: vec!["a".into(), "b".into()],
     };
     let v = rt_store::connections::ConnectionView {
         id: 1,
@@ -150,4 +152,5 @@ fn connection_view_parses() {
     };
     let c: api::Connection = round_trip(&v);
     assert_eq!(c.caps.context_length, Some(8192));
+    assert_eq!(c.caps.models, ["a", "b"]);
 }
