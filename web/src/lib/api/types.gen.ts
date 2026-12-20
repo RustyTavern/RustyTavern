@@ -353,7 +353,7 @@ export type MoveGeneration = { op_id: string,
  */
 before?: number, };
 
-export type BackendKind = "koboldcpp" | "ollama";
+export type BackendKind = "koboldcpp" | "ollama" | "llamacpp" | "openai";
 
 export type Caps = { kind: BackendKind, model: string | null, version: string | null, context_length: number | null, max_context_length?: number, can_stream: boolean, can_abort: boolean, can_count_tokens: boolean, parallel: number, 
 /**
@@ -362,15 +362,23 @@ export type Caps = { kind: BackendKind, model: string | null, version: string | 
  */
 models?: Array<string>, };
 
-export type Connection = { id: number, name: string, kind: BackendKind, base_url: string, caps: Caps, probed_at: number, rev: number, created_at: number, updated_at: number, };
+export type Connection = { id: number, name: string, kind: BackendKind, base_url: string, caps: Caps, probed_at: number, rev: number, created_at: number, updated_at: number, 
+/**
+ * Whether an API key is stored; the key itself never comes back.
+ */
+has_key: boolean, };
 
-export type ProbeConnection = { url: string, };
+export type ProbeConnection = { url: string, model?: string, api_key?: string, };
 
 export type Probed = { base_url: string, caps: Caps, };
 
-export type CreateConnection = { op_id: string, url: string, name?: string, model?: string, };
+export type CreateConnection = { op_id: string, url: string, name?: string, model?: string, api_key?: string, };
 
-export type UpdateConnection = { op_id: string, base_rev: number, name?: string, url?: string, model?: string, };
+export type UpdateConnection = { op_id: string, base_rev: number, name?: string, url?: string, model?: string, 
+/**
+ * A new API key; an empty string removes the stored one.
+ */
+api_key?: string, };
 
 export type PreviewRequest = { kind: GenerateKind, target?: number, connection_id?: number, 
 /**

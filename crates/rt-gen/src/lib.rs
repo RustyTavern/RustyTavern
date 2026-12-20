@@ -10,7 +10,9 @@
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
 pub mod kobold;
+pub mod llamacpp;
 pub mod ollama;
+pub mod openai;
 pub mod sse;
 
 use std::pin::Pin;
@@ -25,18 +27,59 @@ use url::Url;
 /// reported unreachable.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Target {
     pub client: reqwest::Client,
     /// The server root, e.g. `http://127.0.0.1:5001/`, without `/api`.
     pub base: Url,
+    /// The address as entered, ending in `/`: the API root for
+    /// OpenAI-compatible services, whose paths vary
+    /// (`https://openrouter.ai/api/v1/`).
+    pub api: Url,
+    /// Sent as `Authorization: Bearer` to backends that take a key.
+    pub key: Option<String>,
+}
+
+impl std::fmt::Debug for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Target")
+            .field("base", &self.base.as_str())
+            .field("api", &self.api.as_str())
+            .field("key", &self.key.as_ref().map(|_| "<set>"))
+            .finish()
+    }
 }
 
 impl Target {
+    /// A target for an address as the user entered it.
+    pub fn new(client: reqwest::Client, url: &Url, key: Option<String>) -> Target {
+        let mut api = url.clone();
+        api.set_query(None);
+        api.set_fragment(None);
+        if !api.path().ends_with('/') {
+            let p = format!("{}/", api.path());
+            api.set_path(&p);
+        }
+        Target {
+            client,
+            base: normalize_base(url),
+            api,
+            key: key.filter(|k| !k.trim().is_empty()),
+        }
+    }
+
     pub fn url(&self, path: &str) -> Url {
         self.base
             .join(path.trim_start_matches('/'))
             .unwrap_or_else(|_| self.base.clone())
+    }
+
+    /// Adds the API key, when there is one.
+    pub fn auth(&self, rb: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match &self.key {
+            Some(k) => rb.bearer_auth(k.trim()),
+            None => rb,
+        }
     }
 }
 
@@ -62,6 +105,11 @@ pub fn normalize_base(url: &Url) -> Url {
 pub enum Kind {
     Koboldcpp,
     Ollama,
+    /// llama.cpp's own server (`llama-server`), through its native API.
+    Llamacpp,
+    /// Any OpenAI-compatible text completion API: vLLM, TabbyAPI,
+    /// LM Studio, OpenRouter and others.
+    Openai,
 }
 
 /// What a backend can do, found by probing it.
@@ -97,7 +145,7 @@ pub enum BackendError {
     #[error("the backend sent something unexpected: {0}")]
     BadResponse(String),
     #[error(
-        "no supported backend answered at {0}; check the address and that KoboldCpp or Ollama is running"
+        "no supported backend answered at {0}; check the address (for OpenAI-compatible services, the API root such as https://host/v1), the API key, and that the backend is running"
     )]
     Unknown(String),
 }
@@ -116,6 +164,31 @@ impl BackendError {
             reason,
         }
     }
+}
+
+/// An error answer as a [`BackendError`], with the start of its body.
+pub(crate) async fn http_error(res: reqwest::Response) -> BackendError {
+    let status = res.status().as_u16();
+    let body = res.text().await.unwrap_or_default();
+    BackendError::Http {
+        status,
+        body: body.chars().take(500).collect(),
+    }
+}
+
+/// Picks the samplers a backend accepts and renames them: `names` maps
+/// neutral names to the backend's.
+pub(crate) fn map_samplers(
+    input: &Map<String, Value>,
+    names: &[(&str, &str)],
+) -> Map<String, Value> {
+    let mut out = Map::new();
+    for (from, to) in names {
+        if let Some(v) = input.get(*from).filter(|v| !v.is_null()) {
+            out.insert((*to).to_string(), v.clone());
+        }
+    }
+    out
 }
 
 /// A text completion request, in backend-neutral terms.
@@ -147,6 +220,12 @@ pub async fn detect(target: &Target, model: Option<&str>) -> Result<Caps, Backen
     if let Some(caps) = ollama::probe(target, model).await? {
         return Ok(caps);
     }
+    if let Some(caps) = llamacpp::probe(target).await? {
+        return Ok(caps);
+    }
+    if let Some(caps) = openai::probe(target, model).await? {
+        return Ok(caps);
+    }
     Err(BackendError::Unknown(target.base.to_string()))
 }
 
@@ -159,6 +238,8 @@ pub async fn stream(
     match kind {
         Kind::Koboldcpp => kobold::stream(target, req).await,
         Kind::Ollama => ollama::stream(target, req).await,
+        Kind::Llamacpp => llamacpp::stream(target, req).await,
+        Kind::Openai => openai::stream(target, req).await,
     }
 }
 
@@ -167,8 +248,8 @@ pub async fn stream(
 pub async fn abort(target: &Target, kind: Kind, key: &str) -> Result<(), BackendError> {
     match kind {
         Kind::Koboldcpp => kobold::abort(target, key).await,
-        // Ollama stops when the stream is dropped.
-        Kind::Ollama => Ok(()),
+        // These stop when the stream is dropped.
+        Kind::Ollama | Kind::Llamacpp | Kind::Openai => Ok(()),
     }
 }
 
@@ -180,7 +261,8 @@ pub async fn count_tokens(
 ) -> Result<Option<u32>, BackendError> {
     match kind {
         Kind::Koboldcpp => kobold::count_tokens(target, text).await.map(Some),
-        Kind::Ollama => Ok(None),
+        Kind::Llamacpp => llamacpp::count_tokens(target, text).await.map(Some),
+        Kind::Ollama | Kind::Openai => Ok(None),
     }
 }
 

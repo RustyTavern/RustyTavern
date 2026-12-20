@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! llama.cpp's server (`llama-server`, GEN-06) through its native API: the
+//! prompt goes in as text, samplers keep llama.cpp's full set (DRY, XTC),
+//! and token counts come from the loaded model's tokenizer. It stops a
+//! generation when the client disconnects.
+
+use serde_json::{Map, Value, json};
+
+use crate::{
+    BackendError, Caps, Kind, PROBE_TIMEOUT, Target, TextRequest, TokenStream, map_samplers,
+};
+
+/// `Some(caps)` if llama.cpp's server answers at `target`.
+pub async fn probe(target: &Target) -> Result<Option<Caps>, BackendError> {
+    let url = target.url("props");
+    let res = target
+        .auth(target.client.get(url.clone()))
+        .timeout(PROBE_TIMEOUT)
+        .send()
+        .await
+        .map_err(|e| BackendError::from_reqwest(&url, e))?;
+    if !res.status().is_success() {
+        return Ok(None);
+    }
+    let Ok(props) = res.json::<Value>().await else {
+        return Ok(None);
+    };
+    // `/props` is llama.cpp's own; its generation defaults are the tell.
+    let Some(defaults) = props.get("default_generation_settings") else {
+        return Ok(None);
+    };
+    let n_ctx = defaults
+        .get("n_ctx")
+        .or_else(|| props.get("n_ctx"))
+        .and_then(Value::as_u64)
+        .map(|n| n as u32);
+    let slots = props
+        .get("total_slots")
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+        .max(1);
+    let model = props
+        .get("model_alias")
+        .or_else(|| props.get("model_path"))
+        .and_then(Value::as_str)
+        .map(|p| {
+            let name = p.rsplit(['/', '\\']).next().unwrap_or(p);
+            name.strip_suffix(".gguf").unwrap_or(name).to_string()
+        });
+    Ok(Some(Caps {
+        kind: Kind::Llamacpp,
+        model,
+        version: props
+            .get("build_info")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        // Each slot gets an equal share of the context.
+        context_length: n_ctx.map(|n| (n as u64 / slots) as u32),
+        max_context_length: None,
+        can_stream: true,
+        can_abort: true,
+        can_count_tokens: true,
+        parallel: slots as u32,
+        models: Vec::new(),
+    }))
+}
+
+const NAMES: &[(&str, &str)] = &[
+    ("temperature", "temperature"),
+    ("top_p", "top_p"),
+    ("top_k", "top_k"),
+    ("min_p", "min_p"),
+    ("typical_p", "typical_p"),
+    ("rep_pen", "repeat_penalty"),
+    ("rep_pen_range", "repeat_last_n"),
+    ("presence_penalty", "presence_penalty"),
+    ("frequency_penalty", "frequency_penalty"),
+    ("dry_multiplier", "dry_multiplier"),
+    ("dry_base", "dry_base"),
+    ("dry_allowed_length", "dry_allowed_length"),
+    ("xtc_threshold", "xtc_threshold"),
+    ("xtc_probability", "xtc_probability"),
+    ("mirostat", "mirostat"),
+    ("mirostat_tau", "mirostat_tau"),
+    ("mirostat_eta", "mirostat_eta"),
+    ("seed", "seed"),
+];
+
+pub fn request_body(req: &TextRequest) -> Value {
+    let mut body: Map<String, Value> = map_samplers(&req.samplers, NAMES);
+    body.insert("prompt".into(), json!(req.prompt));
+    body.insert("n_predict".into(), json!(req.max_tokens));
+    body.insert("stop".into(), json!(req.stop));
+    body.insert("stream".into(), json!(true));
+    // Reuse the cached prefix: chat prompts mostly grow at the end.
+    body.insert("cache_prompt".into(), json!(true));
+    Value::Object(body)
+}
+
+pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, BackendError> {
+    let url = target.url("completion");
+    let res = target
+        .auth(target.client.post(url.clone()))
+        .json(&request_body(req))
+        .send()
+        .await
+        .map_err(|e| BackendError::from_reqwest(&url, e))?;
+    crate::sse::json_tokens(url, res, |v| {
+        v.get("content").and_then(Value::as_str).map(str::to_string)
+    })
+    .await
+}
+
+pub async fn count_tokens(target: &Target, text: &str) -> Result<u32, BackendError> {
+    let url = target.url("tokenize");
+    let res = target
+        .auth(target.client.post(url.clone()))
+        .timeout(PROBE_TIMEOUT)
+        .json(&json!({ "content": text }))
+        .send()
+        .await
+        .map_err(|e| BackendError::from_reqwest(&url, e))?;
+    if !res.status().is_success() {
+        return Err(crate::http_error(res).await);
+    }
+    let v: Value = res
+        .json()
+        .await
+        .map_err(|e| BackendError::BadResponse(e.to_string()))?;
+    v.get("tokens")
+        .and_then(Value::as_array)
+        .map(|t| t.len() as u32)
+        .ok_or_else(|| BackendError::BadResponse("token list missing".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn body_uses_llamacpp_names() {
+        let mut s = Map::new();
+        s.insert("rep_pen".into(), json!(1.1));
+        s.insert("dry_multiplier".into(), json!(0.8));
+        s.insert("top_a".into(), json!(0.2));
+        let body = request_body(&TextRequest {
+            prompt: "Hi".into(),
+            max_tokens: 64,
+            samplers: s,
+            stop: vec!["\nYou:".into()],
+            ..TextRequest::default()
+        });
+        assert_eq!(body["repeat_penalty"], 1.1);
+        assert_eq!(body["dry_multiplier"], 0.8);
+        assert!(body.get("top_a").is_none());
+        assert_eq!(body["n_predict"], 64);
+        assert_eq!(body["cache_prompt"], true);
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+    use futures_util::StreamExt;
+    use serde_json::{Value, json};
+
+    use crate::{Target, TextRequest};
+
+    #[tokio::test]
+    async fn probe_count_and_stream() {
+        let app = Router::new()
+            .route(
+                "/props",
+                get(|| async {
+                    Json(json!({"default_generation_settings": {"n_ctx": 16384},
+                                "total_slots": 2, "model_path": "/models/Cydonia-24B.Q4_K_M.gguf",
+                                "build_info": "b6000"}))
+                }),
+            )
+            .route(
+                "/tokenize",
+                post(|Json(b): Json<Value>| async move {
+                    let n = b["content"].as_str().unwrap().split_whitespace().count();
+                    Json(json!({"tokens": vec![1; n]}))
+                }),
+            )
+            .route(
+                "/completion",
+                post(|| async {
+                    let body = "data: {\"content\":\"Hi\",\"stop\":false}\n\n\
+                                data: {\"content\":\" there\",\"stop\":false}\n\n\
+                                data: {\"content\":\"\",\"stop\":true}\n\n";
+                    ([("content-type", "text/event-stream")], body)
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let t = Target::new(
+            reqwest::Client::new(),
+            &url::Url::parse(&format!("http://{addr}")).unwrap(),
+            None,
+        );
+
+        let caps = crate::detect(&t, None).await.unwrap();
+        assert_eq!(caps.kind, crate::Kind::Llamacpp);
+        assert_eq!(caps.model.as_deref(), Some("Cydonia-24B.Q4_K_M"));
+        assert_eq!(
+            caps.context_length,
+            Some(8192),
+            "two slots share the context"
+        );
+        assert_eq!(caps.parallel, 2);
+        assert_eq!(
+            crate::count_tokens(&t, crate::Kind::Llamacpp, "a b c")
+                .await
+                .unwrap(),
+            Some(3)
+        );
+        let text: Vec<String> = crate::stream(&t, crate::Kind::Llamacpp, &TextRequest::default())
+            .await
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+            .await;
+        assert_eq!(text.concat(), "Hi there");
+    }
+}

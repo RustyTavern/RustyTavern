@@ -1050,6 +1050,11 @@ pub struct PromptPreview {
 pub enum BackendKind {
     Koboldcpp,
     Ollama,
+    /// llama.cpp's server, native API.
+    Llamacpp,
+    /// OpenAI-compatible text completions (vLLM, TabbyAPI, LM Studio,
+    /// OpenRouter, ...).
+    Openai,
 }
 
 /// What a backend can do, found by probing it.
@@ -1084,12 +1089,21 @@ pub struct Connection {
     pub rev: i64,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Whether an API key is stored; the key itself never comes back.
+    #[serde(default)]
+    pub has_key: bool,
 }
 
 /// `POST /api/connections/probe`
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct ProbeConnection {
     pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub api_key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -1109,6 +1123,9 @@ pub struct CreateConnection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub api_key: Option<String>,
 }
 
 /// `POST /api/connections/{id}/update`
@@ -1125,6 +1142,10 @@ pub struct UpdateConnection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub model: Option<String>,
+    /// A new API key; an empty string removes the stored one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub api_key: Option<String>,
 }
 
 /// Someone is writing in a chat. Derived on the client from generation

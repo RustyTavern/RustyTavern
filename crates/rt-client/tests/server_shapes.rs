@@ -151,8 +151,10 @@ fn connection_view_parses() {
         rev: 1,
         created_at: 1,
         updated_at: 1,
+        has_key: true,
     };
     let c: api::Connection = round_trip(&v);
+    assert!(c.has_key);
     assert_eq!(c.caps.context_length, Some(8192));
     assert_eq!(c.caps.models, ["a", "b"]);
 }
