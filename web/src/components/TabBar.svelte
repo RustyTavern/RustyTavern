@@ -14,6 +14,8 @@
     library: 'Characters',
     tags: 'Tags',
     queue: 'Replies queue',
+    link_library: 'Link your library',
+    inbox: 'Inbox',
     world_info: 'World Info',
     generation: 'Generation',
     prompt_format: 'Prompt format',
