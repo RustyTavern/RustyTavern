@@ -9,6 +9,7 @@
 pub mod blobs;
 pub mod books;
 pub mod chats;
+pub mod cleanup;
 pub mod connections;
 pub mod conversation;
 pub mod documents;

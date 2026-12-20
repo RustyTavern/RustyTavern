@@ -6,6 +6,7 @@ pub mod auth;
 pub mod books;
 pub mod characters;
 pub mod chats;
+pub mod cleanup;
 pub mod connections;
 pub mod embed;
 pub mod error;
@@ -278,6 +279,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tags/{id}/update", post(characters::update_tag))
         .route("/api/images/{hash}", get(images::original))
         .route("/api/images/{hash}/{size}", get(images::thumb))
+        .route("/api/cleanup", get(cleanup::find))
+        .route("/api/cleanup/trash", post(cleanup::trash_many))
         .route("/api/trash", get(trash::list))
         .route("/api/trash/delete", post(trash::delete))
         .route("/api/trash/restore", post(trash::restore))
