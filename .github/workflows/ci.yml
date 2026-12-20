@@ -2,6 +2,9 @@ name: CI
 
 on:
   pull_request:
+  # The merge queue tests each PR on top of main and the PRs ahead of it
+  # before merging, so the required checks run here too.
+  merge_group:
   push:
     branches: [main]
 
@@ -156,9 +159,9 @@ jobs:
           git checkout -q FETCH_HEAD
       # The dependency layer comes from the cache that runs on main save;
       # pull requests read it and never write, so they cannot fill the quota.
-      # A pull request builds without LTO: the image is only smoke tested
-      # there, and the run on main after the merge still builds and smoke
-      # tests the release profile that ships. The two profiles compile
+      # A pull request and the merge queue build without LTO: the image is
+      # only smoke tested there, and the run on main after the merge still
+      # builds and smoke tests the release profile that ships. The two profiles compile
       # dependencies differently, so each has its own cache; docker-pr-cache
       # below fills the pull request one.
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
@@ -169,10 +172,10 @@ jobs:
           load: true
           tags: rustytavern:ci
           build-args: |
-            RELEASE_LTO=${{ github.event_name == 'pull_request' && 'off' || 'thin' }}
-            RELEASE_CODEGEN_UNITS=${{ github.event_name == 'pull_request' && '16' || '1' }}
+            RELEASE_LTO=${{ github.event_name != 'push' && 'off' || 'thin' }}
+            RELEASE_CODEGEN_UNITS=${{ github.event_name != 'push' && '16' || '1' }}
           cache-from: |
-            type=gha,scope=${{ github.event_name == 'pull_request' && 'docker-pr' || 'buildkit' }}
+            type=gha,scope=${{ github.event_name != 'push' && 'docker-pr' || 'buildkit' }}
             type=gha
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
       - name: Smoke test

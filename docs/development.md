@@ -162,7 +162,7 @@ The core rules, stack and style are in `CLAUDE.md`. For day-to-day work:
 
 - One issue per branch and PR. Reference the issue (`Closes #n`) and fill in the template: Why, What, How to test.
 - For parallel work in one checkout, use `git worktree add` with a branch per task. Do not switch branches under another task.
-- `main` takes changes only through PRs, merged with a merge commit. Turn on auto-merge for your PR; it merges when the required checks pass: `fmt`, `clippy`, `test` on Linux, Windows and macOS, `perf` and `docker`.
+- `main` takes changes only through PRs and the merge queue, merged with a merge commit. Turn on auto-merge for your PR (`gh pr merge --auto --merge`): once the required checks pass (`fmt`, `clippy`, `test` on Linux, Windows and macOS, `perf` and `docker`), the PR joins the queue, which runs the same checks again on top of `main` and the PRs ahead of it, then merges. A PR that fails in the queue is taken out and keeps its branch; fix it and it rejoins. Admins can still bypass the queue.
 - Performance counts are a ratchet. If `rt-perf check` says a count improved, lower it with `bless` in the same PR. Raising a count needs the `perf-baseline-increase` label, the reason in the PR and a line in `perf/CHANGELOG.md`; find the cause first.
 - Log every bug you find as a GitHub issue with the `bug` label and repro steps on scratch data, even when you fix it in the same PR.
 - Only stop processes you started, by process id. Never kill by name: it can take down the owner's browser or another task's server.

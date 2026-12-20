@@ -8,6 +8,17 @@
   import AddConnectionDialog from './AddConnectionDialog.svelte';
   import { isOpenAiFamily } from '../../lib/api/backends';
   import { capsSummary as summary, createBody, defaultModel } from '../../lib/connections/add';
+  import { slots, t } from '../../lib/i18n/index.svelte';
+
+  const CODES = {
+    example: 'https://openrouter.ai/api/v1',
+    openai: 'api.openai.com',
+    anthropic: 'api.anthropic.com',
+    google: 'generativelanguage.googleapis.com',
+  } as const;
+  const intro = $derived(
+    slots('settings.connections.intro', ['example', 'openai', 'anthropic', 'google'], { example: '', openai: '', anthropic: '', google: '' }),
+  );
 
   let list = $state<Connection[]>([]);
   let url = $state('');
@@ -93,7 +104,7 @@
       kindHint = null;
       probed = null;
       await load();
-      app.toast(`${c.name} was added.`);
+      app.toast(t('settings.connections.added', { name: c.name }));
     } catch (err) {
       fail(err);
       // The Approve button is on the page, behind the dialog.
@@ -131,16 +142,16 @@
 
   /** Saves a new key, or removes the stored one with ''. The server checks the connection with it first. */
   async function setKey(c: Connection, key: string) {
-    if (key === '' && !confirm(`Remove the API key from ${c.name}? Services that need one will refuse replies until a key is set again.`)) return;
+    if (key === '' && !confirm(t('settings.connections.removeKeyConfirm', { name: c.name }))) return;
     const body: UpdateConnection = { op_id: newOpId(), base_rev: c.rev, api_key: key };
     try {
       await http.post(`/api/connections/${c.id}/update`, body);
       keyFor = null;
       newKey = '';
-      app.toast(key ? 'Key saved.' : 'Key removed.');
+      app.toast(key ? t('settings.connections.keySaved') : t('settings.connections.keyRemoved'));
     } catch (err) {
       // The server checks the connection with the change before saving it.
-      app.toast(`${key ? 'The new key was not saved' : 'The key was kept, because the service did not answer without it'}. ${errText(err)}`, 'error');
+      app.toast(t(key ? 'settings.connections.keyNotSaved' : 'settings.connections.keyKept', { error: errText(err) }), 'error');
     }
     await load();
   }
@@ -168,21 +179,21 @@
 </script>
 
 <div class="cn">
-  <h1>Connections</h1>
+  <h1>{t('settings.connections.title')}</h1>
   <p class="muted">
-    The model servers that write replies. Enter the address of a KoboldCpp, Ollama or llama.cpp server, the API root of an OpenAI-compatible service (vLLM, TabbyAPI, LM Studio, OpenRouter, for example <code>https://openrouter.ai/api/v1</code>), or <code>api.openai.com</code>, <code>api.anthropic.com</code> or <code>generativelanguage.googleapis.com</code> with your key. RustyTavern checks what it is before adding it.
+    {#each intro as p, i (i)}{#if p.slot}<code>{CODES[p.slot]}</code>{:else}{p.text}{/if}{/each}
   </p>
 
   <form onsubmit={probe}>
-    <input bind:this={urlInput} type="url" placeholder="http://127.0.0.1:5001" bind:value={url} required aria-label="Server address" />
-    <input type="password" placeholder="API key (if the service needs one)" bind:value={apiKey} autocomplete="off" aria-label="API key" />
-    <button disabled={busy}>{busy && !probed ? 'Checking…' : 'Check'}</button>
+    <input bind:this={urlInput} type="url" placeholder="http://127.0.0.1:5001" bind:value={url} required aria-label={t('settings.connections.address')} /> <!-- i18n-ignore: an example address -->
+    <input type="password" placeholder={t('settings.connections.keyPlaceholder')} bind:value={apiKey} autocomplete="off" aria-label={t('settings.connections.apiKey')} />
+    <button disabled={busy}>{busy && !probed ? t('settings.connections.checking') : t('settings.connections.check')}</button>
   </form>
-  <p class="muted small">Keys are stored on this server and never shown again. A key is only sent over https, or over http to this computer or your local network.</p>
+  <p class="muted small">{t('settings.connections.keysStored')}</p>
   {#if error && !probed}
     <p class="error" role="alert">
       {error}
-      {#if needsApproval}<button class="primary" onclick={approve}>Approve {needsApproval}</button>{/if}
+      {#if needsApproval}<button class="primary" onclick={approve}>{t('settings.connections.approve', { origin: needsApproval })}</button>{/if}
     </p>
   {/if}
   {#if probed}
@@ -206,13 +217,13 @@
     {#each list as c (c.id)}
       <li>
         <div class="main">
-          <div><b>{c.name}</b>{#if chosen === c.id}<span class="tag">used for replies</span>{/if}</div>
+          <div><b>{c.name}</b>{#if chosen === c.id}<span class="tag">{t('settings.connections.usedForReplies')}</span>{/if}</div>
           <div class="muted small">{summary(c.caps)}</div>
           <code class="small">{c.base_url}</code>
           {#if isOpenAiFamily(c.kind)}
             <label class="small">
               <input type="checkbox" checked={c.kind === 'openai_chat'} onchange={(e) => setStyle(c, e.currentTarget.checked)} />
-              Chat completions
+              {t('settings.connections.chatCompletions')}
             </label>
           {/if}
           <div class="small key">
@@ -224,35 +235,35 @@
                   if (newKey.trim()) void setKey(c, newKey.trim());
                 }}
               >
-                <input type="password" bind:value={newKey} placeholder="New API key" autocomplete="off" aria-label="New API key for {c.name}" />
-                <button disabled={!newKey.trim()}>Save key</button>
-                <button type="button" onclick={() => ((keyFor = null), (newKey = ''))}>Cancel</button>
+                <input type="password" bind:value={newKey} placeholder={t('settings.connections.newKey')} autocomplete="off" aria-label={t('settings.connections.newKeyFor', { name: c.name })} />
+                <button disabled={!newKey.trim()}>{t('settings.connections.saveKey')}</button>
+                <button type="button" onclick={() => ((keyFor = null), (newKey = ''))}>{t('common.action.cancel')}</button>
               </form>
             {:else if c.has_key}
-              <span>🔑 Key set</span>
-              <button class="link" onclick={() => ((keyFor = c.id), (newKey = ''))}>Replace</button>
-              <button class="link" onclick={() => setKey(c, '')}>Remove</button>
+              <span>{t('settings.connections.keySet')}</span>
+              <button class="link" onclick={() => ((keyFor = c.id), (newKey = ''))}>{t('settings.connections.replace')}</button>
+              <button class="link" onclick={() => setKey(c, '')}>{t('settings.connections.remove')}</button>
             {:else}
-              <span class="muted">No API key</span>
-              <button class="link" onclick={() => ((keyFor = c.id), (newKey = ''))}>Add key</button>
+              <span class="muted">{t('settings.connections.noKey')}</span>
+              <button class="link" onclick={() => ((keyFor = c.id), (newKey = ''))}>{t('settings.connections.addKey')}</button>
             {/if}
           </div>
         </div>
         <div class="row">
           {#if c.caps.models && c.caps.models.length > 12}
-            <ModelPicker models={c.caps.models} value={c.caps.model ?? ''} label="Model for {c.name}" onpick={(m) => switchModel(c, m)} />
+            <ModelPicker models={c.caps.models} value={c.caps.model ?? ''} label={t('settings.connections.modelFor', { name: c.name })} onpick={(m) => switchModel(c, m)} />
           {:else if c.caps.models && c.caps.models.length > 1}
-            <select value={c.caps.model ?? ''} aria-label="Model for {c.name}" onchange={(e) => switchModel(c, e.currentTarget.value)}>
+            <select value={c.caps.model ?? ''} aria-label={t('settings.connections.modelFor', { name: c.name })} onchange={(e) => switchModel(c, e.currentTarget.value)}>
               {#each c.caps.models as m (m)}<option value={m}>{m}</option>{/each}
             </select>
           {/if}
-          {#if chosen !== c.id}<button onclick={() => app.setUserSetting('connection', c.id)}>Use for replies</button>{/if}
-          <button onclick={() => refresh(c)}>Check again</button>
-          <button class="danger" onclick={() => remove(c)}>Remove</button>
+          {#if chosen !== c.id}<button onclick={() => app.setUserSetting('connection', c.id)}>{t('settings.connections.useForReplies')}</button>{/if}
+          <button onclick={() => refresh(c)}>{t('settings.connections.checkAgain')}</button>
+          <button class="danger" onclick={() => remove(c)}>{t('settings.connections.remove')}</button>
         </div>
       </li>
     {:else}
-      <li class="muted">No connections yet. Replies need one.</li>
+      <li class="muted">{t('settings.connections.empty')}</li>
     {/each}
   </ul>
 </div>
