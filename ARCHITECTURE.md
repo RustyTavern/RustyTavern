@@ -299,6 +299,7 @@ Always supported: importing data that ST extensions produced (MemoryBooks books,
 - Default update mode: **notify only**. Nothing changes until you accept. Optional modes per character or globally: auto-accept text changes, auto-accept text and image changes. Updates are non-destructive in every mode: the old version stays in history.
 - A pending update shows a field-level diff (description, personality, first message, alternate greetings, lorebook, tags, image changed yes/no).
 - Requests are spread over the interval and rate-limited per site (honoring Botbooru's `x-botbooru-pace` header). Broken links are flagged, never auto-deleted.
+- **Botbooru is not watched (decided 2026-12-20).** Its robots.txt (`User-agent: *`) disallows `/post/`, `/character/`, `/q/`, `/images/` and `/api/`, and a scheduled checker is an automated client even on the user's own machine. Botbooru cards are only fetched when the user acts: import by link, or "check now" on one character. The owner plans to ask the operator for an exception; until then the watcher skips Botbooru sources. Chub, RisuRealm and plain card URLs are watched as above.
 
 ### 11.3 Versions and chats
 
@@ -500,6 +501,7 @@ From the owner's answers on 2026-12-19:
 - Live Markdown, Random Character and Chat Cleaner become core features.
 - Repo confirmed: `github.com/RustyTavern/RustyTavern`.
 - License: AGPL-3.0-or-later for the app, MIT OR Apache-2.0 for the SDK.
+- Botbooru update watching is on hold out of respect for its robots.txt; only user-initiated fetches (import by link, check now). The owner will ask the operator for an exception (section 11.2).
 
 ## 19. Open questions
 

@@ -33,7 +33,7 @@ async fn existing(state: &AppState, uid: i64, s: &SourceRef) -> ApiResult<Option
         .await?)
 }
 
-fn fetch_error(site: &str, e: FetchError) -> ApiError {
+pub(crate) fn fetch_error(site: &str, e: FetchError) -> ApiError {
     let (status, code) = match e {
         FetchError::NotFound(_) => (StatusCode::NOT_FOUND, "source_not_found"),
         FetchError::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "source_rate_limited"),
