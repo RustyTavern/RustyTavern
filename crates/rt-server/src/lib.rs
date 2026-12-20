@@ -4,6 +4,7 @@
 
 pub mod auth;
 pub mod chats;
+pub mod connections;
 pub mod error;
 pub mod events;
 pub mod net;
@@ -148,6 +149,17 @@ pub fn router(state: AppState) -> Router {
             post(chats::persona_avatar).layer(axum::extract::DefaultBodyLimit::max(
                 chats::MAX_AVATAR_BYTES,
             )),
+        )
+        .route(
+            "/api/connections",
+            get(connections::list).post(connections::create),
+        )
+        .route("/api/connections/probe", post(connections::probe))
+        .route("/api/connections/{id}/update", post(connections::update))
+        .route("/api/connections/{id}/refresh", post(connections::refresh))
+        .route(
+            "/api/connections/{id}/tokens",
+            post(connections::count_tokens),
         )
         .route("/api/trash", get(trash::list))
         .route("/api/trash/delete", post(trash::delete))
