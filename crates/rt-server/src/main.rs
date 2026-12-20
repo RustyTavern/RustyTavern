@@ -38,7 +38,8 @@ enum Command {
     /// Manage accounts.
     #[command(subcommand)]
     User(UserCommand),
-    /// Import characters and tags from a SillyTavern data folder. Only reads
+    /// Import characters, tags, chats and group chats from a SillyTavern
+    /// data folder. Only reads
     /// that folder. Safe to run again: unchanged cards are skipped and
     /// changed ones get a new version.
     ImportSt {
@@ -188,7 +189,7 @@ async fn import_st(store: &Store, path: &std::path::Path, user: &str) -> anyhow:
     );
 
     let started = std::time::Instant::now();
-    let report = st::import_characters(store, account.id, &folder).await?;
+    let report = st::import_all(store, account.id, &folder).await?;
     let c = &report.characters;
     if let Some(snapshot) = &report.snapshot {
         println!("Snapshot before import: {}", snapshot.display());
@@ -202,6 +203,14 @@ async fn import_st(store: &Store, path: &std::path::Path, user: &str) -> anyhow:
         report.tag_links,
         started.elapsed().as_secs_f64()
     );
+    let ch = &report.chats;
+    println!(
+        "Chats: {} new, {} extended, {} unchanged, {} messages added. Groups: {}.",
+        ch.imported, ch.updated, ch.unchanged, report.messages, report.groups
+    );
+    for n in &report.notes {
+        println!("  Note, {}: {}", n.path, n.reason);
+    }
     if !report.skipped.is_empty() {
         println!("Skipped {} files:", report.skipped.len());
         for s in &report.skipped {

@@ -8,6 +8,8 @@
 //! new version for changed ones. Every file that could not be imported is
 //! listed with the reason.
 
+pub mod chats;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -84,7 +86,23 @@ pub struct Report {
     pub characters: Counts,
     pub tags: usize,
     pub tag_links: usize,
+    pub chats: Counts,
+    pub groups: usize,
+    pub messages: usize,
     pub skipped: Vec<Skipped>,
+    /// Things that were imported, but differently than a user might expect.
+    pub notes: Vec<Skipped>,
+}
+
+/// Imports everything the importer supports, in dependency order.
+pub async fn import_all(
+    store: &Store,
+    user_id: i64,
+    folder: &StFolder,
+) -> Result<Report, ImportError> {
+    let mut report = import_characters(store, user_id, folder).await?;
+    chats::import_chats(store, user_id, folder, &mut report).await?;
+    Ok(report)
 }
 
 /// The parts of `settings.json` the importer uses. Everything else in it,
