@@ -15,9 +15,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::OnceLock;
 
 use axum::body::Body;
+use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 
+use crate::AppState;
 use crate::error::ApiError;
 
 include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
@@ -67,7 +69,12 @@ fn content_type(path: &str) -> &'static str {
 }
 
 /// Fallback handler for every path no API route matched.
-pub async fn serve(method: Method, uri: Uri, headers: HeaderMap) -> Response {
+pub async fn serve(
+    State(state): State<AppState>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
     let path = uri.path();
     if path == "/api" || path.starts_with("/api/") {
         return ApiError::not_found("This API endpoint").into_response();
@@ -88,6 +95,9 @@ pub async fn serve(method: Method, uri: Uri, headers: HeaderMap) -> Response {
         },
     };
 
+    if name == "index.html" {
+        state.safe.page_served();
+    }
     let cache = if name.starts_with("assets/") {
         "public, max-age=31536000, immutable"
     } else {
