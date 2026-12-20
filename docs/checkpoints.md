@@ -1,6 +1,6 @@
 # Milestone checkpoints
 
-Live checks the owner runs on his real SillyTavern install and library at the end of a milestone, before it is called done. Day-to-day tasks do not wait for them: a task is finished when its acceptance criteria pass on scratch data ([development.md](development.md)). A checkpoint that fails becomes a `bug` issue with the numbers seen.
+Live checks the owner runs on his real SillyTavern install and library at the end of a milestone, before it is called done. [checkpoints-runbook.md](checkpoints-runbook.md) has copy-paste steps for Windows. Day-to-day tasks do not wait for them: a task is finished when its acceptance criteria pass on scratch data ([development.md](development.md)). A checkpoint that fails becomes a `bug` issue with the numbers seen.
 
 Rules for these runs: the SillyTavern folder is only read, card and chat text never goes into issues or commits, and the first run of anything that writes outside the data folder (the JSONL destination, an archive folder) points at an empty scratch folder.
 
@@ -60,6 +60,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] Through Serve, a reply streams token by token on the phone and a message sent on the desktop appears on the phone within a second.
 - [ ] The same two checks through Caddy or nginx with a real certificate, if one is used.
 - [ ] The PWA installs from the HTTPS address.
+- [ ] A passwordless scratch data folder behind Serve without `--trust-proxy`: the phone gets the login screen with a note naming `--trust-proxy` and `user passwd`, never the app.
 
 ## Pairing a phone
 
