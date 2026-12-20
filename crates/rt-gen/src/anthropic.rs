@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Anthropic's Messages API (GEN-06): streamed replies from a list of
+//! turns with the system prompt apart. The key goes in `x-api-key`.
+
+use serde_json::{Map, Value, json};
+
+use crate::chat::{Role, split};
+use crate::{BackendError, Caps, Kind, PROBE_TIMEOUT, Target, TextRequest, TokenStream};
+
+const VERSION: &str = "2023-06-01";
+/// Every current Claude model reads at least this much.
+const CONTEXT: u32 = 200_000;
+
+fn request(target: &Target, rb: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    let rb = rb.header("anthropic-version", VERSION);
+    match &target.key {
+        Some(k) => rb.header("x-api-key", k.trim()),
+        None => rb,
+    }
+}
+
+fn endpoint(target: &Target, path: &str) -> url::Url {
+    let root = crate::openai::api_root(target);
+    root.join(path).unwrap_or(root)
+}
+
+pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>, BackendError> {
+    let url = endpoint(target, "models?limit=1000");
+    let res = request(target, target.client.get(url.clone()))
+        .timeout(PROBE_TIMEOUT)
+        .send()
+        .await
+        .map_err(|e| BackendError::from_reqwest(&url, e))?;
+    if matches!(res.status().as_u16(), 401 | 403) {
+        return Err(BackendError::BadResponse(
+            "Anthropic refused the API key; check it in the Anthropic Console".into(),
+        ));
+    }
+    if !res.status().is_success() {
+        return Ok(None);
+    }
+    let Ok(list) = res.json::<Value>().await else {
+        return Ok(None);
+    };
+    let Some(data) = list.get("data").and_then(Value::as_array) else {
+        return Ok(None);
+    };
+    let ids: Vec<String> = data
+        .iter()
+        .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    let chosen = match model {
+        Some(m) if !ids.is_empty() && !ids.iter().any(|i| i == m) => {
+            return Err(BackendError::BadResponse(format!(
+                "Anthropic has no model named {m}"
+            )));
+        }
+        Some(m) => Some(m.to_string()),
+        None => ids.first().cloned(),
+    };
+    Ok(Some(Caps {
+        kind: Kind::Anthropic,
+        model: chosen,
+        version: Some(VERSION.into()),
+        context_length: Some(CONTEXT),
+        max_context_length: None,
+        can_stream: true,
+        can_abort: true,
+        can_count_tokens: false,
+        parallel: 1,
+        models: ids,
+    }))
+}
+
+pub fn request_body(req: &TextRequest) -> Value {
+    let (system, turns) = split(&req.messages, true);
+    let mut body = Map::new();
+    body.insert("model".into(), json!(req.model));
+    body.insert("max_tokens".into(), json!(req.max_tokens));
+    body.insert("stream".into(), json!(true));
+    if !system.is_empty() {
+        body.insert("system".into(), json!(system));
+    }
+    let messages: Vec<Value> = turns
+        .iter()
+        .map(|(role, text)| {
+            let role = if *role == Role::Assistant {
+                "assistant"
+            } else {
+                "user"
+            };
+            json!({ "role": role, "content": text })
+        })
+        .collect();
+    body.insert("messages".into(), Value::Array(messages));
+    let s = &req.samplers;
+    let get = |k: &str| s.get(k).filter(|v| !v.is_null()).cloned();
+    // Recent models refuse temperature and top_p together; temperature
+    // wins when both are set.
+    if let Some(t) = get("temperature") {
+        body.insert("temperature".into(), t);
+    } else if let Some(p) = get("top_p") {
+        body.insert("top_p".into(), p);
+    }
+    if let Some(k) = get("top_k") {
+        body.insert("top_k".into(), k);
+    }
+    let stop: Vec<&String> = req.stop.iter().filter(|s| !s.trim().is_empty()).collect();
+    if !stop.is_empty() {
+        body.insert("stop_sequences".into(), json!(stop));
+    }
+    Value::Object(body)
+}
+
+pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, BackendError> {
+    if req.model.as_deref().unwrap_or("").is_empty() {
+        return Err(BackendError::BadResponse(
+            "no Claude model is selected for this connection; pick one under Connections".into(),
+        ));
+    }
+    let url = endpoint(target, "messages");
+    let res = request(target, target.client.post(url.clone()))
+        .json(&request_body(req))
+        .send()
+        .await
+        .map_err(|e| BackendError::from_reqwest(&url, e))?;
+    crate::sse::json_tokens(url, res, |v| {
+        let delta = v.get("delta")?;
+        (delta.get("type").and_then(Value::as_str) == Some("text_delta")).then(|| {
+            delta
+                .get("text")
+                .and_then(Value::as_str)
+                .map(|t| Ok(t.to_string()))
+        })?
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::Message;
+
+    #[test]
+    fn body_puts_system_apart_and_starts_with_the_user() {
+        let mut s = Map::new();
+        s.insert("temperature".into(), json!(0.9));
+        s.insert("top_p".into(), json!(0.95));
+        s.insert("min_p".into(), json!(0.1));
+        let body = request_body(&TextRequest {
+            model: Some("claude-x".into()),
+            max_tokens: 300,
+            samplers: s,
+            stop: vec!["\nRin:".into()],
+            messages: vec![
+                Message {
+                    role: Role::System,
+                    content: "Be Sera.".into(),
+                },
+                Message {
+                    role: Role::Assistant,
+                    content: "Hello.".into(),
+                },
+            ],
+            ..TextRequest::default()
+        });
+        assert_eq!(body["system"], "Be Sera.");
+        assert_eq!(body["messages"][0]["role"], "user");
+        assert_eq!(body["messages"][1]["content"], "Hello.");
+        assert_eq!(body["temperature"], 0.9);
+        assert!(body.get("top_p").is_none() && body.get("min_p").is_none());
+        assert_eq!(body["stop_sequences"][0], "\nRin:");
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use std::sync::{Arc, Mutex};
+
+    use axum::extract::State;
+    use axum::http::HeaderMap;
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+    use futures_util::StreamExt;
+    use serde_json::{Value, json};
+
+    use crate::chat::{Message, Role};
+    use crate::{Kind, Target, TextRequest};
+
+    type Seen = Arc<Mutex<Vec<(HeaderMap, Value)>>>;
+
+    #[tokio::test]
+    async fn probe_and_stream_a_claude_reply() {
+        let seen: Seen = Arc::default();
+        let app = Router::new()
+            .route(
+                "/v1/models",
+                get(|h: HeaderMap| async move {
+                    if h.get("x-api-key").is_none_or(|k| k != "sk-ant") {
+                        return Err(axum::http::StatusCode::UNAUTHORIZED);
+                    }
+                    Ok(Json(json!({"data": [{"id": "claude-a"}, {"id": "claude-b"}]})))
+                }),
+            )
+            .route(
+                "/v1/messages",
+                post(|State(seen): State<Seen>, h: HeaderMap, Json(b): Json<Value>| async move {
+                    seen.lock().unwrap().push((h, b));
+                    let body = "event: message_start\ndata: {\"type\":\"message_start\"}\n\n\
+                        event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}\n\n\
+                        event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"lo\"}}\n\n\
+                        event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+                    ([("content-type", "text/event-stream")], body)
+                }),
+            )
+            .with_state(seen.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let u = url::Url::parse(&format!("http://{addr}")).unwrap();
+
+        let bad = Target::new(reqwest::Client::new(), &u, Some("nope".into()));
+        assert!(crate::detect_as(&bad, Kind::Anthropic, None).await.is_err());
+        let t = Target::new(reqwest::Client::new(), &u, Some("sk-ant".into()));
+        let caps = crate::detect_as(&t, Kind::Anthropic, Some("claude-b"))
+            .await
+            .unwrap();
+        assert_eq!(caps.model.as_deref(), Some("claude-b"));
+        assert_eq!(caps.models.len(), 2);
+
+        let req = TextRequest {
+            model: Some("claude-b".into()),
+            max_tokens: 20,
+            messages: vec![Message {
+                role: Role::User,
+                content: "Hi".into(),
+            }],
+            ..TextRequest::default()
+        };
+        let text: Vec<String> = crate::stream(&t, Kind::Anthropic, &req)
+            .await
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+            .await;
+        assert_eq!(text.concat(), "Hello");
+        let (h, b) = seen.lock().unwrap()[0].clone();
+        assert_eq!(h["anthropic-version"], super::VERSION);
+        assert!(
+            h.get("authorization").is_none(),
+            "the key goes in x-api-key only"
+        );
+        assert_eq!(b["messages"][0]["content"], "Hi");
+    }
+}

@@ -53,6 +53,17 @@ impl Format {
         }
     }
 
+    /// For chat-completion backends: no tags, since the backend applies
+    /// the model's own template. `names` puts `Name: ` in front of turns,
+    /// which group chats need to tell the characters apart.
+    pub fn chat(names: bool) -> Format {
+        Format {
+            name: "chat".into(),
+            names,
+            ..Format::plain()
+        }
+    }
+
     pub fn chatml() -> Format {
         Format {
             name: "chatml".into(),

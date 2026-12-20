@@ -153,7 +153,68 @@ pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, B
             .get(0)?
             .get("text")
             .and_then(Value::as_str)
-            .map(str::to_string)
+            .map(|t| Ok(t.to_string()))
+    })
+    .await
+}
+
+/// OpenAI itself accepts only its own fields and has replaced
+/// `max_tokens`; other services take the common extensions.
+fn is_openai(target: &Target) -> bool {
+    target.api.host_str() == Some("api.openai.com")
+}
+
+const OPENAI_NAMES: &[(&str, &str)] = &[
+    ("temperature", "temperature"),
+    ("top_p", "top_p"),
+    ("presence_penalty", "presence_penalty"),
+    ("frequency_penalty", "frequency_penalty"),
+    ("seed", "seed"),
+];
+
+pub fn chat_body(req: &TextRequest, strict: bool) -> Value {
+    let mut body: Map<String, Value> =
+        map_samplers(&req.samplers, if strict { OPENAI_NAMES } else { NAMES });
+    body.insert("model".into(), json!(req.model));
+    body.insert("messages".into(), json!(req.messages));
+    body.insert(
+        if strict {
+            "max_completion_tokens"
+        } else {
+            "max_tokens"
+        }
+        .into(),
+        json!(req.max_tokens),
+    );
+    body.insert("stream".into(), json!(true));
+    if !req.stop.is_empty() {
+        body.insert(
+            "stop".into(),
+            json!(req.stop.iter().take(4).collect::<Vec<_>>()),
+        );
+    }
+    Value::Object(body)
+}
+
+pub async fn stream_chat(target: &Target, req: &TextRequest) -> Result<TokenStream, BackendError> {
+    if req.model.as_deref().unwrap_or("").is_empty() {
+        return Err(BackendError::BadResponse(
+            "no model is selected for this connection; pick one under Connections".into(),
+        ));
+    }
+    let url = endpoint(target, "chat/completions");
+    let res = target
+        .auth(target.client.post(url.clone()))
+        .json(&chat_body(req, is_openai(target)))
+        .send()
+        .await
+        .map_err(|e| BackendError::from_reqwest(&url, e))?;
+    crate::sse::json_tokens(url, res, |v| {
+        v.get("choices")?
+            .get(0)?
+            .pointer("/delta/content")
+            .and_then(Value::as_str)
+            .map(|t| Ok(t.to_string()))
     })
     .await
 }

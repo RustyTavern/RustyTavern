@@ -569,7 +569,14 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
     }
 
     let input = Input {
-        format: format_from(req, model.as_deref()),
+        // Chat backends apply the model's own template; names tell group
+        // members apart.
+        format: if kind.is_chat() {
+            Format::chat(!others.is_empty())
+        } else {
+            format_from(req, model.as_deref())
+        },
+        chat: kind.is_chat(),
         char_name: char_name.clone(),
         user_name,
         system_prompt: setting(req, "system_prompt")
@@ -621,11 +628,18 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
     if let Some(edited) = req.get("prompt").and_then(Value::as_str) {
         let tokens = rt_prompt::estimate_tokens(edited);
         built.segments = vec![rt_prompt::Segment {
+            role: Role::User,
             source: "edited in the inspector".into(),
             text: edited.to_string(),
             tokens,
         }];
         built.prompt = edited.to_string();
+        if kind.is_chat() {
+            built.messages = vec![rt_prompt::Message {
+                role: Role::User,
+                content: edited.to_string(),
+            }];
+        }
         built.tokens = tokens;
         built.dropped = 0;
     }
@@ -649,6 +663,18 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
                 stop
             },
             key: format!("rustytavern-{}", g.id),
+            messages: built
+                .messages
+                .iter()
+                .map(|m| rt_gen::chat::Message {
+                    role: match m.role {
+                        Role::System => rt_gen::chat::Role::System,
+                        Role::User => rt_gen::chat::Role::User,
+                        Role::Character => rt_gen::chat::Role::Assistant,
+                    },
+                    content: m.content.clone(),
+                })
+                .collect(),
         },
         built,
     })
@@ -919,6 +945,9 @@ pub struct Preview {
     pub context_length: u32,
     pub max_tokens: u32,
     pub stop: Vec<String>,
+    /// The prompt as messages, for chat backends.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<rt_prompt::Message>,
     /// The JSON body that would be sent to the backend.
     pub body: Value,
 }
@@ -1016,6 +1045,12 @@ pub async fn preview(
         Kind::Ollama => rt_gen::ollama::request_body(&job.request),
         Kind::Llamacpp => rt_gen::llamacpp::request_body(&job.request),
         Kind::Openai => rt_gen::openai::request_body(&job.request),
+        Kind::OpenaiChat => rt_gen::openai::chat_body(
+            &job.request,
+            job.target.api.host_str() == Some("api.openai.com"),
+        ),
+        Kind::Anthropic => rt_gen::anthropic::request_body(&job.request),
+        Kind::Gemini => rt_gen::gemini::request_body(&job.request),
     };
     Ok(Json(Preview {
         connection_id: g.connection_id,
@@ -1028,6 +1063,7 @@ pub async fn preview(
         context_length: job.request.context_length,
         max_tokens: job.request.max_tokens,
         stop: job.request.stop,
+        messages: job.built.messages,
         body,
     }))
 }

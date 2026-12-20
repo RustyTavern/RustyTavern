@@ -114,6 +114,9 @@ pub struct ProbeBody {
     pub model: Option<String>,
     /// For services that need one (OpenRouter, hosted APIs).
     pub api_key: Option<String>,
+    /// Probe as this backend only, e.g. `openai_chat` for an
+    /// OpenAI-compatible service used through chat completions.
+    pub kind: Option<Kind>,
 }
 
 #[derive(Debug, Serialize)]
@@ -128,13 +131,20 @@ async fn probe_url(
     url: &str,
     model: Option<&str>,
     key: Option<String>,
+    kind: Option<Kind>,
 ) -> ApiResult<Probed> {
     let t = target(state, user, url, key).await?;
-    let caps = rt_gen::detect(&t, model).await?;
-    // OpenAI-compatible services keep their own API path; the rest are
-    // stored by server root.
+    let caps = match kind {
+        Some(k) => rt_gen::detect_as(&t, k, model).await?,
+        None => rt_gen::detect(&t, model).await?,
+    };
+    // API services keep their own path; local servers are stored by
+    // server root.
     let base_url = match caps.kind {
-        Kind::Openai => rt_gen::openai::api_root(&t).to_string(),
+        Kind::Openai | Kind::OpenaiChat | Kind::Anthropic => {
+            rt_gen::openai::api_root(&t).to_string()
+        }
+        Kind::Gemini => rt_gen::gemini::api_root(&t).to_string(),
         _ => t.base.to_string(),
     };
     Ok(Probed { base_url, caps })
@@ -147,7 +157,7 @@ pub async fn probe(
     Json(b): Json<ProbeBody>,
 ) -> ApiResult<Json<Probed>> {
     Ok(Json(
-        probe_url(&state, &user, &b.url, b.model.as_deref(), b.api_key).await?,
+        probe_url(&state, &user, &b.url, b.model.as_deref(), b.api_key, b.kind).await?,
     ))
 }
 
@@ -158,9 +168,10 @@ pub struct CreateBody {
     pub name: Option<String>,
     pub model: Option<String>,
     pub api_key: Option<String>,
+    pub kind: Option<Kind>,
 }
 
-/// `POST /api/connections {op_id, url, name?, model?, api_key?}`. The key
+/// `POST /api/connections {op_id, url, name?, model?, api_key?, kind?}`. The key
 /// is stored apart and never sent back; views say `has_key`.
 pub async fn create(
     State(state): State<AppState>,
@@ -169,7 +180,15 @@ pub async fn create(
     Json(b): Json<CreateBody>,
 ) -> ApiResult<Json<Value>> {
     let key = b.api_key.filter(|k| !k.trim().is_empty());
-    let p = probe_url(&state, &user, &b.url, b.model.as_deref(), key.clone()).await?;
+    let p = probe_url(
+        &state,
+        &user,
+        &b.url,
+        b.model.as_deref(),
+        key.clone(),
+        b.kind,
+    )
+    .await?;
     let caps = serde_json::to_value(&p.caps).map_err(ApiError::internal)?;
     let name = b
         .name
@@ -216,6 +235,8 @@ pub struct UpdateBody {
     pub model: Option<String>,
     /// A new API key; an empty string removes it. Probed before saving.
     pub api_key: Option<String>,
+    /// Switch how the backend is used (`openai` text or `openai_chat`).
+    pub kind: Option<Kind>,
 }
 
 /// `POST /api/connections/{id}/update`
@@ -226,14 +247,15 @@ pub async fn update(
     headers: HeaderMap,
     Json(b): Json<UpdateBody>,
 ) -> ApiResult<Json<Value>> {
-    let probed = if b.url.is_some() || b.model.is_some() || b.api_key.is_some() {
+    let probed = if b.url.is_some() || b.model.is_some() || b.api_key.is_some() || b.kind.is_some()
+    {
         let uid = user.id;
         let current = state.store.read(move |c| store::get(c, uid, id)).await?;
         let key = match &b.api_key {
             Some(k) => Some(k.clone()).filter(|k| !k.trim().is_empty()),
             None => state.store.read(move |c| store::key(c, uid, id)).await?,
         };
-        let url = b.url.clone().unwrap_or(current.base_url);
+        let url = b.url.clone().unwrap_or_else(|| current.base_url.clone());
         let model = b.model.clone().or_else(|| {
             current
                 .caps
@@ -241,7 +263,13 @@ pub async fn update(
                 .and_then(Value::as_str)
                 .map(str::to_string)
         });
-        Some(probe_url(&state, &user, &url, model.as_deref(), key).await?)
+        // Keep the kind unless the address changes: OpenAI-compatible
+        // services answer as text and chat alike.
+        let kind = b.kind.or_else(|| match &b.url {
+            Some(_) => None,
+            None => kind_of(&current).ok(),
+        });
+        Some(probe_url(&state, &user, &url, model.as_deref(), key, kind).await?)
     } else {
         None
     };
@@ -281,7 +309,16 @@ pub async fn refresh(
         .and_then(Value::as_str)
         .map(str::to_string);
     let t = target_for(&state, &user, &current).await?;
-    let probed = probe_url(&state, &user, &current.base_url, model.as_deref(), t.key).await?;
+    let kind = kind_of(&current).ok();
+    let probed = probe_url(
+        &state,
+        &user,
+        &current.base_url,
+        model.as_deref(),
+        t.key,
+        kind,
+    )
+    .await?;
     save(
         &state,
         &user,

@@ -1016,6 +1016,22 @@ pub struct PreviewRequest {
     pub overrides: serde_json::Map<String, Value>,
 }
 
+/// One message of a chat backend's prompt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PromptMessage {
+    pub role: PromptRole,
+    pub content: String,
+}
+
+/// `character` is the assistant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptRole {
+    System,
+    User,
+    Character,
+}
+
 /// One labeled piece of the prompt.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Segment {
@@ -1038,6 +1054,10 @@ pub struct PromptPreview {
     pub context_length: u32,
     pub max_tokens: u32,
     pub stop: Vec<String>,
+    /// The prompt as messages, for chat backends. Left out otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<PromptMessage>>", optional)]
+    pub messages: Vec<PromptMessage>,
     /// The JSON body the backend would receive.
     #[ts(type = "unknown")]
     pub body: serde_json::Value,
@@ -1055,6 +1075,10 @@ pub enum BackendKind {
     /// OpenAI-compatible text completions (vLLM, TabbyAPI, LM Studio,
     /// OpenRouter, ...).
     Openai,
+    /// OpenAI-compatible chat completions (OpenAI, OpenRouter, ...).
+    OpenaiChat,
+    Anthropic,
+    Gemini,
 }
 
 /// What a backend can do, found by probing it.
@@ -1104,6 +1128,11 @@ pub struct ProbeConnection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub api_key: Option<String>,
+    /// Use the backend as this kind, e.g. `openai_chat` for an
+    /// OpenAI-compatible service through chat completions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<BackendKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -1126,6 +1155,11 @@ pub struct CreateConnection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub api_key: Option<String>,
+    /// Use the backend as this kind, e.g. `openai_chat` for an
+    /// OpenAI-compatible service through chat completions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<BackendKind>,
 }
 
 /// `POST /api/connections/{id}/update`
@@ -1146,6 +1180,11 @@ pub struct UpdateConnection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub api_key: Option<String>,
+    /// Use the backend as this kind, e.g. `openai_chat` for an
+    /// OpenAI-compatible service through chat completions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<BackendKind>,
 }
 
 /// Someone is writing in a chat. Derived on the client from generation
