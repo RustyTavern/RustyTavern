@@ -365,6 +365,8 @@ pub enum SendAs {
     User,
     System,
     Narrator,
+    /// Write as a member of the chat (`character_id`).
+    Character,
 }
 
 /// `POST /api/chats/{id}/messages`
@@ -382,6 +384,48 @@ pub struct SendMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub persona_id: Option<i64>,
+    /// With `send_as: character`: which member writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub character_id: Option<i64>,
+}
+
+/// `POST /api/chats/group`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CreateGroup {
+    pub op_id: String,
+    pub character_ids: Vec<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title: Option<String>,
+}
+
+/// `POST /api/chats/{id}/members`, `/members/remove` and `/members/update`.
+/// Add and remove use only `character_id`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct MemberOp {
+    pub op_id: String,
+    /// The chat's revision.
+    pub base_rev: i64,
+    pub character_id: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub muted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub talk_weight: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub include_card: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub position: Option<i64>,
+}
+
+/// Answer to a member operation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Rev {
+    pub rev: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
