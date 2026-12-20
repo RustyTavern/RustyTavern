@@ -170,20 +170,22 @@ async fn write_chat(state: &AppState, dests: &[Destination], chat_id: i64) -> an
     let Some(root) = root(state.store.data_dir(), dest) else {
         return Ok(false);
     };
-    // The revision is read before the chat, so a change made in between
-    // leaves the file marked older than the chat and it is written again.
-    let (rev, chat, known) = state
+    let (chat, known) = state
         .store
         .read(move |c| {
             Ok((
-                jsonl::chat_rev(c, chat_id)?,
                 crate::export::gather(c, uid, chat_id)?,
                 jsonl::file_of(c, chat_id)?,
             ))
         })
         .await?;
     let body = rt_interop::st::export::to_st_jsonl(&chat);
-    let path = match known.map(PathBuf::from).filter(|p| p.starts_with(&root)) {
+    // Rebuilt on the root as it is spelled now, so the stored path
+    // matches the prefix the status and backfill queries look for.
+    let kept = known
+        .map(PathBuf::from)
+        .and_then(|p| p.strip_prefix(&root).map(|rest| root.join(rest)).ok());
+    let path = match kept {
         Some(p) => p,
         None => {
             let dir = if kind == "group" {
@@ -200,7 +202,7 @@ async fn write_chat(state: &AppState, dests: &[Destination], chat_id: i64) -> an
     state
         .store
         .write(Durability::Normal, move |tx| {
-            jsonl::set_file(tx, chat_id, &p, rev)
+            jsonl::set_file(tx, chat_id, &p)
         })
         .await?;
     Ok(true)

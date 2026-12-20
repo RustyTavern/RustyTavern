@@ -63,11 +63,11 @@ pub fn changed(conn: &Connection, limit: u32) -> Result<(i64, Vec<i64>)> {
 }
 
 /// Whether a chat's file is current: inside `prefix` (the folder in use,
-/// ending in a separator) and holding the chat's latest revision.
-const CURRENT: &str = "f.chat_id = c.id AND substr(f.path, 1, length(?2)) = ?2 AND f.rev >= c.rev";
+/// ending in a separator) and not marked stale.
+const CURRENT: &str = "f.chat_id = c.id AND substr(f.path, 1, length(?2)) = ?2 AND f.stale = 0";
 
 /// Live chats of the user with no current file: never written, written
-/// to another folder, or changed while the destination was off.
+/// to another folder, or possibly changed while the destination was off.
 pub fn unwritten(conn: &Connection, user_id: i64, prefix: &str, limit: usize) -> Result<Vec<i64>> {
     let mut st = conn.prepare(&format!(
         "SELECT c.id FROM chats c
@@ -133,23 +133,15 @@ pub fn taken(conn: &Connection, path: &str, chat_id: i64) -> Result<bool> {
     )?)
 }
 
-/// Records that `path` now holds revision `rev` of the chat.
-pub fn set_file(conn: &Connection, chat_id: i64, path: &str, rev: i64) -> Result<()> {
+/// Records that `path` now holds the chat as it is.
+pub fn set_file(conn: &Connection, chat_id: i64, path: &str) -> Result<()> {
     conn.execute(
-        "INSERT INTO jsonl_files (chat_id, path, written_at, rev) VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO jsonl_files (chat_id, path, written_at, stale) VALUES (?1, ?2, ?3, 0)
          ON CONFLICT (chat_id) DO UPDATE SET path = excluded.path,
-             written_at = excluded.written_at, rev = excluded.rev",
-        params![chat_id, path, now_secs(), rev],
+             written_at = excluded.written_at, stale = 0",
+        params![chat_id, path, now_secs()],
     )?;
     Ok(())
-}
-
-pub fn chat_rev(conn: &Connection, chat_id: i64) -> Result<i64> {
-    Ok(
-        conn.query_row("SELECT rev FROM chats WHERE id = ?1", [chat_id], |r| {
-            r.get(0)
-        })?,
-    )
 }
 
 /// `(written, total)` live chats of the user, where written means a

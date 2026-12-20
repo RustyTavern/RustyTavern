@@ -163,8 +163,8 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 29,
-        name: "jsonl_written_rev",
-        sql: include_str!("../migrations/0029_jsonl_written_rev.sql"),
+        name: "jsonl_stale",
+        sql: include_str!("../migrations/0029_jsonl_stale.sql"),
     },
 ];
 
