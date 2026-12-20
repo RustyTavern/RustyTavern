@@ -2,7 +2,7 @@
 
 A self-hosted chat frontend for LLM roleplay, written from scratch in Rust. One binary runs the server and a lightweight desktop window; phones and other browsers connect to the same server.
 
-Status: design phase. No code yet.
+Status: early development. The first usable version (milestone M1) is nearly done: solo and group chats with swipes and branches, server-side generation with KoboldCpp and Ollama, World Info, presets, a character library that handles thousands of cards, SillyTavern import and export, and a desktop window. Expect rough edges and breaking changes before 1.0.
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): design, decisions and open questions
 - [FEATURES.md](FEATURES.md): feature list with priorities and milestones
@@ -15,6 +15,26 @@ Status: design phase. No code yet.
 - Fast with thousands of characters, low memory, tabs that never unload.
 - Memory, tags, group chats and character management (sources, update watching, versions) built in.
 - Works with what SillyTavern users already have: PNG cards, chats, World Info and presets import and export.
+
+## Building
+
+You need Rust (the version in `rust-toolchain.toml`) and Node.js for the web client.
+
+```
+npm --prefix web ci
+npm --prefix web run build
+cargo run --release -p rt-server
+```
+
+This opens the desktop window and serves the same UI to other browsers. `--headless` runs the server only. To bring in an existing SillyTavern install (read only, nothing in it is changed):
+
+```
+cargo run --release -p rt-server -- import-st <path to SillyTavern>/data/default-user
+```
+
+- [docs/docker.md](docs/docker.md): Docker and headless servers
+- [docs/desktop.md](docs/desktop.md): the desktop window and its engines
+- [docs/releasing.md](docs/releasing.md): release builds
 
 ## Credits
 
