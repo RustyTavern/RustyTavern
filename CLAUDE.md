@@ -1,0 +1,82 @@
+# CLAUDE.md
+
+Guidance for Claude (and other agents) working in this repository.
+
+## What this is
+
+RustyTavern is a self-hosted chat frontend for LLM roleplay, written from scratch in Rust and used from its own desktop window, other browsers and a phone against the same server. SillyTavern is the inspiration and the format users come from: RustyTavern imports and exports its formats and covers the features people rely on, but it has its own design and does not copy SillyTavern's code or structure. Read `ARCHITECTURE.md` before changing anything structural; it holds the decisions and the reasons for them.
+
+Status: design phase. Decisions marked **Proposed** in `ARCHITECTURE.md` are not final until the owner approves them; section 18 lists what is decided. `FEATURES.md` holds the feature list and priorities. Work is tracked as GitHub issues and in the RustyTavern GitHub Project; reference the issue in each PR.
+
+## Core rules (do not break these)
+
+1. **The server owns state.** Clients send operations, never whole chats. No endpoint may accept a full chat history and replace stored data with it (import is the only exception, and it creates new records).
+2. **Write before acknowledge.** A message, a generation's tokens or a user edit is in SQLite before the client is told it happened. Generations flush to disk at least every 250 ms.
+3. **Revisions on every mutable record.** Edits carry a base revision; a mismatch is a 409, never a silent overwrite.
+4. **A dropped connection never cancels work.** Only an explicit cancel stops a generation or job.
+5. **Every retryable request has an idempotency key** (`op_id`).
+6. **Never lose user data.** Snapshot before migrations and bulk operations; deletes are soft with a trash; the SillyTavern importer only reads.
+7. **Cards stay PNG at the edges.** Import and export are normal PNG cards (V1/V2/V3 `chara`/`ccv3`). Internally images are content-addressed blobs and card JSON is versioned in SQLite.
+8. **Cache by content hash.** Image URLs include the hash and are served `immutable`. Never send a full-size original where a thumbnail is shown.
+9. **Tabs are views.** Switching, hiding or closing a tab never unloads server state or loses input. Hidden tabs keep their view alive.
+10. **Non-destructive by default.** Card updates notify only, old versions and images are kept, the SillyTavern folder is never written to unless the user turns on the JSONL destination.
+11. **Background work never jumps the queue.** Memory, tag and watcher jobs run at low priority behind chat replies.
+
+## Stack
+
+- Rust stable, edition 2024. tokio, axum, rusqlite (bundled, WAL), reqwest, serde, tracing, thiserror (libraries) / anyhow (binary only), blake3, zstd, png/image, wasmtime, utoipa.
+- Frontend: Svelte 5 + TypeScript + Vite in `web/`, built and embedded into the binary. PWA, mobile first.
+- Desktop window: `wry`/`tao` system WebView from the same binary, with a tray icon; `--headless` for server only.
+- Built-in embedder: candle or ONNX Runtime with a small embedding model, downloaded on first use.
+- One SQLite writer task; reads from a pool. Schema changes only through numbered migrations in `crates/rt-store/migrations/`.
+
+## Layout
+
+See `ARCHITECTURE.md` section 16. Crates are `rt-*` under `crates/`; the binary is `rt-server`.
+
+## Commands
+
+Not set up yet. When they are, keep this section current:
+
+```
+cargo build --workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all
+npm --prefix web run dev | build | check
+```
+
+## Conventions
+
+- Tests for every storage, sync and generation rule, especially conflict and crash paths (kill mid-stream, reconnect with a stale rev, retry with the same `op_id`).
+- Pure logic lives in crates with no I/O so it can be unit tested (the same split the owner's ST extensions use: `pipeline.js`, `keeper-core.js`, `library.js`).
+- Comments explain why, not what. No comments that restate the code.
+- Errors shown to users say what happened and what to do.
+- Keep the API documented through utoipa; the web client is generated from it.
+
+## Writing style (docs, commit messages, PR text, UI strings)
+
+- No em dashes. Use commas, colons, parentheses or separate sentences.
+- Concise, plain sentences. Lead with the result.
+- PR descriptions follow the owner's ST PR style: Why, What, How to test, with measured numbers when performance is involved.
+
+## Reference material (read-only)
+
+- SillyTavern checkout: `C:\Users\rihoj\SillyTavern\SillyTavern` (branch `local/prs-6276-6277`). Useful files: `src/endpoints/chats.js` (save and integrity check), `src/endpoints/characters.js`, `src/endpoints/thumbnails.js`, `public/scripts/st-context.js` (extension API), `public/script.js`.
+- Owner's ST server plugins: `C:\Users\rihoj\SillyTavern\SillyTavern\plugins\` (stream-keeper, tag-merger-server, botbooru-bridge, ollama-lore-server). Never read or copy `botbooru-bridge/bridge-key.txt`; it is a secret.
+- Owner's ST UI extensions: `C:\Users\rihoj\SillyTavern\SillyTavern\public\scripts\extensions\third-party\` (tag-merger, stream-keeper, botbooru-bridge, chat-cleaner, live-markdown, random-character).
+- MemoryBooks: https://github.com/aikohanasaki/SillyTavern-MemoryBooks (AGPL-3.0-only; features as inspiration only, credit Aiko Hanasaki).
+- Vibely branch: https://github.com/SillyTavern/SillyTavern/tree/vibely (tools, MCP, skills, extension library).
+- Owner's live data: `C:\Users\rihoj\SillyTavern\SillyTavern\data\default-user\`. Read only, for measuring and importer testing. Never write to it. Never paste card or chat contents into commits, issues or external services.
+
+## Licensing care
+
+- RustyTavern is written from scratch. Do not copy code, prompts or presets from SillyTavern, MemoryBooks, extensions or other frontends (TauriTavern, RisuAI, Agnai and others). Use their features and documented formats as inspiration only.
+- Interop means reading and writing their data formats, which is fine; it does not mean reusing their code.
+- Credit sources of inspiration in docs (for example: the memory module is inspired by MemoryBooks by Aiko Hanasaki).
+- License is still open (proposed: AGPL-3.0-or-later for the app, MIT OR Apache-2.0 for the SDK). Do not add a LICENSE file or SPDX headers until the owner decides.
+
+## Git
+
+- Repo: `https://github.com/RustyTavern/RustyTavern` (private for now). Work on a branch and open a PR into `main`.
+- Branch per change, small PRs, CI green before review.
