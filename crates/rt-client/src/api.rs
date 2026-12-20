@@ -231,6 +231,8 @@ pub struct Member {
     pub position: i64,
     pub muted: bool,
     pub talk_weight: f64,
+    /// Card text goes into the prompt even when this member is not speaking.
+    pub include_card: bool,
     pub joined_at_message_id: Option<i64>,
     pub left_at_message_id: Option<i64>,
 }
@@ -471,6 +473,10 @@ pub enum ChatChange {
         ids: Vec<i64>,
     },
     HeadMoved,
+    /// Someone joined, left, or had their settings changed.
+    MembersChanged {
+        members: Vec<Member>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

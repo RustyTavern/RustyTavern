@@ -70,7 +70,11 @@ export type ChatKind = "solo" | "group";
 
 export type ChatSummary = { id: number, kind: ChatKind, group_id: number | null, title: string, rev: number, created_at: number, updated_at: number, members: Array<string>, message_count: number, last_preview: string | null, };
 
-export type Member = { character_id: number, card_version_id: number | null, name: string, position: number, muted: boolean, talk_weight: number, joined_at_message_id: number | null, left_at_message_id: number | null, };
+export type Member = { character_id: number, card_version_id: number | null, name: string, position: number, muted: boolean, talk_weight: number, 
+/**
+ * Card text goes into the prompt even when this member is not speaking.
+ */
+include_card: boolean, joined_at_message_id: number | null, left_at_message_id: number | null, };
 
 export type AuthorKind = "user" | "character" | "system" | "narrator";
 
@@ -128,9 +132,9 @@ export type SwipeOp = { op_id: string, base_rev: number, index: number, };
 
 export type AddSwipe = { op_id: string, text: string, };
 
-export type ChatChange = { "op": "created", from_chat?: number, } | { "op": "renamed", title: string, } | { "op": "message_added", message: Message, } | { "op": "message_changed", message: Message, } | { "op": "messages_deleted", ids: Array<number>, } | { "op": "messages_restored", ids: Array<number>, } | { "op": "head_moved" };
+export type ChatChange = { "op": "created", from_chat?: number, } | { "op": "renamed", title: string, } | { "op": "message_added", message: Message, } | { "op": "message_changed", message: Message, } | { "op": "messages_deleted", ids: Array<number>, } | { "op": "messages_restored", ids: Array<number>, } | { "op": "head_moved" } | { "op": "members_changed", members: Array<Member>, };
 
-export type ChatEventPayload = { chat_id: number, head: number | null, } & ({ "op": "created", from_chat?: number, } | { "op": "renamed", title: string, } | { "op": "message_added", message: Message, } | { "op": "message_changed", message: Message, } | { "op": "messages_deleted", ids: Array<number>, } | { "op": "messages_restored", ids: Array<number>, } | { "op": "head_moved" });
+export type ChatEventPayload = { chat_id: number, head: number | null, } & ({ "op": "created", from_chat?: number, } | { "op": "renamed", title: string, } | { "op": "message_added", message: Message, } | { "op": "message_changed", message: Message, } | { "op": "messages_deleted", ids: Array<number>, } | { "op": "messages_restored", ids: Array<number>, } | { "op": "head_moved" } | { "op": "members_changed", members: Array<Member>, });
 
 export type GenerateKind = "new" | "swipe" | "continue" | "impersonate";
 
