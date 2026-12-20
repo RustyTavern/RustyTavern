@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import LeaveDialog from './LeaveDialog.svelte';
   import { app } from '../lib/app.svelte';
   import { queue } from '../lib/chat/generation.svelte';
   import { tabKey } from '../lib/tabs';
@@ -93,7 +94,7 @@
   }
 </script>
 
-<svelte:window onkeydown={keydown} />
+<svelte:window onkeydown={keydown} onbeforeunload={(e) => { if (app.guards.anyDirty()) e.preventDefault(); }} />
 
 <div class={['shell', { narrow, solo: !!app.soloTarget }]}>
   {#if !app.soloTarget}
@@ -148,6 +149,7 @@
     </nav>
   {/if}
   <Toasts />
+  <LeaveDialog />
 </div>
 
 <style>

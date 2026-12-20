@@ -522,3 +522,53 @@ async fn tags_create_assign_filter_recolor_and_trash() {
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert!(j["message"].as_str().unwrap().contains("trash"), "{j}");
 }
+
+/// The editor's Undo after a save (CHAT-21) sends the fields back as a
+/// normal edit: a new version, with the saved one kept in the history.
+#[tokio::test]
+async fn undoing_a_save_adds_a_version_and_restores_the_fields() {
+    let h = harness(AuthMode::Local).await;
+    let me = local_user_id(&h.store).await;
+    let id = character(&h.store, me, "Ann", None).await;
+    let url = format!("/api/characters/{id}/update");
+    let (_, _, view) = send(&h.app, get(&format!("/api/characters/{id}"), None)).await;
+    let before = view["fields"].clone();
+    let versions = view["versions"].as_array().unwrap().len();
+
+    let (s, _, j) = send(&h.app, post_local(&url, json!({"op_id": "op-undo-0001", "base_rev": view["rev"], "fields": {"description": "Changed.", "scenario": "Added."}}))).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    // Undo: each saved key back to its earlier value, null where it was unset.
+    let undo = json!({
+        "description": before.get("description").cloned().unwrap_or(Value::Null),
+        "scenario": before.get("scenario").cloned().unwrap_or(Value::Null),
+    });
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            &url,
+            json!({"op_id": "op-undo-0002", "base_rev": j["rev"], "fields": undo}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+
+    let (_, _, after) = send(&h.app, get(&format!("/api/characters/{id}"), None)).await;
+    let field = |v: &Value, k: &str| {
+        v.get(k)
+            .filter(|x| !x.is_null() && x != &&json!(""))
+            .cloned()
+    };
+    assert_eq!(
+        field(&after["fields"], "description"),
+        field(&before, "description")
+    );
+    assert_eq!(
+        field(&after["fields"], "scenario"),
+        field(&before, "scenario")
+    );
+    assert_eq!(
+        after["versions"].as_array().unwrap().len(),
+        versions + 2,
+        "both saves are versions"
+    );
+}
