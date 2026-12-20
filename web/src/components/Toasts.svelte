@@ -5,12 +5,24 @@
 
 <div class="toasts" aria-live="polite">
   {#each app.toasts as t (t.id)}
-    <div class={['toast', { err: t.kind === 'error' }]}>{t.text}</div>
+    <div class={['toast', { err: t.kind === 'error' }]}>
+      {t.text}
+      {#if t.action}
+        <button
+          class="act"
+          onclick={() => {
+            t.action?.run();
+            app.toasts = app.toasts.filter((x) => x.id !== t.id);
+          }}>{t.action.label}</button
+        >
+      {/if}
+    </div>
   {/each}
 </div>
 
 <style>
   .toasts { position: fixed; right: 12px; bottom: calc(70px + var(--kb)); display: grid; gap: 8px; z-index: 40; max-width: min(420px, calc(100% - 24px)); }
   .toast { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.4); }
+  .act { margin-left: 8px; background: none; border: none; color: var(--accent); font-weight: 600; cursor: pointer; padding: 0; }
   .toast.err { border-color: var(--danger); }
 </style>
