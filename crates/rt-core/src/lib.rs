@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Domain types for RustyTavern. This crate does no I/O so its rules can be
+//! unit tested without a database or network.
+
+/// Version of the RustyTavern build, shown in the API and logs.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
