@@ -3,12 +3,17 @@
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http, newOpId } from '../../lib/api/http';
-  import type { ApproveEndpoint, Caps, Connection, CreateConnection, Probed, TrashTarget, UpdateConnection } from '../../lib/api/types';
+  import type { ApproveEndpoint, BackendKind, Caps, Connection, CreateConnection, ProbeConnection, Probed, TrashTarget, UpdateConnection } from '../../lib/api/types';
+  import ModelPicker from '../ui/ModelPicker.svelte';
 
   let list = $state<Connection[]>([]);
   let url = $state('');
   let name = $state('');
   let model = $state('');
+  let apiKey = $state('');
+  /** The connection whose key is being replaced, and the new key. */
+  let keyFor = $state<number | null>(null);
+  let newKey = $state('');
   let probed = $state<Probed | null>(null);
   let error = $state('');
   /** An address the server needs approved before it will contact it. */
@@ -40,7 +45,9 @@
     needsApproval = null;
     probed = null;
     try {
-      probed = await http.post<Probed>('/api/connections/probe', { url });
+      const body: ProbeConnection = { url };
+      if (apiKey.trim()) body.api_key = apiKey.trim();
+      probed = await http.post<Probed>('/api/connections/probe', body);
       model = probed.caps.model ?? probed.caps.models?.[0] ?? '';
     } catch (err) {
       fail(err);
@@ -66,11 +73,13 @@
     const body: CreateConnection = { op_id: newOpId(), url: probed?.base_url ?? url };
     if (name.trim()) body.name = name.trim();
     if (model) body.model = model;
+    if (apiKey.trim()) body.api_key = apiKey.trim();
     try {
       const c = await http.post<Connection>('/api/connections', body);
       if (list.length === 0 || chosen === undefined) await app.setUserSetting('connection', c.id);
       url = '';
       name = '';
+      apiKey = '';
       probed = null;
       await load();
     } catch (err) {
@@ -99,6 +108,22 @@
     await load();
   }
 
+  /** Saves a new key, or removes the stored one with ''. The server checks the connection with it first. */
+  async function setKey(c: Connection, key: string) {
+    if (key === '' && !confirm(`Remove the API key from ${c.name}? Services that need one will refuse replies until a key is set again.`)) return;
+    const body: UpdateConnection = { op_id: newOpId(), base_rev: c.rev, api_key: key };
+    try {
+      await http.post(`/api/connections/${c.id}/update`, body);
+      keyFor = null;
+      newKey = '';
+      app.toast(key ? 'Key saved.' : 'Key removed.');
+    } catch (err) {
+      // The server checks the connection with the change before saving it.
+      app.toast(`${key ? 'The new key was not saved' : 'The key was kept, because the service did not answer without it'}. ${errText(err)}`, 'error');
+    }
+    await load();
+  }
+
   async function remove(c: Connection) {
     const body: TrashTarget = { op_id: newOpId(), kind: 'connection', id: c.id };
     try {
@@ -109,8 +134,15 @@
     }
   }
 
+  const KINDS: Record<BackendKind, string> = {
+    koboldcpp: 'KoboldCpp',
+    ollama: 'Ollama',
+    llamacpp: 'llama.cpp',
+    openai: 'OpenAI-compatible',
+  };
+
   function summary(c: Caps): string {
-    const bits = [c.kind === 'koboldcpp' ? 'KoboldCpp' : 'Ollama'];
+    const bits = [KINDS[c.kind] ?? c.kind];
     if (c.model) bits.push(c.model);
     if (c.context_length) bits.push(`${c.context_length.toLocaleString()} tokens of context`);
     if (!c.can_stream) bits.push('no streaming');
@@ -120,12 +152,16 @@
 
 <div class="cn">
   <h1>Connections</h1>
-  <p class="muted">The model servers that write replies. Enter the address of a KoboldCpp or Ollama server; RustyTavern checks what it is before adding it.</p>
+  <p class="muted">
+    The model servers that write replies. Enter the address of a KoboldCpp, Ollama or llama.cpp server, or the API root of an OpenAI-compatible text-completion service (vLLM, TabbyAPI, LM Studio, OpenRouter, for example <code>https://openrouter.ai/api/v1</code>). RustyTavern checks what it is before adding it.
+  </p>
 
   <form onsubmit={probe}>
     <input type="url" placeholder="http://127.0.0.1:5001" bind:value={url} required aria-label="Server address" />
+    <input type="password" placeholder="API key (if the service needs one)" bind:value={apiKey} autocomplete="off" aria-label="API key" />
     <button disabled={busy}>{busy && !probed ? 'Checking…' : 'Check'}</button>
   </form>
+  <p class="muted small">Keys are stored on this server and never shown again. A key is only sent over https, or over http to this computer or your local network.</p>
   {#if error}
     <p class="error" role="alert">
       {error}
@@ -137,9 +173,13 @@
       <div>Found <b>{summary(probed.caps)}</b> at <code>{probed.base_url}</code>.</div>
       <div class="row">
         {#if probed.caps.models?.length}
-          <select bind:value={model} aria-label="Model">
-            {#each probed.caps.models as m (m)}<option value={m}>{m}</option>{/each}
-          </select>
+          {#if probed.caps.models.length > 12}
+            <ModelPicker models={probed.caps.models} value={model} label="Model" onpick={(m) => (model = m)} />
+          {:else}
+            <select bind:value={model} aria-label="Model">
+              {#each probed.caps.models as m (m)}<option value={m}>{m}</option>{/each}
+            </select>
+          {/if}
         {/if}
         <input placeholder="Name (optional)" bind:value={name} aria-label="Connection name" />
         <button class="primary" onclick={add} disabled={busy}>Add connection</button>
@@ -154,9 +194,33 @@
           <div><b>{c.name}</b>{#if chosen === c.id}<span class="tag">used for replies</span>{/if}</div>
           <div class="muted small">{summary(c.caps)}</div>
           <code class="small">{c.base_url}</code>
+          <div class="small key">
+            {#if keyFor === c.id}
+              <form
+                class="inline"
+                onsubmit={(e) => {
+                  e.preventDefault();
+                  if (newKey.trim()) void setKey(c, newKey.trim());
+                }}
+              >
+                <input type="password" bind:value={newKey} placeholder="New API key" autocomplete="off" aria-label="New API key for {c.name}" />
+                <button disabled={!newKey.trim()}>Save key</button>
+                <button type="button" onclick={() => ((keyFor = null), (newKey = ''))}>Cancel</button>
+              </form>
+            {:else if c.has_key}
+              <span>🔑 Key set</span>
+              <button class="link" onclick={() => ((keyFor = c.id), (newKey = ''))}>Replace</button>
+              <button class="link" onclick={() => setKey(c, '')}>Remove</button>
+            {:else}
+              <span class="muted">No API key</span>
+              <button class="link" onclick={() => ((keyFor = c.id), (newKey = ''))}>Add key</button>
+            {/if}
+          </div>
         </div>
         <div class="row">
-          {#if c.caps.models && c.caps.models.length > 1}
+          {#if c.caps.models && c.caps.models.length > 12}
+            <ModelPicker models={c.caps.models} value={c.caps.model ?? ''} label="Model for {c.name}" onpick={(m) => switchModel(c, m)} />
+          {:else if c.caps.models && c.caps.models.length > 1}
             <select value={c.caps.model ?? ''} aria-label="Model for {c.name}" onchange={(e) => switchModel(c, e.currentTarget.value)}>
               {#each c.caps.models as m (m)}<option value={m}>{m}</option>{/each}
             </select>
@@ -184,5 +248,8 @@
   li { display: flex; gap: 10px; align-items: center; justify-content: space-between; background: var(--panel); border-radius: 8px; padding: 8px 10px; flex-wrap: wrap; }
   .main { display: grid; gap: 2px; min-width: 0; }
   .small { font-size: 12px; }
+  .key { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .inline { display: flex; gap: 6px; margin: 0; flex-wrap: wrap; }
+  .link { background: none; border: none; color: var(--accent); cursor: pointer; padding: 0 2px; font-size: 12px; }
   .tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--accent); color: var(--bg); margin-left: 6px; }
 </style>
