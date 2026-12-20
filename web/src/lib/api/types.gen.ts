@@ -191,6 +191,28 @@ export type CreateConnection = { op_id: string, url: string, name?: string, mode
 
 export type UpdateConnection = { op_id: string, base_rev: number, name?: string, url?: string, model?: string, };
 
+export type PreviewRequest = { kind: GenerateKind, target?: number, connection_id?: number, 
+/**
+ * Ask the backend's tokenizer for the exact count (one extra request).
+ */
+exact: boolean, };
+
+export type Segment = { source: string, text: string, tokens: number, };
+
+export type PromptPreview = { connection_id: number, backend: BackendKind, prompt: string, segments: Array<Segment>, 
+/**
+ * Estimated tokens in the prompt.
+ */
+tokens: number, exact_tokens: number | null, 
+/**
+ * History messages left out to fit the context.
+ */
+dropped: number, context_length: number, max_tokens: number, stop: Array<string>, 
+/**
+ * The JSON body the backend would receive.
+ */
+body: unknown, };
+
 export type Typing = { name: string, active: boolean, };
 
 export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" };
