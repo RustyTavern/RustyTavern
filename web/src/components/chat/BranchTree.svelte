@@ -5,6 +5,7 @@
 <script lang="ts">
   import { closable } from '../../lib/ui/back.svelte';
   import { onMount } from 'svelte';
+  import { S } from '../../lib/ui/strings';
   import type { TreeNode } from '../../lib/api/types';
   import type { ChatState } from '../../lib/chat/chat.svelte';
 
@@ -70,24 +71,24 @@
 <div class="modal" {@attach closable(onclose)} role="dialog" aria-modal="true" aria-labelledby="bt-title">
   <div class="dialog">
     <header>
-      <h2 id="bt-title">Branches</h2>
-      <button class="icon" onclick={onclose} aria-label="Close">✕</button>
+      <h2 id="bt-title">{S.branches.title}</h2>
+      <button class="icon" onclick={onclose} aria-label={S.close}>✕</button>
     </header>
     {#if error}
       <p class="error">{error}</p>
     {:else if !rows}
       <p class="muted">Loading…</p>
     {:else if rows.length <= 1}
-      <p class="muted">This chat has one branch. Use "Branch from here" on a message, or edit an earlier message, to start another.</p>
+      <p class="muted">{S.branches.one()}</p>
     {:else}
-      <p class="muted small">Pick a branch to continue it. The one you are on is marked.</p>
+      <p class="muted small">{S.branches.pick}</p>
       <ul>
         {#each rows as r (r.node.id)}
           <li style:padding-left="{r.depth * 16}px">
             <button class={{ on: r.onPath }} onclick={() => open(r)}>
               <span class="who">{r.node.author_name}</span>
               <span class="text">{r.node.preview || '…'}</span>
-              {#if r.folded}<span class="muted small">+{r.folded} {r.folded === 1 ? 'message' : 'messages'}</span>{/if}
+              {#if r.folded}<span class="muted small">{S.branches.folded(r.folded)}</span>{/if}
             </button>
           </li>
         {/each}

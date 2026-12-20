@@ -18,7 +18,10 @@ export class EventConnection {
 
   add(sink: (m: WireMessage) => void): void {
     this.sinks.add(sink);
-    sink({ type: 'status', state: this.state });
+    // A stream that has not started yet is not a refused one. Reporting
+    // 'closed' here made the page check its session and restart a stream
+    // that had opened meanwhile, which showed the reconnect banner (#358).
+    if (this.state !== 'closed') sink({ type: 'status', state: this.state });
   }
 
   remove(sink: (m: WireMessage) => void): void {

@@ -50,7 +50,7 @@ Start-Process $url
 
 - [ ] Open any chat. The quick reply buttons show by the message box. Differs: say whether the bar is missing or which set is missing.
 - [ ] Press a plain text button: its text is used as written. Press one that is a built-in command: it runs. Differs: send the button's label and the message shown.
-- [ ] A button that needs STscript has a ⊘ mark, and pressing it says why it cannot run. It does nothing else. Differs: send the label and what happened.
+- [ ] An entry that needs STscript has no button by the message box. It is listed in the quick reply editor (Edit on the row) with a "Not on the row" tag. Differs: send the label and where it showed.
 - [ ] Nothing ran by itself: no chat got a new message during the import or when the page loaded. Differs: say which chat changed and when.
 
 ```powershell

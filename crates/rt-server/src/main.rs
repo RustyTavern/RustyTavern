@@ -403,7 +403,7 @@ async fn import_st(store: &Store, path: &std::path::Path, user: &str) -> anyhow:
     let q = &report.quick_replies;
     if q.imported + q.unchanged > 0 {
         println!(
-            "Quick replies: {} new, {} unchanged. {} of the new ones are slash commands; they run only when every command in them is built in, and are shown as not runnable otherwise.",
+            "Quick replies: {} new, {} unchanged. {} of the new ones are slash commands. Limits are in docs/interop.md.",
             q.imported, q.unchanged, report.quick_reply_commands
         );
     }
