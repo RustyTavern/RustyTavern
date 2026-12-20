@@ -252,6 +252,13 @@ export type DismissUpdate = { op_id: string, update_id: number, };
 
 export type PendingUpdate = { character_id: number, update_id: number, found_at: number, };
 
+export type SetWatch = { op_id: string, watch: boolean, 
+/**
+ * Days between checks, at least 1; `None` uses
+ * `library.check_interval_days` (7 unless set).
+ */
+check_interval_days: number | null, };
+
 export type CharacterEvent = { "op": "created", id: number, } | { "op": "edited", id: number, } | { "op": "favorite", id: number, favorite: boolean, };
 
 export type TagEvent = { "op": "created", tag: TagInfo, } | { "op": "updated", tag: TagInfo, } | { "op": "assigned", tag_id: number, characters: Array<number>, } | { "op": "unassigned", tag_id: number, characters: Array<number>, };

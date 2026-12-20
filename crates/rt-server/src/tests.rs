@@ -16,6 +16,8 @@ struct Harness {
     app: Router,
     events: EventHub,
     tokens: std::sync::Arc<crate::tokens::TokenCache>,
+    /// For driving background work (the watcher) directly.
+    state: AppState,
 }
 
 impl Harness {
@@ -38,13 +40,14 @@ async fn harness_with(mode: AuthMode, adjust: impl FnOnce(&mut AppState)) -> Har
     adjust(&mut state);
     let events = state.events.clone();
     let tokens = state.tokens.clone();
-    let app = router(state);
+    let app = router(state.clone());
     Harness {
         _dir: dir,
         store,
         app,
         events,
         tokens,
+        state,
     }
 }
 

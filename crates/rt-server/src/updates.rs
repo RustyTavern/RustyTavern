@@ -372,3 +372,91 @@ pub async fn list(
             .collect(),
     )))
 }
+
+/// How often the watcher looks for due sources.
+pub const WATCH_TICK: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+/// At most this many checks per tick. A whole library that comes due at
+/// once (after a bulk import, or a long time offline) is spread over the
+/// following ticks, on top of the per-site pacing.
+pub const WATCH_BATCH: usize = 30;
+
+/// Checks sources whose interval has passed, at low priority: it stops
+/// as soon as a generation is running. Returns how many it checked.
+pub async fn watch_once(state: &AppState) -> usize {
+    let due = match state
+        .store
+        .read(move |c| sources::due(c, WATCH_BATCH))
+        .await
+    {
+        Ok(d) => d,
+        Err(e) => {
+            tracing::warn!(error = %e, "could not list sources to check");
+            return 0;
+        }
+    };
+    let mut checked = 0;
+    for (uid, character_id) in due {
+        if state.engine.busy() {
+            break;
+        }
+        match check_one(state, uid, character_id).await {
+            Ok(o) => tracing::debug!(character_id, outcome = o.as_str(), "source checked"),
+            Err(e) => {
+                tracing::info!(character_id, error = %e.message, "source check failed; next interval")
+            }
+        }
+        checked += 1;
+    }
+    checked
+}
+
+/// Runs [`watch_once`] every [`WATCH_TICK`], starting one tick after
+/// startup so it never slows the first minutes of use.
+pub fn spawn_watcher(state: AppState) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut tick =
+            tokio::time::interval_at(tokio::time::Instant::now() + WATCH_TICK, WATCH_TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            watch_once(&state).await;
+        }
+    })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WatchBody {
+    pub op_id: String,
+    pub watch: bool,
+    /// Days between checks for this character, at least 1; omitted or
+    /// null uses your default (`library.check_interval_days`, 7 unless set).
+    pub check_interval_days: Option<f64>,
+}
+
+/// `POST /api/characters/{id}/watch`: turns automatic checks on or off
+/// for one character and sets its interval. Botbooru cards are never
+/// checked automatically, whatever this says.
+pub async fn set_watch(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<WatchBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    let interval = b
+        .check_interval_days
+        .map(|d| (d * sources::DAY_SECS as f64).round() as i64);
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("characters/{id}/watch"),
+        move |tx| {
+            let rev = sources::set_watch(tx, uid, id, b.watch, interval)?;
+            Ok((json!({ "id": id, "rev": rev }), Some(rev)))
+        },
+    )
+    .await
+}
