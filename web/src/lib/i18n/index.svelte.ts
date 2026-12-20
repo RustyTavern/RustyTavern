@@ -91,6 +91,23 @@ export function around<K extends Key>(key: K, slot: ParamsOf<K>, ...args: Args<K
   return at === -1 ? [text, ''] : [text.slice(0, at), text.slice(at + SLOT.length)];
 }
 
+/** One piece of a message split by `slots()`: text, or the name of a placeholder to fill with markup. */
+export type Piece<P> = { text: string; slot: null } | { text: ''; slot: P };
+
+/**
+ * A message cut at several placeholders, in the order the locale puts them,
+ * for text with more than one piece of markup (`around()` handles one).
+ */
+export function slots<K extends Key>(key: K, names: readonly ParamsOf<K>[], ...args: Args<K>): Piece<ParamsOf<K>>[] {
+  const params = { ...(args[0] as Params | undefined) } as Params;
+  names.forEach((n, i) => (params[n as string] = `\u0001${i}\u0001`));
+  const text = t(key, ...([params] as unknown as Args<K>));
+  return text.split(/\u0001(\d+)\u0001/).flatMap((part, i): Piece<ParamsOf<K>>[] => {
+    if (i % 2 === 1) return [{ text: '', slot: names[Number(part)] as ParamsOf<K> }];
+    return part ? [{ text: part, slot: null }] : [];
+  });
+}
+
 /** Numbers and dates for the current locale. Use these, never toLocale*String(). */
 export const fmt = {
   number: (n: number, opts?: Intl.NumberFormatOptions) => numberFormat(state.locale, opts).format(n),

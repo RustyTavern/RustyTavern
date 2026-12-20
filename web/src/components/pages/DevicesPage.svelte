@@ -5,6 +5,7 @@
   import { http, newOpId } from '../../lib/api/http';
   import type { Device, DeviceEvent, DeviceList, PairingCode, Reach, RevokeDevice } from '../../lib/api/types';
   import { clock, isLoopbackHost, pairLink, pairOrigin, qrShape, usableOrigin } from '../../lib/devices/pairing';
+  import { around, fmt, slots, t } from '../../lib/i18n/index.svelte';
 
   let devices = $state<Device[]>([]);
   let reach = $state<Reach | null>(null);
@@ -43,7 +44,7 @@
       if (p.op === 'paired' && pairing) {
         // The code on screen is the user's only live one, so this is it.
         pairing = null;
-        app.toast(`Paired ${p.name ?? 'a device'}.`);
+        app.toast(t('settings.devices.paired', { name: p.name ?? t('settings.devices.aDevice') }));
       }
       void load();
     });
@@ -75,7 +76,7 @@
       await navigator.clipboard.writeText(link);
       copied = true;
     } catch {
-      app.toast('Could not copy. Select the link and copy it by hand.', 'error');
+      app.toast(t('settings.devices.copyFailed'), 'error');
     }
   }
 
@@ -91,82 +92,81 @@
   }
 
   function when(secs: number): string {
-    return new Date(secs * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    return fmt.dateTime(secs * 1000);
   }
+
+  const password = $derived(around('settings.devices.localOnly.password', 'command', { command: '' }));
+  const listen = $derived(slots('settings.devices.localOnly.listen', ['command', 'env'], { command: '', env: '' }));
+  const LISTEN = { command: 'rustytavern --host 0.0.0.0', env: 'RUSTYTAVERN_HOST=0.0.0.0' } as const;
 </script>
 
 <div class="dev">
-  <h1>Paired devices</h1>
-  <p class="muted">
-    Sign a phone or tablet in to your account by scanning a QR code, with no password to type. A paired device stays signed in until you
-    unpair it, your password changes or it goes unused for 90 days.
-  </p>
+  <h1>{t('settings.devices.title')}</h1>
+  <p class="muted">{t('settings.devices.intro')}</p>
 
   {#if localOnly}
     <section class="panel" role="note">
-      <h2>A phone cannot reach RustyTavern yet</h2>
-      <p>RustyTavern is only listening on this computer (localhost), so a link in a QR code would not open on another device. To let devices on your network in:</p>
+      <h2>{t('settings.devices.localOnly.title')}</h2>
+      <p>{t('settings.devices.localOnly.about')}</p>
       <ol>
-        <li>Give every account a password: <code>rustytavern user passwd {app.me?.handle ?? 'default'}</code></li>
-        <li>Start RustyTavern listening on the network: <code>rustytavern --host 0.0.0.0</code> (or set <code>RUSTYTAVERN_HOST=0.0.0.0</code>).</li>
-        <li>Open this page again and press Pair a phone.</li>
+        <li>{password[0]}<code>rustytavern user passwd {app.me?.handle ?? 'default'}</code>{password[1]}</li>
+        <li>{#each listen as p, i (i)}{#if p.slot}<code>{LISTEN[p.slot]}</code>{:else}{p.text}{/if}{/each}</li>
+        <li>{t('settings.devices.localOnly.reopen', { button: t('settings.devices.pair') })}</li>
       </ol>
-      <p class="muted">Only do this on a network you trust. For access from outside your home, put RustyTavern behind HTTPS (Tailscale Serve or a reverse proxy).</p>
+      <p class="muted">{t('settings.devices.localOnly.trust')}</p>
     </section>
   {:else if reach}
     <section class="panel">
       {#if pairing && left > 0}
         <label class="addr">
-          Address the phone will open
-          <input type="url" bind:value={origin} placeholder="http://192.168.1.20:8800" aria-describedby="addr-help" />
+          {t('settings.devices.address')}
+          <input type="url" bind:value={origin} placeholder="http://192.168.1.20:8800" aria-describedby="addr-help" /> <!-- i18n-ignore: an example address -->
         </label>
         {#if qr}
-          <svg class="qr" viewBox={`0 0 ${qr.size} ${qr.size}`} role="img" aria-label="QR code with the pairing link" shape-rendering="crispEdges">
+          <svg class="qr" viewBox={`0 0 ${qr.size} ${qr.size}`} role="img" aria-label={t('settings.devices.qr')} shape-rendering="crispEdges">
             <rect width={qr.size} height={qr.size} fill="#fff" />
             <path d={qr.path} fill="#000" />
           </svg>
-          <p>Scan this with the phone's camera and open the link. The phone must be on the same network as this address.</p>
+          <p>{t('settings.devices.scan')}</p>
           <div class="row">
             <code class="link">{link}</code>
-            <button onclick={copy}>{copied ? 'Copied' : 'Copy link'}</button>
+            <button onclick={copy}>{copied ? t('settings.devices.copied') : t('settings.devices.copyLink')}</button>
           </div>
         {:else}
           <p id="addr-help" class="error" role="alert">
-            {origin.trim()
-              ? 'That is not an address a phone can open. Enter this computer\'s network address, like http://192.168.1.20:8800 (not localhost).'
-              : 'RustyTavern could not work out this computer\'s network address. Enter it above, like http://192.168.1.20:8800.'}
+            {origin.trim() ? t('settings.devices.badAddress') : t('settings.devices.noAddress')}
           </p>
         {/if}
-        <p class="muted" aria-live="off">The code works once and expires in {clock(left)}.</p>
+        <p class="muted" aria-live="off">{t('settings.devices.expiresIn', { time: clock(left) })}</p>
         <div class="row">
-          <button onclick={start} disabled={busy}>Make a new code</button>
-          <button onclick={() => (pairing = null)}>Done</button>
+          <button onclick={start} disabled={busy}>{t('settings.devices.newCode')}</button>
+          <button onclick={() => (pairing = null)}>{t('settings.devices.done')}</button>
         </div>
       {:else}
-        {#if pairing}<p role="status">That code expired before a device used it.</p>{/if}
+        {#if pairing}<p role="status">{t('settings.devices.expired')}</p>{/if}
         <div class="row">
-          <button class="primary" onclick={start} disabled={busy}>{pairing ? 'Make a new code' : 'Pair a phone'}</button>
+          <button class="primary" onclick={start} disabled={busy}>{pairing ? t('settings.devices.newCode') : t('settings.devices.pair')}</button>
         </div>
       {/if}
     </section>
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 
-  <h2>Devices</h2>
+  <h2>{t('settings.devices.listTitle')}</h2>
   <ul>
     {#each devices as d (d.id)}
       <li>
         <div class="who">
-          <b>{d.name}</b>{#if d.current}<span class="tag">this device</span>{/if}
-          <div class="muted small">Paired {when(d.created_at)}. Last used {when(d.last_seen_at)}.</div>
+          <b>{d.name}</b>{#if d.current}<span class="tag">{t('settings.devices.thisDevice')}</span>{/if}
+          <div class="muted small">{t('settings.devices.usage', { paired: when(d.created_at), used: when(d.last_seen_at) })}</div>
         </div>
-        <button class="danger" onclick={() => unpair(d)}>Unpair</button>
+        <button class="danger" onclick={() => unpair(d)}>{t('settings.devices.unpair')}</button>
       </li>
     {:else}
-      <li class="muted">No paired devices.</li>
+      <li class="muted">{t('settings.devices.empty')}</li>
     {/each}
   </ul>
-  <p class="muted small">Unpairing signs the device out at its next request. Devices signed in with a password are not listed here.</p>
+  <p class="muted small">{t('settings.devices.unpairAbout')}</p>
 </div>
 
 <style>

@@ -10,6 +10,7 @@
   import { ScopeSettings } from '../../lib/settings/scope.svelte';
   import { BACKEND_NAMES, isChatKind } from '../../lib/api/backends';
   import type { Connection } from '../../lib/api/types';
+  import { around, t } from '../../lib/i18n/index.svelte';
 
   interface Format {
     name: string;
@@ -24,14 +25,17 @@
     story?: string | null;
   }
 
-  const FIELDS: { key: keyof Format; label: string }[] = [
-    { key: 'system_prefix', label: 'Before the system prompt' },
-    { key: 'system_suffix', label: 'After the system prompt' },
-    { key: 'user_prefix', label: 'Before your turns' },
-    { key: 'user_suffix', label: 'After your turns' },
-    { key: 'char_prefix', label: 'Before character turns' },
-    { key: 'char_suffix', label: 'After character turns' },
-  ];
+  const FIELDS = [
+    { key: 'system_prefix', label: 'settings.promptFormat.field.systemPrefix' },
+    { key: 'system_suffix', label: 'settings.promptFormat.field.systemSuffix' },
+    { key: 'user_prefix', label: 'settings.promptFormat.field.userPrefix' },
+    { key: 'user_suffix', label: 'settings.promptFormat.field.userSuffix' },
+    { key: 'char_prefix', label: 'settings.promptFormat.field.charPrefix' },
+    { key: 'char_suffix', label: 'settings.promptFormat.field.charSuffix' },
+  ] as const satisfies readonly { key: keyof Format; label: string }[];
+  // An example of what the user types into a story layout: prompt text, not UI.
+  const STORY_EXAMPLE = '{{description}}\n{{personality}}\nScenario: {{scenario}}\n{{persona}}';
+  const STORY_FIELDS = ['{{description}}', '{{personality}}', '{{scenario}}', '{{persona}}', '{{char}}'].join(', ');
 
   const user = new ScopeSettings('user');
   let builtIn = $state<Format[]>([]);
@@ -89,9 +93,9 @@
   /** A name for an adopted template that does not clash with a built-in
    *  format or a different template of yours. */
   function adoptName(f: Format): string {
-    let name = f.name.trim() || 'imported';
+    let name = f.name.trim() || t('settings.promptFormat.imported');
     const taken = (n: string) => n === 'auto' || builtIn.some((b) => b.name === n) || (custom[n] && JSON.stringify(custom[n]) !== JSON.stringify({ ...f, name: n }));
-    if (taken(name)) name = `${name} (imported)`;
+    if (taken(name)) name = t('settings.promptFormat.importedName', { name });
     let i = 2;
     const base = name;
     while (taken(name)) name = `${base} ${i++}`;
@@ -105,7 +109,7 @@
       const name = adoptName(item.format);
       if (!custom[name] && !(await user.set('instruct_templates', { ...custom, [name]: { ...item.format, name } }))) return;
       await user.set('instruct_format', name);
-      app.toast(`"${name}" is now in your templates and in use.`);
+      app.toast(t('settings.promptFormat.adopted', { name }));
       return;
     }
     await user.set('instruct_format', value === 'auto' ? null : value);
@@ -115,7 +119,7 @@
 
   async function pickSystemPrompt(id: string) {
     const p = systemPrompts.find((x) => String(x.preset_id) === id);
-    if (p && (await user.set('system_prompt', p.content))) app.toast(`System prompt set from "${p.name}".`);
+    if (p && (await user.set('system_prompt', p.content))) app.toast(t('settings.promptFormat.systemPromptSet', { name: p.name }));
   }
 
   function startNew(from?: Format) {
@@ -129,7 +133,7 @@
     if (!draft) return;
     const name = draft.name.trim();
     if (!name || name === 'auto' || builtIn.some((f) => f.name === name)) {
-      app.toast('Pick a name that is not "auto" or a built-in format.', 'error');
+      app.toast(t('settings.promptFormat.badName'), 'error');
       return;
     }
     const f: Format = { ...draft, name, stop: stopText.split('\n').map((s) => s).filter((s) => s.length > 0) };
@@ -138,7 +142,7 @@
   }
 
   async function removeCustom(name: string) {
-    if (!confirm(`Delete the template "${name}"?`)) return;
+    if (!confirm(t('settings.promptFormat.deleteConfirm', { name }))) return;
     const next = { ...custom };
     delete next[name];
     await user.set('instruct_templates', Object.keys(next).length ? next : null);
@@ -172,70 +176,73 @@
     const a = Math.abs(m);
     return `UTC${sign}${String(Math.floor(a / 60)).padStart(2, '0')}:${String(a % 60).padStart(2, '0')}`;
   }
+
+  const chatConnText = $derived(around('settings.promptFormat.chatConnection', 'name', { name: '', backend: chatConn ? BACKEND_NAMES[chatConn.kind] : '' }));
+  const autoUses = $derived(around('settings.promptFormat.autoUses', 'format', { format: '' }));
+  const savedText = $derived(around('settings.promptFormat.saved', 'value', { value: '' }));
 </script>
 
 <div class="pf">
-  <h1>Prompt format and variables</h1>
+  <h1>{t('settings.promptFormat.title')}</h1>
 
   <section>
-    <h2>Instruct format</h2>
-    <p class="muted">How turns are wrapped for the model. Auto picks one from the model name. A character or chat can choose its own.</p>
+    <h2>{t('settings.promptFormat.instructTitle')}</h2>
+    <p class="muted">{t('settings.promptFormat.instructAbout')}</p>
     {#if chatConn}
       <p class="note" role="note">
-        Replies use <b>{chatConn.name}</b> ({BACKEND_NAMES[chatConn.kind]}), which takes the chat as messages, so the instruct format is not used.
-        It applies again with a text-completion connection, and templates can still be edited below.
+        {chatConnText[0]}<b>{chatConn.name}</b>{chatConnText[1]}
       </p>
     {/if}
     <select value={current} disabled={!!chatConn} onchange={(e) => pickFormat(e.currentTarget.value)}>
-      <option value="auto">Auto (from the model name)</option>
+      <option value="auto">{t('settings.promptFormat.auto')}</option>
       {#each builtIn as f (f.name)}<option value={f.name}>{f.name}</option>{/each}
-      {#each Object.keys(custom) as n (n)}<option value={n}>{n} (yours)</option>{/each}
+      {#each Object.keys(custom) as n (n)}<option value={n}>{t('settings.promptFormat.yours', { name: n })}</option>{/each}
       {#if imported.length}
-        <optgroup label="Imported from SillyTavern">
-          {#each imported as x (x.preset_id)}<option value={`imported:${x.preset_id}`}>{x.format.name}{x.format.story ? ' (with story layout)' : ''}</option>{/each}
+        <optgroup label={t('settings.promptFormat.importedGroup')}>
+          {#each imported as x (x.preset_id)}<option value={`imported:${x.preset_id}`}>{x.format.story ? t('settings.promptFormat.withStory', { name: x.format.name }) : x.format.name}</option>{/each}
         </optgroup>
       {/if}
     </select>
     <form class="row" onsubmit={(e) => { e.preventDefault(); loadFormats(); }}>
-      <input placeholder="Model name, to see what auto picks" bind:value={model} />
-      <button type="submit">Check</button>
-      <span class="muted">Auto uses: <b>{auto}</b></span>
+      <input placeholder={t('settings.promptFormat.modelPlaceholder')} bind:value={model} />
+      <button type="submit">{t('settings.promptFormat.check')}</button>
+      <span class="muted">{autoUses[0]}<b>{auto}</b>{autoUses[1]}</span>
     </form>
   </section>
 
   <section>
-    <h2>Your templates</h2>
-    {#if Object.keys(custom).length === 0}<p class="muted">None yet. Start from a built-in format and change what you need.</p>{/if}
+    <h2>{t('settings.promptFormat.templatesTitle')}</h2>
+    {#if Object.keys(custom).length === 0}<p class="muted">{t('settings.promptFormat.noTemplates')}</p>{/if}
     <ul>
       {#each Object.values(custom) as f (f.name)}
         <li>
           <span>{f.name}</span>
           <span class="grow"></span>
-          <button onclick={() => startNew(f)}>Edit</button>
-          <button class="danger" onclick={() => removeCustom(f.name)}>Delete</button>
+          <button onclick={() => startNew(f)}>{t('common.action.edit')}</button>
+          <button class="danger" onclick={() => removeCustom(f.name)}>{t('common.action.delete')}</button>
         </li>
       {/each}
     </ul>
     <div class="row">
-      <span class="muted">New from:</span>
+      <span class="muted">{t('settings.promptFormat.newFrom')}</span>
       {#each builtIn as f (f.name)}<button onclick={() => startNew(f)}>{f.name}</button>{/each}
     </div>
     {#if draft}
       <div class="editor">
-        <label><span>Name</span><input bind:value={draft.name} maxlength="60" /></label>
+        <label><span>{t('settings.promptFormat.name')}</span><input bind:value={draft.name} maxlength="60" /></label>
         {#each FIELDS as fld (fld.key)}
-          <label><span>{fld.label}</span><textarea rows="2" bind:value={draft[fld.key] as string}></textarea></label>
+          <label><span>{t(fld.label)}</span><textarea rows="2" bind:value={draft[fld.key] as string}></textarea></label>
         {/each}
-        <label class="check"><input type="checkbox" bind:checked={draft.names} /> Put "Name:" in front of each turn</label>
-        <label><span>Extra stop strings (one per line)</span><textarea rows="2" bind:value={stopText}></textarea></label>
+        <label class="check"><input type="checkbox" bind:checked={draft.names} /> {t('settings.promptFormat.names')}</label>
+        <label><span>{t('settings.promptFormat.stop')}</span><textarea rows="2" bind:value={stopText}></textarea></label>
         <label>
-          <span>Story layout (optional)</span>
-          <textarea rows="4" value={draft.story ?? ''} oninput={(e) => draft && (draft.story = e.currentTarget.value)} placeholder={'{{description}}\n{{personality}}\nScenario: {{scenario}}\n{{persona}}'}></textarea>
-          <small class="muted">{'{{description}}, {{personality}}, {{scenario}}, {{persona}}, {{char}} and {{user}} are filled in. A line whose fields are all empty is left out.'}</small>
+          <span>{t('settings.promptFormat.story')}</span>
+          <textarea rows="4" value={draft.story ?? ''} oninput={(e) => draft && (draft.story = e.currentTarget.value)} placeholder={STORY_EXAMPLE}></textarea>
+          <small class="muted">{t('settings.promptFormat.storyHelp', { fields: STORY_FIELDS, last: '{{user}}' })}</small>
         </label>
         <div class="row">
-          <button onclick={saveDraft}>Save template</button>
-          <button onclick={() => (draft = null)}>Cancel</button>
+          <button onclick={saveDraft}>{t('settings.promptFormat.saveTemplate')}</button>
+          <button onclick={() => (draft = null)}>{t('common.action.cancel')}</button>
         </div>
       </div>
     {/if}
@@ -243,41 +250,41 @@
 
   {#if systemPrompts.length}
     <section>
-      <h2>System prompt</h2>
-      <p class="muted">Use one of your imported SillyTavern system prompts for every chat. A preset, character or chat can still set its own on the Generation page.</p>
+      <h2>{t('settings.promptFormat.systemPromptTitle')}</h2>
+      <p class="muted">{t('settings.promptFormat.systemPromptAbout')}</p>
       <select value="" onchange={(e) => { pickSystemPrompt(e.currentTarget.value); e.currentTarget.value = ''; }}>
-        <option value="" disabled>Pick an imported system prompt ({systemPrompts.length})</option>
+        <option value="" disabled>{t('settings.promptFormat.pickSystemPrompt', { count: systemPrompts.length })}</option>
         {#each systemPrompts as p (p.preset_id)}<option value={String(p.preset_id)}>{p.name}</option>{/each}
       </select>
-      {#if systemPrompt}<p class="muted current">Now: {systemPrompt.length > 160 ? systemPrompt.slice(0, 160) + '...' : systemPrompt}</p>{/if}
+      {#if systemPrompt}<p class="muted current">{t('settings.promptFormat.systemPromptNow', { prompt: systemPrompt.length > 160 ? systemPrompt.slice(0, 160) + '...' : systemPrompt })}</p>{/if}
     </section>
   {/if}
 
   <section>
-    <h2>Time zone</h2>
-    <p class="muted">Used by {'{{time}}'}, {'{{date}}'} and {'{{weekday}}'}. This device is at {fmtOffset(browserOffset())}.</p>
+    <h2>{t('settings.promptFormat.timeZoneTitle')}</h2>
+    <p class="muted">{t('settings.promptFormat.timeZoneAbout', { time: '{{time}}', date: '{{date}}', weekday: '{{weekday}}', offset: fmtOffset(browserOffset()) })}</p>
     <div class="row">
-      <span>Saved: <b>{utc === null ? 'not set (UTC)' : fmtOffset(utc)}</b></span>
-      {#if utc !== browserOffset()}<button onclick={() => user.set('utc_offset_minutes', browserOffset())}>Use this device's</button>{/if}
+      <span>{savedText[0]}<b>{utc === null ? t('settings.promptFormat.notSet') : fmtOffset(utc)}</b>{savedText[1]}</span>
+      {#if utc !== browserOffset()}<button onclick={() => user.set('utc_offset_minutes', browserOffset())}>{t('settings.promptFormat.useDevice')}</button>{/if}
     </div>
   </section>
 
   <section>
-    <h2>Global variables</h2>
-    <p class="muted">Shared by every chat through {'{{getglobalvar::name}}'} and {'{{setglobalvar::name::value}}'}.</p>
-    {#if Object.keys(globals).length === 0}<p class="muted">None set.</p>{/if}
+    <h2>{t('settings.promptFormat.globalsTitle')}</h2>
+    <p class="muted">{t('settings.promptFormat.globalsAbout', { get: '{{getglobalvar::name}}', set: '{{setglobalvar::name::value}}' })}</p>
+    {#if Object.keys(globals).length === 0}<p class="muted">{t('settings.promptFormat.noGlobals')}</p>{/if}
     <ul>
       {#each Object.entries(globals) as [k, v] (k)}
         <li>
           <code>{k}</code><span class="grow">{String(v)}</span>
-          <button class="danger" onclick={() => removeGlobal(k)}>Remove</button>
+          <button class="danger" onclick={() => removeGlobal(k)}>{t('settings.promptFormat.remove')}</button>
         </li>
       {/each}
     </ul>
     <form class="row" onsubmit={addGlobal}>
-      <input placeholder="name" bind:value={newVar} maxlength="100" />
-      <input placeholder="value" bind:value={newVal} />
-      <button type="submit">Set</button>
+      <input placeholder={t('settings.promptFormat.varName')} bind:value={newVar} maxlength="100" />
+      <input placeholder={t('settings.promptFormat.varValue')} bind:value={newVal} />
+      <button type="submit">{t('settings.promptFormat.set')}</button>
     </form>
   </section>
 </div>

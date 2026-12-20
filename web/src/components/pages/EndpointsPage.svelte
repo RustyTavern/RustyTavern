@@ -4,6 +4,7 @@
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http, newOpId } from '../../lib/api/http';
   import type { Approval, ApproveEndpoint, RevokeEndpoint } from '../../lib/api/types';
+  import { t } from '../../lib/i18n/index.svelte';
 
   let list = $state<Approval[]>([]);
   let url = $state('');
@@ -49,26 +50,23 @@
 </script>
 
 <div class="ep">
-  <h1>Approved addresses</h1>
-  <p class="muted">
-    RustyTavern only contacts model servers and other addresses you approve here. Addresses on this computer or your
-    local network need an administrator's approval.
-  </p>
+  <h1>{t('settings.endpoints.title')}</h1>
+  <p class="muted">{t('settings.endpoints.intro')}</p>
   <form onsubmit={approve}>
-    <input type="url" placeholder="http://127.0.0.1:5001" bind:value={url} required aria-label="Address to approve" />
-    {#if app.me?.admin}<label><input type="checkbox" bind:checked={allUsers} /> For every account</label>{/if}
-    <button class="primary" disabled={busy}>Approve</button>
+    <input type="url" placeholder="http://127.0.0.1:5001" bind:value={url} required aria-label={t('settings.endpoints.address')} /> <!-- i18n-ignore: an example address -->
+    {#if app.me?.admin}<label><input type="checkbox" bind:checked={allUsers} /> {t('settings.endpoints.everyAccount')}</label>{/if}
+    <button class="primary" disabled={busy}>{t('settings.endpoints.approve')}</button>
   </form>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   <ul>
     {#each list as a (a.origin + a.all_users)}
       <li>
         <code>{a.origin}</code>
-        <span class="muted">{a.all_users ? 'everyone' : 'you'}{a.by_admin ? ', by an administrator' : ''}</span>
-        <button class="danger" onclick={() => revoke(a)}>Remove</button>
+        <span class="muted">{t(a.all_users ? (a.by_admin ? 'settings.endpoints.forEveryoneByAdmin' : 'settings.endpoints.forEveryone') : a.by_admin ? 'settings.endpoints.forYouByAdmin' : 'settings.endpoints.forYou')}</span>
+        <button class="danger" onclick={() => revoke(a)}>{t('settings.endpoints.remove')}</button>
       </li>
     {:else}
-      <li class="muted">Nothing approved yet.</li>
+      <li class="muted">{t('settings.endpoints.empty')}</li>
     {/each}
   </ul>
 </div>

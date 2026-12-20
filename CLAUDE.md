@@ -31,7 +31,7 @@ Rust stable, edition 2024: tokio, axum, rusqlite (bundled, WAL, one writer task,
 2. **Branch.** One issue per branch and PR. Parallel work in one checkout uses `git worktree`.
 3. **Build it** with tests: every storage, sync and generation rule gets one, especially conflict and crash paths (kill mid-stream, stale rev, retried `op_id`). Anything a person can click or call also gets an end-to-end test in `e2e/tests/`.
 4. **Before pushing:** `scripts/sync-main`. It merges main, renumbers your new migration, resolves the i18n baseline and runs `scripts/preflight`. The pre-push hook runs `preflight --fast`.
-5. **Open the PR** from the template (Why, What, How to test, acceptance criteria ticked), `Closes #n`. Turn on auto-merge (merge commit); `main` merges through a merge queue. Do not wait idle on CI: subscribe to the PR and end the turn.
+5. **Open the PR** from the template (Why, What, How to test, acceptance criteria ticked), `Closes #n`. Turn on auto-merge (merge commit): once the required checks pass the PR joins the merge queue, which runs them again on top of `main` and the PRs ahead of it. A PR that fails in the queue is taken out; fix it and it rejoins. Do not wait idle on CI: subscribe to the PR and end the turn.
 6. **Merge** as soon as the required checks pass. The owner has given standing approval: do not ask.
 
 Repo: `RustyTavern/RustyTavern`. `main` takes changes only through PRs merged with a merge commit; no force-pushes; `v*` tags never move. Work is tracked in GitHub issues and the RustyTavern GitHub Project.
