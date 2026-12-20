@@ -27,7 +27,7 @@ Status: design phase. Decisions marked **Proposed** in `ARCHITECTURE.md` are not
 
 - Rust stable, edition 2024. tokio, axum, rusqlite (bundled, WAL), reqwest, serde, tracing, thiserror (libraries) / anyhow (binary only), blake3, zstd, png/image, wasmtime, utoipa.
 - Frontend: Svelte 5 + TypeScript + Vite in `web/`, built and embedded into the binary. PWA, mobile first.
-- Desktop window: `rt-desktop` shell from the same binary, with a system webview (`wry`) backend and an experimental Servo backend; tray icon; `--headless` for server only.
+- Desktop window: `rt-desktop` shell from the same binary, with Servo as the default engine and the system webview (`wry`) as a fallback; tray icon; `--headless` for server only.
 - Built-in embedder: candle or ONNX Runtime with a small embedding model, downloaded on first use.
 - One SQLite writer task; reads from a pool. Schema changes only through numbered migrations in `crates/rt-store/migrations/`.
 
