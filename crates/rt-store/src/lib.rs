@@ -8,6 +8,7 @@
 
 pub mod blobs;
 mod error;
+pub mod library;
 pub mod migrate;
 pub mod ops;
 pub mod outbox;
