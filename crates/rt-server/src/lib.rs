@@ -7,6 +7,7 @@ pub mod books;
 pub mod characters;
 pub mod chats;
 pub mod connections;
+pub mod embed;
 pub mod error;
 pub mod events;
 pub mod export;
@@ -47,6 +48,8 @@ pub struct AppState {
     pub sites: std::sync::Arc<rt_library::sites::Sites>,
     /// Wakes the inbox importer when a card is queued.
     pub inbox_wake: std::sync::Arc<tokio::sync::Notify>,
+    /// The embedding model, loaded (and downloaded) on first use.
+    pub embedder: std::sync::Arc<embed::Embedder>,
 }
 
 impl AppState {
@@ -60,6 +63,7 @@ impl AppState {
             fetcher: Default::default(),
             sites: Default::default(),
             inbox_wake: Default::default(),
+            embedder: Default::default(),
         }
     }
 }
@@ -264,6 +268,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tags/merge", post(tags::merge))
         .route("/api/tags/delete", post(tags::delete))
         .route("/api/tags/rules", get(tags::rules))
+        .route("/api/tags/suggestions", get(tags::suggestions))
+        .route("/api/tags/suggestions/reject", post(tags::reject))
         .route("/api/tags/rules/{id}/remove", post(tags::remove_rule))
         .route("/api/tags/{id}/update", post(characters::update_tag))
         .route("/api/images/{hash}", get(images::original))

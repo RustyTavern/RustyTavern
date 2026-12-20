@@ -13,4 +13,5 @@ pub mod net;
 pub mod png;
 pub mod retention;
 pub mod settings;
+pub mod tag_suggest;
 pub mod tags;

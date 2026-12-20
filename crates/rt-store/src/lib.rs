@@ -12,6 +12,7 @@ pub mod chats;
 pub mod connections;
 pub mod conversation;
 pub mod documents;
+pub mod embeddings;
 pub mod endpoints;
 mod error;
 pub mod generations;
