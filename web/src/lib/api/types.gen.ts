@@ -164,7 +164,35 @@ export type CharacterList = { total: number, characters: Array<CharacterEntry>, 
 
 export type SetFavorite = { op_id: string, base_rev: number, favorite: boolean, };
 
-export type CharacterEvent = { "op": "favorite", id: number, favorite: boolean, };
+export type CharacterEvent = { "op": "created", id: number, } | { "op": "edited", id: number, } | { "op": "favorite", id: number, favorite: boolean, };
+
+export type TagEvent = { "op": "created", tag: TagInfo, } | { "op": "updated", tag: TagInfo, } | { "op": "assigned", tag_id: number, characters: Array<number>, } | { "op": "unassigned", tag_id: number, characters: Array<number>, };
+
+export type VersionInfo = { id: number, name: string, image: string | null, 
+/**
+ * Why it was saved: import, create, edit, restore, image.
+ */
+reason: string, created_at: number, };
+
+export type CharacterView = { id: number, rev: number, favorite: boolean, version_id: number, spec: string, image: string | null, animated: boolean, 
+/**
+ * The card's character fields (`data` for V2 and V3).
+ */
+fields: Record<string, unknown>, tags: Array<number>, versions: Array<VersionInfo>, };
+
+export type EditCharacter = { op_id: string, base_rev: number, fields: Record<string, unknown>, };
+
+export type NewCharacter = { op_id: string, fields: Record<string, unknown>, };
+
+export type RestoreVersion = { op_id: string, base_rev: number, version_id: number, };
+
+export type CharacterCreated = { id: number, rev: number, name?: string, };
+
+export type NewTag = { op_id: string, name: string, folder: boolean, color: string | null, color2: string | null, };
+
+export type UpdateTag = { op_id: string, base_rev: number, name?: string, folder?: boolean, color?: string | null, color2?: string | null, };
+
+export type AssignTag = { op_id: string, tag_id: number, character_ids: Array<number>, add: boolean, };
 
 export type GenerateKind = "new" | "swipe" | "continue" | "impersonate";
 
@@ -245,7 +273,7 @@ body: unknown, };
 
 export type Typing = { name: string, active: boolean, };
 
-export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" };
+export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, };
 
 export type TabSet = { tabs: Array<TabTarget>, 
 /**

@@ -20,6 +20,8 @@ pub enum TabTarget {
     Trash,
     Endpoints,
     Connections,
+    /// The editor for one character.
+    Character { id: i64 },
 }
 
 impl TabTarget {
@@ -31,6 +33,7 @@ impl TabTarget {
             TabTarget::Trash => "trash".into(),
             TabTarget::Endpoints => "endpoints".into(),
             TabTarget::Connections => "connections".into(),
+            TabTarget::Character { id } => format!("character:{id}"),
         }
     }
 }

@@ -587,7 +587,120 @@ pub struct SetFavorite {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum CharacterEvent {
+    Created { id: i64 },
+    Edited { id: i64 },
     Favorite { id: i64, favorite: bool },
+}
+
+/// Payload of a `tag` sync event.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum TagEvent {
+    Created { tag: TagInfo },
+    Updated { tag: TagInfo },
+    Assigned { tag_id: i64, characters: Vec<i64> },
+    Unassigned { tag_id: i64, characters: Vec<i64> },
+}
+
+/// One saved version of a card.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct VersionInfo {
+    pub id: i64,
+    pub name: String,
+    pub image: Option<String>,
+    /// Why it was saved: import, create, edit, restore, image.
+    pub reason: String,
+    pub created_at: i64,
+}
+
+/// `GET /api/characters/{id}`: a character opened in the editor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CharacterView {
+    pub id: i64,
+    pub rev: i64,
+    pub favorite: bool,
+    pub version_id: i64,
+    pub spec: String,
+    pub image: Option<String>,
+    pub animated: bool,
+    /// The card's character fields (`data` for V2 and V3).
+    #[ts(type = "Record<string, unknown>")]
+    pub fields: serde_json::Map<String, serde_json::Value>,
+    pub tags: Vec<i64>,
+    pub versions: Vec<VersionInfo>,
+}
+
+/// `POST /api/characters/{id}/update`. A `null` field removes the key.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct EditCharacter {
+    pub op_id: String,
+    pub base_rev: i64,
+    #[ts(type = "Record<string, unknown>")]
+    pub fields: serde_json::Map<String, serde_json::Value>,
+}
+
+/// `POST /api/characters`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct NewCharacter {
+    pub op_id: String,
+    #[ts(type = "Record<string, unknown>")]
+    pub fields: serde_json::Map<String, serde_json::Value>,
+}
+
+/// `POST /api/characters/{id}/restore`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct RestoreVersion {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub version_id: i64,
+}
+
+/// `POST /api/characters` and `/import` answer with the new character.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CharacterCreated {
+    pub id: i64,
+    pub rev: i64,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// `POST /api/tags`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct NewTag {
+    pub op_id: String,
+    pub name: String,
+    pub folder: bool,
+    pub color: Option<String>,
+    pub color2: Option<String>,
+}
+
+/// `POST /api/tags/{id}/update`. A field left out is kept; a `null` color clears it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct UpdateTag {
+    pub op_id: String,
+    pub base_rev: i64,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<bool>,
+    #[ts(optional, as = "Option<Option<String>>")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<Option<String>>,
+    #[ts(optional, as = "Option<Option<String>>")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color2: Option<Option<String>>,
+}
+
+/// `POST /api/tags/assign`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct AssignTag {
+    pub op_id: String,
+    pub tag_id: i64,
+    pub character_ids: Vec<i64>,
+    pub add: bool,
 }
 
 // ---- generation -----------------------------------------------------------

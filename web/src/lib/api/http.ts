@@ -75,13 +75,14 @@ export interface RequestOptions {
 async function request<T>(method: string, path: string, body?: unknown, opts: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { accept: 'application/json', [DEVICE_HEADER]: deviceName };
   if (method !== 'GET' && method !== 'HEAD') headers[CSRF_HEADER] = '1';
-  if (body !== undefined) headers['content-type'] = 'application/json';
+  const raw = body instanceof Blob;
+  if (body !== undefined) headers['content-type'] = raw ? body.type || 'application/octet-stream' : 'application/json';
   let res: Response;
   try {
     res = await fetch(path, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
       credentials: 'same-origin',
       signal: opts.signal,
     });
@@ -127,6 +128,8 @@ function fallbackError(status: number): ApiErrorBody {
 export const http = {
   get: <T>(path: string, opts?: RequestOptions) => request<T>('GET', path, undefined, opts),
   post: <T>(path: string, body: unknown, opts?: RequestOptions) => request<T>('POST', path, body, opts),
+  /** Sends a file as the raw request body (card import, avatar upload). */
+  upload: <T>(path: string, file: Blob, opts?: RequestOptions) => request<T>('POST', path, file, opts),
 };
 
 /** Builds a query string, skipping undefined values. */

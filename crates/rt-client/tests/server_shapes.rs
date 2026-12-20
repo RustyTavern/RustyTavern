@@ -196,3 +196,29 @@ fn character_list_parses() {
     let c: api::TagInfo = round_trip(&t);
     assert_eq!(c.kind, api::TagKind::Folder);
 }
+
+#[test]
+fn character_view_parses() {
+    let mut fields = serde_json::Map::new();
+    fields.insert("name".into(), "Ava".into());
+    let v = rt_store::library::CharacterView {
+        id: 1,
+        rev: 2,
+        favorite: false,
+        version_id: 3,
+        spec: "chara_card_v2".into(),
+        image: None,
+        animated: false,
+        fields,
+        tags: vec![],
+        versions: vec![rt_store::library::VersionInfo {
+            id: 3,
+            name: "Ava".into(),
+            image: None,
+            reason: "import".into(),
+            created_at: 1,
+        }],
+    };
+    let c: api::CharacterView = round_trip(&v);
+    assert_eq!(c.versions.len(), 1);
+}

@@ -1,8 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The character index, loaded once and kept current by `character` events.
+// The character index, loaded once and kept current by `character` and
+// `tag` events. Edits go to the server as operations; the index follows the
+// events, so every tab and device ends up the same.
 
-import { ApiError, http, newOpId } from '../api/http';
-import type { CharacterEntry, CharacterEvent, CharacterList, Created, Rev, SetFavorite, TagInfo } from '../api/types';
+import { ApiError, http, newOpId, qs } from '../api/http';
+import type {
+  AssignTag,
+  CharacterCreated,
+  CharacterEntry,
+  CharacterEvent,
+  CharacterList,
+  CharacterView,
+  Created,
+  NewTag,
+  Rev,
+  SetFavorite,
+  TagEvent,
+  TagInfo,
+  UpdateTag,
+} from '../api/types';
 
 export class Library {
   characters = $state<CharacterEntry[]>([]);
@@ -35,9 +51,76 @@ export class Library {
     return this.characters.find((c) => c.id === id);
   }
 
+  tag(id: number): TagInfo | undefined {
+    return this.tags.find((t) => t.id === id);
+  }
+
   applyEvent(e: CharacterEvent): void {
-    const c = this.byId(e.id);
-    if (c && e.op === 'favorite') c.favorite = e.favorite;
+    if (!this.loaded) return;
+    if (e.op === 'favorite') {
+      const c = this.byId(e.id);
+      if (c) c.favorite = e.favorite;
+    } else {
+      void this.refresh(e.id);
+    }
+  }
+
+  applyTagEvent(e: TagEvent): void {
+    if (!this.loaded) return;
+    if (e.op === 'created' || e.op === 'updated') {
+      const i = this.tags.findIndex((t) => t.id === e.tag.id);
+      if (i >= 0) this.tags[i] = e.tag;
+      else this.tags.push(e.tag);
+      return;
+    }
+    const add = e.op === 'assigned';
+    for (const id of e.characters) {
+      const c = this.byId(id);
+      if (!c) continue;
+      const has = c.tags.includes(e.tag_id);
+      if (add && !has) c.tags.push(e.tag_id);
+      if (!add && has) c.tags = c.tags.filter((t) => t !== e.tag_id);
+    }
+  }
+
+  /** A tag was moved to the trash: drop it from the chips and the cards. */
+  forgetTag(id: number): void {
+    this.tags = this.tags.filter((t) => t.id !== id);
+    for (const c of this.characters) if (c.tags.includes(id)) c.tags = c.tags.filter((t) => t !== id);
+  }
+
+  /** Re-reads one character after it changed, without reloading the index. */
+  async refresh(id: number): Promise<void> {
+    let v: CharacterView;
+    try {
+      v = await http.get<CharacterView>(`/api/characters/${id}`);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) this.characters = this.characters.filter((c) => c.id !== id);
+      return;
+    }
+    const entry = this.byId(id);
+    const name = typeof v.fields.name === 'string' ? v.fields.name : 'Unnamed';
+    const creator = typeof v.fields.creator === 'string' && v.fields.creator ? v.fields.creator : null;
+    if (entry) {
+      Object.assign(entry, { name, creator, image: v.image, animated: v.animated, favorite: v.favorite, tags: v.tags, rev: v.rev });
+      entry.updated_at = Math.floor(Date.now() / 1000);
+    } else {
+      const now = Math.floor(Date.now() / 1000);
+      this.characters.push({
+        id,
+        name,
+        creator,
+        image: v.image,
+        animated: v.animated,
+        favorite: v.favorite,
+        tags: v.tags,
+        chats: 0,
+        last_chat_at: null,
+        created_at: now,
+        updated_at: now,
+        rev: v.rev,
+      });
+    }
   }
 
   async setFavorite(c: CharacterEntry, favorite: boolean): Promise<void> {
@@ -60,6 +143,44 @@ export class Library {
     c.chats += 1;
     c.last_chat_at = Math.floor(Date.now() / 1000);
     return r.chat_id;
+  }
+
+  async create(name: string): Promise<number> {
+    const r = await http.post<CharacterCreated>('/api/characters', { op_id: newOpId(), fields: { name } });
+    await this.refresh(r.id);
+    return r.id;
+  }
+
+  /** Imports one card file (PNG, JSON or CHARX). */
+  async importFile(file: File): Promise<CharacterCreated> {
+    const r = await http.upload<CharacterCreated>('/api/characters/import' + qs({ op_id: newOpId() }), file);
+    await this.refresh(r.id);
+    return r;
+  }
+
+  async createTag(name: string, folder = false): Promise<TagInfo> {
+    const body: NewTag = { op_id: newOpId(), name, folder, color: null, color2: null };
+    const t = await http.post<TagInfo>('/api/tags', body);
+    if (!this.tag(t.id)) this.tags.push(t);
+    return t;
+  }
+
+  async updateTag(t: TagInfo, patch: Omit<UpdateTag, 'op_id' | 'base_rev'>): Promise<void> {
+    const body: UpdateTag = { op_id: newOpId(), base_rev: t.rev, ...patch };
+    try {
+      const next = await http.post<TagInfo>(`/api/tags/${t.id}/update`, body);
+      const i = this.tags.findIndex((x) => x.id === t.id);
+      if (i >= 0) this.tags[i] = next;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict') await this.load();
+      throw e;
+    }
+  }
+
+  async assign(tagId: number, characterIds: number[], add: boolean): Promise<void> {
+    const body: AssignTag = { op_id: newOpId(), tag_id: tagId, character_ids: characterIds, add };
+    await http.post('/api/tags/assign', body);
+    this.applyTagEvent({ op: add ? 'assigned' : 'unassigned', tag_id: tagId, characters: characterIds });
   }
 }
 
