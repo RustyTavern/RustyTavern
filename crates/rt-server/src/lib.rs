@@ -230,6 +230,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/inbox/token", post(inbox::new_inbox_token))
         .route("/api/sources/suggest", get(sources::suggest))
         .route("/api/sources/link", post(sources::link))
+        .route("/api/characters/{id}/source-matches", get(sources::matches))
         .route("/api/characters/{id}/check", post(updates::check))
         .route("/api/characters/{id}/remote-update", get(updates::get_one))
         .route(

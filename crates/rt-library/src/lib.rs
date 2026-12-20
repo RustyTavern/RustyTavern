@@ -12,6 +12,7 @@
 //! - Bodies are capped, so a wrong link cannot fill memory.
 
 pub mod fetch;
+pub mod fuzzy;
 pub mod pace;
 pub mod sites;
 pub mod source;

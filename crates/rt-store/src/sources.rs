@@ -627,3 +627,27 @@ pub fn link_existing(
     }
     Ok(n == 1)
 }
+
+/// One character's name and current card JSON, if it has no source yet.
+/// `None` when it is linked already; not found when it is not the user's.
+pub fn unlinked_card(
+    conn: &Connection,
+    user_id: i64,
+    id: i64,
+) -> Result<Option<(String, Vec<u8>)>> {
+    let row: Option<(String, Vec<u8>, bool)> = conn
+        .query_row(
+            "SELECT v.name, v.card_json,
+                    EXISTS (SELECT 1 FROM sources s WHERE s.character_id = c.id)
+             FROM characters c JOIN card_versions v ON v.id = c.current_version_id
+             WHERE c.id = ?1 AND c.user_id = ?2 AND c.deleted_at IS NULL",
+            params![id, user_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    match row {
+        None => Err(StoreError::NotFound(format!("Character {id}"))),
+        Some((_, _, true)) => Ok(None),
+        Some((name, json, false)) => Ok(Some((name, decompress(&json)?))),
+    }
+}
