@@ -24,7 +24,7 @@ import type {
 } from './api/types';
 import { allChats, chatState, chatsWithCharacter, forgetChat, knownChat } from './chat/chat.svelte';
 import { queue } from './chat/generation.svelte';
-import { library } from './library/library.svelte';
+import { library, type TagRuleEvent } from './library/library.svelte';
 import { EventClient, type ConnState } from './sync/events';
 import { outbox } from './sync/outbox';
 import * as tabs from './tabs';
@@ -249,7 +249,7 @@ class App {
         break;
       }
       case 'tag': {
-        library.applyTagEvent(e.payload as TagEvent);
+        library.applyTagEvent(e.payload as TagEvent | TagRuleEvent);
         break;
       }
       case 'generation_text': {
