@@ -195,7 +195,12 @@ url: string, last_checked: number | null, check_interval: number | null, watch: 
 /**
  * Set when the link stopped working; it is flagged, never removed.
  */
-broken_since: number | null, last_error: string | null, };
+broken_since: number | null, last_error: string | null, 
+/**
+ * An update from the source waiting for you
+ * (`GET /api/characters/{id}/remote-update`).
+ */
+update_id: number | null, };
 
 export type ImportUrl = { op_id: string, url: string, 
 /**
@@ -206,6 +211,46 @@ allow_duplicate?: boolean, };
 export type ImportedByUrl = { id: number, existing: boolean, rev?: number, name?: string, };
 
 export type SourceLookup = { kind: string, remote_id: string, character_id: number | null, };
+
+export type UpdateCheck = { 
+/**
+ * `unchanged`, `update` or `gone`.
+ */
+status: string, };
+
+export type FieldUpdate = { field: string, 
+/**
+ * `added`, `removed` or `changed`.
+ */
+change: string, current: unknown, new: unknown, };
+
+export type FieldChange = { field: string, change: string, };
+
+export type RemoteUpdate = { id: number, found_at: number, remote_updated: string | null, name: unknown, 
+/**
+ * What changed at the source, with your current value and the new one.
+ */
+changes: Array<FieldUpdate>, 
+/**
+ * What you changed since the last sync.
+ */
+yours: Array<FieldChange>, 
+/**
+ * Fields both sides changed: offer to keep yours.
+ */
+conflicts: Array<string>, image_changed: boolean, image_hash: string | null, };
+
+export type RemoteUpdateView = { update: RemoteUpdate | null, };
+
+export type AcceptUpdate = { op_id: string, base_rev: number, update_id: number, 
+/**
+ * Fields to keep as they are now.
+ */
+keep: Array<string>, keep_image: boolean, };
+
+export type DismissUpdate = { op_id: string, update_id: number, };
+
+export type PendingUpdate = { character_id: number, update_id: number, found_at: number, };
 
 export type CharacterEvent = { "op": "created", id: number, } | { "op": "edited", id: number, } | { "op": "favorite", id: number, favorite: boolean, };
 
