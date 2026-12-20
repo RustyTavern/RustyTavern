@@ -25,5 +25,6 @@ export const terms = {
     regenerateHelp: 'Write the last reply again as a new swipe.',
     commandUsage: '/swipe [left|right|new|number]',
     commandHelp: 'Show another swipe of the last reply. With nothing after it, the next one.',
+    keyHelp: 'Previous or next swipe of the last reply; → past the last asks for a new one',
   },
 } as const;

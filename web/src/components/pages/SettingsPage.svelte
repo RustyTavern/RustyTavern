@@ -5,6 +5,7 @@
   import { app } from '../../lib/app.svelte';
   import { unread } from '../../lib/chat/unread.svelte';
   import RangeField from '../ui/RangeField.svelte';
+  import { around, t } from '../../lib/i18n/index.svelte';
 
   const FONT_KEY = 'rt.chat_font_size';
   let fontSize = $state(Number(localStorage.getItem(FONT_KEY)) || 15);
@@ -17,92 +18,100 @@
   let notifyNote = $state('');
   async function toggleNotify(on: boolean) {
     const now = await unread.setNotify(on);
-    notifyNote = on && !now ? 'The browser did not allow notifications. Allow them for this site in the browser settings, then turn this on again.' : '';
+    notifyNote = on && !now ? t('settings.page.replies.refused') : '';
   }
 
+  const emptyBox = $derived(around('settings.page.keys.inEmptyBox', 'keys', { keys: '' }));
+  const inEditor = $derived(around('settings.page.keys.inEditor', 'keys', { keys: '' }));
+  const checkEvery = $derived(around('settings.page.library.checkEvery', 'input', { input: '' }));
+  const signedIn = $derived(
+    app.me?.admin
+      ? around('settings.page.account.signedInAdmin', 'handle', { handle: '' })
+      : around('settings.page.account.signedIn', 'handle', { handle: '' }),
+  );
 </script>
 
 <div class="settings">
-  <h1>Settings</h1>
+  <h1>{t('settings.page.title')}</h1>
 
   <section>
-    <h2>Tabs</h2>
-    <p class="muted">In-app tabs keep every chat in one page and use the least memory. Browser tabs open each chat in its own browser tab. The desktop window always uses in-app tabs.</p>
-    <label class="opt"><input type="radio" name="tabmode" checked={app.tabMode === 'in_app'} onchange={() => app.setUserSetting('ui.tab_mode', 'in_app')} /> In-app tabs</label>
-    <label class="opt"><input type="radio" name="tabmode" checked={app.tabMode === 'browser'} onchange={() => app.setUserSetting('ui.tab_mode', 'browser')} /> Browser tabs</label>
+    <h2>{t('settings.page.tabs.title')}</h2>
+    <p class="muted">{t('settings.page.tabs.about')}</p>
+    <label class="opt"><input type="radio" name="tabmode" checked={app.tabMode === 'in_app'} onchange={() => app.setUserSetting('ui.tab_mode', 'in_app')} /> {t('settings.page.tabs.inApp')}</label>
+    <label class="opt"><input type="radio" name="tabmode" checked={app.tabMode === 'browser'} onchange={() => app.setUserSetting('ui.tab_mode', 'browser')} /> {t('settings.page.tabs.browser')}</label>
   </section>
 
   <section>
-    <h2>Display on this device</h2>
-    <RangeField label="Chat text size" bind:value={fontSize} min={11} max={24} step={1} unit="px" onchange={applyFont} />
+    <h2>{t('settings.page.display.title')}</h2>
+    <RangeField label={t('settings.page.display.fontSize')} bind:value={fontSize} min={11} max={24} step={1} unit="px" onchange={applyFont} />
   </section>
 
   <section>
-    <h2>New replies</h2>
-    <p class="muted">A reply that finishes in a chat you are not looking at gets a dot in the chat list and on its tab until you open it, and a note at the bottom of the screen.</p>
+    <h2>{t('settings.page.replies.title')}</h2>
+    <p class="muted">{t('settings.page.replies.about')}</p>
     {#if unread.notifySupported}
       <label class="opt">
         <input type="checkbox" checked={unread.notify} disabled={unread.notifyBlocked && !unread.notify} onchange={(e) => toggleNotify(e.currentTarget.checked)} />
-        Also show a desktop notification while RustyTavern is in the background (this device)
+        {t('settings.page.replies.notify')}
       </label>
-      {#if unread.notifyBlocked}<p class="muted small">Notifications are blocked for this site. Allow them in the browser settings to use this.</p>{/if}
+      {#if unread.notifyBlocked}<p class="muted small">{t('settings.page.replies.blocked')}</p>{/if}
       {#if notifyNote}<p class="error small">{notifyNote}</p>{/if}
     {/if}
   </section>
 
   <section>
-    <h2>Keys and the back button</h2>
-    <p class="muted">On a phone, back closes the open menu or dialog, then goes from a chat to the chat list, and only then leaves RustyTavern.</p>
+    <h2>{t('settings.page.keys.title')}</h2>
+    <p class="muted">{t('settings.page.keys.back')}</p>
     <dl class="keys">
-      <dt><kbd>Esc</kbd></dt><dd>Close the open menu or dialog</dd>
-      <dt><kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd></dt><dd>Send / new line (phones: the Send button sends)</dd>
-      <dt><kbd>↑</kbd> in an empty message box</dt><dd>Edit your last message</dd>
-      <dt><kbd>←</kbd> <kbd>→</kbd> in an empty message box</dt><dd>Previous or next swipe of the last reply; → past the last asks for a new one</dd>
-      <dt><kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd></dt><dd>Go to tab 1 to 8; 9 is the last tab</dd>
-      <dt><kbd>/</kbd></dt><dd>Search chats</dd>
-      <dt><kbd>Ctrl</kbd>+<kbd>S</kbd> in the character editor</dt><dd>Save</dd>
+      <dt><kbd>Esc</kbd></dt><dd>{t('settings.page.keys.escape')}</dd>
+      <dt><kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd></dt><dd>{t('settings.page.keys.enter')}</dd>
+      <dt>{emptyBox[0]}<kbd>↑</kbd>{emptyBox[1]}</dt><dd>{t('settings.page.keys.editLast')}</dd>
+      <dt>{emptyBox[0]}<kbd>←</kbd> <kbd>→</kbd>{emptyBox[1]}</dt><dd>{t('terms.swipe.keyHelp')}</dd>
+      <dt><kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd></dt><dd>{t('settings.page.keys.tabs')}</dd>
+      <dt><kbd>/</kbd></dt><dd>{t('settings.page.keys.search')}</dd>
+      <dt>{inEditor[0]}<kbd>Ctrl</kbd>+<kbd>S</kbd>{inEditor[1]}</dt><dd>{t('settings.page.keys.save')}</dd>
     </dl>
   </section>
 
   <section>
-    <h2>Connections</h2>
-    <p class="muted">The KoboldCpp or Ollama servers that write replies.</p>
+    <h2>{t('settings.page.connections.title')}</h2>
+    <p class="muted">{t('settings.page.connections.about')}</p>
     <div class="row">
-      <button onclick={() => app.open({ kind: 'connections' })}>Connections…</button>
-      <button onclick={() => app.open({ kind: 'endpoints' })}>Approved addresses…</button>
+      <button onclick={() => app.open({ kind: 'connections' })}>{t('settings.page.connections.open')}</button>
+      <button onclick={() => app.open({ kind: 'endpoints' })}>{t('settings.page.connections.endpoints')}</button>
     </div>
   </section>
 
   <section>
-    <h2>Writing replies</h2>
-    <p class="muted">Samplers, reply length and presets; how prompts are laid out; World Info; who you are in chats.</p>
+    <h2>{t('settings.page.writing.title')}</h2>
+    <p class="muted">{t('settings.page.writing.about')}</p>
     <div class="row">
-      <button onclick={() => app.open({ kind: 'generation' })}>Generation and presets…</button>
-      <button onclick={() => app.open({ kind: 'prompt_format' })}>Prompt format and variables…</button>
-      <button onclick={() => app.open({ kind: 'world_info' })}>World Info…</button>
-      <button onclick={() => app.open({ kind: 'personas' })}>Personas…</button>
+      <button onclick={() => app.open({ kind: 'generation' })}>{t('settings.page.writing.generation')}</button>
+      <button onclick={() => app.open({ kind: 'prompt_format' })}>{t('settings.page.writing.promptFormat')}</button>
+      <button onclick={() => app.open({ kind: 'world_info' })}>{t('settings.page.writing.worldInfo')}</button>
+      <button onclick={() => app.open({ kind: 'personas' })}>{t('settings.page.writing.personas')}</button>
     </div>
   </section>
 
   <section>
-    <h2>Search</h2>
+    <h2>{t('settings.page.search.title')}</h2>
     <label class="opt">
       <input type="checkbox" checked={app.userSettings['search.meaning']?.value === true} onchange={(e) => app.setUserSetting('search.meaning', e.currentTarget.checked)} />
-      Search by meaning
+      {t('settings.page.search.meaning')}
     </label>
-    <p class="muted">Finds messages about something even when they use other words. Turning it on downloads a model of about 130 MB once, then prepares your messages in the background, behind chat replies.</p>
-    <div class="row"><button onclick={() => app.open({ kind: 'search' })}>Open search</button><span class="muted">It shows how far the preparing has got.</span></div>
+    <p class="muted">{t('settings.page.search.about')}</p>
+    <div class="row"><button onclick={() => app.open({ kind: 'search' })}>{t('settings.page.search.open')}</button><span class="muted">{t('settings.page.search.progress')}</span></div>
   </section>
 
   <section>
-    <h2>Character library</h2>
+    <h2>{t('settings.page.library.title')}</h2>
     <label class="opt">
       <input type="checkbox" checked={app.userSettings['library.follow_latest']?.value === true} onchange={(e) => app.setUserSetting('library.follow_latest', e.currentTarget.checked)} />
-      New chats follow the newest version of a card
+      {t('settings.page.library.followLatest')}
     </label>
-    <p class="muted">Off: a chat keeps the card as it was when the chat started, and shows when a newer version is available. Each character can override this in its editor.</p>
+    <p class="muted">{t('settings.page.library.followAbout')}</p>
     <label class="opt">
-      Check linked cards for updates every
+      {checkEvery[0]}
       <input
         type="number"
         min="1"
@@ -114,11 +123,11 @@
           if (Number.isFinite(v) && v >= 1) void app.setUserSetting('library.check_interval_days', v);
         }}
       />
-      days
+      {checkEvery[1]}
     </label>
-    <p class="muted">Covers cards from Chub, RisuRealm and plain links. Botbooru cards are never checked automatically; open one and press Check for updates. Each card can change its own interval or turn checks off.</p>
-    <div class="row"><button onclick={() => app.open({ kind: 'cleanup' })}>Clean up chats and characters…</button></div>
-    <p class="muted">Find empty, tiny and copied chats and characters imported twice, and move them to the trash.</p>
+    <p class="muted">{t('settings.page.library.checkAbout')}</p>
+    <div class="row"><button onclick={() => app.open({ kind: 'cleanup' })}>{t('settings.page.library.cleanup')}</button></div>
+    <p class="muted">{t('settings.page.library.cleanupAbout')}</p>
   </section>
 
   <JsonlSection />
@@ -127,20 +136,20 @@
 
   {#if app.me?.admin}
     <section>
-      <h2>Server</h2>
-      <div class="row"><button onclick={() => app.open({ kind: 'admin' })}>Server administration…</button></div>
-      <p class="muted">Accounts, storage, backups, background work and the image archive.</p>
+      <h2>{t('settings.page.server.title')}</h2>
+      <div class="row"><button onclick={() => app.open({ kind: 'admin' })}>{t('settings.page.server.admin')}</button></div>
+      <p class="muted">{t('settings.page.server.about')}</p>
     </section>
   {/if}
 
   <section>
-    <h2>Account</h2>
-    <p>Signed in as <b>{app.me?.handle}</b>{app.me?.admin ? ' (administrator)' : ''}.</p>
+    <h2>{t('settings.page.account.title')}</h2>
+    <p>{signedIn[0]}<b>{app.me?.handle}</b>{signedIn[1]}</p>
     <div class="row">
-      <button onclick={() => app.open({ kind: 'devices' })}>Paired devices…</button>
-      <button onclick={() => app.logout()}>Log out</button>
+      <button onclick={() => app.open({ kind: 'devices' })}>{t('settings.page.account.devices')}</button>
+      <button onclick={() => app.logout()}>{t('settings.page.account.logOut')}</button>
     </div>
-    <p class="muted">Pair a phone by scanning a QR code, and unpair devices you no longer use. Logging out on a paired device unpairs it.</p>
+    <p class="muted">{t('settings.page.account.about')}</p>
   </section>
 </div>
 

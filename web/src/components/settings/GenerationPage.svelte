@@ -7,6 +7,7 @@
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId } from '../../lib/api/http';
   import { ScopeSettings, num } from '../../lib/settings/scope.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
 
   interface Preset {
     id: number;
@@ -17,28 +18,28 @@
   }
 
   /** Neutral sampler names; the server maps them for each backend. */
-  const SAMPLERS: { key: string; label: string; hint: string; step: number }[] = [
-    { key: 'temperature', label: 'Temperature', hint: 'Higher is more varied. 0.7 to 1.2 is common.', step: 0.01 },
-    { key: 'min_p', label: 'Min P', hint: 'Drops tokens far less likely than the best one. 0.05 is common.', step: 0.01 },
-    { key: 'top_p', label: 'Top P', hint: '1 turns it off.', step: 0.01 },
-    { key: 'top_k', label: 'Top K', hint: '0 turns it off.', step: 1 },
-    { key: 'typical_p', label: 'Typical P', hint: '1 turns it off.', step: 0.01 },
-    { key: 'tfs', label: 'Tail free sampling', hint: '1 turns it off.', step: 0.01 },
-    { key: 'top_a', label: 'Top A', hint: '0 turns it off.', step: 0.01 },
-    { key: 'rep_pen', label: 'Repetition penalty', hint: '1 turns it off. 1.05 to 1.15 is common.', step: 0.01 },
-    { key: 'rep_pen_range', label: 'Repetition penalty range', hint: 'Tokens looked back at.', step: 1 },
-    { key: 'presence_penalty', label: 'Presence penalty', hint: '', step: 0.01 },
-    { key: 'frequency_penalty', label: 'Frequency penalty', hint: '', step: 0.01 },
-    { key: 'dry_multiplier', label: 'DRY multiplier', hint: '0 turns DRY off. 0.8 is common.', step: 0.01 },
-    { key: 'dry_base', label: 'DRY base', hint: '', step: 0.01 },
-    { key: 'dry_allowed_length', label: 'DRY allowed length', hint: '', step: 1 },
-    { key: 'xtc_threshold', label: 'XTC threshold', hint: '', step: 0.01 },
-    { key: 'xtc_probability', label: 'XTC probability', hint: '0 turns XTC off.', step: 0.01 },
-    { key: 'mirostat', label: 'Mirostat mode', hint: '0 off, 1 or 2 on.', step: 1 },
-    { key: 'mirostat_tau', label: 'Mirostat tau', hint: '', step: 0.01 },
-    { key: 'mirostat_eta', label: 'Mirostat eta', hint: '', step: 0.01 },
-    { key: 'seed', label: 'Seed', hint: 'Empty or -1 is random.', step: 1 },
-  ];
+  const SAMPLERS = [
+    { key: 'temperature', label: 'settings.generation.sampler.temperature', hint: 'settings.generation.hint.temperature', step: 0.01 },
+    { key: 'min_p', label: 'settings.generation.sampler.minP', hint: 'settings.generation.hint.minP', step: 0.01 },
+    { key: 'top_p', label: 'settings.generation.sampler.topP', hint: 'settings.generation.hint.oneOff', step: 0.01 },
+    { key: 'top_k', label: 'settings.generation.sampler.topK', hint: 'settings.generation.hint.zeroOff', step: 1 },
+    { key: 'typical_p', label: 'settings.generation.sampler.typicalP', hint: 'settings.generation.hint.oneOff', step: 0.01 },
+    { key: 'tfs', label: 'settings.generation.sampler.tfs', hint: 'settings.generation.hint.oneOff', step: 0.01 },
+    { key: 'top_a', label: 'settings.generation.sampler.topA', hint: 'settings.generation.hint.zeroOff', step: 0.01 },
+    { key: 'rep_pen', label: 'settings.generation.sampler.repPen', hint: 'settings.generation.hint.repPen', step: 0.01 },
+    { key: 'rep_pen_range', label: 'settings.generation.sampler.repPenRange', hint: 'settings.generation.hint.repPenRange', step: 1 },
+    { key: 'presence_penalty', label: 'settings.generation.sampler.presencePenalty', hint: null, step: 0.01 },
+    { key: 'frequency_penalty', label: 'settings.generation.sampler.frequencyPenalty', hint: null, step: 0.01 },
+    { key: 'dry_multiplier', label: 'settings.generation.sampler.dryMultiplier', hint: 'settings.generation.hint.dryMultiplier', step: 0.01 },
+    { key: 'dry_base', label: 'settings.generation.sampler.dryBase', hint: null, step: 0.01 },
+    { key: 'dry_allowed_length', label: 'settings.generation.sampler.dryAllowedLength', hint: null, step: 1 },
+    { key: 'xtc_threshold', label: 'settings.generation.sampler.xtcThreshold', hint: null, step: 0.01 },
+    { key: 'xtc_probability', label: 'settings.generation.sampler.xtcProbability', hint: 'settings.generation.hint.xtcProbability', step: 0.01 },
+    { key: 'mirostat', label: 'settings.generation.sampler.mirostat', hint: 'settings.generation.hint.mirostat', step: 1 },
+    { key: 'mirostat_tau', label: 'settings.generation.sampler.mirostatTau', hint: null, step: 0.01 },
+    { key: 'mirostat_eta', label: 'settings.generation.sampler.mirostatEta', hint: null, step: 0.01 },
+    { key: 'seed', label: 'settings.generation.sampler.seed', hint: 'settings.generation.hint.seed', step: 1 },
+  ] as const;
 
   let presets = $state<Preset[]>([]);
   let editing = $state('user');
@@ -97,7 +98,8 @@
   }
 
   async function create(copyFrom?: number) {
-    const name = newName.trim() || (copyFrom ? `${presets.find((p) => p.id === copyFrom)?.name} copy` : 'New preset');
+    const from = presets.find((p) => p.id === copyFrom);
+    const name = newName.trim() || (copyFrom ? t('settings.generation.copyName', { name: from?.name ?? '' }) : t('settings.generation.newPreset'));
     try {
       const p = await http.post<Preset>('/api/presets', { op_id: newOpId(), name, copy_from: copyFrom });
       newName = '';
@@ -109,7 +111,7 @@
   }
 
   async function rename(p: Preset) {
-    const name = prompt('New name for this preset', p.name)?.trim();
+    const name = prompt(t('settings.generation.renamePrompt'), p.name)?.trim();
     if (!name || name === p.name) return;
     try {
       await http.post(`/api/presets/${p.id}/rename`, { op_id: newOpId(), base_rev: p.rev, name });
@@ -122,7 +124,7 @@
   async function adopt(p: Preset) {
     try {
       await http.post(`/api/presets/${p.id}/adopt`, { op_id: newOpId() });
-      app.toast(`"${p.name}" can now be used as a preset.`);
+      app.toast(t('settings.generation.adopted', { name: p.name }));
       edit(`preset:${p.id}`);
     } catch (e) {
       app.toast(errText(e), 'error');
@@ -130,7 +132,7 @@
   }
 
   async function remove(p: Preset) {
-    if (!confirm(`Move "${p.name}" to the trash?`)) return;
+    if (!confirm(t('settings.generation.trashConfirm', { name: p.name }))) return;
     try {
       await http.post('/api/trash/delete', { op_id: newOpId(), kind: 'preset', id: p.id, base_rev: p.rev });
       if (active === p.id) await app.setUserSetting('preset', null);
@@ -142,96 +144,96 @@
   }
 
   function label(s: string): string {
-    if (s === 'user') return 'Your defaults';
+    if (s === 'user') return t('settings.generation.yourDefaults');
     const id = Number(s.split(':')[1]);
     return presets.find((p) => p.id === id)?.name ?? s;
   }
 </script>
 
 <div class="gen">
-  <h1>Generation and presets</h1>
-  <p class="muted">Values left empty use the backend's own default. A chat or character can still override a single value.</p>
+  <h1>{t('settings.generation.title')}</h1>
+  <p class="muted">{t('settings.generation.intro')}</p>
   {#if error}<p class="error">{error}</p>{/if}
 
   <section>
-    <h2>Active preset</h2>
+    <h2>{t('settings.generation.activeTitle')}</h2>
     <select value={active ?? ''} onchange={(e) => app.setUserSetting('preset', e.currentTarget.value ? Number(e.currentTarget.value) : null)}>
-      <option value="">None (your defaults only)</option>
+      <option value="">{t('settings.generation.none')}</option>
       {#each [...ours, ...imported] as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
     </select>
   </section>
 
   <section>
-    <h2>Presets</h2>
+    <h2>{t('settings.generation.presetsTitle')}</h2>
     <ul>
       <li class={{ on: editing === 'user' }}>
-        <button class="link" onclick={() => edit('user')}>Your defaults</button>
+        <button class="link" onclick={() => edit('user')}>{t('settings.generation.yourDefaults')}</button>
       </li>
       {#each ours as p (p.id)}
         <li class={{ on: editing === `preset:${p.id}` }}>
           <button class="link" onclick={() => edit(`preset:${p.id}`)}>{p.name}</button>
-          {#if active === p.id}<span class="tag">active</span>{/if}
+          {#if active === p.id}<span class="tag">{t('settings.generation.active')}</span>{/if}
           <span class="grow"></span>
-          <button onclick={() => create(p.id)}>Copy</button>
-          <button onclick={() => rename(p)}>Rename</button>
-          <button class="danger" onclick={() => remove(p)}>Delete</button>
+          <button onclick={() => create(p.id)}>{t('settings.generation.copy')}</button>
+          <button onclick={() => rename(p)}>{t('settings.generation.rename')}</button>
+          <button class="danger" onclick={() => remove(p)}>{t('common.action.delete')}</button>
         </li>
       {/each}
       {#each imported as p (p.id)}
         <li class={{ on: editing === `preset:${p.id}` }}>
           <button class="link" onclick={() => edit(`preset:${p.id}`)}>{p.name}</button>
-          <span class="muted small">from SillyTavern</span>
+          <span class="muted small">{t('settings.generation.fromSillyTavern')}</span>
           <span class="grow"></span>
-          <button onclick={() => adopt(p)} title="Copy its sampler values into this preset">Use values</button>
-          <button class="danger" onclick={() => remove(p)}>Delete</button>
+          <button onclick={() => adopt(p)} title={t('settings.generation.useValuesHelp')}>{t('settings.generation.useValues')}</button>
+          <button class="danger" onclick={() => remove(p)}>{t('common.action.delete')}</button>
         </li>
       {/each}
     </ul>
     <form class="row" onsubmit={(e) => { e.preventDefault(); create(); }}>
-      <input placeholder="New preset name" bind:value={newName} maxlength="200" />
-      <button type="submit">Add preset</button>
+      <input placeholder={t('settings.generation.newName')} bind:value={newName} maxlength="200" />
+      <button type="submit">{t('settings.generation.add')}</button>
     </form>
   </section>
 
   <section>
-    <h2>Editing: {label(editing)}</h2>
+    <h2>{t('settings.generation.editing', { name: label(editing) })}</h2>
     {#if !scope.loaded}
-      <p class="muted">Loading…</p>
+      <p class="muted">{t('common.state.loading')}</p>
     {:else}
       <div class="grid">
         <label>
-          <span>Reply length (tokens)</span>
+          <span>{t('settings.generation.replyLength')}</span>
           <input type="number" min="1" max="16384" value={scope.get<number | string>('max_tokens', '')} placeholder="300" onchange={(e) => setNumber('max_tokens', e.currentTarget.value)} />
         </label>
         <label>
-          <span>Context size (tokens)</span>
-          <input type="number" min="256" max="1048576" value={scope.get<number | string>('context_length', '')} placeholder="from the backend" onchange={(e) => setNumber('context_length', e.currentTarget.value)} />
+          <span>{t('settings.generation.contextSize')}</span>
+          <input type="number" min="256" max="1048576" value={scope.get<number | string>('context_length', '')} placeholder={t('settings.generation.fromBackend')} onchange={(e) => setNumber('context_length', e.currentTarget.value)} />
         </label>
       </div>
-      <h3>Samplers</h3>
+      <h3>{t('settings.generation.samplersTitle')}</h3>
       <div class="grid">
         {#each SAMPLERS as s (s.key)}
-          <label title={s.hint}>
-            <span>{s.label}</span>
-            <input type="number" step={s.step} value={sampler(s.key)} placeholder="default" onchange={(e) => setSampler(s.key, e.currentTarget.value)} />
-            {#if s.hint}<small class="muted">{s.hint}</small>{/if}
+          <label title={s.hint ? t(s.hint) : ''}>
+            <span>{t(s.label)}</span>
+            <input type="number" step={s.step} value={sampler(s.key)} placeholder={t('settings.generation.default')} onchange={(e) => setSampler(s.key, e.currentTarget.value)} />
+            {#if s.hint}<small class="muted">{t(s.hint)}</small>{/if}
           </label>
         {/each}
       </div>
-      <h3>World Info</h3>
+      <h3>{t('settings.generation.worldInfoTitle')}</h3>
       <div class="grid">
         <label>
-          <span>Scan depth (messages)</span>
+          <span>{t('settings.generation.scanDepth')}</span>
           <input type="number" min="0" max="1000" value={scope.get<number | string>('lore_scan_depth', '')} placeholder="2" onchange={(e) => setNumber('lore_scan_depth', e.currentTarget.value)} />
         </label>
         <label>
-          <span>Budget (tokens)</span>
-          <input type="number" min="0" value={scope.get<number | string>('lore_budget', '')} placeholder="a quarter of the context" onchange={(e) => setNumber('lore_budget', e.currentTarget.value)} />
+          <span>{t('settings.generation.budget')}</span>
+          <input type="number" min="0" value={scope.get<number | string>('lore_budget', '')} placeholder={t('settings.generation.quarterContext')} onchange={(e) => setNumber('lore_budget', e.currentTarget.value)} />
         </label>
       </div>
       {#if editing === 'user'}
-        <h3>System prompt</h3>
-        <textarea rows="4" value={scope.get<string>('system_prompt', '')} placeholder="Empty uses the card's own, then the built-in one." onchange={(e) => scope.set('system_prompt', e.currentTarget.value.trim() ? e.currentTarget.value : null)}></textarea>
+        <h3>{t('settings.generation.systemPromptTitle')}</h3>
+        <textarea rows="4" value={scope.get<string>('system_prompt', '')} placeholder={t('settings.generation.systemPromptPlaceholder')} onchange={(e) => scope.set('system_prompt', e.currentTarget.value.trim() ? e.currentTarget.value : null)}></textarea>
       {/if}
     {/if}
   </section>
