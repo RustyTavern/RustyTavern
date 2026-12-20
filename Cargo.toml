@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Servo pulls in its own (older) SQLite, which cannot link next to ours, so
+# the Servo window is a separate program with its own lockfile.
+exclude = ["crates/rt-servo-host"]
 
 [workspace.package]
 version = "0.0.0"
@@ -16,6 +19,7 @@ rt-store = { path = "crates/rt-store" }
 rt-interop = { path = "crates/rt-interop" }
 rt-gen = { path = "crates/rt-gen" }
 rt-prompt = { path = "crates/rt-prompt" }
+rt-desktop = { path = "crates/rt-desktop" }
 
 anyhow = "1"
 axum = "0.8"
