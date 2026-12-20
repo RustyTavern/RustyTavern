@@ -83,6 +83,16 @@
   </section>
 
   <section>
+    <h2>Search</h2>
+    <label class="opt">
+      <input type="checkbox" checked={app.userSettings['search.meaning']?.value === true} onchange={(e) => app.setUserSetting('search.meaning', e.currentTarget.checked)} />
+      Search by meaning
+    </label>
+    <p class="muted">Finds messages about something even when they use other words. Turning it on downloads a model of about 130 MB once, then prepares your messages in the background, behind chat replies.</p>
+    <div class="row"><button onclick={() => app.open({ kind: 'search' })}>Open search</button><span class="muted">It shows how far the preparing has got.</span></div>
+  </section>
+
+  <section>
     <h2>Character library</h2>
     <label class="opt">
       <input type="checkbox" checked={app.userSettings['library.follow_latest']?.value === true} onchange={(e) => app.setUserSetting('library.follow_latest', e.currentTarget.checked)} />

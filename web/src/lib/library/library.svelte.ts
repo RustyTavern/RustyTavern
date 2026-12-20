@@ -73,6 +73,8 @@ export class Library {
     if (e.op === 'favorite') {
       const c = this.byId(e.id);
       if (c) c.favorite = e.favorite;
+    } else if (e.op === 'update_available') {
+      this.updates = new Set(this.updates).add(e.id);
     } else {
       this.queueRefresh(e.id);
     }

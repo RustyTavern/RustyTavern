@@ -33,6 +33,12 @@ async fn dropped_cards_are_imported_matched_or_offered_as_updates() {
         .unwrap();
     let dir = crate::drop::folder(h.store.data_dir(), &handle).unwrap();
     assert!(crate::drop::folder(h.store.data_dir(), "..").is_none());
+    let (_, _, j) = send(&h.app, get("/api/inbox", None)).await;
+    assert_eq!(
+        j["drop_folder"],
+        json!(dir.display().to_string()),
+        "the page shows where to drop"
+    );
 
     // Nothing there yet: the folder is made.
     assert_eq!(

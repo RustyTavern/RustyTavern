@@ -358,7 +358,7 @@
       </div>
     </div>
 
-    {#if view.source}<UpdatesPanel {id} {view} onchanged={catchUp_} />{/if}
+    {#if view.source || library.updates.has(id)}<UpdatesPanel {id} {view} onchanged={catchUp_} />{/if}
 
     {@render area('description', 8)}
     {@render area('personality', 3)}

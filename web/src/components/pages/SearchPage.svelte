@@ -168,7 +168,7 @@
       <input type="checkbox" checked={meaningOn} onchange={(e) => setMeaning(e.currentTarget.checked)} />
       Search by meaning
     </label>
-    <p class="muted small">Finds messages about what you describe even when the words differ. Uses the built-in model; your messages are prepared in the background, paused while replies are written.</p>
+    <p class="muted small">Finds messages about what you describe even when the words differ. Turning it on downloads a model of about 130 MB once; your messages are then prepared in the background, paused while replies are written.</p>
     {#if meaningOn && status}
       {#if status.indexed < status.total}
         <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={status.total} aria-valuenow={status.indexed} aria-label="Messages prepared">

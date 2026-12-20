@@ -152,6 +152,11 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../migrations/0026_message_vectors.sql"),
     },
     Migration {
+        version: 27,
+        name: "image_archive",
+        sql: include_str!("../migrations/0027_image_archive.sql"),
+    },
+    Migration {
         version: 28,
         name: "jsonl_destination",
         sql: include_str!("../migrations/0028_jsonl_destination.sql"),

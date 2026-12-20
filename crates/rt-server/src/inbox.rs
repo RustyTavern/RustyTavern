@@ -95,7 +95,11 @@ pub async fn list(
         .store
         .read(move |c| Ok((inbox::list(c, uid, 200)?, inbox::token_created(c, uid)?)))
         .await?;
-    Ok(Json(json!({ "items": items, "token_created": created })))
+    let drop_folder =
+        crate::drop::folder(state.store.data_dir(), &user.handle).map(|p| p.display().to_string());
+    Ok(Json(
+        json!({ "items": items, "token_created": created, "drop_folder": drop_folder }),
+    ))
 }
 
 #[derive(Debug, Deserialize)]

@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- A card's source changed (LIB-07): check one card on request, see what
-     changed there next to your own edits, and take it field by field.
-     Nothing changes until Accept; the old version stays in the history. -->
+<!-- A card's source changed (LIB-07), or a changed copy was dropped in the
+     drop folder (LIB-05): check one card on request, see what changed next
+     to your own edits, and take it field by field. Nothing changes until
+     Accept; the old version stays in the history. -->
 <script lang="ts">
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId } from '../../lib/api/http';
@@ -16,7 +17,10 @@
   let busy = $state(false);
   let checked = $state('');
 
-  const updateId = $derived(view.source?.update_id ?? null);
+  // A character with no source can still have an update waiting, from a
+  // card dropped in the drop folder; the library's list knows about it.
+  const updateId = $derived(view.source?.update_id ?? (library.updates.has(id) ? 0 : null));
+  const newLabel = $derived(view.source ? 'At the source' : 'New card');
 
   async function load() {
     if (updateId === null) {
@@ -125,10 +129,12 @@
   <div class="row">
     <h3>Updates</h3>
     <span class="grow"></span>
-    <button onclick={check} disabled={busy}>{busy && !update ? 'Checking…' : 'Check for updates'}</button>
+    {#if view.source}<button onclick={check} disabled={busy}>{busy && !update ? 'Checking…' : 'Check for updates'}</button>{/if}
   </div>
   {#if checked}<p class="muted small">{checked}</p>{/if}
-  {#if auto}
+  {#if !view.source}
+    <p class="muted small">A changed copy of this card was dropped in your drop folder.</p>
+  {:else if auto}
     <div class="row small">
       <label><input type="checkbox" checked={view.source?.watch !== false} onchange={(e) => setWatch(e.currentTarget.checked, days)} /> Check automatically</label>
       <label>
@@ -174,7 +180,7 @@
           </div>
           <div class="cmp">
             <div class={{ dim: !keep[c.field] }}><span class="muted small">Now</span><pre>{show(c.current)}</pre></div>
-            <div class={{ dim: keep[c.field] }}><span class="muted small">At the source</span><pre>{show(c.new)}</pre></div>
+            <div class={{ dim: keep[c.field] }}><span class="muted small">{newLabel}</span><pre>{show(c.new)}</pre></div>
           </div>
         </li>
       {/each}
@@ -187,7 +193,7 @@
           </div>
           <div class="cmp imgs">
             {#if view.image}<img src={`/api/images/${view.image}/small`} alt="Current" class={{ dim: !keepImage }} />{/if}
-            {#if update.image_hash}<img src={`/api/images/${update.image_hash}/small`} alt="At the source" class={{ dim: keepImage }} />{/if}
+            {#if update.image_hash}<img src={`/api/images/${update.image_hash}/small`} alt={newLabel} class={{ dim: keepImage }} />{/if}
           </div>
         </li>
       {/if}
