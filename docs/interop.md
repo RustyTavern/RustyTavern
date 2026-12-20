@@ -1,0 +1,24 @@
+# SillyTavern interop: what carries over and what does not
+
+RustyTavern reads and writes SillyTavern's data formats; it does not run SillyTavern's code. This page is the one place for the limits of that. The web client does not repeat them: it shows what works and leaves out what does not.
+
+Nothing is dropped on import. Data RustyTavern cannot use yet is stored as it was written, so a later version can pick it up and an export gives it back.
+
+## Quick Reply sets
+
+How to import them is in [slash-commands.md](slash-commands.md).
+
+- Entries with plain text, and entries made only of [built-in commands](slash-commands.md#commands), work as buttons by the message box.
+- RustyTavern is not an STscript interpreter. An entry that uses another command (`/setvar`, `/gen`, `/bgcol` and the like), variables, `{{macros}}` inside a command, named arguments (`key=value`) or script blocks (`{: :}`) gets no button. It is stored as written and listed in the quick reply editor with a "Not on the row" tag; hover the tag for the reason. Change its text to built-in commands and it becomes a button.
+- Automatic triggers (run on startup, on a user or AI message, on chat change, on group member draft and the like) are stored with the entry and never acted on. Nothing in an imported set runs by itself.
+- Typing a command that is not built in sends nothing; the message box says which command it did not know.
+
+## Chat files (.jsonl)
+
+- "Also save my chats as SillyTavern .jsonl files" (Settings) writes a copy of each chat for tools that read SillyTavern chat files. The database stays the source of truth: files you edit in that folder are not read back.
+- Files RustyTavern did not write are never overwritten. A chat whose file name is taken gets another name.
+- "Export for SillyTavern (.jsonl)" in a chat's menu exports the branch you are on, with every swipe.
+
+## The SillyTavern folder
+
+`rustytavern import-st` only reads. It never writes to the SillyTavern folder; the .jsonl copy above is the one feature that can, and only into the folder you set.

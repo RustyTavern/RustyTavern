@@ -104,7 +104,8 @@ describe('parseCommands', () => {
     for (const script of ['/narrator {{getvar::mood}}', '/system compact=true Quiet.', '/narrator {: /echo hi :}', '/send hi | /narrator {{pipe}}']) {
       const e = error(script);
       expect(e.kind, script).toBe('unsupported');
-      expect(e.error).toContain('not full STscript');
+      expect(e.error).toContain('was not run because');
+      expect(e.error).not.toContain('STscript');
     }
   });
 
@@ -174,7 +175,7 @@ describe('execute', () => {
   it('does nothing at all for a line that does not parse', async () => {
     const { host, log } = fakeHost();
     expect(await execute('/narrator Rain. | /nope', host)).toContain('/nope');
-    expect(await execute('/narrator {{roll:d20}}', host)).toContain('STscript');
+    expect(await execute('/narrator {{roll:d20}}', host)).toContain('{{macro}}');
     expect(log).toEqual([]);
   });
 
@@ -198,7 +199,7 @@ describe('checkQuickReply', () => {
       if (!r.runnable) expect(r.reason).not.toBe('');
     }
     const script = checkQuickReply('/setvar key=hp 10');
-    expect(!script.runnable && script.reason).toContain('/setvar, which is not a built-in command');
+    expect(!script.runnable && script.reason).toBe('There is no command /setvar.');
   });
 });
 
