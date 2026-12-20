@@ -264,7 +264,10 @@ mod tests {
             q.finish("a1", &Attempt::NoAnswer, 100),
             Some(Disposition::RetryAt(1_100))
         );
-        assert!(q.ready(500).is_empty(), "head waits, second stays behind it");
+        assert!(
+            q.ready(500).is_empty(),
+            "head waits, second stays behind it"
+        );
         let ready = q.ready(1_100);
         assert_eq!(ready.len(), 1);
         assert_eq!(ready[0].op_id, "a1");

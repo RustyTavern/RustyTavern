@@ -2,15 +2,19 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
+  import { queue } from '../../lib/chat/generation.svelte';
   import LiveTextarea from './LiveTextarea.svelte';
 
   interface Props {
+    chatId: number;
     draftKey: string;
     onsend: (text: string) => void;
     ongenerate: (kind: 'new' | 'continue' | 'impersonate') => void;
+    onstop: () => void;
+    /** A reply is queued or being written for this chat. */
     busy?: boolean;
   }
-  let { draftKey, onsend, ongenerate, busy = false }: Props = $props();
+  let { chatId, draftKey, onsend, ongenerate, onstop, busy = false }: Props = $props();
 
   let text = $state('');
   let restored = $state(false);
@@ -24,9 +28,20 @@
     restored = true;
   });
 
+  // "Write my reply for me" lands here, on the device that asked, as text
+  // to review before sending.
+  onMount(() =>
+    queue.onFinished((g) => {
+      if (g.chat_id !== chatId || g.kind !== 'impersonate' || !g.output.trim()) return;
+      text = text.trim() ? `${text.trimEnd()} ${g.output.trim()}` : g.output.trim();
+      saveDraft(draftKey, text);
+    }),
+  );
+
   function send() {
     const t = text.trim();
     if (!t) {
+      if (busy) return;
       ongenerate('new');
       return;
     }
@@ -60,9 +75,11 @@
     oninput={(v) => saveDraft(draftKey, v)}
     onkeydown={keydown}
   />
-  <button class="primary send" onclick={send} disabled={busy && !text.trim()}>
-    {text.trim() ? 'Send' : 'Reply'}
-  </button>
+  {#if busy && !text.trim()}
+    <button class="danger send" onclick={onstop}>Stop</button>
+  {:else}
+    <button class="primary send" onclick={send}>{text.trim() ? 'Send' : 'Reply'}</button>
+  {/if}
 </div>
 
 <style>

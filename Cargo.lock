@@ -1325,6 +1325,7 @@ dependencies = [
 name = "rt-client"
 version = "0.0.0"
 dependencies = [
+ "rt-gen",
  "rt-store",
  "serde",
  "serde_json",

@@ -30,8 +30,10 @@ fn render() -> String {
         ChatKind, ChatSummary, Member, AuthorKind, MessageStatus, PartKind, Part, Message,
         ChatView, TreeNode, Created, Changed, CreateChat, RenameChat, SendAs, SendMessage,
         DeleteItem, DeleteMessages, RestoreMessages, MoveHead, EditMessage, SwipeOp, AddSwipe,
-        ChatChange, ChatEventPayload, GenerateKind,
-        GenerateRequest, StreamEvent,
+        ChatChange, ChatEventPayload, GenerateKind, GenerateRequest, GenerationStatus,
+        Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration,
+        MoveGeneration, BackendKind, Caps, Connection, ProbeConnection, Probed, CreateConnection,
+        Typing,
         TabTarget, TabSet,
     ];
     let mut out = String::from(

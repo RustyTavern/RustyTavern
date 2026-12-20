@@ -54,7 +54,7 @@ export type SetResult = { revs: Array<number>, };
 
 export type SettingEvent = { scope: string, key: string, value: unknown, rev: number, };
 
-export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "persona" | "preset";
+export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "persona" | "preset" | "connection";
 
 export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };
 
@@ -134,11 +134,51 @@ export type ChatEventPayload = { chat_id: number, head: number | null, } & ({ "o
 
 export type GenerateKind = "new" | "swipe" | "continue" | "impersonate";
 
-export type GenerateRequest = { op_id: string, kind: GenerateKind, base_rev: number, };
+export type GenerateRequest = { op_id: string, kind: GenerateKind, 
+/**
+ * The message to regenerate or continue (the head by default), or for a
+ * new reply the character who should speak.
+ */
+target?: number, connection_id?: number, };
 
-export type StreamEvent = { "type": "delta", message_id: number, part: PartKind, offset: number, text: string, } | { "type": "status", message_id: number, status: MessageStatus, } | { "type": "typing", name: string, active: boolean, };
+export type GenerationStatus = "queued" | "running" | "done" | "error" | "cancelled" | "interrupted";
 
-export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" };
+export type Generation = { id: number, chat_id: number, message_id: number | null, swipe_index: number | null, connection_id: number, kind: GenerateKind, status: GenerationStatus, priority: number, position: number, 
+/**
+ * The text so far. For an impersonation this is what goes into the
+ * input box.
+ */
+output: string, error: string | null, prompt_tokens: number | null, rev: number, created_at: number, started_at: number | null, finished_at: number | null, };
+
+export type GenerationOp = "queued" | "started" | "finished" | "moved" | "interrupted";
+
+export type GenerationEvent = { op: GenerationOp, generation: Generation, };
+
+export type GenerationText = { id: number, chat_id: number, message_id: number | null, swipe_index: number | null, offset: number, text: string, };
+
+export type CancelGeneration = { op_id: string, };
+
+export type MoveGeneration = { op_id: string, 
+/**
+ * Run just before this job; leave out to move to the front.
+ */
+before?: number, };
+
+export type BackendKind = "koboldcpp" | "ollama";
+
+export type Caps = { kind: BackendKind, model: string | null, version: string | null, context_length: number | null, can_stream: boolean, can_abort: boolean, can_count_tokens: boolean, parallel: number, };
+
+export type Connection = { id: number, name: string, kind: BackendKind, base_url: string, caps: Caps, probed_at: number, rev: number, created_at: number, updated_at: number, };
+
+export type ProbeConnection = { url: string, };
+
+export type Probed = { base_url: string, caps: Caps, };
+
+export type CreateConnection = { op_id: string, url: string, name?: string, };
+
+export type Typing = { name: string, active: boolean, };
+
+export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" };
 
 export type TabSet = { tabs: Array<TabTarget>, 
 /**

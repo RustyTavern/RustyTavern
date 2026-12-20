@@ -17,11 +17,14 @@ import type {
   MoveHead,
   Part,
   SendMessage,
-  StreamEvent,
+  GenerationText,
+  Generation,
   SwipeOp,
   TreeNode,
 } from '../api/types';
 import { outbox } from '../sync/outbox';
+import { queue } from './generation.svelte';
+import { utf8Length } from './utf8';
 
 /** Messages per page. The chat opens with the newest page only. */
 export const PAGE = 40;
@@ -65,8 +68,8 @@ export class ChatState {
   error = $state<string | null>(null);
   pending = $state<PendingMessage[]>([]);
   conflict = $state<Conflict | null>(null);
-  /** Names of whoever is writing right now (UI-11). */
-  typing = $state<string[]>([]);
+  /** Why the last reply failed, until dismissed. */
+  genError = $state<string | null>(null);
   private loaded = false;
   private reloadTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -181,33 +184,40 @@ export class ChatState {
     else this.addMessage(c.message);
   }
 
-  /** A live update to a message being generated (generation API, phase 3). */
-  applyStream(e: StreamEvent): void {
-    if (e.type === 'typing') {
-      const others = this.typing.filter((n) => n !== e.name);
-      this.typing = e.active ? [...others, e.name] : others;
-      return;
-    }
-    const m = this.messages.find((x) => x.id === e.message_id);
-    if (!m) return;
-    if (e.type === 'status') {
-      m.status = e.status;
-      return;
-    }
-    let part = m.parts.find((p) => p.kind === e.part);
+  /** The reply job for this chat, queued or running. One at a time. */
+  get gen(): Generation | null {
+    return queue.forChat(this.id);
+  }
+
+  /** Names of whoever is writing right now (UI-11). */
+  get typing(): string[] {
+    const g = this.gen;
+    if (!g || g.status !== 'running') return [];
+    if (g.kind === 'impersonate') return ['You'];
+    const m = this.messages.find((x) => x.id === g.message_id);
+    return [m?.author_name ?? this.members[0]?.name ?? 'Someone'];
+  }
+
+  /** Text the server just wrote into a reply. */
+  applyText(t: GenerationText): void {
+    const m = this.messages.find((x) => x.id === t.message_id);
+    if (!m || t.swipe_index !== m.active_swipe) return;
+    let part = m.parts.find((p) => p.kind === 'text');
     if (!part) {
-      part = { kind: e.part, content: '' } as Part;
-      // Reasoning comes before the reply text.
-      if (e.part === 'reasoning') m.parts.unshift(part);
-      else m.parts.push(part);
-      part = m.parts.find((p) => p.kind === e.part)!;
+      m.parts.push({ kind: 'text', content: '' } as Part);
+      part = m.parts[m.parts.length - 1]!;
     }
-    if (part.content.length !== e.offset) {
-      // A delta was missed: take the stored text instead of guessing.
+    if (utf8Length(part.content) !== t.offset) {
+      // A piece was missed or the text changed: take the stored copy.
       void http.get<Message>(`/api/messages/${m.id}`).then((fresh) => this.replaceMessage(fresh));
       return;
     }
-    part.content += e.text;
+    part.content += t.text;
+  }
+
+  /** A job for this chat ended. */
+  applyFinished(g: Generation): void {
+    if (g.status === 'error' && g.error) this.genError = g.error;
   }
 
   // ---- operations ---------------------------------------------------------

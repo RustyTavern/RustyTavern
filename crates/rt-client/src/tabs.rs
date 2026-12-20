@@ -19,6 +19,7 @@ pub enum TabTarget {
     Settings,
     Trash,
     Endpoints,
+    Connections,
 }
 
 impl TabTarget {
@@ -29,6 +30,7 @@ impl TabTarget {
             TabTarget::Settings => "settings".into(),
             TabTarget::Trash => "trash".into(),
             TabTarget::Endpoints => "endpoints".into(),
+            TabTarget::Connections => "connections".into(),
         }
     }
 }

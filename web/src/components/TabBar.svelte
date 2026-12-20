@@ -8,7 +8,8 @@
   const PAGE_TITLES: Record<string, string> = {
     settings: 'Settings',
     trash: 'Trash',
-    endpoints: 'Endpoints',
+    endpoints: 'Approved addresses',
+    connections: 'Connections',
     library: 'Library',
   };
 
