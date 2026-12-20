@@ -52,7 +52,7 @@
 
   <section class={['main', { shown: !narrow || phoneView === 'tabs' || !!app.soloTarget }]}>
     {#if !app.soloTarget && app.tabMode === 'in_app'}<TabBar />{/if}
-    {#if app.conn !== 'open' && app.phase === 'ready'}
+    {#if app.conn !== 'open' && app.phase === 'ready' && app.connSettled}
       <div class="conn" role="status">
         {app.conn === 'connecting' ? 'Reconnecting… changes are kept and sent when the server is back.' : 'Live updates paused.'}
       </div>
