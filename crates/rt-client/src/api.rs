@@ -591,6 +591,48 @@ pub struct MoveGeneration {
     pub before: Option<i64>,
 }
 
+/// `POST /api/chats/{id}/prompt`: what a reply would send, without queuing it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PreviewRequest {
+    pub kind: GenerateKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub target: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub connection_id: Option<i64>,
+    /// Ask the backend's tokenizer for the exact count (one extra request).
+    #[serde(default)]
+    pub exact: bool,
+}
+
+/// One labeled piece of the prompt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Segment {
+    pub source: String,
+    pub text: String,
+    pub tokens: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PromptPreview {
+    pub connection_id: i64,
+    pub backend: BackendKind,
+    pub prompt: String,
+    pub segments: Vec<Segment>,
+    /// Estimated tokens in the prompt.
+    pub tokens: u32,
+    pub exact_tokens: Option<u32>,
+    /// History messages left out to fit the context.
+    pub dropped: u32,
+    pub context_length: u32,
+    pub max_tokens: u32,
+    pub stop: Vec<String>,
+    /// The JSON body the backend would receive.
+    #[ts(type = "unknown")]
+    pub body: serde_json::Value,
+}
+
 // ---- connections ------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

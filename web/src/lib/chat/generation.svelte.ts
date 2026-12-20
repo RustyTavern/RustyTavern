@@ -60,9 +60,11 @@ export class GenQueue {
     return () => this.listeners.delete(fn);
   }
 
-  async generate(chatId: number, kind: GenerateKind, target?: number): Promise<Generation> {
+  /** `prompt` sends that exact text instead of building one (the inspector). */
+  async generate(chatId: number, kind: GenerateKind, target?: number, prompt?: string): Promise<Generation> {
     const body: GenerateRequest = { op_id: newOpId(), kind };
     if (target !== undefined) body.target = target;
+    if (prompt !== undefined) body.prompt = prompt;
     const g = await http.post<Generation>(`/api/chats/${chatId}/generate`, body);
     this.mine.add(g.id);
     // A fast backend can finish before this answer arrives.
