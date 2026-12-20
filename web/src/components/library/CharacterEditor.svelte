@@ -11,6 +11,7 @@
   import { avatarUrl, library } from '../../lib/library/library.svelte';
   import LorebookEditor from './LorebookEditor.svelte';
   import TagPicker from './TagPicker.svelte';
+  import UpdatesPanel from './UpdatesPanel.svelte';
 
   let { id }: { id: number } = $props();
 
@@ -239,6 +240,12 @@
     }
   }
 
+  // After an update is taken the card changed here; keep unsaved edits on top.
+  async function catchUp_() {
+    const c = await catchUp();
+    if (c.length) conflicts = c;
+  }
+
   async function trash() {
     const name = text(base, 'name') || 'this character';
     if (!confirm(`Move ${name} to the trash? Chats with them stay, and you can restore it from the trash.`)) return;
@@ -349,6 +356,8 @@
         </div>
       </div>
     </div>
+
+    {#if view.source}<UpdatesPanel {id} {view} onchanged={catchUp_} />{/if}
 
     {@render area('description', 8)}
     {@render area('personality', 3)}

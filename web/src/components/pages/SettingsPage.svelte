@@ -55,6 +55,22 @@
       New chats follow the newest version of a card
     </label>
     <p class="muted">Off: a chat keeps the card as it was when the chat started, and shows when a newer version is available. Each character can override this in its editor.</p>
+    <label class="opt">
+      Check linked cards for updates every
+      <input
+        type="number"
+        min="1"
+        step="1"
+        style="width: 64px"
+        value={Number(app.userSettings['library.check_interval_days']?.value ?? 7) || 7}
+        onchange={(e) => {
+          const v = Math.round(Number(e.currentTarget.value));
+          if (Number.isFinite(v) && v >= 1) void app.setUserSetting('library.check_interval_days', v);
+        }}
+      />
+      days
+    </label>
+    <p class="muted">Covers cards from Chub, RisuRealm and plain links. Botbooru cards are never checked automatically; open one and press Check for updates. Each card can change its own interval or turn checks off.</p>
   </section>
 
   <section>
