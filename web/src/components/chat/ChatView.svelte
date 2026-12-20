@@ -8,6 +8,7 @@
   import Composer from './Composer.svelte';
   import MessageBody from './MessageBody.svelte';
   import MessageRow from './MessageRow.svelte';
+  import ChatMenu from './ChatMenu.svelte';
   import MembersPanel from './MembersPanel.svelte';
   import PromptInspector from './PromptInspector.svelte';
   import TypingIndicator from './TypingIndicator.svelte';
@@ -41,7 +42,7 @@
   const speakers = $derived(chat.activeMembers.filter((m) => !m.muted));
 
   $effect(() => {
-    if (active && group) void chat.loadSettings();
+    if (active) void chat.loadSettings();
   });
 
   async function ask(kind: 'new' | 'swipe' | 'continue' | 'impersonate', target?: number, prompt?: string) {
@@ -69,7 +70,10 @@
       list?.scrollToBottom();
       return;
     }
-    void chat.send(text);
+    // Sending asks for a reply, as people expect; a failed send asks for nothing.
+    void chat.send(text).then((ok) => {
+      if (ok) void ask('new');
+    });
     list?.scrollToBottom();
   }
 
@@ -84,6 +88,7 @@
     <button class="icon" onclick={() => (showMembers = true)} aria-label="Characters in this chat">
       {group ? `${chat.activeMembers.length} members` : 'Characters'}
     </button>
+    <ChatMenu {chat} />
   </div>
   {#if chat.error}
     <div class="banner err" role="alert">

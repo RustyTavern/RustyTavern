@@ -1,0 +1,78 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Every reply being written or waiting, across chats (GEN-02). Order is
+     the server's: running first, then priority, then position. -->
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { app, errText } from '../../lib/app.svelte';
+  import type { Generation } from '../../lib/api/types';
+  import { queue } from '../../lib/chat/generation.svelte';
+
+  onMount(() => {
+    void queue.load().catch(() => undefined);
+  });
+
+  const KIND: Record<string, string> = {
+    new: 'Reply',
+    swipe: 'Another reply',
+    continue: 'Continue',
+    impersonate: 'Your reply',
+  };
+
+  const waiting = $derived(queue.items.filter((g) => g.status === 'queued'));
+
+  async function act(fn: () => Promise<void>) {
+    try {
+      await fn();
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    }
+  }
+
+  function up(g: Generation) {
+    const i = waiting.indexOf(g);
+    const before = waiting[i - 1];
+    if (before) void act(() => queue.move(g, before.id));
+  }
+
+  function down(g: Generation) {
+    const i = waiting.indexOf(g);
+    const after = waiting[i + 2];
+    // Before the one two places down; at the end, after the last.
+    if (after) void act(() => queue.move(g, after.id));
+    else if (waiting[i + 1]) void act(async () => queue.move(waiting[i + 1]!, g.id));
+  }
+</script>
+
+<div class="queue">
+  {#if queue.items.length === 0}
+    <p class="muted">Nothing is being written or waiting.</p>
+  {:else}
+    <ol>
+      {#each queue.items as g (g.id)}
+        <li class={{ running: g.status !== 'queued' }}>
+          <button class="link" onclick={() => app.open({ kind: 'chat', id: g.chat_id })}>{app.chatTitle(g.chat_id)}</button>
+          <span class="muted small">{KIND[g.kind] ?? g.kind}{g.status === 'queued' ? '' : ` · ${g.status === 'running' ? 'writing now' : g.status}`}</span>
+          <span class="grow"></span>
+          {#if g.status === 'queued'}
+            <button class="icon" disabled={waiting.indexOf(g) === 0} onclick={() => act(() => queue.move(g))} title="Run it next">Next</button>
+            <button class="icon" disabled={waiting.indexOf(g) === 0} onclick={() => up(g)} aria-label="Move up">↑</button>
+            <button class="icon" disabled={waiting.indexOf(g) === waiting.length - 1} onclick={() => down(g)} aria-label="Move down">↓</button>
+          {/if}
+          <button class="icon danger" onclick={() => act(() => queue.cancel(g))}>{g.status === 'queued' ? 'Remove' : 'Stop'}</button>
+        </li>
+      {/each}
+    </ol>
+    <p class="muted small">Closing a tab or the app does not stop these. Only Stop or Remove does.</p>
+  {/if}
+</div>
+
+<style>
+  .queue { padding: 12px; max-width: 640px; margin: 0 auto; display: grid; gap: 8px; }
+  ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+  li { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  li.running { font-weight: 600; }
+  .grow { flex: 1; }
+  .small { font-size: 12px; }
+  .link { background: none; border: none; color: var(--accent); cursor: pointer; padding: 0; font: inherit; }
+  .danger { color: var(--danger, #e06c6c); }
+</style>
