@@ -919,3 +919,36 @@ async fn instruct_format_is_picked_by_model_unless_set() {
     assert_eq!(f["auto"], "mistral");
     assert_eq!(f["built_in"].as_array().unwrap().len(), 7);
 }
+
+#[tokio::test]
+async fn macro_variables_persist_per_chat_but_not_from_the_inspector() {
+    let g = setup(&["Ok."], 1).await;
+    let (s, _, j) = send(&g.h.app, post_local("/api/settings", json!({"op_id": "op-set-m0001", "changes": [{"scope": "user", "key": "system_prompt", "value": "Turn {{incvar::turn}}. {{random::a::b}}", "base_rev": 0}]}))).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let read_vars = || async {
+        let (uid, chat) = (g.me, g.chat);
+        g.h.store
+            .read(move |c| {
+                rt_store::settings::value(c, uid, rt_core::settings::Scope::Chat(chat), "variables")
+            })
+            .await
+            .unwrap()
+    };
+    let (_, _, p) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{}/prompt", g.chat),
+            json!({"kind": "new"}),
+        ),
+    )
+    .await;
+    assert!(p["prompt"].as_str().unwrap().contains("Turn 1."), "{p}");
+    assert_eq!(read_vars().await, None, "the inspector never saves");
+    for (n, op) in [(1, "op-gen-m0001"), (2, "op-gen-m0002")] {
+        let (_, j) = g.generate(op, json!({"kind": "new"})).await;
+        g.finished(j["id"].as_i64().unwrap()).await;
+        assert_eq!(read_vars().await, Some(json!({"turn": n.to_string()})));
+    }
+    let sent = g.fake.requests();
+    assert!(sent[1]["prompt"].as_str().unwrap().contains("Turn 2."));
+}
