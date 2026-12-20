@@ -84,6 +84,11 @@ pub(crate) fn args(options: &Options, hidden: bool, hide_on_close: bool) -> Vec<
     a
 }
 
+fn profile_dir(args: &[OsString]) -> Option<&std::path::Path> {
+    let i = args.iter().position(|a| a == "--profile-dir")?;
+    args.get(i + 1).map(std::path::Path::new)
+}
+
 pub(crate) struct Host {
     child: Child,
     stdin: ChildStdin,
@@ -99,6 +104,11 @@ impl Host {
         args: Vec<OsString>,
         on_event: impl Fn(HostEvent) + Send + 'static,
     ) -> std::io::Result<Host> {
+        // Servo reads its profile files before creating the folder and warns
+        // about each one on a first run.
+        if let Some(dir) = profile_dir(&args) {
+            let _ = std::fs::create_dir_all(dir);
+        }
         let mut child = Command::new(program)
             .args(args)
             .stdin(Stdio::piped())
