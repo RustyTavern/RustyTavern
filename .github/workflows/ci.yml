@@ -100,6 +100,11 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Why is anything rebuilt (diagnostic, not for merge)
+        shell: bash
+        env:
+          CARGO_LOG: cargo::core::compiler::fingerprint=info
+        run: cargo test --workspace --locked --no-run 2>&1 | grep -E "stale|dirty|Compiling" | grep -v "rt-" | head -60
       - run: cargo test --workspace --locked
 
   docker:
