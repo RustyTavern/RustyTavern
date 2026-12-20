@@ -187,6 +187,7 @@
     </select>
     <button class={{ on: filter.favorites }} aria-pressed={filter.favorites} onclick={() => (filter.favorites = !filter.favorites)}>★ Favorites</button>
     <button onclick={newCharacter}>New</button>
+    <button onclick={() => app.open({ kind: 'link_library' })} title="Link imported cards to Chub or Botbooru by the ids they carry">Link sources…</button>
     <button onclick={() => fileInput?.click()} disabled={!!importing}>
       {importing ? `Importing ${importing.done} of ${importing.total}…` : 'Import'}
     </button>

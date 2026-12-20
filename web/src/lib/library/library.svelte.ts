@@ -74,8 +74,27 @@ export class Library {
       const c = this.byId(e.id);
       if (c) c.favorite = e.favorite;
     } else {
-      void this.refresh(e.id);
+      this.queueRefresh(e.id);
     }
+  }
+
+  private stale = new Set<number>();
+  private flushTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /**
+   * Bulk work (linking a whole library, a big import) sends one event per
+   * card; refetching each would be thousands of requests, so a burst
+   * reloads the index once instead.
+   */
+  private queueRefresh(id: number): void {
+    this.stale.add(id);
+    this.flushTimer ??= setTimeout(() => {
+      this.flushTimer = undefined;
+      const ids = [...this.stale];
+      this.stale.clear();
+      if (ids.length > 20) void this.load().catch(() => undefined);
+      else for (const i of ids) void this.refresh(i);
+    }, 150);
   }
 
   applyTagEvent(e: TagEvent): void {
