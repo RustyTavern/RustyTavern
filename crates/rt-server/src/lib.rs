@@ -59,6 +59,8 @@ pub struct AppState {
     pub sites: std::sync::Arc<rt_library::sites::Sites>,
     /// Wakes the inbox importer when a card is queued.
     pub inbox_wake: std::sync::Arc<tokio::sync::Notify>,
+    /// Starts the search-by-meaning indexer early, when someone turns it on.
+    pub search_wake: std::sync::Arc<tokio::sync::Notify>,
     /// The embedding model, loaded (and downloaded) on first use.
     pub embedder: std::sync::Arc<embed::Embedder>,
     /// Whether this start is in safe mode (SYS-11).
@@ -80,7 +82,8 @@ impl AppState {
             fetcher: Default::default(),
             sites: Default::default(),
             inbox_wake: Default::default(),
-            embedder: Default::default(),
+            search_wake: Default::default(),
+            embedder: std::sync::Arc::new(embed::Embedder::from_env()),
             safe: Default::default(),
             listen: None,
         }

@@ -1,0 +1,190 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// A stand-in model server for end-to-end tests and for trying the UI by
+// hand with no real backend. It speaks the parts of two protocols that
+// RustyTavern uses:
+//
+//   --kind kobold   KoboldCpp: probe endpoints, token count, abort and
+//                   /api/extra/generate/stream (SSE)
+//   --kind openai   OpenAI-compatible: /v1/models, /v1/completions and
+//                   /v1/chat/completions (SSE)
+//
+// Run it by hand:
+//
+//   node e2e/fake-model.mjs --port 5001 --reply "Hello from the fake model."
+//
+// GET /__requests returns every generate request it received, so a test
+// can check what the server sent.
+
+import http from 'node:http';
+import { pathToFileURL } from 'node:url';
+
+const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
+
+/**
+ * @typedef {object} FakeModelOptions
+ * @property {'kobold' | 'openai'} [kind]
+ * @property {number} [port] 0 picks a free port.
+ * @property {string} [reply] Text streamed back, one word at a time.
+ * @property {number} [delayMs] Wait before each token.
+ *
+ * @typedef {object} FakeModel
+ * @property {string} url
+ * @property {number} port
+ * @property {any[]} requests Bodies of the generate requests received.
+ * @property {string[]} aborted KoboldCpp genkeys that were aborted.
+ * @property {(reply: string) => void} setReply
+ * @property {(ms: number) => void} setDelay
+ * @property {() => Promise<void>} close
+ */
+
+/** Splits text into tokens that join back to the same text. */
+function tokens(text) {
+  return text.match(/\s*\S+/g) ?? [];
+}
+
+function readJson(req) {
+  return new Promise((resolve) => {
+    let raw = '';
+    req.setEncoding('utf8');
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      try {
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        resolve({});
+      }
+    });
+  });
+}
+
+function json(res, body, status = 200) {
+  res.writeHead(status, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(body));
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * @param {FakeModelOptions} [options]
+ * @returns {Promise<FakeModel>}
+ */
+export async function startFakeModel(options = {}) {
+  const kind = options.kind ?? 'kobold';
+  let reply = options.reply ?? DEFAULT_REPLY;
+  let delayMs = options.delayMs ?? 5;
+  const requests = [];
+  const aborted = [];
+
+  /** Streams the reply as server-sent events; `frame` shapes one token. */
+  async function stream(req, res, frame, done, stopped = () => false) {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+    let gone = false;
+    req.on('close', () => (gone = true));
+    for (const t of tokens(reply)) {
+      await sleep(delayMs);
+      if (gone || stopped()) break;
+      res.write(frame(t));
+    }
+    if (done && !gone) res.write(done);
+    res.end();
+  }
+
+  const kobold = {
+    'GET /api/extra/version': (_req, res) => json(res, { result: 'KoboldCpp', version: '1.99.0', parallelrequests: 1 }),
+    'GET /api/v1/model': (_req, res) => json(res, { result: 'koboldcpp/Fake-7B' }),
+    'GET /api/extra/true_max_context_length': (_req, res) => json(res, { value: 8192 }),
+    'POST /api/extra/tokencount': async (req, res) => {
+      const b = await readJson(req);
+      json(res, { value: String(b.prompt ?? '').split(/\s+/).filter(Boolean).length });
+    },
+    'POST /api/extra/abort': async (req, res) => {
+      const b = await readJson(req);
+      aborted.push(String(b.genkey ?? ''));
+      json(res, { success: 'true' });
+    },
+    'POST /api/extra/generate/stream': async (req, res) => {
+      const b = await readJson(req);
+      requests.push(b);
+      const key = String(b.genkey ?? '');
+      await stream(
+        req,
+        res,
+        (t) => `event: message\ndata: ${JSON.stringify({ token: t })}\n\n`,
+        '',
+        () => aborted.includes(key),
+      );
+    },
+  };
+
+  const openai = {
+    'GET /v1/models': (_req, res) => json(res, { object: 'list', data: [{ id: 'fake-chat', object: 'model', context_length: 8192 }] }),
+    'POST /v1/completions': async (req, res) => {
+      const b = await readJson(req);
+      requests.push(b);
+      await stream(req, res, (t) => `data: ${JSON.stringify({ choices: [{ index: 0, text: t }] })}\n\n`, 'data: [DONE]\n\n');
+    },
+    'POST /v1/chat/completions': async (req, res) => {
+      const b = await readJson(req);
+      requests.push(b);
+      await stream(
+        req,
+        res,
+        (t) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: t } }] })}\n\n`,
+        'data: [DONE]\n\n',
+      );
+    },
+  };
+
+  const routes = kind === 'openai' ? openai : kobold;
+
+  const server = http.createServer((req, res) => {
+    const path = (req.url ?? '/').split('?')[0];
+    if (req.method === 'GET' && path === '/__requests') return json(res, { requests, aborted });
+    const handler = routes[`${req.method} ${path}`];
+    if (!handler) return json(res, { error: 'not found' }, 404);
+    Promise.resolve(handler(req, res)).catch(() => res.destroy());
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(options.port ?? 0, '127.0.0.1', resolve);
+  });
+  const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
+
+  return {
+    url: `http://127.0.0.1:${port}`,
+    port,
+    requests,
+    aborted,
+    setReply: (r) => (reply = r),
+    setDelay: (ms) => (delayMs = ms),
+    close: () =>
+      new Promise((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+function arg(name, fallback) {
+  const i = process.argv.indexOf(`--${name}`);
+  return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const kind = arg('kind', 'kobold');
+  if (kind !== 'kobold' && kind !== 'openai') {
+    console.error(`Unknown --kind ${kind}. Use kobold or openai.`);
+    process.exit(2);
+  }
+  const fake = await startFakeModel({
+    kind,
+    port: Number(arg('port', kind === 'openai' ? '5002' : '5001')),
+    reply: arg('reply', DEFAULT_REPLY),
+    delayMs: Number(arg('delay-ms', '40')),
+  });
+  const address = kind === 'openai' ? `${fake.url}/v1` : fake.url;
+  console.log(`Fake ${kind} model server at ${address}. Add it under Connections. Ctrl+C stops it.`);
+}
