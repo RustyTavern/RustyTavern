@@ -11,20 +11,20 @@ const strip = (html: string) =>
 
 describe('splitBlocks', () => {
   it('splits paragraphs at blank lines', () => {
-    expect(splitBlocks('a\nb\n\nc\n\n\nd')).toEqual(['a\nb', 'c', 'd']);
+    expect(splitBlocks('a\nb\n\nc\n\n\nd')).toEqual(['a\nb\n', 'c\n', 'd']);
   });
 
   it('keeps fenced code whole', () => {
     const src = 'x\n\n```js\nconst a = 1;\n\nconst b = 2;\n```\n\ny';
-    expect(splitBlocks(src)).toEqual(['x', '```js\nconst a = 1;\n\nconst b = 2;\n```', 'y']);
+    expect(splitBlocks(src)).toEqual(['x\n', '```js\nconst a = 1;\n\nconst b = 2;\n```\n', 'y']);
   });
 
   it('keeps an unclosed fence (still streaming) as the last block', () => {
-    expect(splitBlocks('x\n\n```\ncode\n\nmore')).toEqual(['x', '```\ncode\n\nmore']);
+    expect(splitBlocks('x\n\n```\ncode\n\nmore')).toEqual(['x\n', '```\ncode\n\nmore']);
   });
 
   it('keeps a loose list together', () => {
-    expect(splitBlocks('- a\n\n- b\n\npara')).toEqual(['- a\n\n- b', 'para']);
+    expect(splitBlocks('- a\n\n- b\n\npara')).toEqual(['- a\n\n- b\n\n', 'para']);
   });
 
   it('only the last block changes while text streams in', () => {
@@ -36,7 +36,7 @@ describe('splitBlocks', () => {
   });
 
   it('normalizes CRLF', () => {
-    expect(splitBlocks('a\r\n\r\nb')).toEqual(['a', 'b']);
+    expect(splitBlocks('a\r\n\r\nb')).toEqual(['a\n', 'b']);
   });
 });
 
@@ -70,7 +70,7 @@ describe('highlightLive', () => {
 
   it('marks emphasis and quotes', () => {
     const out = highlightLive('*hi* "yo"');
-    expect(out).toContain('lm-em');
-    expect(out).toContain('lm-q');
+    expect(out).toContain('<em>');
+    expect(out).toContain('<q class="dq">');
   });
 });

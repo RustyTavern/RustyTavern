@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!--
   A textarea with live markdown coloring laid exactly over it (CHAT-07).
+  The coloring comes from the same formatter as posted messages (#356).
   The textarea stays the real input (caret, selection, IME, autocorrect);
   its own text is transparent and the colored copy shows through. Only
   colors differ in the copy, so every glyph sits where the caret expects.
@@ -83,7 +84,7 @@
 </script>
 
 <div class="live">
-  <div class="mirror" bind:this={mirror} aria-hidden="true">{@html html}</div>
+  <div class="mirror md src" bind:this={mirror} aria-hidden="true">{@html html}</div>
   <textarea
     bind:this={ta}
     bind:value

@@ -124,7 +124,7 @@ curl -X POST -H 'x-rt-csrf: 1' --data-binary @card.png 'http://127.0.0.1:8800/ap
 
 **Other shapes.** The importer tests build small folders with groups, World Info, personas and presets: see `crates/rt-interop/tests/` for the file shapes to copy. Larger or odd images (APNG, big files) should be generated in the test that needs them, as `crates/rt-core/src/png.rs` tests do.
 
-**A model to talk to.** There is no real backend in the cloud. Cover generation in tests with `FakeKobold`. A live reply in a manually run server needs a KoboldCpp, Ollama or OpenAI-compatible endpoint you start yourself; if a task cannot be checked without one, say so in the PR and leave that check to the owner.
+**A model to talk to.** There is no real backend in the cloud. Cover generation in tests with `FakeKobold`. In the browser tests, `web/e2e/fake-kobold.ts` stands in for KoboldCpp and streams a fixed reply slowly enough to look at it mid-stream (`web/e2e/formatting.spec.ts` shows how to connect it). A live reply in a manually run server otherwise needs a KoboldCpp, Ollama or OpenAI-compatible endpoint you start yourself; if a task cannot be checked without one, say so in the PR and leave that check to the owner.
 
 ## What cannot be checked here
 
