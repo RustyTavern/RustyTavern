@@ -8,6 +8,7 @@
 
 pub mod blobs;
 pub mod chats;
+pub mod documents;
 mod error;
 pub mod library;
 pub mod migrate;
