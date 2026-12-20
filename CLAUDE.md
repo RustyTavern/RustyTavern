@@ -45,6 +45,7 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 npm --prefix web run dev | build | check
+npm --prefix web test                     # vitest: unit and DOM snapshot tests
 cargo run -p rt-perf --release -- check   # counts vs perf/baseline.json; `bless` writes it
 ```
 

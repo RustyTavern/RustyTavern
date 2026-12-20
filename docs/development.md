@@ -122,7 +122,15 @@ curl -X POST -H 'x-rt-csrf: 1' --data-binary @card.png 'http://127.0.0.1:8800/ap
 
 **Other shapes.** The importer tests build small folders with groups, World Info, personas and presets: see `crates/rt-interop/tests/` for the file shapes to copy. Larger or odd images (APNG, big files) should be generated in the test that needs them, as `crates/rt-core/src/png.rs` tests do.
 
-**A model to talk to.** There is no real backend in the cloud. Cover generation in tests with `FakeKobold`. A live reply in a manually run server needs a KoboldCpp, Ollama or OpenAI-compatible endpoint you start yourself; if a task cannot be checked without one, say so in the PR and leave that check to the owner.
+**A model to talk to.** There is no real backend in the cloud. Cover generation in tests with `FakeKobold`. For a live reply in a manually run server, `scripts/fake-kobold.py` stands in for KoboldCpp and streams a fixed reply slowly enough to watch:
+
+```
+python3 scripts/fake-kobold.py 5099 0.2 &
+curl -X POST -H 'x-rt-csrf: 1' -H 'content-type: application/json' http://127.0.0.1:8800/api/endpoints/approve -d '{"op_id":"approve-0001","url":"http://127.0.0.1:5099"}'
+curl -X POST -H 'x-rt-csrf: 1' -H 'content-type: application/json' http://127.0.0.1:8800/api/connections -d '{"op_id":"connect-0001","url":"http://127.0.0.1:5099","name":"fake"}'
+```
+
+**Formatting check.** With the seeded server and the fake model above, `node web/scripts/format-check.cjs http://127.0.0.1:8800 /tmp/shots` opens a seeded chat at 390 px in Playwright's Chromium, types and sends a message with nested emphasis, and checks that the message box, the streaming reply and the posted messages color each character the same way. It saves screenshots when given a folder. The unit and DOM tests (`npm --prefix web test`) cover the same rules without a browser.
 
 ## What cannot be checked here
 
