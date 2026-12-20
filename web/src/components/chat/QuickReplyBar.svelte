@@ -3,6 +3,7 @@
      scrolls sideways, so a phone keeps its room for the chat. -->
 <script lang="ts">
   import type { Button } from '../../lib/chat/quickReplies';
+  import { t } from '../../lib/i18n/index.svelte';
 
   interface Props {
     buttons: Button[];
@@ -13,11 +14,11 @@
   let { buttons, busy = false, onrun, onedit }: Props = $props();
 </script>
 
-<div class="bar" role="toolbar" aria-label="Quick replies">
+<div class="bar" role="toolbar" aria-label={t('chat.quickReplies.row')}>
   {#each buttons as b (b.scope + b.key)}
     <button class="chip" disabled={busy} title={b.reply.title ?? b.reply.text} onclick={() => onrun(b)}>{b.reply.label}</button>
   {/each}
-  <button class="icon edit" aria-label="Edit quick replies" onclick={onedit}>Edit</button>
+  <button class="icon edit" aria-label={t('chat.quickReplies.edit')} onclick={onedit}>{t('common.action.edit')}</button>
 </div>
 
 <style>

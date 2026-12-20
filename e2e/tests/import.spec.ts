@@ -112,7 +112,8 @@ test('pressing a plain text button sends its text as written', async ({ page }) 
   await page.getByRole('button', { name: 'Wave', exact: true }).click();
   // Markdown shows the asterisks as emphasis. Once on screen (#366).
   await expect(page.getByText('waves from the doorway', { exact: true })).toHaveCount(1);
+  // The text shows as pending before the server has stored it, so wait for the write.
   const chats = await api.get<any[]>('/api/chats');
   const chat = chats.find((c) => c.members.includes('Seed 000'));
-  expect(JSON.stringify(await api.get(`/api/chats/${chat.id}`))).toContain('*waves from the doorway*');
+  await expect.poll(async () => JSON.stringify(await api.get(`/api/chats/${chat.id}`))).toContain('*waves from the doorway*');
 });

@@ -8,29 +8,46 @@
 // built-in commands (pipes that carry values, variables, macros, closures,
 // named arguments) is refused whole and nothing in it runs.
 
+import { t } from '../i18n/index.svelte';
+
 export interface CommandSpec {
   name: string;
   aliases: string[];
   /** Whether text after the name is needed, allowed or refused. */
   arg: 'none' | 'optional' | 'required';
   /** The command as typed, with its argument. */
-  usage: string;
+  readonly usage: string;
   /** One line shown in the command list. */
-  help: string;
+  readonly help: string;
+}
+
+/** A command whose help (and usage, when it takes text) reads the catalog each time, so it follows the locale. */
+function spec(name: string, aliases: string[], arg: CommandSpec['arg'], help: () => string, usage?: () => string): CommandSpec {
+  return {
+    name,
+    aliases,
+    arg,
+    get usage() {
+      return usage ? usage() : `/${name}`;
+    },
+    get help() {
+      return help();
+    },
+  };
 }
 
 export const COMMANDS: CommandSpec[] = [
-  { name: 'continue', aliases: ['cont'], arg: 'none', usage: '/continue', help: 'Continue the last reply.' },
-  { name: 'regenerate', aliases: ['regen'], arg: 'none', usage: '/regenerate', help: 'Write the last reply again as a new swipe.' },
-  { name: 'swipe', aliases: [], arg: 'optional', usage: '/swipe [left|right|new|number]', help: 'Show another swipe of the last reply. With nothing after it, the next one.' },
-  { name: 'reply', aliases: ['trigger'], arg: 'none', usage: '/reply', help: 'Ask for a new reply without sending a message.' },
-  { name: 'impersonate', aliases: [], arg: 'none', usage: '/impersonate', help: 'Write my reply for me, into the message box.' },
-  { name: 'stop', aliases: [], arg: 'none', usage: '/stop', help: 'Stop the reply being written.' },
-  { name: 'persona', aliases: [], arg: 'optional', usage: '/persona [name]', help: 'Speak as this persona in this chat. With no name, go back to your default.' },
-  { name: 'narrator', aliases: ['nar'], arg: 'required', usage: '/narrator text', help: 'Send the text as the narrator.' },
-  { name: 'system', aliases: ['sys'], arg: 'required', usage: '/system text', help: 'Send the text as a system note.' },
-  { name: 'send', aliases: [], arg: 'required', usage: '/send text', help: 'Send the text as you, even if it starts with a slash.' },
-  { name: 'help', aliases: ['?'], arg: 'none', usage: '/help', help: 'Show this list.' },
+  spec('continue', ['cont'], 'none', () => t('commands.continue.help')),
+  spec('regenerate', ['regen'], 'none', () => t('terms.swipe.regenerateHelp')),
+  spec('swipe', [], 'optional', () => t('terms.swipe.commandHelp'), () => t('terms.swipe.commandUsage')),
+  spec('reply', ['trigger'], 'none', () => t('commands.reply.help')),
+  spec('impersonate', [], 'none', () => t('commands.impersonate.help')),
+  spec('stop', [], 'none', () => t('commands.stop.help')),
+  spec('persona', [], 'optional', () => t('commands.persona.help'), () => t('commands.persona.usage')),
+  spec('narrator', ['nar'], 'required', () => t('commands.narrator.help'), () => t('commands.narrator.usage')),
+  spec('system', ['sys'], 'required', () => t('commands.system.help'), () => t('commands.system.usage')),
+  spec('send', [], 'required', () => t('commands.send.help'), () => t('commands.send.usage')),
+  spec('help', ['?'], 'none', () => t('commands.help.help')),
 ];
 
 const BY_NAME = new Map<string, CommandSpec>();
@@ -86,39 +103,39 @@ function split(text: string): string[] {
 
 /** Script syntax that the built-in commands do not cover, by what gives it away. */
 function scriptSyntax(segment: string, arg: string): string | null {
-  if (segment.includes('{{')) return 'it uses a {{macro}}';
-  if (segment.includes('{:') || segment.includes(':}')) return 'it uses a script block';
-  if (/^[A-Za-z_][\w-]*=\S/.test(arg)) return `it uses a named argument (${arg.split(/[=\s]/, 1)[0]}=...)`;
+  if (segment.includes('{{')) return t('commands.error.why.macro', { macro: '{{macro}}' });
+  if (segment.includes('{:') || segment.includes(':}')) return t('commands.error.why.block');
+  if (/^[A-Za-z_][\w-]*=\S/.test(arg)) return t('commands.error.why.named', { name: arg.split(/[=\s]/, 1)[0]! });
   return null;
 }
 
 /** Parses a command line. Every command in it must be valid, or none runs. */
 export function parseCommands(text: string): ParseResult {
-  if (!isCommand(text)) return fail('usage', 'A command starts with a slash, for example /help.');
+  if (!isCommand(text)) return fail('usage', t('commands.error.notCommand'));
   const calls: Call[] = [];
   for (const segment of split(text)) {
     const m = /^\/(\S*)\s*([\s\S]*)$/.exec(segment);
     const word = m?.[1] ?? '';
     const arg = (m?.[2] ?? '').trim();
-    if (!m || word === '') return fail('usage', 'Type a command name after the slash, for example /help.');
+    if (!m || word === '') return fail('usage', t('commands.error.noName'));
     const spec = findCommand(word);
     if (!spec) {
       return {
-        ...fail('unknown', `There is no command /${word}. Nothing was sent. Type /help to see the commands, or /send to send text that starts with a slash.`),
+        ...fail('unknown', t('commands.error.unknown', { word })),
         word,
       };
     }
     // A message sent as written may hold anything; only commands are checked.
     const why = spec.name === 'send' ? null : scriptSyntax(segment, arg);
-    if (why) return fail('unsupported', `/${word} was not run because ${why}. Nothing was sent. Type /help to see what the commands take.`);
-    if (spec.arg === 'none' && arg !== '') return fail('usage', `/${spec.name} takes nothing after it. Usage: ${spec.usage}`);
-    if (spec.arg === 'required' && arg === '') return fail('usage', `/${spec.name} needs text after it. Usage: ${spec.usage}`);
+    if (why) return fail('unsupported', t('commands.error.unsupported', { word, why }));
+    if (spec.arg === 'none' && arg !== '') return fail('usage', t('commands.error.noArg', { name: spec.name, usage: spec.usage }));
+    if (spec.arg === 'required' && arg === '') return fail('usage', t('commands.error.needsArg', { name: spec.name, usage: spec.usage }));
     if (spec.name === 'swipe' && !/^(|left|right|next|previous|prev|new|\d+)$/i.test(arg)) {
-      return fail('usage', `/swipe does not understand "${arg}". Usage: ${spec.usage}`);
+      return fail('usage', t('commands.error.badArg', { name: spec.name, arg, usage: spec.usage }));
     }
     calls.push({ name: spec.name, arg });
   }
-  if (calls.length === 0) return fail('usage', 'Type a command name after the slash, for example /help.');
+  if (calls.length === 0) return fail('usage', t('commands.error.noName'));
   return { ok: true, calls };
 }
 
@@ -151,11 +168,11 @@ export type Runnable = { runnable: true; command: boolean } | { runnable: false;
  * does not offer it. Plain text is a message like any typed one.
  */
 export function checkQuickReply(text: string): Runnable {
-  if (text.trim() === '') return { runnable: false, reason: 'It has no text.' };
+  if (text.trim() === '') return { runnable: false, reason: t('commands.quickReply.empty') };
   if (!isCommand(text)) return { runnable: true, command: false };
   const p = parseCommands(text);
   if (p.ok) return { runnable: true, command: true };
-  if (p.kind === 'unknown') return { runnable: false, reason: `There is no command /${p.word}.` };
+  if (p.kind === 'unknown') return { runnable: false, reason: t('commands.quickReply.unknown', { word: p.word ?? '' }) };
   return { runnable: false, reason: p.error };
 }
 
@@ -220,7 +237,7 @@ export async function runCommands(calls: Call[], host: CommandHost): Promise<voi
         host.help();
         break;
       default:
-        throw new Error(`/${c.name} is not a command.`);
+        throw new Error(t('commands.error.notRunnable', { name: c.name }));
     }
   }
 }
@@ -247,7 +264,7 @@ export function matchPersona<T extends { name: string }>(personas: T[], name: st
   if (exact.length >= 1) return exact[0]!;
   const starts = personas.filter((p) => p.name.toLowerCase().startsWith(want));
   if (starts.length === 1) return starts[0]!;
-  if (starts.length > 1) return `More than one persona starts with "${name}": ${starts.map((p) => p.name).join(', ')}. Type more of the name.`;
+  if (starts.length > 1) return t('commands.personaMatch.ambiguous', { name, names: starts.map((p) => p.name).join(', ') });
   const all = personas.map((p) => p.name).join(', ');
-  return `There is no persona named "${name}".${all ? ` Yours are: ${all}.` : ' Add one under Settings, Personas.'}`;
+  return all ? t('commands.personaMatch.unknown', { name, names: all }) : t('commands.personaMatch.none', { name });
 }

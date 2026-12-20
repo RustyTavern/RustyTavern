@@ -8,6 +8,7 @@
   import { checkQuickReply } from '../../lib/chat/commands';
   import type { Button, Level } from '../../lib/chat/quickReplies';
   import type { ChatQuickReplies } from '../../lib/chat/quickReplies.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
   import { closable } from '../../lib/ui/back.svelte';
 
   let { replies, onclose }: { replies: ChatQuickReplies; onclose: () => void } = $props();
@@ -45,15 +46,15 @@
   }
 
   function saveForm() {
-    const t = text.trim();
-    if (!t) return;
-    const l = label.trim() || t.split('\n', 1)[0]!.slice(0, 40);
+    const body = text.trim();
+    if (!body) return;
+    const l = label.trim() || body.split('\n', 1)[0]!.slice(0, 40);
     const key = editing;
     void run(async () => {
       const cur = buttons.find((b) => b.key === key);
       const ok = cur
-        ? await replies.save(info.level, cur.key, { ...cur.reply, label: l, text: t, send })
-        : await replies.add(info.level, { label: l, text: t, send });
+        ? await replies.save(info.level, cur.key, { ...cur.reply, label: l, text: body, send })
+        : await replies.add(info.level, { label: l, text: body, send });
       if (ok) editing = null;
     });
   }
@@ -62,8 +63,8 @@
     void run(async () => {
       if (!(await replies.save(b.level, b.key, null))) return;
       const kept: QuickReply = { ...b.reply };
-      app.toast(`Deleted the quick reply "${b.reply.label}".`, 'info', {
-        label: 'Undo',
+      app.toast(t('chat.quickReplies.deleted', { label: b.reply.label }), 'info', {
+        label: t('common.action.undo'),
         run: () => void replies.save(b.level, b.key, kept),
       });
     });
@@ -79,12 +80,12 @@
       try {
         set = JSON.parse(await file.text());
       } catch {
-        throw new Error(`${file.name} is not a JSON file. Export the set from SillyTavern's Quick Reply editor and pick that file.`);
+        throw new Error(t('chat.quickReplies.notJson', { file: file.name }));
       }
       const r = await replies.importSet(info.level, set, file.name.replace(/\.json$/i, ''));
-      const parts = [`Imported ${r.imported} quick ${r.imported === 1 ? 'reply' : 'replies'} from "${r.name}".`];
-      if (r.unchanged) parts.push(`${r.unchanged} were already here and were left as they are.`);
-      if (r.skipped.length) parts.push(`Left out: ${r.skipped.join('; ')}.`);
+      const parts = [t('chat.quickReplies.imported', { count: r.imported, name: r.name })];
+      if (r.unchanged) parts.push(t('chat.quickReplies.unchanged', { count: r.unchanged }));
+      if (r.skipped.length) parts.push(t('chat.quickReplies.skipped', { list: r.skipped.join('; ') }));
       app.toast(parts.join(' '), 'info');
     });
   }
@@ -93,12 +94,12 @@
 <div class="modal" {@attach closable(onclose)} role="dialog" aria-modal="true" aria-labelledby="qr-title">
   <div class="dialog">
     <header>
-      <h2 id="qr-title">Quick replies</h2>
-      <button class="icon" aria-label="Close" onclick={onclose}>✕</button>
+      <h2 id="qr-title">{t('chat.quickReplies.title')}</h2>
+      <button class="icon" aria-label={t('common.action.close')} onclick={onclose}>✕</button>
     </header>
-    <p class="muted small">Buttons by the message box. A button sends its text, or runs a slash command when the text starts with /.</p>
+    <p class="muted small">{t('chat.quickReplies.intro')}</p>
 
-    <div class="levels" role="tablist" aria-label="Where the buttons show">
+    <div class="levels" role="tablist" aria-label={t('chat.quickReplies.levels')}>
       {#each levels as l (l.level)}
         <button role="tab" aria-selected={l.level === info.level} class={{ on: l.level === info.level }} onclick={() => ((level = l.level), (editing = null))}>
           {l.title} <span class="muted">{replies.of(l.level).length}</span>
@@ -107,28 +108,28 @@
     </div>
 
     {#if buttons.length === 0}
-      <p class="muted small">No quick replies here yet.</p>
+      <p class="muted small">{t('chat.quickReplies.empty')}</p>
     {/if}
     <ul>
       {#each buttons as b, i (b.key)}
         <li>
           <div class="top">
             <b class={{ hidden: b.reply.hidden || !b.state.runnable }}>{b.reply.label}</b>
-            {#if !b.state.runnable}<span class="tag" title={b.state.reason}>Not on the row</span>
-            {:else if b.state.command}<span class="tag">Command</span>
-            {:else if !b.reply.send}<span class="tag">Puts text in the box</span>{/if}
-            {#if b.reply.origin === 'st'}<span class="tag" title={b.reply.set ? `From the SillyTavern set "${b.reply.set}"` : 'From SillyTavern'}>SillyTavern</span>{/if}
-            {#if b.reply.hidden}<span class="tag">Hidden</span>{/if}
+            {#if !b.state.runnable}<span class="tag" title={b.state.reason}>{t('chat.quickReplies.notOnRow')}</span>
+            {:else if b.state.command}<span class="tag">{t('chat.quickReplies.command')}</span>
+            {:else if !b.reply.send}<span class="tag">{t('chat.quickReplies.putsText')}</span>{/if}
+            {#if b.reply.origin === 'st'}<span class="tag" title={b.reply.set ? t('chat.quickReplies.fromStSet', { set: b.reply.set }) : t('chat.quickReplies.fromSt')}>{t('chat.quickReplies.stTag')}</span>{/if}
+            {#if b.reply.hidden}<span class="tag">{t('chat.quickReplies.hidden')}</span>{/if}
             <span class="spacer"></span>
-            <button class="icon" aria-label="Move {b.reply.label} up" disabled={busy || i === 0} onclick={() => run(() => replies.move(b, -1))}>↑</button>
-            <button class="icon" aria-label="Move {b.reply.label} down" disabled={busy || i === buttons.length - 1} onclick={() => run(() => replies.move(b, 1))}>↓</button>
+            <button class="icon" aria-label={t('chat.quickReplies.moveUp', { label: b.reply.label })} disabled={busy || i === 0} onclick={() => run(() => replies.move(b, -1))}>↑</button>
+            <button class="icon" aria-label={t('chat.quickReplies.moveDown', { label: b.reply.label })} disabled={busy || i === buttons.length - 1} onclick={() => run(() => replies.move(b, 1))}>↓</button>
           </div>
           <pre>{b.reply.text}</pre>
           <div class="acts">
-            <button disabled={busy} onclick={() => open(b)}>Edit</button>
+            <button disabled={busy} onclick={() => open(b)}>{t('common.action.edit')}</button>
             <!-- Show and Hide do nothing for an entry the row never offers. -->
-            {#if b.state.runnable}<button disabled={busy} onclick={() => run(() => replies.save(b.level, b.key, { ...b.reply, hidden: !b.reply.hidden }))}>{b.reply.hidden ? 'Show' : 'Hide'}</button>{/if}
-            <button class="danger" disabled={busy} onclick={() => remove(b)}>Delete</button>
+            {#if b.state.runnable}<button disabled={busy} onclick={() => run(() => replies.save(b.level, b.key, { ...b.reply, hidden: !b.reply.hidden }))}>{b.reply.hidden ? t('chat.quickReplies.show') : t('chat.quickReplies.hide')}</button>{/if}
+            <button class="danger" disabled={busy} onclick={() => remove(b)}>{t('common.action.delete')}</button>
           </div>
         </li>
       {/each}
@@ -136,29 +137,29 @@
 
     {#if editing !== null}
       <form onsubmit={(e) => (e.preventDefault(), saveForm())}>
-        <h3>{editing === 'new' ? `New quick reply (${info.title})` : 'Edit quick reply'}</h3>
-        <label>Label <input bind:value={label} maxlength="60" placeholder="What the button says" /></label>
-        <label>Text or command
-          <textarea bind:value={text} rows="3" placeholder="A message to send, or a command such as /continue"></textarea>
+        <h3>{editing === 'new' ? t('chat.quickReplies.newTitle', { level: info.title }) : t('chat.quickReplies.editTitle')}</h3>
+        <label>{t('chat.quickReplies.label')} <input bind:value={label} maxlength="60" placeholder={t('chat.quickReplies.labelPlaceholder')} /></label>
+        <label>{t('chat.quickReplies.text')}
+          <textarea bind:value={text} rows="3" placeholder={t('chat.quickReplies.textPlaceholder')}></textarea>
         </label>
         {#if text.trim() && !check.runnable}<p class="small warn" role="status">{check.reason}</p>{/if}
         {#if !isCommand}
-          <label class="check"><input type="checkbox" bind:checked={send} /> Send right away (off puts the text in the message box)</label>
+          <label class="check"><input type="checkbox" bind:checked={send} /> {t('chat.quickReplies.sendNow')}</label>
         {/if}
         <div class="acts">
-          <button type="button" onclick={() => (editing = null)}>Cancel</button>
-          <button class="primary" disabled={busy || !text.trim()}>Save</button>
+          <button type="button" onclick={() => (editing = null)}>{t('common.action.cancel')}</button>
+          <button class="primary" disabled={busy || !text.trim()}>{t('common.action.save')}</button>
         </div>
       </form>
     {:else}
       <div class="acts">
-        <button class="primary" disabled={busy} onclick={() => open(null)}>Add a quick reply</button>
+        <button class="primary" disabled={busy} onclick={() => open(null)}>{t('chat.quickReplies.add')}</button>
         <label class="file">
           <input type="file" accept=".json,application/json" disabled={busy} onchange={importFile} />
-          <span>Import a SillyTavern set…</span>
+          <span>{t('chat.quickReplies.importSet')}</span>
         </label>
       </div>
-      <p class="muted small">Imported sets go to "{info.title}".</p>
+      <p class="muted small">{t('chat.quickReplies.importTo', { level: info.title })}</p>
     {/if}
   </div>
 </div>

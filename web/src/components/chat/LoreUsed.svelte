@@ -5,6 +5,7 @@
   import { errText } from '../../lib/app.svelte';
   import { http, qs } from '../../lib/api/http';
   import type { Message, MessageLore } from '../../lib/api/types';
+  import { t } from '../../lib/i18n/index.svelte';
   import LoreList from './LoreList.svelte';
 
   let { m }: { m: Message } = $props();
@@ -33,13 +34,13 @@
   });
 </script>
 
-<div class="lore" role="region" aria-label="Lore used for this reply">
+<div class="lore" role="region" aria-label={t('chat.lore.region')}>
   {#if error}
     <p class="error small">{error}</p>
   {:else if !lore}
-    <p class="muted small">Loading…</p>
+    <p class="muted small">{t('common.state.loading')}</p>
   {:else if !lore.recorded}
-    <p class="muted small">Lore entries: not recorded for this reply.</p>
+    <p class="muted small">{t('chat.lore.notRecorded')}</p>
   {:else}
     <LoreList entries={lore.entries} />
   {/if}

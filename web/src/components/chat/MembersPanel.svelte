@@ -8,16 +8,18 @@
   import type { Member } from '../../lib/api/types';
   import type { ChatState } from '../../lib/chat/chat.svelte';
   import type { CharacterPick } from '../../lib/chat/characters';
+  import { t } from '../../lib/i18n/index.svelte';
   import CharacterPicker from '../CharacterPicker.svelte';
 
   let { chat, onclose }: { chat: ChatState; onclose: () => void } = $props();
 
   const ORDERS = [
-    { value: 'natural', label: 'Natural', hint: 'Whoever the last message names, otherwise a weighted pick' },
-    { value: 'list', label: 'In order', hint: 'Members take turns from the top of the list' },
-    { value: 'random', label: 'Random', hint: 'Anyone, weighted by talk frequency' },
-    { value: 'manual', label: 'I pick', hint: 'You choose who speaks each time' },
-  ];
+    { value: 'natural', label: 'chat.members.order.natural', hint: 'chat.members.order.naturalHint' },
+    { value: 'list', label: 'chat.members.order.list', hint: 'chat.members.order.listHint' },
+    { value: 'random', label: 'chat.members.order.random', hint: 'chat.members.order.randomHint' },
+    { value: 'manual', label: 'chat.members.order.manual', hint: 'chat.members.order.manualHint' },
+  ] as const;
+  const orderHint = $derived(ORDERS.find((o) => o.value === order)?.hint);
 
   let adding = $state(false);
   let busy = $state(false);
@@ -53,7 +55,7 @@
   }
 
   function remove(m: Member) {
-    if (!confirm(`Remove ${m.name} from this chat? Their messages stay.`)) return;
+    if (!confirm(t('chat.members.removeConfirm', { name: m.name }))) return;
     void run(() => chat.member('remove', m.character_id));
   }
 
@@ -73,8 +75,8 @@
 <div class="modal" {@attach closable(onclose)} role="dialog" aria-modal="true" aria-labelledby="mp-title">
   <div class="dialog">
     <header>
-      <h2 id="mp-title">{chat.kind === 'group' ? 'Members' : 'Characters in this chat'}</h2>
-      <button class="icon" aria-label="Close" onclick={onclose}>✕</button>
+      <h2 id="mp-title">{chat.kind === 'group' ? t('chat.members.title') : t('chat.members.titleSolo')}</h2>
+      <button class="icon" aria-label={t('common.action.close')} onclick={onclose}>✕</button>
     </header>
 
     <ul>
@@ -82,30 +84,30 @@
         <li class={{ muted: m.muted }}>
           <div class="top">
             <b>{m.name}</b>
-            {#if m.muted}<span class="tag">muted</span>{/if}
+            {#if m.muted}<span class="tag">{t('chat.members.muted')}</span>{/if}
             <span class="spacer"></span>
             {#if members.length > 1}
-              <button class="icon" aria-label="Move {m.name} up" disabled={busy || i === 0} onclick={() => move(m, -1)}>↑</button>
-              <button class="icon" aria-label="Move {m.name} down" disabled={busy || i === members.length - 1} onclick={() => move(m, 1)}>↓</button>
-              <button class="danger" disabled={busy} onclick={() => remove(m)}>Remove</button>
+              <button class="icon" aria-label={t('chat.members.moveUp', { name: m.name })} disabled={busy || i === 0} onclick={() => move(m, -1)}>↑</button>
+              <button class="icon" aria-label={t('chat.members.moveDown', { name: m.name })} disabled={busy || i === members.length - 1} onclick={() => move(m, 1)}>↓</button>
+              <button class="danger" disabled={busy} onclick={() => remove(m)}>{t('chat.members.remove')}</button>
             {/if}
           </div>
           {#if m.card_version_id === null}
-            <p class="ver muted">Follows the newest card. <button class="link" disabled={busy || m.current_version_id === null} onclick={() => run(() => chat.pin(m.character_id, m.current_version_id))}>Keep this version</button></p>
+            <p class="ver muted">{t('chat.members.followsNewest')} <button class="link" disabled={busy || m.current_version_id === null} onclick={() => run(() => chat.pin(m.character_id, m.current_version_id))}>{t('chat.members.keepVersion')}</button></p>
           {:else if m.current_version_id !== null && m.current_version_id !== m.card_version_id}
             <p class="ver newer">
-              A newer version of {m.name}'s card is available.
-              <button class="link" disabled={busy} onclick={() => run(() => chat.pin(m.character_id, m.current_version_id))}>Use it here</button>
-              <button class="link" disabled={busy} onclick={() => run(() => chat.pin(m.character_id, null))}>Always use the newest</button>
+              {t('chat.members.newer', { name: m.name })}
+              <button class="link" disabled={busy} onclick={() => run(() => chat.pin(m.character_id, m.current_version_id))}>{t('chat.members.useIt')}</button>
+              <button class="link" disabled={busy} onclick={() => run(() => chat.pin(m.character_id, null))}>{t('chat.members.alwaysNewest')}</button>
             </p>
           {/if}
           {#if members.length > 1}
             <div class="opts">
-              <label><input type="checkbox" checked={m.muted} disabled={busy} onchange={(e) => run(() => chat.member('update', m.character_id, { muted: e.currentTarget.checked }))} /> Muted</label>
-              <label title="Their card stays in the prompt when someone else is speaking"><input type="checkbox" checked={m.include_card} disabled={busy} onchange={(e) => run(() => chat.member('update', m.character_id, { include_card: e.currentTarget.checked }))} /> Card always in prompt</label>
+              <label><input type="checkbox" checked={m.muted} disabled={busy} onchange={(e) => run(() => chat.member('update', m.character_id, { muted: e.currentTarget.checked }))} /> {t('chat.members.mute')}</label>
+              <label title={t('chat.members.includeCardHint')}><input type="checkbox" checked={m.include_card} disabled={busy} onchange={(e) => run(() => chat.member('update', m.character_id, { include_card: e.currentTarget.checked }))} /> {t('chat.members.includeCard')}</label>
               <label class="weight">
-                Talks
-                <input type="number" min="0" max="100" step="1" value={m.talk_weight} disabled={busy} aria-label="Talk frequency for {m.name}"
+                {t('chat.members.talks')}
+                <input type="number" min="0" max="100" step="1" value={m.talk_weight} disabled={busy} aria-label={t('chat.members.talkLabel', { name: m.name })}
                   onchange={(e) => {
                     const v = Number(e.currentTarget.value);
                     if (Number.isFinite(v) && v >= 0 && v <= 100) void run(() => chat.member('update', m.character_id, { talk_weight: v }));
@@ -120,26 +122,26 @@
     {#if adding}
       <div class="pick">
         <CharacterPicker exclude={members.map((m) => m.character_id)} onpick={(c) => add(c)} />
-        <button class="icon" onclick={() => (adding = false)}>Cancel</button>
+        <button class="icon" onclick={() => (adding = false)}>{t('common.action.cancel')}</button>
       </div>
     {:else}
-      <button disabled={busy} onclick={() => (adding = true)}>Add a character…</button>
-      {#if chat.kind === 'solo'}<p class="muted small">Adding someone turns this into a group chat. The history stays.</p>{/if}
+      <button disabled={busy} onclick={() => (adding = true)}>{t('chat.members.add')}</button>
+      {#if chat.kind === 'solo'}<p class="muted small">{t('chat.members.addHint')}</p>{/if}
     {/if}
 
     {#if chat.kind === 'group'}
       <section>
-        <h3>Who speaks next</h3>
-        <div class="orders" role="radiogroup" aria-label="Turn order">
+        <h3>{t('chat.members.whoNext')}</h3>
+        <div class="orders" role="radiogroup" aria-label={t('chat.members.turnOrder')}>
           {#each ORDERS as o (o.value)}
-            <label title={o.hint}><input type="radio" name="turn-{chat.id}" checked={order === o.value} onchange={() => run(() => chat.setSetting('turn_order', o.value))} /> {o.label}</label>
+            <label title={t(o.hint)}><input type="radio" name="turn-{chat.id}" checked={order === o.value} onchange={() => run(() => chat.setSetting('turn_order', o.value))} /> {t(o.label)}</label>
           {/each}
         </div>
-        <p class="muted small">{ORDERS.find((o) => o.value === order)?.hint}</p>
+        <p class="muted small">{orderHint ? t(orderHint) : ''}</p>
       </section>
       <section>
-        <h3>Scenario for the whole group</h3>
-        <textarea bind:value={scenario} onblur={saveScenario} rows="3" placeholder="Leave empty to use each character's own scenario"></textarea>
+        <h3>{t('chat.members.scenario')}</h3>
+        <textarea bind:value={scenario} onblur={saveScenario} rows="3" placeholder={t('chat.members.scenarioPlaceholder')}></textarea>
       </section>
     {/if}
   </div>
