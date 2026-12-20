@@ -8,6 +8,7 @@
   import type { ChatState } from '../../lib/chat/chat.svelte';
   import { tabOverrides } from '../../lib/settings/tabOverrides.svelte';
   import { search } from '../../lib/chat/search.svelte';
+  import { S } from '../../lib/ui/strings';
   import BranchTree from './BranchTree.svelte';
   import TabTweaks from './TabTweaks.svelte';
 
@@ -94,8 +95,8 @@
     <div class="menu" role="menu" {@attach closable(() => (open = false))}>
       <button role="menuitem" onclick={() => ((open = false), search.open({ kind: 'chat', id: chat.id, title: app.chatTitle(chat.id) }))}>Search this chat…</button>
       <button role="menuitem" onclick={rename}>Rename…</button>
-      <button role="menuitem" onclick={duplicate}>Make a copy</button>
-      <button role="menuitem" onclick={() => ((open = false), (showTree = true))}>Branches…</button>
+      <button role="menuitem" onclick={duplicate}>{S.chat.copy}</button>
+      <button role="menuitem" onclick={() => ((open = false), (showTree = true))}>{S.branches.menu}</button>
       <button role="menuitem" onclick={() => ((open = false), (showTweaks = true))}>Try in this tab…</button>
       <a role="menuitem" href="/api/chats/{chat.id}/export?format=st-jsonl" download onclick={() => (open = false)} title="The branch you are on, with every swipe">Export for SillyTavern (.jsonl)</a>
       <a role="menuitem" href="/api/chats/{chat.id}/export?format=json" download onclick={() => (open = false)}>Export as RustyTavern JSON</a>

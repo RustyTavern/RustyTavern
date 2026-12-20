@@ -20,7 +20,7 @@ Type `/` in the message box to open the list, keep typing to filter it, and pick
 | `/send text` | | Send the text as you, even if it starts with a slash. |
 | `/help` | `/?` | Show the list. |
 
-Several commands can run in a row: one per line, or with a `|` before the next slash (`/narrator Night falls. | /reply`). The whole line is checked first. If any part is not a built-in command, or needs STscript (variables, `{{macros}}`, named arguments, script blocks), nothing in it runs and the message box says why. An unknown command is never sent as a message.
+Several commands can run in a row: one per line, or with a `|` before the next slash (`/narrator Night falls. | /reply`). The whole line is checked first. If any part is not a built-in command, or uses script syntax (variables, `{{macros}}`, named arguments, script blocks), nothing in it runs and the message box says why. An unknown command is never sent as a message.
 
 The parser and runner are pure logic in `web/src/lib/chat/commands.ts`. The runner only calls a `CommandHost`, which the chat view fills with the functions behind its buttons.
 
@@ -37,4 +37,4 @@ Each button is one settings key, `quick_reply.<id>`, in the `user`, `character:<
 - `rustytavern import-st` reads every set in `QuickReplies/` into the "everywhere" level.
 - The editor's "Import a SillyTavern set" takes one exported set file into the level that is open.
 
-Every entry with text is kept as written. An entry whose script needs more than the built-in commands is marked "Not runnable" with the reason, and pressing it does nothing but say so. SillyTavern's automatic triggers (run on startup, on a user or AI message, on chat change and the like) are stored with the entry but never acted on. Importing the same set again adds only entries that are new and leaves the others, and any edits to them, alone.
+Every entry with text is kept as written. An entry whose script needs more than the built-in commands gets no button by the message box; it is listed in the editor, where you can change it to built-in commands or delete it. Importing the same set again adds only entries that are new and leaves the others, and any edits to them, alone. What does not carry over is listed in [interop.md](interop.md).
