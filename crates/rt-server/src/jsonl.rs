@@ -46,6 +46,16 @@ pub fn root(data_dir: &Path, d: &Destination) -> Option<PathBuf> {
     plain.then(|| data_dir.join(&d.handle).join("chats"))
 }
 
+/// `root` as the start of every path written under it, for matching
+/// stored paths in SQL.
+pub fn prefix(root: &Path) -> String {
+    let mut s = root.to_string_lossy().into_owned();
+    if !s.ends_with(['/', '\\']) {
+        s.push(std::path::MAIN_SEPARATOR);
+    }
+    s
+}
+
 /// A name that is safe as one path component on every platform.
 pub fn file_safe(name: &str) -> String {
     let cleaned: String = name
@@ -109,9 +119,13 @@ pub async fn write_once(state: &AppState) -> usize {
     }
     for d in &dests {
         let uid = d.user_id;
+        let Some(root) = root(state.store.data_dir(), d) else {
+            continue;
+        };
+        let pre = prefix(&root);
         let todo = state
             .store
-            .read(move |c| jsonl::unwritten(c, uid, BACKFILL))
+            .read(move |c| jsonl::unwritten(c, uid, &pre, BACKFILL))
             .await
             .unwrap_or_default();
         for chat_id in todo {
@@ -156,10 +170,13 @@ async fn write_chat(state: &AppState, dests: &[Destination], chat_id: i64) -> an
     let Some(root) = root(state.store.data_dir(), dest) else {
         return Ok(false);
     };
-    let (chat, known) = state
+    // The revision is read before the chat, so a change made in between
+    // leaves the file marked older than the chat and it is written again.
+    let (rev, chat, known) = state
         .store
         .read(move |c| {
             Ok((
+                jsonl::chat_rev(c, chat_id)?,
                 crate::export::gather(c, uid, chat_id)?,
                 jsonl::file_of(c, chat_id)?,
             ))
@@ -183,7 +200,7 @@ async fn write_chat(state: &AppState, dests: &[Destination], chat_id: i64) -> an
     state
         .store
         .write(Durability::Normal, move |tx| {
-            jsonl::set_file(tx, chat_id, &p)
+            jsonl::set_file(tx, chat_id, &p, rev)
         })
         .await?;
     Ok(true)
@@ -256,19 +273,21 @@ pub async fn status(
     axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
 ) -> ApiResult<Json<Value>> {
     let uid = user.id;
-    let (dest, (written, total)) = state
+    let data_dir = state.store.data_dir().to_path_buf();
+    let (dest, folder, (written, total)) = state
         .store
         .read(move |c| {
             let d = jsonl::destinations(c)?
                 .into_iter()
                 .find(|d| d.user_id == uid);
-            Ok((d, jsonl::status(c, uid)?))
+            let folder = d.as_ref().and_then(|d| root(&data_dir, d));
+            // Off, nothing counts as written: turning it on writes again
+            // whatever changed meanwhile.
+            let pre = folder.as_deref().map_or_else(|| "\0".to_string(), prefix);
+            Ok((d, folder, jsonl::status(c, uid, &pre)?))
         })
         .await?;
-    let folder = dest
-        .as_ref()
-        .and_then(|d| root(state.store.data_dir(), d))
-        .map(|p| p.to_string_lossy().into_owned());
+    let folder = folder.map(|p| p.to_string_lossy().into_owned());
     Ok(Json(json!({
         "enabled": dest.is_some(),
         "folder": folder,

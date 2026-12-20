@@ -62,15 +62,20 @@ pub fn changed(conn: &Connection, limit: u32) -> Result<(i64, Vec<i64>)> {
     Ok((last, ids))
 }
 
-/// Live chats of the user that were never written.
-pub fn unwritten(conn: &Connection, user_id: i64, limit: usize) -> Result<Vec<i64>> {
-    let mut st = conn.prepare(
+/// Whether a chat's file is current: inside `prefix` (the folder in use,
+/// ending in a separator) and holding the chat's latest revision.
+const CURRENT: &str = "f.chat_id = c.id AND substr(f.path, 1, length(?2)) = ?2 AND f.rev >= c.rev";
+
+/// Live chats of the user with no current file: never written, written
+/// to another folder, or changed while the destination was off.
+pub fn unwritten(conn: &Connection, user_id: i64, prefix: &str, limit: usize) -> Result<Vec<i64>> {
+    let mut st = conn.prepare(&format!(
         "SELECT c.id FROM chats c
          WHERE c.user_id = ?1 AND c.deleted_at IS NULL
-           AND NOT EXISTS (SELECT 1 FROM jsonl_files f WHERE f.chat_id = c.id)
-         ORDER BY c.updated_at DESC LIMIT ?2",
-    )?;
-    let rows = st.query_map(params![user_id, limit as i64], |r| r.get(0))?;
+           AND NOT EXISTS (SELECT 1 FROM jsonl_files f WHERE {CURRENT})
+         ORDER BY c.updated_at DESC LIMIT ?3"
+    ))?;
+    let rows = st.query_map(params![user_id, prefix, limit as i64], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -128,22 +133,35 @@ pub fn taken(conn: &Connection, path: &str, chat_id: i64) -> Result<bool> {
     )?)
 }
 
-pub fn set_file(conn: &Connection, chat_id: i64, path: &str) -> Result<()> {
+/// Records that `path` now holds revision `rev` of the chat.
+pub fn set_file(conn: &Connection, chat_id: i64, path: &str, rev: i64) -> Result<()> {
     conn.execute(
-        "INSERT INTO jsonl_files (chat_id, path, written_at) VALUES (?1, ?2, ?3)
-         ON CONFLICT (chat_id) DO UPDATE SET path = excluded.path, written_at = excluded.written_at",
-        params![chat_id, path, now_secs()],
+        "INSERT INTO jsonl_files (chat_id, path, written_at, rev) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (chat_id) DO UPDATE SET path = excluded.path,
+             written_at = excluded.written_at, rev = excluded.rev",
+        params![chat_id, path, now_secs(), rev],
     )?;
     Ok(())
 }
 
-/// `(written, total)` live chats of the user.
-pub fn status(conn: &Connection, user_id: i64) -> Result<(i64, i64)> {
+pub fn chat_rev(conn: &Connection, chat_id: i64) -> Result<i64> {
+    Ok(
+        conn.query_row("SELECT rev FROM chats WHERE id = ?1", [chat_id], |r| {
+            r.get(0)
+        })?,
+    )
+}
+
+/// `(written, total)` live chats of the user, where written means a
+/// current file in the folder `prefix`.
+pub fn status(conn: &Connection, user_id: i64, prefix: &str) -> Result<(i64, i64)> {
     Ok(conn.query_row(
-        "SELECT count(f.chat_id), count(*) FROM chats c
-         LEFT JOIN jsonl_files f ON f.chat_id = c.id
-         WHERE c.user_id = ?1 AND c.deleted_at IS NULL",
-        [user_id],
+        &format!(
+            "SELECT count(*) FILTER (WHERE EXISTS (SELECT 1 FROM jsonl_files f WHERE {CURRENT})),
+                    count(*)
+             FROM chats c WHERE c.user_id = ?1 AND c.deleted_at IS NULL"
+        ),
+        params![user_id, prefix],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?)
 }
