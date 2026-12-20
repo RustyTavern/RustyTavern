@@ -228,7 +228,7 @@
           onclick={() => toggleTag(t)}
         >
           {#if t.kind === 'folder'}<span aria-label="folder">▸</span>{/if}
-          {t.name}
+          {t.name}{#if t.review}<span class="pend" title="New from an import, waiting for review on the Tags page">•</span>{/if}
           <span class="n">{counts.get(t.id)}</span>
         </button>
       {/each}
@@ -299,6 +299,7 @@
   .chip.on { background: var(--chip, var(--accent)); color: var(--bg); }
   .chip.off { text-decoration: line-through; opacity: 0.7; }
   .chip .n { opacity: 0.6; margin-left: 2px; }
+  .chip .pend { color: var(--accent); margin-left: 2px; }
   .link { background: none; border: none; color: var(--accent); font-size: 12px; cursor: pointer; padding: 0 4px; }
   .count { padding: 0 10px 6px; font-size: 12px; flex: none; }
   .grid { flex: 1; min-height: 0; position: relative; }

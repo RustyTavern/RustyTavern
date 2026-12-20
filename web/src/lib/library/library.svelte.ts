@@ -97,10 +97,22 @@ export class Library {
     }, 150);
   }
 
-  /** Bumped when tag rules change, so an open Tags page reloads them. */
+  /** Bumped when tag rules or reviews change, so an open Tags page reloads them. */
   rulesRev = $state(0);
 
   applyTagEvent(ev: TagEvent | TagRuleEvent): void {
+    if (ev.op === 'card_tagged') {
+      // The card may have brought tags that now wait for review.
+      this.rulesRev++;
+      if (this.loaded) this.queueRefresh(ev.character_id);
+      return;
+    }
+    if (ev.op === 'approved') {
+      this.rulesRev++;
+      // In strict mode approved tags were hidden from the list until now.
+      if (this.loaded) void this.load().catch(() => undefined);
+      return;
+    }
     if (ev.op === 'merged' || ev.op === 'deleted' || ev.op === 'rule_removed') {
       this.rulesRev++;
       // The merged tags' trash events arrive first and already dropped them
@@ -243,7 +255,9 @@ export class Library {
 export type TagRuleEvent =
   | { op: 'merged'; into: number; merged: number[]; links_added: number }
   | { op: 'deleted'; tags: number[] }
-  | { op: 'rule_removed'; rule_id: number };
+  | { op: 'rule_removed'; rule_id: number }
+  | { op: 'approved'; tags: number[] }
+  | { op: 'card_tagged'; character_id: number };
 
 export const library = new Library();
 

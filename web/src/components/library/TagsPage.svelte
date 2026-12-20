@@ -9,6 +9,7 @@
   import type { TagInfo, UpdateTag } from '../../lib/api/types';
   import { tagCounts } from '../../lib/library/filter';
   import { library } from '../../lib/library/library.svelte';
+  import TagReview from './TagReview.svelte';
   import TagSuggestions from './TagSuggestions.svelte';
 
   interface Rule {
@@ -155,6 +156,8 @@
     </form>
   </div>
 
+  <TagReview />
+
   {#if !library.loaded}
     <p class="muted">Loading tags…</p>
   {:else if library.tags.length === 0}
@@ -184,6 +187,7 @@
         <li>
           <input type="checkbox" checked={picked.has(t.id)} onchange={(e) => toggle(t.id, e.currentTarget.checked)} aria-label="Select {t.name}" />
           <span class="swatch" style:background={t.color ?? 'transparent'} aria-hidden="true"></span>
+          {#if t.review}<span class="new small" title="From an imported card, waiting for review above">new</span>{/if}
           <input class="name" value={t.name} onchange={(e) => rename(t, e.currentTarget.value)} aria-label="Name of {t.name}" />
           <span class="muted small count">{counts.get(t.id) ?? 0}</span>
           <label class="small">
@@ -232,6 +236,7 @@
   .name { flex: 1; min-width: 140px; }
   .count { min-width: 3ch; text-align: right; }
   input[type='color'] { width: 32px; height: 24px; padding: 0; border: none; background: none; }
+  .new { border: 1px solid var(--accent); color: var(--accent); border-radius: 999px; padding: 0 6px; }
   .bulk { position: sticky; top: 0; z-index: 1; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 8px; background: var(--bg); border: 1px solid var(--accent); border-radius: var(--radius); }
   .rules { display: grid; gap: 6px; margin-top: 12px; }
   .rules h3 { margin: 0; font-size: 14px; }
