@@ -105,6 +105,8 @@
       days
     </label>
     <p class="muted">Covers cards from Chub, RisuRealm and plain links. Botbooru cards are never checked automatically; open one and press Check for updates. Each card can change its own interval or turn checks off.</p>
+    <div class="row"><button onclick={() => app.open({ kind: 'cleanup' })}>Clean up chats and characters…</button></div>
+    <p class="muted">Find empty, tiny and copied chats and characters imported twice, and move them to the trash.</p>
   </section>
 
   <section>

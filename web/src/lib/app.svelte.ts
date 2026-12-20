@@ -405,11 +405,16 @@ class App {
     return knownChat(id)?.title || this.chats.find((c) => c.id === id)?.title || `Chat ${id}`;
   }
 
-  toast(text: string, kind: 'info' | 'error' = 'info', action?: { label: string; run: () => void }): void {
+  toast(text: string, kind: 'info' | 'error' = 'info', action?: { label: string; run: () => void }): number {
     const id = ++this.toastSeq;
     this.toasts.push({ id, text, kind, action });
     // An action needs time to be reached, on a phone too.
-    setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), kind === 'error' || action ? 8000 : 4000);
+    setTimeout(() => this.dismissToast(id), kind === 'error' || action ? 8000 : 4000);
+    return id;
+  }
+
+  dismissToast(id: number): void {
+    this.toasts = this.toasts.filter((t) => t.id !== id);
   }
 }
 

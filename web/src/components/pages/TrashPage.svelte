@@ -39,7 +39,10 @@
 
 <div class="trash">
   <h1>Trash</h1>
-  <p class="muted">Deleted items stay here for 30 days, then are removed for good.</p>
+  <p class="muted">
+    Deleted items stay here for 30 days, then are removed for good.
+    <button class="icon" onclick={() => app.open({ kind: 'cleanup' })}>Clean up chats and characters…</button>
+  </p>
   {#if error}<p class="error">{error}</p>{/if}
   {#if loading}
     <p class="muted">Loading…</p>
