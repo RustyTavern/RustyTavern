@@ -238,6 +238,18 @@ async fn edit_import_export_and_restore_cards() {
     .await;
     assert_eq!(s, StatusCode::OK, "{j}");
     let id = j["id"].as_i64().unwrap();
+    // Other open apps learn of the import (#285).
+    let (_, _, sync) = send(&h.app, get("/api/sync?since=0", None)).await;
+    assert!(
+        sync["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "character"
+                && e["payload"]["op"] == "created"
+                && e["payload"]["id"] == id),
+        "{sync}"
+    );
 
     let (_, _, view) = send(&h.app, get(&format!("/api/characters/{id}"), None)).await;
     assert_eq!(view["fields"]["description"], "A sailor.");

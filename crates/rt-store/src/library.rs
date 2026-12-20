@@ -573,7 +573,9 @@ pub fn set_follow_policy(
     emit_character(conn, user_id, id, "edited")
 }
 
-pub(crate) fn emit_character(conn: &Connection, user_id: i64, id: i64, op: &str) -> Result<i64> {
+/// Logs a `character` sync event (`created`, `edited`, ...) so open apps
+/// update live. Returns the character's revision.
+pub fn emit_character(conn: &Connection, user_id: i64, id: i64, op: &str) -> Result<i64> {
     let rev = character_rev(conn, user_id, id)?;
     crate::sync::emit(
         conn,
