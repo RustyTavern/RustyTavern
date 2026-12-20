@@ -188,6 +188,38 @@ fn sync_dir(dir: &Path) {
     let _ = dir;
 }
 
+/// A stored thumbnail: `(thumb_hash, width, height)`.
+pub fn thumbnail(
+    conn: &Connection,
+    source: &BlobHash,
+    size: &str,
+) -> Result<Option<(String, i64, i64)>> {
+    Ok(conn
+        .query_row(
+            "SELECT thumb_hash, width, height FROM thumbnails WHERE source_hash = ?1 AND size = ?2",
+            params![source.to_hex(), size],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?)
+}
+
+pub fn set_thumbnail(
+    conn: &Connection,
+    source: &BlobHash,
+    size: &str,
+    thumb: &Put,
+    width: u32,
+    height: u32,
+) -> Result<()> {
+    record(conn, thumb)?;
+    conn.execute(
+        "INSERT OR REPLACE INTO thumbnails (source_hash, size, thumb_hash, width, height, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![source.to_hex(), size, thumb.hash.to_hex(), width, height, now_secs()],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

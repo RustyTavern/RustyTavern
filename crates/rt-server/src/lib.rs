@@ -3,11 +3,13 @@
 //! HTTP API for RustyTavern.
 
 pub mod auth;
+pub mod characters;
 pub mod chats;
 pub mod connections;
 pub mod error;
 pub mod events;
 pub mod generate;
+pub mod images;
 pub mod net;
 pub mod settings;
 pub mod trash;
@@ -174,6 +176,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/generations/{id}", get(generate::get_one))
         .route("/api/generations/{id}/cancel", post(generate::cancel))
         .route("/api/generations/{id}/move", post(generate::reorder))
+        .route("/api/characters", get(characters::list))
+        .route("/api/characters/{id}/favorite", post(characters::favorite))
+        .route("/api/images/{hash}", get(images::original))
+        .route("/api/images/{hash}/{size}", get(images::thumb))
         .route("/api/trash", get(trash::list))
         .route("/api/trash/delete", post(trash::delete))
         .route("/api/trash/restore", post(trash::restore))
