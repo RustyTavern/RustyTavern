@@ -366,7 +366,11 @@ First backends: **KoboldCpp and Ollama**, then OpenAI-compatible, Anthropic, Gem
 | Native Rust GUI (Slint, iced) | None | Lowest | Mature | No: a second UI to build and maintain, and UI extensions could not use the SDK |
 | User's own browser in app mode | Whatever they use | Same as that browser | Mature | Yes |
 
-The desktop shell sits behind a small `rt-desktop` interface with two backends: the system webview (default, works today on every platform) and Servo (behind a flag). A memory benchmark (desktop window with 10 chat tabs open, compared with Firefox running 10 SillyTavern tabs) runs on both. If Servo renders the UI correctly and wins on memory, it becomes the default. Whatever the engine, the UI is kept lean: one renderer, virtualized chats, hidden tabs kept but parked, no heavy iframes by default.
+The desktop shell sits behind a small `rt-desktop` interface with two backends: the system webview (default, works today on every platform) and Servo (behind a flag). A memory benchmark (desktop window with 10 chat tabs open, compared with Firefox) runs on both; if Servo wins, it becomes the default.
+
+First benchmark (`spikes/desktop-engine/RESULTS.md`, Windows, 10 chats): WebView2 227 MB, Servo 299 MB, Firefox with 10 browser tabs about 930 MB. Both embedded engines use about a quarter of Firefox; the in-app tab design matters more than the engine. Servo drew the Svelte UI correctly but is not lighter yet, so the system webview stays the default.
+
+**Native UI later, not now.** Client logic (API types, op queue, events, settings scopes, view models) lives in a shared `rt-client` crate, so a native UI (Slint, or Blitz from Dioxus) could be added later without duplicating logic; only the screens would be written twice. Writing our own web engine was assessed and rejected: it is years of work for several people before any RustyTavern feature. Whatever the engine, the UI is kept lean: one renderer, virtualized chats, hidden tabs kept but parked, no heavy iframes by default.
 - Tray icon: closing the window keeps the server running so your phone can still connect; quit from the tray.
 - `rustytavern --headless` runs only the server (Docker, home server, Raspberry Pi).
 
@@ -455,7 +459,8 @@ From the owner's answers on 2026-12-19:
 - JSONL files are for users, not the system: RustyTavern only writes them (when enabled) and reads them back only through an explicit re-import.
 - Notifications are in-app for now; web push later.
 - Settings must never be overwritten by another tab (section 6.4).
-- Desktop window: one shell with a system webview backend and a Servo backend; a memory benchmark against Firefox picks the default.
+- Desktop window: one shell with a system webview backend (default) and a Servo backend; the benchmark is rerun on new Servo releases.
+- Client logic in a shared `rt-client` crate so a native UI stays possible; no native UI and no own web engine for now.
 - Embedder: built-in base model plus a personal adapter trained from merge decisions; LoRA fine-tuning later and optional.
 - Live Markdown, Random Character and Chat Cleaner become core features.
 - Repo confirmed: `github.com/RustyTavern/RustyTavern`.
@@ -463,4 +468,4 @@ From the owner's answers on 2026-12-19:
 
 ## 19. Open questions
 
-1. **Native desktop UI beside the web UI**: being assessed with spikes (`spikes/desktop-engine/`), including the cost of drawing the UI with our own engine.
+None right now.
