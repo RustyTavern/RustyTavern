@@ -291,3 +291,105 @@ pub async fn approve(
     )
     .await
 }
+
+#[derive(Debug, Deserialize)]
+pub struct FindQuery {
+    /// Names containing this text, ignoring case.
+    pub text: Option<String>,
+    /// Names matching this regular expression (case-insensitive).
+    pub regex: Option<String>,
+    /// Tags whose meaning is closest to this tag's (by the embedder).
+    pub like: Option<i64>,
+    /// Tags on fewer than this many characters; folder tags are left out.
+    pub rare_below: Option<i64>,
+}
+
+const LIKE_LIMIT: usize = 50;
+const LIKE_FLOOR: f32 = 0.6;
+
+/// `GET /api/tags/find?text=|regex=|like=|rare_below=`: the manual tag
+/// tools (TAG-07). Filters combine; each match carries its character
+/// count, and `score` for `like`. Act on the result with the bulk merge
+/// and delete endpoints.
+pub async fn find(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    axum::extract::Query(q): axum::extract::Query<FindQuery>,
+) -> ApiResult<Json<Value>> {
+    if q.text.is_none() && q.regex.is_none() && q.like.is_none() && q.rare_below.is_none() {
+        return Err(ApiError::bad_request(
+            "Give text, regex, like or rare_below to find tags.",
+        ));
+    }
+    let re = match &q.regex {
+        Some(r) => Some(
+            regex::RegexBuilder::new(r)
+                .case_insensitive(true)
+                .size_limit(1 << 20)
+                .build()
+                .map_err(|e| {
+                    ApiError::bad_request(format!("That regular expression does not work: {e}"))
+                })?,
+        ),
+        None => None,
+    };
+    let uid = user.id;
+    let all = state
+        .store
+        .read(move |c| rt_store::tag_rules::counts(c, uid))
+        .await?;
+    let text = q.text.as_deref().map(str::to_lowercase);
+    let mut found: Vec<(rt_store::tag_rules::Pending, Option<f32>)> = all
+        .iter()
+        .filter(|p| {
+            text.as_ref()
+                .is_none_or(|t| p.tag.name.to_lowercase().contains(t))
+        })
+        .filter(|p| re.as_ref().is_none_or(|r| r.is_match(&p.tag.name)))
+        .filter(|p| {
+            q.rare_below
+                .is_none_or(|n| p.tag.kind != "folder" && p.characters < n)
+        })
+        .map(|p| (p.clone(), None))
+        .collect();
+    if let Some(like) = q.like {
+        let example = all
+            .iter()
+            .find(|p| p.tag.id == like)
+            .ok_or_else(|| ApiError::not_found(&format!("Tag {like}")))?
+            .tag
+            .clone();
+        let names: Vec<String> = all.iter().map(|p| embed_text(&p.tag.name)).collect();
+        let vectors = state
+            .embedder
+            .vectors(&state.store, names)
+            .await
+            .map_err(|e| {
+                ApiError::new(
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    "embedder_unavailable",
+                    format!(
+                        "Could not load the embedding model, so finding by example is off: {e}"
+                    ),
+                )
+            })?;
+        let base = vectors
+            .get(&embed_text(&example.name))
+            .cloned()
+            .unwrap_or_default();
+        found.retain(|(p, _)| p.tag.id != like);
+        for (p, score) in &mut found {
+            *score = vectors
+                .get(&embed_text(&p.tag.name))
+                .map(|v| rt_embed::cosine(&base, v));
+        }
+        found.retain(|(_, s)| s.is_some_and(|s| s >= LIKE_FLOOR));
+        found.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        found.truncate(LIKE_LIMIT);
+    }
+    let out: Vec<Value> = found
+        .into_iter()
+        .map(|(p, score)| json!({ "tag": p.tag, "characters": p.characters, "score": score }))
+        .collect();
+    Ok(Json(json!({ "tags": out })))
+}

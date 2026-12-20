@@ -251,3 +251,58 @@ async fn vocabulary_modes_decide_what_card_tags_do() {
     assert_eq!(review["mode"], "open");
     assert_eq!(review["tags"], json!([]));
 }
+
+#[tokio::test]
+async fn manual_tools_find_by_text_regex_example_and_rarity() {
+    let fake = std::sync::Arc::new(Fake(Default::default()));
+    let model: std::sync::Arc<dyn crate::embed::Model> = fake.clone();
+    let h = harness_with(AuthMode::Local, move |s| {
+        s.embedder = std::sync::Arc::new(crate::embed::Embedder::with(model));
+    })
+    .await;
+    let kitty = h
+        .store
+        .write(rt_store::Durability::Full, |tx| {
+            let l = rt_store::library::ensure_tag;
+            let kitty = l(tx, 1, "kitty", false, None, None)?;
+            l(tx, 1, "Cat Girl", false, None, None)?;
+            l(tx, 1, "dragon", false, None, None)?;
+            l(tx, 1, "Favorites", true, None, None)?;
+            let (ch, _) = rt_store::library::create_blank(
+                tx,
+                1,
+                json!({"name": "Ann"}).as_object().unwrap().clone(),
+            )?;
+            rt_store::library::tag_character(tx, ch, kitty)?;
+            Ok(kitty)
+        })
+        .await
+        .unwrap();
+    let names = |j: &Value| -> Vec<String> {
+        j["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["tag"]["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (_, _, j) = send(&h.app, get("/api/tags/find?text=GIRL", None)).await;
+    assert_eq!(names(&j), ["Cat Girl"]);
+    let (_, _, j) = send(&h.app, get("/api/tags/find?regex=%5E(cat%7Cdrag)", None)).await;
+    assert_eq!(names(&j), ["Cat Girl", "dragon"]);
+    let (_, _, j) = send(&h.app, get("/api/tags/find?rare_below=1", None)).await;
+    assert_eq!(
+        names(&j),
+        ["Cat Girl", "dragon"],
+        "kitty has a character; folders are left out"
+    );
+    let (_, _, j) = send(&h.app, get(&format!("/api/tags/find?like={kitty}"), None)).await;
+    assert_eq!(names(&j), ["Cat Girl"]);
+    assert!(j["tags"][0]["score"].as_f64().unwrap() > 0.9);
+    let (s, _, _) = send(&h.app, get("/api/tags/find?regex=(", None)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _, _) = send(&h.app, get("/api/tags/find", None)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _, _) = send(&h.app, get("/api/tags/find?like=999", None)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}

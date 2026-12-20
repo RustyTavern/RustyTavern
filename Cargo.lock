@@ -4238,6 +4238,7 @@ dependencies = [
  "getrandom 0.4.4",
  "http-body-util",
  "image",
+ "regex",
  "reqwest",
  "rpassword",
  "rt-core",
