@@ -315,7 +315,8 @@ pub fn rename_preset(
     Ok(p)
 }
 
-/// SillyTavern text-completion preset fields and the settings they become.
+/// SillyTavern text-completion preset fields and the settings they become
+/// (one `sampler.<name>` key per sampler).
 /// Unknown fields are ignored; the source document is kept with the preset.
 pub fn from_st_textgen(data: &Value) -> Map<String, Value> {
     const SAMPLERS: &[(&str, &str)] = &[
@@ -341,15 +342,11 @@ pub fn from_st_textgen(data: &Value) -> Map<String, Value> {
         ("xtc_probability", "xtc_probability"),
         ("seed", "seed"),
     ];
-    let mut samplers = Map::new();
+    let mut out = Map::new();
     for (from, to) in SAMPLERS {
         if let Some(v) = data.get(*from).filter(|v| v.is_number()) {
-            samplers.insert((*to).to_string(), v.clone());
+            out.insert(format!("sampler.{to}"), v.clone());
         }
-    }
-    let mut out = Map::new();
-    if !samplers.is_empty() {
-        out.insert("samplers".into(), Value::Object(samplers));
     }
     if let Some(v) = data.get("genamt").filter(|v| v.is_u64()) {
         out.insert("max_tokens".into(), v.clone());
