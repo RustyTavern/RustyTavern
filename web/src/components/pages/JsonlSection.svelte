@@ -70,7 +70,7 @@
     Also save my chats as SillyTavern .jsonl files
   </label>
   <p class="muted">
-    For tools that read SillyTavern chat files. Your chats stay in RustyTavern's database; the files are a copy, updated a few seconds after each change and paused while a reply is written. Files you edit there are not read back.
+    For tools that read SillyTavern chat files. Your chats stay in RustyTavern's database; the files are a copy, updated a few seconds after each change and paused while a reply is written.
   </p>
 
   {#if app.me?.admin}

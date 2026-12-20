@@ -41,6 +41,15 @@ export function buttonsOf(entries: Record<string, Entry>, level: Level, scope: s
   return out.sort((a, b) => a.reply.order - b.reply.order || a.key.localeCompare(b.key));
 }
 
+/**
+ * The buttons the message box offers: not hidden, and able to run. A
+ * control that cannot work is never displayed; its entry stays stored and
+ * is listed in the editor, where it can be changed into one that runs.
+ */
+export function offered(buttons: Button[]): Button[] {
+  return buttons.filter((b) => !b.reply.hidden && b.state.runnable);
+}
+
 /** A key for a new button. Settings keys allow a-z, 0-9, `_`, `-` and `.`. */
 export function newKey(random: () => number = Math.random): string {
   let id = '';

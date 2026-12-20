@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
 import type { Entry } from '../api/types';
-import { KEY_PREFIX, buttonsOf, moved, newKey, nextOrder } from './quickReplies';
+import { KEY_PREFIX, buttonsOf, moved, newKey, nextOrder, offered } from './quickReplies';
 
 const entry = (value: unknown, rev = 1): Entry => ({ value, rev }) as Entry;
 
@@ -33,6 +33,22 @@ describe('buttonsOf', () => {
     expect(buttons[0]!.reply.send).toBe(true);
     expect(buttons[3]!.reply.send).toBe(false);
     expect(buttons[3]!.reply.label).toBe('Note to self');
+  });
+});
+
+describe('offered', () => {
+  const buttons = buttonsOf(scope, 'chat', 'chat:5');
+
+  it('leaves out buttons that cannot run and hidden ones, and keeps them stored', () => {
+    expect(offered(buttons).map((b) => b.reply.label)).toEqual(['Go on', 'Wave']);
+    expect(buttons.find((b) => b.key === 'quick_reply.c')!.reply.text).toBe('/setvar key=hp {{roll:d20}}');
+  });
+
+  it('leaves out a command that is not built in, such as an imported /bgcol', () => {
+    const imported = buttonsOf({ 'quick_reply.x': entry({ label: 'Colour', text: '/bgcol', order: 0, origin: 'st' }) }, 'global', 'user');
+    expect(imported).toHaveLength(1);
+    expect(offered(imported)).toEqual([]);
+    expect(imported[0]!.state).toEqual({ runnable: false, reason: 'There is no command /bgcol.' });
   });
 });
 

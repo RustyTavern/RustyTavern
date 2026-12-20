@@ -211,10 +211,8 @@
   const command = (text: string) => execute(text, host);
 
   async function quickReply(b: Button) {
-    if (!b.state.runnable) {
-      app.toast(`"${b.reply.label}" was not run. ${b.state.reason}`, 'info', { label: 'Edit', run: () => (editingReplies = true) });
-      return;
-    }
+    // The row offers only buttons that can run; this covers one edited in another tab mid-press.
+    if (!b.state.runnable) return;
     if (b.state.command) {
       const failed = await command(b.reply.text);
       if (failed) composer?.showError(failed);

@@ -9,7 +9,7 @@ import type { ImportQuickReplies, QuickRepliesImported, QuickReply } from '../ap
 import { app } from '../app.svelte';
 import { ScopeSettings } from '../settings/scope.svelte';
 import type { ChatState } from './chat.svelte';
-import { buttonsOf, moved, newKey, nextOrder, type Button, type Level } from './quickReplies';
+import { buttonsOf, moved, newKey, nextOrder, offered, type Button, type Level } from './quickReplies';
 
 export interface LevelInfo {
   level: Level;
@@ -73,7 +73,7 @@ export class ChatQuickReplies {
 
   /** The buttons the message box shows. */
   get visible(): Button[] {
-    return this.all.filter((b) => !b.reply.hidden);
+    return offered(this.all);
   }
 
   /** Saves one button's key, or removes it with `null`. False when it was not saved. */
