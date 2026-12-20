@@ -3,6 +3,7 @@
 //! HTTP API for RustyTavern.
 
 pub mod auth;
+pub mod books;
 pub mod characters;
 pub mod chats;
 pub mod connections;
@@ -12,6 +13,7 @@ pub mod generate;
 pub mod images;
 pub mod net;
 pub mod settings;
+pub mod tokens;
 pub mod trash;
 pub mod web;
 
@@ -34,6 +36,7 @@ pub struct AppState {
     pub auth: AuthMode,
     pub events: EventHub,
     pub engine: generate::SharedEngine,
+    pub tokens: std::sync::Arc<tokens::TokenCache>,
 }
 
 impl AppState {
@@ -43,6 +46,7 @@ impl AppState {
             auth,
             events: EventHub::default(),
             engine: Default::default(),
+            tokens: Default::default(),
         }
     }
 }
@@ -173,6 +177,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/chats/{id}/generate", post(generate::generate))
         .route("/api/chats/{id}/prompt", post(generate::preview))
+        .route("/api/chats/{id}/tokens", get(tokens::chat_tokens))
         .route("/api/formats", get(generate::formats))
         .route("/api/generations", get(generate::queue))
         .route("/api/generations/{id}", get(generate::get_one))
@@ -199,6 +204,27 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/characters/{id}/export", get(characters::export))
         .route("/api/characters/{id}/favorite", post(characters::favorite))
+        .route("/api/lorebooks", get(books::list).post(books::create))
+        .route(
+            "/api/lorebooks/import",
+            post(books::import).layer(axum::extract::DefaultBodyLimit::max(
+                rt_store::books::MAX_BOOK_BYTES,
+            )),
+        )
+        .route("/api/lorebooks/{id}", get(books::get_one))
+        .route(
+            "/api/lorebooks/{id}/update",
+            post(books::update).layer(axum::extract::DefaultBodyLimit::max(
+                rt_store::books::MAX_BOOK_BYTES,
+            )),
+        )
+        .route("/api/lorebooks/{id}/export", get(books::export))
+        .route(
+            "/api/presets",
+            get(books::presets).post(books::create_preset),
+        )
+        .route("/api/presets/{id}/rename", post(books::rename_preset))
+        .route("/api/presets/{id}/adopt", post(books::adopt))
         .route("/api/tags", post(characters::create_tag))
         .route("/api/tags/assign", post(characters::assign))
         .route("/api/tags/{id}/update", post(characters::update_tag))

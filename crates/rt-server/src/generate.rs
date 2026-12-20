@@ -786,6 +786,15 @@ fn snapshot(
             })?,
     };
     scopes.insert(1, Scope::Connection(connection_id));
+    // The active preset (SYS-17) sits between the connection and the
+    // character, so a chat can still override one value.
+    let preset = settings::resolve(c, uid, &scopes)?
+        .get("preset")
+        .and_then(|r| r.value.as_i64())
+        .filter(|p| rt_store::books::preset(c, uid, *p).is_ok());
+    if let Some(p) = preset {
+        scopes.insert(2, Scope::Preset(p));
+    }
     let resolved = settings::resolve(c, uid, &scopes)?;
     let snapshot: Map<String, Value> = GEN_KEYS
         .iter()
@@ -899,7 +908,18 @@ pub async fn preview(
         .await?;
     let job = prepare(&state, &g).await?;
     let exact_tokens = if b.exact {
-        rt_gen::count_tokens(&job.target, job.kind, &job.request.prompt).await?
+        match state.tokens.exact(g.connection_id, &job.request.prompt) {
+            Some(n) => Some(n),
+            None => {
+                let n = rt_gen::count_tokens(&job.target, job.kind, &job.request.prompt).await?;
+                if let Some(n) = n {
+                    state
+                        .tokens
+                        .put_exact(g.connection_id, &job.request.prompt, n);
+                }
+                n
+            }
+        }
     } else {
         None
     };
