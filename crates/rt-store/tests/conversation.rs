@@ -495,3 +495,109 @@ async fn every_change_is_in_the_sync_log() {
         "hi"
     );
 }
+
+/// LIB-06: a chat keeps the card version it started with until moved, and
+/// the follow policy decides what new chats get.
+#[tokio::test]
+async fn chats_pin_versions_until_moved() {
+    let w = world().await;
+    let (u, c) = (w.user, w.character);
+    let pinned = |chat: i64| {
+        let store = w.store.clone();
+        async move {
+            store
+                .read(move |conn| conv::chat(conn, u, chat, 10, None))
+                .await
+                .unwrap()
+                .members[0]
+                .clone()
+        }
+    };
+    let chat = w.new_chat().await;
+    let first = pinned(chat).await;
+    assert!(first.card_version_id.is_some());
+    assert_eq!(first.card_version_id, first.current_version_id);
+
+    let rev = w
+        .store
+        .read(move |conn| library::character(conn, u, c))
+        .await
+        .unwrap()
+        .rev;
+    w.w(move |tx| {
+        let mut patch = serde_json::Map::new();
+        patch.insert("description".into(), "changed".into());
+        library::edit(tx, u, c, rev, &patch)
+    })
+    .await
+    .unwrap();
+    let after = pinned(chat).await;
+    assert_eq!(
+        after.card_version_id, first.card_version_id,
+        "the pin holds"
+    );
+    assert_ne!(
+        after.current_version_id, after.card_version_id,
+        "an update is available"
+    );
+
+    // Move to the new version; a stale revision or another card's version is refused.
+    let chat_rev = w
+        .store
+        .read(move |conn| conv::chat(conn, u, chat, 1, None))
+        .await
+        .unwrap()
+        .rev;
+    let newest = after.current_version_id;
+    assert!(matches!(
+        w.w(move |tx| rt_store::groups::pin_member(tx, u, chat, c, chat_rev - 1, newest))
+            .await,
+        Err(StoreError::Conflict { .. })
+    ));
+    assert!(matches!(
+        w.w(move |tx| rt_store::groups::pin_member(tx, u, chat, c, chat_rev, Some(999_999)))
+            .await,
+        Err(StoreError::NotFound(_))
+    ));
+    w.w(move |tx| rt_store::groups::pin_member(tx, u, chat, c, chat_rev, newest))
+        .await
+        .unwrap();
+    assert_eq!(pinned(chat).await.card_version_id, newest);
+
+    // Follow policy: the user default, then the character's own setting wins.
+    w.w(move |tx| {
+        rt_store::settings::set_latest(
+            tx,
+            u,
+            rt_core::settings::Scope::User,
+            library::FOLLOW_LATEST_KEY,
+            &serde_json::json!(true),
+        )
+    })
+    .await
+    .unwrap();
+    let follows = w.new_chat().await;
+    assert_eq!(pinned(follows).await.card_version_id, None);
+    let rev = w
+        .store
+        .read(move |conn| library::character(conn, u, c))
+        .await
+        .unwrap()
+        .rev;
+    assert!(matches!(
+        w.w(move |tx| library::set_follow_policy(tx, u, c, rev, Some("sometimes")))
+            .await,
+        Err(StoreError::Invalid(_))
+    ));
+    w.w(move |tx| library::set_follow_policy(tx, u, c, rev, Some("pin")))
+        .await
+        .unwrap();
+    let pins = w.new_chat().await;
+    assert!(pinned(pins).await.card_version_id.is_some());
+    let view = w
+        .store
+        .read(move |conn| library::character(conn, u, c))
+        .await
+        .unwrap();
+    assert_eq!(view.follow_policy.as_deref(), Some("pin"));
+}

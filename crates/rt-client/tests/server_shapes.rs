@@ -61,6 +61,7 @@ fn message_and_chat_views_parse() {
         members: vec![MemberView {
             character_id: 3,
             card_version_id: Some(1),
+            current_version_id: Some(2),
             name: "Ava".into(),
             position: 0,
             muted: false,
@@ -218,7 +219,20 @@ fn character_view_parses() {
             reason: "import".into(),
             created_at: 1,
         }],
+        follow_policy: Some("latest".into()),
+        source: Some(rt_store::sources::SourceView {
+            kind: "chub".into(),
+            remote_id: "ann/cat".into(),
+            url: "https://chub.ai/characters/ann/cat".into(),
+            last_checked: Some(1),
+            check_interval: None,
+            watch: None,
+            update_mode: None,
+            broken_since: None,
+            last_error: None,
+        }),
     };
     let c: api::CharacterView = round_trip(&v);
+    assert_eq!(c.follow_policy, Some(api::FollowPolicy::Latest));
     assert_eq!(c.versions.len(), 1);
 }

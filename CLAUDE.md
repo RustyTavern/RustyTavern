@@ -91,3 +91,4 @@ Local paths to these live in `CLAUDE.local.md` (untracked, one per machine); the
 - Repo: `https://github.com/RustyTavern/RustyTavern`. Work on a branch and open a PR into `main`.
 - Commit with the GitHub noreply address (set `user.email` in the repository's local config), never a personal email.
 - Branch per change, small PRs, CI green before review.
+- `main` is protected by a ruleset: no direct pushes, force-pushes or deletion; changes land through a pull request merged with a merge commit (`gh pr merge --merge`). `v*` tags cannot be moved or deleted.

@@ -226,7 +226,11 @@ pub struct ChatSummary {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Member {
     pub character_id: i64,
+    /// The pinned card version; `null` follows the character's latest.
     pub card_version_id: Option<i64>,
+    /// The character's latest version. When it differs from the pin, a
+    /// newer version is available for this chat.
+    pub current_version_id: Option<i64>,
     pub name: String,
     pub position: i64,
     pub muted: bool,
@@ -422,6 +426,17 @@ pub struct MemberOp {
     pub position: Option<i64>,
 }
 
+/// `POST /api/chats/{id}/members/pin`: move a member to another card
+/// version, or `null` to follow the latest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PinMember {
+    pub op_id: String,
+    /// The chat's revision.
+    pub base_rev: i64,
+    pub character_id: i64,
+    pub version_id: Option<i64>,
+}
+
 /// Answer to a member operation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Rev {
@@ -583,6 +598,23 @@ pub struct SetFavorite {
     pub favorite: bool,
 }
 
+/// Whether new chats with a character pin the version they start with or
+/// follow the latest. Unset uses the `library.follow_latest` user setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum FollowPolicy {
+    Pin,
+    Latest,
+}
+
+/// `POST /api/characters/{id}/follow`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SetFollowPolicy {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub policy: Option<FollowPolicy>,
+}
+
 /// Payload of a `character` sync event.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -628,6 +660,59 @@ pub struct CharacterView {
     pub fields: serde_json::Map<String, serde_json::Value>,
     pub tags: Vec<i64>,
     pub versions: Vec<VersionInfo>,
+    pub follow_policy: Option<FollowPolicy>,
+    /// Where the character came from, when it was imported from a site.
+    pub source: Option<SourceInfo>,
+}
+
+/// A character's source link (LIB-07 to LIB-09).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SourceInfo {
+    /// `botbooru`, `chub`, `risu` or `url`.
+    pub kind: String,
+    pub remote_id: String,
+    /// The card's page.
+    pub url: String,
+    pub last_checked: Option<i64>,
+    pub check_interval: Option<i64>,
+    pub watch: Option<bool>,
+    pub update_mode: Option<String>,
+    /// Set when the link stopped working; it is flagged, never removed.
+    pub broken_since: Option<i64>,
+    pub last_error: Option<String>,
+}
+
+/// `POST /api/characters/import-url`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ImportUrl {
+    pub op_id: String,
+    pub url: String,
+    /// Import again even when a character already comes from this card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub allow_duplicate: Option<bool>,
+}
+
+/// Answer to an import by link: a new character, or the one you already
+/// have from that card (`existing`, nothing downloaded).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ImportedByUrl {
+    pub id: i64,
+    pub existing: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rev: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
+}
+
+/// `GET /api/sources/lookup?url=`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SourceLookup {
+    pub kind: String,
+    pub remote_id: String,
+    pub character_id: Option<i64>,
 }
 
 /// `POST /api/characters/{id}/update`. A `null` field removes the key.

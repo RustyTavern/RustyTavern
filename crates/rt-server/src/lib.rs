@@ -14,6 +14,7 @@ pub mod generate;
 pub mod images;
 pub mod net;
 pub mod settings;
+pub mod sources;
 pub mod tokens;
 pub mod trash;
 pub mod web;
@@ -38,6 +39,9 @@ pub struct AppState {
     pub events: EventHub,
     pub engine: generate::SharedEngine,
     pub tokens: std::sync::Arc<tokens::TokenCache>,
+    /// Card sites (Botbooru, Chub, RisuRealm), shared so pacing is global.
+    pub fetcher: std::sync::Arc<rt_library::Fetcher>,
+    pub sites: std::sync::Arc<rt_library::sites::Sites>,
 }
 
 impl AppState {
@@ -48,6 +52,8 @@ impl AppState {
             events: EventHub::default(),
             engine: Default::default(),
             tokens: Default::default(),
+            fetcher: Default::default(),
+            sites: Default::default(),
         }
     }
 }
@@ -131,6 +137,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/chats/{id}/members", post(chats::add_member))
         .route("/api/chats/{id}/members/remove", post(chats::remove_member))
         .route("/api/chats/{id}/members/update", post(chats::update_member))
+        .route("/api/chats/{id}/members/pin", post(chats::pin_member))
         .route("/api/chats/{id}/tree", get(chats::tree))
         .route("/api/chats/{id}/rename", post(chats::rename))
         .route("/api/chats/{id}/duplicate", post(chats::duplicate))
@@ -206,6 +213,9 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/characters/{id}/export", get(characters::export))
         .route("/api/characters/{id}/favorite", post(characters::favorite))
+        .route("/api/characters/{id}/follow", post(characters::follow))
+        .route("/api/characters/import-url", post(sources::import_url))
+        .route("/api/sources/lookup", get(sources::lookup))
         .route("/api/lorebooks", get(books::list).post(books::create))
         .route(
             "/api/lorebooks/import",
