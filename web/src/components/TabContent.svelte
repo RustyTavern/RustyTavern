@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import { t } from '../lib/i18n/index.svelte';
   import type { TabTarget } from '../lib/api/types';
 
   let { target, active }: { target: TabTarget; active: boolean } = $props();
@@ -47,46 +48,46 @@
 
 {#if chatView && target.kind === 'chat'}
   {#await chatView}
-    <p class="muted pad">Loading…</p>
+    <p class="muted pad">{t('shell.tabs.loading')}</p>
   {:then m}
     <m.default id={chatId} {active} />
   {:catch}
-    <p class="error pad">The chat could not load. Reload the app; if the server was updated, the new version will load.</p>
+    <p class="error pad">{t('shell.tabs.chatFailed')}</p>
   {/await}
 {:else if editor && target.kind === 'character'}
   {#await editor}
-    <p class="muted pad">Loading…</p>
+    <p class="muted pad">{t('shell.tabs.loading')}</p>
   {:then m}
     <div class="page"><m.default id={target.id} {active} /></div>
   {:catch}
-    <p class="error pad">This page could not load. Reload the app; if the server was updated, the new version will load.</p>
+    <p class="error pad">{t('shell.tabs.pageFailed')}</p>
   {/await}
 {:else if searchPage}
   {#await searchPage}
-    <p class="muted pad">Loading…</p>
+    <p class="muted pad">{t('shell.tabs.loading')}</p>
   {:then m}
     <div class="page"><m.default {active} /></div>
   {:catch}
-    <p class="error pad">This page could not load. Reload the app; if the server was updated, the new version will load.</p>
+    <p class="error pad">{t('shell.tabs.pageFailed')}</p>
   {/await}
 {:else if libraryPage}
   {#await libraryPage}
-    <p class="muted pad">Loading…</p>
+    <p class="muted pad">{t('shell.tabs.loading')}</p>
   {:then m}
     <div class="page full"><m.default {active} /></div>
   {:catch}
-    <p class="error pad">This page could not load. Reload the app; if the server was updated, the new version will load.</p>
+    <p class="error pad">{t('shell.tabs.pageFailed')}</p>
   {/await}
 {:else if page}
   {#await page}
-    <p class="muted pad">Loading…</p>
+    <p class="muted pad">{t('shell.tabs.loading')}</p>
   {:then m}
     <div class="page"><m.default /></div>
   {:catch}
-    <p class="error pad">This page could not load. Reload the app; if the server was updated, the new version will load.</p>
+    <p class="error pad">{t('shell.tabs.pageFailed')}</p>
   {/await}
 {:else}
-  <p class="muted pad">Coming in a later update.</p>
+  <p class="muted pad">{t('shell.tabs.comingLater')}</p>
 {/if}
 
 <style>
