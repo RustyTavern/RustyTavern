@@ -17,6 +17,11 @@ zip.workspace = true
 crc32fast.workspace = true
 thiserror.workspace = true
 unicode-normalization.workspace = true
+ts-rs = { version = "12", optional = true }
+
+[features]
+# Exports types to TypeScript for rt-client (web/src/lib/api/types.gen.ts).
+ts = ["dep:ts-rs"]
 
 [dev-dependencies]
 zip = { workspace = true }

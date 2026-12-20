@@ -5,12 +5,14 @@
 import type { Tree } from './types';
 import { chat } from './en/chat';
 import { common } from './en/common';
+import { errors } from './en/errors';
 import { settings } from './en/settings';
 import { shell } from './en/shell';
 import { terms } from './en/terms';
 
 export const en = {
   common,
+  errors,
   terms,
   shell,
   chat,

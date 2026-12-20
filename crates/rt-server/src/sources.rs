@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::characters::{ImportSource, import_card};
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::net;
 
 pub(crate) fn parse(raw: &str) -> ApiResult<SourceRef> {
@@ -35,16 +35,17 @@ pub(crate) async fn existing(state: &AppState, uid: i64, s: &SourceRef) -> ApiRe
 
 pub(crate) fn fetch_error(site: &str, e: FetchError) -> ApiError {
     let (status, code) = match e {
-        FetchError::NotFound(_) => (StatusCode::NOT_FOUND, "source_not_found"),
-        FetchError::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "source_rate_limited"),
-        FetchError::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "source_too_large"),
-        _ => (StatusCode::BAD_GATEWAY, "source_failed"),
+        FetchError::NotFound(_) => (StatusCode::NOT_FOUND, ErrorCode::SourceNotFound),
+        FetchError::RateLimited => (StatusCode::TOO_MANY_REQUESTS, ErrorCode::SourceRateLimited),
+        FetchError::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, ErrorCode::SourceTooLarge),
+        _ => (StatusCode::BAD_GATEWAY, ErrorCode::SourceFailed),
     };
     ApiError::new(
         status,
         code,
         format!("Could not get the card from {site}: {e}."),
     )
+    .with_details(json!({ "site": site, "reason": e.to_string() }))
 }
 
 /// The card file behind a link: `(bytes, etag, remote_updated, site)`.

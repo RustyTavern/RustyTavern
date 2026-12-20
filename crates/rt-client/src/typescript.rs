@@ -22,7 +22,7 @@ fn render() -> String {
     // Ids and revisions fit in a JavaScript number (2^53).
     let cfg = Config::new().with_large_int("number");
     let decls = decls![&cfg;
-        Outcome, ApiErrorBody, Login, Me,
+        ErrorCode, Outcome, ApiErrorBody, Login, Me,
         Event, Since,
         Entry, ScopeView, Resolved, SettingChange, SetSettings, SetResult, SettingEvent,
         QuickReply, ImportQuickReplies, QuickRepliesImported,

@@ -63,6 +63,21 @@ export function t<K extends Key>(key: K, ...args: Args<K>): string {
   return format(state.locale, msg, args[0] as Params | undefined);
 }
 
+/**
+ * The text for a key built at runtime, such as one named after a server error
+ * code. Undefined when the catalog has no message there or `params` lacks one
+ * of its placeholders, so the caller can fall back to something whole.
+ */
+export function tDynamic(key: string, params: Params = {}): string | undefined {
+  const msg = lookup(state.messages, key) ?? lookup(en, key);
+  if (msg === undefined) return undefined;
+  const templates = typeof msg === 'string' ? [msg] : Object.values(msg);
+  for (const tpl of templates) {
+    for (const m of tpl.matchAll(/\{(\w+)\}/g)) if (params[m[1] ?? ''] === undefined) return undefined;
+  }
+  return format(state.locale, msg, params);
+}
+
 const SLOT = '\u0000';
 
 /**

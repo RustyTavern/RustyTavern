@@ -28,7 +28,7 @@ use url::{Host, Url};
 
 use crate::AppState;
 use crate::auth::CurrentUser;
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::settings::device;
 
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -78,9 +78,10 @@ async fn resolve(url: &Url) -> ApiResult<Vec<SocketAddr>> {
             .map_err(|e| {
                 ApiError::new(
                     StatusCode::BAD_GATEWAY,
-                    "endpoint_unresolved",
+                    ErrorCode::EndpointUnresolved,
                     format!("Could not find {name}: {e}. Check the address and your network."),
                 )
+                .with_details(json!({ "name": name, "reason": e.to_string() }))
             })?
             .collect(),
         None => Vec::new(),
@@ -88,9 +89,11 @@ async fn resolve(url: &Url) -> ApiResult<Vec<SocketAddr>> {
     if addrs.is_empty() {
         return Err(ApiError::new(
             StatusCode::BAD_GATEWAY,
-            "endpoint_unresolved",
+            ErrorCode::EndpointUnresolved,
             "The address did not resolve to any IP address.",
-        ));
+        )
+        .with_details(json!({ "name": url.host_str().unwrap_or_default() }))
+        .with_variant("no_address"));
     }
     Ok(addrs)
 }
@@ -103,19 +106,19 @@ fn check_addrs(origin: &str, addrs: &[SocketAddr], admin_ok: bool) -> ApiResult<
             AddrClass::Forbidden => {
                 return Err(ApiError::new(
                     StatusCode::FORBIDDEN,
-                    "endpoint_forbidden",
+                    ErrorCode::EndpointForbidden,
                     format!(
                         "{origin} points to {}, which RustyTavern never contacts \
                          (link-local, multicast or reserved).",
                         addr.ip()
                     ),
                 )
-                .with_details(json!({ "origin": origin })));
+                .with_details(json!({ "origin": origin, "ip": addr.ip().to_string() })));
             }
             class if class.is_internal() && !admin_ok => {
                 return Err(ApiError::new(
                     StatusCode::FORBIDDEN,
-                    "endpoint_internal",
+                    ErrorCode::EndpointInternal,
                     format!(
                         "{origin} is on this computer or the local network. Ask an \
                          administrator to allow it."
@@ -143,12 +146,14 @@ pub async fn public_client(raw: &str) -> ApiResult<Guarded> {
         if classify(addr.ip()) != AddrClass::Public {
             return Err(ApiError::new(
                 StatusCode::FORBIDDEN,
-                "endpoint_internal",
+                ErrorCode::EndpointInternal,
                 format!(
                     "{origin} is not on the open internet, so RustyTavern will not download \
                      cards from it. Download the file and import it instead."
                 ),
-            ));
+            )
+            .with_details(json!({ "origin": origin }))
+            .with_variant("download"));
         }
     }
     let mut builder = rt_library::fetch::client_builder()
@@ -177,7 +182,7 @@ pub async fn guard(state: &AppState, user: &User, raw: &str) -> ApiResult<Guarde
     let Some(by_admin) = approval else {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
-            "endpoint_not_approved",
+            ErrorCode::EndpointNotApproved,
             format!("RustyTavern has not been allowed to connect to {origin} yet. Approve it to continue."),
         )
         .with_details(json!({ "origin": origin })));
@@ -319,7 +324,7 @@ pub async fn revoke(
 fn admin_required() -> ApiError {
     ApiError::new(
         StatusCode::FORBIDDEN,
-        "admin_required",
+        ErrorCode::AdminRequired,
         "Only an administrator can change this for every account.",
     )
 }

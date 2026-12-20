@@ -11,25 +11,34 @@ use rt_gen::{BackendError, Caps, Kind, Target};
 use rt_store::connections::{self as store, ConnectionView, NewConnection};
 use rt_store::users::User;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::chats::op;
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::net::guard;
 
 type UserExt = axum::Extension<CurrentUser>;
 
 impl From<BackendError> for ApiError {
     fn from(e: BackendError) -> Self {
-        let code = match e {
-            BackendError::Unreachable { .. } => "backend_unreachable",
-            BackendError::Http { .. } => "backend_error",
-            BackendError::BadResponse(_) => "backend_bad_response",
-            BackendError::Unknown(_) => "backend_unknown",
+        let (code, details) = match &e {
+            BackendError::Unreachable { url, reason } => (
+                ErrorCode::BackendUnreachable,
+                json!({ "url": url, "reason": reason }),
+            ),
+            BackendError::Http { status, body } => (
+                ErrorCode::BackendError,
+                json!({ "status": status, "body": body }),
+            ),
+            BackendError::BadResponse(reason) => {
+                (ErrorCode::BackendBadResponse, json!({ "reason": reason }))
+            }
+            BackendError::Unknown(url) => (ErrorCode::BackendUnknown, json!({ "url": url })),
         };
         ApiError::new(StatusCode::BAD_GATEWAY, code, capitalize(&e.to_string()))
+            .with_details(details)
     }
 }
 

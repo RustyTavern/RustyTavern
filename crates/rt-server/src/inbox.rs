@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use crate::AppState;
 use crate::auth::{CurrentUser, api_error, new_token, token_hash};
 use crate::characters::{ImportSource, MAX_CARD_BYTES, import_card};
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::sources::{download_new, existing, parse};
 
 pub const TOKEN_HEADER: &str = "x-rt-inbox-token";
@@ -40,7 +40,7 @@ pub async fn authenticate(State(state): State<AppState>, mut req: Request, next:
     else {
         return api_error(
             StatusCode::UNAUTHORIZED,
-            "inbox_token_required",
+            ErrorCode::InboxTokenRequired,
             "This request needs your inbox token in x-rt-inbox-token. Make one under Library, Inbox.",
         );
     };
@@ -61,7 +61,7 @@ pub async fn authenticate(State(state): State<AppState>, mut req: Request, next:
         }
         Ok(None) => api_error(
             StatusCode::UNAUTHORIZED,
-            "inbox_token_invalid",
+            ErrorCode::InboxTokenInvalid,
             "This inbox token is not valid. Copy the current one from Library, Inbox.",
         ),
         Err(e) => ApiError::internal(e).into_response(),
@@ -127,7 +127,7 @@ pub async fn add(
             if bytes.len() > MAX_CARD_BYTES {
                 return Err(ApiError::new(
                     StatusCode::PAYLOAD_TOO_LARGE,
-                    "card_too_large",
+                    ErrorCode::CardTooLarge,
                     "This card file is too large to import.",
                 ));
             }
@@ -158,12 +158,13 @@ pub async fn add(
         .ok_or_else(|| {
             ApiError::new(
                 StatusCode::TOO_MANY_REQUESTS,
-                "inbox_full",
+                ErrorCode::InboxFull,
                 format!(
                     "Your inbox already has {} cards waiting. Try again when some are imported.",
                     inbox::MAX_QUEUED
                 ),
             )
+            .with_details(json!({ "max": inbox::MAX_QUEUED }))
         })?;
     if item.status == "queued" {
         state.inbox_wake.notify_one();

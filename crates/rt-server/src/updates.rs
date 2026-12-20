@@ -20,7 +20,7 @@ use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::characters::{avatar_png, bad_image};
 use crate::chats::op;
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::net;
 use crate::sources::fetch_error;
 
@@ -134,9 +134,10 @@ pub async fn check_one(state: &AppState, uid: i64, character_id: i64) -> ApiResu
         let imported = card::import(&bytes).map_err(|e| {
             ApiError::new(
                 axum::http::StatusCode::BAD_GATEWAY,
-                "source_not_a_card",
+                ErrorCode::SourceNotACard,
                 format!("The source now sends something that is not a character card ({e})."),
             )
+            .with_details(serde_json::json!({ "reason": e.to_string() }))
         })?;
         let put = match &imported.image {
             Some(img) => {

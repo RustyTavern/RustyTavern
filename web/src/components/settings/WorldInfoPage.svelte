@@ -5,7 +5,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
-  import { ApiError, CSRF_HEADER, http, newOpId, qs } from '../../lib/api/http';
+  import { ApiError, CSRF_HEADER, http, newOpId, qs, responseError } from '../../lib/api/http';
   import { loreFocus } from '../../lib/library/loreFocus.svelte';
   import { ScopeSettings } from '../../lib/settings/scope.svelte';
 
@@ -202,8 +202,8 @@
         body: file,
         credentials: 'same-origin',
       });
-      const body = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(body?.message ?? `The import failed (${res.status}).`);
+      if (!res.ok) throw await responseError(res);
+      const body = await res.json();
       await loadList();
       await open(body.id);
     } catch (e) {

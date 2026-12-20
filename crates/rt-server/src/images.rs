@@ -15,10 +15,11 @@ use image::{DynamicImage, GenericImageView, ImageFormat, ImageReader};
 use rt_store::Durability;
 use rt_store::blobs::{self, BlobHash};
 use rt_store::rusqlite::params;
+use serde_json::json;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, ErrorCode};
 
 const IMMUTABLE: &str = "private, max-age=31536000, immutable";
 
@@ -76,8 +77,7 @@ pub fn thumbnail(bytes: &[u8], px: u32) -> Result<(Vec<u8>, u32, u32), String> {
 }
 
 fn parse(hash: &str) -> ApiResult<BlobHash> {
-    BlobHash::from_str(hash)
-        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "not_found", "No such image."))
+    BlobHash::from_str(hash).map_err(|_| not_found())
 }
 
 /// Whether the user may see this image: it is one of their cards' images
@@ -93,7 +93,7 @@ fn visible(c: &rt_store::rusqlite::Connection, user: i64, hash: &str) -> rt_stor
 }
 
 fn not_found() -> ApiError {
-    ApiError::new(StatusCode::NOT_FOUND, "not_found", "No such image.")
+    ApiError::not_found("This image")
 }
 
 fn respond(headers: &HeaderMap, hash: &str, bytes: Vec<u8>) -> Response {
@@ -154,9 +154,10 @@ pub async fn thumb(
     let px = size_px(&size).ok_or_else(|| {
         ApiError::new(
             StatusCode::NOT_FOUND,
-            "not_found",
+            ErrorCode::NotFound,
             "Thumbnail sizes are small and medium.",
         )
+        .with_variant("thumbnail_size")
     })?;
     let hex = h.to_hex();
     let size2 = size.clone();
@@ -185,11 +186,12 @@ pub async fn thumb(
         let (bytes, w, hgt) = thumbnail(&original, px).map_err(|e| {
             ApiError::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                "bad_image",
+                ErrorCode::BadImage,
                 format!(
                     "This image could not be read ({e}). Replace it with a PNG, JPEG, GIF or WebP."
                 ),
             )
+            .with_details(json!({ "reason": e.to_string() }))
         })?;
         let put = blob_store.put(&bytes)?;
         Ok((put, bytes, w, hgt))

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::chats::op;
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, ErrorCode};
 
 const MAX_TAGS: usize = 5_000;
 
@@ -209,7 +209,7 @@ pub async fn suggestions(
     .map_err(|e| {
         ApiError::new(
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            "internal",
+            ErrorCode::Internal,
             e.to_string(),
         )
     })?;
@@ -385,11 +385,13 @@ pub async fn find(
             .map_err(|e| {
                 ApiError::new(
                     axum::http::StatusCode::SERVICE_UNAVAILABLE,
-                    "embedder_unavailable",
+                    ErrorCode::EmbedderUnavailable,
                     format!(
                         "Could not load the embedding model, so finding by example is off: {e}"
                     ),
                 )
+                .with_details(json!({ "reason": e.to_string() }))
+                .with_variant("find_by_example")
             })?;
         if let Ok(Some((ad, _))) = state.embedder.personal(&state.store, uid).await {
             vectors.values_mut().for_each(|v| *v = ad.apply(v));
