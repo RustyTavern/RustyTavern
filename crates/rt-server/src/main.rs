@@ -12,22 +12,39 @@ use rt_store::users::{self, Role};
 use rt_store::{Durability, Store};
 use tracing_subscriber::EnvFilter;
 
-/// RustyTavern server. The desktop window is not built yet (UI-15), so this
-/// runs the server only.
+#[cfg(feature = "desktop")]
+mod desktop;
+
+/// RustyTavern: the server, and a desktop window onto it. With --headless (or
+/// in a build without the desktop window) it runs the server only.
 #[derive(Debug, Parser)]
 #[command(version, about)]
 struct Args {
     /// Folder for the database, images and backups.
-    #[arg(long, default_value = "data", global = true)]
+    #[arg(
+        long,
+        env = "RUSTYTAVERN_DATA_DIR",
+        default_value = "data",
+        global = true
+    )]
     data_dir: PathBuf,
 
     /// Address to listen on. Anything other than localhost requires every
     /// account to have a password.
-    #[arg(long, default_value_t = IpAddr::V4(Ipv4Addr::LOCALHOST))]
+    #[arg(long, env = "RUSTYTAVERN_HOST", default_value_t = IpAddr::V4(Ipv4Addr::LOCALHOST))]
     host: IpAddr,
 
-    #[arg(long, default_value_t = 8800)]
+    #[arg(long, env = "RUSTYTAVERN_PORT", default_value_t = 8800)]
     port: u16,
+
+    /// Run the server without a window (Docker, home servers). Open the
+    /// address in any browser.
+    #[arg(long, env = "RUSTYTAVERN_HEADLESS", value_parser = clap::builder::FalseyValueParser::new())]
+    headless: bool,
+
+    #[cfg(feature = "desktop")]
+    #[command(flatten)]
+    window: desktop::WindowArgs,
 
     #[command(subcommand)]
     command: Option<Command>,
@@ -65,8 +82,7 @@ enum UserCommand {
     Passwd { name: String },
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
@@ -74,36 +90,78 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let args = Args::parse();
+    // Built by hand rather than with #[tokio::main]: the desktop window needs
+    // the main thread (macOS allows windows nowhere else), so the server runs
+    // on the runtime's worker threads.
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("could not start the async runtime")?;
     let store = Store::open(&args.data_dir)
         .with_context(|| format!("could not open the database in {}", args.data_dir.display()))?;
 
     match args.command {
-        Some(Command::User(cmd)) => user_command(&store, cmd).await,
-        Some(Command::ImportSt { path, user }) => import_st(&store, &path, &user).await,
-        None => serve(store, args.host, args.port).await,
+        Some(Command::User(cmd)) => rt.block_on(user_command(&store, cmd)),
+        Some(Command::ImportSt { path, user }) => rt.block_on(import_st(&store, &path, &user)),
+        #[cfg(feature = "desktop")]
+        None if !args.headless => desktop::run(
+            &rt,
+            store,
+            args.host,
+            args.port,
+            &args.data_dir,
+            args.window,
+        ),
+        None => rt.block_on(async {
+            let server = Server::bind(store, args.host, args.port).await?;
+            server
+                .serve(async {
+                    let _ = tokio::signal::ctrl_c().await;
+                })
+                .await
+        }),
     }
 }
 
-async fn serve(store: Store, host: IpAddr, port: u16) -> anyhow::Result<()> {
-    let mode = AuthMode::for_listen_addr(host);
-    auth::prepare(&store, mode).await?;
+/// A bound, ready server. Split from serving so the desktop window can learn
+/// the address before it opens, and stop the server when it closes.
+struct Server {
+    listener: tokio::net::TcpListener,
+    state: AppState,
+}
 
-    let addr = SocketAddr::new(host, port);
-    let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| {
-        format!("could not listen on {addr}; is another program using that port? Try --port")
-    })?;
-    tracing::info!(%addr, ?mode, version = rt_core::VERSION, "RustyTavern listening");
+impl Server {
+    async fn bind(store: Store, host: IpAddr, port: u16) -> anyhow::Result<Server> {
+        let mode = AuthMode::for_listen_addr(host);
+        auth::prepare(&store, mode).await?;
 
-    let state = AppState::new(store, mode);
-    rt_server::spawn_maintenance(state.clone());
-    rt_server::generate::spawn_engine(state.clone());
-    axum::serve(listener, router(state))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+        let addr = SocketAddr::new(host, port);
+        let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| {
+            format!("could not listen on {addr}; is another program using that port? Try --port")
+        })?;
+        tracing::info!(%addr, ?mode, version = rt_core::VERSION, "RustyTavern listening");
+        Ok(Server {
+            listener,
+            state: AppState::new(store, mode),
         })
-        .await
-        .context("server stopped with an error")?;
-    Ok(())
+    }
+
+    #[cfg(feature = "desktop")]
+    fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+
+    async fn serve(
+        self,
+        shutdown: impl Future<Output = ()> + Send + 'static,
+    ) -> anyhow::Result<()> {
+        rt_server::spawn_maintenance(self.state.clone());
+        rt_server::generate::spawn_engine(self.state.clone());
+        axum::serve(self.listener, router(self.state))
+            .with_graceful_shutdown(shutdown)
+            .await
+            .context("server stopped with an error")
+    }
 }
 
 async fn user_command(store: &Store, cmd: UserCommand) -> anyhow::Result<()> {

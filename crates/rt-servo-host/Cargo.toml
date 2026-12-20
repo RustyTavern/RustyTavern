@@ -1,0 +1,47 @@
+[package]
+name = "rt-servo-host"
+description = "rustytavern-servo: the Servo window that RustyTavern's desktop shell starts."
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.90"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/RustyTavern/RustyTavern"
+publish = false
+
+# Its own workspace and lockfile: Servo links an older SQLite than the
+# server, and Cargo allows only one per dependency graph.
+[workspace]
+
+[[bin]]
+name = "rustytavern-servo"
+path = "src/main.rs"
+
+[dependencies]
+# Exact pin: Servo's embedding API still changes every release, so upgrades
+# are deliberate (ARCHITECTURE.md section 14, risks).
+servo = "=0.9.0"
+euclid = "0.22"
+rfd = "0.18"
+open = "5"
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws-lc-rs"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+winit = "0.30.13"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Graphics_Gdi"] }
+
+[lints.rust]
+# Only the Windows calls (focus-free show, the <select> popup) use unsafe,
+# each with a SAFETY note.
+unsafe_code = "deny"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = false

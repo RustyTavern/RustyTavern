@@ -27,7 +27,7 @@ Status: design phase. Decisions marked **Proposed** in `ARCHITECTURE.md` are not
 
 - Rust stable, edition 2024. tokio, axum, rusqlite (bundled, WAL), reqwest, serde, tracing, thiserror (libraries) / anyhow (binary only), blake3, zstd, png/image, wasmtime, utoipa.
 - Frontend: Svelte 5 + TypeScript + Vite in `web/`, built and embedded into the binary. PWA, mobile first.
-- Desktop window: `rt-desktop` shell from the same binary, with Servo as the default engine and the system webview (`wry`) as a fallback; tray icon; `--headless` for server only.
+- Desktop window: `rt-desktop` (tray, system webview through `wry`) in the main binary; Servo, the default engine, runs as the separate `rustytavern-servo` program (`crates/rt-servo-host`, its own workspace and lockfile) because its SQLite cannot link next to ours. `--headless` for server only. See `docs/desktop.md`.
 - Built-in embedder: candle or ONNX Runtime with a small embedding model, downloaded on first use.
 - One SQLite writer task; reads from a pool. Schema changes only through numbered migrations in `crates/rt-store/migrations/`.
 
@@ -45,6 +45,12 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 npm --prefix web run dev | build | check
+```
+
+The Servo window program is outside the workspace (`docs/desktop.md`):
+
+```
+cargo build --release --manifest-path crates/rt-servo-host/Cargo.toml --target-dir target/servo-host
 ```
 
 ## Conventions
