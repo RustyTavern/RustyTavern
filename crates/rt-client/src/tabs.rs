@@ -38,6 +38,10 @@ pub enum TabTarget {
     Generation,
     PromptFormat,
     Personas,
+    /// Search across all chats.
+    Search,
+    /// Review empty, tiny and duplicate chats and characters.
+    Cleanup,
 }
 
 impl TabTarget {
@@ -58,6 +62,8 @@ impl TabTarget {
             TabTarget::Generation => "generation".into(),
             TabTarget::PromptFormat => "prompt_format".into(),
             TabTarget::Personas => "personas".into(),
+            TabTarget::Search => "search".into(),
+            TabTarget::Cleanup => "cleanup".into(),
         }
     }
 }

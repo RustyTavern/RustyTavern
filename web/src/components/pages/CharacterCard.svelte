@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
   import { closable } from '../../lib/ui/back.svelte';
+  import { search } from '../../lib/chat/search.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http, qs } from '../../lib/api/http';
@@ -68,6 +69,7 @@
         <div class="actions">
           <button class="primary" disabled={busy} onclick={start}>Start a new chat</button>
           <button onclick={() => { app.open({ kind: 'character', id: c.id }); onclose(); }}>Edit</button>
+          <button onclick={() => { search.open({ kind: 'character', id: c.id, name: c.name }); onclose(); }}>Search chats</button>
           <button aria-pressed={c.favorite} onclick={onstar}>{c.favorite ? '★ Favorite' : '☆ Favorite'}</button>
           <button onclick={onclose}>Close</button>
         </div>

@@ -1,9 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import { tick } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import type { Message } from '../../lib/api/types';
   import { chatState, textOf } from '../../lib/chat/chat.svelte';
   import { queue } from '../../lib/chat/generation.svelte';
+  import { search } from '../../lib/chat/search.svelte';
   import VirtualList from '../ui/VirtualList.svelte';
   import Composer from './Composer.svelte';
   import MessageBody from './MessageBody.svelte';
@@ -53,6 +55,34 @@
     } catch (e) {
       chat.genError = errText(e);
     }
+  }
+
+  // A search result asked to show a message here (CHAT-12).
+  let flashId = $state<number | null>(null);
+  $effect(() => {
+    if (!active || chat.loading || chat.messages.length === 0 || search.jumps[id] === undefined) return;
+    const target = search.take(id)!;
+    void reveal(target);
+  });
+
+  async function reveal(messageId: number) {
+    // Older pages load until the message is there or the chat runs out.
+    for (let i = 0; i < 200 && !chat.messages.some((m) => m.id === messageId); i++) {
+      if (!(await chat.loadOlder())) break;
+    }
+    if (!chat.messages.some((m) => m.id === messageId)) {
+      app.toast('That message is on another branch of this chat.', 'info', {
+        label: 'Switch to it',
+        run: () => void chat.goTo(messageId).then(() => search.jump(id, messageId)),
+      });
+      return;
+    }
+    await tick();
+    list?.scrollToKey(messageId);
+    flashId = messageId;
+    setTimeout(() => {
+      if (flashId === messageId) flashId = null;
+    }, 2500);
   }
 
   /** Arrow keys in the empty message box (UI-08), as in SillyTavern. */
@@ -132,6 +162,7 @@
         onneartop={loadOlder}
       >
         {#snippet row(m)}
+          <div class={{ flash: flashId === m.id }}>
           <MessageRow
             {m}
             {chat}
@@ -140,6 +171,7 @@
             onedit={(on) => (editingId = on ? m.id : null)}
             onnewswipe={() => ask('swipe', m.id)}
           />
+          </div>
         {/snippet}
         {#snippet footer()}
           {#each chat.pending as p (p.op_id)}
@@ -262,4 +294,6 @@
   .dialog h3 { margin: 12px 0 4px; font-size: 14px; color: var(--muted); }
   .cmp { background: var(--bg-2); border-radius: 8px; padding: 8px; max-height: 30vh; overflow-y: auto; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; justify-content: flex-end; }
+  .flash { animation: flash 2.5s ease-out; }
+  @keyframes flash { 0%, 40% { background: color-mix(in srgb, var(--accent) 22%, transparent); } 100% { background: transparent; } }
 </style>

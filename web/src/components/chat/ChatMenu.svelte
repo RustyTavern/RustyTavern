@@ -7,6 +7,7 @@
   import { http } from '../../lib/api/http';
   import type { ChatState } from '../../lib/chat/chat.svelte';
   import { tabOverrides } from '../../lib/settings/tabOverrides.svelte';
+  import { search } from '../../lib/chat/search.svelte';
   import BranchTree from './BranchTree.svelte';
   import TabTweaks from './TabTweaks.svelte';
 
@@ -91,6 +92,7 @@
   <button class="icon" aria-label="Chat menu" aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>⋯</button>
   {#if open}
     <div class="menu" role="menu" {@attach closable(() => (open = false))}>
+      <button role="menuitem" onclick={() => ((open = false), search.open({ kind: 'chat', id: chat.id, title: app.chatTitle(chat.id) }))}>Search this chat…</button>
       <button role="menuitem" onclick={rename}>Rename…</button>
       <button role="menuitem" onclick={duplicate}>Make a copy</button>
       <button role="menuitem" onclick={() => ((open = false), (showTree = true))}>Branches…</button>
