@@ -110,3 +110,105 @@ async fn generate(
     });
     Sse::new(events)
 }
+
+/// A stand-in Ollama: two models, NDJSON streaming, and it notices when
+/// the client goes away (as Ollama does, which is its abort).
+#[derive(Clone)]
+pub struct FakeOllama {
+    pub addr: SocketAddr,
+    tokens: Arc<Vec<String>>,
+    delay: Duration,
+    inner: Arc<Mutex<Inner>>,
+}
+
+impl FakeOllama {
+    pub async fn start(tokens: &[&str], delay: Duration) -> FakeOllama {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let fake = FakeOllama {
+            addr: listener.local_addr().unwrap(),
+            tokens: Arc::new(tokens.iter().map(|t| t.to_string()).collect()),
+            delay,
+            inner: Arc::default(),
+        };
+        let app = Router::new()
+            .route(
+                "/api/version",
+                get(|| async { Json(json!({"version": "0.99.0"})) }),
+            )
+            .route(
+                "/api/tags",
+                get(|| async {
+                    Json(json!({"models": [{"name": "small:latest"}, {"name": "big:latest"}]}))
+                }),
+            )
+            .route(
+                "/api/show",
+                post(|Json(b): Json<Value>| async move {
+                    let ctx = if b["model"] == "big:latest" {
+                        131072
+                    } else {
+                        4096
+                    };
+                    Json(json!({"model_info": {
+                        "general.architecture": "llama",
+                        "llama.context_length": ctx
+                    }}))
+                }),
+            )
+            .route("/api/generate", post(ollama_generate))
+            .with_state(fake.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        fake
+    }
+
+    pub fn url(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+
+    pub fn requests(&self) -> Vec<Value> {
+        self.inner.lock().unwrap().requests.clone()
+    }
+
+    /// How many requests ended because the client went away.
+    pub fn disconnects(&self) -> usize {
+        self.inner.lock().unwrap().aborted.len()
+    }
+}
+
+struct DropFlag(Arc<Mutex<Inner>>, bool);
+
+impl DropFlag {
+    fn finished(&mut self) {
+        self.1 = true;
+    }
+}
+
+impl Drop for DropFlag {
+    fn drop(&mut self) {
+        if !self.1 {
+            self.0.lock().unwrap().aborted.push("disconnect".into());
+        }
+    }
+}
+
+async fn ollama_generate(State(f): State<FakeOllama>, Json(b): Json<Value>) -> axum::body::Body {
+    f.inner.lock().unwrap().requests.push(b);
+    let flag = DropFlag(f.inner.clone(), false);
+    let lines = stream::unfold((f, 0usize, flag), |(f, i, mut flag)| async move {
+        if i > f.tokens.len() {
+            flag.finished();
+            return None;
+        }
+        tokio::time::sleep(f.delay).await;
+        let line = if i == f.tokens.len() {
+            json!({"response": "", "done": true})
+        } else {
+            json!({"response": f.tokens[i], "done": false})
+        };
+        Some((
+            Ok::<_, std::convert::Infallible>(format!("{line}\n")),
+            (f, i + 1, flag),
+        ))
+    });
+    axum::body::Body::from_stream(lines)
+}
