@@ -1,6 +1,6 @@
 [package]
 name = "rt-server"
-description = "The RustyTavern binary: HTTP API, auth and CLI."
+description = "The RustyTavern binary: HTTP API, auth, CLI and the desktop window."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,7 +12,14 @@ publish.workspace = true
 name = "rustytavern"
 path = "src/main.rs"
 
+[features]
+default = ["desktop"]
+# The desktop window and tray icon. Server-only builds (Docker, headless
+# servers) turn it off with --no-default-features and need no GUI libraries.
+desktop = ["dep:rt-desktop"]
+
 [dependencies]
+rt-desktop = { workspace = true, optional = true }
 rt-core.workspace = true
 rt-gen.workspace = true
 rt-prompt.workspace = true
@@ -28,7 +35,7 @@ reqwest.workspace = true
 rpassword.workspace = true
 serde_json.workspace = true
 axum.workspace = true
-clap.workspace = true
+clap = { workspace = true, features = ["env"] }
 serde.workspace = true
 tokio.workspace = true
 tracing.workspace = true

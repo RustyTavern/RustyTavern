@@ -2,6 +2,7 @@
 
 //! The character list, favorites and image URLs.
 
+use rt_core::card::CardJson;
 use serde_json::json;
 
 use super::*;
@@ -172,4 +173,301 @@ async fn images_are_immutable_and_thumbnails_are_small() {
     assert_eq!(s, StatusCode::NOT_FOUND);
     let (s, _, _) = raw(&h.app, get("/api/images/not-a-hash", None)).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+fn post_bytes(path: &str, body: Vec<u8>) -> Request<Body> {
+    Request::post(path)
+        .header(CSRF_HEADER, "1")
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from(body))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn edit_import_export_and_restore_cards() {
+    let h = harness(AuthMode::Local).await;
+    let card = CardJson::parse(
+        json!({"spec": "chara_card_v2", "spec_version": "2.0", "data": {
+            "name": "Ann", "description": "A sailor.", "extensions": {"tool": {"x": 1}}
+        }})
+        .to_string()
+        .into_bytes(),
+    )
+    .unwrap();
+    let file = rt_core::card::export_png(&png(60, 90), &card, None).unwrap();
+    let (s, _, j) = send(
+        &h.app,
+        post_bytes("/api/characters/import?op_id=op-imp-0001", file),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let id = j["id"].as_i64().unwrap();
+
+    let (_, _, view) = send(&h.app, get(&format!("/api/characters/{id}"), None)).await;
+    assert_eq!(view["fields"]["description"], "A sailor.");
+    assert_eq!(view["spec"], "v2");
+    assert_eq!(view["versions"].as_array().unwrap().len(), 1);
+    let first_version = view["version_id"].clone();
+    let rev = view["rev"].as_i64().unwrap();
+
+    // Edit: set one field, remove another; unknown fields survive.
+    let (s, _, j) = send(&h.app, post_local(&format!("/api/characters/{id}/update"), json!({"op_id": "op-edit-0001", "base_rev": rev, "fields": {"description": "A captain.", "scenario": "At sea."}}))).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (s, _, _) = send(
+        &h.app,
+        post_local(
+            &format!("/api/characters/{id}/update"),
+            json!({"op_id": "op-edit-0002", "base_rev": rev, "fields": {"description": "Lost."}}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let rev = j["rev"].as_i64().unwrap();
+    let (s, _, _) = send(
+        &h.app,
+        post_local(
+            &format!("/api/characters/{id}/update"),
+            json!({"op_id": "op-edit-0003", "base_rev": rev, "fields": {"name": " "}}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Export as PNG reads back with the edit and the unknown extension.
+    let (s, headers, bytes) = raw(&h.app, get(&format!("/api/characters/{id}/export"), None)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(headers["content-type"], "image/png");
+    assert!(
+        headers["content-disposition"]
+            .to_str()
+            .unwrap()
+            .contains("Ann.png")
+    );
+    let back = rt_core::card::import(&bytes).unwrap();
+    assert_eq!(back.card.str_field("description"), Some("A captain."));
+    assert_eq!(back.card.str_field("scenario"), Some("At sea."));
+    assert_eq!(back.card.fields()["extensions"]["tool"]["x"], 1);
+    // The first version is still exportable.
+    let (_, _, old) = raw(
+        &h.app,
+        get(
+            &format!("/api/characters/{id}/export?format=json&version={first_version}"),
+            None,
+        ),
+    )
+    .await;
+    let old: serde_json::Value = serde_json::from_slice(&old).unwrap();
+    assert_eq!(old["data"]["description"], "A sailor.");
+
+    // A JPEG avatar is stored as PNG and becomes a new version.
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(image::RgbImage::new(30, 30))
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .unwrap();
+    let (s, _, j) = send(
+        &h.app,
+        post_bytes(
+            &format!("/api/characters/{id}/image?op_id=op-img-0001&base_rev={rev}"),
+            jpeg.into_inner(),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (_, _, view) = send(&h.app, get(&format!("/api/characters/{id}"), None)).await;
+    let (_, headers, _) = raw(
+        &h.app,
+        get(
+            &format!("/api/images/{}", view["image"].as_str().unwrap()),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(headers["content-type"], "image/png");
+    assert_eq!(view["versions"].as_array().unwrap().len(), 3);
+
+    // Restore the first version.
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            &format!("/api/characters/{id}/restore"),
+            json!({"op_id": "op-rest-0001", "base_rev": view["rev"], "version_id": first_version}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (_, _, view) = send(&h.app, get(&format!("/api/characters/{id}"), None)).await;
+    assert_eq!(view["fields"]["description"], "A sailor.");
+    assert!(view["fields"].get("scenario").is_none());
+    assert_eq!(view["versions"].as_array().unwrap().len(), 4);
+
+    // Not a card.
+    let (s, _, j) = send(
+        &h.app,
+        post_bytes(
+            "/api/characters/import?op_id=op-imp-0002",
+            b"hello".to_vec(),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+}
+
+#[tokio::test]
+async fn a_new_character_exports_as_a_v3_png() {
+    let h = harness(AuthMode::Local).await;
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/characters",
+            json!({"op_id": "op-new-0001", "fields": {"name": "Cy", "first_mes": "Hi."}}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let id = j["id"].as_i64().unwrap();
+    let (s, _, bytes) = raw(&h.app, get(&format!("/api/characters/{id}/export"), None)).await;
+    assert_eq!(s, StatusCode::OK);
+    let back = rt_core::card::import(&bytes).unwrap();
+    assert_eq!(back.card.spec(), rt_core::card::Spec::V3);
+    assert_eq!(back.card.name(), "Cy");
+    let (s, _, _) = send(
+        &h.app,
+        post_local(
+            "/api/characters",
+            json!({"op_id": "op-new-0002", "fields": {"first_mes": "Hi."}}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn tags_create_assign_filter_recolor_and_trash() {
+    let h = harness(AuthMode::Local).await;
+    let me = local_user_id(&h.store).await;
+    let ann = character(&h.store, me, "Ann", None).await;
+    let bo = character(&h.store, me, "Bo", None).await;
+    let new_tag = |op: &'static str, body: serde_json::Value| {
+        let mut b = body;
+        b["op_id"] = json!(op);
+        post_local("/api/tags", b)
+    };
+    let (s, _, sea) = send(
+        &h.app,
+        new_tag("op-tag-0001", json!({"name": "Sea", "color": "#0af"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{sea}");
+    let (_, _, fav) = send(
+        &h.app,
+        new_tag("op-tag-0002", json!({"name": "Faves", "folder": true})),
+    )
+    .await;
+    assert_eq!(fav["kind"], "folder");
+    let (s, _, _) = send(&h.app, new_tag("op-tag-0003", json!({"name": "sea"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "names ignore case");
+    let (s, _, _) = send(
+        &h.app,
+        new_tag("op-tag-0004", json!({"name": "Red", "color": "red"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let (sid, fid) = (sea["id"].as_i64().unwrap(), fav["id"].as_i64().unwrap());
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/tags/assign",
+            json!({"op_id": "op-asg-0001", "tag_id": sid, "character_ids": [ann, bo]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["changed"], 2);
+    send(
+        &h.app,
+        post_local(
+            "/api/tags/assign",
+            json!({"op_id": "op-asg-0002", "tag_id": fid, "character_ids": [ann]}),
+        ),
+    )
+    .await;
+    let (_, _, j) = send(
+        &h.app,
+        get(&format!("/api/characters?tags={sid},{fid}"), None),
+    )
+    .await;
+    assert_eq!(j["total"], 1);
+    assert_eq!(j["characters"][0]["id"], ann);
+    let (_, _, j) = send(
+        &h.app,
+        get(&format!("/api/characters?tags={sid}&not_tags={fid}"), None),
+    )
+    .await;
+    assert_eq!(j["characters"][0]["id"], bo);
+    let (_, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/tags/assign",
+            json!({"op_id": "op-asg-0003", "tag_id": sid, "character_ids": [bo], "add": false}),
+        ),
+    )
+    .await;
+    assert_eq!(j["changed"], 1);
+
+    // Recolor with the right rev; clear a color with null.
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            &format!("/api/tags/{sid}/update"),
+            json!({"op_id": "op-tup-0001", "base_rev": 1, "name": "Ocean", "color2": "#112233"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["color"], "#0af");
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            &format!("/api/tags/{sid}/update"),
+            json!({"op_id": "op-tup-0002", "base_rev": 2, "color": null}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["color"], serde_json::Value::Null);
+    assert_eq!(j["name"], "Ocean");
+    let (s, _, _) = send(
+        &h.app,
+        post_local(
+            &format!("/api/tags/{sid}/update"),
+            json!({"op_id": "op-tup-0003", "base_rev": 1, "name": "Late"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    // A tag in the trash disappears from the list and from characters.
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/trash/delete",
+            json!({"op_id": "op-del-0001", "kind": "tag", "id": fid, "base_rev": 1}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (_, _, j) = send(&h.app, get("/api/characters", None)).await;
+    assert_eq!(j["tags"].as_array().unwrap().len(), 1);
+    let a = j["characters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == ann)
+        .unwrap()
+        .clone();
+    assert_eq!(a["tags"], json!([sid]));
+    let (s, _, j) = send(&h.app, new_tag("op-tag-0005", json!({"name": "Faves"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(j["message"].as_str().unwrap().contains("trash"), "{j}");
 }

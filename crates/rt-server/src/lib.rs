@@ -177,8 +177,30 @@ pub fn router(state: AppState) -> Router {
         .route("/api/generations/{id}", get(generate::get_one))
         .route("/api/generations/{id}/cancel", post(generate::cancel))
         .route("/api/generations/{id}/move", post(generate::reorder))
-        .route("/api/characters", get(characters::list))
+        .route(
+            "/api/characters",
+            get(characters::list).post(characters::create),
+        )
+        .route(
+            "/api/characters/import",
+            post(characters::import).layer(axum::extract::DefaultBodyLimit::max(
+                characters::MAX_CARD_BYTES,
+            )),
+        )
+        .route("/api/characters/{id}", get(characters::get_one))
+        .route("/api/characters/{id}/update", post(characters::update))
+        .route("/api/characters/{id}/restore", post(characters::restore))
+        .route(
+            "/api/characters/{id}/image",
+            post(characters::set_image).layer(axum::extract::DefaultBodyLimit::max(
+                characters::MAX_CARD_BYTES,
+            )),
+        )
+        .route("/api/characters/{id}/export", get(characters::export))
         .route("/api/characters/{id}/favorite", post(characters::favorite))
+        .route("/api/tags", post(characters::create_tag))
+        .route("/api/tags/assign", post(characters::assign))
+        .route("/api/tags/{id}/update", post(characters::update_tag))
         .route("/api/images/{hash}", get(images::original))
         .route("/api/images/{hash}/{size}", get(images::thumb))
         .route("/api/trash", get(trash::list))
