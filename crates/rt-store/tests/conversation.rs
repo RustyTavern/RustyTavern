@@ -1,0 +1,497 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use rt_store::chats::{AuthorKind, Part, PartKind};
+use rt_store::conversation::{self as conv, Edit, ListQuery, NewTurn};
+use rt_store::library::{self, NewVersion};
+use rt_store::users::{self, Role};
+use rt_store::{Durability, Store, StoreError, sync};
+
+struct World {
+    _dir: tempfile::TempDir,
+    store: Store,
+    user: i64,
+    other: i64,
+    character: i64,
+}
+
+const CARD: &str = r#"{"spec":"chara_card_v2","spec_version":"2.0","data":{"name":"Seraphina","first_mes":"Welcome, traveler.","alternate_greetings":["You again?",""],"description":"A guardian."}}"#;
+
+async fn world() -> World {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let (user, other, character) = store
+        .write(Durability::Full, |tx| {
+            let user = users::create(tx, "alice", None, Role::User)?.unwrap().id;
+            let other = users::create(tx, "bob", None, Role::User)?.unwrap().id;
+            let (character, _) = library::create_character(
+                tx,
+                user,
+                false,
+                &NewVersion {
+                    spec: "v2",
+                    name: "Seraphina",
+                    creator: None,
+                    image_hash: None,
+                    image_animated: false,
+                    card_json: CARD.as_bytes(),
+                    v2_companion: None,
+                    source_ref: None,
+                    reason: "test",
+                },
+            )?;
+            Ok((user, other, character))
+        })
+        .await
+        .unwrap();
+    World {
+        _dir: dir,
+        store,
+        user,
+        other,
+        character,
+    }
+}
+
+impl World {
+    async fn w<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&rt_store::rusqlite::Transaction<'_>) -> rt_store::Result<R> + Send + 'static,
+    ) -> rt_store::Result<R> {
+        self.store.write(Durability::Full, f).await
+    }
+
+    async fn new_chat(&self) -> i64 {
+        let (u, c) = (self.user, self.character);
+        self.w(move |tx| conv::create_chat(tx, u, c, None))
+            .await
+            .unwrap()
+            .chat_id
+    }
+
+    async fn say(&self, chat: i64, text: &'static str) -> conv::MessageView {
+        let u = self.user;
+        self.w(move |tx| {
+            conv::append(
+                tx,
+                u,
+                chat,
+                &NewTurn {
+                    author: AuthorKind::User,
+                    author_id: None,
+                    author_name: "Alice",
+                    text,
+                    parent_id: None,
+                    extra: None,
+                },
+            )
+        })
+        .await
+        .unwrap()
+        .message
+    }
+
+    async fn texts(&self, chat: i64) -> Vec<String> {
+        let u = self.user;
+        self.store
+            .read(move |c| conv::chat(c, u, chat, 100, None))
+            .await
+            .unwrap()
+            .messages
+            .iter()
+            .map(|m| {
+                m.parts
+                    .iter()
+                    .filter(|p| p.kind == "text")
+                    .map(|p| p.content.as_str())
+                    .collect()
+            })
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn new_chat_opens_with_greetings_as_swipes() {
+    let w = world().await;
+    let chat = w.new_chat().await;
+    let u = w.user;
+    let view = w
+        .store
+        .read(move |c| conv::chat(c, u, chat, 50, None))
+        .await
+        .unwrap();
+    assert_eq!(view.title, "Seraphina");
+    assert_eq!(view.members[0].name, "Seraphina");
+    assert_eq!(view.messages.len(), 1);
+    let greeting = &view.messages[0];
+    assert_eq!(greeting.swipe_count, 2, "empty alternates are skipped");
+    assert_eq!(greeting.parts[0].content, "Welcome, traveler.");
+    assert_eq!(view.head_message_id, Some(greeting.id));
+    let other = w
+        .store
+        .read(move |c| conv::swipe(c, u, greeting_id(&view), 1))
+        .await
+        .unwrap();
+    assert_eq!(other[0].content, "You again?");
+}
+
+fn greeting_id(view: &conv::ChatView) -> i64 {
+    view.messages[0].id
+}
+
+#[tokio::test]
+async fn edits_need_the_current_revision() {
+    let w = world().await;
+    let chat = w.new_chat().await;
+    let m = w.say(chat, "Hello").await;
+    let (u, id) = (w.user, m.id);
+    let edited = w
+        .w(move |tx| {
+            conv::edit(
+                tx,
+                u,
+                id,
+                1,
+                &Edit {
+                    text: Some("Hello there".into()),
+                    reasoning: Some("be polite".into()),
+                    ..Edit::default()
+                },
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(edited.message.rev, 2);
+    assert_eq!(edited.message.parts[0].kind, "reasoning");
+    assert_eq!(edited.message.parts[1].content, "Hello there");
+
+    let stale = w
+        .w(move |tx| {
+            conv::edit(
+                tx,
+                u,
+                id,
+                1,
+                &Edit {
+                    text: Some("from an old phone".into()),
+                    ..Edit::default()
+                },
+            )
+        })
+        .await;
+    match stale {
+        Err(StoreError::Conflict {
+            current_rev,
+            current,
+            ..
+        }) => {
+            assert_eq!(current_rev, 2);
+            let current = current.unwrap();
+            assert_eq!(current["parts"][1]["content"], "Hello there");
+        }
+        other => panic!("expected a conflict, got {other:?}"),
+    }
+    assert_eq!(w.texts(chat).await[1], "Hello there");
+}
+
+#[tokio::test]
+async fn swipes_add_select_and_delete() {
+    let w = world().await;
+    let chat = w.new_chat().await;
+    let m = w.say(chat, "first").await;
+    let (u, id) = (w.user, m.id);
+    let (index, c) = w
+        .w(move |tx| {
+            conv::add_swipe(
+                tx,
+                u,
+                id,
+                &[Part {
+                    kind: PartKind::Text,
+                    content: "second".into(),
+                }],
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(index, 1);
+    assert_eq!(c.message.active_swipe, 1);
+    assert_eq!(c.message.swipe_count, 2);
+    let rev = c.message.rev;
+    let c = w
+        .w(move |tx| conv::select_swipe(tx, u, id, 0, rev))
+        .await
+        .unwrap();
+    assert_eq!(c.message.parts[0].content, "first");
+    let rev = c.message.rev;
+    let c = w
+        .w(move |tx| conv::delete_swipe(tx, u, id, 0, rev))
+        .await
+        .unwrap();
+    assert_eq!(c.message.swipe_count, 1);
+    assert_eq!(c.message.active_swipe, 0);
+    assert_eq!(c.message.parts[0].content, "second");
+    let rev = c.message.rev;
+    let last = w.w(move |tx| conv::delete_swipe(tx, u, id, 0, rev)).await;
+    assert!(matches!(last, Err(StoreError::Invalid(_))));
+    let out_of_range = w.w(move |tx| conv::select_swipe(tx, u, id, 5, rev)).await;
+    assert!(matches!(out_of_range, Err(StoreError::Invalid(_))));
+}
+
+#[tokio::test]
+async fn deleting_hides_and_undelete_restores() {
+    let w = world().await;
+    let chat = w.new_chat().await;
+    let a = w.say(chat, "a").await;
+    let b = w.say(chat, "b").await;
+    let u = w.user;
+    // Delete the middle one and the head.
+    let items = vec![(a.id, a.rev), (b.id, b.rev)];
+    w.w(move |tx| conv::delete_messages(tx, u, chat, &items))
+        .await
+        .unwrap();
+    assert_eq!(w.texts(chat).await, ["Welcome, traveler."]);
+    let ids = vec![a.id, b.id];
+    w.w(move |tx| conv::undelete_messages(tx, u, chat, &ids))
+        .await
+        .unwrap();
+    // The head moved back when b was deleted; going to the branch shows b.
+    let a_id = a.id;
+    w.w(move |tx| conv::switch_head(tx, u, chat, a_id, false))
+        .await
+        .unwrap();
+    assert_eq!(w.texts(chat).await, ["Welcome, traveler.", "a", "b"]);
+
+    // Deleting only the middle keeps the later message on the path.
+    let a_rev = w
+        .store
+        .read(move |c| conv::message(c, u, a_id))
+        .await
+        .unwrap()
+        .rev;
+    let items = vec![(a_id, a_rev)];
+    w.w(move |tx| conv::delete_messages(tx, u, chat, &items))
+        .await
+        .unwrap();
+    assert_eq!(w.texts(chat).await, ["Welcome, traveler.", "b"]);
+}
+
+#[tokio::test]
+async fn branch_from_a_message_and_switch_back() {
+    let w = world().await;
+    let chat = w.new_chat().await;
+    let a = w.say(chat, "a").await;
+    let _b = w.say(chat, "b").await;
+    let u = w.user;
+    let greeting = a.parent_id.unwrap();
+    // Branch from the greeting: the next message starts a second branch.
+    w.w(move |tx| conv::switch_head(tx, u, chat, greeting, true))
+        .await
+        .unwrap();
+    let alt = w.say(chat, "a2").await;
+    assert_eq!(alt.siblings, 2);
+    assert_eq!(alt.sibling_index, 1);
+    assert_eq!(w.texts(chat).await, ["Welcome, traveler.", "a2"]);
+
+    let a_id = a.id;
+    w.w(move |tx| conv::switch_head(tx, u, chat, a_id, false))
+        .await
+        .unwrap();
+    assert_eq!(w.texts(chat).await, ["Welcome, traveler.", "a", "b"]);
+    let tree = w.store.read(move |c| conv::tree(c, u, chat)).await.unwrap();
+    assert_eq!(tree.len(), 4);
+}
+
+#[tokio::test]
+async fn duplicate_whole_chat_or_up_to_a_message() {
+    let w = world().await;
+    let chat = w.new_chat().await;
+    let a = w.say(chat, "a").await;
+    w.say(chat, "b").await;
+    let u = w.user;
+    let copy = w
+        .w(move |tx| conv::duplicate(tx, u, chat, None))
+        .await
+        .unwrap();
+    assert_eq!(
+        w.texts(copy.chat_id).await,
+        ["Welcome, traveler.", "a", "b"]
+    );
+    let a_id = a.id;
+    let upto = w
+        .w(move |tx| conv::duplicate(tx, u, chat, Some(a_id)))
+        .await
+        .unwrap();
+    assert_eq!(w.texts(upto.chat_id).await, ["Welcome, traveler.", "a"]);
+    let view = w
+        .store
+        .read(move |c| conv::chat(c, u, upto.chat_id, 10, None))
+        .await
+        .unwrap();
+    assert_eq!(view.title, "Seraphina (copy)");
+    assert_eq!(view.members.len(), 1);
+}
+
+#[tokio::test]
+async fn list_filters_and_pages() {
+    let w = world().await;
+    let first = w.new_chat().await;
+    let second = w.new_chat().await;
+    w.say(first, "most recent words").await;
+    let u = w.user;
+    let rev = w
+        .store
+        .read(move |c| conv::chat_rev(c, u, second))
+        .await
+        .unwrap();
+    w.w(move |tx| conv::rename(tx, u, second, "Picnic", rev))
+        .await
+        .unwrap();
+    let all = w
+        .store
+        .read(move |c| {
+            conv::list(
+                c,
+                u,
+                &ListQuery {
+                    limit: 10,
+                    ..ListQuery::default()
+                },
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(all.len(), 2);
+    let found = w
+        .store
+        .read(move |c| {
+            conv::list(
+                c,
+                u,
+                &ListQuery {
+                    search: Some("picn".into()),
+                    limit: 10,
+                    ..ListQuery::default()
+                },
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, second);
+    let by_name = w
+        .store
+        .read(move |c| {
+            conv::list(
+                c,
+                u,
+                &ListQuery {
+                    search: Some("seraph".into()),
+                    limit: 10,
+                    ..ListQuery::default()
+                },
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(by_name.len(), 2);
+    let with_words = by_name.iter().find(|c| c.id == first).unwrap();
+    assert_eq!(
+        with_words.last_preview.as_deref(),
+        Some("most recent words")
+    );
+    assert_eq!(with_words.members, ["Seraphina"]);
+    let page = w
+        .store
+        .read(move |c| {
+            conv::list(
+                c,
+                u,
+                &ListQuery {
+                    limit: 1,
+                    ..ListQuery::default()
+                },
+            )
+        })
+        .await
+        .unwrap();
+    let cursor = (page[0].updated_at, page[0].id);
+    let rest = w
+        .store
+        .read(move |c| {
+            conv::list(
+                c,
+                u,
+                &ListQuery {
+                    limit: 10,
+                    before: Some(cursor),
+                    ..ListQuery::default()
+                },
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(rest.len(), 1);
+    assert_ne!(rest[0].id, page[0].id);
+}
+
+#[tokio::test]
+async fn paging_back_through_a_long_chat() {
+    let w = world().await;
+    let chat = w.new_chat().await;
+    for _ in 0..5 {
+        w.say(chat, "x").await;
+    }
+    let u = w.user;
+    let last = w
+        .store
+        .read(move |c| conv::chat(c, u, chat, 2, None))
+        .await
+        .unwrap();
+    assert_eq!(last.messages.len(), 2);
+    assert!(last.has_more);
+    let before = last.messages[0].id;
+    let older = w
+        .store
+        .read(move |c| conv::chat(c, u, chat, 10, Some(before)))
+        .await
+        .unwrap();
+    assert_eq!(older.messages.len(), 4);
+    assert!(!older.has_more);
+}
+
+#[tokio::test]
+async fn other_users_see_nothing() {
+    let w = world().await;
+    let chat = w.new_chat().await;
+    let (o, c) = (w.other, w.character);
+    let read = w
+        .store
+        .read(move |conn| conv::chat(conn, o, chat, 10, None))
+        .await;
+    assert!(matches!(read, Err(StoreError::NotFound(_))));
+    let start = w.w(move |tx| conv::create_chat(tx, o, c, None)).await;
+    assert!(matches!(start, Err(StoreError::NotFound(_))));
+}
+
+#[tokio::test]
+async fn every_change_is_in_the_sync_log() {
+    let w = world().await;
+    let chat = w.new_chat().await;
+    w.say(chat, "hi").await;
+    let u = w.user;
+    let log = w
+        .store
+        .read(move |c| sync::since(c, u, 0, 100))
+        .await
+        .unwrap();
+    let ops: Vec<_> = log
+        .events
+        .iter()
+        .map(|e| e.payload["op"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ops, ["created", "message_added"]);
+    assert_eq!(
+        log.events[1].payload["message"]["parts"][0]["content"],
+        "hi"
+    );
+}

@@ -8,6 +8,7 @@
 
 pub mod blobs;
 pub mod chats;
+pub mod conversation;
 pub mod documents;
 pub mod endpoints;
 mod error;
@@ -15,6 +16,7 @@ pub mod library;
 pub mod migrate;
 pub mod ops;
 pub mod outbox;
+pub mod personas;
 pub mod settings;
 pub mod sync;
 pub mod trash;
