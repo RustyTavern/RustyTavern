@@ -37,6 +37,6 @@
   dl { margin: 0; display: grid; gap: 2px; }
   dt { margin-top: 8px; font-size: 13px; }
   /* The gap is a margin so it does not depend on whitespace in the markup. */
-  .alias { margin-left: 0.5em; white-space: nowrap; }
+  .alias { margin-left: 0.25em; white-space: nowrap; }
   dd { margin: 0; font-size: 13px; }
 </style>
