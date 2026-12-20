@@ -348,14 +348,22 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
     let target = crate::connections::target(state, &user, &conn_view.base_url).await?;
 
     let req = &g.request;
-    let backend_ctx = conn_view
-        .caps
+    let caps = &conn_view.caps;
+    let backend_ctx = caps
         .get("context_length")
         .and_then(Value::as_u64)
         .unwrap_or(DEFAULT_CONTEXT);
+    let ctx_limit = caps
+        .get("max_context_length")
+        .and_then(Value::as_u64)
+        .unwrap_or(backend_ctx);
     let context_length = setting(req, "context_length")
         .and_then(Value::as_u64)
-        .map_or(backend_ctx, |c| c.min(backend_ctx));
+        .map_or(backend_ctx, |c| c.min(ctx_limit));
+    let model = setting(req, "model")
+        .and_then(Value::as_str)
+        .or_else(|| caps.get("model").and_then(Value::as_str))
+        .map(str::to_string);
     let max_tokens = setting(req, "max_tokens")
         .and_then(Value::as_u64)
         .unwrap_or(DEFAULT_MAX_TOKENS)
@@ -447,6 +455,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         prompt_tokens: built.tokens,
         request: TextRequest {
             prompt: built.prompt,
+            model,
             max_tokens: max_tokens as u32,
             context_length: context_length as u32,
             samplers,
@@ -492,6 +501,7 @@ const GEN_KEYS: &[&str] = &[
     "context_length",
     "samplers",
     "authors_note",
+    "model",
 ];
 
 /// `POST /api/chats/{id}/generate`
