@@ -6,6 +6,8 @@ Checks that only make sense on a real library (2,000+ cards, years of chats) are
 
 ## Set up
 
+`scripts/setup` does everything in this section on Linux and is safe to rerun (`--warm` also compiles the workspace so the first check is incremental). By hand:
+
 You need Rust stable (`rust-toolchain.toml`), Node.js 22 and, on Linux, the desktop window libraries:
 
 ```
@@ -22,6 +24,8 @@ npm --prefix web run build
 ```
 
 ## Checks before a PR
+
+`scripts/sync-main` merges main, renumbers a migration your branch adds, fixes i18n baseline conflicts and then runs `scripts/preflight`, which runs the checks below that apply to what your branch changed (`--full` for all of them). The pre-push hook that `scripts/setup` installs runs `preflight --fast`.
 
 The same commands CI runs. All of them pass on a clean checkout with no outside data.
 
@@ -158,13 +162,4 @@ Say so in the PR under "How to test" when a change touches one of these, and add
 
 ## Working rules
 
-The core rules, stack and style are in `CLAUDE.md`. For day-to-day work:
-
-- One issue per branch and PR. Reference the issue (`Closes #n`) and fill in the template: Why, What, How to test.
-- For parallel work in one checkout, use `git worktree add` with a branch per task. Do not switch branches under another task.
-- `main` takes changes only through PRs, merged with a merge commit. Turn on auto-merge for your PR; it merges when the required checks pass: `fmt`, `clippy`, `test` on Linux, Windows and macOS, `perf` and `docker`.
-- Performance counts are a ratchet. If `rt-perf check` says a count improved, lower it with `bless` in the same PR. Raising a count needs the `perf-baseline-increase` label, the reason in the PR and a line in `perf/CHANGELOG.md`; find the cause first.
-- Log every bug you find as a GitHub issue with the `bug` label and repro steps on scratch data, even when you fix it in the same PR.
-- Only stop processes you started, by process id. Never kill by name: it can take down the owner's browser or another task's server.
-- No em dashes anywhere: code comments, docs, commits, PR text, UI strings.
-- Commits use a GitHub noreply address and are not signed. Never change global git config.
+The standing rules (branches and PRs, merging, bugs as issues, processes, style, git identity) are in `CLAUDE.md`. Contributors who are not agents follow the same rules.
