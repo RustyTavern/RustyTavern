@@ -102,6 +102,9 @@ class App {
       this.me = await http.get<Me>('/api/auth/me', { quietAuth: true });
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
+        // The server saw a proxy it was not told about: say how to fix it,
+        // because no password exists yet to log in with.
+        if (e.code === 'proxy_untrusted' && !this.loginNote) this.loginNote = e.message;
         this.phase = 'login';
         return;
       }

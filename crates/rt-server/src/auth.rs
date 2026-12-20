@@ -5,7 +5,9 @@
 //! Two modes, chosen from the listen address:
 //! - Listening on localhost only: the `default` account works without a
 //!   password, so a single-user desktop install needs no setup. Once it has
-//!   a password, it must log in like everyone else.
+//!   a password, it must log in like everyone else. A request that carries a
+//!   proxy's headers did not come straight from this machine's browser, so
+//!   the passwordless account is closed to it (`via_proxy`).
 //! - Listening on any other address: every account must have a password and
 //!   every request needs a session. A reverse proxy on the same machine makes
 //!   remote requests look local, so the peer address is never trusted, and
@@ -103,6 +105,36 @@ impl Transport {
 fn forwarded_proto(headers: &HeaderMap) -> Option<&str> {
     let value = headers.get("x-forwarded-proto")?.to_str().ok()?;
     value.split(',').next().map(str::trim)
+}
+
+/// Headers a reverse proxy adds to the requests it forwards. Tailscale Serve
+/// and Caddy send the `X-Forwarded-*` set, nginx whatever its config names.
+const PROXY_HEADERS: [&str; 6] = [
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-real-ip",
+    "via",
+];
+
+/// Whether a request shows signs of having passed through a proxy. A proxy
+/// on this machine makes requests from other machines arrive from loopback,
+/// so the passwordless local account must not answer them (issue #337). A
+/// client can only add these headers, which locks itself out; it cannot use
+/// them to get in. A proxy configured to send none of them is not detected.
+pub(crate) fn via_proxy(headers: &HeaderMap) -> bool {
+    PROXY_HEADERS.iter().any(|name| headers.contains_key(*name))
+}
+
+/// Who a request is, as far as `authenticate` can tell.
+enum Resolved {
+    User(Box<User>, Option<devices::Device>),
+    /// No session, and no passwordless local account to fall back on.
+    Nobody,
+    /// The passwordless local account would have answered, but the request
+    /// came through a proxy the server was not told about.
+    UntrustedProxy,
 }
 
 /// The user a request runs as, added by `authenticate`.
@@ -230,12 +262,30 @@ pub async fn authenticate(State(state): State<AppState>, mut req: Request, next:
     }
 
     let (user, device) = match resolve_user(&state, req.headers()).await {
-        Ok(Some(found)) => found,
-        Ok(None) => {
+        Ok(Resolved::User(user, device)) => (*user, device),
+        Ok(Resolved::Nobody) => {
             return api_error(
                 StatusCode::UNAUTHORIZED,
                 "auth_required",
                 "Log in to continue.",
+            );
+        }
+        Ok(Resolved::UntrustedProxy) => {
+            // Once per run: the owner reads the log, the visitor reads the
+            // response, and a scanner must not be able to flood the log.
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            WARNED.call_once(|| {
+                tracing::warn!(
+                    "refused a request that came through a proxy: the default account has no \
+                     password. Run `rustytavern user passwd default`, then start with --trust-proxy"
+                );
+            });
+            return api_error(
+                StatusCode::UNAUTHORIZED,
+                "proxy_untrusted",
+                "This request came through a proxy, and the account has no password, so it was refused. \
+                 Set a password for every account (rustytavern user passwd default), \
+                 then restart RustyTavern with --trust-proxy.",
             );
         }
         Err(e) => return internal(e),
@@ -270,10 +320,7 @@ pub async fn authenticate(State(state): State<AppState>, mut req: Request, next:
     res
 }
 
-async fn resolve_user(
-    state: &AppState,
-    headers: &HeaderMap,
-) -> rt_store::Result<Option<(User, Option<devices::Device>)>> {
+async fn resolve_user(state: &AppState, headers: &HeaderMap) -> rt_store::Result<Resolved> {
     if let Some(token) = session_token(headers) {
         let hash = token_hash(token);
         if token.starts_with(crate::devices::TOKEN_PREFIX) {
@@ -282,14 +329,14 @@ async fn resolve_user(
                 .read(move |c| devices::device_user(c, &hash, crate::devices::IDLE_SECS))
                 .await?;
             if let Some((user, device)) = found {
-                return Ok(Some((user, Some(device))));
+                return Ok(Resolved::User(Box::new(user), Some(device)));
             }
         } else if let Some(user) = state
             .store
             .read(move |c| users::session_user(c, &hash))
             .await?
         {
-            return Ok(Some((user, None)));
+            return Ok(Resolved::User(Box::new(user), None));
         }
     }
     if state.auth == AuthMode::Local {
@@ -297,9 +344,15 @@ async fn resolve_user(
             .store
             .read(|c| users::by_handle(c, LOCAL_USER))
             .await?;
-        return Ok(local.filter(|u| !u.has_password).map(|u| (u, None)));
+        if let Some(user) = local.filter(|u| !u.has_password) {
+            return Ok(if via_proxy(headers) {
+                Resolved::UntrustedProxy
+            } else {
+                Resolved::User(Box::new(user), None)
+            });
+        }
     }
-    Ok(None)
+    Ok(Resolved::Nobody)
 }
 
 #[derive(Debug, Deserialize)]

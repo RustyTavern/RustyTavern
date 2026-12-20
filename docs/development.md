@@ -46,7 +46,7 @@ The binary is named `rustytavern`. A machine with no display needs `--headless`,
 cargo run -p rt-server -- --data-dir /tmp/rt-data --headless --port 8800
 ```
 
-It listens on `127.0.0.1` with one local admin account, `default`, and no password. Stop it with Ctrl+C or by its process id, never by name.
+It listens on `127.0.0.1` with one local admin account, `default`, and no password. That account does not answer requests that carry a proxy's headers (`X-Forwarded-For` and the like, see [https.md](https.md)), so leave those out of test requests. Stop it with Ctrl+C or by its process id, never by name.
 
 ```
 curl http://127.0.0.1:8800/api/health

@@ -57,6 +57,10 @@ rustytavern --trust-proxy
 - RustyTavern believes the proxy's `X-Forwarded-Proto` header, so the session cookie is marked `Secure` when the browser came in over HTTPS. Without the flag, forwarded headers are ignored: any client can send them.
 - Every account must have a password, even though the server listens on localhost. The proxy makes it reachable from other machines, so the passwordless local account would be open to them.
 
+Without the flag, RustyTavern still notices a proxy. A request that carries `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `Forwarded`, `X-Real-IP` or `Via` is refused while the `default` account has no password: the page shows the login screen with the reason, and the API answers 401 `proxy_untrusted`. So a proxy put in front of a passwordless install is closed to other machines, not open. To fix it, set the password (`rustytavern user passwd default`) and restart with `--trust-proxy`. Requests straight from this computer, such as the desktop window, are not affected.
+
+Do not rely on that check alone: a proxy configured to send none of those headers looks like a local browser. Set passwords before putting any proxy in front.
+
 Only use the flag when every outside request comes through the proxy. In Docker, publish the port to the host alone (`-p 127.0.0.1:8800:8800`) and set `RUSTYTAVERN_TRUST_PROXY=1`.
 
 What a proxy must do for RustyTavern:
@@ -125,4 +129,4 @@ Then log in from a browser and look at the `rt_session` cookie in the developer 
 
 ## What was tested
 
-Checked on scratch data with a self-signed certificate: RustyTavern's own HTTPS, the nginx block above (nginx 1.24) and the Caddy block with the `tls` line (Caddy 2.6). In each, login set a `Secure` cookie, a `X-Forwarded-Proto: http` sent by the client was replaced by the proxy, and an event reached an open stream at once. nginx with buffering left on and no `X-Accel-Buffering` header delivered no event within six seconds, which is why both are set. Tailscale Serve, and Caddy's automatic certificates, need a real tailnet or domain and are an owner checkpoint ([checkpoints.md](checkpoints.md)).
+Checked on scratch data with a self-signed certificate: RustyTavern's own HTTPS, the nginx block above (nginx 1.24) and the Caddy block with the `tls` line (Caddy 2.6). In each, login set a `Secure` cookie, a `X-Forwarded-Proto: http` sent by the client was replaced by the proxy, and an event reached an open stream at once. nginx with buffering left on and no `X-Accel-Buffering` header delivered no event within six seconds, which is why both are set. A passwordless server started without `--trust-proxy` answered 401 `proxy_untrusted` to requests with each of the proxy headers above, and 200 without them. Tailscale Serve, and Caddy's automatic certificates, need a real tailnet or domain and are an owner checkpoint ([checkpoints.md](checkpoints.md)).

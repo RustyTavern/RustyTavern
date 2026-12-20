@@ -277,6 +277,85 @@ fn a_trusted_proxy_requires_passwords_even_on_localhost() {
     );
 }
 
+fn get_with(path: &str, name: &'static str, value: &str) -> Request<Body> {
+    let mut req = get(path, None);
+    req.headers_mut().insert(name, value.parse().unwrap());
+    req
+}
+
+#[tokio::test]
+async fn an_untrusted_proxy_closes_the_passwordless_account() {
+    let h = harness(AuthMode::Local).await;
+    // Straight from this machine: open, as a desktop install expects.
+    let (status, _, _) = send(&h.app, get("/api/auth/me", None)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    for (name, value) in [
+        ("x-forwarded-for", "203.0.113.7"),
+        ("x-forwarded-proto", "https"),
+        ("x-forwarded-host", "tavern.example.com"),
+        ("forwarded", "for=203.0.113.7;proto=https"),
+        ("x-real-ip", "203.0.113.7"),
+        ("via", "1.1 proxy"),
+        // A proxy may forward for a browser on the same machine; the header
+        // alone decides, because its value is not trusted here.
+        ("x-forwarded-for", "127.0.0.1"),
+    ] {
+        let (status, _, json) = send(&h.app, get_with("/api/auth/me", name, value)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{name}");
+        assert_eq!(json["error"], "proxy_untrusted", "{name}");
+        let message = json["message"].as_str().unwrap();
+        assert!(message.contains("--trust-proxy"), "{message}");
+        assert!(message.contains("user passwd"), "{message}");
+    }
+
+    // Data routes and writes are closed the same way.
+    let (status, _, json) = send(
+        &h.app,
+        get_with("/api/characters", "x-forwarded-for", "203.0.113.7"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(json["error"], "proxy_untrusted");
+    let mut req = post_json("/api/auth/logout", serde_json::json!({}), true, None);
+    req.headers_mut()
+        .insert("x-forwarded-for", "203.0.113.7".parse().unwrap());
+    let (status, _, _) = send(&h.app, req).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Health stays open so a proxy's own checks keep working.
+    let (status, _, _) = send(
+        &h.app,
+        get_with("/api/health", "x-forwarded-for", "203.0.113.7"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_password_session_works_through_an_untrusted_proxy() {
+    // The proxy only closes the passwordless path: once the account has a
+    // password, logging in through the proxy works without --trust-proxy.
+    let h = harness(AuthMode::Local).await;
+    set_password(&h.store, LOCAL_USER, "pw").await;
+    let (status, _, json) = send(
+        &h.app,
+        get_with("/api/auth/me", "x-forwarded-for", "203.0.113.7"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(json["error"], "auth_required");
+
+    let (status, cookie) = login(&h.app, LOCAL_USER, "pw").await;
+    assert_eq!(status, StatusCode::OK);
+    let mut req = get("/api/auth/me", cookie.as_deref());
+    req.headers_mut()
+        .insert("x-forwarded-for", "203.0.113.7".parse().unwrap());
+    let (status, _, json) = send(&h.app, req).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["handle"], LOCAL_USER);
+}
+
 #[tokio::test]
 async fn pairing_over_https_gives_https_addresses_and_a_secure_cookie() {
     let h = harness_with(AuthMode::Required, |s| {
