@@ -1,0 +1,135 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<script lang="ts">
+  import type { Message } from '../../lib/api/types';
+  import { reasoningOf, textOf, type ChatState } from '../../lib/chat/chat.svelte';
+  import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
+  import LiveTextarea from './LiveTextarea.svelte';
+  import MessageBody from './MessageBody.svelte';
+  import Reasoning from './Reasoning.svelte';
+
+  interface Props {
+    m: Message;
+    chat: ChatState;
+    isLast: boolean;
+    editing: boolean;
+    onedit: (on: boolean) => void;
+    onnewswipe: () => void;
+  }
+  let { m, chat, isLast, editing, onedit, onnewswipe }: Props = $props();
+
+  const text = $derived(textOf(m));
+  const reasoning = $derived(reasoningOf(m));
+  const streaming = $derived(m.status === 'streaming' || m.status === 'queued');
+  let draft = $state('');
+  let saving = $state(false);
+  let showActions = $state(false);
+
+  async function startEdit() {
+    draft = (await loadDraft(`edit:${m.id}`)) || text;
+    onedit(true);
+  }
+
+  async function save() {
+    saving = true;
+    const ok = await chat.edit(m, draft);
+    saving = false;
+    if (ok) {
+      clearDraft(`edit:${m.id}`);
+      onedit(false);
+    }
+  }
+
+  function cancel() {
+    clearDraft(`edit:${m.id}`);
+    onedit(false);
+  }
+
+  function swipe(dir: -1 | 1) {
+    const next = m.active_swipe + dir;
+    if (next >= m.swipe_count && dir === 1 && isLast && m.author_kind === 'character') onnewswipe();
+    else void chat.selectSwipe(m, next);
+  }
+
+  async function copy() {
+    await navigator.clipboard?.writeText(text).catch(() => undefined);
+    showActions = false;
+  }
+
+  async function del() {
+    showActions = false;
+    if (confirm('Delete this message and everything after it on this branch? It goes to the trash and can be restored.')) {
+      await chat.deleteFrom(m);
+    }
+  }
+</script>
+
+<article class={['msg', { user: m.author_kind === 'user', sys: m.author_kind === 'system' || m.author_kind === 'narrator', hiddenmsg: m.hidden }]}>
+  <div class="avatar" aria-hidden="true">{m.author_name.slice(0, 1).toUpperCase()}</div>
+  <div class="main">
+    <header>
+      <span class="name">{m.author_name}</span>
+      {#if m.hidden}<span class="tag" title="Not sent to the model">hidden</span>{/if}
+      {#if m.status === 'interrupted'}<span class="tag warn" title="The server stopped while writing this reply">interrupted</span>{/if}
+      {#if m.status === 'error'}<span class="tag err">error</span>{/if}
+      {#if m.status === 'queued'}<span class="tag">queued</span>{/if}
+      {#if m.siblings > 1}
+        <span class="nav" title="Branches">
+          <button class="icon" aria-label="Previous branch" disabled={m.sibling_index === 0} onclick={() => chat.switchBranch(m, -1)}>⟨</button>
+          branch {m.sibling_index + 1}/{m.siblings}
+          <button class="icon" aria-label="Next branch" disabled={m.sibling_index + 1 >= m.siblings} onclick={() => chat.switchBranch(m, 1)}>⟩</button>
+        </span>
+      {/if}
+      <span class="spacer"></span>
+      {#if !editing && !streaming}
+        <button class="icon" aria-label="Message actions" aria-expanded={showActions} onclick={() => (showActions = !showActions)}>⋯</button>
+      {/if}
+    </header>
+    {#if showActions}
+      <div class="actions">
+        <button onclick={() => ((showActions = false), startEdit())}>Edit</button>
+        <button onclick={copy}>Copy</button>
+        <button class="danger" onclick={del}>Delete from here</button>
+      </div>
+    {/if}
+    {#if reasoning}<Reasoning text={reasoning} streaming={streaming && !text} />{/if}
+    {#if editing}
+      <div class="edit">
+        <LiveTextarea bind:value={draft} maxRows={16} label="Edit message" oninput={(v) => saveDraft(`edit:${m.id}`, v)} />
+        <div class="edit-actions">
+          <button onclick={cancel} disabled={saving}>Cancel</button>
+          <button class="primary" onclick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+        </div>
+      </div>
+    {:else if text || !streaming}
+      <MessageBody {text} streaming={streaming && !!text} />
+    {/if}
+    {#if m.author_kind === 'character' && (m.swipe_count > 1 || isLast) && !streaming}
+      <div class="swipes">
+        <button class="icon" aria-label="Previous swipe" disabled={m.active_swipe === 0} onclick={() => swipe(-1)}>‹</button>
+        <span class="muted">{m.active_swipe + 1}/{m.swipe_count}</span>
+        <button class="icon" aria-label={m.active_swipe + 1 >= m.swipe_count ? 'New swipe' : 'Next swipe'} disabled={!isLast && m.active_swipe + 1 >= m.swipe_count} onclick={() => swipe(1)}>›</button>
+      </div>
+    {/if}
+  </div>
+</article>
+
+<style>
+  .msg { display: flex; gap: 10px; padding: 10px 14px; font-size: var(--chat-font-size); border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent); }
+  .msg.user { background: var(--user-bg); }
+  .msg.sys { opacity: 0.85; font-style: italic; }
+  .msg.hiddenmsg { opacity: 0.55; }
+  .avatar { flex: none; width: 36px; height: 36px; border-radius: 50%; background: var(--panel-2); display: grid; place-items: center; font-weight: 600; color: var(--muted); }
+  .main { flex: 1; min-width: 0; }
+  header { display: flex; align-items: center; gap: 6px; min-height: 26px; margin-bottom: 2px; flex-wrap: wrap; }
+  .name { font-weight: 600; }
+  .tag { font-size: 11px; padding: 0 6px; border-radius: 6px; background: var(--panel-2); color: var(--muted); }
+  .tag.warn { color: var(--quote); }
+  .tag.err { color: var(--danger); }
+  .nav { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; }
+  .spacer { flex: 1; }
+  .actions { display: flex; gap: 6px; margin: 4px 0 8px; flex-wrap: wrap; }
+  .swipes { display: flex; align-items: center; gap: 4px; justify-content: flex-end; font-size: 13px; }
+  .swipes button { font-size: 18px; }
+  .edit { display: grid; gap: 6px; }
+  .edit-actions { display: flex; gap: 6px; justify-content: flex-end; }
+</style>

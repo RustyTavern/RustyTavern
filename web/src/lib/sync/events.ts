@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Live changes from the server, for this page. One stream is shared by all
+// tabs of the browser through a shared worker; without one, the page opens
+// its own. Either way, the page keeps its own cursor and catches up through
+// /api/sync, so a missed or duplicated event never changes what it shows.
+
+import { http, qs } from '../api/http';
+import type { Event, Since } from '../api/types';
+import { EventConnection, type PortCommand, type WireMessage } from './connection';
+
+export type ConnState = 'connecting' | 'open' | 'closed';
+
+export interface EventSink {
+  /** Apply one event. Called in seq order, never twice for the same seq. */
+  event(e: Event): void;
+  /** The cache is too old to patch: reload everything. */
+  reload(): void;
+  status(s: ConnState): void;
+}
+
+export class EventClient {
+  private last = 0;
+  private sink: EventSink;
+  private port: MessagePort | undefined;
+  private local: EventConnection | undefined;
+  private catchingUp = false;
+  private buffered: Event[] = [];
+
+  constructor(sink: EventSink) {
+    this.sink = sink;
+  }
+
+  get cursor(): number {
+    return this.last;
+  }
+
+  /** The newest seq right now. Read it before loading data, then start from it. */
+  static async latest(): Promise<number> {
+    const page = await http.get<Since>('/api/sync' + qs({ since: Number.MAX_SAFE_INTEGER, limit: 0 }));
+    return page.latest;
+  }
+
+  start(since: number): void {
+    this.last = since;
+    const onMessage = (m: WireMessage) => this.onWire(m);
+    try {
+      if (typeof SharedWorker === 'undefined') throw new Error('no shared worker');
+      const w = new SharedWorker(new URL('./events.worker.ts', import.meta.url), {
+        type: 'module',
+        name: 'rt-events',
+      });
+      this.port = w.port;
+      let opened = false;
+      this.port.onmessage = (m: MessageEvent<WireMessage>) => {
+        if (this.local) return;
+        if (m.data.type === 'status' && m.data.state === 'open') opened = true;
+        onMessage(m.data);
+      };
+      this.port.start();
+      this.send({ type: 'start', since });
+      addEventListener('pagehide', () => this.send({ type: 'leave' }));
+      // Some engines construct the worker and then fail to load it, or let
+      // it run without network access. If its stream has not opened in a
+      // few seconds, this page opens its own.
+      const fallback = () => {
+        if (opened || this.local) return;
+        this.send({ type: 'leave' });
+        this.port = undefined;
+        this.startLocal(onMessage);
+      };
+      w.onerror = fallback;
+      setTimeout(fallback, 4000);
+    } catch {
+      this.startLocal(onMessage);
+    }
+    // A phone waking up, or the network coming back: look for anything the
+    // stream missed while the page slept.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') void this.catchUp();
+    });
+    addEventListener('online', () => {
+      this.reconnect();
+      void this.catchUp();
+    });
+  }
+
+  private startLocal(onMessage: (m: WireMessage) => void): void {
+    this.local = new EventConnection();
+    this.local.add(onMessage);
+    this.local.start(this.last);
+  }
+
+  /** After logging in again: the old stream was refused. */
+  reconnect(): void {
+    if (this.port) this.send({ type: 'restart', since: this.last });
+    else this.local?.restart(this.last);
+  }
+
+  private send(cmd: PortCommand): void {
+    this.port?.postMessage(cmd);
+  }
+
+  private onWire(m: WireMessage): void {
+    switch (m.type) {
+      case 'status':
+        this.sink.status(m.state);
+        if (m.state === 'open') void this.catchUp();
+        break;
+      case 'resync':
+        this.last = m.latest;
+        this.sink.reload();
+        break;
+      case 'event':
+        if (this.catchingUp) this.buffered.push(m.event);
+        else this.apply(m.event);
+        break;
+    }
+  }
+
+  private apply(e: Event): void {
+    if (e.seq <= this.last) return;
+    this.last = e.seq;
+    try {
+      this.sink.event(e);
+    } catch (err) {
+      console.error('could not apply event', e, err);
+    }
+  }
+
+  /** Fetches every event after the cursor, then flushes what arrived meanwhile. */
+  async catchUp(): Promise<void> {
+    if (this.catchingUp) return;
+    this.catchingUp = true;
+    try {
+      for (;;) {
+        const page = await http.get<Since>('/api/sync' + qs({ since: this.last }));
+        if (page.resync) {
+          this.last = page.latest;
+          this.buffered = [];
+          this.sink.reload();
+          return;
+        }
+        for (const e of page.events) this.apply(e);
+        if (!page.more) break;
+      }
+    } catch {
+      // Offline or logged out: the next wake-up tries again.
+    } finally {
+      this.catchingUp = false;
+      const b = this.buffered;
+      this.buffered = [];
+      b.sort((a, c) => a.seq - c.seq).forEach((e) => this.apply(e));
+    }
+  }
+}
