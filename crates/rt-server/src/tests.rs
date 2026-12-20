@@ -1012,6 +1012,7 @@ async fn connections_probe_save_and_count() {
     assert_eq!(j["error"], "backend_unreachable");
 }
 
+mod admin;
 mod archive;
 mod backends;
 mod cleanup;
@@ -1020,6 +1021,7 @@ mod generation;
 mod inbox;
 mod jsonl;
 mod library;
+mod safemode;
 mod search;
 mod sources;
 mod tags;

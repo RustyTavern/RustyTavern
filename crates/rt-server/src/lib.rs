@@ -2,6 +2,7 @@
 
 //! HTTP API for RustyTavern.
 
+pub mod admin;
 pub mod archive;
 pub mod auth;
 pub mod books;
@@ -19,6 +20,7 @@ pub mod images;
 pub mod inbox;
 pub mod jsonl;
 pub mod net;
+pub mod safemode;
 pub mod search;
 pub mod settings;
 pub mod sources;
@@ -55,6 +57,8 @@ pub struct AppState {
     pub inbox_wake: std::sync::Arc<tokio::sync::Notify>,
     /// The embedding model, loaded (and downloaded) on first use.
     pub embedder: std::sync::Arc<embed::Embedder>,
+    /// Whether this start is in safe mode (SYS-11).
+    pub safe: safemode::SafeMode,
 }
 
 impl AppState {
@@ -69,6 +73,7 @@ impl AppState {
             sites: Default::default(),
             inbox_wake: Default::default(),
             embedder: Default::default(),
+            safe: Default::default(),
         }
     }
 }
@@ -127,6 +132,7 @@ pub async fn maintain(state: &AppState) {
 pub struct Health {
     pub status: &'static str,
     pub version: &'static str,
+    pub safe_mode: bool,
 }
 
 /// Builds the API router. Kept separate from `main` so tests can call it
@@ -143,6 +149,16 @@ pub fn router(state: AppState) -> Router {
             get(settings::get_scope).post(settings::set),
         )
         .route("/api/settings/resolve", get(settings::resolve))
+        .route(
+            "/api/settings/snapshots",
+            get(safemode::list_snapshots).post(safemode::take_snapshot),
+        )
+        .route(
+            "/api/settings/snapshots/{id}/restore",
+            post(safemode::restore_snapshot),
+        )
+        .route("/api/safe-mode", get(safemode::status))
+        .route("/api/safe-mode/leave", post(safemode::leave))
         .route("/api/endpoints", get(net::list))
         .route("/api/endpoints/approve", post(net::approve))
         .route("/api/endpoints/revoke", post(net::revoke))
@@ -291,6 +307,18 @@ pub fn router(state: AppState) -> Router {
         .route("/api/archive/run", post(archive::run))
         .route("/api/archive/restore", post(archive::restore))
         .route("/api/jsonl/status", get(jsonl::status))
+        .route(
+            "/api/admin/users",
+            get(admin::list_users).post(admin::create_user),
+        )
+        .route("/api/admin/users/{id}/update", post(admin::update_user))
+        .route("/api/admin/users/{id}/password", post(admin::set_password))
+        .route("/api/admin/storage", get(admin::storage))
+        .route(
+            "/api/admin/backups",
+            get(admin::backups).post(admin::backup_now),
+        )
+        .route("/api/admin/jobs", get(admin::jobs))
         .route("/api/trash", get(trash::list))
         .route("/api/trash/delete", post(trash::delete))
         .route("/api/trash/restore", post(trash::restore))
@@ -349,10 +377,11 @@ async fn security_headers(
     res
 }
 
-async fn health() -> Json<Health> {
+async fn health(axum::extract::State(state): axum::extract::State<AppState>) -> Json<Health> {
     Json(Health {
         status: "ok",
         version: rt_core::VERSION,
+        safe_mode: state.safe.active(),
     })
 }
 

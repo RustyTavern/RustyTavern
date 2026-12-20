@@ -21,4 +21,6 @@ Say what you did, what you expected and what happened, and include the version o
   cargo run -p rt-perf --release -- check
   ```
 
+  [docs/development.md](docs/development.md) covers setup, scratch data and the working rules.
+
 - **Style.** Plain, concise sentences in docs, commits and UI text, and no em dashes. PR descriptions use the template: Why, What, How to test.
