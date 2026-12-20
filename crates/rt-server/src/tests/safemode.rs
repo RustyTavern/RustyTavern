@@ -81,7 +81,7 @@ async fn settings_snapshots_restore_once_per_op() {
     };
     let theme = || async {
         let (_, _, j) = send(&h.app, get("/api/settings?scope=user", None)).await;
-        j["ui.theme"].clone()
+        j["entries"]["ui.theme"].clone()
     };
     let (s, _, _) = send(&h.app, set("op-snap-0001", "dark", 0)).await;
     assert_eq!(s, StatusCode::OK);
