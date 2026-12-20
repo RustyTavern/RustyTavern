@@ -10,6 +10,7 @@
   import { search } from '../../lib/chat/search.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import BranchTree from './BranchTree.svelte';
+  import ChatLorebooks from './ChatLorebooks.svelte';
   import TabTweaks from './TabTweaks.svelte';
 
   let { chat }: { chat: ChatState } = $props();
@@ -23,6 +24,7 @@
   let open = $state(false);
   let showTree = $state(false);
   let showTweaks = $state(false);
+  let showBooks = $state(false);
   const tweaks = $derived(Object.keys(tabOverrides.get(chat.id)).length);
   let personas = $state<Persona[]>([]);
   let current = $state<Persona | null>(null);
@@ -98,6 +100,7 @@
       <button role="menuitem" onclick={duplicate}>{t('chat.menu.copy')}</button>
       <button role="menuitem" onclick={() => ((open = false), (showTree = true))}>{t('chat.branches.menu')}</button>
       <button role="menuitem" onclick={() => ((open = false), (showTweaks = true))}>{t('chat.menu.tryInTab')}</button>
+      <button role="menuitem" onclick={() => ((open = false), (showBooks = true))}>{t('lorebooks.menu')}</button>
       <a role="menuitem" href="/api/chats/{chat.id}/export?format=st-jsonl" download onclick={() => (open = false)} title={t('terms.swipe.exportHint')}>{t('chat.menu.exportSt')}</a>
       <a role="menuitem" href="/api/chats/{chat.id}/export?format=json" download onclick={() => (open = false)}>{t('chat.menu.exportJson')}</a>
     </div>
@@ -106,6 +109,7 @@
 
 {#if showTree}<BranchTree {chat} onclose={() => (showTree = false)} />{/if}
 {#if showTweaks}<TabTweaks {chat} onclose={() => (showTweaks = false)} />{/if}
+{#if showBooks}<ChatLorebooks {chat} onclose={() => (showBooks = false)} />{/if}
 
 <style>
   .persona { display: flex; gap: 4px; align-items: center; font-size: 12px; }

@@ -9,6 +9,7 @@ import { commands } from './en/commands';
 import { common } from './en/common';
 import { errors } from './en/errors';
 import { library } from './en/library';
+import { lorebooks } from './en/lorebooks';
 import { search } from './en/search';
 import { settings } from './en/settings';
 import { shell } from './en/shell';
@@ -27,4 +28,5 @@ export const en = {
   tags,
   admin,
   search,
+  lorebooks,
 } as const satisfies Tree;

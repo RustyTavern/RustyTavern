@@ -12,6 +12,7 @@
   import { avatarUrl, library } from '../../lib/library/library.svelte';
   import { loreFocus } from '../../lib/library/loreFocus.svelte';
   import LorebookEditor from './LorebookEditor.svelte';
+  import LorebookLinks from './LorebookLinks.svelte';
   import TagPicker from './TagPicker.svelte';
   import UpdatesPanel from './UpdatesPanel.svelte';
 
@@ -27,6 +28,7 @@
   let extError = $state('');
   let fileInput: HTMLInputElement | undefined = $state();
   let loreOpen = $state(false);
+  let linksOpen = $state(false);
   /** The lorebook entry a reply's lore list asked to see (PRM-08). */
   let loreEntry = $state<{ index: number } | null>(null);
 
@@ -455,6 +457,11 @@
     <details bind:open={loreOpen}>
       <summary>{t(LABELS.character_book)}{#if 'character_book' in changes}<em class="changed"> {t('library.editor.changed')}</em>{/if}</summary>
       <LorebookEditor value={draft.character_book} focus={loreEntry} onchange={(b) => (b === undefined ? delete draft.character_book : (draft.character_book = b))} />
+    </details>
+
+    <details bind:open={linksOpen}>
+      <summary>{t('lorebooks.attached')}</summary>
+      {#if linksOpen}<LorebookLinks kind="character" {id} />{/if}
     </details>
 
     <details>
