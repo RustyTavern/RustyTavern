@@ -490,3 +490,53 @@ async fn ollama_replies_and_stops_by_disconnecting() {
         "Ollama is told to stop by closing the request"
     );
 }
+
+#[tokio::test]
+async fn inspector_shows_the_request_and_sends_an_edited_prompt() {
+    let g = setup(&["ok"], 1).await;
+    g.say("op-say-i0001", "Hello there").await;
+    let path = format!("/api/chats/{}/prompt", g.chat);
+    let (s, _, p) = send(
+        &g.h.app,
+        post_local(&path, json!({"kind": "new", "exact": true})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert_eq!(p["backend"], "koboldcpp");
+    let prompt = p["prompt"].as_str().unwrap();
+    assert!(prompt.contains("You: Hello there"), "{prompt}");
+    let sources: Vec<&str> = p["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["source"].as_str().unwrap())
+        .collect();
+    assert_eq!(sources.first(), Some(&"system prompt and card"));
+    assert_eq!(sources.last(), Some(&"reply start"));
+    // The stand-in counts words, so the exact count is the word count.
+    assert_eq!(p["exact_tokens"], prompt.split_whitespace().count());
+    assert_eq!(p["body"]["prompt"], prompt);
+    // Looking does not queue anything.
+    assert!(g.fake.requests().is_empty());
+    assert_eq!(
+        send(&g.h.app, get("/api/generations", None)).await.2,
+        json!([])
+    );
+
+    let (_, j) = g
+        .generate(
+            "op-gen-i0001",
+            json!({"kind": "new", "prompt": "My own prompt\nSeraphina:"}),
+        )
+        .await;
+    let done = g.finished(j["id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(g.fake.requests()[0]["prompt"], "My own prompt\nSeraphina:");
+
+    // Preview of a continue ends with the message's own text.
+    let (_, _, p) = send(&g.h.app, post_local(&path, json!({"kind": "continue"}))).await;
+    assert!(
+        p["prompt"].as_str().unwrap().ends_with("Seraphina: ok"),
+        "{p}"
+    );
+}

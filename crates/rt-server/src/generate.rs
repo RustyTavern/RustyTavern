@@ -169,6 +169,7 @@ struct Job {
     target: rt_gen::Target,
     request: TextRequest,
     prompt_tokens: usize,
+    built: rt_prompt::Built,
 }
 
 async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
@@ -444,7 +445,19 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         context_length: context_length as usize,
         max_tokens: max_tokens as usize,
     };
-    let built = rt_prompt::build(&input, &rt_prompt::estimate_tokens);
+    let mut built = rt_prompt::build(&input, &rt_prompt::estimate_tokens);
+    // A prompt the user edited in the inspector is sent exactly as written.
+    if let Some(edited) = req.get("prompt").and_then(Value::as_str) {
+        let tokens = rt_prompt::estimate_tokens(edited);
+        built.segments = vec![rt_prompt::Segment {
+            source: "edited in the inspector".into(),
+            text: edited.to_string(),
+            tokens,
+        }];
+        built.prompt = edited.to_string();
+        built.tokens = tokens;
+        built.dropped = 0;
+    }
     let samplers: Map<String, Value> = setting(req, "samplers")
         .and_then(Value::as_object)
         .cloned()
@@ -454,14 +467,15 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         target,
         prompt_tokens: built.tokens,
         request: TextRequest {
-            prompt: built.prompt,
+            prompt: built.prompt.clone(),
             model,
             max_tokens: max_tokens as u32,
             context_length: context_length as u32,
             samplers,
-            stop: built.stop,
+            stop: built.stop.clone(),
             key: format!("rustytavern-{}", g.id),
         },
+        built,
     })
 }
 
@@ -491,7 +505,12 @@ pub struct GenerateBody {
     pub target: Option<i64>,
     /// Use this connection instead of the chat's.
     pub connection_id: Option<i64>,
+    /// Send this prompt instead of building one (edited in the inspector).
+    pub prompt: Option<String>,
 }
+
+/// Longest prompt accepted from the inspector.
+pub const MAX_EDITED_PROMPT: usize = 8 << 20;
 
 /// Settings that shape a reply, copied into the job when it is queued.
 const GEN_KEYS: &[&str] = &[
@@ -504,6 +523,175 @@ const GEN_KEYS: &[&str] = &[
     "model",
 ];
 
+/// Picks the connection and copies the settings a reply uses, so a queued
+/// job keeps them even if they change while it waits.
+fn snapshot(
+    c: &rt_store::rusqlite::Connection,
+    uid: i64,
+    chat_id: i64,
+    connection_id: Option<i64>,
+) -> rt_store::Result<(i64, Value)> {
+    rt_store::conversation::chat_rev(c, uid, chat_id)?;
+    let speaker: Option<i64> = c
+        .query_row(
+            "SELECT character_id FROM chat_members WHERE chat_id = ?1
+             ORDER BY muted, position LIMIT 1",
+            rt_store::rusqlite::params![chat_id],
+            |r| r.get(0),
+        )
+        .ok();
+    let mut scopes = vec![Scope::User];
+    if let Some(s) = speaker {
+        scopes.push(Scope::Character(s));
+    }
+    scopes.push(Scope::Chat(chat_id));
+    let chosen = settings::resolve(c, uid, &scopes)?
+        .get("connection")
+        .and_then(|r| r.value.as_i64());
+    let connection_id = match connection_id.or(chosen) {
+        Some(id) => id,
+        None => connections::list(c, uid)?
+            .first()
+            .map(|c| c.id)
+            .ok_or_else(|| {
+                rt_store::StoreError::Invalid(
+                    "there is no connection yet; add your KoboldCpp or Ollama address under Connections first".into(),
+                )
+            })?,
+    };
+    scopes.insert(1, Scope::Connection(connection_id));
+    let resolved = settings::resolve(c, uid, &scopes)?;
+    let snapshot: Map<String, Value> = GEN_KEYS
+        .iter()
+        .filter_map(|k| {
+            resolved
+                .get(*k)
+                .map(|r| ((*k).to_string(), r.value.clone()))
+        })
+        .collect();
+    Ok((connection_id, json!({ "settings": snapshot })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PreviewBody {
+    pub kind: GenKind,
+    pub target: Option<i64>,
+    pub connection_id: Option<i64>,
+    /// Ask the backend for the exact token count (one extra request).
+    #[serde(default)]
+    pub exact: bool,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct Preview {
+    pub connection_id: i64,
+    pub backend: Kind,
+    pub prompt: String,
+    pub segments: Vec<rt_prompt::Segment>,
+    /// Estimated tokens in the prompt.
+    pub tokens: usize,
+    /// From the backend's tokenizer, when asked for and available.
+    pub exact_tokens: Option<u32>,
+    /// History messages left out to fit the context.
+    pub dropped: usize,
+    pub context_length: u32,
+    pub max_tokens: u32,
+    pub stop: Vec<String>,
+    /// The JSON body that would be sent to the backend.
+    pub body: Value,
+}
+
+/// `POST /api/chats/{id}/prompt`: the exact request a reply would send,
+/// labeled by where each part came from, without queuing anything (PRM-05).
+/// To send an edited version, pass it as `prompt` to `generate`.
+pub async fn preview(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path(chat_id): Path<i64>,
+    Json(b): Json<PreviewBody>,
+) -> ApiResult<Json<Preview>> {
+    let uid = user.id;
+    let g = state
+        .store
+        .read(move |c| {
+            let (connection_id, request) = snapshot(c, uid, chat_id, b.connection_id)?;
+            let head = rt_store::conversation::chat(c, uid, chat_id, 1, None)?.head_message_id;
+            let (message_id, prefix) = match b.kind {
+                GenKind::New | GenKind::Impersonate => (None, String::new()),
+                GenKind::Swipe | GenKind::Continue => {
+                    let id = b.target.or(head).ok_or_else(|| {
+                        rt_store::StoreError::Invalid("this chat has no messages yet".into())
+                    })?;
+                    let m = rt_store::conversation::message(c, uid, id)?;
+                    if m.chat_id != chat_id {
+                        return Err(rt_store::StoreError::NotFound(format!(
+                            "Message {id} in chat {chat_id}"
+                        )));
+                    }
+                    let text: String = m
+                        .parts
+                        .iter()
+                        .filter(|p| p.kind == "text")
+                        .map(|p| p.content.as_str())
+                        .collect();
+                    (
+                        Some(id),
+                        if b.kind == GenKind::Continue {
+                            text
+                        } else {
+                            String::new()
+                        },
+                    )
+                }
+            };
+            Ok(GenView {
+                id: 0,
+                chat_id,
+                message_id,
+                swipe_index: None,
+                connection_id,
+                kind: b.kind,
+                status: "preview".into(),
+                priority: 0,
+                position: 0.0,
+                request,
+                prefix,
+                output: String::new(),
+                error: None,
+                prompt_tokens: None,
+                rev: 0,
+                created_at: 0,
+                started_at: None,
+                finished_at: None,
+                user_id: uid,
+            })
+        })
+        .await?;
+    let job = prepare(&state, &g).await?;
+    let exact_tokens = if b.exact {
+        rt_gen::count_tokens(&job.target, job.kind, &job.request.prompt).await?
+    } else {
+        None
+    };
+    let body = match job.kind {
+        Kind::Koboldcpp => rt_gen::kobold::request_body(&job.request),
+        Kind::Ollama => rt_gen::ollama::request_body(&job.request),
+    };
+    Ok(Json(Preview {
+        connection_id: g.connection_id,
+        backend: job.kind,
+        prompt: job.request.prompt.clone(),
+        segments: job.built.segments,
+        tokens: job.built.tokens,
+        exact_tokens,
+        dropped: job.built.dropped,
+        context_length: job.request.context_length,
+        max_tokens: job.request.max_tokens,
+        stop: job.request.stop,
+        body,
+    }))
+}
+
 /// `POST /api/chats/{id}/generate`
 pub async fn generate(
     State(state): State<AppState>,
@@ -512,6 +700,15 @@ pub async fn generate(
     headers: HeaderMap,
     Json(b): Json<GenerateBody>,
 ) -> ApiResult<Json<Value>> {
+    if b.prompt
+        .as_ref()
+        .is_some_and(|p| p.len() > MAX_EDITED_PROMPT)
+    {
+        return Err(ApiError::bad_request(format!(
+            "An edited prompt can be at most {} MB.",
+            MAX_EDITED_PROMPT >> 20
+        )));
+    }
     let uid = user.id;
     let result = op(
         &state,
@@ -520,37 +717,10 @@ pub async fn generate(
         b.op_id,
         format!("chat/{chat_id}/generate"),
         move |tx| {
-            rt_store::conversation::chat_rev(tx, uid, chat_id)?;
-            let speaker: Option<i64> = tx
-                .query_row(
-                    "SELECT character_id FROM chat_members WHERE chat_id = ?1
-                     ORDER BY muted, position LIMIT 1",
-                    rt_store::rusqlite::params![chat_id],
-                    |r| r.get(0),
-                )
-                .ok();
-            let mut scopes = vec![Scope::User];
-            if let Some(s) = speaker {
-                scopes.push(Scope::Character(s));
+            let (connection_id, mut request) = snapshot(tx, uid, chat_id, b.connection_id)?;
+            if let Some(p) = &b.prompt {
+                request["prompt"] = json!(p);
             }
-            scopes.push(Scope::Chat(chat_id));
-            let chosen = settings::resolve(tx, uid, &scopes)?
-                .get("connection")
-                .and_then(|r| r.value.as_i64());
-            let connection_id = match b.connection_id.or(chosen) {
-                Some(c) => c,
-                None => connections::list(tx, uid)?.first().map(|c| c.id).ok_or_else(|| {
-                    rt_store::StoreError::Invalid(
-                        "there is no connection yet; add your KoboldCpp or Ollama address under Connections first".into(),
-                    )
-                })?,
-            };
-            scopes.insert(1, Scope::Connection(connection_id));
-            let resolved = settings::resolve(tx, uid, &scopes)?;
-            let snapshot: Map<String, Value> = GEN_KEYS
-                .iter()
-                .filter_map(|k| resolved.get(*k).map(|r| ((*k).to_string(), r.value.clone())))
-                .collect();
             let g = gens::enqueue(
                 tx,
                 uid,
@@ -559,7 +729,7 @@ pub async fn generate(
                     kind: b.kind,
                     target: b.target,
                     connection_id,
-                    request: json!({ "settings": snapshot }),
+                    request,
                     priority: 0,
                 },
             )?;
