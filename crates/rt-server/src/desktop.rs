@@ -9,7 +9,7 @@ use anyhow::Context;
 use rt_desktop::{Engine, Options, QuitHandle, Url};
 use rt_store::Store;
 
-use crate::Server;
+use crate::{Listen, Server};
 
 #[derive(Debug, clap::Args)]
 pub struct WindowArgs {
@@ -39,12 +39,11 @@ fn parse_engine(s: &str) -> Result<Engine, String> {
 pub fn run(
     rt: &tokio::runtime::Runtime,
     store: Store,
-    host: IpAddr,
-    port: u16,
+    listen: &Listen,
     data_dir: &Path,
     args: WindowArgs,
 ) -> anyhow::Result<()> {
-    let server = rt.block_on(Server::bind(store, host, port))?;
+    let server = rt.block_on(Server::bind(store, listen))?;
     let url = window_url(server.local_addr()?);
     let quit = QuitHandle::new();
 

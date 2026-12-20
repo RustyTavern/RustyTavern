@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use rt_server::auth::{self, AuthMode};
+use rt_server::auth::{self, AuthMode, Transport};
+use rt_server::tls::{self, TlsListener};
 use rt_server::{AppState, router};
 use rt_store::users::{self, Role};
 use rt_store::{Durability, Store};
@@ -36,6 +37,33 @@ struct Args {
 
     #[arg(long, env = "RUSTYTAVERN_PORT", default_value_t = 8800)]
     port: u16,
+
+    /// Answer HTTPS with this certificate: a PEM file holding the
+    /// certificate followed by any intermediates. Needs --tls-key and
+    /// --headless.
+    #[arg(
+        long,
+        env = "RUSTYTAVERN_TLS_CERT",
+        value_name = "FILE",
+        requires = "tls_key"
+    )]
+    tls_cert: Option<PathBuf>,
+
+    /// The certificate's private key: an unencrypted PEM file.
+    #[arg(
+        long,
+        env = "RUSTYTAVERN_TLS_KEY",
+        value_name = "FILE",
+        requires = "tls_cert"
+    )]
+    tls_key: Option<PathBuf>,
+
+    /// Believe X-Forwarded-Proto from a reverse proxy in front of
+    /// RustyTavern (Caddy, nginx, Tailscale Serve). Only turn this on when
+    /// every request comes through that proxy. Requires every account to
+    /// have a password, even on localhost.
+    #[arg(long, env = "RUSTYTAVERN_TRUST_PROXY", value_parser = clap::builder::FalseyValueParser::new())]
+    trust_proxy: bool,
 
     /// Run the server without a window (Docker, home servers). Open the
     /// address in any browser.
@@ -100,20 +128,30 @@ fn main() -> anyhow::Result<()> {
     let store = Store::open(&args.data_dir)
         .with_context(|| format!("could not open the database in {}", args.data_dir.display()))?;
 
+    let listen = Listen {
+        host: args.host,
+        port: args.port,
+        tls: args.tls_cert.zip(args.tls_key),
+        trust_proxy: args.trust_proxy,
+    };
+
     match args.command {
         Some(Command::User(cmd)) => rt.block_on(user_command(&store, cmd)),
         Some(Command::ImportSt { path, user }) => rt.block_on(import_st(&store, &path, &user)),
         #[cfg(feature = "desktop")]
-        None if !args.headless => desktop::run(
-            &rt,
-            store,
-            args.host,
-            args.port,
-            &args.data_dir,
-            args.window,
-        ),
+        None if !args.headless => {
+            // The window loads the server through loopback, and no
+            // certificate the user holds is valid for 127.0.0.1.
+            anyhow::ensure!(
+                listen.tls.is_none(),
+                "--tls-cert cannot be used with the desktop window yet. Add --headless and open \
+                 the https:// address in a browser, or keep the window and put Tailscale Serve \
+                 or a reverse proxy in front (docs/https.md)."
+            );
+            desktop::run(&rt, store, &listen, &args.data_dir, args.window)
+        }
         None => rt.block_on(async {
-            let server = Server::bind(store, args.host, args.port).await?;
+            let server = Server::bind(store, &listen).await?;
             server
                 .serve(async {
                     let _ = tokio::signal::ctrl_c().await;
@@ -126,29 +164,68 @@ fn main() -> anyhow::Result<()> {
 /// A bound, ready server. Split from serving so the desktop window can learn
 /// the address before it opens, and stop the server when it closes.
 struct Server {
-    listener: tokio::net::TcpListener,
+    listener: Bound,
     state: AppState,
 }
 
-impl Server {
-    async fn bind(store: Store, host: IpAddr, port: u16) -> anyhow::Result<Server> {
-        let mode = AuthMode::for_listen_addr(host);
-        auth::prepare(&store, mode).await?;
+/// Where and how to listen, from the command line.
+struct Listen {
+    host: IpAddr,
+    port: u16,
+    /// Certificate and key files; HTTPS when present.
+    tls: Option<(PathBuf, PathBuf)>,
+    trust_proxy: bool,
+}
 
-        let addr = SocketAddr::new(host, port);
-        let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| {
+enum Bound {
+    Plain(tokio::net::TcpListener),
+    Tls(TlsListener),
+}
+
+impl Server {
+    async fn bind(store: Store, listen: &Listen) -> anyhow::Result<Server> {
+        let transport = Transport {
+            tls: listen.tls.is_some(),
+            trust_proxy: listen.trust_proxy,
+        };
+        let mode = AuthMode::for_listener(listen.host, transport);
+        auth::prepare(&store, mode).await?;
+        // Read the certificate before taking the port, so a bad file is the
+        // error the user sees.
+        let tls = match &listen.tls {
+            Some((cert, key)) => Some(tls::load_config(cert, key)?),
+            None => None,
+        };
+
+        let addr = SocketAddr::new(listen.host, listen.port);
+        let tcp = tokio::net::TcpListener::bind(addr).await.with_context(|| {
             format!("could not listen on {addr}; is another program using that port? Try --port")
         })?;
-        tracing::info!(%addr, ?mode, version = rt_core::VERSION, "RustyTavern listening");
-        Ok(Server {
-            listener,
-            state: AppState::new(store, mode),
-        })
+        let addr = tcp.local_addr()?;
+        let (listener, scheme) = match tls {
+            Some(config) => (Bound::Tls(TlsListener::new(tcp, config)?), "https"),
+            None => (Bound::Plain(tcp), "http"),
+        };
+        tracing::info!(
+            %addr,
+            scheme,
+            ?mode,
+            trust_proxy = transport.trust_proxy,
+            version = rt_core::VERSION,
+            "RustyTavern listening"
+        );
+        let mut state = AppState::new(store, mode);
+        state.transport = transport;
+        Ok(Server { listener, state })
     }
 
     #[cfg(feature = "desktop")]
     fn local_addr(&self) -> std::io::Result<SocketAddr> {
-        self.listener.local_addr()
+        use axum::serve::Listener;
+        match &self.listener {
+            Bound::Plain(l) => l.local_addr(),
+            Bound::Tls(l) => l.local_addr(),
+        }
     }
 
     async fn serve(
@@ -162,10 +239,12 @@ impl Server {
         rt_server::drop::spawn_watcher(self.state.clone());
         rt_server::jsonl::spawn_writer(self.state.clone());
         rt_server::search::spawn_indexer(self.state.clone());
-        axum::serve(self.listener, router(self.state))
-            .with_graceful_shutdown(shutdown)
-            .await
-            .context("server stopped with an error")
+        let app = router(self.state);
+        match self.listener {
+            Bound::Plain(l) => axum::serve(l, app).with_graceful_shutdown(shutdown).await,
+            Bound::Tls(l) => axum::serve(l, app).with_graceful_shutdown(shutdown).await,
+        }
+        .context("server stopped with an error")
     }
 }
 

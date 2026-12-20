@@ -85,7 +85,10 @@ pub async fn stream(
     axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
     headers: HeaderMap,
     Query(q): Query<SinceQuery>,
-) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
+) -> (
+    [(&'static str, &'static str); 1],
+    Sse<impl Stream<Item = Result<SseEvent, Infallible>>>,
+) {
     let resume = headers
         .get("last-event-id")
         .and_then(|v| v.to_str().ok())
@@ -146,7 +149,12 @@ pub async fn stream(
             }
         }
     });
-    Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(20)))
+    (
+        // nginx holds a proxied response back until its buffer fills unless
+        // told otherwise, which would delay every event.
+        [("x-accel-buffering", "no")],
+        Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(20))),
+    )
 }
 
 fn to_sse(ev: &Event) -> SseEvent {

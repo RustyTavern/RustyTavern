@@ -1024,4 +1024,5 @@ mod library;
 mod search;
 mod sources;
 mod tags;
+mod tls;
 mod updates;

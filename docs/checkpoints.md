@@ -53,6 +53,13 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] Restoring one archived image brings back the exact file (same hash).
 - [ ] Nothing was deleted that was not asked for: version history is complete.
 
+## HTTPS and remote access
+
+- [ ] Tailscale Serve in front of `rustytavern --trust-proxy` ([https.md](https.md)): the phone opens the `ts.net` address, logs in, and the `rt_session` cookie is `Secure`.
+- [ ] Through Serve, a reply streams token by token on the phone and a message sent on the desktop appears on the phone within a second.
+- [ ] The same two checks through Caddy or nginx with a real certificate, if one is used.
+- [ ] The PWA installs from the HTTPS address.
+
 ## Each release
 
 - [ ] The desktop window opens with Servo, falls back to the system webview when Servo is missing, and the tray keeps the server running after the window closes.
