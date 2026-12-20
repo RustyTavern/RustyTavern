@@ -166,3 +166,33 @@ fn prompt_segment_parses() {
     let c: api::Segment = round_trip(&s);
     assert_eq!(c.source, "system");
 }
+
+#[test]
+fn character_list_parses() {
+    let e = rt_store::library::ListEntry {
+        id: 1,
+        name: "Ava".into(),
+        creator: None,
+        image: Some("ab".into()),
+        animated: false,
+        favorite: true,
+        tags: vec![2],
+        chats: 3,
+        last_chat_at: None,
+        created_at: 1,
+        updated_at: 1,
+        rev: 1,
+    };
+    let c: api::CharacterEntry = round_trip(&e);
+    assert!(c.favorite);
+    let t = rt_store::library::TagView {
+        id: 2,
+        name: "fantasy".into(),
+        kind: "folder".into(),
+        color: None,
+        color2: None,
+        rev: 1,
+    };
+    let c: api::TagInfo = round_trip(&t);
+    assert_eq!(c.kind, api::TagKind::Folder);
+}
