@@ -44,7 +44,8 @@ cargo build --workspace
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
-npm --prefix web run dev | build | check
+npm --prefix web run dev | build | check | test
+npm --prefix web run e2e                  # browser tests; needs web/dist and a server build
 cargo run -p rt-perf --release -- check   # counts vs perf/baseline.json; `bless` writes it
 ```
 

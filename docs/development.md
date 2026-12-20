@@ -36,6 +36,8 @@ cargo run -p rt-perf --release -- check
 
 A first `cargo test --workspace` takes about 8 minutes of CPU on a cold cache. After a failure, rerun only the failing tests.
 
+**Browser tests.** `npm --prefix web run e2e` drives the built app in headless Chromium at desktop width and on a 390 px phone. It starts its own server (`target/debug/rustytavern`, or the binary in `RT_BIN`) on a scratch folder with a few synthetic chats, so build the web client and then `cargo build -p rt-server` first. Playwright needs a Chromium: `npx --prefix web playwright install chromium` once, unless one is already installed. Add a test there for a bug that only shows in a real browser (layout, the event stream, tabs).
+
 Tests never call a real model or a real card site. Generation tests use the stand-in KoboldCpp in `crates/rt-gen/src/fake.rs` (`rt_gen::fake::FakeKobold`), and source tests serve cards from a local listener (`crates/rt-server/src/tests/sources.rs`). Use the same helpers in new tests.
 
 ## Run the server on scratch data
