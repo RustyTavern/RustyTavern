@@ -1,0 +1,13 @@
+# Only what the server build needs.
+.git
+.github
+.worktrees
+target
+data
+spikes
+crates/rt-servo-host
+rust-toolchain.toml
+Dockerfile
+docker-compose.yml
+web/node_modules
+web/dist

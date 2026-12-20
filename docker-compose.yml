@@ -1,0 +1,14 @@
+# Example: RustyTavern server on port 8800 with its data in a named volume.
+# First run: set a password for the built-in account (see docs/docker.md).
+services:
+  rustytavern:
+    build: .
+    image: rustytavern:latest
+    ports:
+      - "8800:8800"
+    volumes:
+      - rustytavern-data:/data
+    restart: unless-stopped
+
+volumes:
+  rustytavern-data:
