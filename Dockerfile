@@ -9,17 +9,28 @@ RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-FROM rust:1-alpine AS build
-RUN apk add --no-cache musl-dev
+# Dependencies are built as a layer of their own (cargo-chef), keyed on the
+# manifests and the lockfile, so a source change recompiles only the
+# workspace crates. CI keeps that layer between runs.
+FROM rust:1-alpine AS chef
+RUN apk add --no-cache musl-dev \
+ && cargo install cargo-chef --locked --version 0.1.78
 WORKDIR /src
+
+FROM chef AS plan
+COPY . .
+RUN cargo chef prepare --recipe-path /recipe.json
+
+# The image's own stable toolchain is used; rust-toolchain.toml is left out
+# by .dockerignore so the build does not download another one.
+FROM chef AS build
+COPY --from=plan /recipe.json /recipe.json
+RUN cargo chef cook --release --locked -p rt-server --no-default-features \
+    --recipe-path /recipe.json
 COPY . .
 # The server embeds the web UI at compile time.
 COPY --from=web /web/dist /src/web/dist
-# The image's own stable toolchain is used; rust-toolchain.toml is left out
-# by .dockerignore so the build does not download another one.
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p rt-server --no-default-features \
+RUN cargo build --release --locked -p rt-server --no-default-features \
  && cp target/release/rustytavern /rustytavern \
  && mkdir /data
 
