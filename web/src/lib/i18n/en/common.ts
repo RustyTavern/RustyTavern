@@ -17,6 +17,12 @@ export const common = {
     loading: 'Loading…',
     saving: 'Saving…',
   },
+  size: {
+    b: '{n} B',
+    kb: '{n} KB',
+    mb: '{n} MB',
+    gb: '{n} GB',
+  },
   error: {
     network: 'Could not reach the RustyTavern server. Check the connection; your change is kept and will be sent again.',
   },

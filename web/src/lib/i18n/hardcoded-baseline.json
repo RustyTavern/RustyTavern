@@ -1,8 +1,3 @@
 {
-  "components/pages/AddConnectionDialog.svelte": 15,
-  "components/pages/AdminPage.svelte": 60,
-  "components/pages/CleanupPage.svelte": 32,
-  "components/pages/SearchPage.svelte": 33,
-  "components/pages/SnapshotsSection.svelte": 18,
-  "components/pages/TrashPage.svelte": 9
+  "components/pages/AddConnectionDialog.svelte": 15
 }
