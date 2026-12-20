@@ -1,0 +1,104 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- The chat's own menu: rename, copy, branches, and who you speak as here
+     (CHAT-05, CHAT-03, CHAT-06). -->
+<script lang="ts">
+  import { app, errText } from '../../lib/app.svelte';
+  import { http } from '../../lib/api/http';
+  import type { ChatState } from '../../lib/chat/chat.svelte';
+  import BranchTree from './BranchTree.svelte';
+
+  let { chat }: { chat: ChatState } = $props();
+
+  interface Persona {
+    id: number;
+    name: string;
+    is_default: boolean;
+  }
+
+  let open = $state(false);
+  let showTree = $state(false);
+  let personas = $state<Persona[]>([]);
+  let current = $state<Persona | null>(null);
+
+  const chosen = $derived(typeof chat.settings.persona?.value === 'number' ? (chat.settings.persona.value as number) : null);
+
+  async function loadPersonas() {
+    try {
+      [personas, current] = await Promise.all([
+        http.get<Persona[]>('/api/personas'),
+        http.get<Persona | null>(`/api/chats/${chat.id}/persona`),
+      ]);
+    } catch {
+      // The switch just stays empty.
+    }
+  }
+
+  $effect(() => {
+    void chosen;
+    void loadPersonas();
+  });
+
+  async function setPersona(v: string) {
+    try {
+      await chat.setSetting('persona', v === '' ? null : Number(v));
+      await loadPersonas();
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    }
+  }
+
+  async function rename() {
+    open = false;
+    const title = prompt('Chat name', chat.title)?.trim();
+    if (!title || title === chat.title) return;
+    try {
+      await chat.rename(title);
+      void app.loadChats();
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    }
+  }
+
+  async function duplicate() {
+    open = false;
+    try {
+      app.open({ kind: 'chat', id: await chat.duplicate() });
+      void app.loadChats();
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    }
+  }
+</script>
+
+{#if personas.length > 0}
+  <label class="persona" title="Who you are in this chat">
+    <span class="muted">As</span>
+    <select value={chosen === null ? '' : String(chosen)} onchange={(e) => setPersona(e.currentTarget.value)} aria-label="Speak as persona">
+      <option value="">{current && chosen === null ? `${current.name} (default)` : 'Default'}</option>
+      {#each personas as p (p.id)}<option value={String(p.id)}>{p.name}</option>{/each}
+    </select>
+  </label>
+{/if}
+<div class="wrap">
+  <button class="icon" aria-label="Chat menu" aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>⋯</button>
+  {#if open}
+    <div class="menu" role="menu">
+      <button role="menuitem" onclick={rename}>Rename…</button>
+      <button role="menuitem" onclick={duplicate}>Make a copy</button>
+      <button role="menuitem" onclick={() => ((open = false), (showTree = true))}>Branches…</button>
+      <a role="menuitem" href="/api/chats/{chat.id}/export?format=st-jsonl" download onclick={() => (open = false)} title="The branch you are on, with every swipe">Export for SillyTavern (.jsonl)</a>
+      <a role="menuitem" href="/api/chats/{chat.id}/export?format=json" download onclick={() => (open = false)}>Export as RustyTavern JSON</a>
+    </div>
+  {/if}
+</div>
+
+{#if showTree}<BranchTree {chat} onclose={() => (showTree = false)} />{/if}
+
+<style>
+  .persona { display: flex; gap: 4px; align-items: center; font-size: 12px; }
+  .persona select { max-width: 140px; font-size: 12px; }
+  .wrap { position: relative; }
+  .menu { position: absolute; right: 0; top: 100%; z-index: 10; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 4px; display: grid; min-width: 150px; }
+  .menu button, .menu a { text-align: left; color: inherit; text-decoration: none; font-size: 13px; background: none; border: none; padding: 6px 8px; border-radius: 4px; }
+  .menu button:hover, .menu a:hover { background: var(--bg-2); }
+</style>

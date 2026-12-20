@@ -20,6 +20,8 @@
         return import('./pages/EndpointsPage.svelte');
       case 'connections':
         return import('./pages/ConnectionsPage.svelte');
+      case 'queue':
+        return import('./chat/QueuePage.svelte');
       case 'tags':
         return import('./library/TagsPage.svelte');
       case 'world_info':

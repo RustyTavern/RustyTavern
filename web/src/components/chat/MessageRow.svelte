@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import { app, errText } from '../../lib/app.svelte';
   import type { Message } from '../../lib/api/types';
   import { reasoningOf, textOf, type ChatState } from '../../lib/chat/chat.svelte';
   import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
@@ -55,6 +56,22 @@
     showActions = false;
   }
 
+  async function branch() {
+    showActions = false;
+    await chat.branchFrom(m);
+    app.toast('Branching here: what you send next starts a new branch. The old messages stay on their branch.');
+  }
+
+  async function newChat() {
+    showActions = false;
+    try {
+      app.open({ kind: 'chat', id: await chat.duplicate(m.id) });
+      void app.loadChats();
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    }
+  }
+
   async function del() {
     showActions = false;
     if (confirm('Delete this message and everything after it on this branch? It goes to the trash and can be restored.')) {
@@ -88,6 +105,8 @@
       <div class="actions">
         <button onclick={() => ((showActions = false), startEdit())}>Edit</button>
         <button onclick={copy}>Copy</button>
+        {#if !isLast}<button onclick={branch}>Branch from here</button>{/if}
+        <button onclick={newChat}>New chat from here</button>
         <button class="danger" onclick={del}>Delete from here</button>
       </div>
     {/if}
