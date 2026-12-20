@@ -5,7 +5,9 @@
   import { app, errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
   import type { ChatState } from '../../lib/chat/chat.svelte';
+  import { tabOverrides } from '../../lib/settings/tabOverrides.svelte';
   import BranchTree from './BranchTree.svelte';
+  import TabTweaks from './TabTweaks.svelte';
 
   let { chat }: { chat: ChatState } = $props();
 
@@ -17,6 +19,8 @@
 
   let open = $state(false);
   let showTree = $state(false);
+  let showTweaks = $state(false);
+  const tweaks = $derived(Object.keys(tabOverrides.get(chat.id)).length);
   let personas = $state<Persona[]>([]);
   let current = $state<Persona | null>(null);
 
@@ -79,6 +83,9 @@
     </select>
   </label>
 {/if}
+{#if tweaks}
+  <button class="tweak" onclick={() => (showTweaks = true)} title="Sampler values only this tab uses">{tweaks} tab {tweaks === 1 ? 'tweak' : 'tweaks'}</button>
+{/if}
 <div class="wrap">
   <button class="icon" aria-label="Chat menu" aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>⋯</button>
   {#if open}
@@ -86,6 +93,7 @@
       <button role="menuitem" onclick={rename}>Rename…</button>
       <button role="menuitem" onclick={duplicate}>Make a copy</button>
       <button role="menuitem" onclick={() => ((open = false), (showTree = true))}>Branches…</button>
+      <button role="menuitem" onclick={() => ((open = false), (showTweaks = true))}>Try in this tab…</button>
       <a role="menuitem" href="/api/chats/{chat.id}/export?format=st-jsonl" download onclick={() => (open = false)} title="The branch you are on, with every swipe">Export for SillyTavern (.jsonl)</a>
       <a role="menuitem" href="/api/chats/{chat.id}/export?format=json" download onclick={() => (open = false)}>Export as RustyTavern JSON</a>
     </div>
@@ -93,11 +101,13 @@
 </div>
 
 {#if showTree}<BranchTree {chat} onclose={() => (showTree = false)} />{/if}
+{#if showTweaks}<TabTweaks {chat} onclose={() => (showTweaks = false)} />{/if}
 
 <style>
   .persona { display: flex; gap: 4px; align-items: center; font-size: 12px; }
   .persona select { max-width: 140px; font-size: 12px; }
   .wrap { position: relative; }
+  .tweak { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--accent); background: none; color: var(--accent); }
   .menu { position: absolute; right: 0; top: 100%; z-index: 10; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 4px; display: grid; min-width: 150px; }
   .menu button, .menu a { text-align: left; color: inherit; text-decoration: none; font-size: 13px; background: none; border: none; padding: 6px 8px; border-radius: 4px; }
   .menu button:hover, .menu a:hover { background: var(--bg-2); }
