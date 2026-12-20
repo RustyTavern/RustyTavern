@@ -32,6 +32,8 @@ This opens the desktop window and serves the same UI to other browsers. `--headl
 cargo run --release -p rt-server -- import-st <path to SillyTavern>/data/default-user
 ```
 
+- [docs/development.md](docs/development.md): build, test and run on scratch data, with no SillyTavern install
+- [docs/checkpoints.md](docs/checkpoints.md): live checks the owner runs on a real library at each milestone
 - [docs/docker.md](docs/docker.md): Docker and headless servers
 - [docs/desktop.md](docs/desktop.md): the desktop window and its engines
 - [docs/releasing.md](docs/releasing.md): release builds
