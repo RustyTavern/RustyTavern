@@ -12,6 +12,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] Groups, World Info, personas, presets, tags and Tag Merger rules arrived: spot-check five of each against SillyTavern.
 - [ ] A snapshot from before the import is in `backups/`.
 - [ ] World Info bindings arrived as attachments: pick three characters with a linked book (and extra books, if any are set) and two chats with a bound book, and compare `GET /api/chats/<id>/lorebooks` with what SillyTavern shows for them.
+- [ ] Quick Reply sets arrived as quick replies. Plain text and built-in commands run; scripts that need STscript show as not runnable and nothing ran by itself during or after the import.
 
 ## Card library
 
@@ -53,6 +54,14 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] Archiving old image versions by age or size lowers disk use by the amount reported, and previews stay in the library.
 - [ ] Restoring one archived image brings back the exact file (same hash).
 - [ ] Nothing was deleted that was not asked for: version history is complete.
+
+## Pairing a phone
+
+- [ ] With the server listening on the LAN (`--host 0.0.0.0`, every account with a password): Settings, Paired devices, Pair a phone shows a QR code whose address is this computer's LAN address.
+- [ ] Scanning it with the phone's camera opens RustyTavern signed in, with no password typed, and the desktop page says which device paired.
+- [ ] Scanning the same code again is refused with a note to make a new one.
+- [ ] Unpairing the phone from the desktop puts the phone on the login screen at its next action.
+- [ ] With the server on localhost only, the page explains how to listen on the LAN and shows no QR code.
 
 ## Each release
 

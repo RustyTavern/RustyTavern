@@ -169,6 +169,7 @@ impl Server {
         tracing::info!(%addr, ?mode, version = rt_core::VERSION, "RustyTavern listening");
         let mut state = AppState::new(store, mode);
         state.safe = safe;
+        state.listen = listener.local_addr().ok();
         Ok(Server { listener, state })
     }
 
@@ -320,6 +321,13 @@ async fn import_st(store: &Store, path: &std::path::Path, user: &str) -> anyhow:
         "World Info books attached to characters and chats: {}.",
         report.lore_attachments
     );
+    let q = &report.quick_replies;
+    if q.imported + q.unchanged > 0 {
+        println!(
+            "Quick replies: {} new, {} unchanged. {} of the new ones are slash commands; they run only when every command in them is built in, and are shown as not runnable otherwise.",
+            q.imported, q.unchanged, report.quick_reply_commands
+        );
+    }
     for n in &report.notes {
         println!("  Note, {}: {}", n.path, n.reason);
     }

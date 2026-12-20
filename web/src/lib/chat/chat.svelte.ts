@@ -76,6 +76,7 @@ export class ChatState {
   pending = $state<PendingMessage[]>([]);
   conflict = $state<Conflict | null>(null);
   kind = $state<'solo' | 'group'>('solo');
+  groupId = $state<number | null>(null);
   /** This chat's own settings (scope `chat:<id>`), such as turn order. */
   settings = $state<Record<string, Entry>>({});
   /** Why the last reply failed, until dismissed. */
@@ -133,6 +134,7 @@ export class ChatState {
     this.head = v.head_message_id;
     this.members = v.members;
     this.kind = v.kind === 'group' ? 'group' : 'solo';
+    this.groupId = v.group_id ?? null;
     if (mode === 'replace') {
       this.messages = v.messages;
       this.hasMore = v.has_more;
@@ -303,9 +305,12 @@ export class ChatState {
     await this.reload();
   }
 
-  /** Writes a message as one of the members (GRP-02). */
-  sendAs(character_id: number, text: string): Promise<void> {
-    const body: SendMessage = { op_id: newOpId(), text, send_as: 'character', character_id };
+  /**
+   * Writes a message as one of the members (GRP-02), the narrator or a
+   * system note. No reply is asked for.
+   */
+  sendAs(who: number | 'narrator' | 'system', text: string): Promise<void> {
+    const body: SendMessage = typeof who === 'number' ? { op_id: newOpId(), text, send_as: 'character', character_id: who } : { op_id: newOpId(), text, send_as: who };
     return outbox
       .send<Changed>(this.lane, { path: `/api/chats/${this.id}/messages`, body: { ...body }, label: 'Send message' })
       .then((c) => this.applyChanged(c));

@@ -172,6 +172,11 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../migrations/0030_settings_snapshots.sql"),
     },
     Migration {
+        version: 31,
+        name: "devices",
+        sql: include_str!("../migrations/0031_devices.sql"),
+    },
+    Migration {
         version: 32,
         name: "lorebook_links",
         sql: include_str!("../migrations/0032_lorebook_links.sql"),

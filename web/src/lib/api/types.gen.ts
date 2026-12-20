@@ -54,6 +54,53 @@ export type SetResult = { revs: Array<number>, };
 
 export type SettingEvent = { scope: string, key: string, value: unknown, rev: number, };
 
+export type QuickReply = { label: string, 
+/**
+ * What the button sends, or a slash command when it starts with `/`.
+ */
+text: string, 
+/**
+ * Hover text.
+ */
+title?: string, 
+/**
+ * Position among the buttons of its scope, lowest first.
+ */
+order: number, 
+/**
+ * False puts the text in the message box instead of sending it.
+ */
+send: boolean, 
+/**
+ * Kept, but not shown by the message box.
+ */
+hidden?: boolean, 
+/**
+ * `st` for an entry imported from a SillyTavern Quick Reply set.
+ */
+origin?: string, 
+/**
+ * The set an imported entry came from.
+ */
+set?: string, 
+/**
+ * SillyTavern fields with no equivalent here (run on startup and the
+ * like). Kept for export; never acted on.
+ */
+st?: Record<string, unknown>, };
+
+export type ImportQuickReplies = { op_id: string, scope: string, 
+/**
+ * The set as SillyTavern exported it.
+ */
+set: unknown, name?: string, };
+
+export type QuickRepliesImported = { name: string, imported: number, unchanged: number, 
+/**
+ * Imported entries that start with a slash command.
+ */
+commands: number, skipped: Array<string>, };
+
 export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "persona" | "preset" | "connection";
 
 export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };
@@ -65,6 +112,44 @@ export type Approval = { origin: string, all_users: boolean, by_admin: boolean, 
 export type ApproveEndpoint = { op_id: string, url: string, all_users: boolean, };
 
 export type RevokeEndpoint = { op_id: string, origin: string, all_users: boolean, };
+
+export type Device = { id: number, name: string, created_at: number, last_seen_at: number, 
+/**
+ * The device this request came from.
+ */
+current: boolean, };
+
+export type Reach = { 
+/**
+ * The server only listens on this computer, so no phone can open it.
+ */
+loopback_only: boolean, 
+/**
+ * Network addresses such as `http://192.168.1.20:8800`. May be empty.
+ */
+origins: Array<string>, };
+
+export type DeviceList = { devices: Array<Device>, reach: Reach, };
+
+export type PairingCode = { code: string, expires_at: number, 
+/**
+ * Seconds until it expires, by the server's clock.
+ */
+expires_in: number, reach: Reach, };
+
+export type ClaimPairing = { code: string, 
+/**
+ * What to call the device in the list.
+ */
+name: string, };
+
+export type RevokeDevice = { op_id: string, };
+
+export type DeviceEvent = { 
+/**
+ * `paired` or `revoked`.
+ */
+op: string, id: number, name?: string, };
 
 export type ChatKind = "solo" | "group";
 
@@ -436,7 +521,7 @@ body: unknown, };
 
 export type Typing = { name: string, active: boolean, };
 
-export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" };
+export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" };
 
 export type TabSet = { tabs: Array<TabTarget>, 
 /**

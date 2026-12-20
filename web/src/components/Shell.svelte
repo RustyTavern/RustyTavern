@@ -115,6 +115,12 @@
 
   <section class={['main', { shown: !narrow || phoneView === 'tabs' || !!app.soloTarget }]}>
     {#if !app.soloTarget && app.tabMode === 'in_app'}<TabBar />{/if}
+    {#if app.safeMode?.active}
+      <div class="safe" role="status">
+        Safe mode: extensions and custom CSS are off{app.safeMode.reason === 'failed_starts' ? ' because RustyTavern failed to start several times' : ''}.
+        <button class="link" onclick={() => app.open({ kind: 'settings' })}>Undo a recent settings change</button>
+      </div>
+    {/if}
     {#if app.conn !== 'open' && app.phase === 'ready' && app.connSettled}
       <div class="conn" role="status">
         {app.conn === 'connecting' ? 'Reconnecting… changes are kept and sent when the server is back.' : 'Live updates paused.'}
@@ -167,6 +173,8 @@
   .pane.hidden { display: none; }
   .empty { height: 100%; display: grid; place-content: center; text-align: center; }
   .empty p { margin: 4px; }
+  .safe { font-size: 13px; padding: 4px 10px; background: #4a2323; color: var(--quote); }
+  .safe .link { background: none; border: none; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
   .conn { font-size: 13px; padding: 4px 10px; background: #3b2f1b; color: var(--quote); }
   .bottom { display: flex; border-top: 1px solid var(--border); background: var(--bg-2); padding-bottom: var(--safe-b); }
   .bottom button { flex: 1; border: 0; border-radius: 0; background: transparent; min-height: 48px; color: var(--muted); }

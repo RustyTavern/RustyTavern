@@ -10,6 +10,7 @@ pub mod characters;
 pub mod chats;
 pub mod cleanup;
 pub mod connections;
+pub mod devices;
 pub mod drop;
 pub mod embed;
 pub mod error;
@@ -59,6 +60,9 @@ pub struct AppState {
     pub embedder: std::sync::Arc<embed::Embedder>,
     /// Whether this start is in safe mode (SYS-11).
     pub safe: safemode::SafeMode,
+    /// The address the server is bound to, for telling a phone where to
+    /// find it. `None` when the router runs without a socket (tests).
+    pub listen: Option<std::net::SocketAddr>,
 }
 
 impl AppState {
@@ -74,6 +78,7 @@ impl AppState {
             inbox_wake: Default::default(),
             embedder: Default::default(),
             safe: Default::default(),
+            listen: None,
         }
     }
 }
@@ -109,7 +114,9 @@ pub async fn maintain(state: &AppState) {
         .write(rt_store::Durability::Normal, |tx| {
             let events = rt_store::sync::prune(tx, EVENT_RETENTION_SECS)?;
             let ops = rt_store::sync::prune_ops(tx, OP_RETENTION_SECS)?;
-            let jobs = rt_store::settings::prune_ext_state(tx)? + rt_store::inbox::prune(tx)?;
+            let jobs = rt_store::settings::prune_ext_state(tx)?
+                + rt_store::inbox::prune(tx)?
+                + rt_store::devices::prune(tx, devices::IDLE_SECS)?;
             let (users, trashed) =
                 rt_store::trash::purge_expired(tx, rt_store::trash::RETENTION_SECS)?;
             Ok((events, ops + jobs, users, trashed))
@@ -142,6 +149,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/logout", post(auth::logout))
         .route("/api/auth/me", get(auth::me))
+        .route("/api/auth/pair", post(devices::claim))
+        .route("/api/devices", get(devices::list))
+        .route("/api/devices/pair", post(devices::pair))
+        .route("/api/devices/{id}/revoke", post(devices::revoke))
         .route("/api/sync", get(events::catch_up))
         .route("/api/events", get(events::stream))
         .route(
@@ -149,6 +160,10 @@ pub fn router(state: AppState) -> Router {
             get(settings::get_scope).post(settings::set),
         )
         .route("/api/settings/resolve", get(settings::resolve))
+        .route(
+            "/api/quick-replies/import",
+            post(settings::import_quick_replies),
+        )
         .route(
             "/api/settings/snapshots",
             get(safemode::list_snapshots).post(safemode::take_snapshot),

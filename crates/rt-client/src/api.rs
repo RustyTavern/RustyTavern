@@ -139,6 +139,69 @@ pub struct SettingEvent {
     pub rev: i64,
 }
 
+/// One quick-reply button, the value of a `quick_reply.<id>` settings key
+/// in the `user`, `character:<id>`, `group:<id>` or `chat:<id>` scope.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct QuickReply {
+    pub label: String,
+    /// What the button sends, or a slash command when it starts with `/`.
+    pub text: String,
+    /// Hover text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title: Option<String>,
+    /// Position among the buttons of its scope, lowest first.
+    #[serde(default)]
+    pub order: i64,
+    /// False puts the text in the message box instead of sending it.
+    #[serde(default = "yes")]
+    pub send: bool,
+    /// Kept, but not shown by the message box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hidden: Option<bool>,
+    /// `st` for an entry imported from a SillyTavern Quick Reply set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub origin: Option<String>,
+    /// The set an imported entry came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub set: Option<String>,
+    /// SillyTavern fields with no equivalent here (run on startup and the
+    /// like). Kept for export; never acted on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "Record<string, unknown>")]
+    pub st: Option<Value>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// `POST /api/quick-replies/import`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ImportQuickReplies {
+    pub op_id: String,
+    pub scope: Scope,
+    /// The set as SillyTavern exported it.
+    #[ts(type = "unknown")]
+    pub set: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct QuickRepliesImported {
+    pub name: String,
+    pub imported: usize,
+    pub unchanged: usize,
+    /// Imported entries that start with a slash command.
+    pub commands: usize,
+    pub skipped: Vec<String>,
+}
+
 // ---- trash ----------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -181,6 +244,70 @@ pub struct Approval {
     pub all_users: bool,
     pub by_admin: bool,
     pub created_at: i64,
+}
+
+// ---- paired devices ---------------------------------------------------------
+
+/// A device paired by QR code (OPS-12).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Device {
+    pub id: i64,
+    pub name: String,
+    pub created_at: i64,
+    pub last_seen_at: i64,
+    /// The device this request came from.
+    pub current: bool,
+}
+
+/// Where another device can reach the server.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Reach {
+    /// The server only listens on this computer, so no phone can open it.
+    pub loopback_only: bool,
+    /// Network addresses such as `http://192.168.1.20:8800`. May be empty.
+    pub origins: Vec<String>,
+}
+
+/// `GET /api/devices`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct DeviceList {
+    pub devices: Vec<Device>,
+    pub reach: Reach,
+}
+
+/// `POST /api/devices/pair`: a single-use code, shown once.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PairingCode {
+    pub code: String,
+    pub expires_at: i64,
+    /// Seconds until it expires, by the server's clock.
+    pub expires_in: i64,
+    pub reach: Reach,
+}
+
+/// `POST /api/auth/pair`: trades a pairing code for a signed-in device.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ClaimPairing {
+    pub code: String,
+    /// What to call the device in the list.
+    pub name: String,
+}
+
+/// `POST /api/devices/{id}/revoke`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct RevokeDevice {
+    pub op_id: String,
+}
+
+/// Payload of a `device` event.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct DeviceEvent {
+    /// `paired` or `revoked`.
+    pub op: String,
+    pub id: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
