@@ -1,0 +1,220 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Instruct formats (PRM-02), custom templates and macro variables
+     (PRM-03). Formats are picked by name; "auto" follows the model. Custom
+     templates live in the `instruct_templates` setting, one key, saved
+     whole with its revision. -->
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { app, errText } from '../../lib/app.svelte';
+  import { http, qs } from '../../lib/api/http';
+  import { ScopeSettings } from '../../lib/settings/scope.svelte';
+
+  interface Format {
+    name: string;
+    system_prefix: string;
+    system_suffix: string;
+    user_prefix: string;
+    user_suffix: string;
+    char_prefix: string;
+    char_suffix: string;
+    names: boolean;
+    stop: string[];
+    story?: string | null;
+  }
+
+  const FIELDS: { key: keyof Format; label: string }[] = [
+    { key: 'system_prefix', label: 'Before the system prompt' },
+    { key: 'system_suffix', label: 'After the system prompt' },
+    { key: 'user_prefix', label: 'Before your turns' },
+    { key: 'user_suffix', label: 'After your turns' },
+    { key: 'char_prefix', label: 'Before character turns' },
+    { key: 'char_suffix', label: 'After character turns' },
+  ];
+
+  const user = new ScopeSettings('user');
+  let builtIn = $state<Format[]>([]);
+  let auto = $state('plain');
+  let model = $state('');
+  let draft = $state<Format | null>(null);
+  let stopText = $state('');
+
+  const current = $derived(user.get<string>('instruct_format', 'auto'));
+  const custom = $derived(user.get<Record<string, Format>>('instruct_templates', {}));
+  const globals = $derived(user.get<Record<string, unknown>>('global_variables', {}));
+  const utc = $derived(user.get<number | null>('utc_offset_minutes', null));
+
+  async function loadFormats() {
+    try {
+      const r = await http.get<{ built_in: Format[]; auto: string }>('/api/formats' + qs({ model: model || undefined }));
+      builtIn = r.built_in;
+      auto = r.auto;
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    }
+  }
+
+  onMount(() => {
+    user.load();
+    loadFormats();
+  });
+
+  function startNew(from?: Format) {
+    const base = from ?? builtIn.find((f) => f.name === 'chatml') ?? builtIn[0];
+    if (!base) return;
+    draft = { ...base, stop: [...base.stop], name: from && custom[from.name] ? from.name : `${base.name}-custom` };
+    stopText = draft.stop.join('\n');
+  }
+
+  async function saveDraft() {
+    if (!draft) return;
+    const name = draft.name.trim();
+    if (!name || name === 'auto' || builtIn.some((f) => f.name === name)) {
+      app.toast('Pick a name that is not "auto" or a built-in format.', 'error');
+      return;
+    }
+    const f: Format = { ...draft, name, stop: stopText.split('\n').map((s) => s).filter((s) => s.length > 0) };
+    if (f.story !== undefined && f.story !== null && !f.story.trim()) f.story = null;
+    if (await user.set('instruct_templates', { ...custom, [name]: f })) draft = null;
+  }
+
+  async function removeCustom(name: string) {
+    if (!confirm(`Delete the template "${name}"?`)) return;
+    const next = { ...custom };
+    delete next[name];
+    await user.set('instruct_templates', Object.keys(next).length ? next : null);
+    if (current === name) await user.set('instruct_format', null);
+  }
+
+  async function removeGlobal(name: string) {
+    const next = { ...globals };
+    delete next[name];
+    await user.set('global_variables', Object.keys(next).length ? next : null);
+  }
+
+  let newVar = $state('');
+  let newVal = $state('');
+  async function addGlobal(e: SubmitEvent) {
+    e.preventDefault();
+    const k = newVar.trim();
+    if (!k) return;
+    if (await user.set('global_variables', { ...globals, [k]: newVal })) {
+      newVar = '';
+      newVal = '';
+    }
+  }
+
+  function browserOffset(): number {
+    return -new Date().getTimezoneOffset();
+  }
+
+  function fmtOffset(m: number): string {
+    const sign = m < 0 ? '-' : '+';
+    const a = Math.abs(m);
+    return `UTC${sign}${String(Math.floor(a / 60)).padStart(2, '0')}:${String(a % 60).padStart(2, '0')}`;
+  }
+</script>
+
+<div class="pf">
+  <h1>Prompt format and variables</h1>
+
+  <section>
+    <h2>Instruct format</h2>
+    <p class="muted">How turns are wrapped for the model. Auto picks one from the model name. A character or chat can choose its own.</p>
+    <select value={current} onchange={(e) => user.set('instruct_format', e.currentTarget.value === 'auto' ? null : e.currentTarget.value)}>
+      <option value="auto">Auto (from the model name)</option>
+      {#each builtIn as f (f.name)}<option value={f.name}>{f.name}</option>{/each}
+      {#each Object.keys(custom) as n (n)}<option value={n}>{n} (yours)</option>{/each}
+    </select>
+    <form class="row" onsubmit={(e) => { e.preventDefault(); loadFormats(); }}>
+      <input placeholder="Model name, to see what auto picks" bind:value={model} />
+      <button type="submit">Check</button>
+      <span class="muted">Auto uses: <b>{auto}</b></span>
+    </form>
+  </section>
+
+  <section>
+    <h2>Your templates</h2>
+    {#if Object.keys(custom).length === 0}<p class="muted">None yet. Start from a built-in format and change what you need.</p>{/if}
+    <ul>
+      {#each Object.values(custom) as f (f.name)}
+        <li>
+          <span>{f.name}</span>
+          <span class="grow"></span>
+          <button onclick={() => startNew(f)}>Edit</button>
+          <button class="danger" onclick={() => removeCustom(f.name)}>Delete</button>
+        </li>
+      {/each}
+    </ul>
+    <div class="row">
+      <span class="muted">New from:</span>
+      {#each builtIn as f (f.name)}<button onclick={() => startNew(f)}>{f.name}</button>{/each}
+    </div>
+    {#if draft}
+      <div class="editor">
+        <label><span>Name</span><input bind:value={draft.name} maxlength="60" /></label>
+        {#each FIELDS as fld (fld.key)}
+          <label><span>{fld.label}</span><textarea rows="2" bind:value={draft[fld.key] as string}></textarea></label>
+        {/each}
+        <label class="check"><input type="checkbox" bind:checked={draft.names} /> Put "Name:" in front of each turn</label>
+        <label><span>Extra stop strings (one per line)</span><textarea rows="2" bind:value={stopText}></textarea></label>
+        <label>
+          <span>Story layout (optional)</span>
+          <textarea rows="4" value={draft.story ?? ''} oninput={(e) => draft && (draft.story = e.currentTarget.value)} placeholder={'{{description}}\n{{personality}}\nScenario: {{scenario}}\n{{persona}}'}></textarea>
+          <small class="muted">{'{{description}}, {{personality}}, {{scenario}}, {{persona}}, {{char}} and {{user}} are filled in. A line whose fields are all empty is left out.'}</small>
+        </label>
+        <div class="row">
+          <button onclick={saveDraft}>Save template</button>
+          <button onclick={() => (draft = null)}>Cancel</button>
+        </div>
+      </div>
+    {/if}
+  </section>
+
+  <section>
+    <h2>Time zone</h2>
+    <p class="muted">Used by {'{{time}}'}, {'{{date}}'} and {'{{weekday}}'}. This device is at {fmtOffset(browserOffset())}.</p>
+    <div class="row">
+      <span>Saved: <b>{utc === null ? 'not set (UTC)' : fmtOffset(utc)}</b></span>
+      {#if utc !== browserOffset()}<button onclick={() => user.set('utc_offset_minutes', browserOffset())}>Use this device's</button>{/if}
+    </div>
+  </section>
+
+  <section>
+    <h2>Global variables</h2>
+    <p class="muted">Shared by every chat through {'{{getglobalvar::name}}'} and {'{{setglobalvar::name::value}}'}.</p>
+    {#if Object.keys(globals).length === 0}<p class="muted">None set.</p>{/if}
+    <ul>
+      {#each Object.entries(globals) as [k, v] (k)}
+        <li>
+          <code>{k}</code><span class="grow">{String(v)}</span>
+          <button class="danger" onclick={() => removeGlobal(k)}>Remove</button>
+        </li>
+      {/each}
+    </ul>
+    <form class="row" onsubmit={addGlobal}>
+      <input placeholder="name" bind:value={newVar} maxlength="100" />
+      <input placeholder="value" bind:value={newVal} />
+      <button type="submit">Set</button>
+    </form>
+  </section>
+</div>
+
+<style>
+  .pf { padding: 16px; max-width: 760px; display: grid; gap: 18px; padding-bottom: calc(16px + var(--kb)); }
+  h1 { margin: 0; font-size: 22px; }
+  h2 { margin: 0 0 6px; font-size: 15px; }
+  p { margin: 0; }
+  section { display: grid; gap: 8px; }
+  ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
+  li { display: flex; gap: 10px; align-items: center; background: var(--panel); border-radius: 8px; padding: 6px 10px; flex-wrap: wrap; }
+  .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .row input { flex: 1; min-width: 140px; }
+  .editor { display: grid; gap: 8px; background: var(--panel); border-radius: 8px; padding: 10px; }
+  .editor label { display: grid; gap: 3px; }
+  .editor .check { display: flex; gap: 8px; align-items: center; }
+  .editor span { font-size: 13px; }
+  textarea { width: 100%; font-family: var(--mono); font-size: 13px; }
+  small { font-size: 11px; }
+  .danger { color: var(--danger); }
+</style>

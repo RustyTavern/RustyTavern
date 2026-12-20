@@ -20,6 +20,10 @@ pub enum TabTarget {
     Trash,
     Endpoints,
     Connections,
+    WorldInfo,
+    Generation,
+    PromptFormat,
+    Personas,
 }
 
 impl TabTarget {
@@ -31,6 +35,10 @@ impl TabTarget {
             TabTarget::Trash => "trash".into(),
             TabTarget::Endpoints => "endpoints".into(),
             TabTarget::Connections => "connections".into(),
+            TabTarget::WorldInfo => "world_info".into(),
+            TabTarget::Generation => "generation".into(),
+            TabTarget::PromptFormat => "prompt_format".into(),
+            TabTarget::Personas => "personas".into(),
         }
     }
 }

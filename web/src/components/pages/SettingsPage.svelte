@@ -38,6 +38,17 @@
   </section>
 
   <section>
+    <h2>Writing replies</h2>
+    <p class="muted">Samplers, reply length and presets; how prompts are laid out; World Info; who you are in chats.</p>
+    <div class="row">
+      <button onclick={() => app.open({ kind: 'generation' })}>Generation and presets…</button>
+      <button onclick={() => app.open({ kind: 'prompt_format' })}>Prompt format and variables…</button>
+      <button onclick={() => app.open({ kind: 'world_info' })}>World Info…</button>
+      <button onclick={() => app.open({ kind: 'personas' })}>Personas…</button>
+    </div>
+  </section>
+
+  <section>
     <h2>Account</h2>
     <p>Signed in as <b>{app.me?.handle}</b>{app.me?.admin ? ' (administrator)' : ''}.</p>
     <button onclick={() => app.logout()}>Log out</button>

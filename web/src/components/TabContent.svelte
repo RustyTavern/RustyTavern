@@ -19,6 +19,14 @@
         return import('./pages/EndpointsPage.svelte');
       case 'connections':
         return import('./pages/ConnectionsPage.svelte');
+      case 'world_info':
+        return import('./settings/WorldInfoPage.svelte');
+      case 'generation':
+        return import('./settings/GenerationPage.svelte');
+      case 'prompt_format':
+        return import('./settings/PromptFormatPage.svelte');
+      case 'personas':
+        return import('./settings/PersonasPage.svelte');
       default:
         return null;
     }
