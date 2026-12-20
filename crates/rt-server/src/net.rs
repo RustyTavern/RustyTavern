@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Outgoing requests to user-entered endpoints (SYS-15).
+//!
+//! - Nothing is contacted until its origin is approved.
+//! - Addresses on this machine or the local network need an
+//!   administrator's approval, since the server can reach them and a remote
+//!   user otherwise could not.
+//! - Link-local (cloud metadata), multicast and reserved addresses are never
+//!   contacted.
+//! - The name is resolved once and the connection is pinned to the checked
+//!   addresses, so DNS cannot change the answer between check and connect.
+//!   Redirects are not followed and system proxies are not used.
+
+use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
+use rt_core::net::{AddrClass, classify};
+use rt_store::endpoints::{self, Approval};
+use rt_store::users::{Role, User};
+use rt_store::{Durability, sync};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use url::{Host, Url};
+
+use crate::AppState;
+use crate::auth::CurrentUser;
+use crate::error::{ApiError, ApiResult};
+use crate::settings::device;
+
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// A URL that passed every check, and a client that can only reach the
+/// addresses that were checked.
+pub struct Guarded {
+    pub url: Url,
+    pub origin: String,
+    pub client: reqwest::Client,
+}
+
+/// Parses a user-entered URL and returns it with its origin
+/// (`scheme://host[:port]`).
+pub fn origin_of(raw: &str) -> ApiResult<(Url, String)> {
+    let url = Url::parse(raw.trim()).map_err(|e| {
+        ApiError::bad_request(format!(
+            "{raw:?} is not a valid address ({e}). Enter it like http://127.0.0.1:5001"
+        ))
+    })?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(ApiError::bad_request(
+            "Only http:// and https:// addresses are supported.",
+        ));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(ApiError::bad_request(
+            "Remove the name and password from the address and put the key in the API key field instead.",
+        ));
+    }
+    if url.host().is_none() {
+        return Err(ApiError::bad_request("The address has no host name."));
+    }
+    let origin = url.origin().ascii_serialization();
+    Ok((url, origin))
+}
+
+async fn resolve(url: &Url) -> ApiResult<Vec<SocketAddr>> {
+    let port = url
+        .port_or_known_default()
+        .ok_or_else(|| ApiError::bad_request("The address has no port."))?;
+    let addrs: Vec<SocketAddr> = match url.host() {
+        Some(Host::Ipv4(ip)) => vec![SocketAddr::new(IpAddr::V4(ip), port)],
+        Some(Host::Ipv6(ip)) => vec![SocketAddr::new(IpAddr::V6(ip), port)],
+        Some(Host::Domain(name)) => tokio::net::lookup_host((name, port))
+            .await
+            .map_err(|e| {
+                ApiError::new(
+                    StatusCode::BAD_GATEWAY,
+                    "endpoint_unresolved",
+                    format!("Could not find {name}: {e}. Check the address and your network."),
+                )
+            })?
+            .collect(),
+        None => Vec::new(),
+    };
+    if addrs.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "endpoint_unresolved",
+            "The address did not resolve to any IP address.",
+        ));
+    }
+    Ok(addrs)
+}
+
+/// Checks addresses against the rules; `admin_ok` is whether internal
+/// addresses are allowed.
+fn check_addrs(origin: &str, addrs: &[SocketAddr], admin_ok: bool) -> ApiResult<()> {
+    for addr in addrs {
+        match classify(addr.ip()) {
+            AddrClass::Forbidden => {
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "endpoint_forbidden",
+                    format!(
+                        "{origin} points to {}, which RustyTavern never contacts \
+                         (link-local, multicast or reserved).",
+                        addr.ip()
+                    ),
+                )
+                .with_details(json!({ "origin": origin })));
+            }
+            class if class.is_internal() && !admin_ok => {
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "endpoint_internal",
+                    format!(
+                        "{origin} is on this computer or the local network. Ask an \
+                         administrator to allow it."
+                    ),
+                )
+                .with_details(json!({ "origin": origin })));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn is_admin(user: &User) -> bool {
+    user.role == Role::Admin
+}
+
+/// Checks `raw` for `user` and returns a client pinned to its addresses.
+pub async fn guard(state: &AppState, user: &User, raw: &str) -> ApiResult<Guarded> {
+    let (url, origin) = origin_of(raw)?;
+    let user_id = user.id;
+    let lookup = origin.clone();
+    let approval = state
+        .store
+        .read(move |c| endpoints::approval(c, user_id, &lookup))
+        .await?;
+    let Some(by_admin) = approval else {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "endpoint_not_approved",
+            format!("RustyTavern has not been allowed to connect to {origin} yet. Approve it to continue."),
+        )
+        .with_details(json!({ "origin": origin })));
+    };
+    let addrs = resolve(&url).await?;
+    check_addrs(&origin, &addrs, by_admin)?;
+    let mut builder = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(CONNECT_TIMEOUT)
+        .referer(false);
+    if let Some(Host::Domain(name)) = url.host() {
+        builder = builder.resolve_to_addrs(name, &addrs);
+    }
+    let client = builder.build().map_err(ApiError::internal)?;
+    Ok(Guarded {
+        url,
+        origin,
+        client,
+    })
+}
+
+/// `GET /api/endpoints`
+pub async fn list(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+) -> ApiResult<Json<Vec<Approval>>> {
+    Ok(Json(
+        state
+            .store
+            .read(move |c| endpoints::list(c, user.id))
+            .await?,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ApproveBody {
+    pub op_id: String,
+    /// Any URL on the origin, e.g. the connection's base URL.
+    pub url: String,
+    /// Allow it for every account (administrators only).
+    #[serde(default)]
+    pub all_users: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Approved {
+    pub origin: String,
+}
+
+/// `POST /api/endpoints/approve`
+pub async fn approve(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    headers: HeaderMap,
+    Json(body): Json<ApproveBody>,
+) -> ApiResult<Json<Value>> {
+    let (url, origin) = origin_of(&body.url)?;
+    let admin = is_admin(&user);
+    if body.all_users && !admin {
+        return Err(admin_required());
+    }
+    check_addrs(&origin, &resolve(&url).await?, admin)?;
+    let device = device(&headers);
+    let user_id = user.id;
+    let scope = (!body.all_users).then_some(user_id);
+    let target = format!("endpoint/{origin}");
+    let result = Approved {
+        origin: origin.clone(),
+    };
+    let outcome = state
+        .store
+        .write(Durability::Full, move |tx| {
+            sync::once(tx, user_id, &body.op_id, device.as_deref(), &target, || {
+                endpoints::approve(tx, &origin, scope, user_id, admin)?;
+                sync::emit(
+                    tx,
+                    user_id,
+                    "endpoint",
+                    &origin,
+                    None,
+                    &json!({ "origin": origin, "approved": true }),
+                )?;
+                Ok((result, None))
+            })
+        })
+        .await?;
+    if !outcome.replayed {
+        state.events.notify(user_id);
+    }
+    Ok(Json(outcome.value))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RevokeBody {
+    pub op_id: String,
+    pub origin: String,
+    #[serde(default)]
+    pub all_users: bool,
+}
+
+/// `POST /api/endpoints/revoke`
+pub async fn revoke(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    headers: HeaderMap,
+    Json(body): Json<RevokeBody>,
+) -> ApiResult<Json<Value>> {
+    if body.all_users && !is_admin(&user) {
+        return Err(admin_required());
+    }
+    let device = device(&headers);
+    let user_id = user.id;
+    let scope = (!body.all_users).then_some(user_id);
+    let target = format!("endpoint-revoke/{}", body.origin);
+    let outcome = state
+        .store
+        .write(Durability::Full, move |tx| {
+            sync::once(tx, user_id, &body.op_id, device.as_deref(), &target, || {
+                let removed = endpoints::revoke(tx, &body.origin, scope)?;
+                sync::emit(
+                    tx,
+                    user_id,
+                    "endpoint",
+                    &body.origin,
+                    None,
+                    &json!({ "origin": body.origin, "approved": false }),
+                )?;
+                Ok((json!({ "removed": removed }), None))
+            })
+        })
+        .await?;
+    if !outcome.replayed {
+        state.events.notify(user_id);
+    }
+    Ok(Json(outcome.value))
+}
+
+fn admin_required() -> ApiError {
+    ApiError::new(
+        StatusCode::FORBIDDEN,
+        "admin_required",
+        "Only an administrator can change this for every account.",
+    )
+}
