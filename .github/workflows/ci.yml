@@ -5,8 +5,11 @@ on:
   push:
     branches: [main]
 
+# A newer push replaces a pull request's run. Runs on main always finish:
+# they write the caches every pull request reads, and a cancelled run saves
+# nothing.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 # Least privilege: jobs that need more ask for it themselves.
