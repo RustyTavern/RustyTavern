@@ -3,9 +3,10 @@
      SillyTavern world file layout, so export is unchanged. Each save sends
      only the entries that changed, with the book's revision. -->
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, CSRF_HEADER, http, newOpId, qs } from '../../lib/api/http';
+  import { loreFocus } from '../../lib/library/loreFocus.svelte';
   import { ScopeSettings } from '../../lib/settings/scope.svelte';
 
   interface Summary {
@@ -79,6 +80,23 @@
       app.toast(errText(e), 'error');
     }
   }
+
+  /** Opens one entry, asked for from a reply's lore list (PRM-08). */
+  async function show(id: number, uid: string) {
+    if (book?.id !== id || !book.data.entries[uid]) await open(id);
+    if (book?.id !== id) return;
+    const e = book.data.entries[uid];
+    if (!e) app.toast('That entry is no longer in this lorebook.', 'info');
+    else if (entry?.uid !== e.uid) edit(e);
+  }
+
+  // This page stays alive while hidden, so a request can arrive at any time.
+  $effect(() => {
+    const want = loreFocus.book;
+    if (!want) return;
+    loreFocus.book = null;
+    untrack(() => void show(want.id, want.entry));
+  });
 
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 

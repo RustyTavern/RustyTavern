@@ -26,6 +26,7 @@ pub mod search;
 pub mod settings;
 pub mod sources;
 pub mod tags;
+pub mod tls;
 pub mod tokens;
 pub mod trash;
 pub mod updates;
@@ -38,7 +39,7 @@ use axum::{Json, Router, middleware};
 use rt_store::Store;
 use serde::Serialize;
 
-pub use auth::AuthMode;
+pub use auth::{AuthMode, Transport};
 pub use events::EventHub;
 
 /// Header a client sets to name its device, recorded with each op.
@@ -48,6 +49,8 @@ pub const DEVICE_HEADER: &str = "x-rt-device";
 pub struct AppState {
     pub store: Store,
     pub auth: AuthMode,
+    /// Whether the server speaks HTTPS and whether proxy headers count.
+    pub transport: Transport,
     pub events: EventHub,
     pub engine: generate::SharedEngine,
     pub tokens: std::sync::Arc<tokens::TokenCache>,
@@ -70,6 +73,7 @@ impl AppState {
         AppState {
             store,
             auth,
+            transport: Transport::default(),
             events: EventHub::default(),
             engine: Default::default(),
             tokens: Default::default(),
@@ -199,6 +203,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/chats/{id}/head", post(chats::head))
         .route("/api/chats/{id}/persona", get(chats::chat_persona))
         .route("/api/messages/{id}", get(chats::get_message))
+        .route("/api/messages/{id}/lore", get(generate::message_lore))
         .route("/api/messages/{id}/edit", post(chats::edit))
         .route("/api/messages/{id}/swipe", post(chats::select_swipe))
         .route("/api/messages/{id}/swipes", post(chats::add_swipe))

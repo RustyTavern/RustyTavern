@@ -421,7 +421,7 @@ async fn restart_marks_running_replies_interrupted_and_requeues_waiting_ones() {
                 priority: 0,
             };
             let running = gens::enqueue(tx, me, &job(a))?;
-            gens::start(tx, running.id, None)?;
+            gens::start(tx, running.id, None, None)?;
             gens::flush(tx, running.id, "half a rep")?;
             let waiting = gens::enqueue(tx, me, &job(b))?;
             Ok((running, waiting))
@@ -640,6 +640,159 @@ async fn world_info_from_the_card_and_linked_books_reaches_the_prompt() {
         sources.contains(&"world info: Atlas: Harbor"),
         "{sources:?}"
     );
+}
+
+/// PRM-08: the entries in a reply's prompt are kept per swipe, with the
+/// book, the entry and the reason.
+#[tokio::test]
+async fn only_the_lore_entries_that_fired_are_recorded_per_swipe() {
+    let g = setup(&["ok"], 1).await;
+    let (me, chat) = (g.me, g.chat);
+    let book = g
+        .h
+        .store
+        .write(Durability::Full, move |tx| {
+            rt_store::documents::create_lorebook(
+                tx,
+                me,
+                "Atlas",
+                r#"{"entries": {
+                    "0": {"uid": 0, "key": ["port", "harbor"], "content": "The harbor smells of salt.", "comment": "Harbor"},
+                    "1": {"uid": 1, "key": ["dragon"], "content": "Dragons sleep under the hill.", "comment": "Dragon"}
+                }}"#,
+            )
+        })
+        .await
+        .unwrap();
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/settings",
+            json!({"op_id": "op-set-l0001", "changes": [{"scope": format!("chat:{chat}"), "key": "lorebooks", "value": [book], "base_rev": 0}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let lore = async |message: i64, swipe: Option<i64>| -> Value {
+        let query = swipe.map_or(String::new(), |n| format!("?swipe={n}"));
+        let (s, _, j) = send(
+            &g.h.app,
+            get(&format!("/api/messages/{message}/lore{query}"), None),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        j
+    };
+    let names = |v: &Value| -> Vec<String> {
+        v["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["entry"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    // The greeting was not generated: nothing is recorded, and that is not
+    // an error.
+    let (_, _, view) = send(&g.h.app, get(&format!("/api/chats/{chat}"), None)).await;
+    let greeting = view["messages"][0].clone();
+    assert!(greeting.get("lore_count").is_none(), "{greeting}");
+    let none = lore(greeting["id"].as_i64().unwrap(), None).await;
+    assert_eq!(none, json!({"recorded": false, "entries": []}));
+
+    g.say("op-say-l0001", "I walk down to the harbor.").await;
+
+    // The inspector lists the same entries before anything is sent.
+    let (s, _, p) = send(
+        &g.h.app,
+        post_local(&format!("/api/chats/{chat}/prompt"), json!({"kind": "new"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    let expected = json!([{
+        "book": "Atlas", "book_id": book, "entry": "Harbor", "entry_id": "0",
+        "why": "keyword", "key": "harbor",
+    }]);
+    assert_eq!(p["lore"], expected);
+
+    let (_, j) = g.generate("op-gen-l0001", json!({"kind": "new"})).await;
+    let done = g.finished(j["id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+    let reply = done["message_id"].as_i64().unwrap();
+    let first = lore(reply, None).await;
+    assert_eq!(first["recorded"], true);
+    assert_eq!(first["entries"], expected, "only the matching entry");
+    assert_eq!(g.message(reply).await["lore_count"], 1);
+
+    // A second swipe after the book gains an always-on entry and one that
+    // the harbor entry's text triggers.
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/lorebooks/{book}/update"),
+            json!({"op_id": "op-book-l001", "base_rev": 1, "upsert": {
+                "2": {"uid": 2, "key": [], "content": "It always rains here.", "comment": "Weather", "constant": true},
+                "3": {"uid": 3, "key": ["salt"], "content": "Salt is traded for silver.", "comment": "Trade"},
+            }}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (_, j) = g
+        .generate("op-gen-l0002", json!({"kind": "swipe", "target": reply}))
+        .await;
+    let done = g.finished(j["id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+    let second = lore(reply, None).await;
+    let mut got = names(&second);
+    got.sort();
+    assert_eq!(got, ["Harbor", "Trade", "Weather"]);
+    let by_name = |name: &str| -> Value {
+        second["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["entry"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by_name("Weather")["why"], "constant");
+    assert_eq!(by_name("Trade")["why"], "recursion");
+    assert_eq!(by_name("Trade")["via"], "Atlas: Harbor");
+    let m = g.message(reply).await;
+    assert_eq!(
+        (m["active_swipe"].clone(), m["lore_count"].clone()),
+        (json!(1), json!(3))
+    );
+    assert_eq!(
+        lore(reply, Some(0)).await["entries"],
+        expected,
+        "swipe 0 keeps its own"
+    );
+
+    // A reply sent from a hand-edited prompt has no record.
+    let (_, j) = g
+        .generate(
+            "op-gen-l0003",
+            json!({"kind": "swipe", "target": reply, "prompt": "Say ok."}),
+        )
+        .await;
+    g.finished(j["id"].as_i64().unwrap()).await;
+    assert_eq!(lore(reply, Some(2)).await["recorded"], false);
+
+    // Removing the first swipe moves the records down with the swipes.
+    let rev = g.message(reply).await["rev"].as_i64().unwrap();
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/messages/{reply}/swipes/delete"),
+            json!({"op_id": "op-swipe-l001", "index": 0, "base_rev": rev}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(names(&lore(reply, Some(0)).await).len(), 3);
+    assert_eq!(lore(reply, Some(1)).await["recorded"], false);
 }
 
 async fn named_character(

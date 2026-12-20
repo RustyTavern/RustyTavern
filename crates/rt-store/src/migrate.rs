@@ -178,8 +178,13 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 32,
+        name: "message_lore",
+        sql: include_str!("../migrations/0032_message_lore.sql"),
+    },
+    Migration {
+        version: 33,
         name: "lorebook_links",
-        sql: include_str!("../migrations/0032_lorebook_links.sql"),
+        sql: include_str!("../migrations/0033_lorebook_links.sql"),
     },
 ];
 

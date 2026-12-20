@@ -24,6 +24,7 @@ pub mod groups;
 pub mod inbox;
 pub mod jsonl;
 pub mod library;
+pub mod lore_uses;
 pub mod migrate;
 pub mod ops;
 pub mod outbox;

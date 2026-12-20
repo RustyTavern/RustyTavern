@@ -182,7 +182,12 @@ export type Message = { id: number, chat_id: number, parent_id: number | null, a
 /**
  * Live messages with the same parent (branches), this one included.
  */
-siblings: number, sibling_index: number, };
+siblings: number, sibling_index: number, 
+/**
+ * Lore entries in the prompt of the active swipe. Absent when that was
+ * not recorded (older replies, hand-written messages).
+ */
+lore_count?: number, };
 
 export type ChatView = { id: number, kind: ChatKind, group_id: number | null, title: string, rev: number, head_message_id: number | null, created_at: number, updated_at: number, members: Array<Member>, messages: Array<Message>, 
 /**
@@ -517,7 +522,45 @@ messages?: Array<PromptMessage>,
 /**
  * The JSON body the backend would receive.
  */
-body: unknown, };
+body: unknown, 
+/**
+ * The lore entries in this prompt and why each one fired.
+ */
+lore: Array<LoreUse>, };
+
+export type LoreWhy = "keyword" | "constant" | "recursion";
+
+export type LoreUse = { 
+/**
+ * The book's name when the reply was made.
+ */
+book: string, 
+/**
+ * The lorebook, for books in World Info.
+ */
+book_id?: number, 
+/**
+ * The character, for a book embedded in a card.
+ */
+character_id?: number, entry: string, 
+/**
+ * The entry's key in a lorebook, or its index in a card's book.
+ */
+entry_id: string, why: LoreWhy, 
+/**
+ * The key that matched.
+ */
+key?: string, 
+/**
+ * For recursion: the entry whose text held the key.
+ */
+via?: string, };
+
+export type MessageLore = { 
+/**
+ * False for replies made before this was recorded.
+ */
+recorded: boolean, entries: Array<LoreUse>, };
 
 export type Typing = { name: string, active: boolean, };
 

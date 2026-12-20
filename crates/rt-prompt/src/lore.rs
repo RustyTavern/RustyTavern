@@ -48,6 +48,11 @@ pub enum Place {
 pub struct Entry {
     /// The book's name and the entry's comment or id, for the inspector.
     pub source: String,
+    /// The entry's name alone: its comment, else `#uid`, else its first key.
+    pub label: String,
+    /// Where the entry sits in its book: the key in a world file's entry
+    /// map, or the index in a card book's list. Editors open entries by it.
+    pub id: String,
     pub keys: Vec<String>,
     pub secondary: Vec<String>,
     pub logic: Logic,
@@ -92,6 +97,30 @@ impl Default for Settings {
     }
 }
 
+/// Why an entry is in the prompt (PRM-08).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// One of its keys is in the scanned messages.
+    Keyword,
+    /// It is always on.
+    Constant,
+    /// Its key is in the text of another activated entry.
+    Recursion,
+}
+
+/// One entry that made it into the prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Used {
+    /// Index into the entries given to [`activate`].
+    pub entry: usize,
+    pub why: Why,
+    /// Index of the entry's key that matched, unless it is always on.
+    pub key: Option<usize>,
+    /// For recursion: the entry whose text held the key, when one entry
+    /// alone explains the match.
+    pub via: Option<usize>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Activated {
     pub before: Vec<(String, String)>,
@@ -99,6 +128,9 @@ pub struct Activated {
     pub depth: Vec<(String, String, usize, Role)>,
     /// Entries that matched but did not fit the budget.
     pub over_budget: Vec<String>,
+    /// Every entry placed in the prompt and why, in insertion order.
+    /// Entries left out by the budget or a probability roll are not here.
+    pub used: Vec<Used>,
 }
 
 impl Activated {
@@ -185,26 +217,26 @@ fn hit(key: &str, e: &Entry, text: &str, lower: &str) -> bool {
     }
 }
 
-fn matches(e: &Entry, text: &str) -> bool {
-    let lower = text.to_lowercase();
-    if !e.keys.iter().any(|k| hit(k, e, text, &lower)) {
-        return false;
-    }
-    let second: Vec<bool> = e
+/// The index of the first key found in `text`, if the entry's secondary
+/// keys also allow it. `lower` is `text` in lower case.
+fn matches(e: &Entry, text: &str, lower: &str) -> Option<usize> {
+    let key = e.keys.iter().position(|k| hit(k, e, text, lower))?;
+    let mut second = e
         .secondary
         .iter()
         .filter(|k| !k.trim().is_empty())
-        .map(|k| hit(k, e, text, &lower))
-        .collect();
-    if second.is_empty() {
-        return true;
+        .map(|k| hit(k, e, text, lower))
+        .peekable();
+    if second.peek().is_none() {
+        return Some(key);
     }
-    match e.logic {
-        Logic::AndAny => second.iter().any(|h| *h),
-        Logic::AndAll => second.iter().all(|h| *h),
-        Logic::NotAny => !second.iter().any(|h| *h),
-        Logic::NotAll => !second.iter().all(|h| *h),
-    }
+    let ok = match e.logic {
+        Logic::AndAny => second.any(|h| h),
+        Logic::AndAll => second.all(|h| h),
+        Logic::NotAny => !second.any(|h| h),
+        Logic::NotAll => !second.all(|h| h),
+    };
+    ok.then_some(key)
 }
 
 /// Picks the entries to insert. `history` is oldest first; `roll` returns
@@ -216,51 +248,89 @@ pub fn activate(
     count: &dyn Fn(&str) -> usize,
     roll: &mut dyn FnMut() -> f64,
 ) -> Activated {
-    let scan = |depth: usize| -> String {
-        let start = history.len().saturating_sub(depth);
-        history[start..].join("\n")
-    };
     let mut active: Vec<usize> = Vec::new();
     let mut rejected = vec![false; entries.len()];
+    let mut reason: Vec<Option<Used>> = vec![None; entries.len()];
     for (i, e) in entries.iter().enumerate() {
         if e.enabled && e.constant {
             active.push(i);
+            reason[i] = Some(Used {
+                entry: i,
+                why: Why::Constant,
+                key: None,
+                via: None,
+            });
         }
     }
+    // The scanned chat text is built once per distinct depth, not per entry.
+    let mut scans: Vec<(usize, String, String)> = Vec::new();
     // Pass 0 scans the chat; later passes scan text added by entries.
     let mut recursion_text = String::new();
+    let mut recursion_lower = String::new();
+    let mut sources: Vec<usize> = Vec::new();
     for pass in 0..=s.max_recursion {
         let mut added = Vec::new();
         for (i, e) in entries.iter().enumerate() {
             if !e.enabled || active.contains(&i) || rejected[i] {
                 continue;
             }
-            let text = if pass == 0 {
-                scan(e.scan_depth.unwrap_or(s.scan_depth))
+            let key = if pass == 0 {
+                let depth = e.scan_depth.unwrap_or(s.scan_depth);
+                let at = match scans.iter().position(|(d, _, _)| *d == depth) {
+                    Some(at) => at,
+                    None => {
+                        let start = history.len().saturating_sub(depth);
+                        let text = history[start..].join("\n");
+                        let lower = text.to_lowercase();
+                        scans.push((depth, text, lower));
+                        scans.len() - 1
+                    }
+                };
+                matches(e, &scans[at].1, &scans[at].2)
             } else if e.exclude_recursion {
                 continue;
             } else {
-                recursion_text.clone()
+                matches(e, &recursion_text, &recursion_lower)
             };
-            if !matches(e, &text) {
-                continue;
-            }
+            let Some(key) = key else { continue };
             if e.probability < 100 && roll() >= f64::from(e.probability) {
                 rejected[i] = true;
                 continue;
             }
+            reason[i] = Some(Used {
+                entry: i,
+                why: if pass == 0 {
+                    Why::Keyword
+                } else {
+                    Why::Recursion
+                },
+                key: Some(key),
+                via: if pass == 0 {
+                    None
+                } else {
+                    sources.iter().copied().find(|src| {
+                        let text = entries[*src].content.as_str();
+                        matches(e, text, &text.to_lowercase()).is_some()
+                    })
+                },
+            });
             added.push(i);
         }
         if added.is_empty() && pass > 0 {
             break;
         }
-        recursion_text = added
+        sources = added
             .iter()
             .chain(if pass == 0 { active.iter() } else { [].iter() })
-            .filter(|i| !entries[**i].prevent_recursion)
+            .copied()
+            .filter(|i| !entries[*i].prevent_recursion)
+            .collect();
+        recursion_text = sources
+            .iter()
             .map(|i| entries[*i].content.as_str())
             .collect::<Vec<_>>()
             .join("\n");
+        recursion_lower = recursion_text.to_lowercase();
         active.extend(added);
         if recursion_text.is_empty() {
             break;
@@ -292,8 +362,10 @@ pub fn activate(
         kept.push(i);
     }
     kept.sort_by_key(|i| (entries[*i].order, *i));
+    out.used.reserve_exact(kept.len());
     for i in kept {
         let e = &entries[i];
+        out.used.extend(reason[i]);
         let item = (e.source.clone(), e.content.clone());
         match e.place {
             Place::BeforeCard => out.before.push(item),
@@ -483,20 +555,23 @@ fn role_of(v: Option<&Value>) -> Role {
 /// Reads a SillyTavern world file (`{"entries": {"0": {...}}}`) or a card's
 /// `character_book` (`{"entries": [...]}`).
 pub fn parse_book(name: &str, book: &Value) -> Vec<Entry> {
-    let list: Vec<&Value> = match book.get("entries") {
-        Some(Value::Array(a)) => a.iter().collect(),
-        Some(Value::Object(m)) => m.values().collect(),
+    let mut out: Vec<Entry> = match book.get("entries") {
+        Some(Value::Array(a)) => a
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| parse_entry(name, i.to_string(), e))
+            .collect(),
+        Some(Value::Object(m)) => m
+            .iter()
+            .filter_map(|(k, e)| parse_entry(name, k.clone(), e))
+            .collect(),
         _ => return Vec::new(),
     };
-    let mut out: Vec<Entry> = list
-        .into_iter()
-        .filter_map(|e| parse_entry(name, e))
-        .collect();
     out.sort_by_key(|e| e.order);
     out
 }
 
-fn parse_entry(book: &str, e: &Value) -> Option<Entry> {
+fn parse_entry(book: &str, id: String, e: &Value) -> Option<Entry> {
     let ext = e.get("extensions");
     // World files put fields at the top; card books put the extra ones in
     // `extensions`.
@@ -547,6 +622,8 @@ fn parse_entry(book: &str, e: &Value) -> Option<Entry> {
         .unwrap_or(true);
     Some(Entry {
         source: format!("{book}: {label}"),
+        label,
+        id,
         keys,
         secondary: if selective {
             strings(field("keysecondary").or_else(|| field("secondary_keys")))
@@ -666,6 +743,67 @@ mod tests {
         let mut a2 = a;
         a2.prevent_recursion = true;
         assert_eq!(run(&[a2, b], &["the castle"]).before.len(), 1);
+    }
+
+    #[test]
+    fn reports_why_each_entry_is_used() {
+        let mut always = entry(&[], "The realm has a castle.");
+        always.constant = true;
+        let moat = entry(&["nothing", "castle"], "The castle has a moat.");
+        let sword = entry(&["blade", "sword"], "The sword is rusty.");
+        let unused = entry(&["dragon"], "Dragons breathe fire.");
+        let mut unlucky = entry(&["sword"], "Sometimes it glows.");
+        unlucky.probability = 50;
+        let h = vec!["I draw my sword.".to_string()];
+        let out = activate(
+            &[always, moat, sword, unused, unlucky],
+            &h,
+            &Settings::default(),
+            &crate::estimate_tokens,
+            &mut || 99.0,
+        );
+        assert_eq!(
+            out.used,
+            [
+                Used {
+                    entry: 0,
+                    why: Why::Constant,
+                    key: None,
+                    via: None
+                },
+                Used {
+                    entry: 1,
+                    why: Why::Recursion,
+                    key: Some(1),
+                    via: Some(0)
+                },
+                Used {
+                    entry: 2,
+                    why: Why::Keyword,
+                    key: Some(1),
+                    via: None
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn entries_over_budget_are_not_reported_as_used() {
+        let big = entry(&["x"], &"word ".repeat(300));
+        let small = entry(&["x"], "short");
+        let s = Settings {
+            budget: 20,
+            ..Settings::default()
+        };
+        let out = activate(
+            &[big, small],
+            &["x".to_string()],
+            &s,
+            &crate::estimate_tokens,
+            &mut || 0.0,
+        );
+        assert_eq!(out.used.iter().map(|u| u.entry).collect::<Vec<_>>(), [1]);
+        assert_eq!(out.over_budget.len(), 1);
     }
 
     #[test]
@@ -915,6 +1053,10 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].source, "World: Moon");
         assert_eq!(
+            (entries[0].label.as_str(), entries[0].id.as_str()),
+            ("Moon", "0")
+        );
+        assert_eq!(
             entries[0].place,
             Place::Depth {
                 depth: 2,
@@ -929,6 +1071,10 @@ mod tests {
         ]});
         let entries = parse_book("Card", &card);
         assert_eq!(entries[0].place, Place::AfterCard);
+        assert_eq!(
+            (entries[0].label.as_str(), entries[0].id.as_str()),
+            ("sun", "0")
+        );
         assert_eq!(entries[0].order, 5);
         assert_eq!(entries[0].probability, 50);
     }

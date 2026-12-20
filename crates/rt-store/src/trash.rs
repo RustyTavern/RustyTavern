@@ -217,6 +217,10 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
                 "DELETE FROM message_parts WHERE message_id IN (SELECT id FROM messages WHERE chat_id = ?1)",
                 params![id],
             )?;
+            conn.execute(
+                "DELETE FROM message_lore WHERE message_id IN (SELECT id FROM messages WHERE chat_id = ?1)",
+                params![id],
+            )?;
             // Messages point at their parents; drop the links first so the
             // delete order does not matter.
             conn.execute(
