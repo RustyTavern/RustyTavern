@@ -230,7 +230,9 @@ class App {
       await http.get<Me>('/api/auth/me');
       // The session is fine, so the server refused the stream for another
       // reason: try again, less often each time.
-      setTimeout(() => this.events?.reconnect(), this.retryDelay);
+      setTimeout(() => {
+        if (this.conn !== 'open') this.events?.reconnect();
+      }, this.retryDelay);
       this.retryDelay = Math.min(this.retryDelay * 2, 60_000);
     } catch {
       // A 401 already moved the phase to login.
