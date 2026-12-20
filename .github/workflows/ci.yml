@@ -115,7 +115,7 @@ jobs:
         shell: bash
         env:
           CARGO_LOG: cargo::core::compiler::fingerprint=info
-        run: cargo test --workspace --locked --no-run -v 2>&1 | grep -E "Dirty" | cut -c1-600 | head -40 || true
+        run: cargo test --workspace --locked --no-run -v 2>&1 | grep -E "Dirty|Fresh aws-lc" | cut -c1-600 | head -40 || true
       - run: cargo test --workspace --locked
 
   docker:
