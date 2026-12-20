@@ -1,9 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
   import { app } from '../lib/app.svelte';
+  import NewGroup from './NewGroup.svelte';
 
   let { onopen }: { onopen: (id: number) => void } = $props();
   let q = $state('');
+  let newGroup = $state(false);
 
   const shown = $derived.by(() => {
     const needle = q.trim().toLowerCase();
@@ -24,7 +26,11 @@
 
 <div class="head">
   <input type="search" placeholder="Search chats" bind:value={q} aria-label="Search chats" />
+  <button class="icon" title="New group chat" aria-label="New group chat" onclick={() => (newGroup = true)}>+</button>
 </div>
+{#if newGroup}
+  <NewGroup onclose={() => (newGroup = false)} oncreated={(id) => ((newGroup = false), onopen(id))} />
+{/if}
 <ul class="list">
   {#each shown as c (c.id)}
     <li>
@@ -43,8 +49,8 @@
 </ul>
 
 <style>
-  .head { padding: 8px; border-bottom: 1px solid var(--border); }
-  .head input { width: 100%; }
+  .head { padding: 8px; border-bottom: 1px solid var(--border); display: flex; gap: 6px; }
+  .head input { flex: 1; min-width: 0; }
   .list { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 0; }
   .row {
     width: 100%; text-align: left; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px;

@@ -106,13 +106,17 @@ export type CreateChat = { op_id: string, character_id: number, title?: string, 
 
 export type RenameChat = { op_id: string, title: string, base_rev: number, };
 
-export type SendAs = "user" | "system" | "narrator";
+export type SendAs = "user" | "system" | "narrator" | "character";
 
 export type SendMessage = { op_id: string, text: string, 
 /**
  * Reply to this message instead of the head (starts a branch).
  */
-parent_id?: number, send_as?: SendAs, persona_id?: number, };
+parent_id?: number, send_as?: SendAs, persona_id?: number, 
+/**
+ * With `send_as: character`: which member writes it.
+ */
+character_id?: number, };
 
 export type DeleteItem = { id: number, base_rev: number, };
 
@@ -135,6 +139,16 @@ export type AddSwipe = { op_id: string, text: string, };
 export type ChatChange = { "op": "created", from_chat?: number, } | { "op": "renamed", title: string, } | { "op": "message_added", message: Message, } | { "op": "message_changed", message: Message, } | { "op": "messages_deleted", ids: Array<number>, } | { "op": "messages_restored", ids: Array<number>, } | { "op": "head_moved" } | { "op": "members_changed", members: Array<Member>, };
 
 export type ChatEventPayload = { chat_id: number, head: number | null, } & ({ "op": "created", from_chat?: number, } | { "op": "renamed", title: string, } | { "op": "message_added", message: Message, } | { "op": "message_changed", message: Message, } | { "op": "messages_deleted", ids: Array<number>, } | { "op": "messages_restored", ids: Array<number>, } | { "op": "head_moved" } | { "op": "members_changed", members: Array<Member>, });
+
+export type CreateGroup = { op_id: string, character_ids: Array<number>, title?: string, };
+
+export type MemberOp = { op_id: string, 
+/**
+ * The chat's revision.
+ */
+base_rev: number, character_id: number, muted?: boolean, talk_weight?: number, include_card?: boolean, position?: number, };
+
+export type Rev = { rev: number, };
 
 export type GenerateKind = "new" | "swipe" | "continue" | "impersonate";
 
