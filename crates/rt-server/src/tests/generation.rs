@@ -919,6 +919,33 @@ async fn instruct_format_is_picked_by_model_unless_set() {
     .await;
     assert_eq!(f["auto"], "mistral");
     assert_eq!(f["built_in"].as_array().unwrap().len(), 7);
+    assert_eq!(f["imported"], json!([]));
+
+    // #273: imported SillyTavern templates are offered, with the story
+    // layout of the context template of the same name.
+    let me = g.me;
+    g.h.store
+        .write(rt_store::Durability::Full, move |tx| {
+            for (kind, name, data) in [
+                ("instruct", "Tav", json!({"input_sequence": "[U]", "output_sequence": "[C]", "wrap": true})),
+                ("context", "tav", json!({"story_string": "{{#if description}}{{description}}\n{{/if}}{{wiAfter}}"})),
+                ("system_prompt", "Terse", json!({"name": "Terse", "content": "Be brief."})),
+            ] {
+                tx.execute(
+                    "INSERT INTO presets (user_id, kind, name, data, created_at) VALUES (?1, ?2, ?3, ?4, 0)",
+                    rt_store::rusqlite::params![me, kind, name, data.to_string()],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (_, _, f) = send(&g.h.app, get("/api/formats", None)).await;
+    let tav = &f["imported"][0]["format"];
+    assert_eq!(tav["name"], "Tav");
+    assert_eq!(tav["user_prefix"], "[U]\n");
+    assert_eq!(tav["story"], "{{description}}");
+    assert_eq!(f["system_prompts"][0]["content"], "Be brief.");
 }
 
 #[tokio::test]
