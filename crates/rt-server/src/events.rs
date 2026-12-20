@@ -95,6 +95,8 @@ pub async fn stream(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse().ok());
     let after = resume.or(q.since).unwrap_or(0);
+    // Only a client that finished loading opens its event stream.
+    state.safe.client_ready();
     let wake = state.events.subscribe();
     let init = StreamState {
         user_id: user.id,

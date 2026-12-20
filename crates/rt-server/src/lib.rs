@@ -21,6 +21,7 @@ pub mod images;
 pub mod inbox;
 pub mod jsonl;
 pub mod net;
+pub mod safemode;
 pub mod search;
 pub mod settings;
 pub mod sources;
@@ -57,6 +58,8 @@ pub struct AppState {
     pub inbox_wake: std::sync::Arc<tokio::sync::Notify>,
     /// The embedding model, loaded (and downloaded) on first use.
     pub embedder: std::sync::Arc<embed::Embedder>,
+    /// Whether this start is in safe mode (SYS-11).
+    pub safe: safemode::SafeMode,
     /// The address the server is bound to, for telling a phone where to
     /// find it. `None` when the router runs without a socket (tests).
     pub listen: Option<std::net::SocketAddr>,
@@ -74,6 +77,7 @@ impl AppState {
             sites: Default::default(),
             inbox_wake: Default::default(),
             embedder: Default::default(),
+            safe: Default::default(),
             listen: None,
         }
     }
@@ -135,6 +139,7 @@ pub async fn maintain(state: &AppState) {
 pub struct Health {
     pub status: &'static str,
     pub version: &'static str,
+    pub safe_mode: bool,
 }
 
 /// Builds the API router. Kept separate from `main` so tests can call it
@@ -155,6 +160,16 @@ pub fn router(state: AppState) -> Router {
             get(settings::get_scope).post(settings::set),
         )
         .route("/api/settings/resolve", get(settings::resolve))
+        .route(
+            "/api/settings/snapshots",
+            get(safemode::list_snapshots).post(safemode::take_snapshot),
+        )
+        .route(
+            "/api/settings/snapshots/{id}/restore",
+            post(safemode::restore_snapshot),
+        )
+        .route("/api/safe-mode", get(safemode::status))
+        .route("/api/safe-mode/leave", post(safemode::leave))
         .route("/api/endpoints", get(net::list))
         .route("/api/endpoints/approve", post(net::approve))
         .route("/api/endpoints/revoke", post(net::revoke))
@@ -373,10 +388,11 @@ async fn security_headers(
     res
 }
 
-async fn health() -> Json<Health> {
+async fn health(axum::extract::State(state): axum::extract::State<AppState>) -> Json<Health> {
     Json(Health {
         status: "ok",
         version: rt_core::VERSION,
+        safe_mode: state.safe.active(),
     })
 }
 

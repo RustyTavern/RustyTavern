@@ -168,8 +168,13 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 30,
+        name: "settings_snapshots",
+        sql: include_str!("../migrations/0030_settings_snapshots.sql"),
+    },
+    Migration {
+        version: 31,
         name: "devices",
-        sql: include_str!("../migrations/0030_devices.sql"),
+        sql: include_str!("../migrations/0031_devices.sql"),
     },
 ];
 

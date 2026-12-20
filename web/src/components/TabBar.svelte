@@ -23,6 +23,7 @@
     personas: 'Personas',
     search: 'Search',
     cleanup: 'Clean up',
+    admin: 'Admin',
     devices: 'Paired devices',
   };
 

@@ -41,6 +41,10 @@
   let entry = $state<Entry | null>(null);
   let filter = $state('');
   let dirty = $state(false);
+  /** The entry as it was when editing began; `null` for a new one. */
+  let entryBase: Entry | null = null;
+  /** Saving found the entry changed elsewhere: the user picks a side. */
+  let entryConflict = $state(false);
 
   const active = $derived(user.get<number[]>('lorebooks', []));
   const entries = $derived.by(() => {
@@ -74,7 +78,19 @@
     }
   }
 
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
   onMount(() => {
+    // Closing this tab with an unsaved entry asks first.
+    const stopGuard = app.guards.add('world_info', {
+      dirty: () => dirty && !!entry,
+      save: saveEntry,
+      discard: () => {
+        entry = null;
+        dirty = false;
+      },
+      what: () => (entry?.comment ? `The entry "${entry.comment}"` : 'This lorebook entry'),
+    });
     loadList();
     user.load();
     const stopSettings = user.follow();
@@ -87,12 +103,13 @@
       if (book && p.id === book.id && (e.rev ?? 0) > book.rev && !dirty) void open(book.id);
     });
     return () => {
+      stopGuard();
       stopSettings();
       stopBooks();
     };
   });
 
-  async function update(body: Record<string, unknown>): Promise<boolean> {
+  async function update(body: Record<string, unknown>, onConflict?: () => Promise<boolean>): Promise<boolean> {
     if (!book) return false;
     try {
       const r = await http.post<{ rev: number }>(`/api/lorebooks/${book.id}/update`, { op_id: newOpId(), base_rev: book.rev, ...body });
@@ -100,11 +117,11 @@
       await loadList();
       return true;
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict' && onConflict) return onConflict();
       if (e instanceof ApiError && e.code === 'conflict') {
         app.toast('This lorebook was changed somewhere else. It has been reloaded; make your change again.', 'info');
-        const id = book.id;
-        dirty = false;
-        await open(id);
+        // An entry being edited keeps its unsaved text.
+        book = await http.get<Book>(`/api/lorebooks/${book.id}`).catch(() => book);
       } else {
         app.toast(errText(e), 'error');
       }
@@ -171,29 +188,91 @@
     const uids = Object.keys(book.data.entries).map(Number);
     const uid = uids.length ? Math.max(...uids) + 1 : 0;
     entry = { uid, key: [], keysecondary: [], comment: '', content: '', constant: false, selective: true, selectiveLogic: 0, order: 100, position: 0, depth: 4, probability: 100, useProbability: true, disable: false };
+    entryBase = null;
+    entryConflict = false;
     dirty = true;
   }
 
   function edit(e: Entry) {
     if (dirty && !confirm('Discard the changes to this entry?')) return;
     entry = structuredClone($state.snapshot(e)) as Entry;
+    entryBase = structuredClone($state.snapshot(e)) as Entry;
+    entryConflict = false;
     dirty = false;
   }
 
-  async function saveEntry() {
-    if (!book || !entry) return;
+  /**
+   * The book changed elsewhere while this entry was edited. Reload it and
+   * keep the draft; if this entry itself changed there, the user picks.
+   */
+  async function entryConflictCheck(e: Entry, retry: () => Promise<boolean>): Promise<boolean> {
+    if (!book) return false;
+    book = await http.get<Book>(`/api/lorebooks/${book.id}`);
+    const theirs = book.data.entries[String(e.uid)];
+    if (same(theirs ?? null, entryBase)) return retry();
+    // Saving again from here keeps the user's text over that change.
+    entryBase = theirs ? (structuredClone($state.snapshot(theirs)) as Entry) : null;
+    entryConflict = true;
+    return false;
+  }
+
+  async function saveEntry(): Promise<boolean> {
+    if (!book || !entry) return false;
     const e = $state.snapshot(entry) as Entry;
-    if (await update({ upsert: { [String(e.uid)]: e } })) {
-      book.data.entries[String(e.uid)] = e;
-      dirty = false;
+    const before = entryBase;
+    const uid = String(e.uid);
+    const ok = await update({ upsert: { [uid]: e } }, () => entryConflictCheck(e, saveEntry));
+    if (!ok || !book) return false;
+    book.data.entries[uid] = e;
+    entryBase = structuredClone(e);
+    entryConflict = false;
+    dirty = false;
+    app.toast('Entry saved.', 'info', {
+      label: 'Undo',
+      run: () => void (before ? putBack(before) : removeQuietly(uid)),
+    });
+    return true;
+  }
+
+  function takeTheirsEntry() {
+    if (!book || !entry) return;
+    const theirs = book.data.entries[String(entry.uid)];
+    entryConflict = false;
+    dirty = false;
+    if (theirs) edit(theirs);
+    else entry = null;
+  }
+
+  /** Writes an earlier copy of an entry back (undo). */
+  async function putBack(old: Entry) {
+    if (!book) return;
+    const uid = String(old.uid);
+    if (await update({ upsert: { [uid]: old } })) {
+      book.data.entries[uid] = old;
+      if (entry?.uid === old.uid && !dirty) edit(old);
+      app.toast('Undone.');
+    }
+  }
+
+  async function removeQuietly(uid: string) {
+    if (!book) return;
+    if (await update({ delete: [uid] })) {
+      delete book.data.entries[uid];
+      if (String(entry?.uid) === uid && !dirty) entry = null;
+      app.toast('Undone.');
     }
   }
 
   async function deleteEntry(e: Entry) {
-    if (!book || !confirm(`Delete the entry "${e.comment || keys(e.key).join(', ') || e.uid}"?`)) return;
+    if (!book) return;
+    const old = structuredClone($state.snapshot(e)) as Entry;
     if (await update({ delete: [String(e.uid)] })) {
       delete book.data.entries[String(e.uid)];
-      if (entry?.uid === e.uid) entry = null;
+      if (entry?.uid === e.uid) {
+        entry = null;
+        dirty = false;
+      }
+      app.toast(`Deleted "${old.comment || keys(old.key).join(', ') || old.uid}".`, 'info', { label: 'Undo', run: () => void putBack(old) });
     }
   }
 
@@ -259,6 +338,15 @@
 
         {#if entry}
           <div class="editor">
+            {#if entryConflict}
+              <div class="notice" role="alert">
+                <p>This entry was also changed somewhere else. Your text is shown here; save again to keep yours, or take the other version.</p>
+                <div class="row">
+                  <button onclick={() => saveEntry()}>Keep mine</button>
+                  <button onclick={takeTheirsEntry}>Take the other version</button>
+                </div>
+              </div>
+            {/if}
             <label><span>Title (for you)</span><input value={entry.comment ?? ''} oninput={(e) => setField('comment', e.currentTarget.value)} /></label>
             <label><span>Keywords, separated by commas</span><input value={keys(entry.key).join(', ')} onchange={(e) => setKeys('key', e.currentTarget.value)} /></label>
             <label><span>Text added to the prompt</span><textarea rows="7" value={entry.content ?? ''} oninput={(e) => setField('content', e.currentTarget.value)}></textarea></label>
@@ -292,8 +380,8 @@
               </div>
             </details>
             <div class="row">
-              <button onclick={saveEntry} disabled={!dirty}>Save entry</button>
-              <button onclick={() => { entry = null; dirty = false; }}>Close</button>
+              <button onclick={() => saveEntry()} disabled={!dirty}>Save entry</button>
+              <button onclick={() => { if (!dirty || confirm('Discard the changes to this entry?')) { entry = null; dirty = false; } }}>Close</button>
               <span class="grow"></span>
               {#if book.data.entries[String(entry.uid)]}<button class="danger" onclick={() => entry && deleteEntry(entry)}>Delete entry</button>{/if}
             </div>
@@ -305,6 +393,8 @@
 </div>
 
 <style>
+  .notice { border: 1px solid var(--accent); border-radius: var(--radius); padding: 8px 10px; display: grid; gap: 6px; }
+  .notice p { margin: 0; }
   .wi { padding: 16px; max-width: 1100px; display: grid; gap: 16px; padding-bottom: calc(16px + var(--kb)); }
   h1 { margin: 0; font-size: 22px; }
   h2 { margin: 0; font-size: 16px; }
