@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Generated from crates/rt-client/src/api.rs. Do not edit by hand:
+// run `RT_BLESS=1 cargo test -p rt-client typescript` instead.
+
+export type Scope = string;
+
+export type Outcome = "not_applied" | "may_have_run";
+
+export type ApiErrorBody = { 
+/**
+ * Stable code to switch on: `conflict`, `not_found`, `csrf`, ...
+ */
+error: string, 
+/**
+ * A sentence a person can act on.
+ */
+message: string, outcome: Outcome, current_rev?: number, current?: unknown, details?: Record<string, unknown>, };
+
+export type Login = { handle: string, password: string, };
+
+export type Me = { id: number, handle: string, admin: boolean, };
+
+export type Event = { seq: number, 
+/**
+ * `setting`, `trash`, `endpoint`, `chat`, `message`, ...
+ */
+kind: string, target: string, rev?: number, payload: unknown, };
+
+export type Since = { events: Array<Event>, 
+/**
+ * The client's seq was pruned from the log: reload everything.
+ */
+resync: boolean, latest: number, more: boolean, };
+
+export type Entry = { value: unknown, rev: number, };
+
+export type ScopeView = { scope: string, entries: { [key in string]: Entry }, };
+
+export type Resolved = { value: unknown, from: string, rev: number, };
+
+export type SettingChange = { scope: string, key: string, 
+/**
+ * `null` removes the key.
+ */
+value: unknown, 
+/**
+ * The revision the client saw; 0 for a key it believes is unset.
+ */
+base_rev: number, };
+
+export type SetSettings = { op_id: string, changes: Array<SettingChange>, };
+
+export type SetResult = { revs: Array<number>, };
+
+export type SettingEvent = { scope: string, key: string, value: unknown, rev: number, };
+
+export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "persona" | "preset";
+
+export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };
+
+export type TrashTarget = { op_id: string, kind: TrashKind, id: number, base_rev?: number, };
+
+export type Approval = { origin: string, all_users: boolean, by_admin: boolean, created_at: number, };
+
+export type ApproveEndpoint = { op_id: string, url: string, all_users: boolean, };
+
+export type RevokeEndpoint = { op_id: string, origin: string, all_users: boolean, };
+
+export type ChatKind = "solo" | "group";
+
+export type ChatSummary = { id: number, kind: ChatKind, group_id: number | null, title: string, rev: number, created_at: number, updated_at: number, members: Array<string>, message_count: number, last_preview: string | null, };
+
+export type Member = { character_id: number, card_version_id: number | null, name: string, position: number, muted: boolean, talk_weight: number, joined_at_message_id: number | null, left_at_message_id: number | null, };
+
+export type AuthorKind = "user" | "character" | "system" | "narrator";
+
+export type MessageStatus = "draft" | "queued" | "streaming" | "complete" | "interrupted" | "error";
+
+export type PartKind = "text" | "reasoning" | "tool_call" | "tool_result" | "image";
+
+export type Part = { kind: PartKind, content: string, };
+
+export type Message = { id: number, chat_id: number, parent_id: number | null, author_kind: AuthorKind, author_id: number | null, author_name: string, hidden: boolean, status: MessageStatus, active_swipe: number, swipe_count: number, parts: Array<Part>, rev: number, created_at: number, extra?: unknown, 
+/**
+ * Live messages with the same parent (branches), this one included.
+ */
+siblings: number, sibling_index: number, };
+
+export type ChatView = { id: number, kind: ChatKind, group_id: number | null, title: string, rev: number, head_message_id: number | null, created_at: number, updated_at: number, members: Array<Member>, messages: Array<Message>, 
+/**
+ * Older messages exist on the path.
+ */
+has_more: boolean, };
+
+export type TreeNode = { id: number, parent_id: number | null, author_kind: AuthorKind, author_name: string, preview: string, created_at: number, deleted: boolean, };
+
+export type Created = { chat_id: number, rev: number, };
+
+export type Changed = { chat_rev: number, message: Message, };
+
+export type CreateChat = { op_id: string, character_id: number, title?: string, };
+
+export type RenameChat = { op_id: string, title: string, base_rev: number, };
+
+export type SendAs = "user" | "system" | "narrator";
+
+export type SendMessage = { op_id: string, text: string, 
+/**
+ * Reply to this message instead of the head (starts a branch).
+ */
+parent_id?: number, send_as?: SendAs, persona_id?: number, };
+
+export type DeleteItem = { id: number, base_rev: number, };
+
+export type DeleteMessages = { op_id: string, items: Array<DeleteItem>, };
+
+export type RestoreMessages = { op_id: string, ids: Array<number>, };
+
+export type MoveHead = { op_id: string, message_id: number, 
+/**
+ * Stop at this message instead of following its newest descendants.
+ */
+exact: boolean, };
+
+export type EditMessage = { op_id: string, base_rev: number, swipe?: number, text?: string, reasoning?: string, hidden?: boolean, };
+
+export type SwipeOp = { op_id: string, base_rev: number, index: number, };
+
+export type AddSwipe = { op_id: string, text: string, };
+
+export type ChatChange = { "op": "created", from_chat?: number, } | { "op": "renamed", title: string, } | { "op": "message_added", message: Message, } | { "op": "message_changed", message: Message, } | { "op": "messages_deleted", ids: Array<number>, } | { "op": "messages_restored", ids: Array<number>, } | { "op": "head_moved" };
+
+export type ChatEventPayload = { chat_id: number, head: number | null, } & ({ "op": "created", from_chat?: number, } | { "op": "renamed", title: string, } | { "op": "message_added", message: Message, } | { "op": "message_changed", message: Message, } | { "op": "messages_deleted", ids: Array<number>, } | { "op": "messages_restored", ids: Array<number>, } | { "op": "head_moved" });
+
+export type GenerateKind = "new" | "swipe" | "continue" | "impersonate";
+
+export type GenerateRequest = { op_id: string, kind: GenerateKind, base_rev: number, };
+
+export type StreamEvent = { "type": "delta", message_id: number, part: PartKind, offset: number, text: string, } | { "type": "status", message_id: number, status: MessageStatus, } | { "type": "typing", name: string, active: boolean, };
+
+export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" };
+
+export type TabSet = { tabs: Array<TabTarget>, 
+/**
+ * Index into `tabs`, or `None` when no tab is open.
+ */
+active: number | null, 
+/**
+ * Keys in the order they were last in front, most recent last, so
+ * closing the front tab returns to the one used before it.
+ */
+history: Array<string>, };
