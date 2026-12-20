@@ -32,6 +32,22 @@ pub(super) fn card_png(name: &str) -> Vec<u8> {
     rt_core::card::export_png(&out.into_inner(), &card, None).unwrap()
 }
 
+fn card_png_with(name: &str, first_mes: &str) -> Vec<u8> {
+    let img = image::RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 255]));
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut out, image::ImageFormat::Png)
+        .unwrap();
+    let card = CardJson::parse(
+        json!({"spec": "chara_card_v2", "spec_version": "2.0",
+               "data": {"name": name, "first_mes": first_mes}})
+        .to_string()
+        .into_bytes(),
+    )
+    .unwrap();
+    rt_core::card::export_png(&out.into_inner(), &card, None).unwrap()
+}
+
 pub(super) async fn stand_in(downloads: Arc<AtomicUsize>) -> Sites {
     let d = downloads.clone();
     let app = Router::new()
@@ -178,6 +194,99 @@ async fn import_by_link_records_the_source_and_never_doubles_up() {
             "/api/characters/import-url",
             json!({"op_id": "op-url-0006", "url": "nope"}),
         ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn cards_without_ids_get_scored_chub_matches() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = url::Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+    let cdn = base.clone();
+    // The CDN folder is not the card path; only the API knows it (#302).
+    let app = Router::new()
+        .route(
+            "/api/characters/anon/{slug}",
+            route_get(move |Path(slug): Path<String>| {
+                let cdn = cdn.clone();
+                async move {
+                    axum::Json(json!({"node": {"lastActivityAt": null,
+                        "max_res_url": format!("{cdn}avatars/anon_7/{slug}/chara_card_v2.png")}}))
+                }
+            }),
+        )
+        .route(
+            "/avatars/anon_7/{slug}/chara_card_v2.png",
+            route_get(|Path(slug): Path<String>| async move {
+                let first = if slug == "seraphina-2" { "Welcome." } else { "Arr, a pirate ship." };
+                card_png_with("Seraphina", first)
+            }),
+        )
+        .route(
+        "/search",
+        route_get(|q: axum::extract::Query<std::collections::HashMap<String, String>>| async move {
+            assert_eq!(q.0["search"], "Seraphina");
+            axum::Json(json!({"data": {"nodes": [
+                {"name": "Seraphina", "fullPath": "anon/seraphina-1", "description": "", "starCount": 9},
+                {"name": "Seraphina, Forest Guardian", "fullPath": "anon/seraphina-2", "description": ""},
+                {"name": "Space Pirate", "fullPath": "x/pirate", "description": ""}
+            ]}}))
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let sites = Sites {
+        botbooru: base.clone(),
+        chub_api: base.clone(),
+        chub_avatars: base.clone(),
+        risu: base,
+    };
+    let h = harness_with(AuthMode::Local, move |s| {
+        s.sites = Arc::new(sites);
+        s.fetcher = Arc::new(rt_library::Fetcher::with_pacer(Pacer::with_policy(
+            Policy {
+                min_gap: Duration::ZERO,
+                max_gap: Duration::ZERO,
+                slow_gap: Duration::ZERO,
+                slow_for: Duration::ZERO,
+            },
+        )));
+    })
+    .await;
+    let me = local_user_id(&h.store).await;
+    let id = add_character(&h.store, me).await;
+
+    let (_, _, j) = send(&h.app, get("/api/sources/suggest", None)).await;
+    assert_eq!(j["without_ids"], json!([id]));
+
+    let (s, _, j) = send(
+        &h.app,
+        get(&format!("/api/characters/{id}/source-matches"), None),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let m = j["matches"].as_array().unwrap();
+    // The exact-name result has other text; the decorated name has the
+    // same card, so it wins once both are read.
+    assert_eq!(m.len(), 1, "{j}");
+    assert_eq!(m[0]["remote_id"], "anon/seraphina-2");
+    assert_eq!(m[0]["url"], "https://chub.ai/characters/anon/seraphina-2");
+    assert_eq!(m[0]["likely"], true);
+    assert_eq!(m[0]["verified"], true);
+
+    // Confirming links it; asking again says so.
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/sources/link",
+            json!({"op_id": "op-link-f001", "links": [{"character_id": id, "url": m[0]["url"]}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (s, _, _) = send(
+        &h.app,
+        get(&format!("/api/characters/{id}/source-matches"), None),
     )
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);

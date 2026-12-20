@@ -155,7 +155,9 @@ pub async fn lookup(
 /// `GET /api/sources/suggest`: characters without a source whose cards
 /// name one (Chub, Botbooru or RisuRealm ids written by those sites), best
 /// candidate first: `{suggestions: [{character_id, name, candidates:
-/// [{kind, remote_id, url}]}], without: n}`. Reads only; nothing is
+/// [{kind, remote_id, url}]}], without: n, without_ids: [..]}`. The
+/// characters in `without_ids` can be matched by name with
+/// `source-matches`. Reads only; nothing is
 /// downloaded.
 pub async fn suggest(
     State(state): State<AppState>,
@@ -168,13 +170,13 @@ pub async fn suggest(
         .await?;
     let (suggestions, without) = tokio::task::spawn_blocking(move || {
         let mut out = Vec::new();
-        let mut without = 0usize;
+        let mut without = Vec::new();
         for (id, name, json) in cards {
             let found = rt_core::card::CardJson::parse(json)
                 .map(|c| rt_library::source::from_card(c.fields()))
                 .unwrap_or_default();
             if found.is_empty() {
-                without += 1;
+                without.push(id);
                 continue;
             }
             let candidates: Vec<Value> = found
@@ -188,7 +190,7 @@ pub async fn suggest(
     .await
     .map_err(ApiError::internal)?;
     Ok(Json(
-        json!({ "suggestions": suggestions, "without": without }),
+        json!({ "suggestions": suggestions, "without": without.len(), "without_ids": without }),
     ))
 }
 
@@ -255,4 +257,118 @@ pub async fn link(
         },
     )
     .await
+}
+
+/// Search results asked for per character.
+const SEARCH_FIRST: u32 = 12;
+/// Matches returned per character.
+const KEEP: usize = 3;
+/// Candidates whose card files are read and compared.
+const VERIFY: usize = 4;
+
+/// `GET /api/characters/{id}/source-matches`: likely sources for a card
+/// that names none, found by searching Chub for its name and scoring
+/// results by name, creator and notes, then reading the best few
+/// candidates' cards and comparing their text (LIB-12). At most five
+/// paced requests per call; nothing is saved. Confirm with `POST /api/sources/link`. Only
+/// Chub is searched: Botbooru stays off limits to automated requests and
+/// RisuRealm has no public search.
+pub async fn matches(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    axum::extract::Path(id): axum::extract::Path<i64>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    let Some((name, json)) = state
+        .store
+        .read(move |c| rt_store::sources::unlinked_card(c, uid, id))
+        .await?
+    else {
+        return Err(ApiError::bad_request(
+            "This character is already linked to a source.",
+        ));
+    };
+    let card = rt_core::card::CardJson::parse(json).map_err(ApiError::internal)?;
+    let text = rt_library::fuzzy::card_text(card.fields());
+    let creator = card.creator().map(str::to_string);
+    let notes = card
+        .str_field("creator_notes")
+        .unwrap_or_default()
+        .to_string();
+    let hits = state
+        .sites
+        .chub_search(&state.fetcher, &name, SEARCH_FIRST)
+        .await
+        .map_err(|e| fetch_error("Chub", e))?;
+    let local = rt_library::fuzzy::Local {
+        name: &name,
+        creator: creator.as_deref(),
+        notes: &notes,
+    };
+    let mut scored: Vec<(f64, &rt_library::sites::ChubHit)> = hits
+        .iter()
+        .map(|h| {
+            let remote = rt_library::fuzzy::Remote {
+                name: &h.name,
+                creator: h.creator(),
+                notes: h.description.as_deref().unwrap_or_default(),
+            };
+            (rt_library::fuzzy::score(&local, &remote), h)
+        })
+        .filter(|(s, _)| *s >= rt_library::fuzzy::SHOW_AT)
+        .collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    // Read the best few candidates' cards: same-name cards are common, and
+    // only the text tells them apart. Paced like every other download.
+    let mut checked = Vec::new();
+    for (prior, h) in scored.into_iter().take(VERIFY) {
+        let s = SourceRef {
+            kind: SourceKind::Chub,
+            remote_id: h.full_path.clone(),
+        };
+        let content = match state.sites.download(&state.fetcher, &s, None).await {
+            Ok(Some(file)) => rt_core::card::import(&file.bytes).ok().map(|c| {
+                rt_library::fuzzy::content_similarity(
+                    &text,
+                    &rt_library::fuzzy::card_text(c.card.fields()),
+                )
+            }),
+            _ => None,
+        };
+        let score = content.map_or(prior, |c| rt_library::fuzzy::with_content(prior, c));
+        checked.push((score, content.is_some(), s, h));
+    }
+    let compared = checked.iter().filter(|c| c.1).count();
+    checked.retain(|(score, ..)| *score >= rt_library::fuzzy::SHOW_AT);
+    checked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let matches: Vec<Value> = checked
+        .into_iter()
+        .take(KEEP)
+        .map(|(score, verified, s, h)| {
+            json!({
+                "kind": "chub",
+                "remote_id": h.full_path,
+                "url": s.page_url(),
+                "name": h.name,
+                "creator": h.creator(),
+                "tagline": h.tagline,
+                "avatar_url": h.avatar_url,
+                "stars": h.stars,
+                "score": (score * 100.0).round() / 100.0,
+                "likely": score >= rt_library::fuzzy::LIKELY_AT,
+                // Whether the candidate's card was read and compared.
+                "verified": verified,
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "character_id": id,
+        "name": name,
+        "creator": creator,
+        "matches": matches,
+        // Search results, and candidate cards read and compared: zero
+        // matches after comparing means the card is likely not on Chub.
+        "searched": hits.len(),
+        "compared": compared,
+    })))
 }

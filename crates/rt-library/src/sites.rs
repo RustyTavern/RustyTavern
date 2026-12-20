@@ -45,6 +45,39 @@ pub struct CardFile {
     pub remote_updated: Option<String>,
 }
 
+/// One Chub search result.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub struct ChubHit {
+    pub name: String,
+    /// `creator/slug`, the source id.
+    #[serde(rename = "fullPath")]
+    pub full_path: String,
+    #[serde(default)]
+    pub tagline: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    #[serde(default, rename = "starCount")]
+    pub stars: Option<u64>,
+}
+
+impl ChubHit {
+    pub fn creator(&self) -> &str {
+        self.full_path.split('/').next().unwrap_or_default()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ChubSearch {
+    data: ChubNodes,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChubNodes {
+    nodes: Vec<ChubHit>,
+}
+
 #[derive(Debug, Deserialize)]
 struct ChubMeta {
     node: ChubNode,
@@ -54,6 +87,10 @@ struct ChubMeta {
 struct ChubNode {
     #[serde(rename = "lastActivityAt")]
     last_activity_at: Option<String>,
+    /// Where the card PNG really is. The CDN folder is not always the
+    /// `creator/slug` path (it can be `creator_<n>/slug`).
+    #[serde(default)]
+    max_res_url: Option<String>,
 }
 
 impl Sites {
@@ -92,11 +129,14 @@ impl Sites {
                 "plain card URLs are fetched by the caller".into(),
             ));
         }
-        let remote_updated = match source.kind {
-            SourceKind::Chub => self.chub_updated(f, &source.remote_id).await?,
-            _ => None,
+        let (remote_updated, url) = match source.kind {
+            SourceKind::Chub => {
+                let (updated, file) = self.chub_meta(f, &source.remote_id).await?;
+                (updated, file.map_or_else(|| self.card_url(source), Ok)?)
+            }
+            _ => (None, self.card_url(source)?),
         };
-        match f.get(&self.card_url(source)?, etag).await? {
+        match f.get(&url, etag).await? {
             Fetched::NotModified => Ok(None),
             Fetched::Body { bytes, etag, .. } => Ok(Some(CardFile {
                 bytes,
@@ -106,19 +146,52 @@ impl Sites {
         }
     }
 
-    /// Chub's `lastActivityAt`. Also confirms the card still exists before
+    /// Searches Chub's public character list by name: one paced request.
+    pub async fn chub_search(&self, f: &Fetcher, query: &str, first: u32) -> Result<Vec<ChubHit>> {
+        let mut url = Self::join(&self.chub_api, "search")?;
+        url.query_pairs_mut()
+            .append_pair("search", query)
+            .append_pair("first", &first.to_string())
+            .append_pair("page", "1")
+            .append_pair("namespace", "characters")
+            .append_pair("nsfw", "true")
+            .append_pair("nsfl", "true")
+            .append_pair("include_forks", "true");
+        match f.get(&url, None).await? {
+            Fetched::Body { bytes, .. } => {
+                let found: ChubSearch = serde_json::from_slice(&bytes).map_err(|e| {
+                    FetchError::Invalid(format!("Chub sent an unexpected search answer ({e})"))
+                })?;
+                Ok(found.data.nodes)
+            }
+            Fetched::NotModified => Ok(Vec::new()),
+        }
+    }
+
+    /// Chub's `lastActivityAt` and the card file's address, when it names
+    /// one on the avatar CDN. Also confirms the card still exists before
     /// the PNG is requested, so a removed card reads as not found rather
     /// than as a stale CDN copy.
-    async fn chub_updated(&self, f: &Fetcher, path: &str) -> Result<Option<String>> {
+    async fn chub_meta(&self, f: &Fetcher, path: &str) -> Result<(Option<String>, Option<Url>)> {
         let url = Self::join(&self.chub_api, &format!("api/characters/{path}"))?;
         match f.get(&url, None).await? {
             Fetched::Body { bytes, .. } => {
                 let meta: ChubMeta = serde_json::from_slice(&bytes).map_err(|e| {
                     FetchError::Invalid(format!("Chub sent an unexpected answer ({e})"))
                 })?;
-                Ok(meta.node.last_activity_at)
+                // Only the CDN is trusted as a download address.
+                let file = meta
+                    .node
+                    .max_res_url
+                    .and_then(|u| Url::parse(&u).ok())
+                    .filter(|u| {
+                        u.host_str() == self.chub_avatars.host_str()
+                            && u.port_or_known_default()
+                                == self.chub_avatars.port_or_known_default()
+                    });
+                Ok((meta.node.last_activity_at, file))
             }
-            Fetched::NotModified => Ok(None),
+            Fetched::NotModified => Ok((None, None)),
         }
     }
 }
