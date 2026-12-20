@@ -96,6 +96,8 @@ pub struct Report {
     pub groups: usize,
     pub messages: usize,
     pub lorebooks: Counts,
+    /// Books attached to characters and chats from SillyTavern's bindings.
+    pub lore_attachments: usize,
     pub personas: Counts,
     pub presets: Counts,
     /// Quick Reply entries brought in as global quick-reply buttons.
@@ -116,6 +118,7 @@ pub async fn import_all(
     let mut report = import_characters(store, user_id, folder).await?;
     chats::import_chats(store, user_id, folder, &mut report).await?;
     documents::import_documents(store, user_id, folder, &mut report).await?;
+    documents::import_lore_links(store, user_id, folder, &mut report).await?;
     quick_replies::import_quick_replies(store, user_id, folder, &mut report).await?;
     Ok(report)
 }

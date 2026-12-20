@@ -1525,3 +1525,401 @@ async fn chat_completion_replies_from_messages() {
     assert_eq!(msgs.last().unwrap()["content"], "Hello there");
     assert!(msgs.iter().all(|m| m["role"] != "character"));
 }
+
+/// A stored book with one entry keyed on `key`.
+async fn keyed_book(g: &Gen, op: &str, name: &str, key: &str, content: &str) -> i64 {
+    let (s, _, b) = send(
+        &g.h.app,
+        post_local(
+            "/api/lorebooks",
+            json!({"op_id": op, "name": name, "data": {"entries": {"0": {
+                "uid": 0, "key": [key], "content": content, "comment": name
+            }}}}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    b["id"].as_i64().unwrap()
+}
+
+fn attach(op: &str, book: i64, scope: &str, base_rev: i64, mode: &str) -> Request<Body> {
+    post_local(
+        &format!("/api/lorebooks/{book}/attach"),
+        json!({"op_id": op, "scope": scope, "base_rev": base_rev, "mode": mode}),
+    )
+}
+
+async fn solo_chat(g: &Gen, op: &str, character: i64) -> i64 {
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/chats",
+            json!({"op_id": op, "character_id": character}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    j["chat_id"].as_i64().unwrap()
+}
+
+/// The prompt for a new reply after the user says `text`.
+async fn prompt_after(g: &Gen, chat: i64, op: &str, text: &str) -> String {
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{chat}/messages"),
+            json!({"op_id": op, "text": text}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    prompt_now(g, chat).await
+}
+
+async fn prompt_now(g: &Gen, chat: i64) -> String {
+    let (s, _, p) = send(
+        &g.h.app,
+        post_local(&format!("/api/chats/{chat}/prompt"), json!({"kind": "new"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    p["prompt"].as_str().unwrap().to_string()
+}
+
+async fn set_user_setting(g: &Gen, op: &str, key: &str, value: Value) {
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/settings",
+            json!({"op_id": op, "changes": [{"scope": "user", "key": key, "value": value, "base_rev": 0}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+}
+
+#[tokio::test]
+async fn attached_lorebooks_apply_only_in_their_scope_and_a_chat_can_turn_one_off() {
+    let g = setup(&["ok"], 1).await;
+    let ann = named_character(&g.h.store, g.me, "Ann", "A sailor.").await;
+    let bo = named_character(&g.h.store, g.me, "Bo", "A baker.").await;
+    let ann_chat = solo_chat(&g, "op-lk-chat-01", ann).await;
+    let ann_chat2 = solo_chat(&g, "op-lk-chat-02", ann).await;
+    let bo_chat = solo_chat(&g, "op-lk-chat-03", bo).await;
+
+    let world = keyed_book(&g, "op-lk-book-01", "World", "tide", "GLOBAL-TIDE").await;
+    let ships = keyed_book(&g, "op-lk-book-02", "Ships", "tide", "ANN-SHIPS").await;
+    let scene = keyed_book(&g, "op-lk-book-03", "Scene", "tide", "CHAT-SCENE").await;
+    set_user_setting(&g, "op-lk-set-001", "lorebooks", json!([world])).await;
+
+    let (s, _, j) = send(
+        &g.h.app,
+        attach("op-lk-att-001", ships, &format!("character:{ann}"), 0, "on"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["rev"], 1);
+    let (s, _, j) = send(
+        &g.h.app,
+        attach("op-lk-att-002", scene, &format!("chat:{ann_chat}"), 0, "on"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+
+    let has = |p: &str| {
+        (
+            p.contains("GLOBAL-TIDE"),
+            p.contains("ANN-SHIPS"),
+            p.contains("CHAT-SCENE"),
+        )
+    };
+    let p = prompt_after(&g, ann_chat, "op-lk-say-001", "The tide is out.").await;
+    assert_eq!(has(&p), (true, true, true), "{p}");
+    let p = prompt_after(&g, ann_chat2, "op-lk-say-002", "The tide is out.").await;
+    assert_eq!(
+        has(&p),
+        (true, true, false),
+        "the chat's book stays in its chat"
+    );
+    let p = prompt_after(&g, bo_chat, "op-lk-say-003", "The tide is out.").await;
+    assert_eq!(
+        has(&p),
+        (true, false, false),
+        "only the global book reaches another character"
+    );
+
+    // One chat turns off the global book and the character's book.
+    for (op, book) in [("op-lk-off-001", world), ("op-lk-off-002", ships)] {
+        let (s, _, j) = send(
+            &g.h.app,
+            attach(op, book, &format!("chat:{ann_chat2}"), 0, "off"),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+    }
+    assert_eq!(has(&prompt_now(&g, ann_chat2).await), (false, false, false));
+    assert_eq!(
+        has(&prompt_now(&g, ann_chat).await),
+        (true, true, true),
+        "other chats are not affected"
+    );
+
+    // The chat's own view: what applies, why, and what it turned off.
+    let (s, _, list) = send(
+        &g.h.app,
+        get(&format!("/api/chats/{ann_chat2}/lorebooks"), None),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{list}");
+    let rows: Vec<(String, String, bool)> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| {
+            (
+                b["name"].as_str().unwrap().to_string(),
+                b["source"].as_str().unwrap().to_string(),
+                b["active"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("World".to_string(), "global".to_string(), false),
+            ("Ships".to_string(), format!("character:{ann}"), false),
+        ]
+    );
+    assert!(list[0].get("data").is_none(), "no book contents in a list");
+
+    // Turning it back on is detaching the "off" row.
+    let (s, _, j) = send(
+        &g.h.app,
+        attach(
+            "op-lk-on-0001",
+            world,
+            &format!("chat:{ann_chat2}"),
+            1,
+            "none",
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(has(&prompt_now(&g, ann_chat2).await), (true, false, false));
+
+    // A book in the trash stops applying, attached or not.
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/trash/delete",
+            json!({"op_id": "op-lk-trash-1", "kind": "lorebook", "id": ships, "base_rev": 1}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(has(&prompt_now(&g, ann_chat).await), (true, false, true));
+}
+
+#[tokio::test]
+async fn a_group_attachment_reaches_the_groups_chats() {
+    let g = setup(&["ok"], 1).await;
+    let me = g.me;
+    let chat = g.chat;
+    let other = {
+        let c = named_character(&g.h.store, g.me, "Cy", "A guard.").await;
+        solo_chat(&g, "op-gr-chat-01", c).await
+    };
+    let group =
+        g.h.store
+            .write(Durability::Full, move |tx| {
+                tx.execute(
+                    "INSERT INTO chat_groups (user_id, name, created_at) VALUES (?1, 'Party', 0)",
+                    [me],
+                )?;
+                let id = tx.last_insert_rowid();
+                tx.execute("UPDATE chats SET group_id = ?1 WHERE id = ?2", [id, chat])?;
+                Ok(id)
+            })
+            .await
+            .unwrap();
+    let book = keyed_book(&g, "op-gr-book-01", "Party lore", "camp", "GROUP-CAMP").await;
+    let (s, _, j) = send(
+        &g.h.app,
+        attach("op-gr-att-001", book, &format!("group:{group}"), 0, "on"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let p = prompt_after(&g, chat, "op-gr-say-001", "We make camp.").await;
+    assert!(p.contains("GROUP-CAMP"), "{p}");
+    let p = prompt_after(&g, other, "op-gr-say-002", "We make camp.").await;
+    assert!(!p.contains("GROUP-CAMP"), "{p}");
+}
+
+#[tokio::test]
+async fn a_short_lore_budget_keeps_higher_priority_books() {
+    let g = setup(&["ok"], 1).await;
+    let filler = |tag: &str| format!("{tag} {}", "lore ".repeat(60));
+    let low = keyed_book(&g, "op-pr-book-01", "Low", "storm", &filler("LOW-BOOK")).await;
+    let high = keyed_book(&g, "op-pr-book-02", "High", "storm", &filler("HIGH-BOOK")).await;
+    set_user_setting(&g, "op-pr-set-001", "lorebooks", json!([low, high])).await;
+    // Room for one of the two entries.
+    let cost = rt_prompt::estimate_tokens(&filler("HIGH-BOOK"));
+    set_user_setting(&g, "op-pr-set-002", "lore_budget", json!(cost + 5)).await;
+
+    let kept = |p: &str| (p.contains("LOW-BOOK"), p.contains("HIGH-BOOK"));
+    let p = prompt_after(&g, g.chat, "op-pr-say-001", "A storm comes.").await;
+    assert_eq!(
+        kept(&p),
+        (true, false),
+        "equal priorities: the first book wins"
+    );
+
+    // The book's own priority.
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/lorebooks/{high}/update"),
+            json!({"op_id": "op-pr-upd-001", "base_rev": 1, "priority": 10}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["rev"], 2, "a priority change is a revision of the book");
+    let (_, _, v) = send(&g.h.app, get(&format!("/api/lorebooks/{high}"), None)).await;
+    assert_eq!(v["priority"], 10);
+    assert_eq!(
+        v["data"]["entries"]["0"]["content"],
+        filler("HIGH-BOOK"),
+        "entries are untouched"
+    );
+    assert_eq!(kept(&prompt_now(&g, g.chat).await), (false, true));
+
+    // A stale revision does not change the priority.
+    let (s, _, _) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/lorebooks/{high}/update"),
+            json!({"op_id": "op-pr-upd-002", "base_rev": 1, "priority": -5}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    // This chat ranks the other book higher; the book itself is unchanged.
+    let scope = format!("chat:{}", g.chat);
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/lorebooks/{low}/attach"),
+            json!({"op_id": "op-pr-att-001", "scope": scope, "base_rev": 0, "mode": "on", "priority": 50}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(kept(&prompt_now(&g, g.chat).await), (true, false));
+    let (_, _, list) = send(
+        &g.h.app,
+        get(&format!("/api/chats/{}/lorebooks", g.chat), None),
+    )
+    .await;
+    let order: Vec<(&str, i64)> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| (b["name"].as_str().unwrap(), b["priority"].as_i64().unwrap()))
+        .collect();
+    assert_eq!(order, [("Low", 50), ("High", 10)]);
+    let (_, _, v) = send(&g.h.app, get(&format!("/api/lorebooks/{low}"), None)).await;
+    assert_eq!(v["priority"], 0);
+}
+
+#[tokio::test]
+async fn attachments_have_revisions_and_retry_safely() {
+    let g = setup(&["ok"], 1).await;
+    let book = keyed_book(&g, "op-rv-book-01", "Atlas", "map", "MAP").await;
+    let scope = format!("chat:{}", g.chat);
+    let with = |op: &str, rev: i64, mode: &str, priority: Value| {
+        post_local(
+            &format!("/api/lorebooks/{book}/attach"),
+            json!({"op_id": op, "scope": scope, "base_rev": rev, "mode": mode, "priority": priority}),
+        )
+    };
+    let (s, _, first) = send(&g.h.app, with("op-rv-att-001", 0, "on", json!(3))).await;
+    assert_eq!(s, StatusCode::OK, "{first}");
+    assert_eq!(
+        (&first["rev"], &first["priority"], &first["mode"]),
+        (&json!(1), &json!(3), &json!("on"))
+    );
+    // The same op again is answered from the record, not applied twice.
+    let (s, _, again) = send(&g.h.app, with("op-rv-att-001", 0, "on", json!(3))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(again, first);
+
+    // A second tab that still thinks there is no attachment.
+    let (s, _, j) = send(&g.h.app, with("op-rv-att-002", 0, "on", json!(9))).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{j}");
+    assert_eq!(j["current_rev"], 1);
+    assert_eq!(j["current"]["priority"], 3);
+
+    let (s, _, j) = send(&g.h.app, with("op-rv-att-003", 1, "on", json!(7))).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!((&j["rev"], &j["priority"]), (&json!(2), &json!(7)));
+
+    // Detached rows keep counting, so an old tab cannot bring one back.
+    let (s, _, j) = send(&g.h.app, with("op-rv-att-004", 2, "none", Value::Null)).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (_, _, list) = send(
+        &g.h.app,
+        get(&format!("/api/lorebooks/attachments?scope={scope}"), None),
+    )
+    .await;
+    assert_eq!(list, json!([]));
+    let (s, _, _) = send(&g.h.app, with("op-rv-att-005", 2, "on", Value::Null)).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, _, j) = send(&g.h.app, with("op-rv-att-006", 3, "on", Value::Null)).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["rev"], 4);
+
+    let (_, _, by_book) = send(
+        &g.h.app,
+        get(&format!("/api/lorebooks/attachments?book={book}"), None),
+    )
+    .await;
+    assert_eq!(by_book.as_array().unwrap().len(), 1);
+    assert_eq!(by_book[0]["scope"], scope);
+
+    // What cannot be attached, with a reason.
+    let ann = named_character(&g.h.store, g.me, "Ann", "A sailor.").await;
+    for (op, scope, mode, status) in [
+        (
+            "op-rv-bad-001",
+            format!("character:{ann}"),
+            "off",
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "op-rv-bad-002",
+            "user".to_string(),
+            "on",
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "op-rv-bad-003",
+            "chat:99999".to_string(),
+            "on",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "op-rv-bad-004",
+            format!("character:{ann}"),
+            "sometimes",
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let (s, _, j) = send(&g.h.app, attach(op, book, &scope, 0, mode)).await;
+        assert_eq!(s, status, "{scope} {mode}: {j}");
+        assert!(j["message"].as_str().is_some_and(|m| !m.is_empty()));
+    }
+    let (s, _, _) = send(&g.h.app, attach("op-rv-bad-005", 99999, &scope, 0, "on")).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}

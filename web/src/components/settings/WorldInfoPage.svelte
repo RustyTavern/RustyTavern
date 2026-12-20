@@ -14,6 +14,7 @@
     name: string;
     rev: number;
     entries: number;
+    priority: number;
   }
   type Entry = Record<string, unknown> & {
     uid: number;
@@ -26,6 +27,7 @@
     id: number;
     name: string;
     rev: number;
+    priority: number;
     data: { entries: Record<string, Entry> };
   }
 
@@ -157,6 +159,14 @@
     } catch (e) {
       app.toast(errText(e), 'error');
     }
+  }
+
+  /** Saves the open book's priority (PRM-09). */
+  async function setPriority(raw: string) {
+    if (!book) return;
+    const n = Math.trunc(Number(raw));
+    if (!Number.isFinite(n) || n === book.priority) return;
+    if (await update({ priority: n })) book.priority = n;
   }
 
   async function renameBook() {
@@ -317,7 +327,7 @@
         <li class={{ on: book?.id === b.id }}>
           <label class="check" title="Use in every chat"><input type="checkbox" checked={active.includes(b.id)} onchange={(e) => toggleActive(b.id, e.currentTarget.checked)} /></label>
           <button class="link" onclick={() => open(b.id)}>{b.name}</button>
-          <span class="muted small">{b.entries} {b.entries === 1 ? 'entry' : 'entries'}</span>
+          <span class="muted small">{b.entries} {b.entries === 1 ? 'entry' : 'entries'}{b.priority ? `, priority ${b.priority}` : ''}</span>
           <span class="grow"></span>
           <a href={`/api/lorebooks/${b.id}/export`} download>Export</a>
           <button class="danger" onclick={() => deleteBook(b)}>Delete</button>
@@ -336,6 +346,10 @@
       <div class="row">
         <h2>{book.name}</h2>
         <button onclick={renameBook}>Rename</button>
+        <label class="priority" title="When the lore budget runs short, books with a higher priority keep their entries first.">
+          Priority
+          <input type="number" step="1" value={book.priority} onchange={(e) => setPriority(e.currentTarget.value)} />
+        </label>
         <span class="grow"></span>
         <input placeholder="Search entries" bind:value={filter} />
         <button onclick={newEntry}>Add entry</button>
@@ -423,6 +437,8 @@
   li.on { outline: 1px solid var(--accent); }
   li.off { opacity: 0.55; }
   .grow { flex: 1; }
+  .priority { display: flex; gap: 6px; align-items: center; }
+  .priority input { width: 6em; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .link { background: none; border: none; color: var(--text); padding: 0; cursor: pointer; font: inherit; text-align: left; display: flex; gap: 6px; flex-wrap: wrap; align-items: baseline; }
   .small { font-size: 12px; }

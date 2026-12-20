@@ -291,6 +291,9 @@ pub fn router(state: AppState) -> Router {
                 rt_store::books::MAX_BOOK_BYTES,
             )),
         )
+        .route("/api/lorebooks/attachments", get(books::attachments))
+        .route("/api/lorebooks/{id}/attach", post(books::attach))
+        .route("/api/chats/{id}/lorebooks", get(books::chat_books))
         .route("/api/lorebooks/{id}", get(books::get_one))
         .route(
             "/api/lorebooks/{id}/update",

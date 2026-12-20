@@ -8,8 +8,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use rt_core::settings::Scope;
-use rt_store::books::{self, BookPatch, BookSummary, BookView, PresetView};
-use serde::Deserialize;
+use rt_prompt::lore::{self, BookLink, BookScope, BookSource};
+use rt_store::books::{self, BookPatch, BookSummary, BookView, LinkMode, LinkView, PresetView};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
@@ -81,6 +82,9 @@ pub struct UpdateBody {
     pub op_id: String,
     pub base_rev: i64,
     pub name: Option<String>,
+    /// Higher priority books keep their entries first when the lore budget
+    /// is short.
+    pub priority: Option<i64>,
     /// Entries to add or replace, by uid.
     #[serde(default)]
     pub upsert: Map<String, Value>,
@@ -89,7 +93,8 @@ pub struct UpdateBody {
     pub delete: Vec<String>,
 }
 
-/// `POST /api/lorebooks/{id}/update`: rename and change entries.
+/// `POST /api/lorebooks/{id}/update`: rename, set the priority and change
+/// entries.
 pub async fn update(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): User,
@@ -112,12 +117,204 @@ pub async fn update(
                 b.base_rev,
                 &BookPatch {
                     name: b.name,
+                    priority: b.priority,
                     upsert: b.upsert,
                     delete: b.delete,
                 },
             )?;
             let rev = v.rev;
             Ok((json!({ "id": v.id, "rev": rev }), Some(rev)))
+        },
+    )
+    .await
+}
+
+/// A book as one chat sees it (PRM-09).
+#[derive(Debug, Clone, Serialize)]
+pub struct ChatBook {
+    pub id: i64,
+    pub name: String,
+    /// The priority in this chat: the narrowest attachment that sets one,
+    /// else the book's own.
+    pub priority: i64,
+    /// What brings the book in: `global`, `character:<id>`, `group:<id>`
+    /// or `chat`.
+    pub source: String,
+    /// `false` when this chat turned the book off.
+    pub active: bool,
+    #[serde(skip)]
+    pub data: String,
+}
+
+/// The books that apply to a chat, highest priority first: `globals` (the
+/// `lorebooks` setting) and the books attached to its characters, its
+/// group or the chat, with the ones the chat turned off marked inactive.
+pub fn for_chat(
+    c: &rt_store::rusqlite::Connection,
+    user_id: i64,
+    chat_id: i64,
+    globals: &[i64],
+) -> rt_store::Result<Vec<ChatBook>> {
+    let scopes = books::chat_scopes(c, user_id, chat_id)?;
+    let links: Vec<BookLink> = books::links_for_chat(c, user_id, &scopes)?
+        .iter()
+        .filter_map(|l| {
+            Some(BookLink {
+                book: l.lorebook_id,
+                scope: match l.scope {
+                    Scope::Character(id) => BookScope::Character(id),
+                    Scope::Group(id) => BookScope::Group(id),
+                    Scope::Chat(id) => BookScope::Chat(id),
+                    _ => return None,
+                },
+                on: l.mode == LinkMode::On,
+                priority: l.priority,
+            })
+        })
+        .collect();
+    let mut ids: Vec<i64> = globals.to_vec();
+    ids.extend(links.iter().map(|l| l.book));
+    ids.sort_unstable();
+    ids.dedup();
+    // Trashed and missing books drop out here.
+    let rows = books::book_rows(c, user_id, &ids)?;
+    let globals: Vec<i64> = globals
+        .iter()
+        .copied()
+        .filter(|g| rows.iter().any(|r| r.0 == *g))
+        .collect();
+    let resolved = lore::resolve_books(
+        &globals,
+        &links,
+        &|id| rows.iter().find(|r| r.0 == id).map_or(0, |r| r.2),
+        &lore::ChatScopes {
+            chat: scopes.chat_id,
+            group: scopes.group_id,
+            characters: scopes.characters,
+        },
+    );
+    Ok(resolved
+        .into_iter()
+        .filter_map(|b| {
+            let (_, name, _, data) = rows.iter().find(|r| r.0 == b.book)?;
+            Some(ChatBook {
+                id: b.book,
+                name: name.clone(),
+                priority: b.priority,
+                source: match b.source {
+                    BookSource::Global => "global".into(),
+                    BookSource::Character(id) => format!("character:{id}"),
+                    BookSource::Group(id) => format!("group:{id}"),
+                    BookSource::Chat => "chat".into(),
+                },
+                active: b.active,
+                data: data.clone(),
+            })
+        })
+        .collect())
+}
+
+/// `GET /api/chats/{id}/lorebooks`: the books this chat uses and the ones
+/// it turned off, highest priority first. Global books are the `lorebooks`
+/// setting as this chat resolves it.
+pub async fn chat_books(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(chat_id): Path<i64>,
+) -> ApiResult<Json<Vec<ChatBook>>> {
+    Ok(Json(
+        state
+            .store
+            .read(move |c| {
+                let scopes = books::chat_scopes(c, user.id, chat_id)?;
+                let mut walk = vec![Scope::User];
+                walk.extend(scopes.characters.first().map(|id| Scope::Character(*id)));
+                walk.push(Scope::Chat(chat_id));
+                let globals: Vec<i64> = rt_store::settings::resolve(c, user.id, &walk)?
+                    .get("lorebooks")
+                    .and_then(|r| r.value.as_array())
+                    .map(|a| a.iter().filter_map(Value::as_i64).collect())
+                    .unwrap_or_default();
+                for_chat(c, user.id, chat_id, &globals)
+            })
+            .await?,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AttachmentParams {
+    /// `character:<id>`, `group:<id>` or `chat:<id>`.
+    pub scope: Option<Scope>,
+    pub book: Option<i64>,
+}
+
+/// `GET /api/lorebooks/attachments?scope=chat:5` or `?book=3`: the books
+/// attached to (or turned off in) a scope, or everywhere a book is
+/// attached.
+pub async fn attachments(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Query(p): Query<AttachmentParams>,
+) -> ApiResult<Json<Vec<LinkView>>> {
+    let list = match (p.scope, p.book) {
+        (Some(scope), None) => {
+            state
+                .store
+                .read(move |c| books::links_for_scope(c, user.id, scope))
+                .await?
+        }
+        (None, Some(book)) => {
+            state
+                .store
+                .read(move |c| books::links_for_book(c, user.id, book))
+                .await?
+        }
+        _ => {
+            return Err(ApiError::bad_request(
+                "Give either scope (character:<id>, group:<id> or chat:<id>) or book (a lorebook id).",
+            ));
+        }
+    };
+    Ok(Json(list))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AttachBody {
+    pub op_id: String,
+    /// `character:<id>`, `group:<id>` or `chat:<id>`.
+    pub scope: Scope,
+    /// The attachment's revision as last seen; 0 when there is none yet.
+    #[serde(default)]
+    pub base_rev: i64,
+    /// `on` attaches, `off` turns the book off in a chat, `none` detaches.
+    pub mode: String,
+    /// Replaces the book's own priority in this scope.
+    pub priority: Option<i64>,
+}
+
+/// `POST /api/lorebooks/{id}/attach {op_id, scope, base_rev, mode,
+/// priority?}`: attaches a book to a character, group or chat, turns it
+/// off in a chat or detaches it. The whole attachment is set: leaving
+/// `priority` out clears it.
+pub async fn attach(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<AttachBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("lorebook/{id}/attach/{}", b.scope),
+        move |tx| {
+            let mode = LinkMode::parse(&b.mode)?;
+            let v = books::set_link(tx, uid, id, b.scope, b.base_rev, mode, b.priority)?;
+            let rev = v.rev;
+            Ok((v, Some(rev)))
         },
     )
     .await
