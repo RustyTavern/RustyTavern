@@ -20,6 +20,8 @@
         return import('./pages/EndpointsPage.svelte');
       case 'connections':
         return import('./pages/ConnectionsPage.svelte');
+      case 'tags':
+        return import('./library/TagsPage.svelte');
       case 'world_info':
         return import('./settings/WorldInfoPage.svelte');
       case 'generation':

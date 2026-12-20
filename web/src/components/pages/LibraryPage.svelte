@@ -50,7 +50,7 @@
     if (allTags) return tagList;
     const top = tagList.slice(0, TAGS_SHOWN);
     // A chosen tag stays visible even when it is not among the most used.
-    for (const id of filter.tags) {
+    for (const id of [...filter.tags, ...(filter.notTags ?? [])]) {
       const t = tagById.get(id);
       if (t && !top.includes(t)) top.push(t);
     }
@@ -59,8 +59,23 @@
   const columns = $derived(Math.max(2, Math.floor((width - 16) / 168)));
   const rows = $derived(chunk(shown, columns));
 
+  // A chip cycles: show only these, then hide these, then off.
   function toggleTag(t: TagInfo) {
-    filter.tags = filter.tags.includes(t.id) ? filter.tags.filter((x) => x !== t.id) : [...filter.tags, t.id];
+    filter.notTags ??= [];
+    if (filter.tags.includes(t.id)) {
+      filter.tags = filter.tags.filter((x) => x !== t.id);
+      filter.notTags = [...filter.notTags, t.id];
+    } else if (filter.notTags.includes(t.id)) {
+      filter.notTags = filter.notTags.filter((x) => x !== t.id);
+    } else {
+      filter.tags = [...filter.tags, t.id];
+    }
+  }
+
+  function chipState(t: TagInfo): 'on' | 'off' | '' {
+    if (filter.tags.includes(t.id)) return 'on';
+    if (filter.notTags?.includes(t.id)) return 'off';
+    return '';
   }
 
   function clear() {
@@ -164,9 +179,10 @@
     <div class="tags" aria-label="Filter by tag">
       {#each visibleTags as t (t.id)}
         <button
-          class={{ chip: true, on: filter.tags.includes(t.id) }}
+          class={['chip', chipState(t)]}
           style:--chip={t.color ?? undefined}
-          aria-pressed={filter.tags.includes(t.id)}
+          aria-pressed={chipState(t) === 'on' ? 'true' : chipState(t) === 'off' ? 'mixed' : 'false'}
+          title={chipState(t) === 'on' ? 'Showing only these. Click to hide them instead.' : chipState(t) === 'off' ? 'Hiding these. Click to clear.' : 'Click to show only these.'}
           onclick={() => toggleTag(t)}
         >
           {#if t.kind === 'folder'}<span aria-label="folder">▸</span>{/if}
@@ -177,13 +193,14 @@
       {#if tagList.length > TAGS_SHOWN}
         <button class="link" onclick={() => (allTags = !allTags)}>{allTags ? 'Fewer tags' : `All ${tagList.length} tags`}</button>
       {/if}
+      <button class="link" onclick={() => app.open({ kind: 'tags' })}>Manage tags</button>
     </div>
   {/if}
 
   <div class="count muted">
     {#if library.loaded}
       {shown.length === library.characters.length ? `${shown.length.toLocaleString()} characters` : `${shown.length.toLocaleString()} of ${library.characters.length.toLocaleString()}`}
-      {#if filter.q || filter.tags.length || filter.favorites}<button class="link" onclick={clear}>Clear filters</button>{/if}
+      {#if filter.q || filter.tags.length || filter.notTags?.length || filter.favorites}<button class="link" onclick={clear}>Clear filters</button>{/if}
     {/if}
   </div>
 
@@ -234,6 +251,7 @@
   .tags { display: flex; gap: 4px; padding: 0 8px 6px; flex-wrap: wrap; flex: none; max-height: 30vh; overflow-y: auto; }
   .chip { font-size: 12px; padding: 2px 8px; border-radius: 12px; border: 1px solid var(--chip, var(--border)); background: none; }
   .chip.on { background: var(--chip, var(--accent)); color: var(--bg); }
+  .chip.off { text-decoration: line-through; opacity: 0.7; }
   .chip .n { opacity: 0.6; margin-left: 2px; }
   .link { background: none; border: none; color: var(--accent); font-size: 12px; cursor: pointer; padding: 0 4px; }
   .count { padding: 0 10px 6px; font-size: 12px; flex: none; }
