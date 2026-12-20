@@ -33,9 +33,8 @@ use servo::{
     AlertDialog, ConfirmDialog, CreateNewWebViewRequest, DevicePoint, EmbedderControl,
     EventLoopWaker, FilePicker, ImeEvent, InputEvent, LoadStatus, MouseButtonAction,
     MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent, NavigationRequest, Opts,
-    RenderingContext, SelectElement, SelectElementOptionOrOptgroup, Servo, ServoBuilder,
-    SimpleDialog, Theme, WebView, WebViewBuilder, WebViewDelegate, WebViewPoint, WheelEvent,
-    WindowRenderingContext,
+    RenderingContext, SelectElement, Servo, ServoBuilder, SimpleDialog, Theme, WebView,
+    WebViewBuilder, WebViewDelegate, WebViewPoint, WheelEvent, WindowRenderingContext,
 };
 use url::Url;
 use winit::application::ApplicationHandler;
@@ -509,6 +508,7 @@ impl Shell {
         #[cfg(windows)]
         {
             let mut select = select;
+            use servo::SelectElementOptionOrOptgroup;
             let selected = select.selected_options();
             // Each menu entry, with the option id it stands for (none for
             // group headers and separators).
