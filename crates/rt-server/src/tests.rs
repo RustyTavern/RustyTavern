@@ -590,3 +590,159 @@ async fn maintenance_pass_runs_cleanly() {
         "idle database is not copied again"
     );
 }
+
+/// A tiny HTTP server on 127.0.0.1 standing in for a model backend.
+async fn backend() -> std::net::SocketAddr {
+    use axum::response::Redirect;
+    let app = Router::new()
+        .route("/ok", axum::routing::get(|| async { "pong" }))
+        .route(
+            "/redir",
+            axum::routing::get(|| async { Redirect::temporary("http://169.254.169.254/") }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    addr
+}
+
+#[tokio::test]
+async fn outgoing_requests_need_approval_and_are_pinned() {
+    let h = harness(AuthMode::Local).await;
+    let addr = backend().await;
+    let url = format!("http://{addr}/ok");
+    let state = AppState::new(h.store.clone(), AuthMode::Local);
+    let admin = h
+        .store
+        .read(|c| users::by_handle(c, LOCAL_USER))
+        .await
+        .unwrap()
+        .unwrap();
+
+    let err = net::guard(&state, &admin, &url).await.err().unwrap();
+    assert_eq!(err.error, "endpoint_not_approved");
+    assert_eq!(err.details.unwrap()["origin"], format!("http://{addr}"));
+
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/endpoints/approve",
+            serde_json::json!({"op_id": "op-approve-1", "url": url}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+
+    let g = net::guard(&state, &admin, &url).await.unwrap();
+    let body = g
+        .client
+        .get(g.url.clone())
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(body, "pong");
+
+    // Redirects are returned, never followed (here: to cloud metadata).
+    let g = net::guard(&state, &admin, &format!("http://{addr}/redir"))
+        .await
+        .unwrap();
+    let res = g.client.get(g.url.clone()).send().await.unwrap();
+    assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
+
+    let (_, _, j) = send(&h.app, get("/api/endpoints", None)).await;
+    assert_eq!(j[0]["by_admin"], true);
+}
+
+#[tokio::test]
+async fn link_local_is_never_allowed() {
+    let h = harness(AuthMode::Local).await;
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/endpoints/approve",
+            serde_json::json!({"op_id": "op-approve-2", "url": "http://169.254.169.254/latest/meta-data"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(j["error"], "endpoint_forbidden");
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/endpoints/approve",
+            serde_json::json!({"op_id": "op-approve-3", "url": "file:///etc/passwd"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+}
+
+#[tokio::test]
+async fn non_admins_cannot_reach_internal_addresses() {
+    let h = harness(AuthMode::Required).await;
+    add_user(&h.store, "rin", "pw").await;
+    let (_, cookie) = login(&h.app, "rin", "pw").await;
+    let cookie = cookie.unwrap();
+    let addr = backend().await;
+
+    let (s, _, j) = send(
+        &h.app,
+        post_json(
+            "/api/endpoints/approve",
+            serde_json::json!({"op_id": "op-approve-4", "url": format!("http://{addr}/")}),
+            true,
+            Some(&cookie),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(j["error"], "endpoint_internal");
+
+    let (s, _, j) = send(
+        &h.app,
+        post_json(
+            "/api/endpoints/approve",
+            serde_json::json!({"op_id": "op-approve-5", "url": "https://example.com/", "all_users": true}),
+            true,
+            Some(&cookie),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(j["error"], "admin_required");
+
+    // A public-looking name the user approved that resolves to this machine
+    // is caught when the request is made.
+    let rin = h
+        .store
+        .read(|c| users::by_handle(c, "rin"))
+        .await
+        .unwrap()
+        .unwrap();
+    let origin = format!("http://localhost:{}", addr.port());
+    let rin_id = rin.id;
+    let o = origin.clone();
+    h.store
+        .write(Durability::Full, move |tx| {
+            rt_store::endpoints::approve(tx, &o, Some(rin_id), rin_id, false)
+        })
+        .await
+        .unwrap();
+    let state = AppState::new(h.store.clone(), AuthMode::Required);
+    let err = net::guard(&state, &rin, &format!("{origin}/ok"))
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(err.error, "endpoint_internal");
+}
+
+#[tokio::test]
+async fn responses_carry_security_headers() {
+    let h = harness(AuthMode::Local).await;
+    let (_, headers, _) = send(&h.app, get("/api/health", None)).await;
+    assert_eq!(headers[header::REFERRER_POLICY], "no-referrer");
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+}

@@ -5,6 +5,7 @@
 pub mod auth;
 pub mod error;
 pub mod events;
+pub mod net;
 pub mod settings;
 pub mod trash;
 
@@ -108,6 +109,9 @@ pub fn router(state: AppState) -> Router {
             get(settings::get_scope).post(settings::set),
         )
         .route("/api/settings/resolve", get(settings::resolve))
+        .route("/api/endpoints", get(net::list))
+        .route("/api/endpoints/approve", post(net::approve))
+        .route("/api/endpoints/revoke", post(net::revoke))
         .route("/api/trash", get(trash::list))
         .route("/api/trash/delete", post(trash::delete))
         .route("/api/trash/restore", post(trash::restore))
@@ -123,7 +127,32 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(health))
         .merge(api)
+        .layer(middleware::from_fn(security_headers))
         .with_state(state)
+}
+
+/// Headers on every response. `no-referrer` keeps chat and character URLs
+/// from leaking to sites a link in a message points to.
+async fn security_headers(
+    req: axum::extract::Request,
+    next: middleware::Next,
+) -> axum::response::Response {
+    use axum::http::{HeaderValue, header};
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("SAMEORIGIN"),
+    );
+    res
 }
 
 async fn health() -> Json<Health> {
