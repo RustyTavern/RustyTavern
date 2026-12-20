@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import MessageBody from './MessageBody.svelte';
 
   let { text, streaming = false }: { text: string; streaming?: boolean } = $props();
@@ -11,7 +12,7 @@
 </script>
 
 <details class="reasoning" {open} ontoggle={(e) => (userOpen = (e.currentTarget as HTMLDetailsElement).open)}>
-  <summary>{streaming ? 'Thinking…' : 'Thought'} <span class="muted">({words} words)</span></summary>
+  <summary>{streaming ? t('chat.reasoning.thinking') : t('chat.reasoning.thought')} <span class="muted">{t('chat.reasoning.words', { count: words })}</span></summary>
   {#if open}
     <div class="body"><MessageBody {text} {streaming} /></div>
   {/if}

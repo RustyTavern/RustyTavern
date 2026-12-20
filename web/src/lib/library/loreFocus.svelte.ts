@@ -6,6 +6,7 @@
 
 import type { LoreUse } from '../api/types';
 import { app } from '../app.svelte';
+import { t } from '../i18n/index.svelte';
 
 interface Wanted {
   id: number;
@@ -34,10 +35,11 @@ export function openLoreEntry(u: LoreUse): void {
 export function loreReason(u: LoreUse): string {
   switch (u.why) {
     case 'constant':
-      return 'always on';
+      return t('chat.lore.why.constant');
     case 'recursion':
-      return u.via ? `triggered by ${u.via}${u.key ? ` (keyword "${u.key}")` : ''}` : `triggered by another entry${u.key ? ` (keyword "${u.key}")` : ''}`;
+      if (u.via) return u.key ? t('chat.lore.why.viaKeyword', { via: u.via, key: u.key }) : t('chat.lore.why.via', { via: u.via });
+      return u.key ? t('chat.lore.why.anotherKeyword', { key: u.key }) : t('chat.lore.why.another');
     default:
-      return u.key ? `keyword "${u.key}"` : 'keyword';
+      return u.key ? t('chat.lore.why.keywordNamed', { key: u.key }) : t('chat.lore.why.keyword');
   }
 }

@@ -5,6 +5,7 @@
   import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
   import { completion, findCommand, isCommand, suggest, type CommandSpec } from '../../lib/chat/commands';
   import { queue } from '../../lib/chat/generation.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
   import LiveTextarea from './LiveTextarea.svelte';
 
   interface Props {
@@ -70,15 +71,15 @@
     box?.focus();
   }
 
-  async function run(t: string) {
+  async function run(line: string) {
     if (running) return;
     running = true;
     commandError = null;
     try {
-      const failed = await oncommand(t);
+      const failed = await oncommand(line);
       if (failed) {
         commandError = failed;
-      } else if (text.trim() === t) {
+      } else if (text.trim() === line) {
         text = '';
         clearDraft(draftKey);
       }
@@ -102,18 +103,18 @@
   let box: LiveTextarea | undefined = $state();
 
   function send() {
-    const t = text.trim();
-    if (!t) {
+    const line = text.trim();
+    if (!line) {
       if (busy) return;
       ongenerate('new');
       return;
     }
     // A command is never sent as a message: it runs, or it says why not.
-    if (isCommand(t)) {
-      void run(t);
+    if (isCommand(line)) {
+      void run(line);
       return;
     }
-    onsend(t);
+    onsend(line);
     text = '';
     clearDraft(draftKey);
   }
@@ -159,12 +160,12 @@
 {#if commandError}
   <div class="command-error error" role="alert">
     <span>{commandError}</span>
-    <button class="icon" aria-label="Dismiss" onclick={() => (commandError = null)}>✕</button>
+    <button class="icon" aria-label={t('common.action.dismiss')} onclick={() => (commandError = null)}>✕</button>
   </div>
 {/if}
 <div class="composer">
   {#if listed}
-    <ul class="commands" role="listbox" aria-label="Commands">
+    <ul class="commands" role="listbox" aria-label={t('chat.composer.commands')}>
       {#each listed as c, i (c.name)}
         <li role="option" aria-selected={i === picked}>
           <!-- Keeps the keyboard up on a phone: the box does not lose focus to the tap. -->
@@ -176,31 +177,31 @@
       {/each}
     </ul>
   {:else if commands !== null}
-    <div class="commands none muted" role="status">No command starts with {text}. Type /help to see them all.</div>
+    <div class="commands none muted" role="status">{t('chat.composer.noMatch', { text })}</div>
   {/if}
   <div class="menu-wrap">
-    <button class="icon" aria-label="More actions" aria-expanded={menu} onclick={() => (menu = !menu)}>⋯</button>
+    <button class="icon" aria-label={t('chat.composer.more')} aria-expanded={menu} onclick={() => (menu = !menu)}>⋯</button>
     {#if menu}
       <div class="menu" role="menu" {@attach closable(() => (menu = false))}>
-        <button role="menuitem" onclick={() => ((menu = false), ongenerate('continue'))}>Continue the last reply</button>
-        <button role="menuitem" onclick={() => ((menu = false), ongenerate('impersonate'))}>Write my reply for me</button>
-        <button role="menuitem" onclick={() => ((menu = false), oninspect())}>See and edit the prompt…</button>
-        <button role="menuitem" onclick={() => ((menu = false), onquickreplies())}>Quick replies…</button>
-        <button role="menuitem" onclick={() => ((menu = false), void run('/help'))}>Slash commands…</button>
+        <button role="menuitem" onclick={() => ((menu = false), ongenerate('continue'))}>{t('chat.composer.continue')}</button>
+        <button role="menuitem" onclick={() => ((menu = false), ongenerate('impersonate'))}>{t('chat.composer.impersonate')}</button>
+        <button role="menuitem" onclick={() => ((menu = false), oninspect())}>{t('chat.composer.inspect')}</button>
+        <button role="menuitem" onclick={() => ((menu = false), onquickreplies())}>{t('chat.composer.quickReplies')}</button>
+        <button role="menuitem" onclick={() => ((menu = false), void run('/help'))}>{t('chat.composer.slashCommands')}</button>
       </div>
     {/if}
   </div>
   <LiveTextarea
     bind:this={box}
     bind:value={text}
-    placeholder={restored ? 'Message, or / for commands' : 'Message'}
+    placeholder={restored ? t('chat.composer.placeholder') : t('chat.composer.placeholderLoading')}
     oninput={(v) => ((commandError = null), saveDraft(draftKey, v))}
     onkeydown={keydown}
   />
   {#if busy && !text.trim()}
-    <button class="danger send" onclick={onstop}>Stop</button>
+    <button class="danger send" onclick={onstop}>{t('chat.composer.stop')}</button>
   {:else}
-    <button class="primary send" disabled={running} onclick={send}>{!text.trim() ? 'Reply' : isCommand(text) ? 'Run' : 'Send'}</button>
+    <button class="primary send" disabled={running} onclick={send}>{!text.trim() ? t('chat.composer.reply') : isCommand(text) ? t('chat.composer.run') : t('chat.composer.send')}</button>
   {/if}
 </div>
 

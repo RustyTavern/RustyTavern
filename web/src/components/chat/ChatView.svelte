@@ -10,6 +10,7 @@
   import type { Button } from '../../lib/chat/quickReplies';
   import { ChatQuickReplies } from '../../lib/chat/quickReplies.svelte';
   import { search } from '../../lib/chat/search.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
   import VirtualList from '../ui/VirtualList.svelte';
   import CommandHelp from './CommandHelp.svelte';
   import Composer from './Composer.svelte';
@@ -83,8 +84,8 @@
       if (!(await chat.loadOlder())) break;
     }
     if (!chat.messages.some((m) => m.id === messageId)) {
-      app.toast('That message is on another branch of this chat.', 'info', {
-        label: 'Switch to it',
+      app.toast(t('chat.view.otherBranch'), 'info', {
+        label: t('chat.view.switchToIt'),
         run: () => void chat.goTo(messageId).then(() => search.jump(id, messageId)),
       });
       return;
@@ -161,7 +162,7 @@
   function lastReply(): Message {
     const last = chat.messages[chat.messages.length - 1];
     if (!last || last.author_kind !== 'character' || last.status === 'streaming' || last.status === 'queued') {
-      throw new Error('The last message is not a finished reply, so there is nothing to swipe or write again.');
+      throw new Error(t('terms.swipe.notReply'));
     }
     return last;
   }
@@ -180,24 +181,24 @@
       }
       const index = to === 'left' ? last.active_swipe - 1 : to.index;
       if (index < 0 || index >= last.swipe_count) {
-        throw new Error(to === 'left' ? 'This is already the first swipe.' : `The last reply has ${last.swipe_count} ${last.swipe_count === 1 ? 'swipe' : 'swipes'}; pick a number from 1 to ${last.swipe_count}.`);
+        throw new Error(to === 'left' ? t('terms.swipe.first') : t('terms.swipe.range', { count: last.swipe_count }));
       }
       return chat.selectSwipe(last, index);
     },
     async stop() {
-      if (!gen) throw new Error('No reply is being written right now.');
+      if (!gen) throw new Error(t('chat.view.nothingWriting'));
       await queue.cancel(gen);
     },
     async persona(name) {
       if (name === null) {
         await chat.setSetting('persona', null);
-        app.toast('Speaking as your default persona in this chat.');
+        app.toast(t('chat.view.personaDefault'));
         return;
       }
       const found = matchPersona(await http.get<{ id: number; name: string }[]>('/api/personas'), name);
       if (typeof found === 'string') throw new Error(found);
       await chat.setSetting('persona', found.id);
-      app.toast(`Speaking as ${found.name} in this chat.`);
+      app.toast(t('chat.view.personaSet', { name: found.name }));
     },
     async sendAs(who, text) {
       const sent = chat.sendAs(who, text);
@@ -231,21 +232,21 @@
 <div class="chat">
   <div class="bar">
     <span class="title">{chat.activeMembers.map((m) => m.name).join(", ")}</span>
-    <button class="icon" onclick={() => (showMembers = true)} aria-label="Characters in this chat">
-      {group ? `${chat.activeMembers.length} members` : 'Characters'}
+    <button class="icon" onclick={() => (showMembers = true)} aria-label={t('chat.view.charactersHint')}>
+      {group ? t('chat.view.members', { count: chat.activeMembers.length }) : t('chat.view.characters')}
     </button>
     <ChatMenu {chat} />
   </div>
   {#if chat.error}
     <div class="banner err" role="alert">
       {chat.error}
-      <button class="icon" onclick={() => ((chat.error = null), chat.reload())}>Retry</button>
+      <button class="icon" onclick={() => ((chat.error = null), chat.reload())}>{t('chat.view.retry')}</button>
     </div>
   {/if}
 
   <div class="list">
     {#if chat.loading && chat.messages.length === 0}
-      <p class="muted pad">Loading chat…</p>
+      <p class="muted pad">{t('chat.view.loading')}</p>
     {:else}
       <VirtualList
         bind:this={list}
@@ -274,33 +275,33 @@
               {#if p.failed}
                 <div class="error small">
                   {p.failed}
-                  <button class="icon" onclick={() => chat.dropPending(p.op_id)}>Discard</button>
+                  <button class="icon" onclick={() => chat.dropPending(p.op_id)}>{t('chat.view.discard')}</button>
                 </div>
               {:else}
-                <div class="muted small">Sending…{app.conn !== 'open' ? ' (will send when the server is reachable)' : ''}</div>
+                <div class="muted small">{app.conn !== 'open' ? t('chat.view.sendingOffline') : t('chat.view.sending')}</div>
               {/if}
             </div>
           {/each}
           <TypingIndicator names={chat.typing} />
           {#if gen && gen.status === 'queued'}
             <div class="queued muted">
-              {queue.ahead(gen) === 0 ? 'Starting the reply…' : `Waiting for ${queue.ahead(gen)} other ${queue.ahead(gen) === 1 ? 'reply' : 'replies'} to finish first.`}
-              {#if queue.ahead(gen) > 0}<button class="icon" onclick={() => queue.move(gen)}>Run next</button>{/if}
+              {queue.ahead(gen) === 0 ? t('chat.view.starting') : t('chat.view.waiting', { count: queue.ahead(gen) })}
+              {#if queue.ahead(gen) > 0}<button class="icon" onclick={() => queue.move(gen)}>{t('chat.view.runNext')}</button>{/if}
             </div>
           {/if}
           {#if chat.messages[chat.messages.length - 1]?.status === 'interrupted'}
             <div class="interrupted">
-              The last reply was cut off when the server stopped.
-              <button onclick={() => ask('continue')}>Continue</button>
-              <button onclick={() => ask('swipe')}>Regenerate</button>
+              {t('chat.view.interrupted')}
+              <button onclick={() => ask('continue')}>{t('chat.view.continue')}</button>
+              <button onclick={() => ask('swipe')}>{t('chat.view.regenerate')}</button>
             </div>
           {/if}
         {/snippet}
       </VirtualList>
     {/if}
-    {#if chat.hasMore && chat.loadingOlder}<div class="older muted">Loading older messages…</div>{/if}
+    {#if chat.hasMore && chat.loadingOlder}<div class="older muted">{t('chat.view.loadingOlder')}</div>{/if}
     {#if !atBottom}
-      <button class="jump" aria-label="Jump to the newest message" onclick={() => list?.scrollToBottom()}>↓</button>
+      <button class="jump" aria-label={t('chat.view.jumpNewest')} onclick={() => list?.scrollToBottom()}>↓</button>
     {/if}
   </div>
 
@@ -311,23 +312,23 @@
       {#if chat.genError}
         <div class="gen-error error" role="alert">
           {chat.genError}
-          {#if /connection/i.test(chat.genError)}<button onclick={() => app.open({ kind: 'connections' })}>Open Connections</button>{/if}
-          <button class="icon" aria-label="Dismiss" onclick={() => (chat.genError = null)}>✕</button>
+          {#if /connection/i.test(chat.genError)}<button onclick={() => app.open({ kind: 'connections' })}>{t('chat.view.openConnections')}</button>{/if}
+          <button class="icon" aria-label={t('common.action.dismiss')} onclick={() => (chat.genError = null)}>✕</button>
         </div>
       {/if}
       {#if group}
-        <div class="speakers" aria-label="Group controls">
-          <span class="muted">Next reply from</span>
+        <div class="speakers" aria-label={t('chat.group.label')}>
+          <span class="muted">{t('chat.group.nextFrom')}</span>
           {#each speakers as m (m.character_id)}
-            <button class="chip" disabled={!!gen} onclick={() => ask('new', m.character_id)} title="Ask {m.name} to reply">{m.name}</button>
+            <button class="chip" disabled={!!gen} onclick={() => ask('new', m.character_id)} title={t('chat.group.askToReply', { name: m.name })}>{m.name}</button>
           {/each}
           <span class="spacer"></span>
-          <label class="muted">Write as
-            <select bind:value={writeAs} aria-label="Write the next message as">
-              <option value={null}>You</option>
+          <label class="muted">{t('chat.group.writeAs')}
+            <select bind:value={writeAs} aria-label={t('chat.group.writeAsLabel')}>
+              <option value={null}>{t('chat.group.you')}</option>
               {#each chat.activeMembers as m (m.character_id)}<option value={m.character_id}>{m.name}</option>{/each}
-              <option value="narrator">Narrator</option>
-              <option value="system">System note</option>
+              <option value="narrator">{t('chat.group.narrator')}</option>
+              <option value="system">{t('chat.group.system')}</option>
             </select>
           </label>
         </div>
@@ -358,18 +359,18 @@
   {#if conflict}
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="conflict-title">
       <div class="dialog">
-        <h2 id="conflict-title">Changed on another device</h2>
-        <p class="muted">This message was edited somewhere else after you started. Nothing was overwritten. Choose what to keep.</p>
+        <h2 id="conflict-title">{t('chat.conflict.title')}</h2>
+        <p class="muted">{t('chat.conflict.body')}</p>
         {#if conflict.theirs}
-          <h3>Their version</h3>
+          <h3>{t('chat.conflict.theirs')}</h3>
           <div class="cmp"><MessageBody text={textOf(conflict.theirs)} /></div>
         {/if}
-        <h3>Your version</h3>
+        <h3>{t('chat.conflict.mine')}</h3>
         <div class="cmp"><MessageBody text={conflict.mine} /></div>
         <div class="row">
-          <button onclick={() => chat.keepTheirs()}>Keep theirs</button>
-          <button class="primary" onclick={() => chat.keepMineAsSwipe()}>Keep mine as a new swipe</button>
-          <button onclick={() => navigator.clipboard?.writeText(conflict.mine)}>Copy mine</button>
+          <button onclick={() => chat.keepTheirs()}>{t('chat.conflict.keepTheirs')}</button>
+          <button class="primary" onclick={() => chat.keepMineAsSwipe()}>{t('terms.swipe.keepMine')}</button>
+          <button onclick={() => navigator.clipboard?.writeText(conflict.mine)}>{t('chat.conflict.copyMine')}</button>
         </div>
       </div>
     </div>
