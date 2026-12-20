@@ -77,6 +77,19 @@
   onMount(() => {
     loadList();
     user.load();
+    const stopSettings = user.follow();
+    const stopBooks = app.onAnyEvent((e) => {
+      if (e.kind !== 'lorebook') return;
+      void loadList();
+      const p = e.payload as { id: number };
+      // Another tab changed the open book: reload it unless an entry here
+      // has unsaved changes (saving then gets a conflict and reloads).
+      if (book && p.id === book.id && (e.rev ?? 0) > book.rev && !dirty) void open(book.id);
+    });
+    return () => {
+      stopSettings();
+      stopBooks();
+    };
   });
 
   async function update(body: Record<string, unknown>): Promise<boolean> {
