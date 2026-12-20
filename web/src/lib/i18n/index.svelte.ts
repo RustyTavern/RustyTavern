@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The UI string catalog (docs/i18n.md). Every piece of text the interface
+// shows comes from `t()`; user content and anything sent to a model never
+// does. The locale is rune state, so changing it rerenders every label.
+
+import { en } from './en';
+import { dateFormat, format, lookup, numberFormat, relativeFormat, type Params } from './format';
+import { pseudoCatalog } from './pseudo';
+import type { Args, DeepPartial, Key, Tree } from './types';
+
+export type { Key } from './types';
+
+export const SOURCE_LOCALE = 'en';
+export const PSEUDO_LOCALE = 'en-XA';
+
+/** Locales a person can pick. Others load on demand and fall back to English. */
+const loaders: Record<string, () => Promise<DeepPartial<typeof en>>> = {};
+
+export function availableLocales(): string[] {
+  return [SOURCE_LOCALE, ...Object.keys(loaders)];
+}
+
+const state = $state<{ locale: string; messages: Tree | undefined }>({ locale: SOURCE_LOCALE, messages: undefined });
+
+export function locale(): string {
+  return state.locale;
+}
+
+/**
+ * Switch the locale. Unknown locales stay on English. `en-XA` is the
+ * pseudo-locale for tests and layout checks.
+ */
+export async function setLocale(tag: string): Promise<void> {
+  if (tag === PSEUDO_LOCALE) {
+    state.messages = pseudoCatalog(en);
+    state.locale = tag;
+    return;
+  }
+  const load = loaders[tag];
+  state.messages = load ? ((await load()) as Tree) : undefined;
+  state.locale = load ? tag : SOURCE_LOCALE;
+}
+
+/** Pick the locale from a `?locale=` URL parameter, for e2e and layout checks. */
+export async function initLocale(search: string): Promise<void> {
+  const tag = new URLSearchParams(search).get('locale');
+  if (tag) await setLocale(tag);
+}
+
+const warned = new Set<string>();
+
+/** The text for a key in the current locale, falling back to English. */
+export function t<K extends Key>(key: K, ...args: Args<K>): string {
+  const msg = lookup(state.messages, key) ?? lookup(en, key);
+  if (msg === undefined) {
+    // Only reachable through a cast or a dynamic key; show the key so it gets noticed.
+    if (!warned.has(key)) {
+      warned.add(key);
+      console.warn(`i18n: no message for ${key}`);
+    }
+    return key;
+  }
+  return format(state.locale, msg, args[0] as Params | undefined);
+}
+
+/** Numbers and dates for the current locale. Use these, never toLocale*String(). */
+export const fmt = {
+  number: (n: number, opts?: Intl.NumberFormatOptions) => numberFormat(state.locale, opts).format(n),
+  date: (d: Date | number, opts: Intl.DateTimeFormatOptions = { dateStyle: 'medium' }) =>
+    dateFormat(state.locale, opts).format(d),
+  time: (d: Date | number, opts: Intl.DateTimeFormatOptions = { timeStyle: 'short' }) =>
+    dateFormat(state.locale, opts).format(d),
+  dateTime: (d: Date | number, opts: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }) =>
+    dateFormat(state.locale, opts).format(d),
+  /** "3 minutes ago", "in 2 days": the largest whole unit. */
+  relative: (d: Date | number, now: Date | number = Date.now()) => {
+    const secs = Math.round((Number(d) - Number(now)) / 1000);
+    const units: [Intl.RelativeTimeFormatUnit, number][] = [
+      ['year', 31_536_000],
+      ['month', 2_592_000],
+      ['week', 604_800],
+      ['day', 86_400],
+      ['hour', 3_600],
+      ['minute', 60],
+    ];
+    const rtf = relativeFormat(state.locale, { numeric: 'auto' });
+    for (const [unit, size] of units) {
+      if (Math.abs(secs) >= size) return rtf.format(Math.trunc(secs / size), unit);
+    }
+    return rtf.format(secs, 'second');
+  },
+};

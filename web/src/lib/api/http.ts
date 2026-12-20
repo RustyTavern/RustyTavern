@@ -4,6 +4,7 @@
 // stable code, so callers switch on `code`, never on message text.
 
 import type { ApiErrorBody, Outcome } from './types';
+import { t } from '../i18n/index.svelte';
 
 export const CSRF_HEADER = 'x-rt-csrf';
 export const DEVICE_HEADER = 'x-rt-device';
@@ -36,7 +37,7 @@ export class ApiError extends Error {
 /** The request never got an answer (offline, server down, connection dropped). */
 export class NetworkError extends Error {
   constructor(cause: unknown) {
-    super('Could not reach the RustyTavern server. Check the connection; your change is kept and will be sent again.');
+    super(t('common.error.network'));
     this.name = 'NetworkError';
     (this as { cause?: unknown }).cause = cause;
   }
