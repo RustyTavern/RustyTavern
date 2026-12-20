@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use futures_util::StreamExt;
 use rt_core::card::CardJson;
@@ -297,11 +297,24 @@ fn setting<'a>(req: &'a Value, key: &str) -> Option<&'a Value> {
     req.get("settings").and_then(|s| s.get(key))
 }
 
-fn format_from(v: Option<&Value>) -> Format {
-    match v {
-        Some(Value::String(name)) => Format::by_name(name).unwrap_or_default(),
+/// The instruct format for a job (PRM-02): a built-in or custom format by
+/// name, a whole format object, or `auto` (the default), which picks by
+/// the model name and falls back to plain.
+pub fn format_from(req: &Value, model: Option<&str>) -> Format {
+    let custom = |name: &str| {
+        setting(req, "instruct_templates")
+            .and_then(|t| t.get(name))
+            .and_then(|f| serde_json::from_value::<Format>(f.clone()).ok())
+    };
+    match setting(req, "instruct_format") {
+        Some(Value::String(name)) if name != "auto" => custom(name)
+            .or_else(|| Format::by_name(name))
+            .unwrap_or_default(),
         Some(obj @ Value::Object(_)) => serde_json::from_value(obj.clone()).unwrap_or_default(),
-        _ => Format::default(),
+        _ => model
+            .and_then(Format::detect)
+            .and_then(Format::by_name)
+            .unwrap_or_default(),
     }
 }
 
@@ -502,7 +515,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
     }
 
     let input = Input {
-        format: format_from(setting(req, "instruct_format")),
+        format: format_from(req, model.as_deref()),
         char_name: char_name.clone(),
         user_name,
         system_prompt: setting(req, "system_prompt")
@@ -622,6 +635,7 @@ pub const MAX_EDITED_PROMPT: usize = 8 << 20;
 const GEN_KEYS: &[&str] = &[
     "system_prompt",
     "instruct_format",
+    "instruct_templates",
     "max_tokens",
     "context_length",
     "samplers",
@@ -998,3 +1012,23 @@ pub async fn reorder(
 }
 
 pub type SharedEngine = Arc<Engine>;
+
+#[derive(Debug, Deserialize)]
+pub struct FormatsQuery {
+    pub model: Option<String>,
+}
+
+/// `GET /api/formats?model=`: the built-in instruct formats in full, and
+/// which one `auto` picks for a model.
+pub async fn formats(Query(q): Query<FormatsQuery>) -> Json<Value> {
+    let built_in: Vec<Format> = Format::BUILT_IN
+        .iter()
+        .filter_map(|n| Format::by_name(n))
+        .collect();
+    let auto = q
+        .model
+        .as_deref()
+        .and_then(Format::detect)
+        .unwrap_or("plain");
+    Json(json!({ "built_in": built_in, "auto": auto }))
+}
