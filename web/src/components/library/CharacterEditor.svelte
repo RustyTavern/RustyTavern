@@ -7,7 +7,7 @@
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http, newOpId, qs } from '../../lib/api/http';
   import type { CharacterView, EditCharacter, RestoreVersion, Rev, TrashTarget } from '../../lib/api/types';
-  import { REASONS, patch, rebase, strings, text, type Fields } from '../../lib/library/editor';
+  import { REASONS, patch, rebase, revert, strings, text, type Fields } from '../../lib/library/editor';
   import { avatarUrl, library } from '../../lib/library/library.svelte';
   import LorebookEditor from './LorebookEditor.svelte';
   import TagPicker from './TagPicker.svelte';
@@ -52,6 +52,16 @@
   onMount(() => {
     void library.ensure().catch(() => undefined);
     void load();
+    // Closing this tab with unsaved changes asks first; switching tabs keeps them.
+    return app.guards.add(`character:${id}`, {
+      dirty: () => dirty || !!extError,
+      save: async () => {
+        await save();
+        return !dirty && !conflicts.length;
+      },
+      discard,
+      what: () => text(draft, 'name') || 'This character',
+    });
   });
 
   async function fetchView(): Promise<CharacterView> {
@@ -60,7 +70,8 @@
 
   function take(v: CharacterView, fields: Fields) {
     view = v;
-    base = structuredClone(v.fields);
+    // `v` may be the reactive `view` itself (Discard), which structuredClone refuses.
+    base = $state.snapshot(v.fields) as Fields;
     draft = fields;
     extText = JSON.stringify(fields.extensions ?? {}, null, 2);
     extError = '';
@@ -105,13 +116,16 @@
       return;
     }
     saving = true;
-    const body: EditCharacter = { op_id: newOpId(), base_rev: view.rev, fields: changes as EditCharacter['fields'] };
+    const before = $state.snapshot(base) as Fields;
+    const sent = $state.snapshot(changes) as Fields;
+    const body: EditCharacter = { op_id: newOpId(), base_rev: view.rev, fields: sent as EditCharacter['fields'] };
     try {
       await http.post<Rev>(`/api/characters/${id}/update`, body);
       const v = await fetchView();
       take(v, structuredClone(v.fields));
       conflicts = [];
       void library.refresh(id);
+      app.toast('Saved.', 'info', { label: 'Undo', run: () => void undoSave(before, sent) });
     } catch (e) {
       if (e instanceof ApiError && e.code === 'conflict') {
         const found = await catchUp().catch(() => null);
@@ -124,6 +138,27 @@
       app.toast(errText(e), 'error');
     } finally {
       saving = false;
+    }
+  }
+
+  /** Puts the fields of a save back as they were, as a new version. */
+  async function undoSave(before: Fields, sent: Fields) {
+    if (!view) return;
+    const body: EditCharacter = { op_id: newOpId(), base_rev: view.rev, fields: revert(before, sent) as EditCharacter['fields'] };
+    try {
+      await http.post<Rev>(`/api/characters/${id}/update`, body);
+      // Unsaved edits made since stay on top.
+      const c = await catchUp();
+      if (c.length) conflicts = c;
+      void library.refresh(id);
+      app.toast('Undone. Both versions are in the history.');
+    } catch (e) {
+      app.toast(
+        e instanceof ApiError && e.code === 'conflict'
+          ? 'This character changed again since, so the save was not undone. Restore an older version from Versions instead.'
+          : errText(e),
+        'error',
+      );
     }
   }
 
@@ -172,7 +207,17 @@
   }
 
   function removeGreeting(i: number) {
+    const gone = greetings[i] ?? '';
     draft.alternate_greetings = greetings.filter((_, j) => j !== i);
+    if (!gone.trim()) return;
+    app.toast(`Greeting ${i + 2} removed.`, 'info', {
+      label: 'Undo',
+      run: () => {
+        const g = [...greetings];
+        g.splice(Math.min(i, g.length), 0, gone);
+        draft.alternate_greetings = g;
+      },
+    });
   }
 
   async function upload(e: Event) {

@@ -93,6 +93,14 @@ jobs:
           git init -q --object-format=sha256 .
           git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
           git checkout -q FETCH_HEAD
+      # aws-lc-sys records the short (8.3) form of its source path, and the
+      # short name a folder gets (AWS-LC~1 or ~2) depends on the order crates
+      # were unpacked in. A cache built with one order made every later run
+      # rebuild aws-lc-sys and what depends on it (about 40 s). Without short
+      # names the recorded path is the same on every runner.
+      - name: Stable paths for cached build scripts
+        if: runner.os == 'Windows'
+        run: fsutil behavior set disable8dot3 1
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
@@ -100,6 +108,9 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          # Leaves behind the Windows cache that holds the short paths.
+          key: ${{ runner.os == 'Windows' && 'long-paths' || '' }}
       - run: cargo test --workspace --locked
 
   docker:

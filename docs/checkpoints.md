@@ -54,6 +54,14 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] Restoring one archived image brings back the exact file (same hash).
 - [ ] Nothing was deleted that was not asked for: version history is complete.
 
+## Pairing a phone
+
+- [ ] With the server listening on the LAN (`--host 0.0.0.0`, every account with a password): Settings, Paired devices, Pair a phone shows a QR code whose address is this computer's LAN address.
+- [ ] Scanning it with the phone's camera opens RustyTavern signed in, with no password typed, and the desktop page says which device paired.
+- [ ] Scanning the same code again is refused with a note to make a new one.
+- [ ] Unpairing the phone from the desktop puts the phone on the login screen at its next action.
+- [ ] With the server on localhost only, the page explains how to listen on the LAN and shows no QR code.
+
 ## Each release
 
 - [ ] The desktop window opens with Servo, falls back to the system webview when Servo is missing, and the tray keeps the server running after the window closes.

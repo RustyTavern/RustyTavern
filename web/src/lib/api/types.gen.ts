@@ -113,6 +113,44 @@ export type ApproveEndpoint = { op_id: string, url: string, all_users: boolean, 
 
 export type RevokeEndpoint = { op_id: string, origin: string, all_users: boolean, };
 
+export type Device = { id: number, name: string, created_at: number, last_seen_at: number, 
+/**
+ * The device this request came from.
+ */
+current: boolean, };
+
+export type Reach = { 
+/**
+ * The server only listens on this computer, so no phone can open it.
+ */
+loopback_only: boolean, 
+/**
+ * Network addresses such as `http://192.168.1.20:8800`. May be empty.
+ */
+origins: Array<string>, };
+
+export type DeviceList = { devices: Array<Device>, reach: Reach, };
+
+export type PairingCode = { code: string, expires_at: number, 
+/**
+ * Seconds until it expires, by the server's clock.
+ */
+expires_in: number, reach: Reach, };
+
+export type ClaimPairing = { code: string, 
+/**
+ * What to call the device in the list.
+ */
+name: string, };
+
+export type RevokeDevice = { op_id: string, };
+
+export type DeviceEvent = { 
+/**
+ * `paired` or `revoked`.
+ */
+op: string, id: number, name?: string, };
+
 export type ChatKind = "solo" | "group";
 
 export type ChatSummary = { id: number, kind: ChatKind, group_id: number | null, title: string, rev: number, created_at: number, updated_at: number, members: Array<string>, message_count: number, last_preview: string | null, };
@@ -483,7 +521,7 @@ body: unknown, };
 
 export type Typing = { name: string, active: boolean, };
 
-export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "search" } | { "kind": "cleanup" };
+export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" };
 
 export type TabSet = { tabs: Array<TabTarget>, 
 /**

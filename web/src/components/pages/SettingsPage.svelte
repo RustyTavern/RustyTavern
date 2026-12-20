@@ -1,6 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
-  import ArchiveSection from '../library/ArchiveSection.svelte';
   import JsonlSection from './JsonlSection.svelte';
   import { app } from '../../lib/app.svelte';
   import { unread } from '../../lib/chat/unread.svelte';
@@ -123,12 +122,22 @@
 
   <JsonlSection />
 
-  {#if app.me?.admin}<ArchiveSection />{/if}
+  {#if app.me?.admin}
+    <section>
+      <h2>Server</h2>
+      <div class="row"><button onclick={() => app.open({ kind: 'admin' })}>Server administration…</button></div>
+      <p class="muted">Accounts, storage, backups, background work and the image archive.</p>
+    </section>
+  {/if}
 
   <section>
     <h2>Account</h2>
     <p>Signed in as <b>{app.me?.handle}</b>{app.me?.admin ? ' (administrator)' : ''}.</p>
-    <button onclick={() => app.logout()}>Log out</button>
+    <div class="row">
+      <button onclick={() => app.open({ kind: 'devices' })}>Paired devices…</button>
+      <button onclick={() => app.logout()}>Log out</button>
+    </div>
+    <p class="muted">Pair a phone by scanning a QR code, and unpair devices you no longer use. Logging out on a paired device unpairs it.</p>
   </section>
 </div>
 

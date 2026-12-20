@@ -10,7 +10,7 @@
   const chatView = $derived(target.kind === 'chat' ? import('./chat/ChatView.svelte') : null);
   const editor = $derived(target.kind === 'character' ? import('./library/CharacterEditor.svelte') : null);
   const libraryPage = $derived(target.kind === 'library' ? import('./pages/LibraryPage.svelte') : null);
-  const searchPage = $derived(target.kind === 'search' ? import('./pages/SearchPage.svelte') : target.kind === 'cleanup' ? import('./pages/CleanupPage.svelte') : null);
+  const searchPage = $derived(target.kind === 'search' ? import('./pages/SearchPage.svelte') : target.kind === 'cleanup' ? import('./pages/CleanupPage.svelte') : target.kind === 'admin' ? import('./pages/AdminPage.svelte') : null);
   const page = $derived.by(() => {
     switch (target.kind) {
       case 'settings':
@@ -19,6 +19,8 @@
         return import('./pages/TrashPage.svelte');
       case 'endpoints':
         return import('./pages/EndpointsPage.svelte');
+      case 'devices':
+        return import('./pages/DevicesPage.svelte');
       case 'connections':
         return import('./pages/ConnectionsPage.svelte');
       case 'inbox':

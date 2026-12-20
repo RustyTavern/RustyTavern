@@ -166,6 +166,16 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "jsonl_stale",
         sql: include_str!("../migrations/0029_jsonl_stale.sql"),
     },
+    Migration {
+        version: 30,
+        name: "settings_snapshots",
+        sql: include_str!("../migrations/0030_settings_snapshots.sql"),
+    },
+    Migration {
+        version: 31,
+        name: "devices",
+        sql: include_str!("../migrations/0031_devices.sql"),
+    },
 ];
 
 pub fn latest_version() -> u32 {

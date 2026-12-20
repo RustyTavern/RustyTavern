@@ -10,6 +10,7 @@ pub mod characters;
 pub mod chats;
 pub mod cleanup;
 pub mod connections;
+pub mod devices;
 pub mod drop;
 pub mod embed;
 pub mod error;
@@ -20,6 +21,7 @@ pub mod images;
 pub mod inbox;
 pub mod jsonl;
 pub mod net;
+pub mod safemode;
 pub mod search;
 pub mod settings;
 pub mod sources;
@@ -56,6 +58,11 @@ pub struct AppState {
     pub inbox_wake: std::sync::Arc<tokio::sync::Notify>,
     /// The embedding model, loaded (and downloaded) on first use.
     pub embedder: std::sync::Arc<embed::Embedder>,
+    /// Whether this start is in safe mode (SYS-11).
+    pub safe: safemode::SafeMode,
+    /// The address the server is bound to, for telling a phone where to
+    /// find it. `None` when the router runs without a socket (tests).
+    pub listen: Option<std::net::SocketAddr>,
 }
 
 impl AppState {
@@ -70,6 +77,8 @@ impl AppState {
             sites: Default::default(),
             inbox_wake: Default::default(),
             embedder: Default::default(),
+            safe: Default::default(),
+            listen: None,
         }
     }
 }
@@ -105,7 +114,9 @@ pub async fn maintain(state: &AppState) {
         .write(rt_store::Durability::Normal, |tx| {
             let events = rt_store::sync::prune(tx, EVENT_RETENTION_SECS)?;
             let ops = rt_store::sync::prune_ops(tx, OP_RETENTION_SECS)?;
-            let jobs = rt_store::settings::prune_ext_state(tx)? + rt_store::inbox::prune(tx)?;
+            let jobs = rt_store::settings::prune_ext_state(tx)?
+                + rt_store::inbox::prune(tx)?
+                + rt_store::devices::prune(tx, devices::IDLE_SECS)?;
             let (users, trashed) =
                 rt_store::trash::purge_expired(tx, rt_store::trash::RETENTION_SECS)?;
             Ok((events, ops + jobs, users, trashed))
@@ -128,6 +139,7 @@ pub async fn maintain(state: &AppState) {
 pub struct Health {
     pub status: &'static str,
     pub version: &'static str,
+    pub safe_mode: bool,
 }
 
 /// Builds the API router. Kept separate from `main` so tests can call it
@@ -137,6 +149,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/logout", post(auth::logout))
         .route("/api/auth/me", get(auth::me))
+        .route("/api/auth/pair", post(devices::claim))
+        .route("/api/devices", get(devices::list))
+        .route("/api/devices/pair", post(devices::pair))
+        .route("/api/devices/{id}/revoke", post(devices::revoke))
         .route("/api/sync", get(events::catch_up))
         .route("/api/events", get(events::stream))
         .route(
@@ -148,6 +164,16 @@ pub fn router(state: AppState) -> Router {
             "/api/quick-replies/import",
             post(settings::import_quick_replies),
         )
+        .route(
+            "/api/settings/snapshots",
+            get(safemode::list_snapshots).post(safemode::take_snapshot),
+        )
+        .route(
+            "/api/settings/snapshots/{id}/restore",
+            post(safemode::restore_snapshot),
+        )
+        .route("/api/safe-mode", get(safemode::status))
+        .route("/api/safe-mode/leave", post(safemode::leave))
         .route("/api/endpoints", get(net::list))
         .route("/api/endpoints/approve", post(net::approve))
         .route("/api/endpoints/revoke", post(net::revoke))
@@ -366,10 +392,11 @@ async fn security_headers(
     res
 }
 
-async fn health() -> Json<Health> {
+async fn health(axum::extract::State(state): axum::extract::State<AppState>) -> Json<Health> {
     Json(Health {
         status: "ok",
         version: rt_core::VERSION,
+        safe_mode: state.safe.active(),
     })
 }
 

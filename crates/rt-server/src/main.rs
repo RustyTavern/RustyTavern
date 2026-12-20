@@ -42,6 +42,12 @@ struct Args {
     #[arg(long, env = "RUSTYTAVERN_HEADLESS", value_parser = clap::builder::FalseyValueParser::new())]
     headless: bool,
 
+    /// Start in safe mode: extensions and custom CSS stay off, so a
+    /// setting that broke the app can be undone. Turns on by itself after
+    /// three starts in a row that never finished loading.
+    #[arg(long, env = "RUSTYTAVERN_SAFE_MODE", value_parser = clap::builder::FalseyValueParser::new())]
+    safe_mode: bool,
+
     #[cfg(feature = "desktop")]
     #[command(flatten)]
     window: desktop::WindowArgs,
@@ -97,6 +103,13 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .build()
         .context("could not start the async runtime")?;
+    // Counted before the database opens, so a start that fails there
+    // still counts toward safe mode. Commands are not starts.
+    let safe = if args.command.is_none() {
+        rt_server::safemode::SafeMode::begin(&args.data_dir, args.safe_mode)
+    } else {
+        Default::default()
+    };
     let store = Store::open(&args.data_dir)
         .with_context(|| format!("could not open the database in {}", args.data_dir.display()))?;
 
@@ -111,9 +124,10 @@ fn main() -> anyhow::Result<()> {
             args.port,
             &args.data_dir,
             args.window,
+            safe,
         ),
         None => rt.block_on(async {
-            let server = Server::bind(store, args.host, args.port).await?;
+            let server = Server::bind(store, args.host, args.port, safe).await?;
             server
                 .serve(async {
                     let _ = tokio::signal::ctrl_c().await;
@@ -131,19 +145,32 @@ struct Server {
 }
 
 impl Server {
-    async fn bind(store: Store, host: IpAddr, port: u16) -> anyhow::Result<Server> {
+    async fn bind(
+        store: Store,
+        host: IpAddr,
+        port: u16,
+        safe: rt_server::safemode::SafeMode,
+    ) -> anyhow::Result<Server> {
         let mode = AuthMode::for_listen_addr(host);
         auth::prepare(&store, mode).await?;
+        // Something to go back to if a setting changed in this run breaks
+        // the app.
+        store
+            .write(Durability::Full, |tx| {
+                rt_store::settings_snapshots::take_all(tx, rt_store::settings_snapshots::START)
+            })
+            .await
+            .context("could not snapshot settings")?;
 
         let addr = SocketAddr::new(host, port);
         let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| {
             format!("could not listen on {addr}; is another program using that port? Try --port")
         })?;
         tracing::info!(%addr, ?mode, version = rt_core::VERSION, "RustyTavern listening");
-        Ok(Server {
-            listener,
-            state: AppState::new(store, mode),
-        })
+        let mut state = AppState::new(store, mode);
+        state.safe = safe;
+        state.listen = listener.local_addr().ok();
+        Ok(Server { listener, state })
     }
 
     #[cfg(feature = "desktop")]
@@ -162,10 +189,14 @@ impl Server {
         rt_server::drop::spawn_watcher(self.state.clone());
         rt_server::jsonl::spawn_writer(self.state.clone());
         rt_server::search::spawn_indexer(self.state.clone());
+        rt_server::safemode::spawn_quiet_start(self.state.safe.clone());
+        let safe = self.state.safe.clone();
         axum::serve(self.listener, router(self.state))
             .with_graceful_shutdown(shutdown)
             .await
-            .context("server stopped with an error")
+            .context("server stopped with an error")?;
+        safe.ran_cleanly();
+        Ok(())
     }
 }
 
