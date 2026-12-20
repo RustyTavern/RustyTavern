@@ -1176,3 +1176,50 @@ async fn samplers_are_separate_keys_merged_field_by_field() {
     assert_eq!(r["top_k"], 40);
     assert_eq!(r["min_p"], 0.05);
 }
+
+#[tokio::test]
+async fn chats_export_as_st_jsonl_and_native_json() {
+    let g = setup(&["A reply."], 1).await;
+    let (_, j) = g.generate("op-gen-exp01", json!({"kind": "new"})).await;
+    g.finished(j["id"].as_i64().unwrap()).await;
+    let res =
+        g.h.app
+            .clone()
+            .oneshot(get(&format!("/api/chats/{}/export", g.chat), None))
+            .await
+            .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(
+        res.headers()[axum::http::header::CONTENT_DISPOSITION]
+            .to_str()
+            .unwrap()
+            .ends_with(".jsonl\"")
+    );
+    let text =
+        String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    let parsed = rt_interop::st::chats::parse_chat(&text);
+    assert!(parsed.header_raw.unwrap().contains("Seraphina"));
+    let last = parsed.messages.last().unwrap();
+    assert_eq!(last.name, "Seraphina");
+    assert!(text.contains("A reply."), "{text}");
+
+    let (s, _, v) = send(
+        &g.h.app,
+        get(&format!("/api/chats/{}/export?format=json", g.chat), None),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["format"], "rustytavern.chat");
+    assert_eq!(
+        v["messages"].as_array().unwrap().len(),
+        parsed.messages.len()
+    );
+    let (s, _, _) = send(
+        &g.h.app,
+        get(&format!("/api/chats/{}/export?format=xml", g.chat), None),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _, _) = send(&g.h.app, get("/api/chats/999999/export", None)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}

@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Chat export (OPS-03): SillyTavern's JSONL chat file, and RustyTavern's
+//! own JSON. Pure: the caller gathers the chat, this only writes it. Only
+//! the current branch is written; other branches stay in RustyTavern.
+
+use serde_json::{Map, Value, json};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExportPart {
+    /// `text` or `reasoning`.
+    pub kind: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExportMessage {
+    /// `user`, `character`, `narrator` or `system`.
+    pub author_kind: String,
+    pub name: String,
+    pub created_at: i64,
+    pub hidden: bool,
+    /// Every swipe, each as its parts.
+    pub swipes: Vec<Vec<ExportPart>>,
+    pub active_swipe: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExportChat {
+    pub title: String,
+    pub kind: String,
+    pub user_name: String,
+    pub character_name: String,
+    pub members: Vec<String>,
+    pub created_at: i64,
+    /// The header line of an imported SillyTavern chat, kept as it was.
+    pub metadata: Option<String>,
+    pub messages: Vec<ExportMessage>,
+}
+
+/// `2024-02-29T12:00:00.000Z` from Unix seconds, the form SillyTavern
+/// writes in `send_date` and `create_date`.
+pub fn iso_date(secs: i64) -> String {
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+fn text_of(parts: &[ExportPart]) -> String {
+    parts
+        .iter()
+        .filter(|p| p.kind != "reasoning")
+        .map(|p| p.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn reasoning_of(parts: &[ExportPart]) -> Option<String> {
+    let r: Vec<&str> = parts
+        .iter()
+        .filter(|p| p.kind == "reasoning")
+        .map(|p| p.content.as_str())
+        .collect();
+    (!r.is_empty()).then(|| r.join("\n\n"))
+}
+
+fn header(chat: &ExportChat) -> Value {
+    let mut h = chat
+        .metadata
+        .as_deref()
+        .and_then(|m| serde_json::from_str::<Value>(m).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({ "chat_metadata": {} }));
+    let o = h.as_object_mut().expect("checked above");
+    o.insert("user_name".into(), json!(chat.user_name));
+    o.insert("character_name".into(), json!(chat.character_name));
+    o.entry("create_date")
+        .or_insert_with(|| json!(iso_date(chat.created_at)));
+    h
+}
+
+fn st_message(m: &ExportMessage) -> Value {
+    let empty = Vec::new();
+    let active = m.swipes.get(m.active_swipe).unwrap_or(&empty);
+    let mut extra = Map::new();
+    if let Some(r) = reasoning_of(active) {
+        extra.insert("reasoning".into(), json!(r));
+    }
+    match m.author_kind.as_str() {
+        "narrator" => {
+            extra.insert("type".into(), json!("narrator"));
+        }
+        "system" => {
+            extra.insert("type".into(), json!("comment"));
+        }
+        _ => {}
+    }
+    let date = iso_date(m.created_at);
+    let mut o = Map::new();
+    o.insert("name".into(), json!(m.name));
+    o.insert("is_user".into(), json!(m.author_kind == "user"));
+    // SillyTavern's `is_system` hides a message from the prompt.
+    o.insert("is_system".into(), json!(m.hidden));
+    o.insert("send_date".into(), json!(date));
+    o.insert("mes".into(), json!(text_of(active)));
+    o.insert("extra".into(), Value::Object(extra));
+    if m.swipes.len() > 1 {
+        o.insert(
+            "swipes".into(),
+            json!(m.swipes.iter().map(|s| text_of(s)).collect::<Vec<_>>()),
+        );
+        o.insert("swipe_id".into(), json!(m.active_swipe));
+        o.insert(
+            "swipe_info".into(),
+            json!(
+                m.swipes
+                    .iter()
+                    .map(|s| {
+                        let mut extra = Map::new();
+                        if let Some(r) = reasoning_of(s) {
+                            extra.insert("reasoning".into(), json!(r));
+                        }
+                        json!({ "send_date": date, "extra": extra })
+                    })
+                    .collect::<Vec<_>>()
+            ),
+        );
+    }
+    Value::Object(o)
+}
+
+/// The chat as a SillyTavern `.jsonl` file: a header line, then one line
+/// per message.
+pub fn to_st_jsonl(chat: &ExportChat) -> String {
+    let mut out = header(chat).to_string();
+    for m in &chat.messages {
+        out.push('\n');
+        out.push_str(&st_message(m).to_string());
+    }
+    out.push('\n');
+    out
+}
+
+/// RustyTavern's own export: everything on the current branch, every
+/// swipe and part kept apart.
+pub fn to_native(chat: &ExportChat) -> Value {
+    json!({
+        "format": "rustytavern.chat",
+        "version": 1,
+        "chat": {
+            "title": chat.title,
+            "kind": chat.kind,
+            "members": chat.members,
+            "user_name": chat.user_name,
+            "created_at": chat.created_at,
+        },
+        "messages": chat.messages.iter().map(|m| json!({
+            "author_kind": m.author_kind,
+            "name": m.name,
+            "created_at": m.created_at,
+            "hidden": m.hidden,
+            "active_swipe": m.active_swipe,
+            "swipes": m.swipes.iter().map(|s| s.iter().map(|p| json!({
+                "kind": p.kind, "content": p.content
+            })).collect::<Vec<_>>()).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::st::chats;
+
+    fn part(kind: &str, c: &str) -> ExportPart {
+        ExportPart {
+            kind: kind.into(),
+            content: c.into(),
+        }
+    }
+
+    fn sample() -> ExportChat {
+        ExportChat {
+            title: "Tavern".into(),
+            kind: "solo".into(),
+            user_name: "Rowan".into(),
+            character_name: "Mira".into(),
+            members: vec!["Mira".into()],
+            created_at: 1_709_208_000,
+            metadata: None,
+            messages: vec![
+                ExportMessage {
+                    author_kind: "user".into(),
+                    name: "Rowan".into(),
+                    created_at: 1_709_208_000,
+                    hidden: false,
+                    swipes: vec![vec![part("text", "Hello.")]],
+                    active_swipe: 0,
+                },
+                ExportMessage {
+                    author_kind: "character".into(),
+                    name: "Mira".into(),
+                    created_at: 1_709_208_060,
+                    hidden: true,
+                    swipes: vec![
+                        vec![part("text", "First.")],
+                        vec![part("reasoning", "hmm"), part("text", "Second.")],
+                    ],
+                    active_swipe: 1,
+                },
+                ExportMessage {
+                    author_kind: "narrator".into(),
+                    name: "Narrator".into(),
+                    created_at: 1_709_208_120,
+                    hidden: false,
+                    swipes: vec![vec![part("text", "Rain falls.")]],
+                    active_swipe: 0,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn iso_dates_match_known_days() {
+        assert_eq!(iso_date(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(iso_date(1_709_208_000), "2024-02-29T12:00:00.000Z");
+        assert_eq!(iso_date(86_401), "1970-01-02T00:00:01.000Z");
+        assert_eq!(
+            chats::parse_send_date(&iso_date(1_766_000_123).into()),
+            Some(1_766_000_123)
+        );
+    }
+
+    #[test]
+    fn jsonl_reads_back_through_the_importer() {
+        let text = to_st_jsonl(&sample());
+        let lines: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[0]["user_name"], "Rowan");
+        assert_eq!(lines[0]["character_name"], "Mira");
+        assert_eq!(lines[2]["mes"], "Second.");
+        assert_eq!(lines[2]["swipes"], json!(["First.", "Second."]));
+        assert_eq!(lines[2]["swipe_id"], 1);
+        assert_eq!(lines[2]["extra"]["reasoning"], "hmm");
+        assert_eq!(lines[2]["is_system"], true);
+        assert_eq!(lines[3]["extra"]["type"], "narrator");
+
+        let parsed = chats::parse_chat(&text);
+        assert_eq!(parsed.messages.len(), 3);
+        assert_eq!(parsed.messages[1].active_swipe, 1);
+        assert_eq!(parsed.messages[1].swipes.len(), 2);
+        assert_eq!(parsed.messages[0].created_at, Some(1_709_208_000));
+    }
+
+    #[test]
+    fn an_imported_header_is_kept() {
+        let mut c = sample();
+        c.metadata = Some(r#"{"user_name":"Old","character_name":"Mira","create_date":"2023-01-01@10h00m00s","chat_metadata":{"note_prompt":"x"}}"#.into());
+        let first: Value = serde_json::from_str(to_st_jsonl(&c).lines().next().unwrap()).unwrap();
+        assert_eq!(first["chat_metadata"]["note_prompt"], "x");
+        assert_eq!(first["create_date"], "2023-01-01@10h00m00s");
+        assert_eq!(first["user_name"], "Rowan");
+    }
+
+    #[test]
+    fn native_keeps_parts_apart() {
+        let v = to_native(&sample());
+        assert_eq!(v["format"], "rustytavern.chat");
+        assert_eq!(v["messages"][1]["swipes"][1][0]["kind"], "reasoning");
+    }
+}

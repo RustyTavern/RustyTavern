@@ -9,6 +9,7 @@ pub mod chats;
 pub mod connections;
 pub mod error;
 pub mod events;
+pub mod export;
 pub mod generate;
 pub mod images;
 pub mod net;
@@ -178,6 +179,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/chats/{id}/generate", post(generate::generate))
         .route("/api/chats/{id}/prompt", post(generate::preview))
         .route("/api/chats/{id}/tokens", get(tokens::chat_tokens))
+        .route("/api/chats/{id}/export", get(export::chat_export))
         .route("/api/formats", get(generate::formats))
         .route("/api/generations", get(generate::queue))
         .route("/api/generations/{id}", get(generate::get_one))
