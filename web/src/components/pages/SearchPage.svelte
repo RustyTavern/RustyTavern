@@ -6,6 +6,7 @@
   import { http, qs } from '../../lib/api/http';
   import { search } from '../../lib/chat/search.svelte';
   import { highlightTerms, marks } from '../../lib/chat/searchText';
+  import { around, fmt, t } from '../../lib/i18n/index.svelte';
 
   interface Hit {
     chat_id: number;
@@ -62,10 +63,10 @@
     if (!active) return;
     void meaningOn;
     void loadStatus();
-    const t = setInterval(() => {
+    const timer = setInterval(() => {
       if (meaningOn && status && status.indexed < status.total) void loadStatus();
     }, 3000);
-    return () => clearInterval(t);
+    return () => clearInterval(timer);
   });
 
   function params(offset: number) {
@@ -103,8 +104,10 @@
     if (!on && mode === 'meaning') mode = 'words';
   }
 
+  const helpText = $derived(around('search.help', 'example', { example: '' }));
+
   function when(secs: number): string {
-    return new Date(secs * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    return fmt.dateTime(secs * 1000);
   }
 </script>
 
@@ -114,25 +117,25 @@
       bind:this={box}
       type="search"
       bind:value={q}
-      placeholder={mode === 'meaning' ? 'Describe what happened' : 'Words, "a phrase", -leave out'}
-      aria-label="Search messages"
+      placeholder={mode === 'meaning' ? t('search.placeholderMeaning') : t('search.placeholderWords')}
+      aria-label={t('search.label')}
     />
-    <button class="primary" type="submit" disabled={busy || !q.trim()}>{busy ? 'Searching…' : 'Search'}</button>
+    <button class="primary" type="submit" disabled={busy || !q.trim()}>{busy ? t('search.searching') : t('search.submit')}</button>
   </form>
 
   <div class="row small">
     {#if search.scope}
       <span class="chip">
-        In {search.scope.kind === 'chat' ? `this chat: ${search.scope.title}` : `chats with ${search.scope.name}`}
-        <button class="icon" aria-label="Search all chats" onclick={() => ((search.scope = null), q.trim() && run())}>×</button>
+        {search.scope.kind === 'chat' ? t('search.inChat', { title: search.scope.title }) : t('search.inCharacter', { name: search.scope.name })}
+        <button class="icon" aria-label={t('search.clearScope')} onclick={() => ((search.scope = null), q.trim() && run())}>×</button>
       </span>
     {:else}
-      <span class="muted">All chats</span>
+      <span class="muted">{t('search.allChats')}</span>
     {/if}
     <span class="grow"></span>
-    <div class="modes" role="group" aria-label="Search by">
-      <button type="button" aria-pressed={mode === 'words'} onclick={() => ((mode = 'words'), asked && run())}>Words</button>
-      <button type="button" aria-pressed={mode === 'meaning'} disabled={!meaningOn} title={meaningOn ? '' : 'Turn on search by meaning below first'} onclick={() => ((mode = 'meaning'), asked && run())}>Meaning</button>
+    <div class="modes" role="group" aria-label={t('search.by')}>
+      <button type="button" aria-pressed={mode === 'words'} onclick={() => ((mode = 'words'), asked && run())}>{t('search.words')}</button>
+      <button type="button" aria-pressed={mode === 'meaning'} disabled={!meaningOn} title={meaningOn ? '' : t('search.meaningOffHint')} onclick={() => ((mode = 'meaning'), asked && run())}>{t('search.meaning')}</button>
     </div>
   </div>
 
@@ -140,43 +143,43 @@
 
   {#if results}
     {#if results.length === 0}
-      <p class="muted">Nothing found{search.scope ? ' here' : ''}.{#if mode === 'meaning' && status && status.indexed < status.total} Messages are still being prepared for search by meaning ({pct}% done).{/if}</p>
+      <p class="muted">{search.scope ? t('search.nothingHere') : t('search.nothing')}{#if mode === 'meaning' && status && status.indexed < status.total} {t('search.stillPreparing', { pct })}{/if}</p>
     {:else}
       <ul class="results">
         {#each results as h (`${h.message_id}:${h.swipe_index}`)}
           <li>
             <button class="hit" onclick={() => search.jump(h.chat_id, h.message_id)}>
               <span class="meta small">
-                <strong>{h.chat_title || `Chat ${h.chat_id}`}</strong>
+                <strong>{h.chat_title || t('search.chatN', { id: h.chat_id })}</strong>
                 <span class="muted">· {h.author_name} · {when(h.created_at)}</span>
-                {#if !h.active}<span class="badge" title="This text is in a swipe that is not the one shown">another swipe</span>{/if}
-                {#if h.score !== undefined}<span class="badge" title="How close in meaning">{Math.round(h.score * 100)}%</span>{/if}
+                {#if !h.active}<span class="badge" title={t('terms.swipe.searchBadgeHint')}>{t('terms.swipe.searchBadge')}</span>{/if}
+                {#if h.score !== undefined}<span class="badge" title={t('search.scoreHint')}>{Math.round(h.score * 100)}%</span>{/if}
               </span>
               <span class="snippet">{#each marks(h.snippet, terms) as p, i (i)}{#if p.hit}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}</span>
             </button>
           </li>
         {/each}
       </ul>
-      {#if next !== null}<button class="more" disabled={busy} onclick={() => run(true)}>{busy ? 'Loading…' : 'More results'}</button>{/if}
+      {#if next !== null}<button class="more" disabled={busy} onclick={() => run(true)}>{busy ? t('common.state.loading') : t('search.more')}</button>{/if}
     {/if}
   {:else if !error}
-    <p class="muted small">Words match the start of words: <em>drag</em> finds dragon. Put a phrase in quotes, and a minus before a word to leave it out. Every swipe is searched.</p>
+    <p class="muted small">{helpText[0]}<em>{t('search.helpExample')}</em>{helpText[1]} {t('terms.swipe.allSearched')}</p>
   {/if}
 
   <section class="meaning">
     <label class="opt">
       <input type="checkbox" checked={meaningOn} onchange={(e) => setMeaning(e.currentTarget.checked)} />
-      Search by meaning
+      {t('search.meaningToggle')}
     </label>
-    <p class="muted small">Finds messages about what you describe even when the words differ. Turning it on downloads a model of about 130 MB once; your messages are then prepared in the background, paused while replies are written.</p>
+    <p class="muted small">{t('search.meaningAbout')}</p>
     {#if meaningOn && status}
       {#if status.indexed < status.total}
-        <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={status.total} aria-valuenow={status.indexed} aria-label="Messages prepared">
+        <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={status.total} aria-valuenow={status.indexed} aria-label={t('search.preparedLabel')}>
           <span style:width="{pct}%"></span>
         </div>
-        <p class="small muted">{status.indexed.toLocaleString()} of {status.total.toLocaleString()} messages prepared.</p>
+        <p class="small muted">{t('search.prepared', { indexed: status.indexed, total: status.total })}</p>
       {:else}
-        <p class="small muted">All {status.total.toLocaleString()} messages are ready.</p>
+        <p class="small muted">{t('search.ready', { total: status.total })}</p>
       {/if}
     {/if}
   </section>
