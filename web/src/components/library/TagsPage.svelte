@@ -9,6 +9,7 @@
   import type { TagInfo, UpdateTag } from '../../lib/api/types';
   import { tagCounts } from '../../lib/library/filter';
   import { library } from '../../lib/library/library.svelte';
+  import TagSuggestions from './TagSuggestions.svelte';
 
   interface Rule {
     id: number;
@@ -198,6 +199,8 @@
       {/each}
     </ul>
   {/if}
+
+  {#if library.loaded && library.tags.length > 1}<TagSuggestions />{/if}
 
   {#if rules?.length}
     <section class="rules">
