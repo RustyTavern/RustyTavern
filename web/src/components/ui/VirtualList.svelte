@@ -22,6 +22,8 @@
     active?: boolean;
     atBottom?: boolean;
     onneartop?: () => void;
+    /** Chats open at the newest message; other lists open at the top. */
+    bottom?: boolean;
   }
 
   let {
@@ -34,6 +36,7 @@
     active = true,
     atBottom = $bindable(true),
     onneartop,
+    bottom = true,
   }: Props = $props();
 
   let el: HTMLDivElement | undefined = $state();
@@ -46,7 +49,8 @@
   // above it never move it.
   let anchorKey: string | number | undefined;
   let anchorDelta = 0;
-  let stick = true;
+  // svelte-ignore state_referenced_locally
+  let stick = bottom;
   /** Where this list last scrolled itself; a scroll event landing there is ours, not the reader's. */
   let ownTop = -1;
 

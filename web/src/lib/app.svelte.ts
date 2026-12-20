@@ -5,6 +5,7 @@
 
 import { ApiError, NetworkError, http, newOpId, onAuthRequired, qs, setDevice } from './api/http';
 import type {
+  CharacterEvent,
   GenerationEvent,
   GenerationText,
   Message,
@@ -22,6 +23,7 @@ import type {
 } from './api/types';
 import { allChats, chatState, forgetChat, knownChat } from './chat/chat.svelte';
 import { queue } from './chat/generation.svelte';
+import { library } from './library/library.svelte';
 import { EventClient, type ConnState } from './sync/events';
 import { outbox } from './sync/outbox';
 import * as tabs from './tabs';
@@ -149,6 +151,7 @@ class App {
   private async reloadAll(): Promise<void> {
     await Promise.all([this.loadSettings(), this.loadChats(), this.loadQueue()]);
     for (const c of allChats()) void c.reload();
+    if (library.loaded) void library.load().catch(() => undefined);
   }
 
   async loadQueue(): Promise<void> {
@@ -216,6 +219,10 @@ class App {
         const p = e.payload as GenerationEvent;
         queue.apply(p);
         if (p.op === 'finished') knownChat(p.generation.chat_id)?.applyFinished(p.generation);
+        break;
+      }
+      case 'character': {
+        library.applyEvent(e.payload as CharacterEvent);
         break;
       }
       case 'generation_text': {

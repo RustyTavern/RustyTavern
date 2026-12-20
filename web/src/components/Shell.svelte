@@ -32,7 +32,7 @@
     phoneView = 'tabs';
   }
 
-  function openPage(kind: 'settings' | 'trash' | 'endpoints') {
+  function openPage(kind: 'settings' | 'trash' | 'endpoints' | 'library') {
     app.open({ kind });
     phoneView = 'tabs';
   }
@@ -43,6 +43,7 @@
     <aside class={['side', { shown: !narrow || phoneView === 'chats' }]}>
       <ChatList onopen={openChat} />
       <div class="side-foot">
+        <button class="icon" onclick={() => openPage('library')}>Characters</button>
         <button class="icon" onclick={() => openPage('settings')}>Settings</button>
         <button class="icon" onclick={() => openPage('trash')}>Trash</button>
         {#if app.pendingOps > 0}<span class="pending" title="Changes waiting to be sent">{app.pendingOps} unsent</span>{/if}
@@ -79,6 +80,7 @@
       <button class={{ on: phoneView === 'tabs' }} onclick={() => (phoneView = 'tabs')}>
         Open{app.tabSet.tabs.length ? ` (${app.tabSet.tabs.length})` : ''}
       </button>
+      <button onclick={() => openPage('library')}>Characters</button>
       <button onclick={() => openPage('settings')}>Settings</button>
     </nav>
   {/if}

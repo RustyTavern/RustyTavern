@@ -150,6 +150,22 @@ base_rev: number, character_id: number, muted?: boolean, talk_weight?: number, i
 
 export type Rev = { rev: number, };
 
+export type CharacterEntry = { id: number, name: string, creator: string | null, 
+/**
+ * Avatar content hash; lists use `/api/images/{image}/small`.
+ */
+image: string | null, animated: boolean, favorite: boolean, tags: Array<number>, chats: number, last_chat_at: number | null, created_at: number, updated_at: number, rev: number, };
+
+export type TagKind = "normal" | "folder";
+
+export type TagInfo = { id: number, name: string, kind: TagKind, color: string | null, color2: string | null, rev: number, };
+
+export type CharacterList = { total: number, characters: Array<CharacterEntry>, tags: Array<TagInfo>, };
+
+export type SetFavorite = { op_id: string, base_rev: number, favorite: boolean, };
+
+export type CharacterEvent = { "op": "favorite", id: number, favorite: boolean, };
+
 export type GenerateKind = "new" | "swipe" | "continue" | "impersonate";
 
 export type GenerateRequest = { op_id: string, kind: GenerateKind, 

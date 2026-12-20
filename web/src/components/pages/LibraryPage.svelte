@@ -1,0 +1,182 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- The character library (LIB-03): the whole index is loaded once and
+     filtered here, and only the rows on screen are drawn, so thousands of
+     cards stay quick. Avatars are 384 px thumbnails, never originals. -->
+<script lang="ts">
+  import { app, errText } from '../../lib/app.svelte';
+  import type { CharacterEntry, TagInfo } from '../../lib/api/types';
+  import { apply, chunk, emptyFilter, tagCounts, type Filter, type SortKey } from '../../lib/library/filter';
+  import { avatarUrl, library } from '../../lib/library/library.svelte';
+  import VirtualList from '../ui/VirtualList.svelte';
+  import CharacterCard from './CharacterCard.svelte';
+
+  let { active = true }: { active?: boolean } = $props();
+
+  const SAVED = 'rt.library.filter';
+  const TAGS_SHOWN = 24;
+
+  function restore(): Filter {
+    try {
+      const raw = sessionStorage.getItem(SAVED);
+      if (raw) return { ...emptyFilter(), ...(JSON.parse(raw) as Partial<Filter>) };
+    } catch {
+      // Defaults.
+    }
+    return emptyFilter();
+  }
+
+  let filter = $state<Filter>(restore());
+  let allTags = $state(false);
+  let width = $state(0);
+  let open = $state<CharacterEntry | null>(null);
+
+  $effect(() => {
+    sessionStorage.setItem(SAVED, JSON.stringify(filter));
+  });
+
+  $effect(() => {
+    if (active) library.ensure().catch(() => undefined);
+  });
+
+  const shown = $derived(apply(library.characters, filter));
+  const counts = $derived(tagCounts(library.characters));
+  const tagById = $derived(new Map(library.tags.map((t) => [t.id, t])));
+  const tagList = $derived(
+    library.tags
+      .filter((t) => counts.has(t.id))
+      .sort((a, b) => Number(b.kind === 'folder') - Number(a.kind === 'folder') || (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0)),
+  );
+  const visibleTags = $derived.by(() => {
+    if (allTags) return tagList;
+    const top = tagList.slice(0, TAGS_SHOWN);
+    // A chosen tag stays visible even when it is not among the most used.
+    for (const id of filter.tags) {
+      const t = tagById.get(id);
+      if (t && !top.includes(t)) top.push(t);
+    }
+    return top;
+  });
+  const columns = $derived(Math.max(2, Math.floor((width - 16) / 168)));
+  const rows = $derived(chunk(shown, columns));
+
+  function toggleTag(t: TagInfo) {
+    filter.tags = filter.tags.includes(t.id) ? filter.tags.filter((x) => x !== t.id) : [...filter.tags, t.id];
+  }
+
+  function clear() {
+    filter = { ...emptyFilter(), sort: filter.sort };
+  }
+
+  async function star(c: CharacterEntry) {
+    try {
+      await library.setFavorite(c, !c.favorite);
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    }
+  }
+
+  const SORTS: { value: SortKey; label: string }[] = [
+    { value: 'name', label: 'Name' },
+    { value: 'last_chat', label: 'Last chat' },
+    { value: 'chats', label: 'Most chats' },
+    { value: 'created', label: 'Newest' },
+  ];
+</script>
+
+<div class="lib" bind:clientWidth={width}>
+  <div class="tools">
+    <input type="search" placeholder="Search name or creator" bind:value={filter.q} aria-label="Search characters" />
+    <select bind:value={filter.sort} aria-label="Sort by">
+      {#each SORTS as s (s.value)}<option value={s.value}>{s.label}</option>{/each}
+    </select>
+    <button class={{ on: filter.favorites }} aria-pressed={filter.favorites} onclick={() => (filter.favorites = !filter.favorites)}>★ Favorites</button>
+  </div>
+
+  {#if tagList.length}
+    <div class="tags" aria-label="Filter by tag">
+      {#each visibleTags as t (t.id)}
+        <button
+          class={{ chip: true, on: filter.tags.includes(t.id) }}
+          style:--chip={t.color ?? undefined}
+          aria-pressed={filter.tags.includes(t.id)}
+          onclick={() => toggleTag(t)}
+        >
+          {#if t.kind === 'folder'}<span aria-label="folder">▸</span>{/if}
+          {t.name}
+          <span class="n">{counts.get(t.id)}</span>
+        </button>
+      {/each}
+      {#if tagList.length > TAGS_SHOWN}
+        <button class="link" onclick={() => (allTags = !allTags)}>{allTags ? 'Fewer tags' : `All ${tagList.length} tags`}</button>
+      {/if}
+    </div>
+  {/if}
+
+  <div class="count muted">
+    {#if library.loaded}
+      {shown.length === library.characters.length ? `${shown.length.toLocaleString()} characters` : `${shown.length.toLocaleString()} of ${library.characters.length.toLocaleString()}`}
+      {#if filter.q || filter.tags.length || filter.favorites}<button class="link" onclick={clear}>Clear filters</button>{/if}
+    {/if}
+  </div>
+
+  <div class="grid">
+    {#if library.error && !library.loaded}
+      <p class="error pad">{library.error} <button onclick={() => library.load().catch(() => undefined)}>Retry</button></p>
+    {:else if !library.loaded}
+      <p class="muted pad">Loading characters…</p>
+    {:else if shown.length === 0}
+      <p class="muted pad">
+        {library.characters.length ? 'No character matches these filters.' : 'No characters yet. Import your SillyTavern folder with rustytavern import-st.'}
+      </p>
+    {:else}
+      <VirtualList items={rows} key={(r) => r.map((c) => c.id).join(',')} estimate={252} overscan={600} {active} bottom={false}>
+        {#snippet row(r)}
+          <div class="row" style:grid-template-columns="repeat({columns}, 1fr)">
+            {#each r as c (c.id)}
+              <div class="tile">
+                <button class="open" onclick={() => (open = c)} aria-label="Open {c.name}">
+                  {#if avatarUrl(c.image, 'medium')}
+                    <img src={avatarUrl(c.image, 'medium')} alt="" loading="lazy" decoding="async" />
+                  {:else}
+                    <span class="ph" aria-hidden="true">{c.name.slice(0, 1)}</span>
+                  {/if}
+                  <span class="name">{c.name}</span>
+                  <span class="meta muted">{c.chats ? `${c.chats} ${c.chats === 1 ? 'chat' : 'chats'}` : 'no chats'}</span>
+                </button>
+                <button class={{ star: true, on: c.favorite }} aria-label={c.favorite ? `Unfavorite ${c.name}` : `Favorite ${c.name}`} aria-pressed={c.favorite} onclick={() => star(c)}>★</button>
+              </div>
+            {/each}
+          </div>
+        {/snippet}
+      </VirtualList>
+    {/if}
+  </div>
+</div>
+
+{#if open}
+  <CharacterCard character={open} {tagById} onclose={() => (open = null)} onstar={() => open && star(open)} />
+{/if}
+
+<style>
+  .lib { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .tools { display: flex; gap: 6px; padding: 8px; flex-wrap: wrap; flex: none; }
+  .tools input { flex: 1; min-width: 160px; }
+  .tools .on { background: var(--accent); color: var(--bg); }
+  .tags { display: flex; gap: 4px; padding: 0 8px 6px; flex-wrap: wrap; flex: none; max-height: 30vh; overflow-y: auto; }
+  .chip { font-size: 12px; padding: 2px 8px; border-radius: 12px; border: 1px solid var(--chip, var(--border)); background: none; }
+  .chip.on { background: var(--chip, var(--accent)); color: var(--bg); }
+  .chip .n { opacity: 0.6; margin-left: 2px; }
+  .link { background: none; border: none; color: var(--accent); font-size: 12px; cursor: pointer; padding: 0 4px; }
+  .count { padding: 0 10px 6px; font-size: 12px; flex: none; }
+  .grid { flex: 1; min-height: 0; position: relative; }
+  .pad { padding: 16px; }
+  .row { display: grid; gap: 8px; padding: 4px 8px; }
+  .tile { position: relative; }
+  .open { display: grid; gap: 2px; width: 100%; padding: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; text-align: left; }
+  .open img, .ph { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; display: block; background: var(--bg-2); max-height: 200px; }
+  .ph { display: grid; place-items: center; font-size: 40px; font-weight: 600; color: var(--muted); }
+  .name { padding: 4px 8px 0; font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta { padding: 0 8px 6px; font-size: 11px; }
+  .star { position: absolute; top: 6px; right: 6px; border-radius: 50%; width: 30px; height: 30px; padding: 0; background: rgb(0 0 0 / 0.5); border: none; color: #ccc; font-size: 16px; }
+  .star.on { color: #f5c542; }
+</style>
