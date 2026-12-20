@@ -1124,7 +1124,10 @@ async fn the_active_preset_feeds_generation_and_st_presets_can_be_adopted() {
     .await;
     let text = vals.to_string();
     assert!(
-        text.contains("\"temperature\":0.7") && text.contains("250") && text.contains("8192"),
+        text.contains("\"sampler.temperature\"")
+            && text.contains("0.7")
+            && text.contains("250")
+            && text.contains("8192"),
         "{text}"
     );
     let (s, _, j) = send(
@@ -1137,4 +1140,86 @@ async fn the_active_preset_feeds_generation_and_st_presets_can_be_adopted() {
     .await;
     assert_eq!(s, StatusCode::OK, "{j}");
     assert_eq!(j["name"], "Hot");
+}
+
+#[tokio::test]
+async fn samplers_are_separate_keys_merged_field_by_field() {
+    let g = setup(&["Ok."], 1).await;
+    // Two tabs that both saw no sampler keys change different samplers:
+    // both saves land.
+    for (op, key, v) in [
+        ("op-smp-0001", "sampler.temperature", json!(0.9)),
+        ("op-smp-0002", "sampler.top_k", json!(40)),
+    ] {
+        let (s, _, j) = send(
+            &g.h.app,
+            post_local(
+                "/api/settings",
+                json!({"op_id": op, "changes": [
+                    {"scope": "user", "key": key, "value": v, "base_rev": 0}
+                ]}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+    }
+    // An older whole `samplers` object in the user scope, and a chat that
+    // overrides one value.
+    send(&g.h.app, post_local("/api/settings", json!({"op_id": "op-smp-0003", "changes": [
+        {"scope": "user", "key": "samplers", "value": {"min_p": 0.05, "temperature": 0.5}, "base_rev": 0},
+        {"scope": format!("chat:{}", g.chat), "key": "sampler.temperature", "value": 1.1, "base_rev": 0}
+    ]}))).await;
+    let (_, j) = g.generate("op-gen-smp01", json!({"kind": "new"})).await;
+    g.finished(j["id"].as_i64().unwrap()).await;
+    let r = &g.fake.requests()[0];
+    assert_eq!(r["temperature"], 1.1);
+    assert_eq!(r["top_k"], 40);
+    assert_eq!(r["min_p"], 0.05);
+}
+
+#[tokio::test]
+async fn chats_export_as_st_jsonl_and_native_json() {
+    let g = setup(&["A reply."], 1).await;
+    let (_, j) = g.generate("op-gen-exp01", json!({"kind": "new"})).await;
+    g.finished(j["id"].as_i64().unwrap()).await;
+    let res =
+        g.h.app
+            .clone()
+            .oneshot(get(&format!("/api/chats/{}/export", g.chat), None))
+            .await
+            .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(
+        res.headers()[axum::http::header::CONTENT_DISPOSITION]
+            .to_str()
+            .unwrap()
+            .ends_with(".jsonl\"")
+    );
+    let text =
+        String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    let parsed = rt_interop::st::chats::parse_chat(&text);
+    assert!(parsed.header_raw.unwrap().contains("Seraphina"));
+    let last = parsed.messages.last().unwrap();
+    assert_eq!(last.name, "Seraphina");
+    assert!(text.contains("A reply."), "{text}");
+
+    let (s, _, v) = send(
+        &g.h.app,
+        get(&format!("/api/chats/{}/export?format=json", g.chat), None),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["format"], "rustytavern.chat");
+    assert_eq!(
+        v["messages"].as_array().unwrap().len(),
+        parsed.messages.len()
+    );
+    let (s, _, _) = send(
+        &g.h.app,
+        get(&format!("/api/chats/{}/export?format=xml", g.chat), None),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _, _) = send(&g.h.app, get("/api/chats/999999/export", None)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
 }
