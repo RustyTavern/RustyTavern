@@ -11,14 +11,20 @@ use serde_json::{Value, json};
 
 use super::*;
 
-struct Gen {
+struct Gen<F = FakeKobold> {
     h: Harness,
-    fake: FakeKobold,
+    fake: F,
     chat: i64,
     me: i64,
 }
 
 async fn setup(tokens: &[&str], delay_ms: u64) -> Gen {
+    let fake = FakeKobold::start(tokens, Duration::from_millis(delay_ms)).await;
+    let url = fake.url();
+    setup_at(fake, &url, json!({})).await
+}
+
+async fn setup_at<F>(fake: F, url: &str, extra: Value) -> Gen<F> {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
     auth::prepare(&store, AuthMode::Local).await.unwrap();
@@ -30,24 +36,20 @@ async fn setup(tokens: &[&str], delay_ms: u64) -> Gen {
         events: state.events.clone(),
         app: router(state),
     };
-    let fake = FakeKobold::start(tokens, Duration::from_millis(delay_ms)).await;
     let (s, _, j) = send(
         &h.app,
         post_local(
             "/api/endpoints/approve",
-            json!({"op_id": "op-approve-g", "url": fake.url()}),
+            json!({"op_id": "op-approve-g", "url": url}),
         ),
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{j}");
-    let (s, _, j) = send(
-        &h.app,
-        post_local(
-            "/api/connections",
-            json!({"op_id": "op-conn-g001", "url": fake.url()}),
-        ),
-    )
-    .await;
+    let mut body = json!({"op_id": "op-conn-g001", "url": url});
+    if let (Some(b), Value::Object(more)) = (body.as_object_mut(), extra) {
+        b.extend(more);
+    }
+    let (s, _, j) = send(&h.app, post_local("/api/connections", body)).await;
     assert_eq!(s, StatusCode::OK, "{j}");
     let me = local_user_id(&store).await;
     let character = add_character(&store, me).await;
@@ -63,7 +65,7 @@ async fn setup(tokens: &[&str], delay_ms: u64) -> Gen {
     Gen { h, fake, chat, me }
 }
 
-impl Gen {
+impl<F> Gen<F> {
     async fn say(&self, op: &str, text: &str) -> Value {
         let (s, _, j) = send(
             &self.h.app,
@@ -442,4 +444,49 @@ async fn restart_marks_running_replies_interrupted_and_requeues_waiting_ones() {
     assert_eq!(w.status, "queued");
     assert_eq!(m.status, "interrupted");
     assert_eq!(m.parts[0].content, "half a rep");
+}
+
+#[tokio::test]
+async fn ollama_replies_and_stops_by_disconnecting() {
+    use rt_gen::fake::FakeOllama;
+    let fake = FakeOllama::start(&["Hel", "lo"], Duration::from_millis(5)).await;
+    let url = fake.url();
+    let g = setup_at(fake, &url, json!({"model": "big:latest"})).await;
+    let (_, j) = g.generate("op-gen-o0001", json!({"kind": "new"})).await;
+    let done = g.finished(j["id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["output"], "Hello");
+    let sent = &g.fake.requests()[0];
+    assert_eq!(sent["model"], "big:latest");
+    assert_eq!(sent["raw"], true);
+    // The big model allows 128k, but the default stays at 8k.
+    assert_eq!(sent["options"]["num_ctx"], 8192);
+
+    let slow = FakeOllama::start(&["x "; 300], Duration::from_millis(20)).await;
+    let url = slow.url();
+    let g = setup_at(slow, &url, json!({})).await;
+    let (_, j) = g.generate("op-gen-o0002", json!({"kind": "new"})).await;
+    let id = j["id"].as_i64().unwrap();
+    g.wait(id, |j| !j["output"].as_str().unwrap_or("").is_empty())
+        .await;
+    send(
+        &g.h.app,
+        post_local(
+            &format!("/api/generations/{id}/cancel"),
+            json!({"op_id": "op-cancel-o01"}),
+        ),
+    )
+    .await;
+    assert_eq!(g.finished(id).await["status"], "cancelled");
+    for _ in 0..100 {
+        if g.fake.disconnects() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        g.fake.disconnects(),
+        1,
+        "Ollama is told to stop by closing the request"
+    );
 }

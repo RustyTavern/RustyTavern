@@ -79,6 +79,8 @@ pub async fn list(
 #[derive(Debug, Deserialize)]
 pub struct ProbeBody {
     pub url: String,
+    /// For backends with several models (Ollama).
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -87,9 +89,14 @@ pub struct Probed {
     pub caps: Caps,
 }
 
-async fn probe_url(state: &AppState, user: &User, url: &str) -> ApiResult<Probed> {
+async fn probe_url(
+    state: &AppState,
+    user: &User,
+    url: &str,
+    model: Option<&str>,
+) -> ApiResult<Probed> {
     let t = target(state, user, url).await?;
-    let caps = rt_gen::detect(&t).await?;
+    let caps = rt_gen::detect(&t, model).await?;
     Ok(Probed {
         base_url: t.base.to_string(),
         caps,
@@ -102,7 +109,9 @@ pub async fn probe(
     axum::Extension(CurrentUser(user)): UserExt,
     Json(b): Json<ProbeBody>,
 ) -> ApiResult<Json<Probed>> {
-    Ok(Json(probe_url(&state, &user, &b.url).await?))
+    Ok(Json(
+        probe_url(&state, &user, &b.url, b.model.as_deref()).await?,
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -110,6 +119,7 @@ pub struct CreateBody {
     pub op_id: String,
     pub url: String,
     pub name: Option<String>,
+    pub model: Option<String>,
 }
 
 /// `POST /api/connections {op_id, url, name?}`
@@ -119,7 +129,7 @@ pub async fn create(
     headers: HeaderMap,
     Json(b): Json<CreateBody>,
 ) -> ApiResult<Json<Value>> {
-    let p = probe_url(&state, &user, &b.url).await?;
+    let p = probe_url(&state, &user, &b.url, b.model.as_deref()).await?;
     let caps = serde_json::to_value(&p.caps).map_err(ApiError::internal)?;
     let name = b
         .name
@@ -159,6 +169,8 @@ pub struct UpdateBody {
     pub name: Option<String>,
     /// A new address; it is probed before saving.
     pub url: Option<String>,
+    /// Switch to another of the backend's models (Ollama).
+    pub model: Option<String>,
 }
 
 /// `POST /api/connections/{id}/update`
@@ -169,9 +181,20 @@ pub async fn update(
     headers: HeaderMap,
     Json(b): Json<UpdateBody>,
 ) -> ApiResult<Json<Value>> {
-    let probed = match &b.url {
-        Some(url) => Some(probe_url(&state, &user, url).await?),
-        None => None,
+    let probed = if b.url.is_some() || b.model.is_some() {
+        let uid = user.id;
+        let current = state.store.read(move |c| store::get(c, uid, id)).await?;
+        let url = b.url.clone().unwrap_or(current.base_url);
+        let model = b.model.clone().or_else(|| {
+            current
+                .caps
+                .get("model")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+        Some(probe_url(&state, &user, &url, model.as_deref()).await?)
+    } else {
+        None
     };
     save(
         &state,
@@ -202,7 +225,8 @@ pub async fn refresh(
 ) -> ApiResult<Json<Value>> {
     let uid = user.id;
     let current = state.store.read(move |c| store::get(c, uid, id)).await?;
-    let probed = probe_url(&state, &user, &current.base_url).await?;
+    let model = current.caps.get("model").and_then(Value::as_str);
+    let probed = probe_url(&state, &user, &current.base_url, model).await?;
     save(
         &state,
         &user,
