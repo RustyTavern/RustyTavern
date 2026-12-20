@@ -2,18 +2,18 @@
 <script>
   import { untrack } from 'svelte';
   import { makeChat } from './data.js';
-  let { tab, active, streaming } = $props();
+  let { tab, active, streaming, count } = $props();
   const ROW = 140, OVERSCAN = 6;
-  let msgs = $state(makeChat(tab, 3000));
+  let msgs = $state(makeChat(tab, count));
   let scrollTop = $state(1e9), height = $state(800), el;
   const first = $derived(Math.max(0, Math.floor(scrollTop / ROW) - OVERSCAN));
   const last = $derived(Math.min(msgs.length, Math.ceil((scrollTop + height) / ROW) + OVERSCAN));
   $effect(() => { if (el && active) { el.scrollTop = el.scrollHeight; } });
+  // A queued reply streams into its chat whether or not the tab is in front.
   $effect(() => {
-    if (!active || !streaming) return;
-    // untrack: reading msgs here must not make this effect depend on msgs.
+    if (!streaming) return;
     const idx = untrack(() => { msgs.push({ id: msgs.length, user: false, name: `Character ${tab + 1}`, text: '' }); return msgs.length - 1; });
-    const t = setInterval(() => { msgs[idx].text += 'and the rain kept falling softly '; if (el) el.scrollTop = el.scrollHeight; }, 50);
+    const t = setInterval(() => { msgs[idx].text += 'and the rain kept falling softly '; if (el && active) el.scrollTop = el.scrollHeight; }, 50);
     return () => clearInterval(t);
   });
   function md(t) { return t.replace(/\*([^*]+)\*/g, '<em>$1</em>').split('\n\n').map((p) => `<p>${p}</p>`).join(''); }
