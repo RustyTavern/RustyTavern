@@ -14,7 +14,18 @@ fn main() {
         .map(PathBuf::from)
         .unwrap_or_else(|| manifest.join("../../web/dist"));
     println!("cargo:rerun-if-env-changed=RT_WEB_DIST");
-    println!("cargo:rerun-if-changed={}", dist.display());
+    // Cargo treats a missing path as always changed, which would rebuild
+    // this crate on every cargo command in a checkout without the web
+    // build. Until `dist` exists, watch its parent: building the client
+    // creates `dist` there, which counts as a change.
+    let watched = if dist.exists() {
+        dist.clone()
+    } else {
+        dist.parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| dist.clone())
+    };
+    println!("cargo:rerun-if-changed={}", watched.display());
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
 
     let mut files = Vec::new();
