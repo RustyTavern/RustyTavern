@@ -9,6 +9,7 @@
   import type { GenerateKind, PreviewRequest, PromptPreview } from '../../lib/api/types';
   import { tabOverrides } from '../../lib/settings/tabOverrides.svelte';
   import { BACKEND_NAMES } from '../../lib/api/backends';
+  import { fmt, t } from '../../lib/i18n/index.svelte';
   import LoreList from './LoreList.svelte';
 
   interface Props {
@@ -18,12 +19,12 @@
   }
   let { chatId, onclose, onsend }: Props = $props();
 
-  const KINDS: { kind: GenerateKind; label: string }[] = [
-    { kind: 'new', label: 'New reply' },
-    { kind: 'swipe', label: 'Regenerate' },
-    { kind: 'continue', label: 'Continue' },
-    { kind: 'impersonate', label: 'My reply' },
-  ];
+  const KINDS = [
+    { kind: 'new', label: 'chat.prompt.kinds.new' },
+    { kind: 'swipe', label: 'chat.prompt.kinds.swipe' },
+    { kind: 'continue', label: 'chat.prompt.kinds.continue' },
+    { kind: 'impersonate', label: 'chat.prompt.kinds.impersonate' },
+  ] as const satisfies readonly { kind: GenerateKind; label: string }[];
 
   let kind = $state<GenerateKind>('new');
   let preview = $state<PromptPreview | null>(null);
@@ -33,7 +34,7 @@
   /** The prompt as edited; null while it matches the built one. */
   let edited = $state<string | null>(null);
 
-  const ROLES = { system: 'System', user: 'You', character: 'Character' } as const;
+  const ROLES = { system: 'chat.prompt.role.system', user: 'chat.prompt.role.user', character: 'chat.prompt.role.character' } as const;
   /** Chat services get messages; editing them as one text would flatten the roles. */
   const messages = $derived(preview?.messages ?? null);
   const used = $derived(preview ? (preview.exact_tokens ?? preview.tokens) : 0);
@@ -60,7 +61,7 @@
 
   function pick(k: GenerateKind) {
     if (k === kind) return;
-    if (edited !== null && !confirm('Switching throws away your edits to the prompt. Continue?')) return;
+    if (edited !== null && !confirm(t('chat.prompt.switchConfirm'))) return;
     kind = k;
     void load();
   }
@@ -69,66 +70,66 @@
 <div class="modal" {@attach closable(onclose)} role="dialog" aria-modal="true" aria-labelledby="pi-title">
   <div class="dialog">
     <header>
-      <h2 id="pi-title">Prompt</h2>
-      <button class="icon" aria-label="Close" onclick={onclose}>✕</button>
+      <h2 id="pi-title">{t('chat.prompt.title')}</h2>
+      <button class="icon" aria-label={t('common.action.close')} onclick={onclose}>✕</button>
     </header>
 
-    <div class="kinds" role="radiogroup" aria-label="Reply type">
+    <div class="kinds" role="radiogroup" aria-label={t('chat.prompt.kind')}>
       {#each KINDS as k (k.kind)}
-        <button role="radio" aria-checked={kind === k.kind} class={{ on: kind === k.kind }} onclick={() => pick(k.kind)}>{k.label}</button>
+        <button role="radio" aria-checked={kind === k.kind} class={{ on: kind === k.kind }} onclick={() => pick(k.kind)}>{t(k.label)}</button>
       {/each}
     </div>
 
     {#if error}
       <p class="error" role="alert">{error}</p>
     {:else if !preview}
-      <p class="muted">{loading ? 'Building the prompt…' : ''}</p>
+      <p class="muted">{loading ? t('chat.prompt.building') : ''}</p>
     {:else}
-      <div class="meter" title="Prompt tokens against the room left after the reply">
+      <div class="meter" title={t('chat.prompt.meterHint')}>
         <div class="bar"><div class={{ fill: true, over: pct >= 100 }} style:width="{pct}%"></div></div>
         <div class="muted small">
-          {used.toLocaleString()} {preview.exact_tokens === null ? 'tokens (estimate)' : 'tokens'} of {budget.toLocaleString()}
-          ({preview.context_length.toLocaleString()} context, {preview.max_tokens.toLocaleString()} for the reply)
-          {#if preview.dropped}· {preview.dropped} older {preview.dropped === 1 ? 'message' : 'messages'} left out to fit{/if}
-          {#if preview.exact_tokens === null}<button class="link" onclick={() => load(true)} disabled={loading}>Count exactly</button>{/if}
+          {t(preview.exact_tokens === null ? 'chat.prompt.tokensEstimate' : 'chat.prompt.tokens', { used, budget })}
+          {t('chat.prompt.room', { context: preview.context_length, reply: preview.max_tokens })}
+          {#if preview.dropped}{t('chat.prompt.dropped', { count: preview.dropped })}{/if}
+          {#if preview.exact_tokens === null}<button class="link" onclick={() => load(true)} disabled={loading}>{t('chat.prompt.countExactly')}</button>{/if}
         </div>
       </div>
 
       <div class="tabs" role="tablist">
-        <button role="tab" aria-selected={view === 'parts'} class={{ on: view === 'parts' }} onclick={() => (view = 'parts')}>Parts</button>
+        <button role="tab" aria-selected={view === 'parts'} class={{ on: view === 'parts' }} onclick={() => (view = 'parts')}>{t('chat.prompt.parts')}</button>
         <button role="tab" aria-selected={view === 'text'} class={{ on: view === 'text' }} onclick={() => (view = 'text')}>
-          {messages ? 'Messages' : `Edit${edited !== null ? ' •' : ''}`}
+          {messages ? t('chat.prompt.messages') : edited !== null ? t('chat.prompt.editChanged') : t('chat.prompt.edit')}
         </button>
-        <button role="tab" aria-selected={view === 'body'} class={{ on: view === 'body' }} onclick={() => (view = 'body')}>Request</button>
+        <button role="tab" aria-selected={view === 'body'} class={{ on: view === 'body' }} onclick={() => (view = 'body')}>{t('chat.prompt.request')}</button>
       </div>
 
       <div class="body">
         {#if view === 'parts'}
           <details class="lore">
-            <summary><span class="src">Lore entries</span><span class="muted small">{preview.lore.length} used{edited !== null ? ' before your edits' : ''}</span></summary>
+            <summary><span class="src">{t('chat.prompt.loreEntries')}</span><span class="muted small">{t(edited !== null ? 'chat.prompt.loreUsedBefore' : 'chat.prompt.loreUsed', { count: preview.lore.length })}</span></summary>
             <div class="lore-list"><LoreList entries={preview.lore} onopen={onclose} /></div>
           </details>
           {#each preview.segments as s, i (i)}
             <details>
-              <summary><span class="src">{s.source}</span><span class="muted small">{s.tokens.toLocaleString()} tokens</span></summary>
+              <summary><span class="src">{s.source}</span><span class="muted small">{t('chat.prompt.segmentTokens', { count: s.tokens })}</span></summary>
               <pre>{s.text}</pre>
             </details>
           {/each}
         {:else if view === 'text' && messages}
-          <p class="muted small">{BACKEND_NAMES[preview.backend] ?? preview.backend} takes the prompt as {messages.length} messages. Editing is for text-completion services.</p>
+          <p class="muted small">{t('chat.prompt.asMessages', { backend: BACKEND_NAMES[preview.backend] ?? preview.backend, count: messages.length })}</p>
           {#each messages as m, i (i)}
             <div class="msg {m.role}">
-              <div class="role small">{ROLES[m.role] ?? m.role}</div>
+              <div class="role small">{m.role in ROLES ? t(ROLES[m.role as keyof typeof ROLES]) : m.role}</div>
               <pre>{m.content}</pre>
             </div>
           {/each}
         {:else if view === 'text'}
           <textarea
-            aria-label="Prompt text"
+            aria-label={t('chat.prompt.text')}
             value={edited ?? preview.prompt}
             oninput={(e) => (edited = e.currentTarget.value === preview?.prompt ? null : e.currentTarget.value)}
           ></textarea>
-          {#if edited !== null}<button class="link" onclick={() => (edited = null)}>Undo my edits</button>{/if}
+          {#if edited !== null}<button class="link" onclick={() => (edited = null)}>{t('chat.prompt.undoEdits')}</button>{/if}
         {:else}
           <pre>{JSON.stringify(preview.body, null, 2)}</pre>
         {/if}
@@ -136,10 +137,10 @@
     {/if}
 
     <footer>
-      <span class="muted small">{edited !== null ? 'Your edited prompt is sent once; settings are not changed.' : ''}</span>
-      <button onclick={onclose}>Close</button>
+      <span class="muted small">{edited !== null ? t('chat.prompt.editedOnce') : ''}</span>
+      <button onclick={onclose}>{t('common.action.close')}</button>
       <button class="primary" disabled={!preview || loading} onclick={() => onsend(kind, edited ?? undefined)}>
-        {edited !== null ? 'Send edited prompt' : 'Send'}
+        {edited !== null ? t('chat.prompt.sendEdited') : t('chat.prompt.send')}
       </button>
     </footer>
   </div>

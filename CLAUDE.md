@@ -45,9 +45,9 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 npm --prefix web run dev | build | check | test
-npm --prefix web run e2e                  # browser tests; needs web/dist and a server build
 npm --prefix web run i18n:bless           # lower web/src/lib/i18n/hardcoded-baseline.json after moving strings
 cargo run -p rt-perf --release -- check   # counts vs perf/baseline.json; `bless` writes it
+npm --prefix e2e test                     # end-to-end: real server, headless browser, fake model; needs web/dist and a server build
 ```
 
 On Linux the workspace needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev`, and the server embeds `web/dist`, so build the web client first. `docs/development.md` has the full setup, how to run the server headless on a scratch data folder and how to seed synthetic cards and chats.
@@ -61,6 +61,7 @@ cargo build --release --manifest-path crates/rt-servo-host/Cargo.toml --target-d
 ## Conventions
 
 - Tests for every storage, sync and generation rule, especially conflict and crash paths (kill mid-stream, reconnect with a stale rev, retry with the same `op_id`).
+- New features ship with an end-to-end test in `e2e/tests/` that drives them the way a user does (UI or HTTP against the real binary on scratch data). A check goes into `docs/checkpoints-runbook.md` only when it needs the owner's real library, a real phone, Tailscale or a real model.
 - Pure logic lives in crates with no I/O so it can be unit tested (the same split the owner's ST extensions use: `pipeline.js`, `keeper-core.js`, `library.js`).
 - Comments explain why, not what. No comments that restate the code.
 - Errors shown to users say what happened and what to do.

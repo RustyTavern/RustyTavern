@@ -7,6 +7,7 @@
 import { http, newOpId } from '../api/http';
 import type { ImportQuickReplies, QuickRepliesImported, QuickReply } from '../api/types';
 import { app } from '../app.svelte';
+import { t } from '../i18n/index.svelte';
 import { ScopeSettings } from '../settings/scope.svelte';
 import type { ChatState } from './chat.svelte';
 import { buttonsOf, moved, newKey, nextOrder, offered, type Button, type Level } from './quickReplies';
@@ -30,7 +31,7 @@ export class ChatQuickReplies {
   /** The character of a solo chat or the group of a group chat, when there is one. */
   private get midLevel(): LevelInfo | null {
     if (this.chat.kind === 'group') {
-      return this.chat.groupId === null ? null : { level: 'character', scope: `group:${this.chat.groupId}`, title: 'This group' };
+      return this.chat.groupId === null ? null : { level: 'character', scope: `group:${this.chat.groupId}`, title: t('chat.quickReplies.thisGroup') };
     }
     const m = this.chat.activeMembers[0];
     return m ? { level: 'character', scope: `character:${m.character_id}`, title: m.name } : null;
@@ -39,9 +40,9 @@ export class ChatQuickReplies {
   get levels(): LevelInfo[] {
     const mid = this.midLevel;
     return [
-      { level: 'global', scope: 'user', title: 'Everywhere' },
+      { level: 'global', scope: 'user', title: t('chat.quickReplies.everywhere') },
       ...(mid ? [mid] : []),
-      { level: 'chat', scope: this.chat.scope, title: 'This chat' },
+      { level: 'chat', scope: this.chat.scope, title: t('chat.quickReplies.thisChat') },
     ];
   }
 
@@ -82,7 +83,7 @@ export class ChatQuickReplies {
       await app.setUserSetting(key, value);
       const now = app.userSettings[key]?.value;
       const saved = value === null ? now === undefined : JSON.stringify(now) === JSON.stringify(value);
-      if (!saved) app.toast('The quick reply was not saved. Check what is shown and try again.', 'error');
+      if (!saved) app.toast(t('chat.quickReplies.notSaved'), 'error');
       return saved;
     }
     if (level === 'chat') {

@@ -4,6 +4,7 @@
 
 import type { Tree } from './types';
 import { chat } from './en/chat';
+import { commands } from './en/commands';
 import { common } from './en/common';
 import { errors } from './en/errors';
 import { settings } from './en/settings';
@@ -16,5 +17,6 @@ export const en = {
   terms,
   shell,
   chat,
+  commands,
   settings,
 } as const satisfies Tree;

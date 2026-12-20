@@ -2,6 +2,8 @@
 
 Live checks the owner runs on his real SillyTavern install and library at the end of a milestone, before it is called done. [checkpoints-runbook.md](checkpoints-runbook.md) has copy-paste steps for Windows. Day-to-day tasks do not wait for them: a task is finished when its acceptance criteria pass on scratch data ([development.md](development.md)). A checkpoint that fails becomes a `bug` issue with the numbers seen.
 
+Checks that need neither the real library nor a real device run as end-to-end tests in CI instead (`e2e/`, listed at the end of the runbook), and are not repeated here. New features ship with such a test, so this list only grows with checks that truly need a person.
+
 Rules for these runs: the SillyTavern folder is only read, card and chat text never goes into issues or commits, and the first run of anything that writes outside the data folder (the JSONL destination, an archive folder) points at an empty scratch folder.
 
 ## Imports
@@ -12,7 +14,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] Groups, World Info, personas, presets, tags and Tag Merger rules arrived: spot-check five of each against SillyTavern.
 - [ ] A snapshot from before the import is in `backups/`.
 - [ ] World Info bindings arrived as attachments: pick three characters with a linked book (and extra books, if any are set) and two chats with a bound book, and compare `GET /api/chats/<id>/lorebooks` with what SillyTavern shows for them.
-- [ ] Quick Reply sets arrived as quick replies. Plain text and built-in commands run; scripts that need STscript have no button by the message box (they are listed in the quick reply editor) and nothing ran by itself during or after the import.
+- [ ] Your own Quick Reply sets arrived with every button. Scripts that need STscript have no button by the message box and are listed in the quick reply editor.
 
 ## Card library
 
@@ -44,18 +46,12 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 
 ## JSONL destination
 
-- [ ] Ticking the option writes nothing until the folder is confirmed with Start writing.
-- [ ] Turned on with a scratch folder: every chat is written, and status counts match the files on disk.
-- [ ] A new message or reply shows as not yet written, then reaches the file within seconds.
 - [ ] SillyTavern opens a written chat and shows the same messages and swipes.
-- [ ] Changing the folder, or turning it off and on, rewrites all chats in the new place.
-- [ ] Only after the above: point it at the live SillyTavern chats folder, if wanted.
+- [ ] Only after that: point it at the live SillyTavern chats folder, if wanted.
 
 ## Archive
 
-- [ ] Archiving old image versions by age or size lowers disk use by the amount reported, and previews stay in the library.
-- [ ] Restoring one archived image brings back the exact file (same hash).
-- [ ] Nothing was deleted that was not asked for: version history is complete.
+- [ ] On the real library, archiving old image versions lowers disk use by the amount reported, and the library still looks the same.
 
 ## HTTPS and remote access
 
@@ -69,9 +65,6 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 
 - [ ] With the server listening on the LAN (`--host 0.0.0.0`, every account with a password): Settings, Paired devices, Pair a phone shows a QR code whose address is this computer's LAN address.
 - [ ] Scanning it with the phone's camera opens RustyTavern signed in, with no password typed, and the desktop page says which device paired.
-- [ ] Scanning the same code again is refused with a note to make a new one.
-- [ ] Unpairing the phone from the desktop puts the phone on the login screen at its next action.
-- [ ] With the server on localhost only, the page explains how to listen on the LAN and shows no QR code.
 
 ## Each release
 

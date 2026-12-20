@@ -6,16 +6,17 @@
   import { app, errText } from '../../lib/app.svelte';
   import type { Generation } from '../../lib/api/types';
   import { queue } from '../../lib/chat/generation.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
 
   onMount(() => {
     void queue.load().catch(() => undefined);
   });
 
-  const KIND: Record<string, string> = {
-    new: 'Reply',
-    swipe: 'Another reply',
-    continue: 'Continue',
-    impersonate: 'Your reply',
+  const KIND: Record<string, () => string> = {
+    new: () => t('chat.queue.kind.new'),
+    swipe: () => t('chat.queue.kind.swipe'),
+    continue: () => t('chat.queue.kind.continue'),
+    impersonate: () => t('chat.queue.kind.impersonate'),
   };
 
   const waiting = $derived(queue.items.filter((g) => g.status === 'queued'));
@@ -45,24 +46,24 @@
 
 <div class="queue">
   {#if queue.items.length === 0}
-    <p class="muted">Nothing is being written or waiting.</p>
+    <p class="muted">{t('chat.queue.empty')}</p>
   {:else}
     <ol>
       {#each queue.items as g (g.id)}
         <li class={{ running: g.status !== 'queued' }}>
           <button class="link" onclick={() => app.open({ kind: 'chat', id: g.chat_id })}>{app.chatTitle(g.chat_id)}</button>
-          <span class="muted small">{KIND[g.kind] ?? g.kind}{g.status === 'queued' ? '' : ` · ${g.status === 'running' ? 'writing now' : g.status}`}</span>
+          <span class="muted small">{KIND[g.kind]?.() ?? g.kind}{g.status === 'queued' ? '' : ` · ${g.status === 'running' ? t('chat.queue.writing') : g.status}`}</span>
           <span class="grow"></span>
           {#if g.status === 'queued'}
-            <button class="icon" disabled={waiting.indexOf(g) === 0} onclick={() => act(() => queue.move(g))} title="Run it next">Next</button>
-            <button class="icon" disabled={waiting.indexOf(g) === 0} onclick={() => up(g)} aria-label="Move up">↑</button>
-            <button class="icon" disabled={waiting.indexOf(g) === waiting.length - 1} onclick={() => down(g)} aria-label="Move down">↓</button>
+            <button class="icon" disabled={waiting.indexOf(g) === 0} onclick={() => act(() => queue.move(g))} title={t('chat.queue.nextHint')}>{t('chat.queue.next')}</button>
+            <button class="icon" disabled={waiting.indexOf(g) === 0} onclick={() => up(g)} aria-label={t('chat.queue.up')}>↑</button>
+            <button class="icon" disabled={waiting.indexOf(g) === waiting.length - 1} onclick={() => down(g)} aria-label={t('chat.queue.down')}>↓</button>
           {/if}
-          <button class="icon danger" onclick={() => act(() => queue.cancel(g))}>{g.status === 'queued' ? 'Remove' : 'Stop'}</button>
+          <button class="icon danger" onclick={() => act(() => queue.cancel(g))}>{g.status === 'queued' ? t('chat.queue.remove') : t('chat.queue.stop')}</button>
         </li>
       {/each}
     </ol>
-    <p class="muted small">Closing a tab or the app does not stop these. Only Stop or Remove does.</p>
+    <p class="muted small">{t('chat.queue.note')}</p>
   {/if}
 </div>
 

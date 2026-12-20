@@ -6,20 +6,21 @@
   import { closable } from '../../lib/ui/back.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import type { ChatState } from '../../lib/chat/chat.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
   import { tabOverrides } from '../../lib/settings/tabOverrides.svelte';
 
   let { chat, onclose }: { chat: ChatState; onclose: () => void } = $props();
 
-  const FIELDS: { key: string; label: string; step: number }[] = [
-    { key: 'temperature', label: 'Temperature', step: 0.01 },
-    { key: 'min_p', label: 'Min P', step: 0.01 },
-    { key: 'top_p', label: 'Top P', step: 0.01 },
-    { key: 'top_k', label: 'Top K', step: 1 },
-    { key: 'rep_pen', label: 'Repetition penalty', step: 0.01 },
-    { key: 'dry_multiplier', label: 'DRY multiplier', step: 0.01 },
-    { key: 'xtc_probability', label: 'XTC probability', step: 0.01 },
-    { key: 'seed', label: 'Seed', step: 1 },
-  ];
+  const FIELDS = [
+    { key: 'temperature', label: 'chat.tweaks.field.temperature', step: 0.01 },
+    { key: 'min_p', label: 'chat.tweaks.field.minP', step: 0.01 },
+    { key: 'top_p', label: 'chat.tweaks.field.topP', step: 0.01 },
+    { key: 'top_k', label: 'chat.tweaks.field.topK', step: 1 },
+    { key: 'rep_pen', label: 'chat.tweaks.field.repPen', step: 0.01 },
+    { key: 'dry_multiplier', label: 'chat.tweaks.field.dry', step: 0.01 },
+    { key: 'xtc_probability', label: 'chat.tweaks.field.xtc', step: 0.01 },
+    { key: 'seed', label: 'chat.tweaks.field.seed', step: 1 },
+  ] as const;
 
   const mine = $derived(tabOverrides.get(chat.id));
   const count = $derived(Object.keys(mine).length);
@@ -30,7 +31,7 @@
     // `samplers` is the older one-object form, still honored by the server.
     const old = (s: Record<string, { value: unknown }>) => (s.samplers?.value as Record<string, unknown> | undefined)?.[key];
     const v = chat.settings[k]?.value ?? old(chat.settings) ?? app.userSettings[k]?.value ?? old(app.userSettings);
-    return typeof v === 'number' ? String(v) : 'default';
+    return typeof v === 'number' ? String(v) : t('chat.tweaks.inherited');
   }
 
   function set(key: string, raw: string) {
@@ -45,7 +46,7 @@
     try {
       for (const [k, v] of Object.entries(mine)) await chat.setSetting(k, v);
       tabOverrides.clear(chat.id);
-      app.toast('Saved for this chat. Every tab and device now uses these values here.');
+      app.toast(t('chat.tweaks.kept'));
     } catch (e) {
       app.toast(errText(e), 'error');
     } finally {
@@ -58,16 +59,14 @@
 <div class="modal" {@attach closable(onclose)} role="dialog" aria-modal="true" aria-labelledby="tt-title">
   <div class="dialog">
     <header>
-      <h2 id="tt-title">Try in this tab</h2>
-      <button class="icon" onclick={onclose} aria-label="Close">✕</button>
+      <h2 id="tt-title">{t('chat.tweaks.title')}</h2>
+      <button class="icon" onclick={onclose} aria-label={t('common.action.close')}>✕</button>
     </header>
-    <p class="muted small">
-      These values go only with replies asked for from this tab, until it is closed. Other tabs and devices keep their own. Leave a box empty to use the saved value.
-    </p>
+    <p class="muted small">{t('chat.tweaks.intro')}</p>
     <div class="grid">
       {#each FIELDS as f (f.key)}
         <label>
-          <span>{f.label}</span>
+          <span>{t(f.label)}</span>
           <input
             type="number"
             step={f.step}
@@ -79,9 +78,9 @@
       {/each}
     </div>
     <div class="row">
-      <button disabled={!count} onclick={() => tabOverrides.clear(chat.id)}>Clear</button>
+      <button disabled={!count} onclick={() => tabOverrides.clear(chat.id)}>{t('chat.tweaks.clear')}</button>
       <span class="grow"></span>
-      <button disabled={!count || saving} onclick={keep} title="Save these values as this chat's settings">Keep for this chat</button>
+      <button disabled={!count || saving} onclick={keep} title={t('chat.tweaks.keepHint')}>{t('chat.tweaks.keep')}</button>
     </div>
   </div>
 </div>
