@@ -34,6 +34,7 @@ blake3.workspace = true
 futures-util.workspace = true
 image.workspace = true
 getrandom.workspace = true
+regex.workspace = true
 reqwest.workspace = true
 rpassword.workspace = true
 serde_json.workspace = true

@@ -521,13 +521,24 @@ pub struct Pending {
 
 /// Tags from imported cards that wait for review, most used first.
 pub fn review_list(conn: &Connection, user_id: i64) -> Result<Vec<Pending>> {
-    let mut st = conn.prepare(
-        "SELECT t.id, t.name, t.kind, t.color, t.color2, t.rev, t.review,
-                (SELECT count(*) FROM character_tags ct JOIN characters c ON c.id = ct.character_id
-                  WHERE ct.tag_id = t.id AND c.deleted_at IS NULL) AS n
-         FROM tags t WHERE t.user_id = ?1 AND t.deleted_at IS NULL AND t.review IS NOT NULL
-         ORDER BY n DESC, t.name COLLATE NOCASE",
-    )?;
+    with_counts(conn, user_id, "AND t.review IS NOT NULL")
+}
+
+/// Every live tag (review ones included) with its character count, most
+/// used first: the input for the manual tag tools.
+pub fn counts(conn: &Connection, user_id: i64) -> Result<Vec<Pending>> {
+    with_counts(conn, user_id, "")
+}
+
+fn with_counts(conn: &Connection, user_id: i64, filter: &str) -> Result<Vec<Pending>> {
+    let mut st = conn.prepare(&format!(
+        "SELECT t.id, t.name, t.kind, t.color, t.color2, t.rev, t.review, count(c.id) AS n
+         FROM tags t
+         LEFT JOIN character_tags ct ON ct.tag_id = t.id
+         LEFT JOIN characters c ON c.id = ct.character_id AND c.deleted_at IS NULL
+         WHERE t.user_id = ?1 AND t.deleted_at IS NULL {filter}
+         GROUP BY t.id ORDER BY n DESC, t.name COLLATE NOCASE"
+    ))?;
     let rows = st.query_map(params![user_id], |r| {
         Ok(Pending {
             tag: library::TagView {
