@@ -5,9 +5,11 @@
   import { app, errText } from '../../lib/app.svelte';
   import type { Message } from '../../lib/api/types';
   import { reasoningOf, textOf, type ChatState } from '../../lib/chat/chat.svelte';
+  import { S } from '../../lib/ui/strings';
   import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
   import LiveTextarea from './LiveTextarea.svelte';
   import LoreUsed from './LoreUsed.svelte';
+  import MessageActions from './MessageActions.svelte';
   import MessageBody from './MessageBody.svelte';
   import Reasoning from './Reasoning.svelte';
 
@@ -78,7 +80,7 @@
   async function branch() {
     showActions = false;
     await chat.branchFrom(m);
-    app.toast('Branching here: what you send next starts a new branch. The old messages stay on their branch.');
+    app.toast(S.message.branched);
   }
 
   async function newChat() {
@@ -93,11 +95,10 @@
 
   async function del() {
     showActions = false;
-    if (confirm('Delete this message and everything after it on this branch?')) {
+    if (confirm(isLast ? S.message.delConfirm : S.message.delFromConfirm)) {
       const ids = await chat.deleteFrom(m);
       if (ids.length) {
-        const n = ids.length;
-        app.toast(`Deleted ${n} ${n === 1 ? 'message' : 'messages'}.`, 'info', { label: 'Undo', run: () => void chat.restoreMessages(ids) });
+        app.toast(S.message.deleted(ids.length), 'info', { label: S.message.undo, run: () => void chat.restoreMessages(ids) });
       }
     }
   }
@@ -118,7 +119,7 @@
         </button>
       {/if}
       {#if m.siblings > 1}
-        <span class="nav" title="Branches">
+        <span class="nav" title={S.branches.title}>
           <button class="icon" aria-label="Previous branch" disabled={m.sibling_index === 0} onclick={() => chat.switchBranch(m, -1)}>⟨</button>
           branch {m.sibling_index + 1}/{m.siblings}
           <button class="icon" aria-label="Next branch" disabled={m.sibling_index + 1 >= m.siblings} onclick={() => chat.switchBranch(m, 1)}>⟩</button>
@@ -126,17 +127,22 @@
       {/if}
       <span class="spacer"></span>
       {#if !editing && !streaming}
-        <button class="icon" aria-label="Message actions" aria-expanded={showActions} onclick={() => (showActions = !showActions)}>⋯</button>
+        <button class="icon" aria-label={S.message.actions} title={S.message.actions} aria-expanded={showActions} onclick={() => (showActions = !showActions)}>⋯</button>
       {/if}
     </header>
     {#if showActions}
-      <div class="actions" {@attach closable(() => (showActions = false))}>
-        <button onclick={() => ((showActions = false), startEdit())}>Edit</button>
-        <button onclick={copy}>Copy</button>
-        {#if m.author_kind === 'character'}<button onclick={() => ((showActions = false), (showLore = !showLore))}>{showLore ? 'Hide lore used' : 'Lore used'}</button>{/if}
-        {#if !isLast}<button onclick={branch}>Branch from here</button>{/if}
-        <button onclick={newChat}>New chat from here</button>
-        <button class="danger" onclick={del}>Delete from here</button>
+      <div {@attach closable(() => (showActions = false))}>
+        <MessageActions
+          hasLore={m.author_kind === 'character'}
+          loreShown={showLore}
+          {isLast}
+          onedit={() => ((showActions = false), startEdit())}
+          oncopy={copy}
+          onlore={() => ((showActions = false), (showLore = !showLore))}
+          onbranch={branch}
+          oncopychat={newChat}
+          ondelete={del}
+        />
       </div>
     {/if}
     {#if showLore}<LoreUsed {m} />{/if}
@@ -178,7 +184,6 @@
   .tag.lore:hover, .tag.lore[aria-expanded='true'] { color: var(--text); }
   .nav { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; }
   .spacer { flex: 1; }
-  .actions { display: flex; gap: 6px; margin: 4px 0 8px; flex-wrap: wrap; }
   .swipes { display: flex; align-items: center; gap: 4px; justify-content: flex-end; font-size: 13px; }
   .swipes button { font-size: 18px; }
   .edit { display: grid; gap: 6px; }
