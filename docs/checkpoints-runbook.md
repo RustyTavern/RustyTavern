@@ -79,19 +79,29 @@ Get-ChildItem "$data\default\drop" -Recurse | Select-Object FullName
 
 ## C. JSONL destination (scratch folder only)
 
-In the app: Settings, "Chat files for SillyTavern". Tick "Also save my chats as SillyTavern .jsonl files", paste the folder printed by `$jsonl` into the folder box, press Save folder.
+If an earlier run already turned it on, untick the box first. Then in the app: Settings, "Chat files for SillyTavern". Tick "Also save my chats as SillyTavern .jsonl files". Ticking only opens a "Write chat files" box; nothing is written yet.
 
 ```powershell
 $jsonl
+(Invoke-RestMethod "$url/api/jsonl/status") | Format-List
+(Get-ChildItem $jsonl -Recurse -Filter *.jsonl).Count
+```
+
+- [ ] With the box open, status shows `enabled : False` and the file count is 0. Differs: send both.
+- [ ] The box names the folder and the number of chats ("566 chats will be written to ..."). With the folder field empty it names the data folder's own chats folder. Differs: send what it says.
+
+Paste the folder printed by `$jsonl` into the field and press Start writing.
+
+```powershell
 Start-Sleep 60
 (Invoke-RestMethod "$url/api/jsonl/status") | Format-List
 (Get-ChildItem $jsonl -Recurse -Filter *.jsonl).Count
 ```
 
-- [ ] The section says `Writing to <folder>` and `N of N chats written` once it catches up (25 chats per 2 seconds, so about a minute for 560). Differs: send the two numbers and how long you waited.
+- [ ] Status `folder` is the `$jsonl` folder (not `...\data\default\chats`), and the section says `Writing to <that folder>` and `N of N chats up to date` once it catches up (25 chats per 2 seconds, so about a minute for 560). Differs: send `folder`, the two numbers and how long you waited.
 - [ ] The file count equals `written` in the status. Differs: send both numbers.
-- [ ] Send a message in a chat, wait 10 seconds: that chat's file has a newer modified time and one more line. Differs: send the file's line count before and after.
-- [ ] Change the folder to `$env:TEMP\rt-check\jsonl2` and save: every chat is written again there. Untick and tick the box: same. Differs: send the status numbers.
+- [ ] Send a message in a chat and wait for the reply. While the reply is written the section shows one chat fewer up to date; about 5 seconds after the reply ends it is back to `N of N` and "last file written" shows the current time. Server administration, Background work: "Chat changes not yet in .jsonl files" is 0 again. That chat's file has one line more per message. Differs: send the counts you saw and the file's line count before and after.
+- [ ] Change folder (button under the status) to `$env:TEMP\rt-check\jsonl2` and press Start writing: every chat is written again there. Untick and tick the box, then Start writing: same. Differs: send the status numbers.
 - [ ] Optional, your call because it adds one file to SillyTavern: copy one written file into `<ST>\chats\<Character>\rt-check.jsonl`, open it in SillyTavern, compare messages and swipes, then delete it. Differs: say which message or swipe is wrong by position (for example "message 14, swipe 2 of 3 missing"), not its text.
 - [ ] Do not point it at the live SillyTavern chats folder until all of the above pass.
 
