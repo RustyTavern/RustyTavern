@@ -13,6 +13,7 @@ pub mod images;
 pub mod net;
 pub mod settings;
 pub mod trash;
+pub mod web;
 
 use std::time::Duration;
 
@@ -195,6 +196,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(health))
         .merge(api)
+        .fallback(web::serve)
         .layer(middleware::from_fn(security_headers))
         .with_state(state)
 }

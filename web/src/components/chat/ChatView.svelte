@@ -1,0 +1,193 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<script lang="ts">
+  import { app, errText } from '../../lib/app.svelte';
+  import type { Message } from '../../lib/api/types';
+  import { chatState, textOf } from '../../lib/chat/chat.svelte';
+  import { queue } from '../../lib/chat/generation.svelte';
+  import VirtualList from '../ui/VirtualList.svelte';
+  import Composer from './Composer.svelte';
+  import MessageBody from './MessageBody.svelte';
+  import MessageRow from './MessageRow.svelte';
+  import PromptInspector from './PromptInspector.svelte';
+  import TypingIndicator from './TypingIndicator.svelte';
+
+  let { id, active }: { id: number; active: boolean } = $props();
+
+  const chat = $derived(chatState(id));
+  let editingId = $state<number | null>(null);
+  let atBottom = $state(true);
+  let list: VirtualList<Message> | undefined = $state();
+
+  // A tab loads its chat the first time it is shown, not when it is opened
+  // in the background (ARCHITECTURE.md 14, memory).
+  $effect(() => {
+    if (active) {
+      void chat.ensureLoaded();
+      chat.restorePending();
+    }
+  });
+
+  const conflict = $derived(chat.conflict);
+  const lastId = $derived(chat.messages[chat.messages.length - 1]?.id);
+
+  const gen = $derived(chat.gen);
+
+  let inspecting = $state(false);
+
+  async function ask(kind: 'new' | 'swipe' | 'continue' | 'impersonate', target?: number, prompt?: string) {
+    chat.genError = null;
+    try {
+      await queue.generate(chat.id, kind, target, prompt);
+      if (kind !== 'impersonate') list?.scrollToBottom();
+    } catch (e) {
+      chat.genError = errText(e);
+    }
+  }
+
+  async function stop() {
+    if (!gen) return;
+    try {
+      await queue.cancel(gen);
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    }
+  }
+
+  function send(text: string) {
+    void chat.send(text);
+    list?.scrollToBottom();
+  }
+
+  function loadOlder() {
+    if (chat.hasMore && !chat.loadingOlder) void chat.loadOlder();
+  }
+</script>
+
+<div class="chat">
+  {#if chat.error}
+    <div class="banner err" role="alert">
+      {chat.error}
+      <button class="icon" onclick={() => ((chat.error = null), chat.reload())}>Retry</button>
+    </div>
+  {/if}
+
+  <div class="list">
+    {#if chat.loading && chat.messages.length === 0}
+      <p class="muted pad">Loading chat…</p>
+    {:else}
+      <VirtualList
+        bind:this={list}
+        bind:atBottom
+        items={chat.messages}
+        key={(m) => m.id}
+        {active}
+        onneartop={loadOlder}
+      >
+        {#snippet row(m)}
+          <MessageRow
+            {m}
+            {chat}
+            isLast={m.id === lastId}
+            editing={editingId === m.id}
+            onedit={(on) => (editingId = on ? m.id : null)}
+            onnewswipe={() => ask('swipe', m.id)}
+          />
+        {/snippet}
+        {#snippet footer()}
+          {#each chat.pending as p (p.op_id)}
+            <div class="pending">
+              <div class="md-wrap"><MessageBody text={p.text} /></div>
+              {#if p.failed}
+                <div class="error small">
+                  {p.failed}
+                  <button class="icon" onclick={() => chat.dropPending(p.op_id)}>Discard</button>
+                </div>
+              {:else}
+                <div class="muted small">Sending…{app.conn !== 'open' ? ' (will send when the server is reachable)' : ''}</div>
+              {/if}
+            </div>
+          {/each}
+          <TypingIndicator names={chat.typing} />
+          {#if gen && gen.status === 'queued'}
+            <div class="queued muted">
+              {queue.ahead(gen) === 0 ? 'Starting the reply…' : `Waiting for ${queue.ahead(gen)} other ${queue.ahead(gen) === 1 ? 'reply' : 'replies'} to finish first.`}
+              {#if queue.ahead(gen) > 0}<button class="icon" onclick={() => queue.move(gen)}>Run next</button>{/if}
+            </div>
+          {/if}
+          {#if chat.genError}
+            <div class="gen-error error" role="alert">
+              {chat.genError}
+              {#if /connection/i.test(chat.genError)}<button onclick={() => app.open({ kind: 'connections' })}>Open Connections</button>{/if}
+              <button class="icon" aria-label="Dismiss" onclick={() => (chat.genError = null)}>✕</button>
+            </div>
+          {/if}
+          {#if chat.messages[chat.messages.length - 1]?.status === 'interrupted'}
+            <div class="interrupted">
+              The last reply was cut off when the server stopped.
+              <button onclick={() => ask('continue')}>Continue</button>
+              <button onclick={() => ask('swipe')}>Regenerate</button>
+            </div>
+          {/if}
+        {/snippet}
+      </VirtualList>
+    {/if}
+    {#if chat.hasMore && chat.loadingOlder}<div class="older muted">Loading older messages…</div>{/if}
+    {#if !atBottom}
+      <button class="jump" aria-label="Jump to the newest message" onclick={() => list?.scrollToBottom()}>↓</button>
+    {/if}
+  </div>
+
+  <!-- While a message is being edited the input bar steps aside, so the
+       phone keyboard does not cover the edit box (UI-12). -->
+  {#if editingId === null}
+    <div class="composer-wrap">
+      <Composer chatId={id} draftKey={`chat:${id}`} onsend={send} ongenerate={(k) => ask(k)} onstop={stop} oninspect={() => (inspecting = true)} busy={!!gen} />
+    </div>
+  {/if}
+
+  {#if inspecting}
+    <PromptInspector chatId={id} onclose={() => (inspecting = false)} onsend={(k, p) => ((inspecting = false), ask(k, undefined, p))} />
+  {/if}
+
+  {#if conflict}
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="conflict-title">
+      <div class="dialog">
+        <h2 id="conflict-title">Changed on another device</h2>
+        <p class="muted">This message was edited somewhere else after you started. Nothing was overwritten. Choose what to keep.</p>
+        {#if conflict.theirs}
+          <h3>Their version</h3>
+          <div class="cmp"><MessageBody text={textOf(conflict.theirs)} /></div>
+        {/if}
+        <h3>Your version</h3>
+        <div class="cmp"><MessageBody text={conflict.mine} /></div>
+        <div class="row">
+          <button onclick={() => chat.keepTheirs()}>Keep theirs</button>
+          <button class="primary" onclick={() => chat.keepMineAsSwipe()}>Keep mine as a new swipe</button>
+          <button onclick={() => navigator.clipboard?.writeText(conflict.mine)}>Copy mine</button>
+        </div>
+      </div>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .chat { display: flex; flex-direction: column; height: 100%; min-height: 0; padding-bottom: var(--kb); }
+  .list { position: relative; flex: 1; min-height: 0; }
+  .pad { padding: 16px; }
+  .banner { padding: 6px 12px; font-size: 13px; background: #3a1d24; }
+  .pending { padding: 10px 14px 10px 60px; background: var(--user-bg); opacity: 0.75; font-size: var(--chat-font-size); }
+  .small { font-size: 12px; margin-top: 4px; }
+  .queued { display: flex; gap: 8px; align-items: center; padding: 6px 16px; font-size: 13px; }
+  .gen-error { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 14px; font-size: 13px; }
+  .interrupted { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 14px; color: var(--quote); font-size: 13px; }
+  .older { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); font-size: 12px; background: var(--panel); padding: 2px 10px; border-radius: 10px; }
+  .jump { position: absolute; right: 14px; bottom: 12px; border-radius: 50%; width: 40px; height: 40px; padding: 0; box-shadow: 0 2px 10px rgb(0 0 0 / 0.4); }
+  .composer-wrap { flex: none; padding-bottom: var(--safe-b); }
+  :global(.kb-open) .composer-wrap { padding-bottom: 0; }
+  .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 30; padding: 12px; }
+  .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; width: min(640px, 100%); max-height: 90%; overflow-y: auto; }
+  .dialog h2 { margin: 0 0 6px; font-size: 18px; }
+  .dialog h3 { margin: 12px 0 4px; font-size: 14px; color: var(--muted); }
+  .cmp { background: var(--bg-2); border-radius: 8px; padding: 8px; max-height: 30vh; overflow-y: auto; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; justify-content: flex-end; }
+</style>

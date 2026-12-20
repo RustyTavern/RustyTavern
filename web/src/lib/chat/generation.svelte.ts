@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Replies are server jobs (core rule 4): asking for one queues it, the
+// server streams the text into the message, and every device sees it through
+// `generation` and `generation_text` events. This module keeps the active
+// part of the queue and turns those events into what the chat shows.
+
+import { http, newOpId } from '../api/http';
+import type { GenerateKind, GenerateRequest, Generation, GenerationEvent } from '../api/types';
+
+function active(g: Generation): boolean {
+  return g.status === 'queued' || g.status === 'running';
+}
+
+function order(a: Generation, b: Generation): number {
+  if ((a.status === 'running') !== (b.status === 'running')) return a.status === 'running' ? -1 : 1;
+  return b.priority - a.priority || a.position - b.position;
+}
+
+export class GenQueue {
+  /** Queued and running jobs, in run order. */
+  items = $state<Generation[]>([]);
+  /** Impersonations this device asked for: their text goes into this device's input box only. */
+  private mine = new Set<number>();
+  private finished = new Map<number, Generation>();
+  private listeners = new Set<(g: Generation) => void>();
+
+  async load(): Promise<void> {
+    this.items = (await http.get<Generation[]>('/api/generations')).sort(order);
+  }
+
+  apply(e: GenerationEvent): void {
+    const g = e.generation;
+    const i = this.items.findIndex((x) => x.id === g.id);
+    const cur = i >= 0 ? this.items[i] : undefined;
+    if (cur && cur.rev > g.rev) return;
+    if (active(g)) {
+      if (cur) this.items[i] = g;
+      else this.items.push(g);
+      this.items.sort(order);
+      return;
+    }
+    if (i >= 0) this.items.splice(i, 1);
+    this.finished.set(g.id, g);
+    if (this.finished.size > 50) this.finished.delete(this.finished.keys().next().value!);
+    if (this.mine.has(g.id)) this.settle(g);
+  }
+
+  forChat(chatId: number): Generation | null {
+    return this.items.find((g) => g.chat_id === chatId) ?? null;
+  }
+
+  /** How many jobs run before this one. */
+  ahead(g: Generation): number {
+    return Math.max(0, this.items.findIndex((x) => x.id === g.id));
+  }
+
+  /** Called with each finished job this device asked for. */
+  onFinished(fn: (g: Generation) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  /** `prompt` sends that exact text instead of building one (the inspector). */
+  async generate(chatId: number, kind: GenerateKind, target?: number, prompt?: string): Promise<Generation> {
+    const body: GenerateRequest = { op_id: newOpId(), kind };
+    if (target !== undefined) body.target = target;
+    if (prompt !== undefined) body.prompt = prompt;
+    const g = await http.post<Generation>(`/api/chats/${chatId}/generate`, body);
+    this.mine.add(g.id);
+    // A fast backend can finish before this answer arrives.
+    const done = this.finished.get(g.id);
+    if (done) this.settle(done);
+    else this.apply({ op: 'queued', generation: g });
+    return g;
+  }
+
+  async cancel(g: Generation): Promise<void> {
+    await http.post(`/api/generations/${g.id}/cancel`, { op_id: newOpId() });
+  }
+
+  /** Moves a queued job to the front of its priority, or before another. */
+  async move(g: Generation, before?: number): Promise<void> {
+    await http.post(`/api/generations/${g.id}/move`, before === undefined ? { op_id: newOpId() } : { op_id: newOpId(), before });
+  }
+
+  private settle(g: Generation): void {
+    this.mine.delete(g.id);
+    for (const fn of this.listeners) fn(g);
+  }
+}
+
+export const queue = new GenQueue();
