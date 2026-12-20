@@ -7,6 +7,7 @@
   import { reasoningOf, textOf, type ChatState } from '../../lib/chat/chat.svelte';
   import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
   import LiveTextarea from './LiveTextarea.svelte';
+  import LoreUsed from './LoreUsed.svelte';
   import MessageBody from './MessageBody.svelte';
   import Reasoning from './Reasoning.svelte';
 
@@ -26,6 +27,7 @@
   let draft = $state('');
   let saving = $state(false);
   let showActions = $state(false);
+  let showLore = $state(false);
 
   let draftLoaded = false;
   let editEl = $state<HTMLElement>();
@@ -110,6 +112,11 @@
       {#if m.status === 'interrupted'}<span class="tag warn" title="The server stopped while writing this reply">interrupted</span>{/if}
       {#if m.status === 'error'}<span class="tag err">error</span>{/if}
       {#if m.status === 'queued'}<span class="tag">queued</span>{/if}
+      {#if m.lore_count}
+        <button class="tag lore" aria-expanded={showLore} title="Lore entries used for this reply" onclick={() => (showLore = !showLore)}>
+          {m.lore_count} lore
+        </button>
+      {/if}
       {#if m.siblings > 1}
         <span class="nav" title="Branches">
           <button class="icon" aria-label="Previous branch" disabled={m.sibling_index === 0} onclick={() => chat.switchBranch(m, -1)}>⟨</button>
@@ -126,11 +133,13 @@
       <div class="actions" {@attach closable(() => (showActions = false))}>
         <button onclick={() => ((showActions = false), startEdit())}>Edit</button>
         <button onclick={copy}>Copy</button>
+        {#if m.author_kind === 'character'}<button onclick={() => ((showActions = false), (showLore = !showLore))}>{showLore ? 'Hide lore used' : 'Lore used'}</button>{/if}
         {#if !isLast}<button onclick={branch}>Branch from here</button>{/if}
         <button onclick={newChat}>New chat from here</button>
         <button class="danger" onclick={del}>Delete from here</button>
       </div>
     {/if}
+    {#if showLore}<LoreUsed {m} />{/if}
     {#if reasoning}<Reasoning text={reasoning} streaming={streaming && !text} />{/if}
     {#if editing}
       <div class="edit" bind:this={editEl}>
@@ -165,6 +174,8 @@
   .tag { font-size: 11px; padding: 0 6px; border-radius: 6px; background: var(--panel-2); color: var(--muted); }
   .tag.warn { color: var(--quote); }
   .tag.err { color: var(--danger); }
+  .tag.lore { border: none; cursor: pointer; font-style: normal; line-height: inherit; padding: 0 6px; min-height: 0; }
+  .tag.lore:hover, .tag.lore[aria-expanded='true'] { color: var(--text); }
   .nav { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; }
   .spacer { flex: 1; }
   .actions { display: flex; gap: 6px; margin: 4px 0 8px; flex-wrap: wrap; }

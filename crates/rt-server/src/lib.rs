@@ -184,6 +184,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/chats/{id}/head", post(chats::head))
         .route("/api/chats/{id}/persona", get(chats::chat_persona))
         .route("/api/messages/{id}", get(chats::get_message))
+        .route("/api/messages/{id}/lore", get(generate::message_lore))
         .route("/api/messages/{id}/edit", post(chats::edit))
         .route("/api/messages/{id}/swipe", post(chats::select_swipe))
         .route("/api/messages/{id}/swipes", post(chats::add_swipe))

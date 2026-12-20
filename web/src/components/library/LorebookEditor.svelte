@@ -4,9 +4,27 @@
 <script lang="ts">
   import { asBook, newEntry, splitList, strings, type Book, type BookEntry } from '../../lib/library/editor';
 
-  let { value, onchange }: { value: unknown; onchange: (b: Book | undefined) => void } = $props();
+  interface Props {
+    value: unknown;
+    onchange: (b: Book | undefined) => void;
+    /** An entry to bring into view; a new object asks again. */
+    focus?: { index: number } | null;
+  }
+  let { value, onchange, focus = null }: Props = $props();
 
   const book = $derived(asBook(value));
+  const loaded = $derived(!!book);
+  let root = $state<HTMLElement>();
+  let lit = $state(-1);
+
+  // Runs when asked and once the card has loaded, not on every keystroke.
+  $effect(() => {
+    if (!focus || !loaded || !root) return;
+    const el = root.querySelectorAll('.entry')[focus.index];
+    if (!el) return;
+    lit = focus.index;
+    el.scrollIntoView({ block: 'center' });
+  });
 
   function update(f: (b: Book) => void) {
     const next: Book = book ? ($state.snapshot(book) as Book) : { entries: [] };
@@ -37,12 +55,13 @@
   <p class="muted small">This card has no lorebook.</p>
   <button onclick={() => onchange({ entries: [] })}>Add a lorebook</button>
 {:else}
+  <div class="book" bind:this={root}>
   <label class="row">
     <span>Name</span>
     <input value={typeof book.name === 'string' ? book.name : ''} oninput={(e) => update((b) => (b.name = e.currentTarget.value))} />
   </label>
   {#each book.entries as entry, i (i)}
-    <div class={['entry', { off: entry.enabled === false }]}>
+    <div class={['entry', { off: entry.enabled === false, lit: lit === i }]}>
       <div class="head">
         <input
           class="title"
@@ -89,12 +108,15 @@
     <span class="grow"></span>
     <button class="danger" onclick={removeBook}>Remove lorebook</button>
   </div>
+  </div>
 {/if}
 
 <style>
   .small { font-size: 12px; }
   .row { display: grid; grid-template-columns: 90px 1fr; gap: 8px; align-items: center; font-size: 13px; }
   .entry { border: 1px solid var(--border); border-radius: 8px; padding: 8px; display: grid; gap: 6px; }
+  .book { display: contents; }
+  .entry.lit { outline: 2px solid var(--accent); }
   .entry.off { opacity: 0.6; }
   .head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; }
   .title { flex: 1; min-width: 140px; font-weight: 600; }

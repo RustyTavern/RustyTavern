@@ -300,6 +300,11 @@ pub struct Message {
     /// Live messages with the same parent (branches), this one included.
     pub siblings: i64,
     pub sibling_index: i64,
+    /// Lore entries in the prompt of the active swipe. Absent when that was
+    /// not recorded (older replies, hand-written messages).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub lore_count: Option<i64>,
 }
 
 /// `GET /api/chats/{id}?limit=N&before=<message id>`: the visible path,
@@ -1063,6 +1068,56 @@ pub struct PromptPreview {
     /// The JSON body the backend would receive.
     #[ts(type = "unknown")]
     pub body: serde_json::Value,
+    /// The lore entries in this prompt and why each one fired.
+    #[serde(default)]
+    pub lore: Vec<LoreUse>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum LoreWhy {
+    /// A key of the entry was in the scanned messages.
+    Keyword,
+    /// The entry is always on.
+    Constant,
+    /// A key of the entry was in the text of another entry.
+    Recursion,
+}
+
+/// One lore entry that was in a prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LoreUse {
+    /// The book's name when the reply was made.
+    pub book: String,
+    /// The lorebook, for books in World Info.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub book_id: Option<i64>,
+    /// The character, for a book embedded in a card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub character_id: Option<i64>,
+    pub entry: String,
+    /// The entry's key in a lorebook, or its index in a card's book.
+    pub entry_id: String,
+    pub why: LoreWhy,
+    /// The key that matched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub key: Option<String>,
+    /// For recursion: the entry whose text held the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub via: Option<String>,
+}
+
+/// `GET /api/messages/{id}/lore?swipe=N`: the lore entries used for one
+/// swipe of a reply; the active swipe by default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct MessageLore {
+    /// False for replies made before this was recorded.
+    pub recorded: bool,
+    pub entries: Vec<LoreUse>,
 }
 
 // ---- connections ------------------------------------------------------------

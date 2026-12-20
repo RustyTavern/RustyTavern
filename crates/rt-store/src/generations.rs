@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use crate::chats::{AuthorKind, Part, PartKind};
 use crate::conversation::{self as conv, Insert, Tree};
 use crate::error::{Result, StoreError};
+use crate::lore_uses::{self, LoreUse};
 use crate::migrate::now_secs;
 use crate::sync;
 
@@ -393,7 +394,14 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
 }
 
 /// Marks a queued job as running. False if it was cancelled meanwhile.
-pub fn start(conn: &Connection, id: i64, prompt_tokens: Option<i64>) -> Result<bool> {
+/// `lore` is the lore entries in the job's prompt, saved for the swipe in
+/// the same write; `None` when they are not known (an edited prompt).
+pub fn start(
+    conn: &Connection,
+    id: i64,
+    prompt_tokens: Option<i64>,
+    lore: Option<&[LoreUse]>,
+) -> Result<bool> {
     let n = conn.execute(
         "UPDATE generations SET status = 'running', started_at = ?2, prompt_tokens = ?3,
             rev = rev + 1
@@ -404,6 +412,11 @@ pub fn start(conn: &Connection, id: i64, prompt_tokens: Option<i64>) -> Result<b
         return Ok(false);
     }
     let g = load(conn, id)?;
+    if let (Some(m), Some(s), Some(lore)) = (g.message_id, g.swipe_index, lore) {
+        // A continue adds to the same reply, so its entries join the ones
+        // already recorded for the swipe.
+        lore_uses::record(conn, m, s, lore, g.kind == GenKind::Continue)?;
+    }
     if let Some(m) = g.message_id {
         set_message_status(conn, m, "streaming")?;
         message_changed(conn, g.user_id, g.chat_id, m)?;
@@ -510,6 +523,7 @@ pub fn finish(
                     "DELETE FROM message_parts WHERE message_id = ?1 AND swipe_index = ?2",
                     params![m, s],
                 )?;
+                lore_uses::remove_swipe(conn, m, s)?;
                 // The empty swipe was the last one, so the previous is now.
                 conn.execute(
                     "UPDATE messages SET active_swipe = max(?2 - 1, 0), status = 'complete',

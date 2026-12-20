@@ -9,6 +9,7 @@
   import type { CharacterView, EditCharacter, RestoreVersion, Rev, TrashTarget } from '../../lib/api/types';
   import { REASONS, patch, rebase, revert, strings, text, type Fields } from '../../lib/library/editor';
   import { avatarUrl, library } from '../../lib/library/library.svelte';
+  import { loreFocus } from '../../lib/library/loreFocus.svelte';
   import LorebookEditor from './LorebookEditor.svelte';
   import TagPicker from './TagPicker.svelte';
   import UpdatesPanel from './UpdatesPanel.svelte';
@@ -24,6 +25,18 @@
   let extText = $state('');
   let extError = $state('');
   let fileInput: HTMLInputElement | undefined = $state();
+  let loreOpen = $state(false);
+  /** The lorebook entry a reply's lore list asked to see (PRM-08). */
+  let loreEntry = $state<{ index: number } | null>(null);
+
+  // This editor stays alive while hidden, so a request can arrive at any time.
+  $effect(() => {
+    const want = loreFocus.card;
+    if (!want || want.id !== id) return;
+    loreFocus.card = null;
+    loreOpen = true;
+    loreEntry = { index: Number(want.entry) };
+  });
 
   const changes = $derived(patch(base, draft));
   const dirty = $derived(Object.keys(changes).length > 0);
@@ -429,9 +442,9 @@
       {@render area('post_history_instructions', 3, 'Sent after the chat history.')}
     </details>
 
-    <details>
+    <details bind:open={loreOpen}>
       <summary>Lorebook{#if 'character_book' in changes}<em class="changed"> changed</em>{/if}</summary>
-      <LorebookEditor value={draft.character_book} onchange={(b) => (b === undefined ? delete draft.character_book : (draft.character_book = b))} />
+      <LorebookEditor value={draft.character_book} focus={loreEntry} onchange={(b) => (b === undefined ? delete draft.character_book : (draft.character_book = b))} />
     </details>
 
     <details>
