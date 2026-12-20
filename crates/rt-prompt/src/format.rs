@@ -21,6 +21,13 @@ pub struct Format {
     pub names: bool,
     /// Extra stop strings besides the other speaker's name.
     pub stop: Vec<String>,
+    /// Context template: how the card and persona become the story part of
+    /// the system turn. `{{description}}`, `{{personality}}`,
+    /// `{{scenario}}`, `{{persona}}`, `{{char}}` and `{{user}}` are filled
+    /// in; a line whose placeholders are all empty is left out. `None`
+    /// uses the built-in layout.
+    #[serde(default)]
+    pub story: Option<String>,
 }
 
 impl Default for Format {
@@ -42,6 +49,7 @@ impl Format {
             char_suffix: "\n".into(),
             names: true,
             stop: vec![],
+            story: None,
         }
     }
 
@@ -56,6 +64,7 @@ impl Format {
             char_suffix: "<|im_end|>\n".into(),
             names: true,
             stop: vec!["<|im_end|>".into(), "<|im_start|>".into()],
+            story: None,
         }
     }
 
@@ -70,6 +79,7 @@ impl Format {
             char_suffix: "</s>".into(),
             names: true,
             stop: vec!["</s>".into(), "[INST]".into()],
+            story: None,
         }
     }
 
@@ -84,6 +94,7 @@ impl Format {
             char_suffix: "<|eot_id|>".into(),
             names: true,
             stop: vec!["<|eot_id|>".into()],
+            story: None,
         }
     }
 
@@ -98,10 +109,105 @@ impl Format {
             char_suffix: "\n\n".into(),
             names: true,
             stop: vec!["### Instruction:".into()],
+            story: None,
         }
     }
 
-    pub const BUILT_IN: [&'static str; 5] = ["plain", "chatml", "mistral", "llama3", "alpaca"];
+    pub fn gemma() -> Format {
+        Format {
+            name: "gemma".into(),
+            // Gemma has no system role; the system text opens the first
+            // user turn instead.
+            system_prefix: "<start_of_turn>user\n".into(),
+            system_suffix: "<end_of_turn>\n".into(),
+            user_prefix: "<start_of_turn>user\n".into(),
+            user_suffix: "<end_of_turn>\n".into(),
+            char_prefix: "<start_of_turn>model\n".into(),
+            char_suffix: "<end_of_turn>\n".into(),
+            names: true,
+            stop: vec!["<end_of_turn>".into(), "<start_of_turn>".into()],
+            story: None,
+        }
+    }
+
+    pub fn metharme() -> Format {
+        Format {
+            name: "metharme".into(),
+            system_prefix: "<|system|>".into(),
+            system_suffix: String::new(),
+            user_prefix: "<|user|>".into(),
+            user_suffix: String::new(),
+            char_prefix: "<|model|>".into(),
+            char_suffix: String::new(),
+            names: true,
+            stop: vec!["<|user|>".into(), "<|system|>".into()],
+            story: None,
+        }
+    }
+
+    pub const BUILT_IN: [&'static str; 7] = [
+        "plain", "chatml", "mistral", "llama3", "alpaca", "gemma", "metharme",
+    ];
+
+    /// The built-in format that suits a model, from its name or file name
+    /// (PRM-02). `None` when nothing matches; callers fall back to plain.
+    pub fn detect(model: &str) -> Option<&'static str> {
+        let m = model.to_ascii_lowercase().replace(['_', ' '], "-");
+        let has = |keys: &[&str]| keys.iter().any(|k| m.contains(k));
+        // Fine-tunes keep the base model in the name but often switch
+        // templates, so known ChatML tunes come first.
+        if has(&[
+            "chatml",
+            "magnum",
+            "hermes",
+            "dolphin",
+            "qwen",
+            "yi-",
+            "openhermes",
+        ]) {
+            Some("chatml")
+        } else if has(&["llama-3", "llama3", "l3-", "l3.", "l3-1", "llama-4"]) {
+            Some("llama3")
+        } else if has(&["gemma"]) {
+            Some("gemma")
+        } else if has(&["pygmalion", "metharme"]) {
+            Some("metharme")
+        } else if has(&[
+            "mistral",
+            "mixtral",
+            "nemo",
+            "ministral",
+            "cydonia",
+            "magistral",
+            "devstral",
+        ]) {
+            Some("mistral")
+        } else if has(&["alpaca"]) {
+            Some("alpaca")
+        } else {
+            None
+        }
+    }
+
+    /// The built-in format whose markers a chat template uses, e.g. the
+    /// `template` Ollama reports for a model.
+    pub fn detect_template(template: &str) -> Option<&'static str> {
+        if template.contains("<|im_start|>") {
+            Some("chatml")
+        } else if template.contains("<|start_header_id|>") {
+            Some("llama3")
+        } else if template.contains("<start_of_turn>") {
+            Some("gemma")
+        } else if template.contains("[INST]") {
+            Some("mistral")
+        } else if template.contains("<|model|>") {
+            Some("metharme")
+        } else if template.contains("### Instruction") {
+            Some("alpaca")
+        } else {
+            None
+        }
+    }
 
     pub fn by_name(name: &str) -> Option<Format> {
         Some(match name {
@@ -110,6 +216,8 @@ impl Format {
             "mistral" => Format::mistral(),
             "llama3" => Format::llama3(),
             "alpaca" => Format::alpaca(),
+            "gemma" => Format::gemma(),
+            "metharme" => Format::metharme(),
             _ => return None,
         })
     }
@@ -157,5 +265,34 @@ impl Format {
             out.push(format!("\n{other}:"));
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod detect_tests {
+    use super::Format;
+
+    #[test]
+    fn picks_by_model_name() {
+        for (model, want) in [
+            ("Cydonia-24B-v4zg-Q4_K_M.gguf", Some("mistral")),
+            ("koboldcpp/Mistral-Nemo-Instruct-2407", Some("mistral")),
+            ("Meta-Llama-3.1-8B-Instruct", Some("llama3")),
+            ("L3-8B-Stheno-v3.2", Some("llama3")),
+            ("magnum-v4-12b", Some("chatml")),
+            ("qwen2.5:14b", Some("chatml")),
+            ("gemma3:12b", Some("gemma")),
+            ("pygmalion-2-13b", Some("metharme")),
+            ("my-merge", None),
+        ] {
+            assert_eq!(Format::detect(model), want, "{model}");
+        }
+        assert_eq!(
+            Format::detect_template("{{ .System }}<|im_start|>user"),
+            Some("chatml")
+        );
+        for name in Format::BUILT_IN {
+            assert_eq!(Format::by_name(name).unwrap().name, name);
+        }
     }
 }

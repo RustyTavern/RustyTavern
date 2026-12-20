@@ -109,7 +109,54 @@ pub fn estimate_tokens(text: &str) -> usize {
     (text.len() * 2).div_ceil(7)
 }
 
+/// Fills a context template; see `Format::story`.
+fn story_from(template: &str, input: &Input) -> String {
+    let vars = [
+        ("{{description}}", input.description.trim()),
+        ("{{personality}}", input.personality.trim()),
+        ("{{scenario}}", input.scenario.trim()),
+        ("{{persona}}", input.persona.trim()),
+    ];
+    template
+        .lines()
+        .filter_map(|line| {
+            let used: Vec<&&str> = vars
+                .iter()
+                .filter(|(k, _)| line.to_ascii_lowercase().contains(k))
+                .map(|(_, v)| v)
+                .collect();
+            if !used.is_empty() && used.iter().all(|v| v.is_empty()) {
+                return None;
+            }
+            let mut out = line.to_string();
+            for (k, v) in vars {
+                out = replace_ci(&out, k, v);
+            }
+            Some(out)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
+fn replace_ci(text: &str, pat: &str, with: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(p) = lower[at..].find(pat) {
+        out.push_str(&text[at..at + p]);
+        out.push_str(with);
+        at += p + pat.len();
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
 fn story(input: &Input) -> String {
+    if let Some(t) = &input.format.story {
+        return story_from(t, input);
+    }
     let mut parts: Vec<String> = Vec::new();
     for (label, text) in [
         ("", &input.description),
@@ -428,5 +475,47 @@ mod lore_tests {
         assert!(p.find("Before Sera").unwrap() < p.find("SYS").unwrap());
         assert!(p.find("SYS").unwrap() < p.find("After").unwrap());
         assert!(b.segments.iter().any(|s| s.source == "world info: Book: B"));
+    }
+}
+
+#[cfg(test)]
+mod story_tests {
+    use super::*;
+
+    #[test]
+    fn context_template_drops_empty_lines() {
+        let mut format = Format::chatml();
+        format.story = Some(
+            "{{Description}}\nTraits: {{personality}}\nSetting: {{scenario}}\n[{{user}}: {{persona}}]".into(),
+        );
+        let input = Input {
+            format,
+            char_name: "Sera".into(),
+            user_name: "Rin".into(),
+            system_prompt: String::new(),
+            description: "{{char}} is a healer.".into(),
+            personality: String::new(),
+            scenario: "A forest.".into(),
+            persona: "A traveler.".into(),
+            examples: String::new(),
+            post_history: String::new(),
+            lore_before: vec![],
+            lore_after: vec![],
+            members: vec![],
+            history: vec![],
+            injections: vec![],
+            reply: Reply::Character,
+            context_length: 4096,
+            max_tokens: 100,
+        };
+        let built = build(&input, &estimate_tokens);
+        assert!(
+            built
+                .prompt
+                .contains("Sera is a healer.\nSetting: A forest.\n[Rin: A traveler.]"),
+            "{}",
+            built.prompt
+        );
+        assert!(!built.prompt.contains("Traits"));
     }
 }
