@@ -46,6 +46,16 @@ pub fn root(data_dir: &Path, d: &Destination) -> Option<PathBuf> {
     plain.then(|| data_dir.join(&d.handle).join("chats"))
 }
 
+/// `root` as the start of every path written under it, for matching
+/// stored paths in SQL.
+pub fn prefix(root: &Path) -> String {
+    let mut s = root.to_string_lossy().into_owned();
+    if !s.ends_with(['/', '\\']) {
+        s.push(std::path::MAIN_SEPARATOR);
+    }
+    s
+}
+
 /// A name that is safe as one path component on every platform.
 pub fn file_safe(name: &str) -> String {
     let cleaned: String = name
@@ -109,9 +119,13 @@ pub async fn write_once(state: &AppState) -> usize {
     }
     for d in &dests {
         let uid = d.user_id;
+        let Some(root) = root(state.store.data_dir(), d) else {
+            continue;
+        };
+        let pre = prefix(&root);
         let todo = state
             .store
-            .read(move |c| jsonl::unwritten(c, uid, BACKFILL))
+            .read(move |c| jsonl::unwritten(c, uid, &pre, BACKFILL))
             .await
             .unwrap_or_default();
         for chat_id in todo {
@@ -166,7 +180,12 @@ async fn write_chat(state: &AppState, dests: &[Destination], chat_id: i64) -> an
         })
         .await?;
     let body = rt_interop::st::export::to_st_jsonl(&chat);
-    let path = match known.map(PathBuf::from).filter(|p| p.starts_with(&root)) {
+    // Rebuilt on the root as it is spelled now, so the stored path
+    // matches the prefix the status and backfill queries look for.
+    let kept = known
+        .map(PathBuf::from)
+        .and_then(|p| p.strip_prefix(&root).map(|rest| root.join(rest)).ok());
+    let path = match kept {
         Some(p) => p,
         None => {
             let dir = if kind == "group" {
@@ -256,19 +275,21 @@ pub async fn status(
     axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
 ) -> ApiResult<Json<Value>> {
     let uid = user.id;
-    let (dest, (written, total)) = state
+    let data_dir = state.store.data_dir().to_path_buf();
+    let (dest, folder, (written, total)) = state
         .store
         .read(move |c| {
             let d = jsonl::destinations(c)?
                 .into_iter()
                 .find(|d| d.user_id == uid);
-            Ok((d, jsonl::status(c, uid)?))
+            let folder = d.as_ref().and_then(|d| root(&data_dir, d));
+            // Off, nothing counts as written: turning it on writes again
+            // whatever changed meanwhile.
+            let pre = folder.as_deref().map_or_else(|| "\0".to_string(), prefix);
+            Ok((d, folder, jsonl::status(c, uid, &pre)?))
         })
         .await?;
-    let folder = dest
-        .as_ref()
-        .and_then(|d| root(state.store.data_dir(), d))
-        .map(|p| p.to_string_lossy().into_owned());
+    let folder = folder.map(|p| p.to_string_lossy().into_owned());
     Ok(Json(json!({
         "enabled": dest.is_some(),
         "folder": folder,

@@ -112,3 +112,108 @@ fn file_names_are_safe_everywhere() {
     assert_eq!(crate::jsonl::file_safe(" .. "), "chat");
     assert_eq!(crate::jsonl::file_safe("Ends with dot."), "Ends with dot");
 }
+
+async fn set(h: &Harness, op: &str, key: &str, value: serde_json::Value, base_rev: i64) {
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/settings",
+            json!({"op_id": op, "changes": [{"scope": "user", "key": key, "value": value, "base_rev": base_rev}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+}
+
+fn jsonl_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return found;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            found.extend(jsonl_files(&p));
+        } else if p.extension().is_some_and(|x| x == "jsonl") {
+            found.push(p);
+        }
+    }
+    found
+}
+
+/// #324: a new folder, or off then on, writes every chat again, and the
+/// status only counts files that are current in the folder in use.
+#[tokio::test]
+async fn a_folder_change_or_off_and_on_writes_chats_again() {
+    let h = harness(AuthMode::Local).await;
+    let me = local_user_id(&h.store).await;
+    let character = add_character(&h.store, me).await;
+    let (_, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/chats",
+            json!({"op_id": "op-chat-j002", "character_id": character}),
+        ),
+    )
+    .await;
+    let chat = j["chat_id"].as_i64().unwrap();
+    say(&h, chat, "op-say-j0101", "First words.").await;
+
+    set(&h, "op-set-j101", "chats.jsonl", json!(true), 0).await;
+    assert_eq!(crate::jsonl::write_once(&h.state).await, 1);
+    let (_, _, st) = send(&h.app, get("/api/jsonl/status", None)).await;
+    assert_eq!(st["written"], 1);
+    let first = std::path::PathBuf::from(st["folder"].as_str().unwrap());
+    assert_eq!(jsonl_files(&first).len(), 1);
+
+    // A new folder: nothing is there yet, and the status says so.
+    let moved = h.store.data_dir().join("elsewhere");
+    set(
+        &h,
+        "op-set-j102",
+        "chats.jsonl_folder",
+        json!(moved.to_string_lossy()),
+        0,
+    )
+    .await;
+    let (_, _, st) = send(&h.app, get("/api/jsonl/status", None)).await;
+    assert_eq!(st["folder"], json!(moved.to_string_lossy()));
+    assert_eq!(st["written"], 0);
+    assert_eq!(st["total"], 1);
+    assert_eq!(crate::jsonl::write_once(&h.state).await, 1);
+    let there = jsonl_files(&moved);
+    assert_eq!(there.len(), 1);
+    assert!(
+        std::fs::read_to_string(&there[0])
+            .unwrap()
+            .contains("First words.")
+    );
+    assert_eq!(jsonl_files(&first).len(), 1, "the old file is left alone");
+    let (_, _, st) = send(&h.app, get("/api/jsonl/status", None)).await;
+    assert_eq!(st["written"], 1);
+    assert_eq!(crate::jsonl::write_once(&h.state).await, 0);
+
+    // Off: changes are not logged, and nothing counts as written.
+    set(&h, "op-set-j103", "chats.jsonl", json!(false), 1).await;
+    say(&h, chat, "op-say-j0102", "Said while off.").await;
+    assert_eq!(h.store.read(|c| Ok(outbox_len(c))).await.unwrap(), 0);
+    assert_eq!(crate::jsonl::write_once(&h.state).await, 0);
+    let (_, _, st) = send(&h.app, get("/api/jsonl/status", None)).await;
+    assert_eq!(st["enabled"], false);
+    assert_eq!(st["written"], 0);
+
+    // On again: the same file catches up.
+    set(&h, "op-set-j104", "chats.jsonl", json!(true), 2).await;
+    let (_, _, st) = send(&h.app, get("/api/jsonl/status", None)).await;
+    assert_eq!(st["written"], 0);
+    assert_eq!(crate::jsonl::write_once(&h.state).await, 1);
+    assert_eq!(jsonl_files(&moved), there);
+    assert!(
+        std::fs::read_to_string(&there[0])
+            .unwrap()
+            .contains("Said while off.")
+    );
+    let (_, _, st) = send(&h.app, get("/api/jsonl/status", None)).await;
+    assert_eq!(st["written"], 1);
+    assert_eq!(crate::jsonl::write_once(&h.state).await, 0);
+}
