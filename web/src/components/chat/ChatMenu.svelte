@@ -86,6 +86,8 @@
       <button role="menuitem" onclick={rename}>Rename…</button>
       <button role="menuitem" onclick={duplicate}>Make a copy</button>
       <button role="menuitem" onclick={() => ((open = false), (showTree = true))}>Branches…</button>
+      <a role="menuitem" href="/api/chats/{chat.id}/export?format=st-jsonl" download onclick={() => (open = false)} title="The branch you are on, with every swipe">Export for SillyTavern (.jsonl)</a>
+      <a role="menuitem" href="/api/chats/{chat.id}/export?format=json" download onclick={() => (open = false)}>Export as RustyTavern JSON</a>
     </div>
   {/if}
 </div>
@@ -97,6 +99,6 @@
   .persona select { max-width: 140px; font-size: 12px; }
   .wrap { position: relative; }
   .menu { position: absolute; right: 0; top: 100%; z-index: 10; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 4px; display: grid; min-width: 150px; }
-  .menu button { text-align: left; background: none; border: none; padding: 6px 8px; border-radius: 4px; }
-  .menu button:hover { background: var(--bg-2); }
+  .menu button, .menu a { text-align: left; color: inherit; text-decoration: none; font-size: 13px; background: none; border: none; padding: 6px 8px; border-radius: 4px; }
+  .menu button:hover, .menu a:hover { background: var(--bg-2); }
 </style>
