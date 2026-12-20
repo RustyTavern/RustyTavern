@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
   import { app } from '../../lib/app.svelte';
+  import { unread } from '../../lib/chat/unread.svelte';
   import RangeField from '../ui/RangeField.svelte';
 
   const FONT_KEY = 'rt.chat_font_size';
@@ -9,6 +10,12 @@
   function applyFont(v: number) {
     localStorage.setItem(FONT_KEY, String(v));
     document.documentElement.style.setProperty('--chat-font-size', `${v}px`);
+  }
+
+  let notifyNote = $state('');
+  async function toggleNotify(on: boolean) {
+    const now = await unread.setNotify(on);
+    notifyNote = on && !now ? 'The browser did not allow notifications. Allow them for this site in the browser settings, then turn this on again.' : '';
   }
 
 </script>
@@ -26,6 +33,19 @@
   <section>
     <h2>Display on this device</h2>
     <RangeField label="Chat text size" bind:value={fontSize} min={11} max={24} step={1} unit="px" onchange={applyFont} />
+  </section>
+
+  <section>
+    <h2>New replies</h2>
+    <p class="muted">A reply that finishes in a chat you are not looking at gets a dot in the chat list and on its tab until you open it, and a note at the bottom of the screen.</p>
+    {#if unread.notifySupported}
+      <label class="opt">
+        <input type="checkbox" checked={unread.notify} disabled={unread.notifyBlocked && !unread.notify} onchange={(e) => toggleNotify(e.currentTarget.checked)} />
+        Also show a desktop notification while RustyTavern is in the background (this device)
+      </label>
+      {#if unread.notifyBlocked}<p class="muted small">Notifications are blocked for this site. Allow them in the browser settings to use this.</p>{/if}
+      {#if notifyNote}<p class="error small">{notifyNote}</p>{/if}
+    {/if}
   </section>
 
   <section>
@@ -104,5 +124,6 @@
   .keys { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
   .keys dd { margin: 0; color: var(--muted); }
   kbd { font: inherit; font-size: 12px; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-2); }
+  .small { font-size: 12px; }
   .opt { display: flex; gap: 8px; align-items: center; min-height: 32px; }
 </style>

@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
   import { app } from '../lib/app.svelte';
+  import { unread } from '../lib/chat/unread.svelte';
   import { tabKey } from '../lib/tabs';
   import type { TabTarget } from '../lib/api/types';
   import { knownChat } from '../lib/chat/chat.svelte';
@@ -52,7 +53,8 @@
       onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && app.focus(i)}
       onauxclick={(e) => e.button === 1 && app.close(i)}
     >
-      {#if busy(t)}<span class="dot" title="Writing"></span>{/if}
+      {#if busy(t)}<span class="dot" title="Writing"></span>
+      {:else if t.kind === 'chat' && unread.has(t.id)}<span class="dot new" title="New reply" aria-label="New reply"></span>{/if}
       <span class="t">{title(t)}</span>
       <button class="icon x" aria-label="Close tab" onclick={(e) => (e.stopPropagation(), app.close(i))}>×</button>
     </div>
@@ -69,5 +71,6 @@
   .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
   .x { font-size: 16px; }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; animation: pulse 1.2s infinite; }
+  .dot.new { background: var(--accent); animation: none; }
   @keyframes pulse { 50% { opacity: 0.3; } }
 </style>
