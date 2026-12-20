@@ -1,7 +1,3 @@
 {
-  "components/library/CharacterEditor.svelte": 55,
-  "components/library/LorebookEditor.svelte": 23,
-  "components/pages/AddConnectionDialog.svelte": 15,
-  "components/pages/CharacterCard.svelte": 15,
-  "components/pages/LibraryPage.svelte": 45
+  "components/pages/AddConnectionDialog.svelte": 15
 }

@@ -5,9 +5,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
+  import { t, type Key } from '../../lib/i18n/index.svelte';
   import { ApiError, http, newOpId, qs } from '../../lib/api/http';
   import type { CharacterView, EditCharacter, RestoreVersion, Rev, TrashTarget } from '../../lib/api/types';
-  import { REASONS, patch, rebase, revert, strings, text, type Fields } from '../../lib/library/editor';
+  import { patch, reasonKey, rebase, revert, strings, text, type Fields } from '../../lib/library/editor';
   import { avatarUrl, library } from '../../lib/library/library.svelte';
   import { loreFocus } from '../../lib/library/loreFocus.svelte';
   import LorebookEditor from './LorebookEditor.svelte';
@@ -44,23 +45,32 @@
   // Someone saved this character elsewhere since it was loaded here.
   const stale = $derived(!!view && !!entry && entry.rev > view.rev);
 
-  const LABELS: Record<string, string> = {
-    name: 'Name',
-    description: 'Description',
-    personality: 'Personality',
-    scenario: 'Scenario',
-    first_mes: 'First message',
-    alternate_greetings: 'Other greetings',
-    mes_example: 'Example messages',
-    system_prompt: 'System prompt',
-    post_history_instructions: 'Instructions after the chat',
-    creator_notes: 'Creator notes',
-    creator: 'Creator',
-    character_version: 'Version',
-    tags: 'Card tags',
-    character_book: 'Lorebook',
-    extensions: 'Extensions',
-  };
+  const LABELS = {
+    name: 'library.editor.field.name',
+    description: 'library.editor.field.description',
+    personality: 'library.editor.field.personality',
+    scenario: 'library.editor.field.scenario',
+    first_mes: 'library.editor.field.firstMes',
+    alternate_greetings: 'library.editor.field.alternateGreetings',
+    mes_example: 'library.editor.field.mesExample',
+    system_prompt: 'library.editor.field.systemPrompt',
+    post_history_instructions: 'library.editor.field.postHistoryInstructions',
+    creator_notes: 'library.editor.field.creatorNotes',
+    creator: 'library.editor.field.creator',
+    character_version: 'library.editor.field.characterVersion',
+    tags: 'library.editor.field.tags',
+    character_book: 'library.editor.field.characterBook',
+    extensions: 'library.editor.field.extensions',
+  } as const satisfies Record<string, Key>;
+
+  function reasonLabel(r: string): string {
+    const key = reasonKey(r);
+    return key ? t(key) : r;
+  }
+
+  function label(k: string): string {
+    return Object.hasOwn(LABELS, k) ? t(LABELS[k as keyof typeof LABELS]) : k;
+  }
 
   onMount(() => {
     void library.ensure().catch(() => undefined);
@@ -73,7 +83,7 @@
         return !dirty && !conflicts.length;
       },
       discard,
-      what: () => text(draft, 'name') || 'This character',
+      what: () => text(draft, 'name') || t('library.editor.thisCharacter'),
     });
   });
 
@@ -125,7 +135,7 @@
   async function save(again = true) {
     if (!view || !dirty || saving) return;
     if (extError) {
-      app.toast('Fix the extensions JSON first.', 'error');
+      app.toast(t('library.editor.fixExtensions'), 'error');
       return;
     }
     saving = true;
@@ -138,12 +148,12 @@
       take(v, structuredClone(v.fields));
       conflicts = [];
       void library.refresh(id);
-      app.toast('Saved.', 'info', { label: 'Undo', run: () => void undoSave(before, sent) });
+      app.toast(t('library.editor.saved'), 'info', { label: t('common.action.undo'), run: () => void undoSave(before, sent) });
     } catch (e) {
       if (e instanceof ApiError && e.code === 'conflict') {
         const found = await catchUp().catch(() => null);
         saving = false;
-        if (found === null) app.toast('This character changed elsewhere and could not be reloaded. Reload the page.', 'error');
+        if (found === null) app.toast(t('library.editor.changedElsewhere'), 'error');
         else if (found.length) conflicts = found;
         else if (again) await save(false);
         return;
@@ -164,11 +174,11 @@
       const c = await catchUp();
       if (c.length) conflicts = c;
       void library.refresh(id);
-      app.toast('Undone. Both versions are in the history.');
+      app.toast(t('library.editor.undone'));
     } catch (e) {
       app.toast(
         e instanceof ApiError && e.code === 'conflict'
-          ? 'This character changed again since, so the save was not undone. Restore an older version from Versions instead.'
+          ? t('library.editor.undoConflict')
           : errText(e),
         'error',
       );
@@ -199,11 +209,11 @@
     extText = s;
     try {
       const v = JSON.parse(s || '{}');
-      if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not an object');
+      if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not an object'); // i18n-ignore: caught below, never shown
       draft.extensions = v;
       extError = '';
     } catch {
-      extError = 'This is not a JSON object yet. Changes here are not saved until it is.';
+      extError = t('library.editor.extensionsInvalid');
     }
   }
 
@@ -223,8 +233,8 @@
     const gone = greetings[i] ?? '';
     draft.alternate_greetings = greetings.filter((_, j) => j !== i);
     if (!gone.trim()) return;
-    app.toast(`Greeting ${i + 2} removed.`, 'info', {
-      label: 'Undo',
+    app.toast(t('library.editor.greetingRemoved', { n: i + 2 }), 'info', {
+      label: t('common.action.undo'),
       run: () => {
         const g = [...greetings];
         g.splice(Math.min(i, g.length), 0, gone);
@@ -259,7 +269,7 @@
 
   async function restore(versionId: number) {
     if (!view) return;
-    if (dirty && !confirm('Restoring throws away your unsaved changes here. Continue?')) return;
+    if (dirty && !confirm(t('library.editor.restoreConfirm'))) return;
     const body: RestoreVersion = { op_id: newOpId(), base_rev: view.rev, version_id: versionId };
     try {
       await http.post<Rev>(`/api/characters/${id}/restore`, body);
@@ -282,7 +292,8 @@
     }
   }
 
-  const SITES: Record<string, string> = { botbooru: 'Botbooru', chub: 'Chub', risu: 'RisuRealm', url: 'Link' };
+  // Site names stay as written; only a plain link has a translatable label.
+  const SITES: Record<string, string> = { botbooru: 'Botbooru', chub: 'Chub', risu: 'RisuRealm' };
   const followDefault = $derived(app.userSettings['library.follow_latest']?.value === true);
 
   /** Whether chats that start now pin this version or follow the latest card. */
@@ -305,8 +316,8 @@
   }
 
   async function trash() {
-    const name = text(base, 'name') || 'this character';
-    if (!confirm(`Move ${name} to the trash? Chats with them stay, and you can restore it from the trash.`)) return;
+    const name = text(base, 'name') || t('library.editor.trashThis');
+    if (!confirm(t('library.editor.trashConfirm', { name }))) return;
     if (!view) return;
     const body: TrashTarget = { op_id: newOpId(), kind: 'character', id, base_rev: view.rev };
     try {
@@ -331,7 +342,7 @@
 
 {#snippet area(k: string, rows: number, hint = '')}
   <label class="field">
-    <span>{LABELS[k]}{#if k in changes}<em class="changed"> changed</em>{/if}</span>
+    <span>{label(k)}{#if k in changes}<em class="changed"> {t('library.editor.changed')}</em>{/if}</span>
     {#if hint}<small class="muted">{hint}</small>{/if}
     <textarea {rows} value={text(draft, k)} oninput={(e) => setText(k, e.currentTarget.value)}></textarea>
   </label>
@@ -339,7 +350,7 @@
 
 {#snippet line(k: string)}
   <label class="field">
-    <span>{LABELS[k]}{#if k in changes}<em class="changed"> changed</em>{/if}</span>
+    <span>{label(k)}{#if k in changes}<em class="changed"> {t('library.editor.changed')}</em>{/if}</span>
     <input value={text(draft, k)} oninput={(e) => setText(k, e.currentTarget.value)} />
   </label>
 {/snippet}
@@ -347,26 +358,25 @@
 <svelte:window onkeydown={onkey} />
 
 {#if error}
-  <p class="error pad">{error} <button onclick={load}>Try again</button></p>
+  <p class="error pad">{error} <button onclick={load}>{t('common.action.retry')}</button></p>
 {:else if !view}
-  <p class="muted pad">Loading…</p>
+  <p class="muted pad">{t('common.state.loading')}</p>
 {:else}
   <div class="editor">
     <div class="bar">
-      <strong class="title">{text(draft, 'name') || 'Unnamed'}</strong>
-      {#if dirty}<span class="muted small">{Object.keys(changes).length} unsaved {Object.keys(changes).length === 1 ? 'change' : 'changes'}</span>{/if}
+      <strong class="title">{text(draft, 'name') || t('library.editor.unnamed')}</strong>
+      {#if dirty}<span class="muted small">{t('library.editor.unsaved', { count: Object.keys(changes).length })}</span>{/if}
       <span class="grow"></span>
-      {#if dirty}<button onclick={discard} disabled={saving}>Discard</button>{/if}
-      <button class="primary" onclick={() => save()} disabled={!dirty || saving || !!extError} title="Ctrl+S">{saving ? 'Saving…' : 'Save'}</button>
+      {#if dirty}<button onclick={discard} disabled={saving}>{t('library.editor.discard')}</button>{/if}
+      <button class="primary" onclick={() => save()} disabled={!dirty || saving || !!extError} title={t('library.editor.saveShortcut')}>{saving ? t('common.state.saving') : t('common.action.save')}</button>
     </div>
 
     {#if conflicts.length}
       <div class="notice" role="alert">
         <p>
-          {conflicts.map((k) => LABELS[k] ?? k).join(', ')}
-          {conflicts.length === 1 ? 'was' : 'were'} also changed on another device. Your text is shown here; Save keeps yours, or take the other version.
+          {t('library.editor.conflict', { count: conflicts.length, fields: conflicts.map(label).join(', ') })}
         </p>
-        <button onclick={takeTheirs}>Take the other version</button>
+        <button onclick={takeTheirs}>{t('library.editor.takeTheirs')}</button>
       </div>
     {/if}
 
@@ -378,7 +388,7 @@
           <div class="ph" aria-hidden="true">{(text(draft, 'name') || '?').slice(0, 1)}</div>
         {/if}
         <input bind:this={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden onchange={upload} />
-        <button onclick={() => fileInput?.click()}>Change image</button>
+        <button onclick={() => fileInput?.click()}>{t('library.editor.changeImage')}</button>
       </div>
       <div class="meta">
         {@render line('name')}
@@ -387,31 +397,31 @@
           {@render line('character_version')}
         </div>
         <div class="field">
-          <span>Library tags</span>
+          <span>{t('library.editor.libraryTags')}</span>
           <TagPicker characterId={id} />
         </div>
         {#if view?.source}
           <p class="source">
-            From <a href={view.source.url} target="_blank" rel="noopener noreferrer">{SITES[view.source.kind] ?? view.source.kind}</a>
-            {#if view.source.broken_since}<span class="broken" title={view.source.last_error ?? ''}>link broken since {when(view.source.broken_since)}</span>{/if}
+            {t('library.editor.from')} <a href={view.source.url} target="_blank" rel="noopener noreferrer">{view.source.kind === 'url' ? t('library.editor.sourceLink') : (SITES[view.source.kind] ?? view.source.kind)}</a>
+            {#if view.source.broken_since}<span class="broken" title={view.source.last_error ?? ''}>{t('library.editor.brokenSince', { when: when(view.source.broken_since) })}</span>{/if}
           </p>
         {/if}
         <label class="field">
-          <span>Chats use</span>
-          <select value={view?.follow_policy ?? ''} onchange={(e) => setFollow(e.currentTarget.value)} aria-label="Card version chats use">
-            <option value="">Your default ({followDefault ? 'always the newest card' : 'the card as it was when the chat started'})</option>
-            <option value="pin">The card as it was when the chat started</option>
-            <option value="latest">Always the newest card</option>
+          <span>{t('library.editor.follow.label')}</span>
+          <select value={view?.follow_policy ?? ''} onchange={(e) => setFollow(e.currentTarget.value)} aria-label={t('library.editor.follow.aria')}>
+            <option value="">{t('library.editor.follow.default', { policy: followDefault ? t('library.editor.follow.defaultLatest') : t('library.editor.follow.defaultPin') })}</option>
+            <option value="pin">{t('library.editor.follow.pin')}</option>
+            <option value="latest">{t('library.editor.follow.latest')}</option>
           </select>
         </label>
         <div class="actions">
-          <button onclick={startChat} disabled={!entry}>Start a chat</button>
+          <button onclick={startChat} disabled={!entry}>{t('library.editor.startChat')}</button>
           <button aria-pressed={entry?.favorite} onclick={() => entry && library.setFavorite(entry, !entry.favorite).catch((e) => app.toast(errText(e), 'error'))}>
-            {entry?.favorite ? '★ Favorite' : '☆ Favorite'}
+            {entry?.favorite ? t('library.favorite') : t('library.notFavorite')}
           </button>
-          <a class="button" href={`/api/characters/${id}/export?format=png`} download>Export PNG</a>
-          <a class="button" href={`/api/characters/${id}/export?format=json`} download>Export JSON</a>
-          <button class="danger" onclick={trash}>Move to trash</button>
+          <a class="button" href={`/api/characters/${id}/export?format=png`} download>{t('library.editor.exportPng')}</a>
+          <a class="button" href={`/api/characters/${id}/export?format=json`} download>{t('library.editor.exportJson')}</a>
+          <button class="danger" onclick={trash}>{t('library.editor.trash')}</button>
         </div>
       </div>
     </div>
@@ -424,35 +434,35 @@
     {@render area('first_mes', 6)}
 
     <div class="field">
-      <span>{LABELS.alternate_greetings}{#if 'alternate_greetings' in changes}<em class="changed"> changed</em>{/if}</span>
+      <span>{t(LABELS.alternate_greetings)}{#if 'alternate_greetings' in changes}<em class="changed"> {t('library.editor.changed')}</em>{/if}</span>
       {#each greetings as g, i (i)}
         <div class="greeting">
-          <textarea rows="3" value={g} oninput={(e) => setGreeting(i, e.currentTarget.value)} aria-label="Greeting {i + 2}"></textarea>
-          <button class="icon" onclick={() => removeGreeting(i)} aria-label="Remove greeting {i + 2}">✕</button>
+          <textarea rows="3" value={g} oninput={(e) => setGreeting(i, e.currentTarget.value)} aria-label={t('library.editor.greeting', { n: i + 2 })}></textarea>
+          <button class="icon" onclick={() => removeGreeting(i)} aria-label={t('library.editor.removeGreeting', { n: i + 2 })}>✕</button>
         </div>
       {/each}
-      <button class="add" onclick={addGreeting}>Add a greeting</button>
+      <button class="add" onclick={addGreeting}>{t('library.editor.addGreeting')}</button>
     </div>
 
-    {@render area('mes_example', 6, 'Start each example with <START>.')}
+    {@render area('mes_example', 6, t('library.editor.hint.examples'))}
 
     <details>
-      <summary>Prompt overrides</summary>
-      {@render area('system_prompt', 4, 'Replaces the main prompt when the preset allows it. {{original}} keeps the preset text.')}
-      {@render area('post_history_instructions', 3, 'Sent after the chat history.')}
+      <summary>{t('library.editor.promptOverrides')}</summary>
+      {@render area('system_prompt', 4, t('library.editor.hint.systemPrompt', { macro: '{{original}}' }))}
+      {@render area('post_history_instructions', 3, t('library.editor.hint.postHistory'))}
     </details>
 
     <details bind:open={loreOpen}>
-      <summary>Lorebook{#if 'character_book' in changes}<em class="changed"> changed</em>{/if}</summary>
+      <summary>{t(LABELS.character_book)}{#if 'character_book' in changes}<em class="changed"> {t('library.editor.changed')}</em>{/if}</summary>
       <LorebookEditor value={draft.character_book} focus={loreEntry} onchange={(b) => (b === undefined ? delete draft.character_book : (draft.character_book = b))} />
     </details>
 
     <details>
-      <summary>Notes and card tags</summary>
-      {@render area('creator_notes', 4, 'For people reading the card; never sent to the model.')}
+      <summary>{t('library.editor.notesAndTags')}</summary>
+      {@render area('creator_notes', 4, t('library.editor.hint.creatorNotes'))}
       <label class="field">
-        <span>{LABELS.tags}{#if 'tags' in changes}<em class="changed"> changed</em>{/if}</span>
-        <small class="muted">Tags stored in the card file, comma separated. Library tags above are yours.</small>
+        <span>{t(LABELS.tags)}{#if 'tags' in changes}<em class="changed"> {t('library.editor.changed')}</em>{/if}</span>
+        <small class="muted">{t('library.editor.hint.cardTags')}</small>
         <input
           value={strings(draft.tags).join(', ')}
           onchange={(e) => {
@@ -465,27 +475,27 @@
     </details>
 
     <details>
-      <summary>Extensions (JSON){#if 'extensions' in changes}<em class="changed"> changed</em>{/if}</summary>
+      <summary>{t('library.editor.extensions')}{#if 'extensions' in changes}<em class="changed"> {t('library.editor.changed')}</em>{/if}</summary>
       <label class="field">
-        <small class="muted">Data other apps keep in the card. Edit with care.</small>
-        <textarea rows="8" class="mono" value={extText} oninput={(e) => setExtensions(e.currentTarget.value)} aria-label="Extensions JSON"></textarea>
+        <small class="muted">{t('library.editor.hint.extensions')}</small>
+        <textarea rows="8" class="mono" value={extText} oninput={(e) => setExtensions(e.currentTarget.value)} aria-label={t('library.editor.extensionsLabel')}></textarea>
         {#if extError}<small class="error">{extError}</small>{/if}
       </label>
     </details>
 
     <details>
-      <summary>Versions ({view.versions.length})</summary>
+      <summary>{t('library.editor.versions', { count: view.versions.length })}</summary>
       <ul class="versions">
         {#each view.versions as v (v.id)}
           <li>
             <span>{when(v.created_at)}</span>
-            <span class="muted">{REASONS[v.reason] ?? v.reason}{v.name !== text(base, 'name') ? ` · ${v.name}` : ''}</span>
+            <span class="muted">{reasonLabel(v.reason)}{v.name !== text(base, 'name') ? ` · ${v.name}` : ''}</span>
             <span class="grow"></span>
             {#if v.id === view.version_id}
-              <span class="muted small">current</span>
+              <span class="muted small">{t('library.editor.current')}</span>
             {:else}
-              <a class="button" href={`/api/characters/${id}/export` + qs({ format: 'png', version: v.id })} download>Export</a>
-              <button onclick={() => restore(v.id)}>Restore</button>
+              <a class="button" href={`/api/characters/${id}/export` + qs({ format: 'png', version: v.id })} download>{t('library.editor.export')}</a>
+              <button onclick={() => restore(v.id)}>{t('library.editor.restore')}</button>
             {/if}
           </li>
         {/each}
