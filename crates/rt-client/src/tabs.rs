@@ -42,6 +42,8 @@ pub enum TabTarget {
     Search,
     /// Review empty, tiny and duplicate chats and characters.
     Cleanup,
+    /// Accounts, storage, backups and background work (admins).
+    Admin,
 }
 
 impl TabTarget {
@@ -64,6 +66,7 @@ impl TabTarget {
             TabTarget::Personas => "personas".into(),
             TabTarget::Search => "search".into(),
             TabTarget::Cleanup => "cleanup".into(),
+            TabTarget::Admin => "admin".into(),
         }
     }
 }
