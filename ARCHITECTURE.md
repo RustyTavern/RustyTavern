@@ -199,6 +199,17 @@ Switching tabs must not unload the character or lose data, in the desktop window
 - All tabs of one client share one event connection (SharedWorker, BroadcastChannel fallback), so many open chats do not mean many sockets.
 - Characters, presets and connections are cached once per client and updated by server events, not reloaded per tab.
 
+### 6.4 Settings in several tabs never overwrite each other
+
+In ST, model and response settings (connection, preset, samplers, max tokens, context size) are one global object that every tab holds in full and saves back whole. Two tabs means the last save wins, even for settings the other tab never touched. RustyTavern avoids this in four ways:
+
+- **Settings have scopes.** User defaults, then the connection, then a named preset, then the character or group, then the chat. A chat stores which connection and preset it uses, plus its own overrides. Picking a different preset in one tab changes that chat only; "make this the default" is a separate, explicit action.
+- **Settings are saved per key, never as a whole object.** A change is an op such as `set{scope, key, value, base_rev}`. Two tabs that change different keys of the same preset both succeed. Changing the same key from a stale tab returns 409 and the tab shows "changed in another tab: keep theirs / use mine".
+- **Every tab stays current.** A settings change is broadcast as an event, so other tabs showing the same preset update in place. Because no tab ever saves a full copy, a stale tab has nothing to write back.
+- **Queued generations keep their settings.** When a generation is queued, the resolved settings are copied into its `generations.request` row, so editing a preset while three chats are waiting in the queue does not change replies already requested. A "regenerate with current settings" action is available.
+
+Optional per-tab overrides (for example "try this temperature in this tab only") live in the tab's session and are never written to shared scopes unless the user saves them.
+
 ## 7. Memory
 
 Inspired by the feature set of **MemoryBooks by Aiko Hanasaki** (credited in the README, the docs and the memory settings page). RustyTavern implements its own design; no code or prompts are ported.
@@ -241,7 +252,12 @@ Ported in behavior from your Tag Merger and moved to the server, where tags belo
 **Suggestions:**
 1. Exact collisions (normalized key) always fold.
 2. Singular/plural pairs are proposed, never auto-merged.
-3. Embedding similarity (default threshold 0.80). **Default embedder is built in**: a small embedding model run in-process (candle or ONNX Runtime; candidates bge-small or a small Qwen3 embedding variant, chosen by benchmark on your 2,382-card tag set), downloaded on first use, so it works with no setup. Ollama and OpenAI-compatible endpoints stay as options for bigger models. Embeddings are cached in `tag_embeddings` by model + text.
+3. Embedding similarity (default threshold 0.80). **Default embedder is built in**: a small embedding model run in-process (candle or ONNX Runtime; candidates bge-small or a small Qwen3 embedding variant, chosen by benchmark on your 2,382-card tag set), downloaded on first use, so it works with no setup. Ollama, KoboldCpp and OpenAI-compatible embedding endpoints stay as options for bigger models. Embeddings are cached in `tag_embeddings` by model + text.
+
+   **Customizable embedder (proposed, see open question 2).** Three layers, so the built-in model can be tuned without retraining it:
+   - *Base model*: built in by default, swappable for any supported model or endpoint.
+   - *Personal adapter*: a small learned transform (a linear layer, kilobytes in size) applied on top of the base model's vectors. It trains in seconds on the CPU from your own decisions: every accepted merge is a "same" pair, every rejected suggestion and every co-occurrence cannot-link is a "different" pair. Suggestions improve as you review, and the adapter can be reset or exported. One adapter per base model.
+   - *Full fine-tuning* (LoRA on the base model) is possible later for people with a GPU, but is not needed for tags.
 4. Co-occurrence filter and cannot-link (default 0.10).
 5. Optional LLM yes/no verification for borderline pairs (below 0.90), as a background job.
 6. Union-find clustering, most-used tag wins.
@@ -339,7 +355,18 @@ First backends: **KoboldCpp and Ollama**, then OpenAI-compatible, Anthropic, Gem
 **Single binary with a desktop app.** Running `rustytavern`:
 
 - starts the server, and
-- opens a **native desktop window** (system WebView via `wry`/`tao`: WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux), not a browser. One window with in-app tabs (section 6.3), far lighter than one browser tab per chat.
+- opens a **native desktop window**, not a browser. One window with in-app tabs (section 6.3), far lighter than one browser tab per chat.
+
+**Which engine draws the window (proposed, see open question 1).** The Svelte UI compiles to plain HTML, CSS and JavaScript, so any web engine can display it; the choice is which engine:
+
+| Option | Engine on Windows | Memory | Readiness | Same Svelte UI |
+|---|---|---|---|---|
+| System webview (`wry`) | WebView2 (Chromium) | Chromium-level: its own browser, renderer and GPU processes, close to Electron on Windows | Mature | Yes |
+| Embedded **Servo** (Rust engine, on crates.io since April 2026, monthly releases) | Servo (not Chromium) | Not measured yet; one process, no separate browser runtime | Usable but young: the embedding API still has breaking changes, and some web features may be missing | Yes, if Servo renders it correctly |
+| Native Rust GUI (Slint, iced) | None | Lowest | Mature | No: a second UI to build and maintain, and UI extensions could not use the SDK |
+| User's own browser in app mode | Whatever they use | Same as that browser | Mature | Yes |
+
+The desktop shell sits behind a small `rt-desktop` interface with two backends: the system webview (default, works today on every platform) and Servo (behind a flag). A memory benchmark (desktop window with 10 chat tabs open, compared with Firefox running 10 SillyTavern tabs) runs on both. If Servo renders the UI correctly and wins on memory, it becomes the default. Whatever the engine, the UI is kept lean: one renderer, virtualized chats, hidden tabs kept but parked, no heavy iframes by default.
 - Tray icon: closing the window keeps the server running so your phone can still connect; quit from the tray.
 - `rustytavern --headless` runs only the server (Docker, home server, Raspberry Pi).
 
@@ -423,15 +450,16 @@ From the owner's answers on 2026-12-19:
 - Built-in embedding model by default.
 - KoboldCpp and Ollama first; no API-type split in the connection UI.
 - Public Botbooru/Chub APIs and import by URL first; per-user site logins later.
-- Single binary with a native desktop window; tabs never unload; low memory is a goal.
+- Single binary with a native desktop window; tabs never unload; low memory is a goal. Owner prefers no Chromium-based engine (open question 1).
+- Old image archive goes to `data/archive/` by default.
+- JSONL files are for users, not the system: RustyTavern only writes them (when enabled) and reads them back only through an explicit re-import.
+- Notifications are in-app for now; web push later.
+- Settings must never be overwritten by another tab (section 6.4).
 - Live Markdown, Random Character and Chat Cleaner become core features.
 - Repo confirmed: `github.com/RustyTavern/RustyTavern`.
 - License: AGPL-3.0-or-later for the app, MIT OR Apache-2.0 for the SDK.
 
 ## 19. Open questions
 
-1. **Desktop on Windows** uses WebView2 (Chromium-based, shipped with Windows). Fine, or do you want a check of its memory against Firefox before deciding?
-2. **Built-in embedder size**: is a download of about 100-150 MB on first use of tag suggestions acceptable?
-3. **Archive target**: compressed packs inside `data/archive/` by default, or ask for a folder the first time?
-4. **Hand-edited JSONL**: should RustyTavern ever read JSONL changes back (with a conflict check), or only through an explicit re-import?
-5. **Notifications**: do you want web push to your phone when a queued reply finishes (needs HTTPS), or is in-app enough?
+1. **Desktop engine** (section 14): build the shell with both backends and let a memory benchmark decide between the system webview and Servo (recommended), or commit to one now?
+2. **Embedder** (section 9): built-in base model plus a personal adapter trained from your merge decisions (recommended), with LoRA fine-tuning left for later?
