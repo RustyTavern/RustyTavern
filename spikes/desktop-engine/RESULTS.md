@@ -45,7 +45,7 @@ A smaller version of the idea already exists: Blitz is a Rust HTML and CSS rende
 
 ## Recommendation
 
-1. Keep one Svelte UI. Default desktop backend: the system webview (WebView2 on Windows, WebKit on macOS and Linux), because it used the least private memory here and is mature. Keep Servo as a second backend behind a flag and rerun this benchmark each Servo release; switch if it wins.
+1. Keep one Svelte UI. (Recommendation at the time: system webview as default. The owner chose Servo as the default on every platform for one consistent engine; see ARCHITECTURE.md section 14.)
 2. Put client logic in a shared `rt-client` crate from the start, so a native UI (Slint or Blitz) stays possible later without duplicating logic. Do not build one now.
 3. Do not build our own web engine.
 
@@ -82,4 +82,4 @@ How to read it: a tab switch needs two frames to show, so about 33 ms at 60 fram
 
 - Neither engine is a limit for realistic use. The real cost is chat data in the page, so the web UI keeps only the visible window of a long chat in memory and fetches the rest from the server on scroll; hidden tabs keep their view and scroll position but can drop far-off messages. That keeps memory flat however many chats are open.
 - Opening many chats at once should be lazy: a tab loads its chat the first time it is shown.
-- The decision stands: system webview by default, Servo as an option, rerun on new Servo releases.
+- Owner's decision after these results: Servo is the default on every platform, the system webview is a fallback; rerun on each Servo upgrade.
