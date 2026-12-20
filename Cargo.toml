@@ -23,7 +23,10 @@ base64 = "0.23"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 thiserror = "2"
+argon2 = "0.6"
 blake3 = "1"
+getrandom = "0.4"
+rpassword = "7"
 crc32fast = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 tempfile = "3"
