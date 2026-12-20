@@ -6,6 +6,7 @@ pub mod auth;
 pub mod error;
 pub mod events;
 pub mod settings;
+pub mod trash;
 
 use std::time::Duration;
 
@@ -43,29 +44,48 @@ pub const EVENT_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
 /// How long an `op_id` is remembered. Retries happen within minutes.
 pub const OP_RETENTION_SECS: i64 = 24 * 60 * 60;
 
-/// Hourly cleanup of the sync log and op records, so neither grows forever.
-pub fn spawn_maintenance(store: Store) -> tokio::task::JoinHandle<()> {
+/// Hourly upkeep: a rotating snapshot if anything changed, then cleanup of
+/// the sync log, op records, expired job state and expired trash.
+pub fn spawn_maintenance(state: AppState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(60 * 60));
         loop {
             tick.tick().await;
-            let result = store
-                .write(rt_store::Durability::Normal, |tx| {
-                    let events = rt_store::sync::prune(tx, EVENT_RETENTION_SECS)?;
-                    let ops = rt_store::sync::prune_ops(tx, OP_RETENTION_SECS)?;
-                    let jobs = rt_store::settings::prune_ext_state(tx)?;
-                    Ok((events, ops + jobs))
-                })
-                .await;
-            match result {
-                Ok((events, ops)) if events + ops > 0 => {
-                    tracing::info!(events, ops, "pruned old sync records")
-                }
-                Ok(_) => {}
-                Err(e) => tracing::warn!(error = %e, "sync cleanup failed; will retry"),
-            }
+            maintain(&state).await;
         }
     })
+}
+
+/// One pass of [`spawn_maintenance`]. Failures are logged and retried next
+/// hour; none of them puts data at risk.
+pub async fn maintain(state: &AppState) {
+    match state.store.rotate_snapshots().await {
+        Ok(Some(path)) => tracing::debug!(path = %path.display(), "rotating snapshot taken"),
+        Ok(None) => {}
+        Err(e) => tracing::warn!(error = %e, "rotating snapshot failed; will retry"),
+    }
+    let result = state
+        .store
+        .write(rt_store::Durability::Normal, |tx| {
+            let events = rt_store::sync::prune(tx, EVENT_RETENTION_SECS)?;
+            let ops = rt_store::sync::prune_ops(tx, OP_RETENTION_SECS)?;
+            let jobs = rt_store::settings::prune_ext_state(tx)?;
+            let (users, trashed) =
+                rt_store::trash::purge_expired(tx, rt_store::trash::RETENTION_SECS)?;
+            Ok((events, ops + jobs, users, trashed))
+        })
+        .await;
+    match result {
+        Ok((events, records, users, trashed)) => {
+            for user in users {
+                state.events.notify(user);
+            }
+            if events + records + trashed > 0 {
+                tracing::info!(events, records, trashed, "cleaned up old records")
+            }
+        }
+        Err(e) => tracing::warn!(error = %e, "cleanup failed; will retry"),
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -88,6 +108,10 @@ pub fn router(state: AppState) -> Router {
             get(settings::get_scope).post(settings::set),
         )
         .route("/api/settings/resolve", get(settings::resolve))
+        .route("/api/trash", get(trash::list))
+        .route("/api/trash/delete", post(trash::delete))
+        .route("/api/trash/restore", post(trash::restore))
+        .route("/api/trash/purge", post(trash::purge))
         .route(
             "/api/ext/{name}/state",
             get(settings::get_ext).post(settings::set_ext),

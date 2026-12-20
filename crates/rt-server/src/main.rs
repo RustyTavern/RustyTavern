@@ -94,8 +94,9 @@ async fn serve(store: Store, host: IpAddr, port: u16) -> anyhow::Result<()> {
     })?;
     tracing::info!(%addr, ?mode, version = rt_core::VERSION, "RustyTavern listening");
 
-    rt_server::spawn_maintenance(store.clone());
-    axum::serve(listener, router(AppState::new(store, mode)))
+    let state = AppState::new(store, mode);
+    rt_server::spawn_maintenance(state.clone());
+    axum::serve(listener, router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
