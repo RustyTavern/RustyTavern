@@ -97,7 +97,19 @@ export class Library {
     }, 150);
   }
 
-  applyTagEvent(e: TagEvent): void {
+  /** Bumped when tag rules change, so an open Tags page reloads them. */
+  rulesRev = $state(0);
+
+  applyTagEvent(ev: TagEvent | TagRuleEvent): void {
+    if (ev.op === 'merged' || ev.op === 'deleted' || ev.op === 'rule_removed') {
+      this.rulesRev++;
+      // The merged tags' trash events arrive first and already dropped them
+      // from the cards, so the target's new links come from a reload.
+      if (ev.op === 'merged' && this.loaded) void this.load().catch(() => undefined);
+      if (ev.op === 'deleted') for (const id of ev.tags) this.forgetTag(id);
+      return;
+    }
+    const e = ev;
     if (!this.loaded) return;
     if (e.op === 'created' || e.op === 'updated') {
       const i = this.tags.findIndex((t) => t.id === e.tag.id);
@@ -226,6 +238,12 @@ export class Library {
     this.applyTagEvent({ op: add ? 'assigned' : 'unassigned', tag_id: tagId, characters: characterIds });
   }
 }
+
+/** Tag merges, deletes and rule removals (TAG-03); not in the generated union. */
+export type TagRuleEvent =
+  | { op: 'merged'; into: number; merged: number[]; links_added: number }
+  | { op: 'deleted'; tags: number[] }
+  | { op: 'rule_removed'; rule_id: number };
 
 export const library = new Library();
 
