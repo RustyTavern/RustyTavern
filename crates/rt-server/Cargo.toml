@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 rt-core.workspace = true
 rt-gen.workspace = true
+rt-prompt.workspace = true
 rt-store.workspace = true
 rt-interop.workspace = true
 anyhow.workspace = true

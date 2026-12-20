@@ -1,0 +1,445 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The generation engine against the stand-in KoboldCpp: full replies,
+//! stop mid-stream, regenerate, continue, impersonate, the queue, restart
+//! recovery and backend failures.
+
+use std::time::Duration;
+
+use rt_gen::fake::FakeKobold;
+use serde_json::{Value, json};
+
+use super::*;
+
+struct Gen {
+    h: Harness,
+    fake: FakeKobold,
+    chat: i64,
+    me: i64,
+}
+
+async fn setup(tokens: &[&str], delay_ms: u64) -> Gen {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    auth::prepare(&store, AuthMode::Local).await.unwrap();
+    let state = AppState::new(store.clone(), AuthMode::Local);
+    crate::generate::spawn_engine(state.clone());
+    let h = Harness {
+        _dir: dir,
+        store: store.clone(),
+        events: state.events.clone(),
+        app: router(state),
+    };
+    let fake = FakeKobold::start(tokens, Duration::from_millis(delay_ms)).await;
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/endpoints/approve",
+            json!({"op_id": "op-approve-g", "url": fake.url()}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/connections",
+            json!({"op_id": "op-conn-g001", "url": fake.url()}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let me = local_user_id(&store).await;
+    let character = add_character(&store, me).await;
+    let (_, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/chats",
+            json!({"op_id": "op-chat-g001", "character_id": character}),
+        ),
+    )
+    .await;
+    let chat = j["chat_id"].as_i64().unwrap();
+    Gen { h, fake, chat, me }
+}
+
+impl Gen {
+    async fn say(&self, op: &str, text: &str) -> Value {
+        let (s, _, j) = send(
+            &self.h.app,
+            post_local(
+                &format!("/api/chats/{}/messages", self.chat),
+                json!({"op_id": op, "text": text}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        j["message"].clone()
+    }
+
+    async fn generate(&self, op: &str, body: Value) -> (StatusCode, Value) {
+        let mut body = body;
+        body["op_id"] = json!(op);
+        let (s, _, j) = send(
+            &self.h.app,
+            post_local(&format!("/api/chats/{}/generate", self.chat), body),
+        )
+        .await;
+        (s, j)
+    }
+
+    async fn job(&self, id: i64) -> Value {
+        send(&self.h.app, get(&format!("/api/generations/{id}"), None))
+            .await
+            .2
+    }
+
+    /// Waits until the job satisfies `done`.
+    async fn wait(&self, id: i64, done: impl Fn(&Value) -> bool) -> Value {
+        for _ in 0..400 {
+            let j = self.job(id).await;
+            if done(&j) {
+                return j;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("job {id} never reached the state: {}", self.job(id).await);
+    }
+
+    async fn finished(&self, id: i64) -> Value {
+        self.wait(id, |j| {
+            !matches!(j["status"].as_str(), Some("queued" | "running"))
+        })
+        .await
+    }
+
+    async fn message(&self, id: i64) -> Value {
+        send(&self.h.app, get(&format!("/api/messages/{id}"), None))
+            .await
+            .2
+    }
+
+    async fn texts(&self) -> Vec<String> {
+        let (_, _, j) = send(&self.h.app, get(&format!("/api/chats/{}", self.chat), None)).await;
+        j["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| {
+                m["parts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| p["content"].as_str().unwrap())
+                    .collect()
+            })
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn reply_is_streamed_into_the_chat() {
+    // Slow enough that several 250 ms flushes happen mid-reply.
+    let g = setup(&["Hello", " there", "!"], 150).await;
+    g.say("op-say-00001", "Hi Seraphina").await;
+    let (s, j) = g.generate("op-gen-00001", json!({"kind": "new"})).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["status"], "queued");
+    let id = j["id"].as_i64().unwrap();
+    let done = g.finished(id).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["output"], "Hello there!");
+    let msg = g.message(done["message_id"].as_i64().unwrap()).await;
+    assert_eq!(msg["status"], "complete");
+    assert_eq!(msg["author_name"], "Seraphina");
+    assert_eq!(
+        g.texts().await,
+        ["Welcome.", "Hi Seraphina", "Hello there!"]
+    );
+
+    let sent = &g.fake.requests()[0];
+    let prompt = sent["prompt"].as_str().unwrap();
+    assert!(prompt.contains("You: Hi Seraphina"), "{prompt}");
+    assert!(prompt.ends_with("Seraphina:"), "{prompt}");
+    assert_eq!(sent["genkey"], format!("rustytavern-{id}"));
+    assert!(sent["max_context_length"].as_u64().unwrap() <= 8192);
+
+    // The same op_id does not queue a second reply.
+    let (_, again) = g.generate("op-gen-00001", json!({"kind": "new"})).await;
+    assert_eq!(again["id"], id);
+    assert_eq!(g.fake.requests().len(), 1);
+
+    // The sync log has the text as it streamed, for readers that reconnect;
+    // the end of the reply may arrive with the final message instead.
+    let uid = g.me;
+    let log =
+        g.h.store
+            .read(move |c| rt_store::sync::since(c, uid, 0, 500))
+            .await
+            .unwrap();
+    let streamed: String = log
+        .events
+        .iter()
+        .filter(|e| e.kind == "generation_text")
+        .map(|e| e.payload["text"].as_str().unwrap().to_string())
+        .collect();
+    assert!(streamed.starts_with("Hello"), "{streamed:?}");
+    assert!("Hello there!".starts_with(&streamed));
+}
+
+#[tokio::test]
+async fn stop_keeps_partial_text_and_aborts_the_backend() {
+    let tokens: Vec<String> = (0..200).map(|i| format!("w{i} ")).collect();
+    let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    let g = setup(&tokens, 20).await;
+    let (_, j) = g.generate("op-gen-00002", json!({"kind": "new"})).await;
+    let id = j["id"].as_i64().unwrap();
+    g.wait(id, |j| {
+        j["status"] == "running" && !j["output"].as_str().unwrap_or("").is_empty()
+    })
+    .await;
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/generations/{id}/cancel"),
+            json!({"op_id": "op-cancel-001"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let done = g.finished(id).await;
+    assert_eq!(done["status"], "cancelled");
+    let text = done["output"].as_str().unwrap();
+    assert!(text.starts_with("w0"), "{text}");
+    assert!(!text.contains("w199"));
+    let msg = g.message(done["message_id"].as_i64().unwrap()).await;
+    assert_eq!(msg["status"], "complete");
+    assert_eq!(msg["parts"][0]["content"], text);
+    for _ in 0..100 {
+        if !g.fake.aborted().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(g.fake.aborted(), [format!("rustytavern-{id}")]);
+}
+
+#[tokio::test]
+async fn stopping_before_any_text_removes_the_empty_reply() {
+    let g = setup(&["late"], 2000).await;
+    let (_, j) = g.generate("op-gen-00003", json!({"kind": "new"})).await;
+    let id = j["id"].as_i64().unwrap();
+    g.wait(id, |j| j["status"] == "running").await;
+    send(
+        &g.h.app,
+        post_local(
+            &format!("/api/generations/{id}/cancel"),
+            json!({"op_id": "op-cancel-002"}),
+        ),
+    )
+    .await;
+    g.finished(id).await;
+    assert_eq!(g.texts().await, ["Welcome."]);
+}
+
+#[tokio::test]
+async fn regenerate_continue_and_impersonate() {
+    let g = setup(&["More", " words"], 1).await;
+    let (_, j) = g.generate("op-gen-00004", json!({"kind": "swipe"})).await;
+    let id = j["id"].as_i64().unwrap();
+    let done = g.finished(id).await;
+    assert_eq!(done["status"], "done", "{done}");
+    let greeting = g.message(done["message_id"].as_i64().unwrap()).await;
+    assert_eq!(greeting["swipe_count"], 2);
+    assert_eq!(greeting["active_swipe"], 1);
+    assert_eq!(greeting["parts"][0]["content"], "More words");
+
+    let (_, j) = g
+        .generate("op-gen-00005", json!({"kind": "continue"}))
+        .await;
+    let done = g.finished(j["id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(g.texts().await, ["More wordsMore words"]);
+    let prompt = g.fake.requests()[1]["prompt"].as_str().unwrap().to_string();
+    assert!(prompt.ends_with("Seraphina: More words"), "{prompt}");
+
+    let (_, j) = g
+        .generate("op-gen-00006", json!({"kind": "impersonate"}))
+        .await;
+    let done = g.finished(j["id"].as_i64().unwrap()).await;
+    assert_eq!(done["output"], "More words");
+    assert!(done["message_id"].is_null());
+    assert_eq!(
+        g.texts().await.len(),
+        1,
+        "impersonate does not post to the chat"
+    );
+    let prompt = g.fake.requests()[2]["prompt"].as_str().unwrap().to_string();
+    assert!(prompt.ends_with("You:"), "{prompt}");
+}
+
+#[tokio::test]
+async fn one_reply_at_a_time_per_chat_and_queue_order() {
+    let g = setup(&["a", "b", "c", "d"], 100).await;
+    let (_, first) = g.generate("op-gen-00007", json!({"kind": "new"})).await;
+    let (s, j) = g.generate("op-gen-00008", json!({"kind": "new"})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+
+    // A second and third chat queue behind the first on the same backend.
+    let character = add_character(&g.h.store, g.me).await;
+    let mut others = Vec::new();
+    for n in 0..2 {
+        let (_, _, j) = send(
+            &g.h.app,
+            post_local(
+                "/api/chats",
+                json!({"op_id": format!("op-chat-q{n:03}"), "character_id": character}),
+            ),
+        )
+        .await;
+        let chat = j["chat_id"].as_i64().unwrap();
+        let (_, _, j) = send(
+            &g.h.app,
+            post_local(
+                &format!("/api/chats/{chat}/generate"),
+                json!({"op_id": format!("op-gen-q{n:04}"), "kind": "new"}),
+            ),
+        )
+        .await;
+        others.push(j["id"].as_i64().unwrap());
+    }
+    let queue = send(&g.h.app, get("/api/generations", None)).await.2;
+    assert_eq!(queue.as_array().unwrap().len(), 3);
+    // Bump the last one to the front of the waiting jobs.
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/generations/{}/move", others[1]),
+            json!({"op_id": "op-move-0001"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let queue = send(&g.h.app, get("/api/generations", None)).await.2;
+    let order: Vec<i64> = queue
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|j| j["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(order, [first["id"].as_i64().unwrap(), others[1], others[0]]);
+
+    for id in [first["id"].as_i64().unwrap(), others[1], others[0]] {
+        assert_eq!(g.finished(id).await["status"], "done");
+    }
+    // KoboldCpp runs one request at a time, so jobs never overlapped and
+    // ran in queue order.
+    let keys: Vec<String> = g
+        .fake
+        .requests()
+        .iter()
+        .map(|r| r["genkey"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            format!("rustytavern-{}", first["id"]),
+            format!("rustytavern-{}", others[1]),
+            format!("rustytavern-{}", others[0]),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_dead_backend_ends_the_job_with_a_clear_error() {
+    let g = setup(&["x"], 1).await;
+    let uid = g.me;
+    // Point the connection at a port where nothing listens.
+    g.h.store
+        .write(Durability::Full, move |tx| {
+            tx.execute(
+                "UPDATE connections SET base_url = 'http://127.0.0.1:9/' WHERE user_id = ?1",
+                [uid],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    send(
+        &g.h.app,
+        post_local(
+            "/api/endpoints/approve",
+            json!({"op_id": "op-approve-x", "url": "http://127.0.0.1:9"}),
+        ),
+    )
+    .await;
+    let (_, j) = g.generate("op-gen-00009", json!({"kind": "new"})).await;
+    let done = g.finished(j["id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "error");
+    assert!(
+        done["error"].as_str().unwrap().contains("Could not reach"),
+        "{done}"
+    );
+    let msg = g.message(done["message_id"].as_i64().unwrap()).await;
+    assert_eq!(msg["status"], "error");
+}
+
+#[tokio::test]
+async fn restart_marks_running_replies_interrupted_and_requeues_waiting_ones() {
+    use rt_store::generations::{self as gens, Enqueue, GenKind};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    auth::prepare(&store, AuthMode::Local).await.unwrap();
+    let me = local_user_id(&store).await;
+    let character = add_character(&store, me).await;
+    let (running, waiting) = store
+        .write(Durability::Full, move |tx| {
+            let conn = rt_store::connections::create(
+                tx,
+                me,
+                &rt_store::connections::NewConnection {
+                    name: "k",
+                    kind: "koboldcpp",
+                    base_url: "http://127.0.0.1:9/",
+                    caps: &json!({}),
+                },
+            )?;
+            let a = rt_store::conversation::create_chat(tx, me, character, None)?.chat_id;
+            let b = rt_store::conversation::create_chat(tx, me, character, None)?.chat_id;
+            let job = |chat| Enqueue {
+                chat_id: chat,
+                kind: GenKind::New,
+                target: None,
+                connection_id: conn.id,
+                request: json!({}),
+                priority: 0,
+            };
+            let running = gens::enqueue(tx, me, &job(a))?;
+            gens::start(tx, running.id, None)?;
+            gens::flush(tx, running.id, "half a rep")?;
+            let waiting = gens::enqueue(tx, me, &job(b))?;
+            Ok((running, waiting))
+        })
+        .await
+        .unwrap();
+    // The process "restarts": recovery runs before anything else.
+    let users = store
+        .write(Durability::Full, |tx| gens::recover(tx))
+        .await
+        .unwrap();
+    assert_eq!(users, [me]);
+    let (r, w, m) = store
+        .read(move |c| {
+            Ok((
+                gens::get(c, me, running.id)?,
+                gens::get(c, me, waiting.id)?,
+                rt_store::conversation::message(c, me, running.message_id.unwrap())?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!(r.status, "interrupted");
+    assert_eq!(w.status, "queued");
+    assert_eq!(m.status, "interrupted");
+    assert_eq!(m.parts[0].content, "half a rep");
+}

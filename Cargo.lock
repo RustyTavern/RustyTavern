@@ -1352,6 +1352,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rt-prompt"
+version = "0.0.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "rt-server"
 version = "0.0.0"
 dependencies = [
@@ -1368,6 +1375,7 @@ dependencies = [
  "rt-core",
  "rt-gen",
  "rt-interop",
+ "rt-prompt",
  "rt-store",
  "serde",
  "serde_json",
