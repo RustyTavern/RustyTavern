@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use futures_util::StreamExt;
 use rt_core::card::CardJson;
@@ -182,6 +182,31 @@ async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
         }
     };
     let tokens = job.prompt_tokens as i64;
+    // Variables that macros changed are kept for the next prompt. The
+    // inspector builds prompts too but never saves these.
+    if job.built.vars.is_some() || job.built.globals.is_some() {
+        let (vars, globals, uid, chat) = (
+            job.built.vars.clone(),
+            job.built.globals.clone(),
+            g.user_id,
+            g.chat_id,
+        );
+        let saved = state
+            .store
+            .write(Durability::Normal, move |tx| {
+                if let Some(v) = vars {
+                    settings::set_latest(tx, uid, Scope::Chat(chat), "variables", &json!(v))?;
+                }
+                if let Some(v) = globals {
+                    settings::set_latest(tx, uid, Scope::User, "global_variables", &json!(v))?;
+                }
+                Ok(())
+            })
+            .await;
+        if let Err(e) = saved {
+            tracing::warn!(error = %e, id, "could not save macro variables");
+        }
+    }
     match state
         .store
         .write(Durability::Full, move |tx| {
@@ -297,11 +322,24 @@ fn setting<'a>(req: &'a Value, key: &str) -> Option<&'a Value> {
     req.get("settings").and_then(|s| s.get(key))
 }
 
-fn format_from(v: Option<&Value>) -> Format {
-    match v {
-        Some(Value::String(name)) => Format::by_name(name).unwrap_or_default(),
+/// The instruct format for a job (PRM-02): a built-in or custom format by
+/// name, a whole format object, or `auto` (the default), which picks by
+/// the model name and falls back to plain.
+pub fn format_from(req: &Value, model: Option<&str>) -> Format {
+    let custom = |name: &str| {
+        setting(req, "instruct_templates")
+            .and_then(|t| t.get(name))
+            .and_then(|f| serde_json::from_value::<Format>(f.clone()).ok())
+    };
+    match setting(req, "instruct_format") {
+        Some(Value::String(name)) if name != "auto" => custom(name)
+            .or_else(|| Format::by_name(name))
+            .unwrap_or_default(),
         Some(obj @ Value::Object(_)) => serde_json::from_value(obj.clone()).unwrap_or_default(),
-        _ => Format::default(),
+        _ => model
+            .and_then(Format::detect)
+            .and_then(Format::by_name)
+            .unwrap_or_default(),
     }
 }
 
@@ -314,67 +352,91 @@ fn card_text(card: &Option<CardJson>, key: &str) -> String {
 
 async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
     let gc = g.clone();
-    let (conn_view, user, history, card, char_name, persona, books, others) = state
-        .store
-        .read(move |c| {
-            let conn_view = connections::get(c, gc.user_id, gc.connection_id)?;
-            let user = users::by_id(c, gc.user_id)?
-                .ok_or_else(|| rt_store::StoreError::NotFound(format!("User {}", gc.user_id)))?;
-            let end = gens::history_end(c, &gc)?;
-            let history = gens::history(c, gc.chat_id, end)?;
-            // The speaker: the message's author, else the first member.
-            let speaker: Option<(i64, Option<i64>)> = c
-                .query_row(
-                    "SELECT cm.character_id, cm.card_version_id FROM chat_members cm
+    let (conn_view, user, history, card, char_name, persona, books, others, (vars, globals)) =
+        state
+            .store
+            .read(move |c| {
+                let conn_view = connections::get(c, gc.user_id, gc.connection_id)?;
+                let user = users::by_id(c, gc.user_id)?.ok_or_else(|| {
+                    rt_store::StoreError::NotFound(format!("User {}", gc.user_id))
+                })?;
+                let end = gens::history_end(c, &gc)?;
+                let history = gens::history(c, gc.chat_id, end)?;
+                // The speaker: the message's author, else the first member.
+                let speaker: Option<(i64, Option<i64>)> = c
+                    .query_row(
+                        "SELECT cm.character_id, cm.card_version_id FROM chat_members cm
                      WHERE cm.chat_id = ?1 AND cm.left_at_message_id IS NULL
                      ORDER BY cm.character_id = (SELECT author_id FROM messages WHERE id = ?2) DESC,
                               cm.muted, cm.position
                      LIMIT 1",
-                    rt_store::rusqlite::params![gc.chat_id, gc.message_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .ok();
-            let version = match speaker {
-                Some((_, Some(v))) => library::version(c, v)?,
-                Some((ch, None)) => library::current_version(c, ch)?,
-                None => None,
-            };
-            let name = version.as_ref().map(|v| v.name.clone()).unwrap_or_default();
-            let card = version.and_then(|v| CardJson::parse(v.card_json).ok());
-            let persona = personas::for_chat(c, gc.user_id, gc.chat_id)?;
-            let ids: Vec<i64> = setting(&gc.request, "lorebooks")
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_i64).collect())
-                .unwrap_or_default();
-            let mut books = Vec::new();
-            for id in ids {
-                let row: Option<(String, String)> = c
-                    .query_row(
-                        "SELECT name, data FROM lorebooks
-                         WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
-                        rt_store::rusqlite::params![id, gc.user_id],
+                        rt_store::rusqlite::params![gc.chat_id, gc.message_id],
                         |r| Ok((r.get(0)?, r.get(1)?)),
                     )
                     .ok();
-                books.extend(row);
-            }
-            // The other members still in the chat: their names stop the
-            // reply, and their cards and books can join the prompt.
-            let mut others = Vec::new();
-            for m in rt_store::conversation::members(c, gc.chat_id)? {
-                if m.left_at_message_id.is_some() || Some(m.character_id) == speaker.map(|s| s.0) {
-                    continue;
-                }
-                let v = match m.card_version_id {
-                    Some(v) => library::version(c, v)?,
-                    None => library::current_version(c, m.character_id)?,
+                let version = match speaker {
+                    Some((_, Some(v))) => library::version(c, v)?,
+                    Some((ch, None)) => library::current_version(c, ch)?,
+                    None => None,
                 };
-                let card = v.and_then(|v| CardJson::parse(v.card_json).ok());
-                others.push((m.name, card, m.include_card));
-            }
-            Ok((conn_view, user, history, card, name, persona, books, others))
-        })
-        .await?;
+                let name = version.as_ref().map(|v| v.name.clone()).unwrap_or_default();
+                let card = version.and_then(|v| CardJson::parse(v.card_json).ok());
+                let persona = personas::for_chat(c, gc.user_id, gc.chat_id)?;
+                let ids: Vec<i64> = setting(&gc.request, "lorebooks")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_i64).collect())
+                    .unwrap_or_default();
+                let mut books = Vec::new();
+                for id in ids {
+                    let row: Option<(String, String)> = c
+                        .query_row(
+                            "SELECT name, data FROM lorebooks
+                         WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+                            rt_store::rusqlite::params![id, gc.user_id],
+                            |r| Ok((r.get(0)?, r.get(1)?)),
+                        )
+                        .ok();
+                    books.extend(row);
+                }
+                // The other members still in the chat: their names stop the
+                // reply, and their cards and books can join the prompt.
+                let mut others = Vec::new();
+                for m in rt_store::conversation::members(c, gc.chat_id)? {
+                    if m.left_at_message_id.is_some()
+                        || Some(m.character_id) == speaker.map(|s| s.0)
+                    {
+                        continue;
+                    }
+                    let v = match m.card_version_id {
+                        Some(v) => library::version(c, v)?,
+                        None => library::current_version(c, m.character_id)?,
+                    };
+                    let card = v.and_then(|v| CardJson::parse(v.card_json).ok());
+                    others.push((m.name, card, m.include_card));
+                }
+                let to_map = |v: Option<Value>| -> std::collections::BTreeMap<String, String> {
+                    v.and_then(|v| serde_json::from_value(v).ok())
+                        .unwrap_or_default()
+                };
+                let vars = (
+                    to_map(settings::value(
+                        c,
+                        gc.user_id,
+                        Scope::Chat(gc.chat_id),
+                        "variables",
+                    )?),
+                    to_map(settings::value(
+                        c,
+                        gc.user_id,
+                        Scope::User,
+                        "global_variables",
+                    )?),
+                );
+                Ok((
+                    conn_view, user, history, card, name, persona, books, others, vars,
+                ))
+            })
+            .await?;
     let kind = crate::connections::kind_of(&conn_view)?;
     let target = crate::connections::target(state, &user, &conn_view.base_url).await?;
 
@@ -502,7 +564,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
     }
 
     let input = Input {
-        format: format_from(setting(req, "instruct_format")),
+        format: format_from(req, model.as_deref()),
         char_name: char_name.clone(),
         user_name,
         system_prompt: setting(req, "system_prompt")
@@ -533,6 +595,21 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         reply,
         context_length: context_length as usize,
         max_tokens: max_tokens as usize,
+        macros: rt_prompt::MacroEnv {
+            clock: rt_prompt::macros::Clock::from_unix(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs() as i64),
+                setting(req, "utc_offset_minutes")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0)
+                    .clamp(-16 * 60, 16 * 60),
+            ),
+            seed: (rand_percent() * 1e6) as u64 ^ g.id as u64,
+            pick_seed: g.chat_id as u64,
+            vars,
+            globals,
+        },
     };
     let mut built = rt_prompt::build(&input, &rt_prompt::estimate_tokens);
     // A prompt the user edited in the inspector is sent exactly as written.
@@ -622,6 +699,8 @@ pub const MAX_EDITED_PROMPT: usize = 8 << 20;
 const GEN_KEYS: &[&str] = &[
     "system_prompt",
     "instruct_format",
+    "instruct_templates",
+    "utc_offset_minutes",
     "max_tokens",
     "context_length",
     "samplers",
@@ -998,3 +1077,23 @@ pub async fn reorder(
 }
 
 pub type SharedEngine = Arc<Engine>;
+
+#[derive(Debug, Deserialize)]
+pub struct FormatsQuery {
+    pub model: Option<String>,
+}
+
+/// `GET /api/formats?model=`: the built-in instruct formats in full, and
+/// which one `auto` picks for a model.
+pub async fn formats(Query(q): Query<FormatsQuery>) -> Json<Value> {
+    let built_in: Vec<Format> = Format::BUILT_IN
+        .iter()
+        .filter_map(|n| Format::by_name(n))
+        .collect();
+    let auto = q
+        .model
+        .as_deref()
+        .and_then(Format::detect)
+        .unwrap_or("plain");
+    Json(json!({ "built_in": built_in, "auto": auto }))
+}

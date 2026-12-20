@@ -83,6 +83,19 @@ pub struct Input {
     pub reply: Reply,
     pub context_length: usize,
     pub max_tokens: usize,
+    pub macros: MacroEnv,
+}
+
+/// What macros can see besides the names (PRM-03).
+#[derive(Debug, Clone, Default)]
+pub struct MacroEnv {
+    pub clock: macros::Clock,
+    /// Seeds `{{random}}` and `{{roll}}` for this build.
+    pub seed: u64,
+    /// Seeds `{{pick}}`, so its choices hold for the chat.
+    pub pick_seed: u64,
+    pub vars: std::collections::BTreeMap<String, String>,
+    pub globals: std::collections::BTreeMap<String, String>,
 }
 
 /// One labeled piece of the prompt, for the inspector.
@@ -101,6 +114,11 @@ pub struct Built {
     pub tokens: usize,
     /// History messages that did not fit, counted from the oldest.
     pub dropped: usize,
+    /// Chat variables after macros ran, when a macro changed them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vars: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub globals: Option<std::collections::BTreeMap<String, String>>,
 }
 
 /// A quick token estimate for when the backend cannot count: about 3.5
@@ -109,7 +127,54 @@ pub fn estimate_tokens(text: &str) -> usize {
     (text.len() * 2).div_ceil(7)
 }
 
+/// Fills a context template; see `Format::story`.
+fn story_from(template: &str, input: &Input) -> String {
+    let vars = [
+        ("{{description}}", input.description.trim()),
+        ("{{personality}}", input.personality.trim()),
+        ("{{scenario}}", input.scenario.trim()),
+        ("{{persona}}", input.persona.trim()),
+    ];
+    template
+        .lines()
+        .filter_map(|line| {
+            let used: Vec<&&str> = vars
+                .iter()
+                .filter(|(k, _)| line.to_ascii_lowercase().contains(k))
+                .map(|(_, v)| v)
+                .collect();
+            if !used.is_empty() && used.iter().all(|v| v.is_empty()) {
+                return None;
+            }
+            let mut out = line.to_string();
+            for (k, v) in vars {
+                out = replace_ci(&out, k, v);
+            }
+            Some(out)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
+fn replace_ci(text: &str, pat: &str, with: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(p) = lower[at..].find(pat) {
+        out.push_str(&text[at..at + p]);
+        out.push_str(with);
+        at += p + pat.len();
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
 fn story(input: &Input) -> String {
+    if let Some(t) = &input.format.story {
+        return story_from(t, input);
+    }
     let mut parts: Vec<String> = Vec::new();
     for (label, text) in [
         ("", &input.description),
@@ -152,7 +217,27 @@ fn example_blocks(examples: &str) -> Vec<String> {
 /// Builds the prompt. `count` returns the token count of a piece of text.
 pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
     let f = &input.format;
-    let m = |t: &str| macros::apply(t, &input.char_name, &input.user_name);
+    // A small xorshift: macros need cheap, seedable randomness, not
+    // anything secure.
+    let mut state = input.macros.seed | 1;
+    let mut random = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let ctx = std::cell::RefCell::new(macros::Ctx {
+        char_name: &input.char_name,
+        user_name: &input.user_name,
+        clock: input.macros.clock,
+        random: &mut random,
+        pick_seed: input.macros.pick_seed,
+        vars: input.macros.vars.clone(),
+        globals: input.macros.globals.clone(),
+        vars_changed: false,
+        globals_changed: false,
+    });
+    let m = |t: &str| macros::expand(t, &mut ctx.borrow_mut());
     let budget = input.context_length.saturating_sub(input.max_tokens);
 
     // Fixed head: system prompt and story. Always kept.
@@ -278,12 +363,15 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
     if matches!(input.reply, Reply::User) {
         stop = f.stop(&input.char_name, &input.user_name);
     }
+    let ctx = ctx.into_inner();
     Built {
         tokens: segments.iter().map(|s| s.tokens).sum(),
         prompt,
         stop,
         segments,
         dropped,
+        vars: ctx.vars_changed.then_some(ctx.vars),
+        globals: ctx.globals_changed.then_some(ctx.globals),
     }
 }
 
@@ -321,6 +409,7 @@ mod tests {
                 .collect(),
             context_length: 4096,
             max_tokens: 256,
+            macros: MacroEnv::default(),
             ..Input::default()
         }
     }
@@ -421,6 +510,7 @@ mod lore_tests {
             lore_after: vec![("Book: B".into(), "After".into())],
             context_length: 1000,
             max_tokens: 100,
+            macros: MacroEnv::default(),
             ..Input::default()
         };
         let b = build(&input, &estimate_tokens);
@@ -428,5 +518,95 @@ mod lore_tests {
         assert!(p.find("Before Sera").unwrap() < p.find("SYS").unwrap());
         assert!(p.find("SYS").unwrap() < p.find("After").unwrap());
         assert!(b.segments.iter().any(|s| s.source == "world info: Book: B"));
+    }
+}
+
+#[cfg(test)]
+mod story_tests {
+    use super::*;
+
+    #[test]
+    fn context_template_drops_empty_lines() {
+        let mut format = Format::chatml();
+        format.story = Some(
+            "{{Description}}\nTraits: {{personality}}\nSetting: {{scenario}}\n[{{user}}: {{persona}}]".into(),
+        );
+        let input = Input {
+            format,
+            char_name: "Sera".into(),
+            user_name: "Rin".into(),
+            system_prompt: String::new(),
+            description: "{{char}} is a healer.".into(),
+            personality: String::new(),
+            scenario: "A forest.".into(),
+            persona: "A traveler.".into(),
+            examples: String::new(),
+            post_history: String::new(),
+            lore_before: vec![],
+            lore_after: vec![],
+            members: vec![],
+            history: vec![],
+            injections: vec![],
+            reply: Reply::Character,
+            context_length: 4096,
+            max_tokens: 100,
+            macros: MacroEnv::default(),
+        };
+        let built = build(&input, &estimate_tokens);
+        assert!(
+            built
+                .prompt
+                .contains("Sera is a healer.\nSetting: A forest.\n[Rin: A traveler.]"),
+            "{}",
+            built.prompt
+        );
+        assert!(!built.prompt.contains("Traits"));
+    }
+}
+
+#[cfg(test)]
+mod macro_tests {
+    use super::*;
+
+    #[test]
+    fn macros_run_in_the_prompt_and_report_variable_changes() {
+        let mut vars = std::collections::BTreeMap::new();
+        vars.insert("visits".to_string(), "2".to_string());
+        let input = Input {
+            format: Format::plain(),
+            char_name: "Sera".into(),
+            user_name: "Rin".into(),
+            system_prompt: "Today is {{weekday}}. Visit {{incvar::visits}}.".into(),
+            description: "{{char}} rolls {{roll:1d1}}.".into(),
+            personality: String::new(),
+            scenario: String::new(),
+            persona: String::new(),
+            examples: String::new(),
+            post_history: String::new(),
+            lore_before: vec![],
+            lore_after: vec![],
+            members: vec![],
+            history: vec![],
+            injections: vec![],
+            reply: Reply::Character,
+            context_length: 4096,
+            max_tokens: 100,
+            macros: MacroEnv {
+                clock: macros::Clock::from_unix(0, 0),
+                seed: 42,
+                pick_seed: 1,
+                vars,
+                globals: Default::default(),
+            },
+        };
+        let built = build(&input, &estimate_tokens);
+        assert!(
+            built.prompt.contains("Today is Thursday. Visit 3."),
+            "{}",
+            built.prompt
+        );
+        assert!(built.prompt.contains("Sera rolls 1."));
+        assert_eq!(built.vars.unwrap()["visits"], "3");
+        assert!(built.globals.is_none());
     }
 }

@@ -848,3 +848,107 @@ async fn a_solo_chat_becomes_a_group_and_keeps_its_history() {
         "Ann"
     );
 }
+
+#[tokio::test]
+async fn instruct_format_is_picked_by_model_unless_set() {
+    let g = setup(&["Hi."], 1).await;
+    // The stand-in's model name matches nothing: plain.
+    let p = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{}/prompt", g.chat),
+            json!({"kind": "new"}),
+        ),
+    )
+    .await
+    .2;
+    assert!(
+        !p["prompt"].as_str().unwrap().contains("<|im_start|>"),
+        "{p}"
+    );
+    // A model setting that names a ChatML tune switches to ChatML.
+    send(&g.h.app, post_local("/api/settings", json!({"op_id": "op-set-f0001", "changes": [{"scope": "user", "key": "model", "value": "magnum-v4-12b", "base_rev": 0}]}))).await;
+    let p = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{}/prompt", g.chat),
+            json!({"kind": "new"}),
+        ),
+    )
+    .await
+    .2;
+    assert!(
+        p["prompt"].as_str().unwrap().contains("<|im_start|>system"),
+        "{p}"
+    );
+    // A custom template chosen by name wins.
+    let custom = json!({"shout": {"name": "shout", "system_prefix": "SYS>", "system_suffix": "\n", "user_prefix": "U>", "user_suffix": "\n", "char_prefix": "C>", "char_suffix": "\n", "names": false, "stop": [], "story": "Who: {{description}}"}});
+    // (The test card has no description, so the template line is left out.)
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/settings",
+            json!({"op_id": "op-set-f0002", "changes": [
+                {"scope": "user", "key": "instruct_templates", "value": custom, "base_rev": 0},
+                {"scope": "user", "key": "instruct_format", "value": "shout", "base_rev": 0}
+            ]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let p = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{}/prompt", g.chat),
+            json!({"kind": "new"}),
+        ),
+    )
+    .await
+    .2;
+    let text = p["prompt"].as_str().unwrap();
+    assert!(
+        text.starts_with("SYS>") && !text.contains("Who:") && text.ends_with("C>"),
+        "{text}"
+    );
+
+    let (_, _, f) = send(
+        &g.h.app,
+        get("/api/formats?model=Cydonia-24B-v4zg-Q4_K_M", None),
+    )
+    .await;
+    assert_eq!(f["auto"], "mistral");
+    assert_eq!(f["built_in"].as_array().unwrap().len(), 7);
+}
+
+#[tokio::test]
+async fn macro_variables_persist_per_chat_but_not_from_the_inspector() {
+    let g = setup(&["Ok."], 1).await;
+    let (s, _, j) = send(&g.h.app, post_local("/api/settings", json!({"op_id": "op-set-m0001", "changes": [{"scope": "user", "key": "system_prompt", "value": "Turn {{incvar::turn}}. {{random::a::b}}", "base_rev": 0}]}))).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let read_vars = || async {
+        let (uid, chat) = (g.me, g.chat);
+        g.h.store
+            .read(move |c| {
+                rt_store::settings::value(c, uid, rt_core::settings::Scope::Chat(chat), "variables")
+            })
+            .await
+            .unwrap()
+    };
+    let (_, _, p) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{}/prompt", g.chat),
+            json!({"kind": "new"}),
+        ),
+    )
+    .await;
+    assert!(p["prompt"].as_str().unwrap().contains("Turn 1."), "{p}");
+    assert_eq!(read_vars().await, None, "the inspector never saves");
+    for (n, op) in [(1, "op-gen-m0001"), (2, "op-gen-m0002")] {
+        let (_, j) = g.generate(op, json!({"kind": "new"})).await;
+        g.finished(j["id"].as_i64().unwrap()).await;
+        assert_eq!(read_vars().await, Some(json!({"turn": n.to_string()})));
+    }
+    let sent = g.fake.requests();
+    assert!(sent[1]["prompt"].as_str().unwrap().contains("Turn 2."));
+}
