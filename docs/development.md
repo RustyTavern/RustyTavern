@@ -1,0 +1,147 @@
+# Developing on scratch data
+
+Everything needed to build, test and run RustyTavern is in this repository. You do not need a SillyTavern install, the owner's plugins or his card library: features are written from `ARCHITECTURE.md`, `FEATURES.md` and the issue, not ported from other code, and every check below runs on data you generate. This page is for cloud agents and anyone on a fresh machine.
+
+Checks that only make sense on a real library (2,000+ cards, years of chats) are the owner's job at the end of a milestone. They are listed in [checkpoints.md](checkpoints.md) and never block a task.
+
+## Set up
+
+You need Rust stable (`rust-toolchain.toml`), Node.js 22 and, on Linux, the desktop window libraries:
+
+```
+sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+```
+
+Without them `cargo build --workspace`, `cargo test --workspace` and clippy fail in `rt-desktop`. If you cannot install them, build the server alone with `cargo build -p rt-server --no-default-features`; CI still runs the full workspace.
+
+Build the web client before the server, because the binary embeds `web/dist`:
+
+```
+npm --prefix web ci
+npm --prefix web run build
+```
+
+## Checks before a PR
+
+The same commands CI runs. All of them pass on a clean checkout with no outside data.
+
+```
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+npm --prefix web run check
+npm --prefix web test
+cargo run -p rt-perf --release -- check
+```
+
+A first `cargo test --workspace` takes about 8 minutes of CPU on a cold cache. After a failure, rerun only the failing tests.
+
+Tests never call a real model or a real card site. Generation tests use the stand-in KoboldCpp in `crates/rt-gen/src/fake.rs` (`rt_gen::fake::FakeKobold`), and source tests serve cards from a local listener (`crates/rt-server/src/tests/sources.rs`). Use the same helpers in new tests.
+
+## Run the server on scratch data
+
+The binary is named `rustytavern`. A machine with no display needs `--headless`, and a scratch `--data-dir` keeps runs apart:
+
+```
+cargo run -p rt-server -- --data-dir /tmp/rt-data --headless --port 8800
+```
+
+It listens on `127.0.0.1` with one local admin account, `default`, and no password. Stop it with Ctrl+C or by its process id, never by name.
+
+```
+curl http://127.0.0.1:8800/api/health
+curl http://127.0.0.1:8800/api/characters
+```
+
+Requests that change state need the `x-rt-csrf` header (any value) and, where the route takes one, an `op_id`. To look at the UI, open `http://127.0.0.1:8800/` in a browser; a headless browser such as Playwright's Chromium works for screenshots and click-through checks.
+
+## Seed scratch data
+
+Nothing here uses real cards or chats. Never commit card or chat text from a real library.
+
+**A synthetic SillyTavern folder.** This script writes PNG cards (V2, `chara` chunk) and `.jsonl` chats in SillyTavern's layout, enough for the importer, the library, chats and swipes. It needs only Python 3.
+
+```python
+# seed.py: python3 seed.py <folder> [cards]
+import base64, json, os, struct, sys, zlib
+
+out = sys.argv[1]
+cards = int(sys.argv[2]) if len(sys.argv) > 2 else 20
+
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+def card_png(name, i):
+    card = {"spec": "chara_card_v2", "spec_version": "2.0", "data": {
+        "name": name,
+        "description": f"Synthetic test character number {i}.",
+        "first_mes": f"Hello, I am {name}.",
+        "tags": ["synthetic", f"group-{i % 5}", "Sci-Fi" if i % 2 else "sci fi"],
+        "creator": "seed",
+    }}
+    pixel = zlib.compress(b"\x00" + bytes([i * 37 % 256, i * 91 % 256, i * 53 % 256]))
+    text = b"chara\x00" + base64.b64encode(json.dumps(card).encode())
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+            + chunk(b"tEXt", text) + chunk(b"IDAT", pixel) + chunk(b"IEND", b""))
+
+def line(name, is_user, minute, mes, **more):
+    return json.dumps({"name": name, "is_user": is_user, "is_system": False,
+                       "send_date": f"2026-01-01T00:{minute:02}:00.000Z", "mes": mes, "extra": {}, **more})
+
+os.makedirs(f"{out}/characters", exist_ok=True)
+for i in range(cards):
+    name = f"Seed {i:03}"
+    with open(f"{out}/characters/{name}.png", "wb") as f:
+        f.write(card_png(name, i))
+    if i < 5:
+        os.makedirs(f"{out}/chats/{name}", exist_ok=True)
+        rows = [json.dumps({"user_name": "You", "character_name": name, "chat_metadata": {}}),
+                line(name, False, 0, f"Hello, I am {name}.")]
+        for m in range(1, 1 + 10 * (i + 1)):
+            rows.append(line("You", True, m % 60, f"Message {m}.") if m % 2
+                        else line(name, False, m % 60, "two", swipes=["one", "two"], swipe_id=1, swipe_info=[{}, {}]))
+        with open(f"{out}/chats/{name}/first.jsonl", "w") as f:
+            f.write("\n".join(rows) + "\n")
+print(f"wrote {cards} cards and {min(cards, 5)} chats to {out}")
+```
+
+```
+python3 seed.py /tmp/st-seed 20
+cargo run -p rt-server -- --data-dir /tmp/rt-data import-st /tmp/st-seed
+```
+
+The importer prints what it brought in (here: 20 characters, 5 chats, 155 messages). Raise the card count to try list behavior at size; the perf fixtures in `crates/rt-perf/src/bench.rs` cover the heavy cases (2,400 cards, long chats) with counts.
+
+**Tags.** `import-st` takes tags from SillyTavern's settings file, not from the cards, so the cards above arrive untagged. To get card tags, the tag review inbox and suggestions (`Sci-Fi` and `sci fi` fold), import the same files through the drop folder or the API instead:
+
+```
+cp /tmp/st-seed/characters/*.png /tmp/rt-data/default/drop/      # picked up within 10 seconds while the server runs
+curl -X POST -H 'x-rt-csrf: 1' --data-binary @card.png 'http://127.0.0.1:8800/api/characters/import?op_id=seed-0001'
+```
+
+**Other shapes.** The importer tests build small folders with groups, World Info, personas and presets: see `crates/rt-interop/tests/` for the file shapes to copy. Larger or odd images (APNG, big files) should be generated in the test that needs them, as `crates/rt-core/src/png.rs` tests do.
+
+**A model to talk to.** There is no real backend in the cloud. Cover generation in tests with `FakeKobold`. A live reply in a manually run server needs a KoboldCpp, Ollama or OpenAI-compatible endpoint you start yourself; if a task cannot be checked without one, say so in the PR and leave that check to the owner.
+
+## What cannot be checked here
+
+Say so in the PR under "How to test" when a change touches one of these, and add it to [checkpoints.md](checkpoints.md) if it is not there:
+
+- The desktop window and tray (needs a display; Servo needs its own build, see [desktop.md](desktop.md)).
+- A real phone: PWA install, camera, flaky networks, on-screen keyboard.
+- Real model backends and real card sites.
+- Behavior and speed on the owner's real library.
+
+## Working rules
+
+The core rules, stack and style are in `CLAUDE.md`. For day-to-day work:
+
+- One issue per branch and PR. Reference the issue (`Closes #n`) and fill in the template: Why, What, How to test.
+- For parallel work in one checkout, use `git worktree add` with a branch per task. Do not switch branches under another task.
+- `main` takes changes only through PRs, merged with a merge commit. Turn on auto-merge for your PR; it merges when the required checks pass: `fmt`, `clippy`, `test` on Linux, Windows and macOS, `perf` and `docker`.
+- Performance counts are a ratchet. If `rt-perf check` says a count improved, lower it with `bless` in the same PR. Raising a count needs the `perf-baseline-increase` label, the reason in the PR and a line in `perf/CHANGELOG.md`; find the cause first.
+- Log every bug you find as a GitHub issue with the `bug` label and repro steps on scratch data, even when you fix it in the same PR.
+- Only stop processes you started, by process id. Never kill by name: it can take down the owner's browser or another task's server.
+- No em dashes anywhere: code comments, docs, commits, PR text, UI strings.
+- Commits use a GitHub noreply address and are not signed. Never change global git config.
