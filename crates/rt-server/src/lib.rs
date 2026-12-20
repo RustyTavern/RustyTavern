@@ -144,6 +144,10 @@ pub fn router(state: AppState) -> Router {
             get(settings::get_scope).post(settings::set),
         )
         .route("/api/settings/resolve", get(settings::resolve))
+        .route(
+            "/api/quick-replies/import",
+            post(settings::import_quick_replies),
+        )
         .route("/api/endpoints", get(net::list))
         .route("/api/endpoints/approve", post(net::approve))
         .route("/api/endpoints/revoke", post(net::revoke))

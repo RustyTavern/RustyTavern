@@ -139,6 +139,69 @@ pub struct SettingEvent {
     pub rev: i64,
 }
 
+/// One quick-reply button, the value of a `quick_reply.<id>` settings key
+/// in the `user`, `character:<id>`, `group:<id>` or `chat:<id>` scope.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct QuickReply {
+    pub label: String,
+    /// What the button sends, or a slash command when it starts with `/`.
+    pub text: String,
+    /// Hover text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title: Option<String>,
+    /// Position among the buttons of its scope, lowest first.
+    #[serde(default)]
+    pub order: i64,
+    /// False puts the text in the message box instead of sending it.
+    #[serde(default = "yes")]
+    pub send: bool,
+    /// Kept, but not shown by the message box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hidden: Option<bool>,
+    /// `st` for an entry imported from a SillyTavern Quick Reply set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub origin: Option<String>,
+    /// The set an imported entry came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub set: Option<String>,
+    /// SillyTavern fields with no equivalent here (run on startup and the
+    /// like). Kept for export; never acted on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "Record<string, unknown>")]
+    pub st: Option<Value>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// `POST /api/quick-replies/import`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ImportQuickReplies {
+    pub op_id: String,
+    pub scope: Scope,
+    /// The set as SillyTavern exported it.
+    #[ts(type = "unknown")]
+    pub set: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct QuickRepliesImported {
+    pub name: String,
+    pub imported: usize,
+    pub unchanged: usize,
+    /// Imported entries that start with a slash command.
+    pub commands: usize,
+    pub skipped: Vec<String>,
+}
+
 // ---- trash ----------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

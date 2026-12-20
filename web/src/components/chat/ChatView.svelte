@@ -2,17 +2,24 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
+  import { http } from '../../lib/api/http';
   import type { Message } from '../../lib/api/types';
   import { chatState, textOf } from '../../lib/chat/chat.svelte';
+  import { execute, matchPersona, type CommandHost } from '../../lib/chat/commands';
   import { queue } from '../../lib/chat/generation.svelte';
+  import type { Button } from '../../lib/chat/quickReplies';
+  import { ChatQuickReplies } from '../../lib/chat/quickReplies.svelte';
   import { search } from '../../lib/chat/search.svelte';
   import VirtualList from '../ui/VirtualList.svelte';
+  import CommandHelp from './CommandHelp.svelte';
   import Composer from './Composer.svelte';
   import MessageBody from './MessageBody.svelte';
   import MessageRow from './MessageRow.svelte';
   import ChatMenu from './ChatMenu.svelte';
   import MembersPanel from './MembersPanel.svelte';
   import PromptInspector from './PromptInspector.svelte';
+  import QuickReplyBar from './QuickReplyBar.svelte';
+  import QuickReplyEditor from './QuickReplyEditor.svelte';
   import TypingIndicator from './TypingIndicator.svelte';
 
   let { id, active }: { id: number; active: boolean } = $props();
@@ -39,7 +46,7 @@
   let inspecting = $state(false);
   let showMembers = $state(false);
   /** In a group: write the next message as this member instead of as you. */
-  let writeAs = $state<number | null>(null);
+  let writeAs = $state<number | 'narrator' | 'system' | null>(null);
   const group = $derived(chat.kind === 'group');
   const speakers = $derived(chat.activeMembers.filter((m) => !m.muted));
 
@@ -47,11 +54,16 @@
     if (active) void chat.loadSettings();
   });
 
-  async function ask(kind: 'new' | 'swipe' | 'continue' | 'impersonate', target?: number, prompt?: string) {
+  /** Asks for a reply. Buttons and slash commands both come through here. */
+  async function request(kind: 'new' | 'swipe' | 'continue' | 'impersonate', target?: number, prompt?: string) {
     chat.genError = null;
+    await queue.generate(chat.id, kind, target, prompt);
+    if (kind !== 'impersonate') list?.scrollToBottom();
+  }
+
+  async function ask(kind: 'new' | 'swipe' | 'continue' | 'impersonate', target?: number, prompt?: string) {
     try {
-      await queue.generate(chat.id, kind, target, prompt);
-      if (kind !== 'impersonate') list?.scrollToBottom();
+      await request(kind, target, prompt);
     } catch (e) {
       chat.genError = errText(e);
     }
@@ -116,17 +128,101 @@
     }
   }
 
-  function send(text: string) {
+  async function sendNow(text: string): Promise<void> {
     if (writeAs !== null) {
-      chat.sendAs(writeAs, text).catch((e: unknown) => app.toast(errText(e), 'error'));
+      const sent = chat.sendAs(writeAs, text);
       list?.scrollToBottom();
+      await sent;
       return;
     }
-    // Sending asks for a reply, as people expect; a failed send asks for nothing.
-    void chat.send(text).then((ok) => {
-      if (ok) void ask('new');
-    });
+    const sent = chat.send(text);
     list?.scrollToBottom();
+    // Sending asks for a reply, as people expect; a failed send asks for nothing.
+    if (await sent) await ask('new');
+  }
+
+  function send(text: string) {
+    sendNow(text).catch((e: unknown) => app.toast(errText(e), 'error'));
+  }
+
+  // ---- slash commands and quick replies (UI-07) ----------------------------
+
+  let composer: Composer | undefined = $state();
+  let showHelp = $state(false);
+  let editingReplies = $state(false);
+  const replies = $derived(new ChatQuickReplies(chat));
+  const replyButtons = $derived(replies.visible);
+
+  $effect(() => {
+    if (active) return replies.watch();
+  });
+
+  /** The last message when it is a finished reply, the one swipes act on. */
+  function lastReply(): Message {
+    const last = chat.messages[chat.messages.length - 1];
+    if (!last || last.author_kind !== 'character' || last.status === 'streaming' || last.status === 'queued') {
+      throw new Error('The last message is not a finished reply, so there is nothing to swipe or write again.');
+    }
+    return last;
+  }
+
+  // Each command calls what its button calls. Nothing here changes state
+  // any other way.
+  const host: CommandHost = {
+    generate: (kind) => request(kind),
+    regenerate: () => request('swipe', lastReply().id),
+    async swipe(to) {
+      const last = lastReply();
+      if (to === 'new') return request('swipe', last.id);
+      if (to === 'next') {
+        if (last.active_swipe + 1 >= last.swipe_count) return request('swipe', last.id);
+        return chat.selectSwipe(last, last.active_swipe + 1);
+      }
+      const index = to === 'left' ? last.active_swipe - 1 : to.index;
+      if (index < 0 || index >= last.swipe_count) {
+        throw new Error(to === 'left' ? 'This is already the first swipe.' : `The last reply has ${last.swipe_count} ${last.swipe_count === 1 ? 'swipe' : 'swipes'}; pick a number from 1 to ${last.swipe_count}.`);
+      }
+      return chat.selectSwipe(last, index);
+    },
+    async stop() {
+      if (!gen) throw new Error('No reply is being written right now.');
+      await queue.cancel(gen);
+    },
+    async persona(name) {
+      if (name === null) {
+        await chat.setSetting('persona', null);
+        app.toast('Speaking as your default persona in this chat.');
+        return;
+      }
+      const found = matchPersona(await http.get<{ id: number; name: string }[]>('/api/personas'), name);
+      if (typeof found === 'string') throw new Error(found);
+      await chat.setSetting('persona', found.id);
+      app.toast(`Speaking as ${found.name} in this chat.`);
+    },
+    async sendAs(who, text) {
+      const sent = chat.sendAs(who, text);
+      list?.scrollToBottom();
+      await sent;
+    },
+    send: sendNow,
+    help: () => (showHelp = true),
+  };
+
+  const command = (text: string) => execute(text, host);
+
+  async function quickReply(b: Button) {
+    if (!b.state.runnable) {
+      app.toast(`"${b.reply.label}" was not run. ${b.state.reason}`, 'info', { label: 'Edit', run: () => (editingReplies = true) });
+      return;
+    }
+    if (b.state.command) {
+      const failed = await command(b.reply.text);
+      if (failed) composer?.showError(failed);
+    } else if (b.reply.send) {
+      send(b.reply.text);
+    } else {
+      composer?.insert(b.reply.text);
+    }
   }
 
   function loadOlder() {
@@ -232,16 +328,29 @@
             <select bind:value={writeAs} aria-label="Write the next message as">
               <option value={null}>You</option>
               {#each chat.activeMembers as m (m.character_id)}<option value={m.character_id}>{m.name}</option>{/each}
+              <option value="narrator">Narrator</option>
+              <option value="system">System note</option>
             </select>
           </label>
         </div>
       {/if}
-      <Composer chatId={id} draftKey={`chat:${id}`} onsend={send} ongenerate={(k) => ask(k)} onstop={stop} oninspect={() => (inspecting = true)} busy={!!gen} onarrow={arrow} />
+      {#if replyButtons.length > 0}
+        <QuickReplyBar buttons={replyButtons} onrun={(b) => void quickReply(b)} onedit={() => (editingReplies = true)} />
+      {/if}
+      <Composer bind:this={composer} chatId={id} draftKey={`chat:${id}`} onsend={send} ongenerate={(k) => ask(k)} onstop={stop} oninspect={() => (inspecting = true)} oncommand={command} onquickreplies={() => (editingReplies = true)} busy={!!gen} onarrow={arrow} />
     </div>
   {/if}
 
   {#if showMembers}
     <MembersPanel {chat} onclose={() => (showMembers = false)} />
+  {/if}
+
+  {#if showHelp}
+    <CommandHelp onclose={() => (showHelp = false)} />
+  {/if}
+
+  {#if editingReplies}
+    <QuickReplyEditor {replies} onclose={() => (editingReplies = false)} />
   {/if}
 
   {#if inspecting}

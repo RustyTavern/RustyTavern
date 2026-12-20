@@ -1021,6 +1021,7 @@ mod generation;
 mod inbox;
 mod jsonl;
 mod library;
+mod quick_replies;
 mod search;
 mod sources;
 mod tags;

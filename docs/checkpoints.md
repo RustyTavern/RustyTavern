@@ -11,6 +11,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] No file under the SillyTavern folder changed (compare modified times or a file listing from before and after).
 - [ ] Groups, World Info, personas, presets, tags and Tag Merger rules arrived: spot-check five of each against SillyTavern.
 - [ ] A snapshot from before the import is in `backups/`.
+- [ ] Quick Reply sets arrived as quick replies. Plain text and built-in commands run; scripts that need STscript show as not runnable and nothing ran by itself during or after the import.
 
 ## Card library
 
