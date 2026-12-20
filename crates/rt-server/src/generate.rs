@@ -712,6 +712,39 @@ const GEN_KEYS: &[&str] = &[
     "group_scenario",
 ];
 
+/// Prefix of the per-sampler keys (`sampler.temperature`). Each sampler is
+/// its own key so two tabs editing different samplers never conflict
+/// (rule 12).
+pub const SAMPLER_PREFIX: &str = "sampler.";
+
+/// Samplers resolved field by field: in each scope from widest to
+/// narrowest, a whole `samplers` object (older and imported settings) and
+/// then the `sampler.*` keys override single values.
+fn merged_samplers(
+    c: &rt_store::rusqlite::Connection,
+    uid: i64,
+    scopes: &[Scope],
+) -> rt_store::Result<Map<String, Value>> {
+    let mut out = Map::new();
+    let mut ordered = scopes.to_vec();
+    ordered.sort_by_key(|s| s.rank());
+    for s in ordered {
+        let layer = settings::scope(c, uid, s)?;
+        if let Some(Value::Object(m)) = layer.get("samplers").map(|e| &e.value) {
+            for (k, v) in m {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+        for (k, e) in &layer {
+            if let Some(name) = k.strip_prefix(SAMPLER_PREFIX) {
+                out.insert(name.to_string(), e.value.clone());
+            }
+        }
+    }
+    out.retain(|_, v| !v.is_null());
+    Ok(out)
+}
+
 /// Who writes a new reply: the requested character, or in a group chat
 /// the one the turn order picks (GRP-02). Manual order asks the user.
 fn pick_speaker(
@@ -796,7 +829,7 @@ fn snapshot(
         scopes.insert(2, Scope::Preset(p));
     }
     let resolved = settings::resolve(c, uid, &scopes)?;
-    let snapshot: Map<String, Value> = GEN_KEYS
+    let mut snapshot: Map<String, Value> = GEN_KEYS
         .iter()
         .filter_map(|k| {
             resolved
@@ -804,6 +837,12 @@ fn snapshot(
                 .map(|r| ((*k).to_string(), r.value.clone()))
         })
         .collect();
+    let samplers = merged_samplers(c, uid, &scopes)?;
+    if samplers.is_empty() {
+        snapshot.remove("samplers");
+    } else {
+        snapshot.insert("samplers".into(), Value::Object(samplers));
+    }
     Ok((connection_id, json!({ "settings": snapshot })))
 }
 
