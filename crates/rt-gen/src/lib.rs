@@ -10,6 +10,7 @@
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
 pub mod kobold;
+pub mod ollama;
 pub mod sse;
 
 use std::pin::Pin;
@@ -69,13 +70,22 @@ pub struct Caps {
     pub kind: Kind,
     pub model: Option<String>,
     pub version: Option<String>,
-    /// The context size the backend is running with, in tokens.
+    /// The context size to use by default, in tokens. For KoboldCpp, the
+    /// size it was started with.
     pub context_length: Option<u32>,
+    /// The most the model supports, when that differs from the default
+    /// (Ollama picks the size per request).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_context_length: Option<u32>,
     pub can_stream: bool,
     pub can_abort: bool,
     pub can_count_tokens: bool,
     /// Requests the backend runs at once.
     pub parallel: u32,
+    /// Models the backend can switch between (Ollama); `model` is the one
+    /// this connection uses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -112,6 +122,8 @@ impl BackendError {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TextRequest {
     pub prompt: String,
+    /// For backends that serve several models (Ollama).
+    pub model: Option<String>,
     pub max_tokens: u32,
     pub context_length: u32,
     /// Sampler values by neutral name (`temperature`, `top_p`, `top_k`,
@@ -126,13 +138,16 @@ pub struct TextRequest {
 /// Streamed pieces of a reply.
 pub type TokenStream = Pin<Box<dyn Stream<Item = Result<String, BackendError>> + Send>>;
 
-/// Finds out which backend runs at `target` and what it can do.
-pub async fn detect(target: &Target) -> Result<Caps, BackendError> {
-    match kobold::probe(target).await {
-        Ok(Some(caps)) => Ok(caps),
-        Ok(None) => Err(BackendError::Unknown(target.base.to_string())),
-        Err(e) => Err(e),
+/// Finds out which backend runs at `target` and what it can do. `model`
+/// picks a model on backends that serve several.
+pub async fn detect(target: &Target, model: Option<&str>) -> Result<Caps, BackendError> {
+    if let Some(caps) = kobold::probe(target).await? {
+        return Ok(caps);
     }
+    if let Some(caps) = ollama::probe(target, model).await? {
+        return Ok(caps);
+    }
+    Err(BackendError::Unknown(target.base.to_string()))
 }
 
 /// Starts a streamed completion.
@@ -143,9 +158,7 @@ pub async fn stream(
 ) -> Result<TokenStream, BackendError> {
     match kind {
         Kind::Koboldcpp => kobold::stream(target, req).await,
-        Kind::Ollama => Err(BackendError::BadResponse(
-            "Ollama connections arrive in the next update".into(),
-        )),
+        Kind::Ollama => ollama::stream(target, req).await,
     }
 }
 
@@ -154,6 +167,7 @@ pub async fn stream(
 pub async fn abort(target: &Target, kind: Kind, key: &str) -> Result<(), BackendError> {
     match kind {
         Kind::Koboldcpp => kobold::abort(target, key).await,
+        // Ollama stops when the stream is dropped.
         Kind::Ollama => Ok(()),
     }
 }

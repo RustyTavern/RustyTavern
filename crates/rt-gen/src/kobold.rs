@@ -49,6 +49,7 @@ pub async fn probe(target: &Target) -> Result<Option<Caps>, BackendError> {
             .and_then(Value::as_str)
             .map(str::to_string),
         context_length,
+        max_context_length: None,
         can_stream: true,
         can_abort: true,
         can_count_tokens: true,
@@ -56,6 +57,7 @@ pub async fn probe(target: &Target) -> Result<Option<Caps>, BackendError> {
             .get("parallelrequests")
             .and_then(Value::as_u64)
             .map_or(1, |p| p.max(1) as u32),
+        models: Vec::new(),
     }))
 }
 
@@ -188,6 +190,7 @@ mod tests {
         s.insert("unknown".into(), json!(1));
         let body = request_body(&TextRequest {
             prompt: "Hi".into(),
+            model: None,
             max_tokens: 100,
             context_length: 4096,
             samplers: s,
@@ -224,7 +227,7 @@ mod live_tests {
     async fn probe_stream_count_and_abort() {
         let f = FakeKobold::start(&["Hel", "lo", "!"], Duration::from_millis(1)).await;
         let t = target(&f);
-        let caps = crate::detect(&t).await.unwrap();
+        let caps = crate::detect(&t, None).await.unwrap();
         assert_eq!(caps.model.as_deref(), Some("Fake-7B"));
         assert_eq!(caps.context_length, Some(8192));
         assert_eq!(super::count_tokens(&t, "one two three").await.unwrap(), 3);
@@ -255,7 +258,7 @@ mod live_tests {
             client: reqwest::Client::new(),
             base: url::Url::parse("http://127.0.0.1:9/").unwrap(),
         };
-        let err = crate::detect(&t).await.unwrap_err();
+        let err = crate::detect(&t, None).await.unwrap_err();
         assert!(
             matches!(err, crate::BackendError::Unreachable { .. }),
             "{err}"
