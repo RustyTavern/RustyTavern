@@ -1,13 +1,4 @@
 {
-  "App.svelte": 3,
-  "components/CharacterPicker.svelte": 6,
-  "components/ChatList.svelte": 10,
-  "components/LeaveDialog.svelte": 4,
-  "components/Login.svelte": 6,
-  "components/NewGroup.svelte": 7,
-  "components/Shell.svelte": 13,
-  "components/TabBar.svelte": 4,
-  "components/TabContent.svelte": 11,
   "components/library/ArchiveSection.svelte": 29,
   "components/library/CharacterEditor.svelte": 55,
   "components/library/InboxPage.svelte": 36,
@@ -34,10 +25,5 @@
   "components/settings/GenerationPage.svelte": 32,
   "components/settings/PersonasPage.svelte": 18,
   "components/settings/PromptFormatPage.svelte": 48,
-  "components/settings/WorldInfoPage.svelte": 51,
-  "components/ui/ModelPicker.svelte": 3,
-  "lib/app.svelte.ts": 3,
-  "lib/settings/scope.svelte.ts": 1,
-  "lib/sync/events.ts": 1,
-  "lib/sync/outbox.ts": 1
+  "components/settings/WorldInfoPage.svelte": 51
 }
