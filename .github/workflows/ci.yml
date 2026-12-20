@@ -104,7 +104,7 @@ jobs:
         shell: bash
         env:
           CARGO_LOG: cargo::core::compiler::fingerprint=info
-        run: cargo test --workspace --locked --no-run 2>&1 | grep -E "stale|dirty|Compiling" | grep -v "rt-" | head -60
+        run: cargo test --workspace --locked --no-run 2>&1 | grep -E "stale|dirty|Compiling|rerun" | head -80 || true
       - run: cargo test --workspace --locked
 
   docker:
