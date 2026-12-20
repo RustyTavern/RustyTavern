@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- The page links under the chat list, as icons. -->
 <script lang="ts">
-  import { S } from '../lib/ui/strings';
+  import { t } from '../lib/i18n/index.svelte';
   import IconButton from './ui/IconButton.svelte';
 
   export type NavPage = 'library' | 'settings' | 'trash' | 'queue';
@@ -15,15 +15,15 @@
   let { queued, unsent, onpage, onsearch }: Props = $props();
 </script>
 
-<nav class="side-foot" aria-label={S.nav.label}>
-  <IconButton icon="characters" label={S.nav.characters} onclick={() => onpage('library')} />
-  <IconButton icon="search" label={S.nav.search} hint={S.nav.searchHint} onclick={onsearch} />
-  <IconButton icon="settings" label={S.nav.settings} onclick={() => onpage('settings')} />
-  <IconButton icon="trash" label={S.nav.trash} onclick={() => onpage('trash')} />
+<nav class="side-foot" aria-label={t('shell.nav.label')}>
+  <IconButton icon="characters" label={t('shell.nav.characters')} onclick={() => onpage('library')} />
+  <IconButton icon="search" label={t('shell.nav.search')} hint={t('shell.nav.searchHint')} onclick={onsearch} />
+  <IconButton icon="settings" label={t('shell.nav.settings')} onclick={() => onpage('settings')} />
+  <IconButton icon="trash" label={t('shell.nav.trash')} onclick={() => onpage('trash')} />
   {#if queued}
-    <IconButton icon="queue" label={S.nav.queue(queued)} hint={S.nav.queueHint} onclick={() => onpage('queue')}>{queued}</IconButton>
+    <IconButton icon="queue" label={t('shell.nav.queue', { count: queued })} hint={t('shell.nav.queueHint')} onclick={() => onpage('queue')}>{queued}</IconButton>
   {/if}
-  {#if unsent > 0}<span class="pending" title={S.nav.unsentHint}>{S.nav.unsent(unsent)}</span>{/if}
+  {#if unsent > 0}<span class="pending" title={t('shell.nav.unsentHint')}>{t('shell.nav.unsent', { count: unsent })}</span>{/if}
 </nav>
 
 <style>
