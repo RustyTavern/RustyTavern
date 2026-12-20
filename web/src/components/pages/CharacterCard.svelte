@@ -13,8 +13,10 @@
     tagById: Map<number, TagInfo>;
     onclose: () => void;
     onstar: () => void;
+    /** Shown for a random pick: picks the next one. */
+    onanother?: () => void;
   }
-  let { character: c, tagById, onclose, onstar }: Props = $props();
+  let { character: c, tagById, onclose, onstar, onanother }: Props = $props();
 
   let chats = $state<ChatSummary[] | null>(null);
   let busy = $state(false);
@@ -71,6 +73,7 @@
           <button onclick={() => { app.open({ kind: 'character', id: c.id }); onclose(); }}>Edit</button>
           <button onclick={() => { search.open({ kind: 'character', id: c.id, name: c.name }); onclose(); }}>Search chats</button>
           <button aria-pressed={c.favorite} onclick={onstar}>{c.favorite ? '★ Favorite' : '☆ Favorite'}</button>
+          {#if onanother}<button onclick={onanother}>🎲 Another</button>{/if}
           <button onclick={onclose}>Close</button>
         </div>
       </div>

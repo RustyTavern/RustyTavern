@@ -7,6 +7,7 @@
   import type { CharacterEntry, TagInfo } from '../../lib/api/types';
   import { apply, chunk, emptyFilter, tagCounts, type Filter, type SortKey } from '../../lib/library/filter';
   import { avatarUrl, library } from '../../lib/library/library.svelte';
+  import { RandomPool, type RandomMode } from '../../lib/library/random';
   import VirtualList from '../ui/VirtualList.svelte';
   import CharacterCard from './CharacterCard.svelte';
 
@@ -76,6 +77,25 @@
     if (filter.tags.includes(t.id)) return 'on';
     if (filter.notTags?.includes(t.id)) return 'off';
     return '';
+  }
+
+  // Random picks come from what the filter shows; sorting does not change
+  // which characters those are, so it does not start a new round.
+  const RANDOM_MODE = 'rt.library.random';
+  const pool = new RandomPool();
+  let randomMode = $state<RandomMode>(sessionStorage.getItem(RANDOM_MODE) === 'unchatted' ? 'unchatted' : 'any');
+  let randomPick = $state(false);
+  const filterKey = $derived(JSON.stringify({ ...filter, sort: undefined }));
+
+  function pickRandom() {
+    sessionStorage.setItem(RANDOM_MODE, randomMode);
+    const c = pool.pick(shown, randomMode, filterKey);
+    if (!c) {
+      app.toast(randomMode === 'unchatted' ? 'Every character here has a chat already.' : 'No character matches these filters.', 'info');
+      return;
+    }
+    open = c;
+    randomPick = true;
   }
 
   function clear() {
@@ -186,6 +206,13 @@
       {#each SORTS as s (s.value)}<option value={s.value}>{s.label}</option>{/each}
     </select>
     <button class={{ on: filter.favorites }} aria-pressed={filter.favorites} onclick={() => (filter.favorites = !filter.favorites)}>★ Favorites</button>
+    <span class="random">
+      <button onclick={pickRandom} disabled={!library.loaded} title="Pick a character at random from those shown; each comes up once before any repeats">🎲 Random</button>
+      <select bind:value={randomMode} aria-label="Random from">
+        <option value="any">any</option>
+        <option value="unchatted">not chatted yet</option>
+      </select>
+    </span>
     <button onclick={newCharacter}>New</button>
     <button onclick={() => app.open({ kind: 'inbox' })} title="Cards from the drop folder, or sent from Botbooru, Chub or RisuRealm with a userscript">Inbox</button>
     <button onclick={() => app.open({ kind: 'link_library' })} title="Link imported cards to their sources by the ids they carry, or find them on Chub by name">Link sources…</button>
@@ -282,7 +309,15 @@
 </div>
 
 {#if open}
-  <CharacterCard character={open} {tagById} onclose={() => (open = null)} onstar={() => open && star(open)} />
+  {#key open.id}
+    <CharacterCard
+      character={open}
+      {tagById}
+      onclose={() => ((open = null), (randomPick = false))}
+      onstar={() => open && star(open)}
+      onanother={randomPick ? pickRandom : undefined}
+    />
+  {/key}
 {/if}
 
 <style>
@@ -294,6 +329,9 @@
   .tools { display: flex; gap: 6px; padding: 8px; flex-wrap: wrap; flex: none; }
   .tools input { flex: 1; min-width: 160px; }
   .tools .on { background: var(--accent); color: var(--bg); }
+  .random { display: flex; }
+  .random button { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+  .random select { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; }
   .tags { display: flex; gap: 4px; padding: 0 8px 6px; flex-wrap: wrap; flex: none; max-height: 30vh; overflow-y: auto; }
   .chip { font-size: 12px; padding: 2px 8px; border-radius: 12px; border: 1px solid var(--chip, var(--border)); background: none; }
   .chip.on { background: var(--chip, var(--accent)); color: var(--bg); }
