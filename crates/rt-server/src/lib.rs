@@ -217,6 +217,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/characters/{id}/follow", post(characters::follow))
         .route("/api/characters/import-url", post(sources::import_url))
         .route("/api/sources/lookup", get(sources::lookup))
+        .route("/api/sources/suggest", get(sources::suggest))
+        .route("/api/sources/link", post(sources::link))
         .route("/api/characters/{id}/check", post(updates::check))
         .route("/api/characters/{id}/remote-update", get(updates::get_one))
         .route(

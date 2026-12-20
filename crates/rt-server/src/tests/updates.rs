@@ -385,3 +385,110 @@ async fn the_watcher_checks_due_sources_but_never_botbooru() {
     let (_, _, v) = send(&h.app, get(&format!("/api/characters/{chub}"), None)).await;
     assert_eq!(v["source"]["watch"], false);
 }
+
+#[tokio::test]
+async fn a_library_links_to_the_sources_its_cards_name() {
+    let fields = json!({"name": "Cat", "description": "a", "extensions": {"chub": {"full_path": "ann/cat"}, "botbooru": {"post_id": 5}}});
+    let remote: Remote = Arc::new(Mutex::new(Some((
+        "\"e1\"".into(),
+        card_png(fields.clone(), 1),
+    ))));
+    let sites = stand_in(remote.clone()).await;
+    let h = harness_with(AuthMode::Local, move |s| {
+        s.sites = Arc::new(sites);
+        s.fetcher = Arc::new(rt_library::Fetcher::with_pacer(Pacer::with_policy(
+            Policy {
+                min_gap: Duration::ZERO,
+                max_gap: Duration::ZERO,
+                slow_gap: Duration::ZERO,
+                slow_for: Duration::ZERO,
+            },
+        )));
+    })
+    .await;
+    let (cat, plain) = h
+        .store
+        .write(rt_store::Durability::Full, move |tx| {
+            let (cat, _) =
+                rt_store::library::create_blank(tx, 1, fields.as_object().unwrap().clone())?;
+            let (plain, _) = rt_store::library::create_blank(
+                tx,
+                1,
+                json!({"name": "Plain"}).as_object().unwrap().clone(),
+            )?;
+            Ok((cat, plain))
+        })
+        .await
+        .unwrap();
+
+    let (s, _, j) = send(&h.app, get("/api/sources/suggest", None)).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["without"], 1);
+    let sug = &j["suggestions"][0];
+    assert_eq!(sug["character_id"], cat);
+    assert_eq!(sug["candidates"][0]["kind"], "chub");
+    assert_eq!(
+        sug["candidates"][1]["url"],
+        "https://botbooru.com/character/5"
+    );
+
+    let link = |op: &'static str, links: Value| {
+        post_local("/api/sources/link", json!({"op_id": op, "links": links}))
+    };
+    let (s, _, _) = send(
+        &h.app,
+        link("op-lnk-0001", json!([{"character_id": cat, "url": "nope"}])),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _, j) = send(
+        &h.app,
+        link(
+            "op-lnk-0002",
+            json!([{"character_id": cat, "url": sug["candidates"][0]["url"]}, {"character_id": 999, "url": "https://chub.ai/characters/x/y"}]),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j, json!({"linked": 1, "skipped": 1}));
+    let (s, _, j) = send(
+        &h.app,
+        link(
+            "op-lnk-0003",
+            json!([{"character_id": cat, "url": "https://botbooru.com/character/5"}]),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["skipped"], 1, "an existing link is kept");
+    let (_, _, v) = send(&h.app, get(&format!("/api/characters/{cat}"), None)).await;
+    assert_eq!(v["source"]["kind"], "chub");
+    assert!(v["source"]["last_checked"].as_i64().unwrap() <= rt_store_now());
+    let (_, _, j) = send(&h.app, get("/api/sources/suggest", None)).await;
+    assert_eq!(j["suggestions"], json!([]));
+    let _ = plain;
+
+    // The current card is the base: the source sends the same text, so
+    // the only change offered is the image the blank card never had.
+    let (s, _, j) = send(
+        &h.app,
+        post_local(&format!("/api/characters/{cat}/check"), json!({})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["status"], "update");
+    let (_, _, u) = send(
+        &h.app,
+        get(&format!("/api/characters/{cat}/remote-update"), None),
+    )
+    .await;
+    assert_eq!(u["update"]["changes"], json!([]), "{u}");
+    assert_eq!(u["update"]["image_changed"], true);
+}
+
+fn rt_store_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
