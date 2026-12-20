@@ -49,6 +49,20 @@ fn main() -> ExitCode {
         }
     };
     let dir = perf_dir();
+    // CI keeps the measured counts as an artifact, so a platform's
+    // baseline can be blessed from a runner without a machine of that kind.
+    if let Some(out) = std::env::var_os("RT_PERF_RESULTS") {
+        let measured = serde_json::json!({ report::os(): &results });
+        if let Err(e) = std::fs::write(
+            &out,
+            serde_json::to_vec_pretty(&measured).unwrap_or_default(),
+        ) {
+            eprintln!(
+                "rt-perf: could not write {}: {e}",
+                std::path::Path::new(&out).display()
+            );
+        }
+    }
     match mode.as_str() {
         "bless" => match report::write_baseline(&dir.join("baseline.json"), &results) {
             Ok(()) => {
