@@ -266,6 +266,7 @@
                     <span class="ph" aria-hidden="true">{c.name.slice(0, 1)}</span>
                   {/if}
                   <span class="name">{c.name}</span>
+                  {#if library.updates.has(c.id)}<span class="upd" title="A newer card is waiting at its source">Update</span>{/if}
                   <span class="meta muted">{c.chats ? `${c.chats} ${c.chats === 1 ? 'chat' : 'chats'}` : 'no chats'}</span>
                 </button>
                 <button class={{ star: true, on: c.favorite }} aria-label={c.favorite ? `Unfavorite ${c.name}` : `Favorite ${c.name}`} aria-pressed={c.favorite} onclick={() => star(c)}>★</button>
@@ -283,6 +284,7 @@
 {/if}
 
 <style>
+  .upd { position: absolute; top: 6px; left: 6px; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--accent); color: var(--bg); }
   .url { display: flex; gap: 6px; }
   .url input { flex: 1; min-width: 0; }
   .lib.dragging { outline: 2px dashed var(--accent); outline-offset: -6px; }

@@ -5,6 +5,7 @@
 
 import { ApiError, http, newOpId, qs } from '../api/http';
 import type {
+  PendingUpdate,
   AssignTag,
   CharacterCreated,
   CharacterEntry,
@@ -24,6 +25,8 @@ export class Library {
   characters = $state<CharacterEntry[]>([]);
   tags = $state<TagInfo[]>([]);
   loaded = $state(false);
+  /** Characters whose source has a newer card waiting to be looked at. */
+  updates = $state<Set<number>>(new Set());
   error = $state<string | null>(null);
   private loading: Promise<void> | undefined;
 
@@ -41,9 +44,19 @@ export class Library {
       this.tags = r.tags;
       this.loaded = true;
       this.error = null;
+      void this.loadUpdates();
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
       throw e;
+    }
+  }
+
+  async loadUpdates(): Promise<void> {
+    try {
+      const list = await http.get<PendingUpdate[]>('/api/remote-updates');
+      this.updates = new Set(list.map((u) => u.character_id));
+    } catch {
+      // The badges just stay as they were.
     }
   }
 
