@@ -2,6 +2,7 @@
 
 //! HTTP API for RustyTavern.
 
+pub mod admin;
 pub mod archive;
 pub mod auth;
 pub mod books;
@@ -306,6 +307,18 @@ pub fn router(state: AppState) -> Router {
         .route("/api/archive/run", post(archive::run))
         .route("/api/archive/restore", post(archive::restore))
         .route("/api/jsonl/status", get(jsonl::status))
+        .route(
+            "/api/admin/users",
+            get(admin::list_users).post(admin::create_user),
+        )
+        .route("/api/admin/users/{id}/update", post(admin::update_user))
+        .route("/api/admin/users/{id}/password", post(admin::set_password))
+        .route("/api/admin/storage", get(admin::storage))
+        .route(
+            "/api/admin/backups",
+            get(admin::backups).post(admin::backup_now),
+        )
+        .route("/api/admin/jobs", get(admin::jobs))
         .route("/api/trash", get(trash::list))
         .route("/api/trash/delete", post(trash::delete))
         .route("/api/trash/restore", post(trash::restore))

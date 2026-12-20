@@ -48,6 +48,8 @@ npm --prefix web run dev | build | check
 cargo run -p rt-perf --release -- check   # counts vs perf/baseline.json; `bless` writes it
 ```
 
+On Linux the workspace needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev`, and the server embeds `web/dist`, so build the web client first. `docs/development.md` has the full setup, how to run the server headless on a scratch data folder and how to seed synthetic cards and chats.
+
 The Servo window program is outside the workspace (`docs/desktop.md`):
 
 ```
@@ -70,7 +72,7 @@ cargo build --release --manifest-path crates/rt-servo-host/Cargo.toml --target-d
 
 ## Reference material (read-only)
 
-Local paths to these live in `CLAUDE.local.md` (untracked, one per machine); the names below refer to them.
+None of this is needed to do a task. Cloud agents do not have it: work from `ARCHITECTURE.md`, `FEATURES.md` and the issue, and test on scratch data (`docs/development.md`). Checks on the owner's real library are his milestone checkpoints (`docs/checkpoints.md`), not part of a task. On the owner's machine, local paths to these live in `CLAUDE.local.md` (untracked, one per machine); the names below refer to them.
 
 - A SillyTavern checkout (`<ST>`). Useful files: `src/endpoints/chats.js` (save and integrity check), `src/endpoints/characters.js`, `src/endpoints/thumbnails.js`, `public/scripts/st-context.js` (extension API), `public/script.js`.
 - The owner's ST server plugins in `<ST>/plugins/` (stream-keeper, tag-merger-server, botbooru-bridge, ollama-lore-server). Never read or copy `botbooru-bridge/bridge-key.txt`; it is a secret.
@@ -90,5 +92,11 @@ Local paths to these live in `CLAUDE.local.md` (untracked, one per machine); the
 
 - Repo: `https://github.com/RustyTavern/RustyTavern`. Work on a branch and open a PR into `main`.
 - Commit with the GitHub noreply address (set `user.email` in the repository's local config), never a personal email.
-- Branch per change, small PRs, CI green before review.
-- `main` is protected by a ruleset: no direct pushes, force-pushes or deletion; changes land through a pull request merged with a merge commit (`gh pr merge --merge`). `v*` tags cannot be moved or deleted.
+- Branch per change, small PRs, CI green before review. One issue per PR, with acceptance criteria that pass on scratch data.
+- Use `git worktree` for parallel work in one checkout.
+- Turn on auto-merge for a PR once it is open; the required checks are `fmt`, `clippy`, `test` (Linux, Windows, macOS), `perf` and `docker`.
+- Raising a count in `perf/baseline.json` needs the `perf-baseline-increase` label, the reason in the PR and a line in `perf/CHANGELOG.md`.
+- Log every bug found as an issue with the `bug` label and repro steps, even if the same PR fixes it.
+- Only stop processes you started, by process id. Never kill by name.
+- Commits are unsigned by the owner's choice. Never change global git config.
+- `main` is protected by a ruleset: no direct pushes, force-pushes or deletion; changes land through a pull request merged with a merge commit (`gh pr merge --merge`, or `--auto --merge` to merge when checks pass). `v*` tags cannot be moved or deleted.
