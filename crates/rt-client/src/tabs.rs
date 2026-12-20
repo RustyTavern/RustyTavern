@@ -32,6 +32,8 @@ pub enum TabTarget {
     Queue,
     /// Link imported cards to the sites they came from.
     LinkLibrary,
+    /// Cards sent from card sites by the userscript.
+    Inbox,
     WorldInfo,
     Generation,
     PromptFormat,
@@ -51,6 +53,7 @@ impl TabTarget {
             TabTarget::Tags => "tags".into(),
             TabTarget::Queue => "queue".into(),
             TabTarget::LinkLibrary => "link_library".into(),
+            TabTarget::Inbox => "inbox".into(),
             TabTarget::WorldInfo => "world_info".into(),
             TabTarget::Generation => "generation".into(),
             TabTarget::PromptFormat => "prompt_format".into(),
