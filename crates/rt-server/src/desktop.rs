@@ -43,8 +43,9 @@ pub fn run(
     port: u16,
     data_dir: &Path,
     args: WindowArgs,
+    safe: rt_server::safemode::SafeMode,
 ) -> anyhow::Result<()> {
-    let server = rt.block_on(Server::bind(store, host, port))?;
+    let server = rt.block_on(Server::bind(store, host, port, safe))?;
     let url = window_url(server.local_addr()?);
     let quit = QuitHandle::new();
 

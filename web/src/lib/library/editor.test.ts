@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
-import { asBook, patch, rebase, splitList } from './editor';
+import { asBook, patch, rebase, revert, splitList } from './editor';
 
 describe('card patches', () => {
   it('sends only changed keys and null for removed ones', () => {
@@ -42,5 +42,22 @@ describe('card patches', () => {
     expect(splitList(' a, b ,,c ')).toEqual(['a', 'b', 'c']);
     expect(asBook(null)).toBeNull();
     expect(asBook({ name: 'x' })?.entries).toEqual([]);
+  });
+});
+
+describe('undoing a save', () => {
+  it('puts every saved field back and removes fields the save added', () => {
+    const before = { name: 'Aria', description: 'A bard.', tags: ['music'] };
+    const sent = patch(before, { name: 'Aria', description: 'A traveling bard.', scenario: 'A tavern.' });
+    expect(sent).toEqual({ description: 'A traveling bard.', scenario: 'A tavern.', tags: null });
+    const undo = revert(before, sent);
+    expect(undo).toEqual({ description: 'A bard.', scenario: null, tags: ['music'] });
+    // Applying both in turn gives back the fields from before.
+    const after: Record<string, unknown> = { name: 'Aria', description: 'A traveling bard.', scenario: 'A tavern.' };
+    for (const [k, v] of Object.entries(undo)) {
+      if (v === null) delete after[k];
+      else after[k] = v;
+    }
+    expect(after).toEqual(before);
   });
 });
