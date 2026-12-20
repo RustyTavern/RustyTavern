@@ -220,3 +220,54 @@ fn locate_accepts_install_data_and_user_folders() {
     }
     assert!(StFolder::locate(st.path().join("nope")).is_err());
 }
+
+#[tokio::test]
+async fn tag_merger_rules_and_verdicts_carry_over() {
+    let (st, _data, store, user) = setup().await;
+    std::fs::write(
+        st.path().join("settings.json"),
+        r##"{"tags":[{"id":"t1","name":"Fantasy"},{"id":"t2","name":"Neko"},{"id":"t3","name":"NSFW"},{"id":"t4","name":"cat girl","color":"#0f0"}],
+            "tag_map":{"Ada.png":["t1","t2","t3"]},
+            "extension_settings":{"tag_merger":{
+                "rules":{"neko":{"action":"merge","to":"Cat Girl","name":"Neko"},
+                         "nsfw":{"action":"delete","name":"NSFW"},
+                         "dryad":{"action":"merge","to":"Nowhere","name":"Dryad"},
+                         "odd":{"action":"rename"}},
+                "verdicts":{"catgirl\u0001kitty":{"same":true,"by":"manual"},
+                            "elf\u0001fairy":{"same":false,"by":"llm"},
+                            "broken":{"same":true}}}}}"##,
+    )
+    .unwrap();
+    let folder = StFolder::locate(st.path()).unwrap();
+    let report = import_characters(&store, user, &folder).await.unwrap();
+    assert_eq!((report.tag_rules, report.tag_decisions), (2, 2));
+    assert!(
+        report.notes[0].reason.starts_with("1 Tag Merger rule was"),
+        "{:?}",
+        report.notes
+    );
+    let ada_tags = store
+        .read(move |c| {
+            let id: i64 = c.query_row(
+                "SELECT DISTINCT ct.character_id FROM character_tags ct
+                 JOIN characters c ON c.id = ct.character_id WHERE c.user_id = ?1",
+                [user],
+                |r| r.get(0),
+            )?;
+            library::character_tags(c, id)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        ada_tags,
+        ["cat girl", "Fantasy"],
+        "Neko merged, NSFW dropped"
+    );
+    let again = import_characters(&store, user, &folder).await.unwrap();
+    assert_eq!(
+        (again.tag_rules, again.tag_decisions),
+        (0, 0),
+        "already here"
+    );
+    assert_eq!(again.notes.len(), 1, "only the missing target is noted");
+}

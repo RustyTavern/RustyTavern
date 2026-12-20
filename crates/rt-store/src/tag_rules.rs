@@ -249,6 +249,83 @@ impl Index {
     }
 }
 
+/// Brings in a rule made elsewhere (Tag Merger in SillyTavern): `to` is
+/// the merge target's name, `None` deletes. A rule already saved here for
+/// the same name wins. A merge whose target is not a tag here is left out,
+/// so no empty tags appear.
+pub fn import_rule(
+    conn: &Connection,
+    user_id: i64,
+    name: &str,
+    to: Option<&str>,
+) -> Result<Imported> {
+    let k = key(name);
+    if k.is_empty() {
+        return Ok(Imported::Skipped);
+    }
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM tag_rules WHERE user_id = ?1 AND key = ?2)",
+        params![user_id, k],
+        |r| r.get(0),
+    )?;
+    if exists {
+        return Ok(Imported::Exists);
+    }
+    let target = match to {
+        None => None,
+        Some(to) => {
+            if key(to) == k || key(to).is_empty() {
+                return Ok(Imported::Skipped);
+            }
+            Some(match Index::load(conn, user_id)?.resolve(to) {
+                Resolved::Tag(id) => id,
+                Resolved::Drop | Resolved::New => return Ok(Imported::NoTarget),
+            })
+        }
+    };
+    let action = if target.is_some() { "merge" } else { "delete" };
+    save_rule(conn, user_id, name, action, target)?;
+    Ok(Imported::Added)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Imported {
+    Added,
+    /// A rule for the same name is already saved here.
+    Exists,
+    /// The merge target is not a tag here.
+    NoTarget,
+    /// Empty or self-referencing.
+    Skipped,
+}
+
+/// Brings in a decision made elsewhere, by folded names. One already
+/// recorded here wins. Returns whether it was added.
+pub fn import_decision(
+    conn: &Connection,
+    user_id: i64,
+    a: &str,
+    b: &str,
+    same: bool,
+) -> Result<bool> {
+    let (a, b) = (key(a), key(b));
+    if a == b || a.is_empty() || b.is_empty() {
+        return Ok(false);
+    }
+    let (a, b) = if a < b { (a, b) } else { (b, a) };
+    Ok(conn.execute(
+        "INSERT OR IGNORE INTO tag_decisions (user_id, a_key, b_key, verdict, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            user_id,
+            a,
+            b,
+            if same { "same" } else { "different" },
+            now_secs()
+        ],
+    )? == 1)
+}
+
 /// Records what the user decided about two tag names. Pairs that fold to
 /// the same key need no decision and are ignored.
 pub fn decide(conn: &Connection, user_id: i64, a: &str, b: &str, verdict: &str) -> Result<()> {

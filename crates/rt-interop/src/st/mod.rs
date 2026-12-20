@@ -88,6 +88,9 @@ pub struct Report {
     pub characters: Counts,
     pub tags: usize,
     pub tag_links: usize,
+    /// Tag Merger rules and pair verdicts brought in.
+    pub tag_rules: usize,
+    pub tag_decisions: usize,
     pub chats: Counts,
     pub groups: usize,
     pub messages: usize,
@@ -127,6 +130,12 @@ struct StTags {
     tags: Vec<StTag>,
     /// Avatar file name to tag ids.
     tag_map: HashMap<String, Vec<String>>,
+    /// Tag Merger's saved rules: a name and its merge target (`None`
+    /// deletes).
+    rules: Vec<(String, Option<String>)>,
+    /// Tag Merger's pair verdicts: two folded names and whether they are
+    /// the same thing.
+    verdicts: Vec<(String, String, bool)>,
 }
 
 fn read_tags(folder: &StFolder, report: &mut Report) -> StTags {
@@ -184,7 +193,40 @@ fn read_tags(folder: &StFolder, report: &mut Report) -> StTags {
             (avatar.clone(), ids)
         })
         .collect();
-    StTags { tags, tag_map }
+    let merger = settings
+        .get("extension_settings")
+        .and_then(|e| e.get("tag_merger"));
+    let rules = merger
+        .and_then(|m| m.get("rules"))
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(_, r)| {
+            let name = text(r, "name")?;
+            match r.get("action").and_then(Value::as_str)? {
+                "delete" => Some((name, None)),
+                "merge" => Some((name, Some(text(r, "to")?))),
+                _ => None,
+            }
+        })
+        .collect();
+    let verdicts = merger
+        .and_then(|m| m.get("verdicts"))
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(pair, v)| {
+            let (a, b) = pair.split_once('\u{1}')?;
+            let same = v.get("same").and_then(Value::as_bool)?;
+            Some((a.to_string(), b.to_string(), same))
+        })
+        .collect();
+    StTags {
+        tags,
+        tag_map,
+        rules,
+        verdicts,
+    }
 }
 
 /// SillyTavern keeps the favorite flag inside the card.
@@ -221,8 +263,49 @@ pub async fn import_characters(
 
     let st_tags = read_tags(folder, &mut report);
     let tag_rows = st_tags.tags.clone();
-    let tag_ids: HashMap<String, i64> = store
+    let rules = st_tags.rules.clone();
+    let verdicts = st_tags.verdicts.clone();
+    let (tag_ids, added_rules, added_decisions, no_target): (
+        HashMap<String, i64>,
+        usize,
+        usize,
+        usize,
+    ) = store
         .write(Durability::Full, move |tx| {
+            // Tag Merger's rules first, so the tags below already follow
+            // them. Merge targets that are SillyTavern tags are created
+            // first, with their own colors, so the rules can point at them.
+            let mut index = rt_store::tag_rules::Index::load(tx, user_id)?;
+            let targets: std::collections::HashSet<String> = rules
+                .iter()
+                .filter_map(|(_, to)| to.as_deref().map(rt_core::tags::key))
+                .collect();
+            for t in tag_rows
+                .iter()
+                .filter(|t| targets.contains(&rt_core::tags::key(&t.name)))
+            {
+                index.apply(
+                    tx,
+                    &t.name,
+                    t.folder,
+                    t.color.as_deref(),
+                    t.color2.as_deref(),
+                )?;
+            }
+            let (mut added_rules, mut no_target) = (0, 0);
+            for (name, to) in &rules {
+                match rt_store::tag_rules::import_rule(tx, user_id, name, to.as_deref())? {
+                    rt_store::tag_rules::Imported::Added => added_rules += 1,
+                    rt_store::tag_rules::Imported::NoTarget => no_target += 1,
+                    _ => {}
+                }
+            }
+            let mut added_decisions = 0;
+            for (a, b, same) in &verdicts {
+                added_decisions += usize::from(rt_store::tag_rules::import_decision(
+                    tx, user_id, a, b, *same,
+                )?);
+            }
             let mut ids = HashMap::new();
             // Saved merges and deletes apply, and names that fold together
             // ("Cat Girl", "cat-girl") land on one tag.
@@ -238,10 +321,26 @@ pub async fn import_characters(
                     ids.insert(t.st_id.clone(), id);
                 }
             }
-            Ok(ids)
+            Ok((ids, added_rules, added_decisions, no_target))
         })
         .await?;
     report.tags = tag_ids.len();
+    report.tag_rules = added_rules;
+    if no_target > 0 {
+        report.notes.push(Skipped {
+            path: "settings.json".into(),
+            reason: format!(
+                "{no_target} Tag Merger rule{} left out: the tag {} into no longer exists.",
+                if no_target == 1 { " was" } else { "s were" },
+                if no_target == 1 {
+                    "it merged"
+                } else {
+                    "they merged"
+                }
+            ),
+        });
+    }
+    report.tag_decisions = added_decisions;
 
     let dir = folder.root.join("characters");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)

@@ -258,12 +258,14 @@ async fn import_st(store: &Store, path: &std::path::Path, user: &str) -> anyhow:
         println!("Snapshot before import: {}", snapshot.display());
     }
     println!(
-        "Characters: {} new, {} updated, {} unchanged. Tags: {}, tag links added: {}. Took {:.1} s.",
+        "Characters: {} new, {} updated, {} unchanged. Tags: {}, tag links added: {}, Tag Merger rules: {}, verdicts: {}. Took {:.1} s.",
         c.imported,
         c.updated,
         c.unchanged,
         report.tags,
         report.tag_links,
+        report.tag_rules,
+        report.tag_decisions,
         started.elapsed().as_secs_f64()
     );
     let ch = &report.chats;
