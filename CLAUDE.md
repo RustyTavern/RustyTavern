@@ -74,7 +74,7 @@ npm --prefix web run dev | build | check
 - RustyTavern is written from scratch. Do not copy code, prompts or presets from SillyTavern, MemoryBooks, extensions or other frontends (TauriTavern, RisuAI, Agnai and others). Use their features and documented formats as inspiration only.
 - Interop means reading and writing their data formats, which is fine; it does not mean reusing their code.
 - Credit sources of inspiration in docs (for example: the memory module is inspired by MemoryBooks by Aiko Hanasaki).
-- License is still open (proposed: AGPL-3.0-or-later for the app, MIT OR Apache-2.0 for the SDK). Do not add a LICENSE file or SPDX headers until the owner decides.
+- License: AGPL-3.0-or-later for everything except `sdk/`, which is MIT OR Apache-2.0. Start each new source file with an SPDX header: `// SPDX-License-Identifier: AGPL-3.0-or-later` (or `MIT OR Apache-2.0` under `sdk/`).
 
 ## Git
 

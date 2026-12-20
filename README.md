@@ -22,4 +22,6 @@ RustyTavern is inspired by [SillyTavern](https://github.com/SillyTavern/SillyTav
 
 ## License
 
-To be decided (see ARCHITECTURE.md section 15).
+RustyTavern is licensed under the GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`), see [LICENSE](LICENSE).
+
+The extension SDK in [`sdk/`](sdk/) is dual-licensed under MIT OR Apache-2.0, so extensions can use any license.
