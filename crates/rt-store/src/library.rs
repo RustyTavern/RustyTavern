@@ -289,7 +289,7 @@ pub struct ListEntry {
     pub rev: i64,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TagView {
     pub id: i64,
     pub name: String,
@@ -301,7 +301,8 @@ pub struct TagView {
 
 pub fn tags(conn: &Connection, user_id: i64) -> Result<Vec<TagView>> {
     let mut st = conn.prepare(
-        "SELECT id, name, kind, color, color2, rev FROM tags WHERE user_id = ?1 ORDER BY name",
+        "SELECT id, name, kind, color, color2, rev FROM tags
+         WHERE user_id = ?1 AND deleted_at IS NULL ORDER BY name",
     )?;
     let rows = st.query_map(params![user_id], |r| {
         Ok(TagView {
@@ -324,7 +325,8 @@ pub fn list(conn: &Connection, user_id: i64) -> Result<Vec<ListEntry>> {
         let mut st = conn.prepare(
             "SELECT ct.character_id, ct.tag_id FROM character_tags ct
              JOIN characters c ON c.id = ct.character_id
-             WHERE c.user_id = ?1 AND c.deleted_at IS NULL",
+             JOIN tags t ON t.id = ct.tag_id
+             WHERE c.user_id = ?1 AND c.deleted_at IS NULL AND t.deleted_at IS NULL",
         )?;
         let rows = st.query_map(params![user_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         for row in rows {
@@ -475,7 +477,10 @@ pub fn character(conn: &Connection, user_id: i64, id: i64) -> Result<CharacterVi
         })?
         .collect::<rusqlite::Result<_>>()?;
     let mut tags: Vec<i64> = conn
-        .prepare("SELECT tag_id FROM character_tags WHERE character_id = ?1")?
+        .prepare(
+            "SELECT ct.tag_id FROM character_tags ct JOIN tags t ON t.id = ct.tag_id
+             WHERE ct.character_id = ?1 AND t.deleted_at IS NULL",
+        )?
         .query_map(params![id], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     tags.sort_unstable();
