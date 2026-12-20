@@ -465,3 +465,101 @@ pub fn pending_list(conn: &Connection, user_id: i64) -> Result<Vec<(i64, i64, i6
     let rows = st.query_map(params![user_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
+
+pub const DAY_SECS: i64 = 24 * 60 * 60;
+/// How often a source is checked unless the user or the character says
+/// otherwise (ARCHITECTURE.md 11.2).
+pub const DEFAULT_INTERVAL_SECS: i64 = 7 * DAY_SECS;
+/// The user setting for the default interval, in days.
+pub const INTERVAL_KEY: &str = "library.check_interval_days";
+/// Sites the watcher may contact. Botbooru's robots.txt disallows
+/// automated access, so its cards are only fetched when the user acts
+/// (ARCHITECTURE.md 11.2).
+pub const WATCHED_KINDS: &[&str] = &["chub", "risu", "url"];
+
+/// The user's default interval: their setting in days, never under a day.
+pub fn user_interval(conn: &Connection, user_id: i64) -> Result<i64> {
+    let days = crate::settings::value(conn, user_id, rt_core::settings::Scope::User, INTERVAL_KEY)?
+        .and_then(|v| v.as_f64());
+    Ok(days
+        .map(|d| (d * DAY_SECS as f64) as i64)
+        .unwrap_or(DEFAULT_INTERVAL_SECS)
+        .max(DAY_SECS))
+}
+
+/// Sources whose interval has passed, longest waiting first, as
+/// `(user_id, character_id)`. Only watched sites; a character can opt
+/// out with `watch = 0`.
+pub fn due(conn: &Connection, limit: usize) -> Result<Vec<(i64, i64)>> {
+    let now = now_secs();
+    let kinds = WATCHED_KINDS
+        .iter()
+        .map(|k| format!("'{k}'"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut st = conn.prepare(&format!(
+        "SELECT c.user_id, s.character_id, coalesce(s.last_checked, 0), s.check_interval
+         FROM sources s JOIN characters c ON c.id = s.character_id
+         WHERE c.deleted_at IS NULL AND coalesce(s.watch, 1) = 1 AND s.kind IN ({kinds})
+         ORDER BY coalesce(s.last_checked, 0), s.character_id"
+    ))?;
+    let rows = st.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, Option<i64>>(3)?,
+        ))
+    })?;
+    let mut defaults = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for row in rows {
+        let (user, character, last, own) = row?;
+        let interval = match own {
+            Some(i) => i.max(DAY_SECS),
+            None => match defaults.get(&user) {
+                Some(&i) => i,
+                None => {
+                    let i = user_interval(conn, user)?;
+                    defaults.insert(user, i);
+                    i
+                }
+            },
+        };
+        if last + interval <= now {
+            out.push((user, character));
+            if out.len() >= limit {
+                break;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Turns watching on or off for one character and sets its own interval
+/// in seconds (`None` uses the user's default). Under a day is refused.
+pub fn set_watch(
+    conn: &Connection,
+    user_id: i64,
+    character_id: i64,
+    watch: bool,
+    interval: Option<i64>,
+) -> Result<i64> {
+    if interval.is_some_and(|i| i < DAY_SECS) {
+        return Err(StoreError::Invalid(
+            "a source is checked at most once a day".into(),
+        ));
+    }
+    let n = conn.execute(
+        "UPDATE sources SET watch = ?3, check_interval = ?4
+         WHERE character_id = ?1
+           AND character_id IN (SELECT id FROM characters WHERE user_id = ?2 AND deleted_at IS NULL)",
+        params![character_id, user_id, watch, interval],
+    )?;
+    if n == 0 {
+        return Err(StoreError::NotFound(format!(
+            "A source for character {character_id}"
+        )));
+    }
+    library::emit_character(conn, user_id, character_id, "edited")
+}

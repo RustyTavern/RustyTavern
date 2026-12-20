@@ -157,6 +157,7 @@ impl Server {
     ) -> anyhow::Result<()> {
         rt_server::spawn_maintenance(self.state.clone());
         rt_server::generate::spawn_engine(self.state.clone());
+        rt_server::updates::spawn_watcher(self.state.clone());
         axum::serve(self.listener, router(self.state))
             .with_graceful_shutdown(shutdown)
             .await

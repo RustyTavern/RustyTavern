@@ -228,6 +228,7 @@ pub fn router(state: AppState) -> Router {
             post(updates::dismiss),
         )
         .route("/api/remote-updates", get(updates::list))
+        .route("/api/characters/{id}/watch", post(updates::set_watch))
         .route("/api/lorebooks", get(books::list).post(books::create))
         .route(
             "/api/lorebooks/import",
