@@ -259,3 +259,40 @@ Star counts from GitHub on 2026-12-19. "Core" means the feature set is planned a
 | Owner's: Stream Keeper, Tag Merger, Botbooru Bridge, Chat Cleaner, Live Markdown, Random Character | n/a | | Core: GEN-01, TAG-02..08, LIB-07/10, CHAT-14, CHAT-07, LIB-15 |
 
 Not planned as core: emulators and games (EmulatorJS, Chess), Live2D and VRM models, Spotify, device control integrations. They fit the extension model instead.
+
+## 15. Added from the TauriTavern review (2026-12-19)
+
+TauriTavern keeps SillyTavern's frontend on a Rust backend. These ideas came from its docs, releases and issues. Ideas only, no code.
+
+| ID | Feature | P | M | Inspired by |
+|---|---|---|---|---|
+| SYS-11 | Safe mode after repeated failed starts: disable extensions and custom CSS, restore a settings snapshot, keep replaced files | P1 | M2 | TT |
+| SYS-12 | Move the data folder from the UI, with a resumable migration; portable mode | P2 | Later | TT |
+| SYS-13 | Card and chat JSON round-trip keeps key order and unknown fields byte-for-byte where possible | P0 | M0 | TT issue #263 |
+| SYS-14 | Performance CI that counts work (allocations, layouts, bytes sent) on heavy fixtures, failing on >10% change | P0 | M1 | TT |
+| SYS-15 | Per-origin approval for user-entered endpoints (custom URLs, proxies, MCP), SSRF protection, `Referrer-Policy: no-referrer` | P0 | M1 | TT issues #184, #350 |
+| SYS-16 | Error hub: errors raised before the UI is ready are shown once it is; explicit error codes; "may have run" outcomes never retried | P1 | M1 | TT |
+| CHAT-18 | Load non-current swipes and old message parts lazily | P1 | M1 | TT cold swipes |
+| CHAT-19 | Incremental streaming render (only the changing paragraph re-renders) | P0 | M1 | TT v2.5.0 |
+| CHAT-20 | Paged, read-only history API and message search (with CJK fallback) for memory and extensions | P1 | M3 | TT |
+| CHAT-21 | Confirm or undo for edits in card and lore editors | P1 | M2 | TT issue #163 |
+| GEN-12 | Explicit backend abort on cancel (KoboldCpp keeps generating after a disconnect) | P0 | M1 | TT issue #265 |
+| PRM-15 | Request inspector: each prompt segment labeled with its source and token count, diff against the last request, secrets redacted | P1 | M2 | TT |
+| PRM-16 | Preset tool entries: declare tools, prefill a tool call, inject state as a tool result | P2 | M4 | TT |
+| PRM-17 | Fast token estimation cached per chat | P0 | M1 | TT |
+| AST-07 | Revise the last reply with an instruction, starting from the current swipe including manual edits | P1 | M3 | TT `/fix` |
+| AST-08 | In-app assistant that answers how-to questions from the docs and can point at or operate the UI | P3 | Later | TT |
+| MEM-12 | Hybrid recall over chat history: vector plus keyword results merged (reciprocal rank fusion) | P2 | M3 | TT |
+| EXT-10 | Per-extension embedded storage: key-value, vectors, full-text | P2 | M4 | TT |
+| EXT-11 | Resource budgets for heavy HTML/iframe message renderers (placeholders when over budget) | P2 | Later | TT, TT issue #476 |
+| EXT-12 | Message renderer lifecycle contract so a virtualized chat list never breaks extensions | P2 | M4 | TT, TT issues #235, #341 |
+| EXT-13 | Agent runs: sub-agents, run timeline, per-swipe workspace state, sandboxed script runtime for skills | P3 | Later | TT |
+| EXT-14 | Skills carried by cards and presets, scoped global, preset or character | P3 | Later | TT |
+| UI-12 | Mobile keyboard and viewport handling: apply keyboard height once, hide the input bar while editing, exact values for sliders | P0 | M1 | TT, TT issue #277 |
+| UI-13 | Staged startup: shell first, heavy panels and extensions after ready | P1 | M1 | TT |
+| UI-14 | Thumbnails keep transparency | P1 | M1 | TT issue #404 |
+| MED-07 | Native share and save of images and files on phones | P2 | Later | TT |
+| OPS-09 | Update channels (stable, canary) and a built-in updater | P2 | Later | TT, TT issue #384 |
+| OPS-10 | Packages: WinGet, Homebrew, AUR, Flatpak, APT/RPM, Nix | P2 | Later | TT |
+| OPS-11 | Native mobile apps (Android, iOS) | P3 | Later | TT |
+| OPS-12 | Connect a phone by scanning a QR code (device token, no password typing) | P1 | M2 | TT LAN pairing |
