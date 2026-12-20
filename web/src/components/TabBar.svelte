@@ -12,6 +12,7 @@
     endpoints: 'Approved addresses',
     connections: 'Connections',
     library: 'Characters',
+    tags: 'Tags',
     world_info: 'World Info',
     generation: 'Generation',
     prompt_format: 'Prompt format',

@@ -11,11 +11,13 @@ export interface Filter {
   q: string;
   /** Every one of these tags must be on the character. */
   tags: number[];
+  /** None of these tags may be on the character. */
+  notTags: number[];
   favorites: boolean;
   sort: SortKey;
 }
 
-export const emptyFilter = (): Filter => ({ q: '', tags: [], favorites: false, sort: 'name' });
+export const emptyFilter = (): Filter => ({ q: '', tags: [], notTags: [], favorites: false, sort: 'name' });
 
 export function words(q: string): string[] {
   return q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -48,7 +50,11 @@ function compare(sort: SortKey): (a: CharacterEntry, b: CharacterEntry) => numbe
 export function apply(all: CharacterEntry[], f: Filter): CharacterEntry[] {
   const ws = words(f.q);
   const out = all.filter(
-    (c) => (!f.favorites || c.favorite) && f.tags.every((t) => c.tags.includes(t)) && matchesText(c, ws),
+    (c) =>
+      (!f.favorites || c.favorite) &&
+      f.tags.every((t) => c.tags.includes(t)) &&
+      !(f.notTags ?? []).some((t) => c.tags.includes(t)) &&
+      matchesText(c, ws),
   );
   const cmp = compare(f.sort);
   return out.sort((a, b) => Number(b.favorite) - Number(a.favorite) || cmp(a, b));
