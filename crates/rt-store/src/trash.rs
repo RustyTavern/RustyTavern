@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The trash (SYS-05). Deleting only sets `deleted_at`; the record and
+//! everything it owns stay until the retention period ends or the user
+//! empties the trash. A record still used by something outside the trash
+//! (a character with chats) is never purged.
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::error::{Result, StoreError};
+use crate::migrate::now_secs;
+use crate::sync;
+
+/// Default time a deleted record stays restorable.
+pub const RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Chat,
+    Group,
+    Character,
+    Tag,
+    Lorebook,
+    Persona,
+    Preset,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 7] = [
+        Kind::Chat,
+        Kind::Group,
+        Kind::Character,
+        Kind::Tag,
+        Kind::Lorebook,
+        Kind::Persona,
+        Kind::Preset,
+    ];
+
+    fn table(self) -> &'static str {
+        match self {
+            Kind::Chat => "chats",
+            Kind::Group => "chat_groups",
+            Kind::Character => "characters",
+            Kind::Tag => "tags",
+            Kind::Lorebook => "lorebooks",
+            Kind::Persona => "personas",
+            Kind::Preset => "presets",
+        }
+    }
+
+    fn name_sql(self) -> &'static str {
+        match self {
+            Kind::Chat => "t.title",
+            Kind::Character => {
+                "(SELECT name FROM card_versions v WHERE v.id = t.current_version_id)"
+            }
+            _ => "t.name",
+        }
+    }
+
+    /// The name importers use in `import_links.entity`.
+    fn entity(self) -> &'static str {
+        match self {
+            Kind::Chat => "chat",
+            Kind::Group => "group",
+            Kind::Character => "character",
+            Kind::Tag => "tag",
+            Kind::Lorebook => "lorebook",
+            Kind::Persona => "persona",
+            Kind::Preset => "preset",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Kind::Chat => "Chat",
+            Kind::Group => "Group",
+            Kind::Character => "Character",
+            Kind::Tag => "Tag",
+            Kind::Lorebook => "Lorebook",
+            Kind::Persona => "Persona",
+            Kind::Preset => "Preset",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Item {
+    pub kind: Kind,
+    pub id: i64,
+    pub name: String,
+    pub deleted_at: i64,
+}
+
+/// `(rev, deleted_at)` of a record the user owns.
+fn state(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<(i64, Option<i64>)> {
+    let sql = format!(
+        "SELECT rev, deleted_at FROM {} WHERE id = ?1 AND user_id = ?2",
+        kind.table()
+    );
+    conn.query_row(&sql, params![id, user_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?
+        .ok_or_else(|| StoreError::NotFound(format!("{} {id}", kind.label())))
+}
+
+fn set_deleted(
+    conn: &Connection,
+    user_id: i64,
+    kind: Kind,
+    id: i64,
+    deleted_at: Option<i64>,
+) -> Result<i64> {
+    let sql = format!(
+        "UPDATE {} SET deleted_at = ?1, rev = rev + 1 WHERE id = ?2 AND user_id = ?3 RETURNING rev",
+        kind.table()
+    );
+    let rev: i64 = conn.query_row(&sql, params![deleted_at, id, user_id], |r| r.get(0))?;
+    let action = if deleted_at.is_some() {
+        "deleted"
+    } else {
+        "restored"
+    };
+    sync::emit(
+        conn,
+        user_id,
+        "trash",
+        &format!("{}/{id}", kind.entity()),
+        Some(rev),
+        &json!({ "kind": kind, "id": id, "action": action }),
+    )?;
+    Ok(rev)
+}
+
+/// Moves a record to the trash. `base_rev` must match its revision.
+/// Returns the new revision.
+pub fn delete(conn: &Connection, user_id: i64, kind: Kind, id: i64, base_rev: i64) -> Result<i64> {
+    let (rev, deleted_at) = state(conn, user_id, kind, id)?;
+    if deleted_at.is_some() {
+        return Ok(rev);
+    }
+    sync::check_rev(&format!("{} {id}", kind.label()), base_rev, rev, || None)?;
+    set_deleted(conn, user_id, kind, id, Some(now_secs()))
+}
+
+/// Takes a record out of the trash. Returns the new revision.
+pub fn restore(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<i64> {
+    let (rev, deleted_at) = state(conn, user_id, kind, id)?;
+    if deleted_at.is_none() {
+        return Ok(rev);
+    }
+    set_deleted(conn, user_id, kind, id, None)
+}
+
+/// Everything in one user's trash, most recently deleted first.
+pub fn list(conn: &Connection, user_id: i64) -> Result<Vec<Item>> {
+    let mut items = Vec::new();
+    for kind in Kind::ALL {
+        let sql = format!(
+            "SELECT t.id, coalesce({}, ''), t.deleted_at FROM {} t
+             WHERE t.user_id = ?1 AND t.deleted_at IS NOT NULL",
+            kind.name_sql(),
+            kind.table()
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![user_id], |r| {
+            Ok(Item {
+                kind,
+                id: r.get(0)?,
+                name: r.get(1)?,
+                deleted_at: r.get(2)?,
+            })
+        })?;
+        for row in rows {
+            items.push(row?);
+        }
+    }
+    items.sort_by_key(|i| std::cmp::Reverse(i.deleted_at));
+    Ok(items)
+}
+
+/// Whether something outside the trash would break if this record went.
+fn in_use(conn: &Connection, kind: Kind, id: i64) -> Result<bool> {
+    let sql = match kind {
+        // Chats in the trash still count: restoring one must find its
+        // characters and group.
+        Kind::Character => "SELECT EXISTS (SELECT 1 FROM chat_members WHERE character_id = ?1)",
+        Kind::Group => "SELECT EXISTS (SELECT 1 FROM chats WHERE group_id = ?1)",
+        _ => return Ok(false),
+    };
+    Ok(conn.query_row(sql, params![id], |r| r.get(0))?)
+}
+
+/// Deletes a trashed record for good, with everything it owns. Returns
+/// `false` (and keeps it) when something outside the trash still uses it.
+pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<bool> {
+    let (_, deleted_at) = state(conn, user_id, kind, id)?;
+    if deleted_at.is_none() {
+        return Err(StoreError::Invalid(format!(
+            "{} {id} is not in the trash; delete it first",
+            kind.label()
+        )));
+    }
+    if in_use(conn, kind, id)? {
+        return Ok(false);
+    }
+    match kind {
+        Kind::Chat => {
+            conn.execute(
+                "DELETE FROM message_parts WHERE message_id IN (SELECT id FROM messages WHERE chat_id = ?1)",
+                params![id],
+            )?;
+            // Messages point at their parents; drop the links first so the
+            // delete order does not matter.
+            conn.execute(
+                "UPDATE messages SET parent_id = NULL WHERE chat_id = ?1",
+                params![id],
+            )?;
+            conn.execute("DELETE FROM messages WHERE chat_id = ?1", params![id])?;
+            conn.execute("DELETE FROM chat_members WHERE chat_id = ?1", params![id])?;
+        }
+        Kind::Character => {
+            conn.execute(
+                "DELETE FROM character_tags WHERE character_id = ?1",
+                params![id],
+            )?;
+            conn.execute(
+                "UPDATE card_versions SET parent_version_id = NULL WHERE character_id = ?1",
+                params![id],
+            )?;
+            conn.execute(
+                "DELETE FROM card_versions WHERE character_id = ?1",
+                params![id],
+            )?;
+        }
+        Kind::Tag => {
+            conn.execute("DELETE FROM character_tags WHERE tag_id = ?1", params![id])?;
+        }
+        Kind::Group | Kind::Lorebook | Kind::Persona | Kind::Preset => {}
+    }
+    let scope = match kind {
+        Kind::Chat => Some("chat"),
+        Kind::Group => Some("group"),
+        Kind::Character => Some("character"),
+        Kind::Preset => Some("preset"),
+        _ => None,
+    };
+    if let Some(scope) = scope {
+        conn.execute(
+            "DELETE FROM settings WHERE user_id = ?1 AND scope = ?2",
+            params![user_id, format!("{scope}:{id}")],
+        )?;
+    }
+    // Forget the import record too, so purging is final: a later import of
+    // the same source creates a new record the user can delete again.
+    conn.execute(
+        "DELETE FROM import_links WHERE user_id = ?1 AND entity = ?2 AND entity_id = ?3",
+        params![user_id, kind.entity(), id],
+    )?;
+    conn.execute(
+        &format!("DELETE FROM {} WHERE id = ?1", kind.table()),
+        params![id],
+    )?;
+    sync::emit(
+        conn,
+        user_id,
+        "trash",
+        &format!("{}/{id}", kind.entity()),
+        None,
+        &json!({ "kind": kind, "id": id, "action": "purged" }),
+    )?;
+    Ok(true)
+}
+
+/// Purges everything deleted more than `retention_secs` ago, chats first so
+/// the characters and groups they used can go in the same pass. Returns the
+/// users whose trash changed and how many records went.
+pub fn purge_expired(conn: &Connection, retention_secs: i64) -> Result<(Vec<i64>, usize)> {
+    let cutoff = now_secs() - retention_secs;
+    let mut users = Vec::new();
+    let mut purged = 0;
+    for kind in Kind::ALL {
+        let sql = format!(
+            "SELECT id, user_id FROM {} WHERE deleted_at IS NOT NULL AND deleted_at < ?1",
+            kind.table()
+        );
+        let due: Vec<(i64, i64)> = conn
+            .prepare(&sql)?
+            .query_map(params![cutoff], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, user_id) in due {
+            if purge(conn, user_id, kind, id)? {
+                purged += 1;
+                if !users.contains(&user_id) {
+                    users.push(user_id);
+                }
+            }
+        }
+    }
+    Ok((users, purged))
+}
