@@ -91,6 +91,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "member_card_in_prompt",
         sql: include_str!("../migrations/0014_member_card_in_prompt.sql"),
     },
+    Migration {
+        version: 15,
+        name: "thumbnails",
+        sql: include_str!("../migrations/0015_thumbnails.sql"),
+    },
 ];
 
 pub fn latest_version() -> u32 {

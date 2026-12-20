@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Image URLs (SYS-09, UI-14). Every URL carries the content hash, so a
+//! response never changes and is cached `immutable`: a reload with nothing
+//! changed costs no image bytes, and a new avatar gets a new URL. Lists ask
+//! for a thumbnail, never the original.
+
+use std::io::Cursor;
+use std::str::FromStr;
+
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use image::{DynamicImage, GenericImageView, ImageFormat, ImageReader};
+use rt_store::Durability;
+use rt_store::blobs::{self, BlobHash};
+use rt_store::rusqlite::params;
+
+use crate::AppState;
+use crate::auth::CurrentUser;
+use crate::error::{ApiError, ApiResult};
+
+const IMMUTABLE: &str = "private, max-age=31536000, immutable";
+
+/// Thumbnail sizes: the longest side in pixels.
+pub fn size_px(name: &str) -> Option<u32> {
+    match name {
+        "small" => Some(128),
+        "medium" => Some(384),
+        _ => None,
+    }
+}
+
+/// Largest image we decode for a thumbnail, to bound memory.
+const MAX_PIXELS: u64 = 64 * 1024 * 1024;
+
+fn sniff(bytes: &[u8]) -> &'static str {
+    match image::guess_format(bytes) {
+        Ok(ImageFormat::Png) => "image/png",
+        Ok(ImageFormat::Jpeg) => "image/jpeg",
+        Ok(ImageFormat::Gif) => "image/gif",
+        Ok(ImageFormat::WebP) => "image/webp",
+        _ => "application/octet-stream",
+    }
+}
+
+/// A thumbnail that fits in `px` by `px`. APNGs and GIFs give their first
+/// frame. Images with any transparent pixel become lossless WebP so the
+/// transparency survives; opaque ones become JPEG, which is far smaller.
+pub fn thumbnail(bytes: &[u8], px: u32) -> Result<(Vec<u8>, u32, u32), String> {
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_PIXELS * 4);
+    reader.limits(limits);
+    let img = reader.decode().map_err(|e| e.to_string())?;
+    let img = if img.width() > px || img.height() > px {
+        img.thumbnail(px, px)
+    } else {
+        img
+    };
+    let (w, h) = img.dimensions();
+    let transparent = img.color().has_alpha() && img.to_rgba8().pixels().any(|p| p.0[3] < 255);
+    let mut out = Cursor::new(Vec::new());
+    if transparent {
+        DynamicImage::ImageRgba8(img.to_rgba8())
+            .write_to(&mut out, ImageFormat::WebP)
+            .map_err(|e| e.to_string())?;
+    } else {
+        let rgb = DynamicImage::ImageRgb8(img.to_rgb8());
+        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
+        enc.encode_image(&rgb).map_err(|e| e.to_string())?;
+    }
+    Ok((out.into_inner(), w, h))
+}
+
+fn parse(hash: &str) -> ApiResult<BlobHash> {
+    BlobHash::from_str(hash)
+        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "not_found", "No such image."))
+}
+
+/// Whether the user may see this image: it is one of their cards' images
+/// or one of their personas' avatars.
+fn visible(c: &rt_store::rusqlite::Connection, user: i64, hash: &str) -> rt_store::Result<bool> {
+    Ok(c.query_row(
+        "SELECT EXISTS (SELECT 1 FROM card_versions v JOIN characters ch ON ch.id = v.character_id
+                        WHERE v.image_hash = ?2 AND ch.user_id = ?1)
+             OR EXISTS (SELECT 1 FROM personas WHERE avatar_hash = ?2 AND user_id = ?1)",
+        params![user, hash],
+        |r| r.get(0),
+    )?)
+}
+
+fn not_found() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "not_found", "No such image.")
+}
+
+fn respond(headers: &HeaderMap, hash: &str, bytes: Vec<u8>) -> Response {
+    let etag = format!("\"{hash}\"");
+    let mut h = HeaderMap::new();
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(IMMUTABLE));
+    if let Ok(v) = HeaderValue::from_str(&etag) {
+        h.insert(header::ETAG, v);
+    }
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v == etag)
+    {
+        return (StatusCode::NOT_MODIFIED, h).into_response();
+    }
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(sniff(&bytes)),
+    );
+    (h, bytes).into_response()
+}
+
+/// `GET /api/images/{hash}`: the original.
+pub async fn original(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path(hash): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let h = parse(&hash)?;
+    let hex = h.to_hex();
+    let ok = state.store.read(move |c| visible(c, user.id, &hex)).await?;
+    if !ok {
+        return Err(not_found());
+    }
+    let blobs = state.store.blobs();
+    let bytes = tokio::task::spawn_blocking(move || blobs.get(&h))
+        .await
+        .map_err(ApiError::internal)??
+        .ok_or_else(not_found)?;
+    Ok(respond(&headers, &hash, bytes))
+}
+
+/// `GET /api/images/{hash}/{size}`: a thumbnail (`small` or `medium`),
+/// made on first request and stored.
+pub async fn thumb(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path((hash, size)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let h = parse(&hash)?;
+    let px = size_px(&size).ok_or_else(|| {
+        ApiError::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "Thumbnail sizes are small and medium.",
+        )
+    })?;
+    let hex = h.to_hex();
+    let size2 = size.clone();
+    let (ok, stored) = state
+        .store
+        .read(move |c| Ok((visible(c, user.id, &hex)?, blobs::thumbnail(c, &h, &size2)?)))
+        .await?;
+    if !ok {
+        return Err(not_found());
+    }
+    let etag = format!("{hash}-{size}");
+    let blob_store = state.store.blobs();
+    if let Some((thumb_hash, _, _)) = stored
+        && let Ok(t) = BlobHash::from_str(&thumb_hash)
+    {
+        let bs = blob_store.clone();
+        if let Some(bytes) = tokio::task::spawn_blocking(move || bs.get(&t))
+            .await
+            .map_err(ApiError::internal)??
+        {
+            return Ok(respond(&headers, &etag, bytes));
+        }
+    }
+    let (put, bytes, w, hgt) = tokio::task::spawn_blocking(move || -> ApiResult<_> {
+        let original = blob_store.get(&h)?.ok_or_else(not_found)?;
+        let (bytes, w, hgt) = thumbnail(&original, px).map_err(|e| {
+            ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "bad_image",
+                format!(
+                    "This image could not be read ({e}). Replace it with a PNG, JPEG, GIF or WebP."
+                ),
+            )
+        })?;
+        let put = blob_store.put(&bytes)?;
+        Ok((put, bytes, w, hgt))
+    })
+    .await
+    .map_err(ApiError::internal)??;
+    state
+        .store
+        .write(Durability::Normal, move |tx| {
+            blobs::set_thumbnail(tx, &h, &size, &put, w, hgt)
+        })
+        .await?;
+    Ok(respond(&headers, &etag, bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn png(w: u32, h: u32, alpha: u8) -> Vec<u8> {
+        let img = image::RgbaImage::from_pixel(w, h, image::Rgba([200, 40, 40, alpha]));
+        let mut out = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(img)
+            .write_to(&mut out, ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn thumbnails_shrink_and_keep_transparency() {
+        let (t, w, h) = thumbnail(&png(1000, 500, 255), 128).unwrap();
+        assert_eq!((w, h), (128, 64));
+        assert_eq!(sniff(&t), "image/jpeg");
+        let (t, _, _) = thumbnail(&png(300, 300, 100), 128).unwrap();
+        assert_eq!(sniff(&t), "image/webp");
+        let back = image::load_from_memory(&t).unwrap();
+        assert_eq!(back.to_rgba8().get_pixel(5, 5).0[3], 100);
+        // Small images are not enlarged.
+        let (_, w, h) = thumbnail(&png(40, 30, 255), 128).unwrap();
+        assert_eq!((w, h), (40, 30));
+        assert!(thumbnail(b"not an image", 128).is_err());
+    }
+}
