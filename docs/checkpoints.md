@@ -14,7 +14,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] Groups, World Info, personas, presets, tags and Tag Merger rules arrived: spot-check five of each against SillyTavern.
 - [ ] A snapshot from before the import is in `backups/`.
 - [ ] World Info bindings arrived as attachments: pick three characters with a linked book (and extra books, if any are set) and two chats with a bound book, and compare `GET /api/chats/<id>/lorebooks` with what SillyTavern shows for them.
-- [ ] Your own Quick Reply sets arrived with every button; your STscript buttons do nothing when pressed.
+- [ ] Your own Quick Reply sets arrived with every button. Scripts that need STscript have no button by the message box and are listed in the quick reply editor.
 
 ## Card library
 

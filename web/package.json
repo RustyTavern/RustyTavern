@@ -9,7 +9,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
-    "test": "vitest run"
+    "test": "vitest run",
+    "i18n:bless": "node scripts/i18n-bless.mjs"
   },
   "dependencies": {
     "markdown-it": "^14.1.0",
@@ -17,10 +18,12 @@
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@testing-library/svelte": "^5.4.2",
     "@tsconfig/svelte": "^5.0.9",
     "@types/markdown-it": "^14.1.2",
     "@types/node": "^24.19.5",
     "fake-indexeddb": "^6.0.0",
+    "jsdom": "^31.3.0",
     "svelte": "^5.62.0",
     "svelte-check": "^4.8.1",
     "typescript": "~5.9.3",

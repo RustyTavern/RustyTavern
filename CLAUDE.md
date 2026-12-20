@@ -44,9 +44,10 @@ cargo build --workspace
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
-npm --prefix web run dev | build | check
+npm --prefix web run dev | build | check | test
+npm --prefix web run i18n:bless           # lower web/src/lib/i18n/hardcoded-baseline.json after moving strings
 cargo run -p rt-perf --release -- check   # counts vs perf/baseline.json; `bless` writes it
-npm --prefix e2e test                     # end-to-end: real server, headless browser, fake model
+npm --prefix e2e test                     # end-to-end: real server, headless browser, fake model; needs web/dist and a server build
 ```
 
 On Linux the workspace needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev`, and the server embeds `web/dist`, so build the web client first. `docs/development.md` has the full setup, how to run the server headless on a scratch data folder and how to seed synthetic cards and chats.
@@ -64,7 +65,10 @@ cargo build --release --manifest-path crates/rt-servo-host/Cargo.toml --target-d
 - Pure logic lives in crates with no I/O so it can be unit tested (the same split the owner's ST extensions use: `pipeline.js`, `keeper-core.js`, `library.js`).
 - Comments explain why, not what. No comments that restate the code.
 - Errors shown to users say what happened and what to do.
+- No disclaimers in the GUI. Text in the web client says what a control does, never what RustyTavern lacks or how it differs from SillyTavern. Interop limits go in `docs/interop.md`.
+- Never display a control that cannot work. Imported data that has no working control stays stored (core rule 6) and shows only in its editor, quietly. `web/src/lib/ui/copy.test.ts` guards both rules; add new wording to it when you find some.
 - Keep the API documented through utoipa; the web client is generated from it.
+- UI text goes through `t()` from `web/src/lib/i18n` (`docs/i18n.md`); user content and prompts never do. A test fails on new hardcoded UI strings.
 
 ## Writing style (docs, commit messages, PR text, UI strings)
 

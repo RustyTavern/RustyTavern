@@ -55,7 +55,7 @@ $server = Start-Process $rt -ArgumentList "--headless","--data-dir",$data -PassT
 Start-Process $url
 ```
 
-- [ ] Your own Quick Reply sets: each set's buttons are there, and your scripts that need STscript do nothing when pressed. Differs: send the set name and button label.
+- [ ] Your own Quick Reply sets: each set's buttons are there. Scripts that need STscript have no button by the message box and are listed in the quick reply editor. Differs: send the set name and button label.
 - [ ] The checks in [checkpoints.md](checkpoints.md) under Imports, Card library, Tags and Chats that need the real library (spot checks, speed on the phone, memory). Note numbers, not text.
 
 ## B. Real model and search quality
@@ -124,7 +124,7 @@ Remove-Item "$env:TEMP\rt-check" -Recurse -Force    # only after you have sent w
 
 These checks run in CI on every pull request (`e2e` job, `npm --prefix e2e test`), on synthetic data with a fake model server. Each line names the test file under `e2e/tests/`.
 
-- Quick Reply import: counts on the first and second run, buttons in a chat, plain text sends as written, a script that needs STscript runs nothing, nothing runs during import or page load, the SillyTavern folder is unchanged byte for byte. `import.spec.ts`
+- Quick Reply import: counts on the first and second run, buttons in a chat, plain text sends as written, a script that needs STscript gets no button and runs nothing, nothing runs during import or page load, the SillyTavern folder is unchanged byte for byte. `import.spec.ts`
 - Sending a message and getting a streamed reply (KoboldCpp and OpenAI-compatible), the message box stays usable, the chat list preview updates. `chat.spec.ts`
 - Drop folder: a known card is matched and moved, not duplicated; a new card is imported. `drop.spec.ts`
 - JSONL destination: turned on then given a folder from Settings, status counts equal files on disk, a new message reaches its file, a folder change and an off and on write every chat again. `jsonl.spec.ts`

@@ -9,6 +9,7 @@
   import { search } from '../lib/chat/search.svelte';
   import type { TabTarget } from '../lib/api/types';
   import ChatList from './ChatList.svelte';
+  import NavLinks from './NavLinks.svelte';
   import TabBar from './TabBar.svelte';
   import TabContent from './TabContent.svelte';
   import Toasts from './Toasts.svelte';
@@ -100,16 +101,7 @@
   {#if !app.soloTarget}
     <aside class={['side', { shown: !narrow || phoneView === 'chats' }]}>
       <ChatList onopen={openChat} />
-      <div class="side-foot">
-        <button class="icon" onclick={() => openPage('library')}>Characters</button>
-        <button class="icon" onclick={() => ((phoneView = 'tabs'), search.open())} title="Search messages in all chats">Search</button>
-        <button class="icon" onclick={() => openPage('settings')}>Settings</button>
-        <button class="icon" onclick={() => openPage('trash')}>Trash</button>
-        {#if queue.items.length}
-          <button class="icon" onclick={() => openPage('queue')} title="Replies being written or waiting">Queue ({queue.items.length})</button>
-        {/if}
-        {#if app.pendingOps > 0}<span class="pending" title="Changes waiting to be sent">{app.pendingOps} unsent</span>{/if}
-      </div>
+      <NavLinks queued={queue.items.length} unsent={app.pendingOps} onpage={openPage} onsearch={() => ((phoneView = 'tabs'), search.open())} />
     </aside>
   {/if}
 
@@ -163,8 +155,6 @@
   .shell.solo { grid-template-columns: 1fr; }
   .shell.narrow { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
   .side { display: flex; flex-direction: column; min-height: 0; background: var(--bg-2); border-right: 1px solid var(--border); }
-  .side-foot { display: flex; gap: 4px; align-items: center; padding: 6px; border-top: 1px solid var(--border); }
-  .pending { margin-left: auto; font-size: 12px; color: var(--quote); }
   .main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
   .narrow .side, .narrow .main { grid-row: 1; grid-column: 1; }
   .narrow .side:not(.shown), .narrow .main:not(.shown) { display: none; }

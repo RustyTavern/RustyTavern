@@ -85,7 +85,6 @@
       const parts = [`Imported ${r.imported} quick ${r.imported === 1 ? 'reply' : 'replies'} from "${r.name}".`];
       if (r.unchanged) parts.push(`${r.unchanged} were already here and were left as they are.`);
       if (r.skipped.length) parts.push(`Left out: ${r.skipped.join('; ')}.`);
-      if (r.commands) parts.push('Scripts that need more than the built-in commands are kept and marked not runnable.');
       app.toast(parts.join(' '), 'info');
     });
   }
@@ -114,8 +113,8 @@
       {#each buttons as b, i (b.key)}
         <li>
           <div class="top">
-            <b class={{ hidden: b.reply.hidden }}>{b.reply.label}</b>
-            {#if !b.state.runnable}<span class="tag warn">Not runnable</span>
+            <b class={{ hidden: b.reply.hidden || !b.state.runnable }}>{b.reply.label}</b>
+            {#if !b.state.runnable}<span class="tag" title={b.state.reason}>Not on the row</span>
             {:else if b.state.command}<span class="tag">Command</span>
             {:else if !b.reply.send}<span class="tag">Puts text in the box</span>{/if}
             {#if b.reply.origin === 'st'}<span class="tag" title={b.reply.set ? `From the SillyTavern set "${b.reply.set}"` : 'From SillyTavern'}>SillyTavern</span>{/if}
@@ -125,10 +124,10 @@
             <button class="icon" aria-label="Move {b.reply.label} down" disabled={busy || i === buttons.length - 1} onclick={() => run(() => replies.move(b, 1))}>↓</button>
           </div>
           <pre>{b.reply.text}</pre>
-          {#if !b.state.runnable}<p class="small warn">{b.state.reason} It is kept as imported and will not run. Edit it to use built-in commands, or hide it.</p>{/if}
           <div class="acts">
             <button disabled={busy} onclick={() => open(b)}>Edit</button>
-            <button disabled={busy} onclick={() => run(() => replies.save(b.level, b.key, { ...b.reply, hidden: !b.reply.hidden }))}>{b.reply.hidden ? 'Show' : 'Hide'}</button>
+            <!-- Show and Hide do nothing for an entry the row never offers. -->
+            {#if b.state.runnable}<button disabled={busy} onclick={() => run(() => replies.save(b.level, b.key, { ...b.reply, hidden: !b.reply.hidden }))}>{b.reply.hidden ? 'Show' : 'Hide'}</button>{/if}
             <button class="danger" disabled={busy} onclick={() => remove(b)}>Delete</button>
           </div>
         </li>
@@ -159,7 +158,7 @@
           <span>Import a SillyTavern set…</span>
         </label>
       </div>
-      <p class="muted small">Imported sets go to "{info.title}". Nothing in a set runs by itself: SillyTavern's run-on-startup style switches are kept but not used.</p>
+      <p class="muted small">Imported sets go to "{info.title}".</p>
     {/if}
   </div>
 </div>
