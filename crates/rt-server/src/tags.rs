@@ -129,11 +129,6 @@ pub async fn remove_rule(
     .await
 }
 
-/// Tags written as booru tags (`long_hair`) read as words to the model.
-fn embed_text(name: &str) -> String {
-    name.replace('_', " ").trim().to_string()
-}
-
 #[derive(Debug, Deserialize)]
 pub struct SuggestQuery {
     /// Cosine similarity for a pair to be proposed; 0.85 unless given.
@@ -168,10 +163,27 @@ pub async fn suggestions(
         .await?;
     let mut vectors = std::collections::HashMap::new();
     let mut embed_error = None;
+    let mut personal = None;
     if q.embeddings != Some(false) && !input.tags.is_empty() {
-        let names = input.tags.iter().map(|(_, n, _)| embed_text(n)).collect();
+        let names = input
+            .tags
+            .iter()
+            .map(|(_, n, _)| crate::embed::text(n))
+            .collect();
         match state.embedder.vectors(&state.store, names).await {
-            Ok(v) => vectors = v,
+            Ok(v) => {
+                vectors = v;
+                match state.embedder.personal(&state.store, uid).await {
+                    Ok(Some((ad, pairs))) => {
+                        vectors.values_mut().for_each(|v| *v = ad.apply(v));
+                        personal = Some(pairs);
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        tracing::warn!(error = %e, "tag suggestions without the personal layer")
+                    }
+                }
+            }
             Err(e) => {
                 tracing::warn!(error = %e, "tag suggestions without embeddings");
                 embed_error = Some(format!(
@@ -184,7 +196,7 @@ pub async fn suggestions(
         .tags
         .into_iter()
         .map(|(id, name, count)| rt_core::tag_suggest::Tag {
-            vector: vectors.get(&embed_text(&name)).cloned(),
+            vector: vectors.get(&crate::embed::text(&name)).cloned(),
             id,
             name,
             count,
@@ -205,6 +217,9 @@ pub async fn suggestions(
         "threshold": params.threshold,
         "groups": groups,
         "embed_error": embed_error,
+        // Decisions the personal layer learned from; null when it is off
+        // or there are none yet.
+        "personal_pairs": personal,
     })))
 }
 
@@ -359,8 +374,11 @@ pub async fn find(
             .ok_or_else(|| ApiError::not_found(&format!("Tag {like}")))?
             .tag
             .clone();
-        let names: Vec<String> = all.iter().map(|p| embed_text(&p.tag.name)).collect();
-        let vectors = state
+        let names: Vec<String> = all
+            .iter()
+            .map(|p| crate::embed::text(&p.tag.name))
+            .collect();
+        let mut vectors = state
             .embedder
             .vectors(&state.store, names)
             .await
@@ -373,14 +391,17 @@ pub async fn find(
                     ),
                 )
             })?;
+        if let Ok(Some((ad, _))) = state.embedder.personal(&state.store, uid).await {
+            vectors.values_mut().for_each(|v| *v = ad.apply(v));
+        }
         let base = vectors
-            .get(&embed_text(&example.name))
+            .get(&crate::embed::text(&example.name))
             .cloned()
             .unwrap_or_default();
         found.retain(|(p, _)| p.tag.id != like);
         for (p, score) in &mut found {
             *score = vectors
-                .get(&embed_text(&p.tag.name))
+                .get(&crate::embed::text(&p.tag.name))
                 .map(|v| rt_embed::cosine(&base, v));
         }
         found.retain(|(_, s)| s.is_some_and(|s| s >= LIKE_FLOOR));

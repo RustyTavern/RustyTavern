@@ -121,6 +121,7 @@ async fn suggestions_group_similar_tags_and_remember_a_no() {
     assert_eq!(s, StatusCode::OK, "{j}");
     assert_eq!(j["groups"].as_array().unwrap().len(), 2, "{j}");
     assert_eq!(j["embed_error"], Value::Null);
+    assert_eq!(j["personal_pairs"], Value::Null, "no decisions yet");
     assert_eq!(fake.0.load(std::sync::atomic::Ordering::SeqCst), 4);
     let (_, _, again) = send(&h.app, get("/api/tags/suggestions", None)).await;
     assert_eq!(again, j);
@@ -134,6 +135,8 @@ async fn suggestions_group_similar_tags_and_remember_a_no() {
     assert_eq!(plurals["groups"].as_array().unwrap().len(), 1);
     assert_eq!(plurals["groups"][0]["members"][0]["reason"], "plural");
 
+    let (s, _, _) = send(&h.app, post_local("/api/settings", json!({"op_id": "op-tag-pl01", "changes": [{"scope": "user", "key": "tags.personal_layer", "value": true, "base_rev": 0}]}))).await;
+    assert_eq!(s, StatusCode::OK);
     let (s, _, _) = send(
         &h.app,
         post_local(
@@ -145,6 +148,16 @@ async fn suggestions_group_similar_tags_and_remember_a_no() {
     assert_eq!(s, StatusCode::OK);
     let (_, _, after) = send(&h.app, get("/api/tags/suggestions", None)).await;
     assert_eq!(after["groups"].as_array().unwrap().len(), 1, "{after}");
+    assert_eq!(
+        after["personal_pairs"], 1,
+        "the no trained the personal layer"
+    );
+    let stored = h
+        .store
+        .read(|c| Ok(rt_store::tag_adapters::get(c, 1, "fake")?.map(|s| s.info.pairs)))
+        .await
+        .unwrap();
+    assert_eq!(stored, Some(1));
     let (s, _, _) = send(&h.app, get("/api/tags/suggestions?threshold=2", None)).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }

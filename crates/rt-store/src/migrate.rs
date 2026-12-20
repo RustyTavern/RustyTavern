@@ -131,6 +131,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "tag_review",
         sql: include_str!("../migrations/0022_tag_review.sql"),
     },
+    Migration {
+        version: 23,
+        name: "tag_adapters",
+        sql: include_str!("../migrations/0023_tag_adapters.sql"),
+    },
 ];
 
 pub fn latest_version() -> u32 {

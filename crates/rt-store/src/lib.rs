@@ -26,6 +26,7 @@ pub mod personas;
 pub mod settings;
 pub mod sources;
 pub mod sync;
+pub mod tag_adapters;
 pub mod tag_rules;
 pub mod tags;
 pub mod trash;
