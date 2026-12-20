@@ -111,6 +111,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "card_updates",
         sql: include_str!("../migrations/0018_card_updates.sql"),
     },
+    Migration {
+        version: 19,
+        name: "inbox",
+        sql: include_str!("../migrations/0019_inbox.sql"),
+    },
 ];
 
 pub fn latest_version() -> u32 {
