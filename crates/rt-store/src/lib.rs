@@ -1,5 +1,236 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Storage for RustyTavern: the SQLite database, its migrations, the single
-//! writer task and the content-addressed blob store. Filled in by SYS-01 (#49)
-//! and LIB-02 (#60).
+//! Storage for RustyTavern (ARCHITECTURE.md section 4).
+//!
+//! One writer thread owns the only connection that writes, so writes never
+//! race or hit `SQLITE_BUSY` against each other. Reads use a small pool of
+//! read-only connections; with WAL they never block the writer.
+
+mod error;
+pub mod migrate;
+pub mod ops;
+pub mod outbox;
+
+use std::panic::AssertUnwindSafe;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread::JoinHandle;
+
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
+use tokio::sync::{Semaphore, oneshot};
+
+pub use error::{Result, StoreError};
+pub use rusqlite;
+
+pub const DB_FILE: &str = "rustytavern.db";
+pub const BACKUP_DIR: &str = "backups";
+const READERS: usize = 4;
+
+/// How hard a write waits for the disk before it is acknowledged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Durability {
+    /// fsync on commit. For user actions: a message the user sent must survive
+    /// a power cut once it is acknowledged.
+    Full,
+    /// WAL without fsync on every commit. For streaming token flushes every
+    /// 250 ms, where a power cut may lose the last flush but never corrupts.
+    Normal,
+}
+
+impl Durability {
+    fn pragma(self) -> &'static str {
+        match self {
+            Durability::Full => "FULL",
+            Durability::Normal => "NORMAL",
+        }
+    }
+}
+
+type Job = Box<dyn FnOnce(&mut Connection) + Send>;
+
+/// Handle to the database. Cheap to clone; all clones share one writer.
+#[derive(Clone)]
+pub struct Store {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    jobs: Option<mpsc::Sender<Job>>,
+    writer: Option<JoinHandle<()>>,
+    readers: Mutex<Vec<Connection>>,
+    reader_slots: Semaphore,
+    data_dir: PathBuf,
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        // Closing the channel ends the writer loop; joining lets SQLite
+        // checkpoint and close cleanly before the process exits.
+        drop(self.jobs.take());
+        if let Some(handle) = self.writer.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Store {
+    /// Opens (or creates) the database in `data_dir`, taking a snapshot and
+    /// running any pending migrations before returning.
+    pub fn open(data_dir: impl AsRef<Path>) -> Result<Self> {
+        let data_dir = data_dir.as_ref().to_path_buf();
+        std::fs::create_dir_all(&data_dir).map_err(|source| StoreError::Io {
+            path: data_dir.clone(),
+            source,
+        })?;
+        let db_path = data_dir.join(DB_FILE);
+
+        let mut writer = Connection::open(&db_path)?;
+        writer.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA foreign_keys = ON;
+             PRAGMA busy_timeout = 5000;
+             PRAGMA synchronous = FULL;",
+        )?;
+        migrate::run(&mut writer, &data_dir.join(BACKUP_DIR))?;
+
+        let mut readers = Vec::with_capacity(READERS);
+        for _ in 0..READERS {
+            readers.push(open_reader(&db_path)?);
+        }
+
+        let (tx, rx) = mpsc::channel::<Job>();
+        let writer = std::thread::Builder::new()
+            .name("rt-store-writer".into())
+            .spawn(move || {
+                let mut conn = writer;
+                while let Ok(job) = rx.recv() {
+                    job(&mut conn);
+                }
+            })
+            .map_err(|source| StoreError::Io {
+                path: db_path,
+                source,
+            })?;
+
+        Ok(Store {
+            inner: Arc::new(Inner {
+                jobs: Some(tx),
+                writer: Some(writer),
+                readers: Mutex::new(readers),
+                reader_slots: Semaphore::new(READERS),
+                data_dir,
+            }),
+        })
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.inner.data_dir
+    }
+
+    /// Runs `f` in one `BEGIN IMMEDIATE` transaction on the writer thread.
+    /// The transaction commits only if `f` returns `Ok`; an error or a panic
+    /// rolls it back. Returns once the commit is on disk per `durability`.
+    pub async fn write<R, F>(&self, durability: Durability, f: F) -> Result<R>
+    where
+        R: Send + 'static,
+        F: FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
+    {
+        let (reply, result) = oneshot::channel();
+        let job: Job = Box::new(move |conn| {
+            let _ = reply.send(run_write(conn, durability, f));
+        });
+        self.inner
+            .jobs
+            .as_ref()
+            .ok_or(StoreError::WriterGone)?
+            .send(job)
+            .map_err(|_| StoreError::WriterGone)?;
+        result.await.map_err(|_| StoreError::WriterGone)?
+    }
+
+    /// Runs `f` on a pooled read-only connection off the async runtime.
+    pub async fn read<R, F>(&self, f: F) -> Result<R>
+    where
+        R: Send + 'static,
+        F: FnOnce(&Connection) -> Result<R> + Send + 'static,
+    {
+        let _slot = self
+            .inner
+            .reader_slots
+            .acquire()
+            .await
+            .map_err(|_| StoreError::WriterGone)?;
+        let conn = self
+            .inner
+            .readers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .pop()
+            .expect("a semaphore slot guarantees a free reader");
+        let inner = Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || {
+            let out = f(&conn);
+            inner
+                .readers
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(conn);
+            out
+        })
+        .await
+        .map_err(|e| StoreError::WritePanicked(e.to_string()))?
+    }
+
+    /// Writes a `VACUUM INTO` snapshot to the backups folder, for example
+    /// before a bulk operation. Runs on the writer so it sees every commit
+    /// acknowledged so far.
+    pub async fn snapshot(&self, label: &str) -> Result<PathBuf> {
+        let dir = self.inner.data_dir.join(BACKUP_DIR);
+        let label = label.to_string();
+        let (reply, result) = oneshot::channel();
+        let job: Job = Box::new(move |conn| {
+            let _ = reply.send(migrate::snapshot(conn, &dir, &label));
+        });
+        self.inner
+            .jobs
+            .as_ref()
+            .ok_or(StoreError::WriterGone)?
+            .send(job)
+            .map_err(|_| StoreError::WriterGone)?;
+        result.await.map_err(|_| StoreError::WriterGone)?
+    }
+}
+
+fn open_reader(path: &Path) -> Result<Connection> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.execute_batch("PRAGMA busy_timeout = 5000; PRAGMA query_only = ON;")?;
+    Ok(conn)
+}
+
+fn run_write<R>(
+    conn: &mut Connection,
+    durability: Durability,
+    f: impl FnOnce(&Transaction<'_>) -> Result<R>,
+) -> Result<R> {
+    conn.pragma_update(None, "synchronous", durability.pragma())?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    match std::panic::catch_unwind(AssertUnwindSafe(|| f(&tx))) {
+        Ok(Ok(value)) => {
+            tx.commit()?;
+            Ok(value)
+        }
+        // Dropping the transaction rolls it back.
+        Ok(Err(e)) => Err(e),
+        Err(panic) => {
+            let msg = panic
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown panic".into());
+            Err(StoreError::WritePanicked(msg))
+        }
+    }
+}
