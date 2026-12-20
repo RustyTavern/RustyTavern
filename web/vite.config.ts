@@ -7,6 +7,8 @@ const server = process.env.RT_SERVER ?? 'http://127.0.0.1:8800';
 
 export default defineConfig({
   plugins: [svelte()],
+  // Component tests mount into jsdom, which needs Svelte's browser build.
+  resolve: process.env.VITEST ? { conditions: ['browser'] } : undefined,
   build: {
     // The oldest engines the desktop shell and phones run: WebKit on macOS
     // and Linux (ARCHITECTURE.md 14). Chrome-only features are not used.
