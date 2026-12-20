@@ -51,16 +51,8 @@ async fn chats_are_mirrored_once_turned_on() {
     let (_, _, st) = send(&h.app, get("/api/jsonl/status", None)).await;
     assert_eq!(st["enabled"], false);
 
-    let (s, _, _) = send(
-        &h.app,
-        post_local(
-            "/api/settings",
-            json!({"op_id": "op-set-j001", "changes": [{"scope": "user", "key": "chats.jsonl", "value": true, "base_rev": 0}]}),
-        ),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    let (_, _, st) = send(&h.app, get("/api/jsonl/status", None)).await;
+    let st = start(&h, "op-set-j001", "").await;
+    assert_eq!(st["enabled"], true);
     let root = std::path::PathBuf::from(st["folder"].as_str().unwrap());
     assert_eq!(st["written"], 0);
 
@@ -125,6 +117,18 @@ async fn set(h: &Harness, op: &str, key: &str, value: serde_json::Value, base_re
     assert_eq!(s, StatusCode::OK, "{j}");
 }
 
+/// Turns the destination on for a named folder ("" for the default one)
+/// and returns the status.
+async fn start(h: &Harness, op: &str, folder: &str) -> serde_json::Value {
+    let (s, _, j) = send(
+        &h.app,
+        post_local("/api/jsonl/start", json!({"op_id": op, "folder": folder})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    j
+}
+
 fn jsonl_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut found = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -159,7 +163,7 @@ async fn a_folder_change_or_off_and_on_writes_chats_again() {
     let chat = j["chat_id"].as_i64().unwrap();
     say(&h, chat, "op-say-j0101", "First words.").await;
 
-    set(&h, "op-set-j101", "chats.jsonl", json!(true), 0).await;
+    start(&h, "op-set-j101", "").await;
     assert_eq!(crate::jsonl::write_once(&h.state).await, 1);
     let (_, _, st) = send(&h.app, get("/api/jsonl/status", None)).await;
     assert_eq!(st["written"], 1);
@@ -168,15 +172,7 @@ async fn a_folder_change_or_off_and_on_writes_chats_again() {
 
     // A new folder: nothing is there yet, and the status says so.
     let moved = h.store.data_dir().join("elsewhere");
-    set(
-        &h,
-        "op-set-j102",
-        "chats.jsonl_folder",
-        json!(moved.to_string_lossy()),
-        0,
-    )
-    .await;
-    let (_, _, st) = send(&h.app, get("/api/jsonl/status", None)).await;
+    let st = start(&h, "op-set-j102", &moved.to_string_lossy()).await;
     assert_eq!(st["folder"], json!(moved.to_string_lossy()));
     assert_eq!(st["written"], 0);
     assert_eq!(st["total"], 1);
@@ -203,8 +199,8 @@ async fn a_folder_change_or_off_and_on_writes_chats_again() {
     assert_eq!(st["written"], 0);
 
     // On again: the same file catches up.
-    set(&h, "op-set-j104", "chats.jsonl", json!(true), 2).await;
-    let (_, _, st) = send(&h.app, get("/api/jsonl/status", None)).await;
+    let st = start(&h, "op-set-j104", &moved.to_string_lossy()).await;
+    assert_eq!(st["folder"], json!(moved.to_string_lossy()));
     assert_eq!(st["written"], 0);
     assert_eq!(crate::jsonl::write_once(&h.state).await, 1);
     assert_eq!(jsonl_files(&moved), there);
@@ -216,4 +212,149 @@ async fn a_folder_change_or_off_and_on_writes_chats_again() {
     let (_, _, st) = send(&h.app, get("/api/jsonl/status", None)).await;
     assert_eq!(st["written"], 1);
     assert_eq!(crate::jsonl::write_once(&h.state).await, 0);
+}
+
+/// #364: saving the setting alone writes nothing. Writing starts only
+/// through a request that names the folder, and the status says where the
+/// files would go and how many there are before that.
+#[tokio::test]
+async fn nothing_is_written_until_a_folder_is_confirmed() {
+    let h = harness(AuthMode::Local).await;
+    let me = local_user_id(&h.store).await;
+    let character = add_character(&h.store, me).await;
+    let (_, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/chats",
+            json!({"op_id": "op-chat-j003", "character_id": character}),
+        ),
+    )
+    .await;
+    assert!(j["chat_id"].is_i64());
+
+    let (_, _, st) = send(&h.app, get("/api/jsonl/status", None)).await;
+    assert_eq!(st["enabled"], false);
+    assert_eq!(st["folder"], json!(null));
+    assert_eq!(st["total"], 1);
+    assert_eq!(st["can_choose_folder"], true);
+    let default = std::path::PathBuf::from(st["default_folder"].as_str().unwrap());
+    assert!(default.starts_with(h.store.data_dir()));
+
+    // The settings endpoint cannot turn it on or move it.
+    for (op, key, value) in [
+        ("op-set-j201", "chats.jsonl", json!(true)),
+        ("op-set-j202", "chats.jsonl_folder", json!("/somewhere")),
+    ] {
+        let (s, _, j) = send(
+            &h.app,
+            post_local(
+                "/api/settings",
+                json!({"op_id": op, "changes": [{"scope": "user", "key": key, "value": value, "base_rev": 0}]}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+        assert!(j["message"].as_str().unwrap().contains("/api/jsonl/start"));
+    }
+    assert_eq!(crate::jsonl::write_once(&h.state).await, 0);
+    assert!(jsonl_files(&default).is_empty());
+
+    // Starting must name the folder: leaving it out is refused, and so is
+    // a folder that is not a full path.
+    let res = h
+        .app
+        .clone()
+        .oneshot(post_local(
+            "/api/jsonl/start",
+            json!({"op_id": "op-set-j203"}),
+        ))
+        .await
+        .unwrap();
+    assert!(res.status().is_client_error(), "{}", res.status());
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/jsonl/start",
+            json!({"op_id": "op-set-j204", "folder": "chats here"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+    let (_, _, st) = send(&h.app, get("/api/jsonl/status", None)).await;
+    assert_eq!(st["enabled"], false);
+    assert_eq!(crate::jsonl::write_once(&h.state).await, 0);
+
+    let chosen = h.store.data_dir().join("picked");
+    let st = start(&h, "op-set-j205", &chosen.to_string_lossy()).await;
+    assert_eq!(st["enabled"], true);
+    assert_eq!(st["folder"], json!(chosen.to_string_lossy()));
+    assert_eq!(st["written"], 0);
+    assert_eq!(st["total"], 1);
+    // A retry of the same request changes nothing.
+    start(&h, "op-set-j205", &chosen.to_string_lossy()).await;
+    assert_eq!(crate::jsonl::write_once(&h.state).await, 1);
+    assert_eq!(jsonl_files(&chosen).len(), 1);
+    assert!(
+        jsonl_files(&default).is_empty(),
+        "the default folder is untouched"
+    );
+
+    // Turning it off stays a plain setting.
+    let rev = h
+        .store
+        .read(move |c| {
+            Ok(
+                rt_store::settings::scope(c, me, rt_core::settings::Scope::User)?["chats.jsonl"]
+                    .rev,
+            )
+        })
+        .await
+        .unwrap();
+    set(&h, "op-set-j206", "chats.jsonl", json!(null), rev).await;
+    let (_, _, st) = send(&h.app, get("/api/jsonl/status", None)).await;
+    assert_eq!(st["enabled"], false);
+}
+
+/// #364: only an admin picks the folder; everyone else gets their own
+/// folder under the data folder.
+#[tokio::test]
+async fn only_an_admin_chooses_the_folder() {
+    let h = harness(AuthMode::Local).await;
+    add_user(&h.store, "guest", "a long enough password").await;
+    let (s, cookie) = login(&h.app, "guest", "a long enough password").await;
+    assert_eq!(s, StatusCode::OK);
+    let elsewhere = h.store.data_dir().join("elsewhere");
+    let (s, _, j) = send(
+        &h.app,
+        post_json(
+            "/api/jsonl/start",
+            json!({"op_id": "op-set-j301", "folder": elsewhere.to_string_lossy()}),
+            true,
+            cookie.as_deref(),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{j}");
+    let (s, _, st) = send(
+        &h.app,
+        post_json(
+            "/api/jsonl/start",
+            json!({"op_id": "op-set-j302", "folder": ""}),
+            true,
+            cookie.as_deref(),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{st}");
+    assert_eq!(st["can_choose_folder"], false);
+    assert_eq!(
+        st["folder"],
+        json!(
+            h.store
+                .data_dir()
+                .join("guest")
+                .join("chats")
+                .to_string_lossy()
+        )
+    );
 }

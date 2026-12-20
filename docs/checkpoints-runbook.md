@@ -68,7 +68,7 @@ Start-Process $url
 
 Only after the scratch folder checks pass in CI.
 
-- [ ] In Settings, "Chat files for SillyTavern", set a scratch folder, tick the box, wait for `N of N chats written`. Copy one written file into `<ST>\chats\<Character>\rt-check.jsonl`, open it in SillyTavern, compare messages and swipes, then delete it. Differs: say which message or swipe is wrong by position (for example "message 14, swipe 2 of 3 missing"), not its text.
+- [ ] In Settings, "Chat files for SillyTavern", tick the box, enter a scratch folder, press Start writing, wait for `N of N chats up to date`. Copy one written file into `<ST>\chats\<Character>\rt-check.jsonl`, open it in SillyTavern, compare messages and swipes, then delete it. Differs: say which message or swipe is wrong by position (for example "message 14, swipe 2 of 3 missing"), not its text.
 - [ ] Only then, if wanted: point it at the live SillyTavern chats folder.
 
 ## D. Pairing a real phone
@@ -127,7 +127,7 @@ These checks run in CI on every pull request (`e2e` job, `npm --prefix e2e test`
 - Quick Reply import: counts on the first and second run, buttons in a chat, plain text sends as written, a script that needs STscript gets no button and runs nothing, nothing runs during import or page load, the SillyTavern folder is unchanged byte for byte. `import.spec.ts`
 - Sending a message and getting a streamed reply (KoboldCpp and OpenAI-compatible), the message box stays usable, the chat list preview updates. `chat.spec.ts`
 - Drop folder: a known card is matched and moved, not duplicated; a new card is imported. `drop.spec.ts`
-- JSONL destination: turned on then given a folder from Settings, status counts equal files on disk, a new message reaches its file, a folder change and an off and on write every chat again. `jsonl.spec.ts`
+- JSONL destination: ticking the box writes nothing until the folder is confirmed with Start writing, status counts equal files on disk, a new message reaches its file, a folder change and an off and on write every chat again. `jsonl.spec.ts`
 - Image archive: archive from the admin page, disk use drops by the reported size, history and thumbnails stay, put back restores the exact bytes with nothing damaged. `archive.spec.ts`
 - Search by meaning (with a stand-in embedder): turning it on prepares every message, Meaning finds what Words does not, with a percent, and a result opens its chat at the message. `search.spec.ts`
 - Safe mode: `--safe-mode`, turning it off from Settings, three crashed starts turn it on, one good start turns it off, data intact. `safemode.spec.ts`

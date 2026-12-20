@@ -1923,3 +1923,54 @@ async fn attachments_have_revisions_and_retry_safely() {
     let (s, _, _) = send(&g.h.app, attach("op-rv-bad-005", 99999, &scope, 0, "on")).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
+
+/// #365: a reply written by the model reaches the chat's `.jsonl` file,
+/// and the status and the job counter show the wait in between.
+#[tokio::test]
+async fn a_reply_reaches_the_jsonl_file() {
+    let g = setup(&["Hello", " there", "!"], 0).await;
+    let (s, _, st) = send(
+        &g.h.app,
+        post_local(
+            "/api/jsonl/start",
+            json!({"op_id": "op-jsonl-g01", "folder": ""}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{st}");
+    let root = std::path::PathBuf::from(st["folder"].as_str().unwrap());
+    assert_eq!(crate::jsonl::write_once(&g.h.state).await, 1);
+    let (_, _, st) = send(&g.h.app, get("/api/jsonl/status", None)).await;
+    assert_eq!((&st["written"], &st["total"]), (&json!(1), &json!(1)));
+    let file = std::fs::read_dir(root.join("Seraphina"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let lines = |f: &std::path::Path| std::fs::read_to_string(f).unwrap().lines().count();
+    let before = lines(&file);
+
+    g.say("op-say-j0201", "Hi Seraphina").await;
+    let (_, j) = g.generate("op-gen-j0201", json!({"kind": "new"})).await;
+    let done = g.finished(j["id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+
+    // Not in the file yet, and both places that report on it say so.
+    let (_, _, st) = send(&g.h.app, get("/api/jsonl/status", None)).await;
+    assert_eq!(st["written"], 0, "{st}");
+    assert_eq!(st["total"], 1);
+    let (_, _, jobs) = send(&g.h.app, get("/api/admin/jobs", None)).await;
+    assert!(jobs["jsonl_unwritten_changes"].as_i64().unwrap() > 0);
+
+    assert_eq!(crate::jsonl::write_once(&g.h.state).await, 1);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(lines(&file), before + 2, "{text}");
+    assert!(text.contains("Hi Seraphina") && text.contains("Hello there!"));
+    let (_, _, st) = send(&g.h.app, get("/api/jsonl/status", None)).await;
+    assert_eq!(st["written"], 1, "{st}");
+    assert!(st["last_written_at"].as_i64().unwrap() > 0);
+    let (_, _, jobs) = send(&g.h.app, get("/api/admin/jobs", None)).await;
+    assert_eq!(jobs["jsonl_unwritten_changes"], 0);
+    assert_eq!(crate::jsonl::write_once(&g.h.state).await, 0);
+}

@@ -122,7 +122,11 @@ pub async fn set(
     let changes = body
         .changes
         .into_iter()
-        .map(|c| Ok((parse_scope(&c.scope)?, c.key, c.value, c.base_rev)))
+        .map(|c| {
+            let scope = parse_scope(&c.scope)?;
+            crate::jsonl::refuse_setting(scope, &c.key, c.value.as_ref())?;
+            Ok((scope, c.key, c.value, c.base_rev))
+        })
         .collect::<ApiResult<Vec<_>>>()?;
     let meaning_on = changes.iter().any(|(_, key, value, _)| {
         key == crate::search::MEANING_KEY && value.as_ref() == Some(&Value::Bool(true))

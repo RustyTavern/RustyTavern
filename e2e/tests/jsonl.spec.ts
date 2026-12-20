@@ -48,20 +48,26 @@ test.afterAll(async () => {
   cleanScratch();
 });
 
-test('turned on, then given a folder in Settings: every chat is written there and the counts match the files', async ({ page }) => {
-  // The runbook's order: tick the box first, then paste the folder.
+test('ticking the box asks for the folder and writes nothing until Start writing; then the counts match the files', async ({ page }) => {
   await page.goto(env.server.url);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('checkbox', { name: /Also save my chats as SillyTavern/ }).check();
-  await expect(page.getByText(/chats written/)).toBeVisible();
-  const box = page.getByRole('textbox', { name: 'Folder for chat files' });
-  await box.fill(folder);
-  await page.getByRole('button', { name: 'Save folder' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Write chat files' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('textbox', { name: 'Folder' }).fill(folder);
+  await expect(dialog.getByText(`${env.seeded.chats} chats will be written to ${folder}`)).toBeVisible();
+  // Nothing is written while the question is open (#364).
+  await page.waitForTimeout(2500);
+  expect(jsonlFiles(folder)).toHaveLength(0);
+  expect((await status()).enabled).toBe(false);
 
+  await dialog.getByRole('button', { name: 'Start writing' }).click();
   const s = await caughtUp(folder, env.seeded.chats);
   expect(s.enabled).toBe(true);
-  await expect(page.getByText(`Writing to ${folder}`)).toBeVisible();
-  await expect(page.getByText(`${s.total} of ${s.total} chats written`)).toBeVisible();
+  await expect(page.getByText(`Writing to ${folder}.`)).toBeVisible();
+  await expect(page.getByText(`${s.total} of ${s.total} chats up to date`)).toBeVisible();
+  // The data folder's own chats folder was never used.
+  expect(() => jsonlFiles(join(env.dataDir, 'default', 'chats'))).toThrow();
 });
 
 test("a new message reaches its chat's file", async () => {
@@ -80,7 +86,7 @@ test("a new message reaches its chat's file", async () => {
 
 test('changing the folder writes every chat again in the new place', async () => {
   const second = scratch('jsonl-out2');
-  await env.api.setUserSetting('chats.jsonl_folder', second);
+  await env.api.post('/api/jsonl/start', { folder: second });
   await caughtUp(second, env.seeded.chats);
 });
 
@@ -93,6 +99,6 @@ test('turning it off and on writes every chat again', async () => {
   }
   await env.api.setUserSetting('chats.jsonl', null);
   expect((await status()).enabled).toBe(false);
-  await env.api.setUserSetting('chats.jsonl', true);
+  await env.api.post('/api/jsonl/start', { folder: dir });
   await caughtUp(dir, env.seeded.chats);
 });
