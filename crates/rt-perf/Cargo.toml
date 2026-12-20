@@ -1,0 +1,33 @@
+[package]
+name = "rt-perf"
+description = "Performance checks that count work (allocations, bytes) against perf/baseline.json."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rt-core.workspace = true
+rt-prompt.workspace = true
+rt-store.workspace = true
+rt-server = { path = "../rt-server", default-features = false }
+anyhow.workspace = true
+axum.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+base64.workspace = true
+
+# The counting allocator is the one unsafe item; it is allowed only there.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
