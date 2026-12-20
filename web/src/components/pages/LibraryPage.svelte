@@ -187,7 +187,7 @@
     </select>
     <button class={{ on: filter.favorites }} aria-pressed={filter.favorites} onclick={() => (filter.favorites = !filter.favorites)}>★ Favorites</button>
     <button onclick={newCharacter}>New</button>
-    <button onclick={() => app.open({ kind: 'inbox' })} title="Send cards from Botbooru, Chub or RisuRealm with a userscript">Inbox</button>
+    <button onclick={() => app.open({ kind: 'inbox' })} title="Cards from the drop folder, or sent from Botbooru, Chub or RisuRealm with a userscript">Inbox</button>
     <button onclick={() => app.open({ kind: 'link_library' })} title="Link imported cards to their sources by the ids they carry, or find them on Chub by name">Link sources…</button>
     <button onclick={() => fileInput?.click()} disabled={!!importing}>
       {importing ? `Importing ${importing.done} of ${importing.total}…` : 'Import'}

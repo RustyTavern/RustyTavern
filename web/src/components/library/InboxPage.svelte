@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Import inbox (#283): cards sent from a card site by the userscript are
-     imported on the server, with no tab open. This page makes the token the
-     script uses and shows what arrived. -->
+<!-- Import inbox (#283): cards sent from a card site by the userscript, or
+     copied into the watched drop folder (#63), are imported on the server
+     with no tab open. This page shows the folder, makes the token the
+     script uses and lists what arrived. -->
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
@@ -12,6 +13,7 @@
   let items = $state<InboxItem[] | null>(null);
   let tokenCreated = $state<number | null>(null);
   let token = $state('');
+  let dropFolder = $state<string | null>(null);
   let error = $state('');
   let busy = $state(false);
 
@@ -22,13 +24,35 @@
     existing: 'Already in your library',
     failed: 'Failed',
   };
-  const SITES: Record<string, string> = { chub: 'Chub', botbooru: 'Botbooru', risu: 'RisuRealm', url: 'Link' };
+  const SITES: Record<string, string> = { chub: 'Chub', botbooru: 'Botbooru', risu: 'RisuRealm', url: 'Link', drop: 'Folder' };
+  const AFTER_KEY = 'library.drop_after';
+  const dropAfter = $derived(app.userSettings[AFTER_KEY]?.value === 'delete' ? 'delete' : 'move');
+
+  /** A dropped file's name: the inbox id is `name#hash`. */
+  const fileName = (i: InboxItem) => i.remote_id.replace(/#[0-9a-f]+$/, '');
+  /**
+   * Dropped cards that matched one of yours but differ from it, while that
+   * update still waits. Only the newest such file per character: a later
+   * drop replaces the waiting update.
+   */
+  const waitingIds = $derived.by(() => {
+    const seen = new Set<number>();
+    const ids = new Set<number>();
+    for (const i of items ?? []) {
+      if (i.kind !== 'drop' || i.status !== 'existing' || !i.message || !i.character_id || seen.has(i.character_id)) continue;
+      seen.add(i.character_id);
+      if (library.updates.has(i.character_id)) ids.add(i.id);
+    }
+    return ids;
+  });
+  const waiting = (i: InboxItem) => waitingIds.has(i.id);
 
   async function load() {
     try {
       const r = await http.get<InboxList>('/api/inbox');
       items = r.items;
       tokenCreated = r.token_created;
+      dropFolder = r.drop_folder ?? null;
       error = '';
     } catch (e) {
       error = errText(e);
@@ -42,6 +66,7 @@
 
   onMount(() => {
     void load();
+    void library.ensure().catch(() => undefined);
     stopEvents = app.onAnyEvent((e) => {
       if (e.kind === 'character') void load();
     });
@@ -67,10 +92,10 @@
     }
   }
 
-  async function copy() {
+  async function copy(text = token, what = 'Token') {
     try {
-      await navigator.clipboard.writeText(token);
-      app.toast('Token copied.');
+      await navigator.clipboard.writeText(text);
+      app.toast(`${what} copied.`);
     } catch {
       app.toast('Could not copy. Select the token and copy it by hand.', 'error');
     }
@@ -80,6 +105,29 @@
 </script>
 
 <div class="inbox">
+  <section>
+    <h2>Drop folder</h2>
+    <p class="muted small">
+      Copy card files (PNG, JSON, CHARX or WebP) into this folder on the computer running RustyTavern and they are imported within a few seconds. A card you already have is matched instead of added twice; if it changed, the changes wait as an update on that character.
+    </p>
+    {#if dropFolder}
+      <div class="row">
+        <input readonly value={dropFolder} aria-label="Drop folder" onfocus={(e) => e.currentTarget.select()} />
+        <button onclick={() => copy(dropFolder!, 'Folder path')}>Copy</button>
+      </div>
+    {:else if items}
+      <p class="muted small">Your account name is not a plain folder name, so it has no drop folder.</p>
+    {/if}
+    <label class="small">
+      After a file is imported,
+      <select value={dropAfter} onchange={(e) => void app.setUserSetting(AFTER_KEY, e.currentTarget.value === 'delete' ? 'delete' : null)}>
+        <option value="move">move it to the imported folder inside</option>
+        <option value="delete">delete it</option>
+      </select>
+    </label>
+    <p class="muted small">Files that are not cards are left alone; a file too large to be a card goes to the failed folder.</p>
+  </section>
+
   <section>
     <h2>Send cards from a card site</h2>
     <p class="muted small">
@@ -100,7 +148,7 @@
         <p class="small"><b>Copy this token now.</b> It is shown only once. Anyone with it can add cards to your inbox, so keep it to your userscript.</p>
         <div class="row">
           <input readonly value={token} aria-label="Inbox token" onfocus={(e) => e.currentTarget.select()} />
-          <button onclick={copy}>Copy</button>
+          <button onclick={() => copy()}>Copy</button>
           <button onclick={() => (token = '')}>Done</button>
         </div>
       </div>
@@ -114,7 +162,7 @@
     {:else if !items}
       <p class="muted">Loading…</p>
     {:else if items.length === 0}
-      <p class="muted">Nothing yet. Cards sent with the userscript show up here.</p>
+      <p class="muted">Nothing yet. Cards sent with the userscript or dropped in the folder show up here.</p>
     {:else}
       <ul>
         {#each items as i (i.id)}
@@ -124,11 +172,16 @@
               <button class="link" onclick={() => app.open({ kind: 'character', id: i.character_id! })}>
                 {library.byId(i.character_id)?.name ?? i.remote_id}
               </button>
+            {:else if i.kind === 'drop'}
+              <span class="rid">{fileName(i)}</span>
             {:else}
               <a href={i.url} target="_blank" rel="noopener noreferrer" class="rid">{i.remote_id}</a>
             {/if}
+            {#if waiting(i)}
+              <button class="small" onclick={() => app.open({ kind: 'character', id: i.character_id! })} title={i.message ?? ''}>Review the update</button>
+            {/if}
             <span class="grow"></span>
-            <span class="status small" title={i.message ?? ''}>{STATUS[i.status] ?? i.status}{i.status === 'failed' && i.message ? `: ${i.message}` : ''}</span>
+            <span class="status small" title={i.message ?? ''}>{waiting(i) ? 'Matched; it changed' : (STATUS[i.status] ?? i.status)}{i.status === 'failed' && i.message ? `: ${i.message}` : ''}</span>
             <span class="muted small">{when(i.updated_at)}</span>
           </li>
         {/each}
