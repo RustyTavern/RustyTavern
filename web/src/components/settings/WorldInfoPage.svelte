@@ -8,6 +8,7 @@
   import { ApiError, CSRF_HEADER, http, newOpId, qs, responseError } from '../../lib/api/http';
   import { loreFocus } from '../../lib/library/loreFocus.svelte';
   import { ScopeSettings } from '../../lib/settings/scope.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
 
   interface Summary {
     id: number;
@@ -31,12 +32,18 @@
     data: { entries: Record<string, Entry> };
   }
 
-  const PLACES: { value: number; label: string }[] = [
-    { value: 0, label: 'Before the card' },
-    { value: 1, label: 'After the card' },
-    { value: 4, label: 'In the chat, at a depth' },
-  ];
-  const LOGIC = ['Any secondary key', 'Not all secondary keys', 'No secondary key', 'All secondary keys'];
+  const PLACES = [
+    { value: 0, label: 'settings.worldInfo.place.beforeCard' },
+    { value: 1, label: 'settings.worldInfo.place.afterCard' },
+    { value: 4, label: 'settings.worldInfo.place.atDepth' },
+  ] as const;
+  /** In SillyTavern's selectiveLogic order: the index is the stored value. */
+  const LOGIC = [
+    'settings.worldInfo.logic.anySecondary',
+    'settings.worldInfo.logic.notAllSecondary',
+    'settings.worldInfo.logic.noSecondary',
+    'settings.worldInfo.logic.allSecondary',
+  ] as const;
 
   const user = new ScopeSettings('user');
   let books = $state<Summary[]>([]);
@@ -71,7 +78,7 @@
   }
 
   async function open(id: number) {
-    if (dirty && !confirm('Discard the changes to this entry?')) return;
+    if (dirty && !confirm(t('settings.worldInfo.discardConfirm'))) return;
     try {
       book = await http.get<Book>(`/api/lorebooks/${id}`);
       entry = null;
@@ -86,7 +93,7 @@
     if (book?.id !== id || !book.data.entries[uid]) await open(id);
     if (book?.id !== id) return;
     const e = book.data.entries[uid];
-    if (!e) app.toast('That entry is no longer in this lorebook.', 'info');
+    if (!e) app.toast(t('settings.worldInfo.entryGone'), 'info');
     else if (entry?.uid !== e.uid) edit(e);
   }
 
@@ -109,7 +116,7 @@
         entry = null;
         dirty = false;
       },
-      what: () => (entry?.comment ? `The entry "${entry.comment}"` : 'This lorebook entry'),
+      what: () => (entry?.comment ? t('settings.worldInfo.unsavedNamed', { name: entry.comment }) : t('settings.worldInfo.unsaved')),
     });
     loadList();
     user.load();
@@ -139,7 +146,7 @@
     } catch (e) {
       if (e instanceof ApiError && e.code === 'conflict' && onConflict) return onConflict();
       if (e instanceof ApiError && e.code === 'conflict') {
-        app.toast('This lorebook was changed somewhere else. It has been reloaded; make your change again.', 'info');
+        app.toast(t('settings.worldInfo.conflict'), 'info');
         // An entry being edited keeps its unsaved text.
         book = await http.get<Book>(`/api/lorebooks/${book.id}`).catch(() => book);
       } else {
@@ -150,7 +157,7 @@
   }
 
   async function createBook() {
-    const name = prompt('Name for the new lorebook')?.trim();
+    const name = prompt(t('settings.worldInfo.newBookPrompt'))?.trim();
     if (!name) return;
     try {
       const b = await http.post<Book>('/api/lorebooks', { op_id: newOpId(), name });
@@ -171,13 +178,13 @@
 
   async function renameBook() {
     if (!book) return;
-    const name = prompt('New name', book.name)?.trim();
+    const name = prompt(t('settings.worldInfo.renamePrompt'), book.name)?.trim();
     if (!name || name === book.name) return;
     if (await update({ name })) book.name = name;
   }
 
   async function deleteBook(b: Summary) {
-    if (!confirm(`Move "${b.name}" to the trash?`)) return;
+    if (!confirm(t('settings.worldInfo.trashConfirm', { name: b.name }))) return;
     try {
       await http.post('/api/trash/delete', { op_id: newOpId(), kind: 'lorebook', id: b.id, base_rev: b.rev });
       if (active.includes(b.id)) await user.set('lorebooks', active.filter((x) => x !== b.id));
@@ -222,7 +229,7 @@
   }
 
   function edit(e: Entry) {
-    if (dirty && !confirm('Discard the changes to this entry?')) return;
+    if (dirty && !confirm(t('settings.worldInfo.discardConfirm'))) return;
     entry = structuredClone($state.snapshot(e)) as Entry;
     entryBase = structuredClone($state.snapshot(e)) as Entry;
     entryConflict = false;
@@ -255,8 +262,8 @@
     entryBase = structuredClone(e);
     entryConflict = false;
     dirty = false;
-    app.toast('Entry saved.', 'info', {
-      label: 'Undo',
+    app.toast(t('settings.worldInfo.entrySaved'), 'info', {
+      label: t('common.action.undo'),
       run: () => void (before ? putBack(before) : removeQuietly(uid)),
     });
     return true;
@@ -278,7 +285,7 @@
     if (await update({ upsert: { [uid]: old } })) {
       book.data.entries[uid] = old;
       if (entry?.uid === old.uid && !dirty) edit(old);
-      app.toast('Undone.');
+      app.toast(t('settings.worldInfo.undone'));
     }
   }
 
@@ -287,7 +294,7 @@
     if (await update({ delete: [uid] })) {
       delete book.data.entries[uid];
       if (String(entry?.uid) === uid && !dirty) entry = null;
-      app.toast('Undone.');
+      app.toast(t('settings.worldInfo.undone'));
     }
   }
 
@@ -300,7 +307,10 @@
         entry = null;
         dirty = false;
       }
-      app.toast(`Deleted "${old.comment || keys(old.key).join(', ') || old.uid}".`, 'info', { label: 'Undo', run: () => void putBack(old) });
+      app.toast(t('settings.worldInfo.deleted', { name: old.comment || keys(old.key).join(', ') || old.uid }), 'info', {
+        label: t('common.action.undo'),
+        run: () => void putBack(old),
+      });
     }
   }
 
@@ -318,26 +328,26 @@
 </script>
 
 <div class="wi">
-  <h1>World Info</h1>
-  <p class="muted">Lorebooks add facts to the prompt when their keywords come up. Books turned on here apply to every chat; characters can also bring their own.</p>
+  <h1>{t('settings.worldInfo.title')}</h1>
+  <p class="muted">{t('settings.worldInfo.intro')}</p>
 
   <section>
     <ul>
       {#each books as b (b.id)}
         <li class={{ on: book?.id === b.id }}>
-          <label class="check" title="Use in every chat"><input type="checkbox" checked={active.includes(b.id)} onchange={(e) => toggleActive(b.id, e.currentTarget.checked)} /></label>
+          <label class="check" title={t('settings.worldInfo.useEverywhere')}><input type="checkbox" checked={active.includes(b.id)} onchange={(e) => toggleActive(b.id, e.currentTarget.checked)} /></label>
           <button class="link" onclick={() => open(b.id)}>{b.name}</button>
-          <span class="muted small">{b.entries} {b.entries === 1 ? 'entry' : 'entries'}{b.priority ? `, priority ${b.priority}` : ''}</span>
+          <span class="muted small">{b.priority ? t('settings.worldInfo.entriesPriority', { count: b.entries, priority: b.priority }) : t('settings.worldInfo.entries', { count: b.entries })}</span>
           <span class="grow"></span>
-          <a href={`/api/lorebooks/${b.id}/export`} download>Export</a>
-          <button class="danger" onclick={() => deleteBook(b)}>Delete</button>
+          <a href={`/api/lorebooks/${b.id}/export`} download>{t('settings.worldInfo.export')}</a>
+          <button class="danger" onclick={() => deleteBook(b)}>{t('common.action.delete')}</button>
         </li>
       {/each}
     </ul>
-    {#if books.length === 0}<p class="muted">No lorebooks yet.</p>{/if}
+    {#if books.length === 0}<p class="muted">{t('settings.worldInfo.noBooks')}</p>{/if}
     <div class="row">
-      <button onclick={createBook}>New lorebook</button>
-      <label class="file">Import JSON… <input type="file" accept=".json,application/json" onchange={(e) => importFile(e.currentTarget.files?.[0])} /></label>
+      <button onclick={createBook}>{t('settings.worldInfo.newBook')}</button>
+      <label class="file">{t('settings.worldInfo.importJson')} <input type="file" accept=".json,application/json" onchange={(e) => importFile(e.currentTarget.files?.[0])} /></label>
     </div>
   </section>
 
@@ -345,77 +355,77 @@
     <section class="book">
       <div class="row">
         <h2>{book.name}</h2>
-        <button onclick={renameBook}>Rename</button>
-        <label class="priority" title="When the lore budget runs short, books with a higher priority keep their entries first.">
-          Priority
+        <button onclick={renameBook}>{t('settings.worldInfo.rename')}</button>
+        <label class="priority" title={t('settings.worldInfo.priorityHelp')}>
+          {t('settings.worldInfo.priority')}
           <input type="number" step="1" value={book.priority} onchange={(e) => setPriority(e.currentTarget.value)} />
         </label>
         <span class="grow"></span>
-        <input placeholder="Search entries" bind:value={filter} />
-        <button onclick={newEntry}>Add entry</button>
+        <input placeholder={t('settings.worldInfo.searchEntries')} bind:value={filter} />
+        <button onclick={newEntry}>{t('settings.worldInfo.addEntry')}</button>
       </div>
       <div class="split">
         <ul class="entries">
           {#each entries as e (e.uid)}
             <li class={{ on: entry?.uid === e.uid, off: !!e.disable }}>
               <button class="link" onclick={() => edit(e)}>
-                <b>{e.comment || keys(e.key).slice(0, 3).join(', ') || `Entry ${e.uid}`}</b>
-                {#if e.constant}<span class="tag">always</span>{/if}
+                <b>{e.comment || keys(e.key).slice(0, 3).join(', ') || t('settings.worldInfo.entryNumber', { uid: e.uid })}</b>
+                {#if e.constant}<span class="tag">{t('settings.worldInfo.always')}</span>{/if}
                 <span class="muted small">{keys(e.key).join(', ')}</span>
               </button>
             </li>
           {/each}
-          {#if entries.length === 0}<li class="muted">No entries{filter ? ' match' : ''}.</li>{/if}
+          {#if entries.length === 0}<li class="muted">{filter ? t('settings.worldInfo.noMatch') : t('settings.worldInfo.noEntries')}</li>{/if}
         </ul>
 
         {#if entry}
           <div class="editor">
             {#if entryConflict}
               <div class="notice" role="alert">
-                <p>This entry was also changed somewhere else. Your text is shown here; save again to keep yours, or take the other version.</p>
+                <p>{t('settings.worldInfo.entryConflict')}</p>
                 <div class="row">
-                  <button onclick={() => saveEntry()}>Keep mine</button>
-                  <button onclick={takeTheirsEntry}>Take the other version</button>
+                  <button onclick={() => saveEntry()}>{t('settings.worldInfo.keepMine')}</button>
+                  <button onclick={takeTheirsEntry}>{t('settings.worldInfo.takeTheirs')}</button>
                 </div>
               </div>
             {/if}
-            <label><span>Title (for you)</span><input value={entry.comment ?? ''} oninput={(e) => setField('comment', e.currentTarget.value)} /></label>
-            <label><span>Keywords, separated by commas</span><input value={keys(entry.key).join(', ')} onchange={(e) => setKeys('key', e.currentTarget.value)} /></label>
-            <label><span>Text added to the prompt</span><textarea rows="7" value={entry.content ?? ''} oninput={(e) => setField('content', e.currentTarget.value)}></textarea></label>
+            <label><span>{t('settings.worldInfo.entryTitle')}</span><input value={entry.comment ?? ''} oninput={(e) => setField('comment', e.currentTarget.value)} /></label>
+            <label><span>{t('settings.worldInfo.keywords')}</span><input value={keys(entry.key).join(', ')} onchange={(e) => setKeys('key', e.currentTarget.value)} /></label>
+            <label><span>{t('settings.worldInfo.content')}</span><textarea rows="7" value={entry.content ?? ''} oninput={(e) => setField('content', e.currentTarget.value)}></textarea></label>
             <div class="grid">
-              <label class="check"><input type="checkbox" checked={!!entry.constant} onchange={(e) => setField('constant', e.currentTarget.checked)} /> Always on</label>
-              <label class="check"><input type="checkbox" checked={!entry.disable} onchange={(e) => setField('disable', !e.currentTarget.checked)} /> Enabled</label>
-              <label><span>Placement</span>
+              <label class="check"><input type="checkbox" checked={!!entry.constant} onchange={(e) => setField('constant', e.currentTarget.checked)} /> {t('settings.worldInfo.alwaysOn')}</label>
+              <label class="check"><input type="checkbox" checked={!entry.disable} onchange={(e) => setField('disable', !e.currentTarget.checked)} /> {t('settings.worldInfo.enabled')}</label>
+              <label><span>{t('settings.worldInfo.placement')}</span>
                 <select value={Number(entry.position ?? 0)} onchange={(e) => setField('position', Number(e.currentTarget.value))}>
-                  {#each PLACES as p (p.value)}<option value={p.value}>{p.label}</option>{/each}
+                  {#each PLACES as p (p.value)}<option value={p.value}>{t(p.label)}</option>{/each}
                 </select>
               </label>
               {#if Number(entry.position) === 4}
-                <label><span>Depth (messages from the end)</span><input type="number" min="0" max="1000" value={Number(entry.depth ?? 4)} onchange={(e) => setField('depth', Number(e.currentTarget.value))} /></label>
+                <label><span>{t('settings.worldInfo.depth')}</span><input type="number" min="0" max="1000" value={Number(entry.depth ?? 4)} onchange={(e) => setField('depth', Number(e.currentTarget.value))} /></label>
               {/if}
-              <label><span>Order (higher wins the budget)</span><input type="number" value={Number(entry.order ?? 100)} onchange={(e) => setField('order', Number(e.currentTarget.value))} /></label>
-              <label><span>Chance (%)</span><input type="number" min="0" max="100" value={Number(entry.probability ?? 100)} onchange={(e) => { setField('probability', Number(e.currentTarget.value)); setField('useProbability', true); }} /></label>
+              <label><span>{t('settings.worldInfo.order')}</span><input type="number" value={Number(entry.order ?? 100)} onchange={(e) => setField('order', Number(e.currentTarget.value))} /></label>
+              <label><span>{t('settings.worldInfo.chance')}</span><input type="number" min="0" max="100" value={Number(entry.probability ?? 100)} onchange={(e) => { setField('probability', Number(e.currentTarget.value)); setField('useProbability', true); }} /></label>
             </div>
             <details>
-              <summary>Secondary keywords and matching</summary>
+              <summary>{t('settings.worldInfo.matching')}</summary>
               <div class="grid">
-                <label><span>Secondary keywords</span><input value={keys(entry.keysecondary).join(', ')} onchange={(e) => setKeys('keysecondary', e.currentTarget.value)} /></label>
-                <label><span>Needs</span>
+                <label><span>{t('settings.worldInfo.secondary')}</span><input value={keys(entry.keysecondary).join(', ')} onchange={(e) => setKeys('keysecondary', e.currentTarget.value)} /></label>
+                <label><span>{t('settings.worldInfo.needs')}</span>
                   <select value={Number(entry.selectiveLogic ?? 0)} onchange={(e) => { setField('selectiveLogic', Number(e.currentTarget.value)); setField('selective', true); }}>
-                    {#each LOGIC as l, i (i)}<option value={i}>{l}</option>{/each}
+                    {#each LOGIC as l, i (i)}<option value={i}>{t(l)}</option>{/each}
                   </select>
                 </label>
-                <label class="check"><input type="checkbox" checked={!!entry.caseSensitive} onchange={(e) => setField('caseSensitive', e.currentTarget.checked)} /> Match case</label>
-                <label class="check"><input type="checkbox" checked={entry.matchWholeWords !== false} onchange={(e) => setField('matchWholeWords', e.currentTarget.checked)} /> Whole words only</label>
-                <label class="check"><input type="checkbox" checked={!!entry.excludeRecursion} onchange={(e) => setField('excludeRecursion', e.currentTarget.checked)} /> Not triggered by other entries</label>
-                <label class="check"><input type="checkbox" checked={!!entry.preventRecursion} onchange={(e) => setField('preventRecursion', e.currentTarget.checked)} /> Does not trigger other entries</label>
+                <label class="check"><input type="checkbox" checked={!!entry.caseSensitive} onchange={(e) => setField('caseSensitive', e.currentTarget.checked)} /> {t('settings.worldInfo.matchCase')}</label>
+                <label class="check"><input type="checkbox" checked={entry.matchWholeWords !== false} onchange={(e) => setField('matchWholeWords', e.currentTarget.checked)} /> {t('settings.worldInfo.wholeWords')}</label>
+                <label class="check"><input type="checkbox" checked={!!entry.excludeRecursion} onchange={(e) => setField('excludeRecursion', e.currentTarget.checked)} /> {t('settings.worldInfo.excludeRecursion')}</label>
+                <label class="check"><input type="checkbox" checked={!!entry.preventRecursion} onchange={(e) => setField('preventRecursion', e.currentTarget.checked)} /> {t('settings.worldInfo.preventRecursion')}</label>
               </div>
             </details>
             <div class="row">
-              <button onclick={() => saveEntry()} disabled={!dirty}>Save entry</button>
-              <button onclick={() => { if (!dirty || confirm('Discard the changes to this entry?')) { entry = null; dirty = false; } }}>Close</button>
+              <button onclick={() => saveEntry()} disabled={!dirty}>{t('settings.worldInfo.saveEntry')}</button>
+              <button onclick={() => { if (!dirty || confirm(t('settings.worldInfo.discardConfirm'))) { entry = null; dirty = false; } }}>{t('common.action.close')}</button>
               <span class="grow"></span>
-              {#if book.data.entries[String(entry.uid)]}<button class="danger" onclick={() => entry && deleteEntry(entry)}>Delete entry</button>{/if}
+              {#if book.data.entries[String(entry.uid)]}<button class="danger" onclick={() => entry && deleteEntry(entry)}>{t('settings.worldInfo.deleteEntry')}</button>{/if}
             </div>
           </div>
         {/if}
