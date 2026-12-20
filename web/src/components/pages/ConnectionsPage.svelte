@@ -3,9 +3,11 @@
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http, newOpId } from '../../lib/api/http';
-  import type { ApproveEndpoint, BackendKind, Caps, Connection, CreateConnection, ProbeConnection, Probed, TrashTarget, UpdateConnection } from '../../lib/api/types';
+  import type { ApproveEndpoint, BackendKind, Connection, ProbeConnection, Probed, TrashTarget, UpdateConnection } from '../../lib/api/types';
   import ModelPicker from '../ui/ModelPicker.svelte';
-  import { BACKEND_NAMES, isOpenAiFamily } from '../../lib/api/backends';
+  import AddConnectionDialog from './AddConnectionDialog.svelte';
+  import { isOpenAiFamily } from '../../lib/api/backends';
+  import { capsSummary as summary, createBody, defaultModel } from '../../lib/connections/add';
 
   let list = $state<Connection[]>([]);
   let url = $state('');
@@ -20,6 +22,7 @@
   /** An address the server needs approved before it will contact it. */
   let needsApproval = $state<string | null>(null);
   let busy = $state(false);
+  let urlInput: HTMLInputElement | undefined = $state();
 
   const chosen = $derived(app.userSettings['connection']?.value as number | undefined);
 
@@ -43,18 +46,22 @@
   let kindHint = $state<BackendKind | null>(null);
 
   async function probe(e?: SubmitEvent) {
-    if (e) kindHint = null;
     e?.preventDefault();
+    // A new check starts over. Checking again as the other API style keeps the
+    // open dialog, and its focus, until the answer replaces what it shows.
+    if (e) {
+      kindHint = null;
+      probed = null;
+    }
     busy = true;
     error = '';
     needsApproval = null;
-    probed = null;
     try {
       const body: ProbeConnection = { url };
       if (apiKey.trim()) body.api_key = apiKey.trim();
       if (kindHint) body.kind = kindHint;
       probed = await http.post<Probed>('/api/connections/probe', body);
-      model = probed.caps.model ?? probed.caps.models?.[0] ?? '';
+      model = defaultModel(probed.caps);
     } catch (err) {
       fail(err);
     } finally {
@@ -76,11 +83,7 @@
   async function add() {
     busy = true;
     error = '';
-    const body: CreateConnection = { op_id: newOpId(), url: probed?.base_url ?? url };
-    if (name.trim()) body.name = name.trim();
-    if (model) body.model = model;
-    if (apiKey.trim()) body.api_key = apiKey.trim();
-    if (probed) body.kind = probed.caps.kind;
+    const body = createBody(newOpId(), { url, name, model, apiKey }, probed);
     try {
       const c = await http.post<Connection>('/api/connections', body);
       if (list.length === 0 || chosen === undefined) await app.setUserSetting('connection', c.id);
@@ -90,11 +93,21 @@
       kindHint = null;
       probed = null;
       await load();
+      app.toast(`${c.name} was added.`);
     } catch (err) {
       fail(err);
+      // The Approve button is on the page, behind the dialog.
+      if (needsApproval) probed = null;
     } finally {
       busy = false;
     }
+  }
+
+  /** Cancel keeps the address and key so the server can be checked again. */
+  function cancelAdd() {
+    probed = null;
+    name = '';
+    error = '';
   }
 
   async function refresh(c: Connection) {
@@ -152,14 +165,6 @@
       app.toast(errText(err), 'error');
     }
   }
-
-  function summary(c: Caps): string {
-    const bits = [BACKEND_NAMES[c.kind] ?? c.kind];
-    if (c.model) bits.push(c.model);
-    if (c.context_length) bits.push(`${c.context_length.toLocaleString()} tokens of context`);
-    if (!c.can_stream) bits.push('no streaming');
-    return bits.join(' · ');
-  }
 </script>
 
 <div class="cn">
@@ -169,48 +174,32 @@
   </p>
 
   <form onsubmit={probe}>
-    <input type="url" placeholder="http://127.0.0.1:5001" bind:value={url} required aria-label="Server address" />
+    <input bind:this={urlInput} type="url" placeholder="http://127.0.0.1:5001" bind:value={url} required aria-label="Server address" />
     <input type="password" placeholder="API key (if the service needs one)" bind:value={apiKey} autocomplete="off" aria-label="API key" />
     <button disabled={busy}>{busy && !probed ? 'Checking…' : 'Check'}</button>
   </form>
   <p class="muted small">Keys are stored on this server and never shown again. A key is only sent over https, or over http to this computer or your local network.</p>
-  {#if error}
+  {#if error && !probed}
     <p class="error" role="alert">
       {error}
       {#if needsApproval}<button class="primary" onclick={approve}>Approve {needsApproval}</button>{/if}
     </p>
   {/if}
   {#if probed}
-    <div class="found">
-      <div>Found <b>{summary(probed.caps)}</b> at <code>{probed.base_url}</code>.</div>
-      {#if isOpenAiFamily(probed.caps.kind)}
-        <label class="small">
-          <input
-            type="checkbox"
-            checked={probed.caps.kind === 'openai_chat'}
-            disabled={busy}
-            onchange={(e) => {
-              kindHint = e.currentTarget.checked ? 'openai_chat' : 'openai';
-              void probe();
-            }}
-          />
-          Use chat completions. Most hosted models (OpenRouter, OpenAI) are made for chat; text completion gives full control of the prompt format.
-        </label>
-      {/if}
-      <div class="row">
-        {#if probed.caps.models?.length}
-          {#if probed.caps.models.length > 12}
-            <ModelPicker models={probed.caps.models} value={model} label="Model" onpick={(m) => (model = m)} />
-          {:else}
-            <select bind:value={model} aria-label="Model">
-              {#each probed.caps.models as m (m)}<option value={m}>{m}</option>{/each}
-            </select>
-          {/if}
-        {/if}
-        <input placeholder="Name (optional)" bind:value={name} aria-label="Connection name" />
-        <button class="primary" onclick={add} disabled={busy}>Add connection</button>
-      </div>
-    </div>
+    <AddConnectionDialog
+      {probed}
+      bind:model
+      bind:name
+      {busy}
+      {error}
+      onadd={add}
+      onclose={cancelAdd}
+      returnFocus={() => urlInput}
+      onstyle={(k) => {
+        kindHint = k;
+        void probe();
+      }}
+    />
   {/if}
 
   <ul>
@@ -273,7 +262,6 @@
   h1 { margin: 0 0 4px; font-size: 22px; }
   form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 12px 0; }
   form input { flex: 1; min-width: 220px; }
-  .found { background: var(--panel); border-radius: 8px; padding: 10px; display: grid; gap: 8px; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .error { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   ul { list-style: none; padding: 0; display: grid; gap: 6px; margin-top: 14px; }
