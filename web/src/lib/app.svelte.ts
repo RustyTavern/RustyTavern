@@ -30,6 +30,7 @@ import { library, type TagRuleEvent } from './library/library.svelte';
 import { EventClient, type ConnState } from './sync/events';
 import { outbox } from './sync/outbox';
 import * as tabs from './tabs';
+import { Guards, type LeaveChoice } from './ui/leave';
 
 export type Phase = 'starting' | 'login' | 'ready' | 'offline';
 export type TabMode = 'in_app' | 'browser';
@@ -391,8 +392,33 @@ class App {
     this.saveTabs();
   }
 
-  close(idx: number): void {
-    tabs.close(this.tabSet, idx);
+  /** Editors with unsaved changes, by tab key. */
+  readonly guards = new Guards();
+  /** The open "save, discard or keep editing?" question. */
+  leaving = $state<{ what: string; answer: (c: LeaveChoice) => void } | null>(null);
+
+  private askLeave(what: string): Promise<LeaveChoice> {
+    this.leaving?.answer('stay');
+    return new Promise((resolve) => {
+      this.leaving = {
+        what,
+        answer: (c) => {
+          this.leaving = null;
+          resolve(c);
+        },
+      };
+    });
+  }
+
+  /** Closes a tab; an editor with unsaved changes asks first. */
+  async close(idx: number): Promise<void> {
+    const t = this.tabSet.tabs[idx];
+    if (!t) return;
+    if (!(await this.guards.mayLeave(tabs.tabKey(t), (w) => this.askLeave(w)))) return;
+    // The tab may have moved while the question was open.
+    const now = this.tabSet.tabs.findIndex((x) => tabs.tabKey(x) === tabs.tabKey(t));
+    if (now < 0) return;
+    tabs.close(this.tabSet, now);
     this.saveTabs();
   }
 

@@ -70,6 +70,12 @@ struct Args {
     #[arg(long, env = "RUSTYTAVERN_HEADLESS", value_parser = clap::builder::FalseyValueParser::new())]
     headless: bool,
 
+    /// Start in safe mode: extensions and custom CSS stay off, so a
+    /// setting that broke the app can be undone. Turns on by itself after
+    /// three starts in a row that never finished loading.
+    #[arg(long, env = "RUSTYTAVERN_SAFE_MODE", value_parser = clap::builder::FalseyValueParser::new())]
+    safe_mode: bool,
+
     #[cfg(feature = "desktop")]
     #[command(flatten)]
     window: desktop::WindowArgs,
@@ -125,6 +131,13 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .build()
         .context("could not start the async runtime")?;
+    // Counted before the database opens, so a start that fails there
+    // still counts toward safe mode. Commands are not starts.
+    let safe = if args.command.is_none() {
+        rt_server::safemode::SafeMode::begin(&args.data_dir, args.safe_mode)
+    } else {
+        Default::default()
+    };
     let store = Store::open(&args.data_dir)
         .with_context(|| format!("could not open the database in {}", args.data_dir.display()))?;
 
@@ -148,10 +161,10 @@ fn main() -> anyhow::Result<()> {
                  the https:// address in a browser, or keep the window and put Tailscale Serve \
                  or a reverse proxy in front (docs/https.md)."
             );
-            desktop::run(&rt, store, &listen, &args.data_dir, args.window)
+            desktop::run(&rt, store, &listen, &args.data_dir, args.window, safe)
         }
         None => rt.block_on(async {
-            let server = Server::bind(store, &listen).await?;
+            let server = Server::bind(store, &listen, safe).await?;
             server
                 .serve(async {
                     let _ = tokio::signal::ctrl_c().await;
@@ -183,13 +196,25 @@ enum Bound {
 }
 
 impl Server {
-    async fn bind(store: Store, listen: &Listen) -> anyhow::Result<Server> {
+    async fn bind(
+        store: Store,
+        listen: &Listen,
+        safe: rt_server::safemode::SafeMode,
+    ) -> anyhow::Result<Server> {
         let transport = Transport {
             tls: listen.tls.is_some(),
             trust_proxy: listen.trust_proxy,
         };
         let mode = AuthMode::for_listener(listen.host, transport);
         auth::prepare(&store, mode).await?;
+        // Something to go back to if a setting changed in this run breaks
+        // the app.
+        store
+            .write(Durability::Full, |tx| {
+                rt_store::settings_snapshots::take_all(tx, rt_store::settings_snapshots::START)
+            })
+            .await
+            .context("could not snapshot settings")?;
         // Read the certificate before taking the port, so a bad file is the
         // error the user sees.
         let tls = match &listen.tls {
@@ -216,6 +241,7 @@ impl Server {
         );
         let mut state = AppState::new(store, mode);
         state.transport = transport;
+        state.safe = safe;
         Ok(Server { listener, state })
     }
 
@@ -239,12 +265,16 @@ impl Server {
         rt_server::drop::spawn_watcher(self.state.clone());
         rt_server::jsonl::spawn_writer(self.state.clone());
         rt_server::search::spawn_indexer(self.state.clone());
+        rt_server::safemode::spawn_quiet_start(self.state.safe.clone());
+        let safe = self.state.safe.clone();
         let app = router(self.state);
         match self.listener {
             Bound::Plain(l) => axum::serve(l, app).with_graceful_shutdown(shutdown).await,
             Bound::Tls(l) => axum::serve(l, app).with_graceful_shutdown(shutdown).await,
         }
-        .context("server stopped with an error")
+        .context("server stopped with an error")?;
+        safe.ran_cleanly();
+        Ok(())
     }
 }
 

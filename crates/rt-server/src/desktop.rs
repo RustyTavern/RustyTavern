@@ -42,8 +42,9 @@ pub fn run(
     listen: &Listen,
     data_dir: &Path,
     args: WindowArgs,
+    safe: rt_server::safemode::SafeMode,
 ) -> anyhow::Result<()> {
-    let server = rt.block_on(Server::bind(store, listen))?;
+    let server = rt.block_on(Server::bind(store, listen, safe))?;
     let url = window_url(server.local_addr()?);
     let quit = QuitHandle::new();
 

@@ -23,6 +23,7 @@
     personas: 'Personas',
     search: 'Search',
     cleanup: 'Clean up',
+    admin: 'Admin',
   };
 
   function title(t: TabTarget): string {
