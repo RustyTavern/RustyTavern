@@ -8,6 +8,7 @@
   import Composer from './Composer.svelte';
   import MessageBody from './MessageBody.svelte';
   import MessageRow from './MessageRow.svelte';
+  import MembersPanel from './MembersPanel.svelte';
   import PromptInspector from './PromptInspector.svelte';
   import TypingIndicator from './TypingIndicator.svelte';
 
@@ -33,6 +34,15 @@
   const gen = $derived(chat.gen);
 
   let inspecting = $state(false);
+  let showMembers = $state(false);
+  /** In a group: write the next message as this member instead of as you. */
+  let writeAs = $state<number | null>(null);
+  const group = $derived(chat.kind === 'group');
+  const speakers = $derived(chat.activeMembers.filter((m) => !m.muted));
+
+  $effect(() => {
+    if (active && group) void chat.loadSettings();
+  });
 
   async function ask(kind: 'new' | 'swipe' | 'continue' | 'impersonate', target?: number, prompt?: string) {
     chat.genError = null;
@@ -54,6 +64,11 @@
   }
 
   function send(text: string) {
+    if (writeAs !== null) {
+      chat.sendAs(writeAs, text).catch((e: unknown) => app.toast(errText(e), 'error'));
+      list?.scrollToBottom();
+      return;
+    }
     void chat.send(text);
     list?.scrollToBottom();
   }
@@ -64,6 +79,12 @@
 </script>
 
 <div class="chat">
+  <div class="bar">
+    <span class="title">{chat.activeMembers.map((m) => m.name).join(", ")}</span>
+    <button class="icon" onclick={() => (showMembers = true)} aria-label="Characters in this chat">
+      {group ? `${chat.activeMembers.length} members` : 'Characters'}
+    </button>
+  </div>
   {#if chat.error}
     <div class="banner err" role="alert">
       {chat.error}
@@ -114,13 +135,6 @@
               {#if queue.ahead(gen) > 0}<button class="icon" onclick={() => queue.move(gen)}>Run next</button>{/if}
             </div>
           {/if}
-          {#if chat.genError}
-            <div class="gen-error error" role="alert">
-              {chat.genError}
-              {#if /connection/i.test(chat.genError)}<button onclick={() => app.open({ kind: 'connections' })}>Open Connections</button>{/if}
-              <button class="icon" aria-label="Dismiss" onclick={() => (chat.genError = null)}>✕</button>
-            </div>
-          {/if}
           {#if chat.messages[chat.messages.length - 1]?.status === 'interrupted'}
             <div class="interrupted">
               The last reply was cut off when the server stopped.
@@ -141,8 +155,34 @@
        phone keyboard does not cover the edit box (UI-12). -->
   {#if editingId === null}
     <div class="composer-wrap">
+      {#if chat.genError}
+        <div class="gen-error error" role="alert">
+          {chat.genError}
+          {#if /connection/i.test(chat.genError)}<button onclick={() => app.open({ kind: 'connections' })}>Open Connections</button>{/if}
+          <button class="icon" aria-label="Dismiss" onclick={() => (chat.genError = null)}>✕</button>
+        </div>
+      {/if}
+      {#if group}
+        <div class="speakers" aria-label="Group controls">
+          <span class="muted">Next reply from</span>
+          {#each speakers as m (m.character_id)}
+            <button class="chip" disabled={!!gen} onclick={() => ask('new', m.character_id)} title="Ask {m.name} to reply">{m.name}</button>
+          {/each}
+          <span class="spacer"></span>
+          <label class="muted">Write as
+            <select bind:value={writeAs} aria-label="Write the next message as">
+              <option value={null}>You</option>
+              {#each chat.activeMembers as m (m.character_id)}<option value={m.character_id}>{m.name}</option>{/each}
+            </select>
+          </label>
+        </div>
+      {/if}
       <Composer chatId={id} draftKey={`chat:${id}`} onsend={send} ongenerate={(k) => ask(k)} onstop={stop} oninspect={() => (inspecting = true)} busy={!!gen} />
     </div>
+  {/if}
+
+  {#if showMembers}
+    <MembersPanel {chat} onclose={() => (showMembers = false)} />
   {/if}
 
   {#if inspecting}
@@ -182,6 +222,11 @@
   .interrupted { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 14px; color: var(--quote); font-size: 13px; }
   .older { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); font-size: 12px; background: var(--panel); padding: 2px 10px; border-radius: 10px; }
   .jump { position: absolute; right: 14px; bottom: 12px; border-radius: 50%; width: 40px; height: 40px; padding: 0; box-shadow: 0 2px 10px rgb(0 0 0 / 0.4); }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-bottom: 1px solid var(--border); font-size: 13px; flex: none; }
+  .bar .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .speakers { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 6px 8px 0; font-size: 13px; border-top: 1px solid var(--border); background: var(--bg-2); }
+  .speakers .spacer { flex: 1; }
+  .chip { border-radius: 14px; padding: 2px 10px; font-size: 13px; }
   .composer-wrap { flex: none; padding-bottom: var(--safe-b); }
   :global(.kb-open) .composer-wrap { padding-bottom: 0; }
   .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 30; padding: 12px; }

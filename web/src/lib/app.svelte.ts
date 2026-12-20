@@ -207,6 +207,8 @@ class App {
         if (p.scope === 'user') {
           if (p.value === null) delete this.userSettings[p.key];
           else this.userSettings[p.key] = { value: p.value, rev: p.rev };
+        } else if (p.scope.startsWith('chat:')) {
+          knownChat(Number(p.scope.slice(5)))?.applySetting(p.key, p.value, p.rev);
         }
         break;
       }
@@ -248,6 +250,10 @@ class App {
     if (rev !== undefined) s.rev = rev;
     s.updated_at = Math.floor(Date.now() / 1000);
     if (p.op === 'renamed') s.title = p.title;
+    if (p.op === 'members_changed') {
+      s.members = p.members.filter((m) => m.left_at_message_id === null).map((m) => m.name);
+      if (s.members.length > 1) s.kind = 'group';
+    }
     const preview = (m: Message) => (m.parts.find((x) => x.kind === 'text')?.content ?? '').slice(0, 120);
     if (p.op === 'message_added') {
       s.message_count += 1;
