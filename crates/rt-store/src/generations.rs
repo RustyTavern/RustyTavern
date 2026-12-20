@@ -635,8 +635,12 @@ pub struct HistoryTurn {
 
 /// The visible path from the root through `upto`, oldest first.
 pub fn history(conn: &Connection, chat_id: i64, upto: Option<i64>) -> Result<Vec<HistoryTurn>> {
-    let tree = Tree::load(conn, chat_id)?;
-    let ids = tree.path(upto);
+    let mut ids = Vec::new();
+    conv::walk_up(conn, chat_id, upto, |id| {
+        ids.push(id);
+        true
+    })?;
+    ids.reverse();
     let mut stmt = conn.prepare_cached(
         "SELECT author_kind, author_id, author_name, hidden, active_swipe FROM messages
          WHERE id = ?1",
@@ -668,8 +672,7 @@ pub fn history(conn: &Connection, chat_id: i64, upto: Option<i64>) -> Result<Vec
 pub fn history_end(conn: &Connection, g: &GenView) -> Result<Option<i64>> {
     match (g.kind, g.message_id) {
         (GenKind::New | GenKind::Swipe | GenKind::Continue, Some(m)) => {
-            let tree = Tree::load(conn, g.chat_id)?;
-            Ok(tree.live_parent(m))
+            conv::live_parent_of(conn, m)
         }
         _ => Ok(conv::chat_row(conn, g.user_id, g.chat_id)?.head),
     }

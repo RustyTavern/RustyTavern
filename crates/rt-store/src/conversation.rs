@@ -306,7 +306,9 @@ impl Tree {
     }
 
     /// Live messages that would show in `id`'s place: the live children of
-    /// its live parent, looking through deleted messages in between.
+    /// its live parent, looking through deleted messages in between. Kept
+    /// as the reference `siblings_of` is tested against.
+    #[cfg(test)]
     fn live_children(&self, parent: Option<i64>) -> Vec<i64> {
         let mut out = Vec::new();
         let mut stack: Vec<i64> = self.children.get(&parent).cloned().unwrap_or_default();
@@ -321,6 +323,7 @@ impl Tree {
         out
     }
 
+    #[cfg(test)]
     fn siblings(&self, id: i64) -> (i64, i64) {
         let list = self.live_children(self.live_parent(id));
         let index = list.iter().position(|x| *x == id).unwrap_or(0);
@@ -346,7 +349,81 @@ impl Tree {
     }
 }
 
-fn load_messages(conn: &Connection, ids: &[i64], tree: &Tree) -> Result<Vec<MessageView>> {
+/// The nearest live ancestor of `id`, read by walking up its rows.
+pub(crate) fn live_parent_of(conn: &Connection, id: i64) -> Result<Option<i64>> {
+    Ok(conn
+        .prepare_cached(
+            "WITH RECURSIVE up(id, parent_id, dead) AS (
+                 SELECT p.id, p.parent_id, p.deleted_at IS NOT NULL
+                 FROM messages c JOIN messages p ON p.id = c.parent_id WHERE c.id = ?1
+                 UNION ALL
+                 SELECT m.id, m.parent_id, m.deleted_at IS NOT NULL
+                 FROM messages m JOIN up ON m.id = up.parent_id WHERE up.dead
+             )
+             SELECT id FROM up WHERE NOT dead LIMIT 1",
+        )?
+        .query_row(params![id], |r| r.get(0))
+        .optional()?)
+}
+
+/// How many live messages share `id`'s place, and its position among them,
+/// read from the rows around it instead of the whole chat's tree: walk up
+/// to the nearest live parent, then down through deleted children.
+fn siblings_of(conn: &Connection, chat_id: i64, id: i64) -> Result<(i64, i64)> {
+    let live_parent = live_parent_of(conn, id)?;
+    let mut st = conn.prepare_cached(
+        "WITH RECURSIVE k(id, dead) AS (
+             SELECT id, deleted_at IS NOT NULL FROM messages
+             WHERE chat_id = ?1 AND parent_id IS ?2
+             UNION ALL
+             SELECT m.id, m.deleted_at IS NOT NULL
+             FROM messages m JOIN k ON m.parent_id = k.id WHERE k.dead
+         )
+         SELECT id FROM k WHERE NOT dead ORDER BY id",
+    )?;
+    let list: Vec<i64> = st
+        .query_map(params![chat_id, live_parent], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let index = list.iter().position(|x| *x == id).unwrap_or(0);
+    Ok((list.len().max(1) as i64, index as i64))
+}
+
+/// Live ids on the branch that ends at `head`, newest first, read lazily:
+/// only as many rows as the caller consumes are visited.
+pub(crate) fn walk_up(
+    conn: &Connection,
+    chat_id: i64,
+    head: Option<i64>,
+    mut visit: impl FnMut(i64) -> bool,
+) -> Result<()> {
+    let Some(head) = head else { return Ok(()) };
+    let mut st = conn.prepare_cached(
+        "WITH RECURSIVE up(id, parent_id, dead) AS (
+             SELECT id, parent_id, deleted_at IS NOT NULL FROM messages
+             WHERE id = ?1 AND chat_id = ?2
+             UNION ALL
+             SELECT m.id, m.parent_id, m.deleted_at IS NOT NULL
+             FROM messages m JOIN up ON m.id = up.parent_id
+         )
+         SELECT id, dead FROM up",
+    )?;
+    let mut rows = st.query(params![head, chat_id])?;
+    while let Some(r) = rows.next()? {
+        let dead: bool = r.get(1)?;
+        if !dead && !visit(r.get(0)?) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+type Siblings<'a> = dyn FnMut(&Connection, i64) -> Result<(i64, i64)> + 'a;
+
+fn load_messages(
+    conn: &Connection,
+    ids: &[i64],
+    siblings: &mut Siblings<'_>,
+) -> Result<Vec<MessageView>> {
     let mut out = Vec::with_capacity(ids.len());
     let mut msg = conn.prepare_cached(
         "SELECT id, chat_id, parent_id, author_kind, author_id, author_name, hidden, status,
@@ -389,15 +466,17 @@ fn load_messages(conn: &Connection, ids: &[i64], tree: &Tree) -> Result<Vec<Mess
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
-        (view.siblings, view.sibling_index) = tree.siblings(id);
+        (view.siblings, view.sibling_index) = siblings(conn, id)?;
         out.push(view);
     }
     Ok(out)
 }
 
 pub(crate) fn view_one(conn: &Connection, chat_id: i64, message_id: i64) -> Result<MessageView> {
-    let tree = Tree::load(conn, chat_id)?;
-    Ok(load_messages(conn, &[message_id], &tree)?.remove(0))
+    Ok(load_messages(conn, &[message_id], &mut |c, id| {
+        siblings_of(c, chat_id, id)
+    })?
+    .remove(0))
 }
 
 /// One message.
@@ -472,17 +551,33 @@ pub fn chat(
     before: Option<i64>,
 ) -> Result<ChatView> {
     let row = chat_row(conn, user_id, chat_id)?;
-    let tree = Tree::load(conn, chat_id)?;
-    let path = tree.path(row.head);
-    let end = match before {
-        Some(b) => path.iter().position(|id| *id == b).ok_or_else(|| {
-            StoreError::Invalid(format!("message {b} is not on this chat's current branch"))
-        })?,
-        None => path.len(),
-    };
+    // Walk back from the head only as far as the page needs (plus one row
+    // to know whether there is more), so opening a long chat costs the page,
+    // not the whole chat (#259).
     let limit = limit.clamp(1, MAX_PAGE);
-    let start = end.saturating_sub(limit);
-    let messages = load_messages(conn, &path[start..end], &tree)?;
+    let mut page: Vec<i64> = Vec::with_capacity(limit);
+    let mut found_before = before.is_none();
+    let mut has_more = false;
+    walk_up(conn, chat_id, row.head, |id| {
+        if !found_before {
+            found_before = Some(id) == before;
+            return true;
+        }
+        if page.len() == limit {
+            has_more = true;
+            return false;
+        }
+        page.push(id);
+        true
+    })?;
+    if !found_before {
+        let b = before.unwrap_or_default();
+        return Err(StoreError::Invalid(format!(
+            "message {b} is not on this chat's current branch"
+        )));
+    }
+    page.reverse();
+    let messages = load_messages(conn, &page, &mut |c, id| siblings_of(c, chat_id, id))?;
     let (kind, group_id, title, created_at, updated_at) = conn.query_row(
         "SELECT kind, group_id, title, created_at, updated_at FROM chats WHERE id = ?1",
         params![chat_id],
@@ -507,7 +602,7 @@ pub fn chat(
         updated_at,
         members: members(conn, chat_id)?,
         messages,
-        has_more: start > 0,
+        has_more,
     })
 }
 
@@ -1278,4 +1373,72 @@ pub fn switch_head(
         Some(Some(head)),
         json!({ "op": "head_moved" }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A branching chat with deleted messages in the middle: the targeted
+    /// queries must agree with the whole-tree reference on every message.
+    #[test]
+    fn local_sibling_queries_match_the_whole_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrate::run(&mut conn, dir.path()).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, handle, role, created_at) VALUES (1, 'u', 'user', 0);
+             INSERT INTO chats (id, user_id, kind, title, created_at, updated_at)
+             VALUES (1, 1, 'solo', 't', 0, 0);",
+        )
+        .unwrap();
+        // (id, parent, deleted)
+        let rows: &[(i64, Option<i64>, bool)] = &[
+            (1, None, false),
+            (2, None, true),
+            (3, Some(2), false),
+            (4, Some(1), false),
+            (5, Some(1), true),
+            (6, Some(5), false),
+            (7, Some(5), true),
+            (8, Some(7), false),
+            (9, Some(4), false),
+            (10, Some(4), false),
+            (11, Some(10), true),
+            (12, Some(11), false),
+        ];
+        for (id, parent, deleted) in rows {
+            conn.execute(
+                "INSERT INTO messages (id, chat_id, parent_id, author_kind, author_name, created_at, deleted_at)
+                 VALUES (?1, 1, ?2, 'user', 'u', 0, ?3)",
+                params![id, parent, deleted.then_some(1)],
+            )
+            .unwrap();
+        }
+        let tree = Tree::load(&conn, 1).unwrap();
+        for (id, _, deleted) in rows {
+            assert_eq!(
+                live_parent_of(&conn, *id).unwrap(),
+                tree.live_parent(*id),
+                "parent of {id}"
+            );
+            if !deleted {
+                assert_eq!(
+                    siblings_of(&conn, 1, *id).unwrap(),
+                    tree.siblings(*id),
+                    "message {id}"
+                );
+            }
+        }
+        for head in [3, 6, 8, 9, 12] {
+            let mut walked = Vec::new();
+            walk_up(&conn, 1, Some(head), |id| {
+                walked.push(id);
+                true
+            })
+            .unwrap();
+            walked.reverse();
+            assert_eq!(walked, tree.path(Some(head)), "head {head}");
+        }
+    }
 }
