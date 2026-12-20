@@ -16,6 +16,7 @@ pub mod inbox;
 pub mod net;
 pub mod settings;
 pub mod sources;
+pub mod tags;
 pub mod tokens;
 pub mod trash;
 pub mod updates;
@@ -260,6 +261,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/presets/{id}/adopt", post(books::adopt))
         .route("/api/tags", post(characters::create_tag))
         .route("/api/tags/assign", post(characters::assign))
+        .route("/api/tags/merge", post(tags::merge))
+        .route("/api/tags/delete", post(tags::delete))
+        .route("/api/tags/rules", get(tags::rules))
+        .route("/api/tags/rules/{id}/remove", post(tags::remove_rule))
         .route("/api/tags/{id}/update", post(characters::update_tag))
         .route("/api/images/{hash}", get(images::original))
         .route("/api/images/{hash}/{size}", get(images::thumb))

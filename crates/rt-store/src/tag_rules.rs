@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Tag merges and deletes, saved as rules and applied to every import
+//! (TAG-03). Merged and deleted tags go to the trash with their links
+//! kept, so restoring one brings it back as it was; the rule stays until
+//! it is removed.
+
+use std::collections::HashMap;
+
+use rt_core::tags::key;
+use rusqlite::{Connection, params};
+use serde::Serialize;
+use serde_json::json;
+
+use crate::error::{Result, StoreError};
+use crate::library;
+use crate::migrate::now_secs;
+use crate::sync;
+use crate::trash::{self, Kind};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Rule {
+    pub id: i64,
+    pub key: String,
+    pub name: String,
+    /// `merge` or `delete`.
+    pub action: String,
+    pub target_tag_id: Option<i64>,
+    pub created_at: i64,
+}
+
+pub fn list(conn: &Connection, user_id: i64) -> Result<Vec<Rule>> {
+    let mut st = conn.prepare(
+        "SELECT id, key, name, action, target_tag_id, created_at FROM tag_rules
+         WHERE user_id = ?1 ORDER BY name COLLATE NOCASE",
+    )?;
+    let rows = st.query_map(params![user_id], |r| {
+        Ok(Rule {
+            id: r.get(0)?,
+            key: r.get(1)?,
+            name: r.get(2)?,
+            action: r.get(3)?,
+            target_tag_id: r.get(4)?,
+            created_at: r.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Forgets a rule. Tags it already changed stay as they are.
+pub fn remove(conn: &Connection, user_id: i64, rule_id: i64) -> Result<()> {
+    let n = conn.execute(
+        "DELETE FROM tag_rules WHERE id = ?1 AND user_id = ?2",
+        params![rule_id, user_id],
+    )?;
+    if n == 0 {
+        return Err(StoreError::NotFound(format!("Tag rule {rule_id}")));
+    }
+    emit(conn, user_id, "rule_removed", json!({ "rule_id": rule_id }))
+}
+
+fn emit(conn: &Connection, user_id: i64, op: &str, extra: serde_json::Value) -> Result<()> {
+    let mut payload = json!({ "op": op });
+    if let (Some(p), serde_json::Value::Object(e)) = (payload.as_object_mut(), extra) {
+        p.extend(e);
+    }
+    sync::emit(conn, user_id, "tag", "tags", None, &payload)?;
+    Ok(())
+}
+
+fn save_rule(
+    conn: &Connection,
+    user_id: i64,
+    name: &str,
+    action: &str,
+    target: Option<i64>,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO tag_rules (user_id, key, name, action, target_tag_id, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (user_id, key) DO UPDATE SET name = excluded.name,
+            action = excluded.action, target_tag_id = excluded.target_tag_id,
+            created_at = excluded.created_at",
+        params![user_id, key(name), name, action, target, now_secs()],
+    )?;
+    Ok(())
+}
+
+fn live_tag(conn: &Connection, user_id: i64, id: i64) -> Result<library::TagView> {
+    crate::tags::get(conn, user_id, id)
+}
+
+/// What a merge did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Merged {
+    pub into: i64,
+    pub merged: Vec<i64>,
+    /// Character links added to the target.
+    pub links_added: usize,
+}
+
+/// Merges tags into `into`: their characters get `into`, the tags go to
+/// the trash, and a rule sends their names to `into` on later imports.
+pub fn merge(conn: &Connection, user_id: i64, from: &[i64], into: i64) -> Result<Merged> {
+    live_tag(conn, user_id, into)?;
+    let mut merged = Vec::new();
+    let mut links_added = 0;
+    for &id in from {
+        if id == into || merged.contains(&id) {
+            continue;
+        }
+        let tag = live_tag(conn, user_id, id)?;
+        links_added += conn.execute(
+            "INSERT OR IGNORE INTO character_tags (character_id, tag_id)
+             SELECT character_id, ?2 FROM character_tags WHERE tag_id = ?1",
+            params![id, into],
+        )?;
+        save_rule(conn, user_id, &tag.name, "merge", Some(into))?;
+        // Rules that pointed at this tag now point at the target, so
+        // chains stay one step long.
+        conn.execute(
+            "UPDATE tag_rules SET target_tag_id = ?2 WHERE user_id = ?3 AND target_tag_id = ?1",
+            params![id, into, user_id],
+        )?;
+        trash::delete(conn, user_id, Kind::Tag, id, tag.rev)?;
+        merged.push(id);
+    }
+    emit(
+        conn,
+        user_id,
+        "merged",
+        json!({ "into": into, "merged": merged, "links_added": links_added }),
+    )?;
+    Ok(Merged {
+        into,
+        merged,
+        links_added,
+    })
+}
+
+/// Deletes tags (to the trash) and saves a rule that drops their names on
+/// later imports.
+pub fn delete(conn: &Connection, user_id: i64, ids: &[i64]) -> Result<usize> {
+    let mut n = 0;
+    for &id in ids {
+        let tag = live_tag(conn, user_id, id)?;
+        save_rule(conn, user_id, &tag.name, "delete", None)?;
+        conn.execute(
+            "DELETE FROM tag_rules WHERE user_id = ?1 AND target_tag_id = ?2",
+            params![user_id, id],
+        )?;
+        trash::delete(conn, user_id, Kind::Tag, id, tag.rev)?;
+        n += 1;
+    }
+    emit(conn, user_id, "deleted", json!({ "tags": ids }))?;
+    Ok(n)
+}
+
+/// The user's live tags and rules by folded name, built once per import
+/// so each incoming tag is resolved without a query.
+pub struct Index {
+    user_id: i64,
+    live: HashMap<String, i64>,
+    rules: HashMap<String, Option<i64>>,
+}
+
+/// Where an incoming tag name goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resolved {
+    /// An existing tag: same folded name, or a merge rule's target.
+    Tag(i64),
+    /// No tag yet; create one with this name.
+    New,
+    /// A delete rule: leave it off.
+    Drop,
+}
+
+impl Index {
+    pub fn load(conn: &Connection, user_id: i64) -> Result<Index> {
+        let mut live = HashMap::new();
+        let mut st = conn.prepare(
+            "SELECT id, name FROM tags WHERE user_id = ?1 AND deleted_at IS NULL ORDER BY id",
+        )?;
+        for row in st.query_map(params![user_id], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })? {
+            let (id, name) = row?;
+            live.entry(key(&name)).or_insert(id);
+        }
+        let mut rules = HashMap::new();
+        let mut st = conn.prepare(
+            "SELECT r.key, r.action, r.target_tag_id FROM tag_rules r
+             LEFT JOIN tags t ON t.id = r.target_tag_id
+             WHERE r.user_id = ?1 AND (r.action = 'delete' OR t.deleted_at IS NULL)",
+        )?;
+        for row in st.query_map(params![user_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+            ))
+        })? {
+            let (k, action, target) = row?;
+            rules.insert(k, if action == "delete" { None } else { target });
+        }
+        Ok(Index {
+            user_id,
+            live,
+            rules,
+        })
+    }
+
+    pub fn resolve(&self, name: &str) -> Resolved {
+        let k = key(name);
+        match self.rules.get(&k) {
+            Some(None) => Resolved::Drop,
+            Some(Some(id)) => Resolved::Tag(*id),
+            None => match self.live.get(&k) {
+                Some(id) => Resolved::Tag(*id),
+                None => Resolved::New,
+            },
+        }
+    }
+
+    /// Resolves `name`, creating the tag when it is new. `None` when a
+    /// delete rule drops it.
+    pub fn apply(
+        &mut self,
+        conn: &Connection,
+        name: &str,
+        folder: bool,
+        color: Option<&str>,
+        color2: Option<&str>,
+    ) -> Result<Option<i64>> {
+        match self.resolve(name) {
+            Resolved::Tag(id) => Ok(Some(id)),
+            Resolved::Drop => Ok(None),
+            Resolved::New => {
+                let id = library::ensure_tag(conn, self.user_id, name, folder, color, color2)?;
+                self.live.insert(key(name), id);
+                Ok(Some(id))
+            }
+        }
+    }
+}
