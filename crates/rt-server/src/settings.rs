@@ -128,6 +128,9 @@ pub async fn set(
             Ok((scope, c.key, c.value, c.base_rev))
         })
         .collect::<ApiResult<Vec<_>>>()?;
+    let meaning_on = changes.iter().any(|(_, key, value, _)| {
+        key == crate::search::MEANING_KEY && value.as_ref() == Some(&Value::Bool(true))
+    });
     let device = device(&headers);
     let user_id = user.id;
     let outcome = state
@@ -153,6 +156,9 @@ pub async fn set(
         .await?;
     if !outcome.replayed {
         state.events.notify(user_id);
+        if meaning_on {
+            state.search_wake.notify_one();
+        }
     }
     Ok(Json(outcome.value))
 }
