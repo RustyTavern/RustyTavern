@@ -56,6 +56,8 @@ const server = {
   notFound: {
     default: '{what} was not found. It may have been deleted; reload to see the latest.',
     thumbnailSize: 'Thumbnail sizes are small and medium.',
+    requestNotStored:
+      'The request for this reply is not stored. The newest {kept} requests of a chat are kept, and a reply that never started has none. Open the preview to see what the next request would send.',
   },
   opReused: 'The operation id {op} was already used for a different change. Send a new id.',
   pairCodeExpired:

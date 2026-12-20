@@ -100,9 +100,9 @@ None of this is needed to do a task. Cloud agents do not have it: work from `ARC
 - Commit with the GitHub noreply address (set `user.email` in the repository's local config), never a personal email.
 - Branch per change, small PRs, CI green before review. One issue per PR, with acceptance criteria that pass on scratch data.
 - Use `git worktree` for parallel work in one checkout.
-- Turn on auto-merge for a PR once it is open; the required checks are `fmt`, `clippy`, `test` (Linux, Windows, macOS), `perf` and `docker`.
+- Turn on auto-merge for a PR once it is open; when the required checks pass (`fmt`, `clippy`, `test` on Linux, Windows and macOS, `perf` and `docker`) it joins the merge queue, which runs them again on top of `main` before merging.
 - Raising a count in `perf/baseline.json` needs the `perf-baseline-increase` label, the reason in the PR and a line in `perf/CHANGELOG.md`.
 - Log every bug found as an issue with the `bug` label and repro steps, even if the same PR fixes it.
 - Only stop processes you started, by process id. Never kill by name.
 - Commits are unsigned by the owner's choice. Never change global git config.
-- `main` is protected by a ruleset: no direct pushes, force-pushes or deletion; changes land through a pull request merged with a merge commit (`gh pr merge --merge`, or `--auto --merge` to merge when checks pass). `v*` tags cannot be moved or deleted.
+- `main` is protected by a ruleset: no direct pushes, force-pushes or deletion; changes land through a pull request and the merge queue, merged with a merge commit (`gh pr merge --auto --merge`). `v*` tags cannot be moved or deleted.

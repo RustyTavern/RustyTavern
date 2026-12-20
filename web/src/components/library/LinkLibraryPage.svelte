@@ -8,6 +8,7 @@
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId } from '../../lib/api/http';
   import { library } from '../../lib/library/library.svelte';
+  import { fmt, t } from '../../lib/i18n/index.svelte';
   import VirtualList from '../ui/VirtualList.svelte';
   import SourceMatches from './SourceMatches.svelte';
 
@@ -24,7 +25,8 @@
 
   let { active = true }: { active?: boolean } = $props();
 
-  const SITES: Record<string, string> = { chub: 'Chub', botbooru: 'Botbooru', risu: 'RisuRealm', url: 'Link' };
+  const SITES = { chub: 'tags.sites.chub', botbooru: 'tags.sites.botbooru', risu: 'tags.sites.risu', url: 'tags.sites.url' } as const;
+  const site = (k: string) => (k in SITES ? t(SITES[k as keyof typeof SITES]) : k);
   // Chub and RisuRealm can be watched; Botbooru only on request, so prefer the others.
   const ORDER = ['chub', 'risu', 'url', 'botbooru'];
 
@@ -90,7 +92,7 @@
     try {
       const links = selected.map((s) => ({ character_id: s.character_id, url: chosen(s).url }));
       const r = await http.post<{ linked: number; skipped: number }>('/api/sources/link', { op_id: newOpId(), links });
-      app.toast(`Linked ${r.linked.toLocaleString()} ${r.linked === 1 ? 'card' : 'cards'}${r.skipped ? `; ${r.skipped} already had a source` : ''}.`);
+      app.toast(r.skipped ? t('tags.link.linkedSkipped', { count: r.linked, skipped: r.skipped }) : t('tags.link.linked', { count: r.linked }));
       await load();
     } catch (e) {
       app.toast(errText(e), 'error');
@@ -102,9 +104,9 @@
 
 <div class="link-page">
   {#if items && withoutIds.length}
-    <div class="views" role="group" aria-label="Which cards">
-      <button aria-pressed={view === 'ids'} onclick={() => (view = 'ids')}>With a source id ({items.length.toLocaleString()})</button>
-      <button aria-pressed={view === 'search'} onclick={() => (view = 'search')}>Without one ({withoutIds.length.toLocaleString()})</button>
+    <div class="views" role="group" aria-label={t('tags.link.which')}>
+      <button aria-pressed={view === 'ids'} onclick={() => (view = 'ids')}>{t('tags.link.withIds', { count: items.length })}</button>
+      <button aria-pressed={view === 'search'} onclick={() => (view = 'search')}>{t('tags.link.withoutIds', { count: withoutIds.length })}</button>
     </div>
   {/if}
   {#if view === 'search'}
@@ -112,30 +114,29 @@
   {:else}
   <div class="head">
     <p class="muted small">
-      These cards carry the id of the site they came from. Linking lets RustyTavern check them for updates and spot cards you already have. Nothing is downloaded now.
-      Cards linked to Botbooru are never checked automatically; use Check for updates on one when you want to know.
+      {t('tags.link.about')}
     </p>
     {#if error}
-      <p class="error">{error} <button class="icon" onclick={load}>Retry</button></p>
+      <p class="error">{error} <button class="icon" onclick={load}>{t('tags.retry')}</button></p>
     {:else if !items}
-      <p class="muted">Looking through your cards…</p>
+      <p class="muted">{t('tags.link.looking')}</p>
     {:else if items.length === 0}
-      <p class="muted">Nothing to link: every card with a source id is linked already{without ? `, and ${without} cards carry none` : ''}.</p>
+      <p class="muted">{without ? t('tags.link.nothingWithout', { count: without }) : t('tags.link.nothing')}</p>
     {:else}
       <div class="row">
-        <input type="search" placeholder="Find a card" bind:value={q} aria-label="Find a card" />
-        <button onclick={() => setShown(true)}>Select {q.trim() ? 'shown' : 'all'}</button>
-        <button onclick={() => setShown(false)}>Select none{q.trim() ? ' shown' : ''}</button>
+        <input type="search" placeholder={t('tags.findCard')} bind:value={q} aria-label={t('tags.findCard')} />
+        <button onclick={() => setShown(true)}>{q.trim() ? t('tags.link.selectShown') : t('tags.link.selectAll')}</button>
+        <button onclick={() => setShown(false)}>{q.trim() ? t('tags.link.selectNoneShown') : t('tags.link.selectNone')}</button>
       </div>
       <div class="row">
         <span class="small">
-          {selected.length.toLocaleString()} of {items.length.toLocaleString()} selected
-          {#each Object.entries(byKind) as [k, n] (k)}<span class="kind {k}">{SITES[k] ?? k} {n.toLocaleString()}</span>{/each}
-          {#if without}<span class="muted">· {without} cards have no source id</span>{/if}
+          {t('tags.link.selectedOf', { selected: selected.length, total: items.length })}
+          {#each Object.entries(byKind) as [k, n] (k)}<span class="kind {k}">{site(k)} {fmt.number(n)}</span>{/each}
+          {#if without}<span class="muted">{t('tags.link.noId', { count: without })}</span>{/if}
         </span>
         <span class="grow"></span>
         <button class="primary" disabled={busy || !selected.length} onclick={linkAll}>
-          {busy ? 'Linking…' : `Link ${selected.length.toLocaleString()} ${selected.length === 1 ? 'card' : 'cards'}`}
+          {busy ? t('tags.linking') : t('tags.link.linkCount', { count: selected.length })}
         </button>
       </div>
     {/if}
@@ -146,18 +147,18 @@
       <VirtualList items={shown} key={(s) => s.character_id} estimate={44} overscan={400} {active} bottom={false}>
         {#snippet row(s)}
           <div class="item">
-            <input type="checkbox" checked={!off.has(s.character_id)} onchange={(e) => toggle(s.character_id, e.currentTarget.checked)} aria-label="Link {s.name}" />
+            <input type="checkbox" checked={!off.has(s.character_id)} onchange={(e) => toggle(s.character_id, e.currentTarget.checked)} aria-label={t('tags.link.linkOne', { name: s.name })} />
             <span class="name">{s.name}</span>
             {#if s.candidates.length > 1}
               <select
                 value={String(pick[s.character_id] ?? 0)}
                 onchange={(e) => (pick = { ...pick, [s.character_id]: Number(e.currentTarget.value) })}
-                aria-label="Source for {s.name}"
+                aria-label={t('tags.link.sourceFor', { name: s.name })}
               >
-                {#each s.candidates as c, i (c.url)}<option value={String(i)}>{SITES[c.kind] ?? c.kind}</option>{/each}
+                {#each s.candidates as c, i (c.url)}<option value={String(i)}>{site(c.kind)}</option>{/each}
               </select>
             {:else}
-              <span class="kind {chosen(s).kind}">{SITES[chosen(s).kind] ?? chosen(s).kind}</span>
+              <span class="kind {chosen(s).kind}">{site(chosen(s).kind)}</span>
             {/if}
             <a href={chosen(s).url} target="_blank" rel="noopener noreferrer" class="small">{chosen(s).remote_id}</a>
           </div>

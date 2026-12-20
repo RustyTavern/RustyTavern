@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
 import { en } from './en';
 import { isPlural, keysOf, lookup } from './format';
-import { around, fmt, locale, setLocale, t } from './index.svelte';
+import { around, fmt, locale, setLocale, slots, t } from './index.svelte';
 import type { Tree } from './types';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -68,5 +68,15 @@ test('around() splits a message at one placeholder', () => {
   expect(around('settings.jsonl.willWrite', 'folder', { count: 1234, folder: '' })).toEqual([
     '1,234 chats will be written to ',
     ', then kept up to date.',
+  ]);
+});
+
+test('slots() splits a message at several placeholders, in message order', () => {
+  expect(slots('settings.devices.localOnly.listen', ['env', 'command'], { command: '', env: '' })).toEqual([
+    { text: 'Start RustyTavern listening on the network: ', slot: null },
+    { text: '', slot: 'command' },
+    { text: ' (or set ', slot: null },
+    { text: '', slot: 'env' },
+    { text: ').', slot: null },
   ]);
 });

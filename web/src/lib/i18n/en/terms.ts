@@ -4,26 +4,27 @@
 //
 //   branch: another line of replies inside the same chat.
 //   copy:   a separate chat that starts with the same messages.
-//   swipe:  one of several alternate replies at the same point. The visible
-//           label is still open; the /swipe command keeps its name either way.
-//           Every message that names a swipe is in this group, so the choice
-//           stays one edit.
+//   alternate reply: one of several replies at the same point (a "swipe" in
+//           SillyTavern). Owner's pick, 12/20. Code, API fields and the /swipe
+//           command keep the word swipe; only the visible label changes.
+//           Every message that names one is in this group.
 
 export const terms = {
   swipe: {
-    previous: 'Previous swipe',
-    next: 'Next swipe',
-    new: 'New swipe',
-    keepMine: 'Keep mine as a new swipe',
-    exportHint: 'The branch you are on, with every swipe',
-    notReply: 'The last message is not a finished reply, so there is nothing to swipe or write again.',
-    first: 'This is already the first swipe.',
+    previous: 'Previous alternate reply',
+    next: 'Next alternate reply',
+    new: 'New alternate reply',
+    keepMine: 'Keep mine as a new alternate reply',
+    exportHint: 'The branch you are on, with every alternate reply',
+    notReply: 'The last message is not a finished reply, so there is no alternate reply to show or write.',
+    first: 'This is already the first alternate reply.',
     range: {
-      one: 'The last reply has {count} swipe; pick a number from 1 to {count}.',
-      other: 'The last reply has {count} swipes; pick a number from 1 to {count}.',
+      one: 'The last reply has {count} alternate; pick a number from 1 to {count}.',
+      other: 'The last reply has {count} alternates; pick a number from 1 to {count}.',
     },
-    regenerateHelp: 'Write the last reply again as a new swipe.',
+    regenerateHelp: 'Write the last reply again as a new alternate reply.',
     commandUsage: '/swipe [left|right|new|number]',
-    commandHelp: 'Show another swipe of the last reply. With nothing after it, the next one.',
+    commandHelp: 'Show another alternate reply in place of the last reply. With nothing after it, the next one.',
+    keyHelp: 'Previous or next alternate reply; → past the last asks for a new one',
   },
 } as const;
