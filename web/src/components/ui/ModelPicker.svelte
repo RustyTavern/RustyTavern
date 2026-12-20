@@ -38,8 +38,10 @@
     } else if (e.key === 'Enter' && open && matches[active]) {
       pick(matches[active]!);
       e.preventDefault();
-    } else if (e.key === 'Escape') {
+    } else if (e.key === 'Escape' && open) {
+      // Close the list only, not the dialog around it.
       open = false;
+      e.preventDefault();
     }
   }
 </script>

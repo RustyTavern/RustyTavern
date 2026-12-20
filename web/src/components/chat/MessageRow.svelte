@@ -1,5 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import { tick } from 'svelte';
+  import { closable } from '../../lib/ui/back.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import type { Message } from '../../lib/api/types';
   import { reasoningOf, textOf, type ChatState } from '../../lib/chat/chat.svelte';
@@ -25,10 +27,25 @@
   let saving = $state(false);
   let showActions = $state(false);
 
+  let draftLoaded = false;
+  let editEl = $state<HTMLElement>();
+
   async function startEdit() {
+    draftLoaded = true;
     draft = (await loadDraft(`edit:${m.id}`)) || text;
     onedit(true);
+    // Ready to type, with the cursor after the text.
+    await tick();
+    const t = editEl?.querySelector('textarea');
+    t?.focus();
+    t?.setSelectionRange(t.value.length, t.value.length);
   }
+
+  // Editing can also start from the keyboard (Up in the empty message box).
+  $effect(() => {
+    if (editing && !draftLoaded) void startEdit();
+    if (!editing) draftLoaded = false;
+  });
 
   async function save() {
     saving = true;
@@ -106,7 +123,7 @@
       {/if}
     </header>
     {#if showActions}
-      <div class="actions">
+      <div class="actions" {@attach closable(() => (showActions = false))}>
         <button onclick={() => ((showActions = false), startEdit())}>Edit</button>
         <button onclick={copy}>Copy</button>
         {#if !isLast}<button onclick={branch}>Branch from here</button>{/if}
@@ -116,7 +133,7 @@
     {/if}
     {#if reasoning}<Reasoning text={reasoning} streaming={streaming && !text} />{/if}
     {#if editing}
-      <div class="edit">
+      <div class="edit" bind:this={editEl}>
         <LiveTextarea bind:value={draft} maxRows={16} label="Edit message" oninput={(v) => saveDraft(`edit:${m.id}`, v)} />
         <div class="edit-actions">
           <button onclick={cancel} disabled={saving}>Cancel</button>

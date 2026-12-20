@@ -3,6 +3,7 @@
   import { app } from '../lib/app.svelte';
   import { queue } from '../lib/chat/generation.svelte';
   import { tabKey } from '../lib/tabs';
+  import { back, guardHistory, typing } from '../lib/ui/back.svelte';
   import type { TabTarget } from '../lib/api/types';
   import ChatList from './ChatList.svelte';
   import TabBar from './TabBar.svelte';
@@ -25,6 +26,42 @@
     if (narrow && !app.active) phoneView = 'chats';
   });
 
+  // On a phone, back from an open tab goes to the chat list first; only back
+  // from the list leaves the app.
+  $effect(() => {
+    if (narrow && phoneView === 'tabs' && !app.soloTarget && app.tabSet.tabs.length) {
+      return back.push({ close: () => (phoneView = 'chats'), esc: false });
+    }
+  });
+
+  $effect(() => guardHistory(() => activeKey));
+
+  function keydown(e: KeyboardEvent) {
+    if (e.defaultPrevented || e.isComposing) return;
+    if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      if (back.closeTop(true)) e.preventDefault();
+      return;
+    }
+    // Alt+1 to Alt+9 switch tabs; Alt+9 is always the last one, as in browsers.
+    if (e.altKey && !e.ctrlKey && !e.metaKey && /^Digit[1-9]$/.test(e.code) && !app.soloTarget) {
+      const n = Number(e.code.slice(5));
+      const count = app.tabSet.tabs.length;
+      if (!count) return;
+      e.preventDefault();
+      app.focus(n === 9 ? count - 1 : Math.min(n, count) - 1);
+      phoneView = 'tabs';
+      return;
+    }
+    // "/" outside a text field jumps to the chat search.
+    if (e.key === '/' && !e.ctrlKey && !e.altKey && !e.metaKey && !typing(e) && !back.top(true)) {
+      const box = document.querySelector<HTMLInputElement>('input[aria-label="Search chats"], input[placeholder="Search chats"]');
+      if (box && box.getClientRects().length) {
+        e.preventDefault();
+        box.focus();
+      }
+    }
+  }
+
   const panes = $derived<TabTarget[]>(app.soloTarget ? [app.soloTarget] : app.tabSet.tabs);
   const activeKey = $derived(app.active ? tabKey(app.active) : '');
 
@@ -38,6 +75,8 @@
     phoneView = 'tabs';
   }
 </script>
+
+<svelte:window onkeydown={keydown} />
 
 <div class={['shell', { narrow, solo: !!app.soloTarget }]}>
   {#if !app.soloTarget}

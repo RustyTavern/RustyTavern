@@ -342,7 +342,7 @@ class App {
     }
     if (this.soloTarget) {
       this.soloTarget = target;
-      if (target.kind === 'chat') history.replaceState(null, '', `#/chat/${target.id}`);
+      if (target.kind === 'chat') history.replaceState(history.state, '', `#/chat/${target.id}`);
       return;
     }
     tabs.open(this.tabSet, target);

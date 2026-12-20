@@ -2,6 +2,7 @@
 <!-- The chat's own menu: rename, copy, branches, and who you speak as here
      (CHAT-05, CHAT-03, CHAT-06). -->
 <script lang="ts">
+  import { closable } from '../../lib/ui/back.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
   import type { ChatState } from '../../lib/chat/chat.svelte';
@@ -89,7 +90,7 @@
 <div class="wrap">
   <button class="icon" aria-label="Chat menu" aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>⋯</button>
   {#if open}
-    <div class="menu" role="menu">
+    <div class="menu" role="menu" {@attach closable(() => (open = false))}>
       <button role="menuitem" onclick={rename}>Rename…</button>
       <button role="menuitem" onclick={duplicate}>Make a copy</button>
       <button role="menuitem" onclick={() => ((open = false), (showTree = true))}>Branches…</button>
