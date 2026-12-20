@@ -26,6 +26,7 @@
 <div class={['backdrop', { over: !!app.me }]}>
   <form onsubmit={submit}>
     <h1>RustyTavern</h1>
+    {#if app.loginNote}<p class="error" role="alert">{app.loginNote}</p>{/if}
     {#if app.me}<p class="muted">Your session ended. Log in again to continue; your open tabs and unsent text are kept.</p>{/if}
     <label>Name <input type="text" autocomplete="username" autocapitalize="none" bind:value={handle} required /></label>
     <label>Password <input type="password" autocomplete="current-password" bind:value={password} required /></label>

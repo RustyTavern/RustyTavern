@@ -44,6 +44,8 @@ pub enum TabTarget {
     Cleanup,
     /// Accounts, storage, backups and background work (admins).
     Admin,
+    /// Pair a phone by QR code and unpair devices.
+    Devices,
 }
 
 impl TabTarget {
@@ -67,6 +69,7 @@ impl TabTarget {
             TabTarget::Search => "search".into(),
             TabTarget::Cleanup => "cleanup".into(),
             TabTarget::Admin => "admin".into(),
+            TabTarget::Devices => "devices".into(),
         }
     }
 }
