@@ -49,7 +49,13 @@
   const active = $derived(app.userSettings['preset']?.value as number | undefined);
   const ours = $derived(presets.filter((p) => p.kind === 'generation'));
   const imported = $derived(presets.filter((p) => p.kind === 'text_completion'));
-  const samplers = $derived(scope.get<Record<string, number>>('samplers', {}));
+  /** Older settings keep all samplers in one `samplers` object; new saves
+   *  use one `sampler.<name>` key each, so two tabs never collide. */
+  const legacy = $derived(scope.get<Record<string, number>>('samplers', {}));
+  function sampler(key: string): number | '' {
+    const v = scope.get<number | null>(`sampler.${key}`, null);
+    return v ?? legacy[key] ?? '';
+  }
 
   async function loadPresets() {
     try {
@@ -62,6 +68,14 @@
   onMount(() => {
     loadPresets();
     scope.load('user');
+    const stopSettings = scope.follow();
+    const stopPresets = app.onAnyEvent((e) => {
+      if (e.kind === 'preset') void loadPresets();
+    });
+    return () => {
+      stopSettings();
+      stopPresets();
+    };
   });
 
   function edit(s: string) {
@@ -70,11 +84,12 @@
   }
 
   async function setSampler(key: string, raw: string) {
-    const next = { ...samplers };
-    const v = num(raw);
-    if (v === null) delete next[key];
-    else next[key] = v;
-    await scope.set('samplers', Object.keys(next).length ? next : null);
+    if (!(await scope.set(`sampler.${key}`, num(raw)))) return;
+    if (key in legacy) {
+      const rest = { ...legacy };
+      delete rest[key];
+      await scope.set('samplers', Object.keys(rest).length ? rest : null);
+    }
   }
 
   async function setNumber(key: string, raw: string) {
@@ -198,7 +213,7 @@
         {#each SAMPLERS as s (s.key)}
           <label title={s.hint}>
             <span>{s.label}</span>
-            <input type="number" step={s.step} value={samplers[s.key] ?? ''} placeholder="default" onchange={(e) => setSampler(s.key, e.currentTarget.value)} />
+            <input type="number" step={s.step} value={sampler(s.key)} placeholder="default" onchange={(e) => setSampler(s.key, e.currentTarget.value)} />
             {#if s.hint}<small class="muted">{s.hint}</small>{/if}
           </label>
         {/each}

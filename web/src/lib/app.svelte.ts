@@ -201,7 +201,16 @@ class App {
     }
   }
 
+  private eventListeners = new Set<(e: Event) => void>();
+
+  /** Every sync event, for pages that keep their own copy of something. */
+  onAnyEvent(fn: (e: Event) => void): () => void {
+    this.eventListeners.add(fn);
+    return () => this.eventListeners.delete(fn);
+  }
+
   private onEvent(e: Event): void {
+    for (const fn of this.eventListeners) fn(e);
     switch (e.kind) {
       case 'chat': {
         const p = e.payload as ChatEventPayload;
