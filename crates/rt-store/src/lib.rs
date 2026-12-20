@@ -24,6 +24,7 @@ pub mod migrate;
 pub mod ops;
 pub mod outbox;
 pub mod personas;
+pub mod search;
 pub mod settings;
 pub mod sources;
 pub mod sync;

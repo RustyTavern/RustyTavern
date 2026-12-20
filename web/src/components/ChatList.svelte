@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
   import { app } from '../lib/app.svelte';
+  import { unread } from '../lib/chat/unread.svelte';
   import NewGroup from './NewGroup.svelte';
 
   let { onopen }: { onopen: (id: number) => void } = $props();
@@ -34,8 +35,8 @@
 <ul class="list">
   {#each shown as c (c.id)}
     <li>
-      <button class="row" onclick={() => onopen(c.id)}>
-        <span class="title">{c.title || c.members.join(', ') || `Chat ${c.id}`}</span>
+      <button class={['row', { unread: unread.has(c.id) }]} onclick={() => onopen(c.id)}>
+        <span class="title">{#if unread.has(c.id)}<span class="new" aria-label="New reply"></span>{/if}{c.title || c.members.join(', ') || `Chat ${c.id}`}</span>
         <span class="when muted">{when(c.updated_at)}</span>
         <span class="preview muted">{c.members.join(', ')}{c.last_preview ? `: ${c.last_preview}` : ''}</span>
       </button>
@@ -59,6 +60,8 @@
   .row:hover { background: var(--panel); }
   .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .when { font-size: 12px; }
+  .new { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 6px; vertical-align: 1px; }
+  .row.unread .preview { color: var(--text); }
   .preview { grid-column: 1 / -1; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .none { padding: 16px; font-size: 14px; }
 </style>

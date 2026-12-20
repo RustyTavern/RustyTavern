@@ -4,6 +4,7 @@
   import { queue } from '../lib/chat/generation.svelte';
   import { tabKey } from '../lib/tabs';
   import { back, guardHistory, typing } from '../lib/ui/back.svelte';
+  import { unread } from '../lib/chat/unread.svelte';
   import type { TabTarget } from '../lib/api/types';
   import ChatList from './ChatList.svelte';
   import TabBar from './TabBar.svelte';
@@ -35,6 +36,21 @@
   });
 
   $effect(() => guardHistory(() => activeKey));
+
+  $effect(() => {
+    app.listShown = narrow && phoneView === 'chats' && !app.soloTarget;
+  });
+
+  // Seeing a chat reads it.
+  $effect(() => {
+    const a = app.active;
+    if (a?.kind === 'chat' && unread.has(a.id) && app.lookingAt(a.id)) unread.clear(a.id);
+  });
+
+  const baseTitle = document.title;
+  $effect(() => {
+    document.title = unread.count ? `(${unread.count}) ${baseTitle}` : baseTitle;
+  });
 
   function keydown(e: KeyboardEvent) {
     if (e.defaultPrevented || e.isComposing) return;
@@ -119,7 +135,9 @@
 
   {#if narrow && !app.soloTarget}
     <nav class="bottom">
-      <button class={{ on: phoneView === 'chats' }} onclick={() => (phoneView = 'chats')}>Chats</button>
+      <button class={{ on: phoneView === 'chats' }} onclick={() => (phoneView = 'chats')}>
+        Chats{#if unread.count}<span class="badge" aria-label="{unread.count} unread">{unread.count}</span>{/if}
+      </button>
       <button class={{ on: phoneView === 'tabs' }} onclick={() => (phoneView = 'tabs')}>
         Open{app.tabSet.tabs.length ? ` (${app.tabSet.tabs.length})` : ''}
       </button>
@@ -149,5 +167,6 @@
   .bottom { display: flex; border-top: 1px solid var(--border); background: var(--bg-2); padding-bottom: var(--safe-b); }
   .bottom button { flex: 1; border: 0; border-radius: 0; background: transparent; min-height: 48px; color: var(--muted); }
   .bottom button.on { color: var(--accent); }
+  .badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: var(--accent); color: var(--bg); font-size: 11px; line-height: 18px; }
   :global(.kb-open) .bottom { display: none; }
 </style>
