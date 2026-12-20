@@ -10,7 +10,7 @@
   const chatView = $derived(target.kind === 'chat' ? import('./chat/ChatView.svelte') : null);
   const editor = $derived(target.kind === 'character' ? import('./library/CharacterEditor.svelte') : null);
   const libraryPage = $derived(target.kind === 'library' ? import('./pages/LibraryPage.svelte') : null);
-  const searchPage = $derived(target.kind === 'search' ? import('./pages/SearchPage.svelte') : null);
+  const searchPage = $derived(target.kind === 'search' ? import('./pages/SearchPage.svelte') : target.kind === 'cleanup' ? import('./pages/CleanupPage.svelte') : null);
   const page = $derived.by(() => {
     switch (target.kind) {
       case 'settings':
