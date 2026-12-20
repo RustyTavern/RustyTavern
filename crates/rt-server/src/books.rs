@@ -1,0 +1,312 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Lorebook and preset endpoints.
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, HeaderValue, header};
+use axum::response::{IntoResponse, Response};
+use rt_core::settings::Scope;
+use rt_store::books::{self, BookPatch, BookSummary, BookView, PresetView};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+use crate::AppState;
+use crate::auth::CurrentUser;
+use crate::chats::op;
+use crate::error::{ApiError, ApiResult};
+
+type User = axum::Extension<CurrentUser>;
+
+/// `GET /api/lorebooks`
+pub async fn list(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+) -> ApiResult<Json<Vec<BookSummary>>> {
+    Ok(Json(
+        state
+            .store
+            .read(move |c| books::list_books(c, user.id))
+            .await?,
+    ))
+}
+
+/// `GET /api/lorebooks/{id}`
+pub async fn get_one(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<BookView>> {
+    Ok(Json(
+        state
+            .store
+            .read(move |c| books::book(c, user.id, id))
+            .await?,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateBody {
+    pub op_id: String,
+    pub name: String,
+    pub data: Option<Value>,
+}
+
+/// `POST /api/lorebooks {op_id, name, data?}`
+pub async fn create(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    headers: HeaderMap,
+    Json(b): Json<CreateBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        "lorebooks/new".into(),
+        move |tx| {
+            let v = books::create_book(tx, uid, &b.name, b.data)?;
+            let rev = v.rev;
+            Ok((v, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateBody {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub name: Option<String>,
+    /// Entries to add or replace, by uid.
+    #[serde(default)]
+    pub upsert: Map<String, Value>,
+    /// Entry uids to remove.
+    #[serde(default)]
+    pub delete: Vec<String>,
+}
+
+/// `POST /api/lorebooks/{id}/update`: rename and change entries.
+pub async fn update(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<UpdateBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("lorebook/{id}/update"),
+        move |tx| {
+            let v = books::update_book(
+                tx,
+                uid,
+                id,
+                b.base_rev,
+                &BookPatch {
+                    name: b.name,
+                    upsert: b.upsert,
+                    delete: b.delete,
+                },
+            )?;
+            let rev = v.rev;
+            Ok((json!({ "id": v.id, "rev": rev }), Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ImportParams {
+    pub op_id: String,
+    pub name: Option<String>,
+}
+
+/// `POST /api/lorebooks/import?op_id=&name=` with a world file (or a card
+/// book) as the body. Always a new book.
+pub async fn import(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Query(p): Query<ImportParams>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    let data: Value = serde_json::from_slice(&body).map_err(|e| {
+        ApiError::bad_request(format!(
+            "This file is not a lorebook ({e}). Send a World Info JSON file."
+        ))
+    })?;
+    let name = p
+        .name
+        .or_else(|| data.get("name").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| "Imported lorebook".into());
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        p.op_id,
+        "lorebooks/import".into(),
+        move |tx| {
+            let v = books::create_book(tx, uid, &name, Some(data))?;
+            let rev = v.rev;
+            Ok((json!({ "id": v.id, "rev": rev, "name": v.name }), Some(rev)))
+        },
+    )
+    .await
+}
+
+/// `GET /api/lorebooks/{id}/export`: the world file, as SillyTavern reads it.
+pub async fn export(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+) -> ApiResult<Response> {
+    let v = state
+        .store
+        .read(move |c| books::book(c, user.id, id))
+        .await?;
+    let mut h = HeaderMap::new();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    let clean: String = v
+        .name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || " -_".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if let Ok(d) = HeaderValue::from_str(&format!("attachment; filename=\"{}.json\"", clean.trim()))
+    {
+        h.insert(header::CONTENT_DISPOSITION, d);
+    }
+    Ok((h, v.data.to_string()).into_response())
+}
+
+/// `GET /api/presets`
+pub async fn presets(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+) -> ApiResult<Json<Vec<PresetView>>> {
+    Ok(Json(
+        state
+            .store
+            .read(move |c| books::list_presets(c, user.id))
+            .await?,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PresetBody {
+    pub op_id: String,
+    pub name: String,
+    pub copy_from: Option<i64>,
+}
+
+/// `POST /api/presets {op_id, name, copy_from?}`: a generation preset. Its
+/// values are settings at scope `preset:<id>`.
+pub async fn create_preset(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    headers: HeaderMap,
+    Json(b): Json<PresetBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        "presets/new".into(),
+        move |tx| {
+            let p = books::create_preset(tx, uid, &b.name, b.copy_from)?;
+            let rev = p.rev;
+            Ok((p, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RenameBody {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub name: String,
+}
+
+/// `POST /api/presets/{id}/rename`
+pub async fn rename_preset(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<RenameBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("preset/{id}/rename"),
+        move |tx| {
+            let p = books::rename_preset(tx, uid, id, b.base_rev, &b.name)?;
+            let rev = p.rev;
+            Ok((p, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OpOnly {
+    pub op_id: String,
+}
+
+/// `POST /api/presets/{id}/adopt {op_id}`: turns an imported SillyTavern
+/// text-completion preset into settings in its own scope, so it can be
+/// chosen as the active preset. Existing values in the scope are replaced.
+pub async fn adopt(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<OpOnly>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("preset/{id}/adopt"),
+        move |tx| {
+            let p = books::preset(tx, uid, id)?;
+            let values = books::from_st_textgen(&p.data);
+            if values.is_empty() {
+                return Err(rt_store::StoreError::Invalid(
+                    "this preset has no sampler values RustyTavern can use".into(),
+                ));
+            }
+            let keys: Vec<String> = values.keys().cloned().collect();
+            for (k, v) in &values {
+                rt_store::settings::set_latest(tx, uid, Scope::Preset(id), k, v)?;
+            }
+            Ok((json!({ "id": id, "keys": keys }), None))
+        },
+    )
+    .await
+}

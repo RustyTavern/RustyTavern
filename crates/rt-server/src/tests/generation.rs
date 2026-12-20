@@ -987,3 +987,154 @@ async fn token_counts_are_cached_until_the_chat_changes() {
     }
     assert_eq!(g.fake.counts(), 1);
 }
+
+#[tokio::test]
+async fn lorebooks_are_edited_by_entry_and_round_trip() {
+    let g = setup(&["Ok."], 1).await;
+    let (s, _, b) = send(
+        &g.h.app,
+        post_local(
+            "/api/lorebooks",
+            json!({"op_id": "op-book-0001", "name": "Isle"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let id = b["id"].as_i64().unwrap();
+    let up = |op: &str, rev: i64, body: Value| {
+        let mut body = body;
+        body["op_id"] = json!(op);
+        body["base_rev"] = json!(rev);
+        post_local(&format!("/api/lorebooks/{id}/update"), body)
+    };
+    let (s, _, j) = send(&g.h.app, up("op-book-0002", 1, json!({"upsert": {"1": {"key": ["isle"], "content": "A foggy isle."}, "2": {"key": ["fog"], "content": "Fog hides ships."}}}))).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (s, _, _) = send(&g.h.app, up("op-book-0003", 1, json!({"name": "Late"}))).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, _, _) = send(
+        &g.h.app,
+        up(
+            "op-book-0004",
+            2,
+            json!({"delete": ["2"], "name": "Misty Isle"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, _, list) = send(&g.h.app, get("/api/lorebooks", None)).await;
+    assert_eq!(list[0]["name"], "Misty Isle");
+    assert_eq!(list[0]["entries"], 1);
+    let (_, _, v) = send(&g.h.app, get(&format!("/api/lorebooks/{id}"), None)).await;
+    assert_eq!(v["data"]["entries"]["1"]["uid"], 1);
+    assert!(v["data"]["entries"].get("2").is_none());
+
+    // Export, then import the export as a new book; a card-style list works too.
+    let res =
+        g.h.app
+            .clone()
+            .oneshot(get(&format!("/api/lorebooks/{id}/export"), None))
+            .await
+            .unwrap();
+    let file = res.into_body().collect().await.unwrap().to_bytes();
+    let req = Request::post("/api/lorebooks/import?op_id=op-book-0005&name=Copy")
+        .header(CSRF_HEADER, "1")
+        .body(Body::from(file))
+        .unwrap();
+    let (s, _, j) = send(&g.h.app, req).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let req = Request::post("/api/lorebooks/import?op_id=op-book-0006")
+        .header(CSRF_HEADER, "1")
+        .body(Body::from(
+            r#"{"name":"Card book","entries":[{"id":4,"keys":["x"],"content":"y"}]}"#,
+        ))
+        .unwrap();
+    let (s, _, j) = send(&g.h.app, req).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (_, _, v) = send(&g.h.app, get(&format!("/api/lorebooks/{}", j["id"]), None)).await;
+    assert_eq!(v["name"], "Card book");
+    assert_eq!(v["data"]["entries"]["4"]["content"], "y");
+}
+
+#[tokio::test]
+async fn the_active_preset_feeds_generation_and_st_presets_can_be_adopted() {
+    let g = setup(&["Ok."], 1).await;
+    let (s, _, p) = send(
+        &g.h.app,
+        post_local(
+            "/api/presets",
+            json!({"op_id": "op-pre-0001", "name": "Warm"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    let pid = p["id"].as_i64().unwrap();
+    send(&g.h.app, post_local("/api/settings", json!({"op_id": "op-set-p0001", "changes": [
+        {"scope": format!("preset:{pid}"), "key": "samplers", "value": {"temperature": 1.3}, "base_rev": 0},
+        {"scope": "user", "key": "preset", "value": pid, "base_rev": 0}
+    ]}))).await;
+    let (_, j) = g.generate("op-gen-p0001", json!({"kind": "new"})).await;
+    g.finished(j["id"].as_i64().unwrap()).await;
+    assert_eq!(g.fake.requests()[0]["temperature"], 1.3);
+
+    // A copy starts with the same values.
+    let (_, _, copy) = send(
+        &g.h.app,
+        post_local(
+            "/api/presets",
+            json!({"op_id": "op-pre-0002", "name": "Warm copy", "copy_from": pid}),
+        ),
+    )
+    .await;
+    let (_, _, vals) = send(
+        &g.h.app,
+        get(&format!("/api/settings?scope=preset:{}", copy["id"]), None),
+    )
+    .await;
+    assert!(vals.to_string().contains("1.3"), "{vals}");
+
+    // An imported SillyTavern preset becomes settings in its scope.
+    let me = g.me;
+    let st = g
+        .h
+        .store
+        .write(Durability::Full, move |tx| {
+            rt_store::documents::create_preset(
+                tx,
+                me,
+                "text_completion",
+                "ST",
+                r#"{"temp":0.7,"min_p":0.05,"genamt":250,"max_length":8192,"some_ui_flag":true}"#,
+            )
+        })
+        .await
+        .unwrap();
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/presets/{st}/adopt"),
+            json!({"op_id": "op-pre-0003"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (_, _, vals) = send(
+        &g.h.app,
+        get(&format!("/api/settings?scope=preset:{st}"), None),
+    )
+    .await;
+    let text = vals.to_string();
+    assert!(
+        text.contains("\"temperature\":0.7") && text.contains("250") && text.contains("8192"),
+        "{text}"
+    );
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/presets/{pid}/rename"),
+            json!({"op_id": "op-pre-0004", "base_rev": 1, "name": "Hot"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["name"], "Hot");
+}
