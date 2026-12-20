@@ -9,6 +9,7 @@
   import type { GenerateKind, PreviewRequest, PromptPreview } from '../../lib/api/types';
   import { tabOverrides } from '../../lib/settings/tabOverrides.svelte';
   import { BACKEND_NAMES } from '../../lib/api/backends';
+  import LoreList from './LoreList.svelte';
 
   interface Props {
     chatId: number;
@@ -103,6 +104,10 @@
 
       <div class="body">
         {#if view === 'parts'}
+          <details class="lore">
+            <summary><span class="src">Lore entries</span><span class="muted small">{preview.lore.length} used{edited !== null ? ' before your edits' : ''}</span></summary>
+            <div class="lore-list"><LoreList entries={preview.lore} onopen={onclose} /></div>
+          </details>
           {#each preview.segments as s, i (i)}
             <details>
               <summary><span class="src">{s.source}</span><span class="muted small">{s.tokens.toLocaleString()} tokens</span></summary>
@@ -162,6 +167,7 @@
   details { background: var(--bg-2); border-radius: 6px; padding: 4px 8px; }
   summary { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
   .src { font-weight: 600; }
+  .lore-list { margin: 6px 0; }
   pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; margin: 6px 0; }
   textarea { flex: 1; min-height: 240px; width: 100%; resize: none; font-family: ui-monospace, monospace; font-size: 12px; }
 </style>

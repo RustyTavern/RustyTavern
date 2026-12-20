@@ -56,6 +56,10 @@ pub struct MessageView {
     /// included, and this one's position among them.
     pub siblings: i64,
     pub sibling_index: i64,
+    /// How many lore entries were in the prompt of the active swipe. Absent
+    /// when that was not recorded (older replies, hand-written messages).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lore_count: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -432,7 +436,9 @@ fn load_messages(
     let mut msg = conn.prepare_cached(
         "SELECT id, chat_id, parent_id, author_kind, author_id, author_name, hidden, status,
                 active_swipe, rev, created_at, extra,
-                (SELECT count(DISTINCT swipe_index) FROM message_parts WHERE message_id = m.id)
+                (SELECT count(DISTINCT swipe_index) FROM message_parts WHERE message_id = m.id),
+                (SELECT json_array_length(entries) FROM message_lore
+                 WHERE message_id = m.id AND swipe_index = m.active_swipe)
          FROM messages m WHERE id = ?1",
     )?;
     let mut parts = conn.prepare_cached(
@@ -459,6 +465,7 @@ fn load_messages(
                 parts: Vec::new(),
                 siblings: 1,
                 sibling_index: 0,
+                lore_count: r.get(13)?,
             })
         })?;
         view.parts = parts
@@ -953,6 +960,7 @@ pub fn duplicate(
              SELECT ?2, swipe_index, idx, kind, content FROM message_parts WHERE message_id = ?1",
             params![id, new_id],
         )?;
+        crate::lore_uses::copy(conn, *id, new_id)?;
         map.insert(*id, new_id);
         prev = Some(new_id);
     }
@@ -1258,6 +1266,7 @@ pub fn delete_swipe(
          WHERE message_id = ?1 AND swipe_index < 0",
         params![message_id],
     )?;
+    crate::lore_uses::remove_swipe(conn, message_id, index)?;
     let active = if row.active_swipe > index {
         row.active_swipe - 1
     } else if row.active_swipe == index {

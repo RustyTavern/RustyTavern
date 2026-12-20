@@ -41,7 +41,31 @@ fn message() -> MessageView {
         extra: Some(serde_json::json!({ "gen": 1 })),
         siblings: 2,
         sibling_index: 0,
+        lore_count: Some(1),
     }
+}
+
+#[test]
+fn lore_use_parses() {
+    use rt_store::lore_uses::{LoreUse, LoreWhy, SwipeLore};
+    let server = SwipeLore {
+        recorded: true,
+        entries: vec![LoreUse {
+            book: "Atlas".into(),
+            book_id: Some(4),
+            character_id: None,
+            entry: "Harbor".into(),
+            entry_id: "0".into(),
+            why: LoreWhy::Recursion,
+            key: Some("salt".into()),
+            via: Some("Atlas: Trade".into()),
+        }],
+    };
+    let client: api::MessageLore = round_trip(&server);
+    assert_eq!(client.entries[0].why, api::LoreWhy::Recursion);
+    assert_eq!(client.entries[0].book_id, Some(4));
+    let m: api::Message = round_trip(&message());
+    assert_eq!(m.lore_count, Some(1));
 }
 
 #[test]
