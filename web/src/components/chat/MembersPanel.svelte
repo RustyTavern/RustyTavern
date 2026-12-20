@@ -6,7 +6,8 @@
   import { app, errText } from '../../lib/app.svelte';
   import type { Member } from '../../lib/api/types';
   import type { ChatState } from '../../lib/chat/chat.svelte';
-  import { listCharacters, type CharacterPick } from '../../lib/chat/characters';
+  import type { CharacterPick } from '../../lib/chat/characters';
+  import CharacterPicker from '../CharacterPicker.svelte';
 
   let { chat, onclose }: { chat: ChatState; onclose: () => void } = $props();
 
@@ -17,19 +18,16 @@
     { value: 'manual', label: 'I pick', hint: 'You choose who speaks each time' },
   ];
 
-  let characters = $state<CharacterPick[]>([]);
   let adding = $state(false);
   let busy = $state(false);
   let scenario = $state('');
 
   const members = $derived(chat.activeMembers);
   const order = $derived((chat.settings['turn_order']?.value as string | undefined) ?? 'natural');
-  const addable = $derived(characters.filter((c) => !members.some((m) => m.character_id === c.id)));
 
   onMount(async () => {
     await chat.loadSettings();
     scenario = (chat.settings['group_scenario']?.value as string | undefined) ?? '';
-    characters = await listCharacters();
   });
 
   async function run(fn: () => Promise<void>) {
@@ -111,11 +109,7 @@
 
     {#if adding}
       <div class="pick">
-        {#each addable as c (c.id)}
-          <button onclick={() => add(c)}>{c.name}</button>
-        {:else}
-          <p class="muted">No other characters found. Open a chat with a character first, then add them here.</p>
-        {/each}
+        <CharacterPicker exclude={members.map((m) => m.character_id)} onpick={(c) => add(c)} />
         <button class="icon" onclick={() => (adding = false)}>Cancel</button>
       </div>
     {:else}
@@ -150,7 +144,8 @@
   ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
   li { background: var(--bg-2); border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; }
   li.muted b { opacity: 0.6; }
-  .top, .opts, .orders, .pick { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .pick { display: grid; gap: 6px; }
+  .top, .opts, .orders { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .spacer { flex: 1; }
   .opts { font-size: 13px; }
   .opts label, .orders label { display: flex; gap: 4px; align-items: center; }

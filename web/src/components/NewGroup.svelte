@@ -1,26 +1,22 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { app, errText } from '../lib/app.svelte';
   import { http, newOpId } from '../lib/api/http';
   import type { CreateGroup, Created } from '../lib/api/types';
-  import { listCharacters, type CharacterPick } from '../lib/chat/characters';
+  import type { CharacterPick } from '../lib/chat/characters';
+  import CharacterPicker from './CharacterPicker.svelte';
 
   let { onclose, oncreated }: { onclose: () => void; oncreated: (id: number) => void } = $props();
 
-  let characters = $state<CharacterPick[]>([]);
   let picked = $state<number[]>([]);
   let title = $state('');
   let busy = $state(false);
-  let loaded = $state(false);
 
-  onMount(async () => {
-    characters = await listCharacters();
-    loaded = true;
-  });
+  let names = $state<Record<number, string>>({});
 
-  function toggle(id: number, on: boolean) {
-    picked = on ? [...picked, id] : picked.filter((x) => x !== id);
+  function toggle(c: CharacterPick, on: boolean) {
+    picked = on ? [...picked, c.id] : picked.filter((x) => x !== c.id);
+    names[c.id] = c.name;
   }
 
   async function create() {
@@ -44,13 +40,8 @@
     <h2 id="ng-title">New group chat</h2>
     <input placeholder="Title (optional)" bind:value={title} aria-label="Group title" />
     <p class="muted small">Pick two or more characters. The order you pick them is their turn order.</p>
-    <div class="list">
-      {#each characters as c (c.id)}
-        <label><input type="checkbox" checked={picked.includes(c.id)} onchange={(e) => toggle(c.id, e.currentTarget.checked)} /> {c.name}</label>
-      {:else}
-        <p class="muted">{loaded ? 'No characters found yet. Open a chat with each character first.' : 'Loading characters…'}</p>
-      {/each}
-    </div>
+    <CharacterPicker multiple selected={picked} onpick={toggle} />
+    {#if picked.length}<p class="small">Turn order: {picked.map((id) => names[id]).join(', ')}</p>{/if}
     <div class="row">
       <button onclick={onclose}>Cancel</button>
       <button class="primary" disabled={busy || picked.length < 2} onclick={create}>Start group</button>
@@ -63,7 +54,5 @@
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(440px, 100%); max-height: 90%; overflow-y: auto; display: grid; gap: 10px; }
   h2 { margin: 0; font-size: 18px; }
   .small { font-size: 12px; margin: 0; }
-  .list { display: grid; gap: 4px; max-height: 50vh; overflow-y: auto; }
-  .list label { display: flex; gap: 8px; align-items: center; min-height: 32px; }
   .row { display: flex; gap: 8px; justify-content: flex-end; }
 </style>
