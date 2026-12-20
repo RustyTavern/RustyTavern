@@ -2,9 +2,8 @@
 
 //! Wire types of the HTTP API, as a client sees them.
 //!
-//! Auth, sync, settings, trash, endpoints and chats match the server. The
-//! generation types are the client's proposal until the generation API
-//! lands; the web client runs them against an in-memory mock meanwhile.
+//! Every type matches what the server sends or accepts; `tests/server_shapes.rs`
+//! checks the ones the server defines as structs.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -152,6 +151,7 @@ pub enum TrashKind {
     Lorebook,
     Persona,
     Preset,
+    Connection,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -198,7 +198,6 @@ pub struct RevokeEndpoint {
     #[serde(default)]
     pub all_users: bool,
 }
-
 
 // ---- chats ----------------------------------------------------------------
 
@@ -482,7 +481,7 @@ pub struct ChatEventPayload {
     pub change: ChatChange,
 }
 
-// ---- generation (proposed) ------------------------------------------------
+// ---- generation -----------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -498,28 +497,159 @@ pub enum GenerateKind {
 pub struct GenerateRequest {
     pub op_id: String,
     pub kind: GenerateKind,
-    pub base_rev: i64,
+    /// The message to regenerate or continue (the head by default), or for a
+    /// new reply the character who should speak.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub target: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub connection_id: Option<i64>,
 }
 
-/// A live update to a message being generated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum GenerationStatus {
+    Queued,
+    Running,
+    Done,
+    Error,
+    Cancelled,
+    Interrupted,
+}
+
+/// A job in the generation queue.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum StreamEvent {
-    /// Text appended to a part. `offset` is the part's length before this
-    /// delta, so a client that missed one notices the gap and refetches.
-    Delta {
-        message_id: i64,
-        part: PartKind,
-        offset: i64,
-        text: String,
-    },
-    Status {
-        message_id: i64,
-        status: MessageStatus,
-    },
-    /// Someone is writing in this chat: a character generating, or the user
-    /// typing on another device.
-    Typing { name: String, active: bool },
+pub struct Generation {
+    pub id: i64,
+    pub chat_id: i64,
+    pub message_id: Option<i64>,
+    pub swipe_index: Option<i64>,
+    pub connection_id: i64,
+    pub kind: GenerateKind,
+    pub status: GenerationStatus,
+    pub priority: i64,
+    pub position: f64,
+    /// The text so far. For an impersonation this is what goes into the
+    /// input box.
+    pub output: String,
+    pub error: Option<String>,
+    pub prompt_tokens: Option<i64>,
+    pub rev: i64,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum GenerationOp {
+    Queued,
+    Started,
+    Finished,
+    Moved,
+    Interrupted,
+}
+
+/// Payload of a `generation` sync event.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct GenerationEvent {
+    pub op: GenerationOp,
+    pub generation: Generation,
+}
+
+/// Payload of a `generation_text` sync event: text appended to the swipe
+/// being written. `offset` is the swipe's length in UTF-8 bytes before this
+/// text, so a client that missed a piece notices and refetches.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct GenerationText {
+    pub id: i64,
+    pub chat_id: i64,
+    pub message_id: Option<i64>,
+    pub swipe_index: Option<i64>,
+    pub offset: i64,
+    pub text: String,
+}
+
+/// `POST /api/generations/{id}/cancel`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CancelGeneration {
+    pub op_id: String,
+}
+
+/// `POST /api/generations/{id}/move`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct MoveGeneration {
+    pub op_id: String,
+    /// Run just before this job; leave out to move to the front.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub before: Option<i64>,
+}
+
+// ---- connections ------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum BackendKind {
+    Koboldcpp,
+    Ollama,
+}
+
+/// What a backend can do, found by probing it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Caps {
+    pub kind: BackendKind,
+    pub model: Option<String>,
+    pub version: Option<String>,
+    pub context_length: Option<u32>,
+    pub can_stream: bool,
+    pub can_abort: bool,
+    pub can_count_tokens: bool,
+    pub parallel: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Connection {
+    pub id: i64,
+    pub name: String,
+    pub kind: BackendKind,
+    pub base_url: String,
+    pub caps: Caps,
+    pub probed_at: i64,
+    pub rev: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// `POST /api/connections/probe`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ProbeConnection {
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Probed {
+    pub base_url: String,
+    pub caps: Caps,
+}
+
+/// `POST /api/connections`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CreateConnection {
+    pub op_id: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
+}
+
+/// Someone is writing in a chat. Derived on the client from generation
+/// events (UI-11); not sent by the server.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Typing {
+    pub name: String,
+    pub active: bool,
 }
 
 #[cfg(test)]

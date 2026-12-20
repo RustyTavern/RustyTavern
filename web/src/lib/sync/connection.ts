@@ -65,7 +65,10 @@ export class EventConnection {
   }
 
   restart(since: number): void {
-    this.stop();
+    // Not through stop(): a 'closed' status here would make the page check
+    // its session and ask for another restart, forever.
+    this.source?.close();
+    this.source = undefined;
     this.start(since);
   }
 

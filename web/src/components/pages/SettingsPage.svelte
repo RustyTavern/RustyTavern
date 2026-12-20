@@ -1,23 +1,16 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
   import { app } from '../../lib/app.svelte';
-  import { demoMode } from '../../lib/chat/generation';
   import RangeField from '../ui/RangeField.svelte';
 
   const FONT_KEY = 'rt.chat_font_size';
   let fontSize = $state(Number(localStorage.getItem(FONT_KEY)) || 15);
-  let demo = $state(demoMode());
 
   function applyFont(v: number) {
     localStorage.setItem(FONT_KEY, String(v));
     document.documentElement.style.setProperty('--chat-font-size', `${v}px`);
   }
 
-  function setDemo(on: boolean) {
-    demo = on;
-    if (on) localStorage.setItem('rt.demo', '1');
-    else localStorage.removeItem('rt.demo');
-  }
 </script>
 
 <div class="settings">
@@ -36,13 +29,12 @@
   </section>
 
   <section>
-    <h2>Developer</h2>
-    <label class="opt"><input type="checkbox" checked={demo} onchange={(e) => setDemo(e.currentTarget.checked)} /> Demo replies (a canned reply streams locally, nothing is saved)</label>
-  </section>
-
-  <section>
     <h2>Connections</h2>
-    <button onclick={() => app.open({ kind: 'endpoints' })}>Approved addresses…</button>
+    <p class="muted">The KoboldCpp or Ollama servers that write replies.</p>
+    <div class="row">
+      <button onclick={() => app.open({ kind: 'connections' })}>Connections…</button>
+      <button onclick={() => app.open({ kind: 'endpoints' })}>Approved addresses…</button>
+    </div>
   </section>
 
   <section>
@@ -58,5 +50,6 @@
   h2 { margin: 0 0 6px; font-size: 15px; }
   section { display: grid; gap: 6px; }
   p { margin: 0; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
   .opt { display: flex; gap: 8px; align-items: center; min-height: 32px; }
 </style>

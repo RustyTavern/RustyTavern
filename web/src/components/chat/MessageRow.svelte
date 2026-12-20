@@ -20,7 +20,6 @@
   const text = $derived(textOf(m));
   const reasoning = $derived(reasoningOf(m));
   const streaming = $derived(m.status === 'streaming' || m.status === 'queued');
-  const demo = $derived(m.id < 0);
   let draft = $state('');
   let saving = $state(false);
   let showActions = $state(false);
@@ -73,7 +72,6 @@
       {#if m.status === 'interrupted'}<span class="tag warn" title="The server stopped while writing this reply">interrupted</span>{/if}
       {#if m.status === 'error'}<span class="tag err">error</span>{/if}
       {#if m.status === 'queued'}<span class="tag">queued</span>{/if}
-      {#if demo}<span class="tag" title="Demo reply, not saved">demo</span>{/if}
       {#if m.siblings > 1}
         <span class="nav" title="Branches">
           <button class="icon" aria-label="Previous branch" disabled={m.sibling_index === 0} onclick={() => chat.switchBranch(m, -1)}>⟨</button>
@@ -82,7 +80,7 @@
         </span>
       {/if}
       <span class="spacer"></span>
-      {#if !demo && !editing}
+      {#if !editing && !streaming}
         <button class="icon" aria-label="Message actions" aria-expanded={showActions} onclick={() => (showActions = !showActions)}>⋯</button>
       {/if}
     </header>
@@ -105,7 +103,7 @@
     {:else if text || !streaming}
       <MessageBody {text} streaming={streaming && !!text} />
     {/if}
-    {#if m.author_kind === 'character' && (m.swipe_count > 1 || isLast) && !demo}
+    {#if m.author_kind === 'character' && (m.swipe_count > 1 || isLast) && !streaming}
       <div class="swipes">
         <button class="icon" aria-label="Previous swipe" disabled={m.active_swipe === 0} onclick={() => swipe(-1)}>‹</button>
         <span class="muted">{m.active_swipe + 1}/{m.swipe_count}</span>

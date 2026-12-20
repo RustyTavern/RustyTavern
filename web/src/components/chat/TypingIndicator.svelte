@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
   let { names }: { names: string[] } = $props();
+  // 'You' means the model is writing the user's own reply (impersonation).
   const label = $derived(
-    names.length === 1 ? `${names[0]} is writing` : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} are writing`,
+    names.length === 1 && names[0] === 'You' ? 'Writing your reply' : names.length === 1 ? `${names[0]} is writing` : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} are writing`,
   );
 </script>
 

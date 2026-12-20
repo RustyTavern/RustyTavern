@@ -95,3 +95,59 @@ fn trash_kinds_match() {
         let _: api::TrashKind = round_trip(&kind);
     }
 }
+
+#[test]
+fn generation_view_parses() {
+    use rt_store::generations::{GenKind, GenView};
+    let g = GenView {
+        id: 1,
+        chat_id: 2,
+        message_id: Some(3),
+        swipe_index: Some(0),
+        connection_id: 4,
+        kind: GenKind::Swipe,
+        status: "running".into(),
+        priority: 0,
+        position: 1.5,
+        request: serde_json::json!({}),
+        prefix: String::new(),
+        output: "hi".into(),
+        error: None,
+        prompt_tokens: Some(10),
+        rev: 2,
+        created_at: 1,
+        started_at: Some(2),
+        finished_at: None,
+        user_id: 1,
+    };
+    let c: api::Generation = round_trip(&g);
+    assert_eq!(c.status, api::GenerationStatus::Running);
+    assert_eq!(c.kind, api::GenerateKind::Swipe);
+}
+
+#[test]
+fn connection_view_parses() {
+    let caps = rt_gen::Caps {
+        kind: rt_gen::Kind::Koboldcpp,
+        model: Some("m".into()),
+        version: None,
+        context_length: Some(8192),
+        can_stream: true,
+        can_abort: true,
+        can_count_tokens: true,
+        parallel: 1,
+    };
+    let v = rt_store::connections::ConnectionView {
+        id: 1,
+        name: "k".into(),
+        kind: "koboldcpp".into(),
+        base_url: "http://127.0.0.1:5001".into(),
+        caps: serde_json::to_value(&caps).unwrap(),
+        probed_at: 1,
+        rev: 1,
+        created_at: 1,
+        updated_at: 1,
+    };
+    let c: api::Connection = round_trip(&v);
+    assert_eq!(c.caps.context_length, Some(8192));
+}

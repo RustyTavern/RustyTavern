@@ -139,7 +139,10 @@ mod tests {
         if let Some(e) = etag {
             req = req.header(header::IF_NONE_MATCH, e);
         }
-        app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap()
+        app.clone()
+            .oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap()
     }
 
     #[tokio::test]
@@ -148,17 +151,33 @@ mod tests {
         for path in ["/", "/chat/12", "/settings"] {
             let res = get(&app, path, None).await;
             assert_eq!(res.status(), StatusCode::OK, "{path}");
-            assert!(res.headers()[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/html"));
+            assert!(
+                res.headers()[header::CONTENT_TYPE]
+                    .to_str()
+                    .unwrap()
+                    .starts_with("text/html")
+            );
             assert_eq!(res.headers()[header::CACHE_CONTROL], "no-cache");
             assert!(res.headers().contains_key(header::CONTENT_SECURITY_POLICY));
             assert_eq!(res.headers()[header::REFERRER_POLICY], "no-referrer");
         }
         let res = get(&app, "/api/nope", None).await;
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
-        assert!(res.headers()[header::CONTENT_TYPE].to_str().unwrap().contains("json"));
-        assert_eq!(get(&app, "/assets/missing-abc.js", None).await.status(), StatusCode::NOT_FOUND);
+        assert!(
+            res.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .contains("json")
+        );
+        assert_eq!(
+            get(&app, "/assets/missing-abc.js", None).await.status(),
+            StatusCode::NOT_FOUND
+        );
         // API routes still win over the fallback.
-        assert_eq!(get(&app, "/api/health", None).await.status(), StatusCode::OK);
+        assert_eq!(
+            get(&app, "/api/health", None).await.status(),
+            StatusCode::OK
+        );
     }
 
     #[tokio::test]
@@ -166,7 +185,10 @@ mod tests {
         let (_d, app) = app().await;
         let res = get(&app, "/", None).await;
         let etag = res.headers()[header::ETAG].to_str().unwrap().to_string();
-        assert_eq!(get(&app, "/", Some(&etag)).await.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(
+            get(&app, "/", Some(&etag)).await.status(),
+            StatusCode::NOT_MODIFIED
+        );
     }
 
     #[tokio::test]
@@ -177,13 +199,24 @@ mod tests {
         };
         let res = get(&app, &format!("/{name}"), None).await;
         assert_eq!(res.status(), StatusCode::OK);
-        assert!(res.headers()[header::CACHE_CONTROL].to_str().unwrap().contains("immutable"));
+        assert!(
+            res.headers()[header::CACHE_CONTROL]
+                .to_str()
+                .unwrap()
+                .contains("immutable")
+        );
     }
 
     #[test]
     fn content_types() {
-        assert_eq!(super::content_type("a/b.js"), "text/javascript; charset=utf-8");
-        assert_eq!(super::content_type("manifest.webmanifest"), "application/manifest+json");
+        assert_eq!(
+            super::content_type("a/b.js"),
+            "text/javascript; charset=utf-8"
+        );
+        assert_eq!(
+            super::content_type("manifest.webmanifest"),
+            "application/manifest+json"
+        );
         assert_eq!(super::content_type("noext"), "application/octet-stream");
     }
 }

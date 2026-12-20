@@ -3,7 +3,7 @@
   import { app, errText } from '../../lib/app.svelte';
   import type { Message } from '../../lib/api/types';
   import { chatState, textOf } from '../../lib/chat/chat.svelte';
-  import { generate } from '../../lib/chat/generation';
+  import { queue } from '../../lib/chat/generation.svelte';
   import VirtualList from '../ui/VirtualList.svelte';
   import Composer from './Composer.svelte';
   import MessageBody from './MessageBody.svelte';
@@ -29,10 +29,22 @@
   const conflict = $derived(chat.conflict);
   const lastId = $derived(chat.messages[chat.messages.length - 1]?.id);
 
-  async function ask(kind: 'new' | 'swipe' | 'continue' | 'impersonate') {
+  const gen = $derived(chat.gen);
+
+  async function ask(kind: 'new' | 'swipe' | 'continue' | 'impersonate', target?: number) {
+    chat.genError = null;
     try {
-      await generate(chat, kind);
-      list?.scrollToBottom();
+      await queue.generate(chat.id, kind, target);
+      if (kind !== 'impersonate') list?.scrollToBottom();
+    } catch (e) {
+      chat.genError = errText(e);
+    }
+  }
+
+  async function stop() {
+    if (!gen) return;
+    try {
+      await queue.cancel(gen);
     } catch (e) {
       app.toast(errText(e), 'error');
     }
@@ -75,7 +87,7 @@
             isLast={m.id === lastId}
             editing={editingId === m.id}
             onedit={(on) => (editingId = on ? m.id : null)}
-            onnewswipe={() => ask('swipe')}
+            onnewswipe={() => ask('swipe', m.id)}
           />
         {/snippet}
         {#snippet footer()}
@@ -93,6 +105,19 @@
             </div>
           {/each}
           <TypingIndicator names={chat.typing} />
+          {#if gen && gen.status === 'queued'}
+            <div class="queued muted">
+              {queue.ahead(gen) === 0 ? 'Starting the reply…' : `Waiting for ${queue.ahead(gen)} other ${queue.ahead(gen) === 1 ? 'reply' : 'replies'} to finish first.`}
+              {#if queue.ahead(gen) > 0}<button class="icon" onclick={() => queue.move(gen)}>Run next</button>{/if}
+            </div>
+          {/if}
+          {#if chat.genError}
+            <div class="gen-error error" role="alert">
+              {chat.genError}
+              {#if /connection/i.test(chat.genError)}<button onclick={() => app.open({ kind: 'connections' })}>Open Connections</button>{/if}
+              <button class="icon" aria-label="Dismiss" onclick={() => (chat.genError = null)}>✕</button>
+            </div>
+          {/if}
           {#if chat.messages[chat.messages.length - 1]?.status === 'interrupted'}
             <div class="interrupted">
               The last reply was cut off when the server stopped.
@@ -113,7 +138,7 @@
        phone keyboard does not cover the edit box (UI-12). -->
   {#if editingId === null}
     <div class="composer-wrap">
-      <Composer draftKey={`chat:${id}`} onsend={send} ongenerate={ask} />
+      <Composer chatId={id} draftKey={`chat:${id}`} onsend={send} ongenerate={(k) => ask(k)} onstop={stop} busy={!!gen} />
     </div>
   {/if}
 
@@ -145,6 +170,8 @@
   .banner { padding: 6px 12px; font-size: 13px; background: #3a1d24; }
   .pending { padding: 10px 14px 10px 60px; background: var(--user-bg); opacity: 0.75; font-size: var(--chat-font-size); }
   .small { font-size: 12px; margin-top: 4px; }
+  .queued { display: flex; gap: 8px; align-items: center; padding: 6px 16px; font-size: 13px; }
+  .gen-error { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 14px; font-size: 13px; }
   .interrupted { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 14px; color: var(--quote); font-size: 13px; }
   .older { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); font-size: 12px; background: var(--panel); padding: 2px 10px; border-radius: 10px; }
   .jump { position: absolute; right: 14px; bottom: 12px; border-radius: 50%; width: 40px; height: 40px; padding: 0; box-shadow: 0 2px 10px rgb(0 0 0 / 0.4); }

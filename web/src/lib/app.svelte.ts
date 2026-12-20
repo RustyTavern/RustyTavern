@@ -5,6 +5,9 @@
 
 import { ApiError, NetworkError, http, newOpId, onAuthRequired, qs, setDevice } from './api/http';
 import type {
+  GenerationEvent,
+  GenerationText,
+  Message,
   ChatEventPayload,
   ChatSummary,
   Entry,
@@ -18,6 +21,7 @@ import type {
   TabTarget,
 } from './api/types';
 import { allChats, chatState, forgetChat, knownChat } from './chat/chat.svelte';
+import { queue } from './chat/generation.svelte';
 import { EventClient, type ConnState } from './sync/events';
 import { outbox } from './sync/outbox';
 import * as tabs from './tabs';
@@ -115,28 +119,44 @@ class App {
       reload: () => void this.reloadAll(),
       status: (s) => {
         this.conn = s;
-        if (s === 'open') outbox.wake();
+        if (s === 'open') {
+          outbox.wake();
+          this.retryDelay = 2000;
+        }
         if (s === 'closed') void this.checkSession();
       },
     });
     this.events.start(since);
-    await Promise.all([this.loadSettings(), this.loadChats()]);
+    await Promise.all([this.loadSettings(), this.loadChats(), this.loadQueue()]);
     if (this.chatsLoaded) tabs.retainChats(this.tabSet, (id) => this.chats.some((c) => c.id === id));
     this.saveTabs();
   }
 
+  private retryDelay = 2000;
+
   private async checkSession(): Promise<void> {
     try {
       await http.get<Me>('/api/auth/me');
-      setTimeout(() => this.events?.reconnect(), 2000);
+      // The session is fine, so the server refused the stream for another
+      // reason: try again, less often each time.
+      setTimeout(() => this.events?.reconnect(), this.retryDelay);
+      this.retryDelay = Math.min(this.retryDelay * 2, 60_000);
     } catch {
       // A 401 already moved the phase to login.
     }
   }
 
   private async reloadAll(): Promise<void> {
-    await Promise.all([this.loadSettings(), this.loadChats()]);
+    await Promise.all([this.loadSettings(), this.loadChats(), this.loadQueue()]);
     for (const c of allChats()) void c.reload();
+  }
+
+  async loadQueue(): Promise<void> {
+    try {
+      await queue.load();
+    } catch {
+      // The queue fills in from events; a failed load only hides old jobs.
+    }
   }
 
   async loadChats(): Promise<void> {
@@ -190,6 +210,17 @@ class App {
         }
         break;
       }
+      case 'generation': {
+        const p = e.payload as GenerationEvent;
+        queue.apply(p);
+        if (p.op === 'finished') knownChat(p.generation.chat_id)?.applyFinished(p.generation);
+        break;
+      }
+      case 'generation_text': {
+        const p = e.payload as GenerationText;
+        knownChat(p.chat_id)?.applyText(p);
+        break;
+      }
       case 'trash': {
         const p = e.payload as { kind: string; id: number; action: string };
         if (p.kind === 'chat') {
@@ -206,6 +237,8 @@ class App {
     }
   }
 
+  private lastMessage = new Map<number, number>();
+
   private patchSummary(p: ChatEventPayload, rev: number | undefined): void {
     const s = this.chats.find((c) => c.id === p.chat_id);
     if (!s) {
@@ -215,10 +248,15 @@ class App {
     if (rev !== undefined) s.rev = rev;
     s.updated_at = Math.floor(Date.now() / 1000);
     if (p.op === 'renamed') s.title = p.title;
+    const preview = (m: Message) => (m.parts.find((x) => x.kind === 'text')?.content ?? '').slice(0, 120);
     if (p.op === 'message_added') {
       s.message_count += 1;
-      const text = p.message.parts.find((x) => x.kind === 'text')?.content ?? '';
-      s.last_preview = text.slice(0, 120);
+      s.last_preview = preview(p.message);
+      this.lastMessage.set(p.chat_id, p.message.id);
+    }
+    // A reply starts empty and fills in, so the preview follows the newest message.
+    if (p.op === 'message_changed' && (this.lastMessage.get(p.chat_id) ?? knownChat(p.chat_id)?.head) === p.message.id) {
+      s.last_preview = preview(p.message);
     }
     this.chats.sort((a, b) => b.updated_at - a.updated_at || b.id - a.id);
   }

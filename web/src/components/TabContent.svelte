@@ -16,6 +16,8 @@
         return import('./pages/TrashPage.svelte');
       case 'endpoints':
         return import('./pages/EndpointsPage.svelte');
+      case 'connections':
+        return import('./pages/ConnectionsPage.svelte');
       default:
         return null;
     }
