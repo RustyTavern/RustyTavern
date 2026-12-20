@@ -38,7 +38,7 @@ export class NetworkError extends Error {
   constructor(cause: unknown) {
     super('Could not reach the RustyTavern server. Check the connection; your change is kept and will be sent again.');
     this.name = 'NetworkError';
-    this.cause = cause;
+    (this as { cause?: unknown }).cause = cause;
   }
 }
 
@@ -52,7 +52,7 @@ export function device(): string {
 
 /** A fresh idempotency key. Reuse it for every retry of the same change. */
 export function newOpId(): string {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
   const b = new Uint8Array(16);
   crypto.getRandomValues(b);
   return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');

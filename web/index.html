@@ -1,0 +1,28 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#15171d" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <title>RustyTavern</title>
+    <style>
+      /* Painted before any script runs (UI-13): the frame shows at once. */
+      html, body { margin: 0; height: 100%; background: #15171d; color: #d8dae0; font: 15px/1.45 system-ui, sans-serif; }
+      #boot { position: fixed; inset: 0; display: grid; grid-template-rows: 48px 1fr; }
+      #boot header { background: #101217; border-bottom: 1px solid #262a33; display: flex; align-items: center; padding: 0 14px; font-weight: 600; }
+      #boot main { display: grid; place-items: center; color: #7d8290; }
+    </style>
+  </head>
+  <body>
+    <div id="boot"><header>RustyTavern</header><main>Loading…</main></div>
+    <div id="app"></div>
+    <noscript>RustyTavern needs JavaScript turned on.</noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
