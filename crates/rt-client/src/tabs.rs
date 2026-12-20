@@ -42,6 +42,8 @@ pub enum TabTarget {
     Search,
     /// Review empty, tiny and duplicate chats and characters.
     Cleanup,
+    /// Pair a phone by QR code and unpair devices.
+    Devices,
 }
 
 impl TabTarget {
@@ -64,6 +66,7 @@ impl TabTarget {
             TabTarget::Personas => "personas".into(),
             TabTarget::Search => "search".into(),
             TabTarget::Cleanup => "cleanup".into(),
+            TabTarget::Devices => "devices".into(),
         }
     }
 }

@@ -140,10 +140,9 @@ impl Server {
             format!("could not listen on {addr}; is another program using that port? Try --port")
         })?;
         tracing::info!(%addr, ?mode, version = rt_core::VERSION, "RustyTavern listening");
-        Ok(Server {
-            listener,
-            state: AppState::new(store, mode),
-        })
+        let mut state = AppState::new(store, mode);
+        state.listen = listener.local_addr().ok();
+        Ok(Server { listener, state })
     }
 
     #[cfg(feature = "desktop")]

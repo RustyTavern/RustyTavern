@@ -27,6 +27,7 @@ fn render() -> String {
         Entry, ScopeView, Resolved, SettingChange, SetSettings, SetResult, SettingEvent,
         TrashKind, TrashItem, TrashTarget,
         Approval, ApproveEndpoint, RevokeEndpoint,
+        Device, Reach, DeviceList, PairingCode, ClaimPairing, RevokeDevice, DeviceEvent,
         ChatKind, ChatSummary, Member, AuthorKind, MessageStatus, PartKind, Part, Message,
         ChatView, TreeNode, Created, Changed, CreateChat, RenameChat, SendAs, SendMessage,
         DeleteItem, DeleteMessages, RestoreMessages, MoveHead, EditMessage, SwipeOp, AddSwipe,

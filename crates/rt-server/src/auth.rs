@@ -10,6 +10,10 @@
 //!   every request needs a session. A reverse proxy on the same machine makes
 //!   remote requests look local, so the peer address is never trusted.
 //!
+//! A paired device (OPS-12, `devices.rs`) carries a device token in the same
+//! cookie instead of a session token. It stays valid until the device is
+//! unpaired, the password changes or it has gone unused for 90 days.
+//!
 //! Cross-site request forgery: every request that changes state must carry
 //! the `x-rt-csrf` header. Browsers cannot add custom headers to cross-site
 //! form posts without a CORS preflight, which this server never approves.
@@ -27,7 +31,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use rt_store::users::{self, Role, User};
-use rt_store::{Durability, Store};
+use rt_store::{Durability, Store, devices};
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
@@ -37,7 +41,7 @@ pub const LOCAL_USER: &str = "default";
 pub const SESSION_COOKIE: &str = "rt_session";
 pub const CSRF_HEADER: &str = "x-rt-csrf";
 const SESSION_SECS: i64 = 30 * 24 * 60 * 60;
-const FAILED_LOGIN_DELAY: Duration = Duration::from_millis(300);
+pub(crate) const FAILED_LOGIN_DELAY: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthMode {
@@ -60,6 +64,11 @@ impl AuthMode {
 /// The user a request runs as, added by `authenticate`.
 #[derive(Debug, Clone)]
 pub struct CurrentUser(pub User);
+
+/// The paired device a request came from, or `None` for a password session
+/// or the local account. Added by `authenticate`.
+#[derive(Debug, Clone, Copy)]
+pub struct CurrentDevice(pub Option<i64>);
 
 /// Creates the `default` account on first start and refuses to listen
 /// beyond localhost while any account has no password.
@@ -131,7 +140,7 @@ pub(crate) fn token_hash(token: &str) -> String {
     blake3::hash(token.as_bytes()).to_hex().to_string()
 }
 
-fn session_token(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn session_token(headers: &HeaderMap) -> Option<&str> {
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -143,18 +152,18 @@ fn session_token(headers: &HeaderMap) -> Option<&str> {
         .filter(|v| !v.is_empty())
 }
 
-fn session_cookie(token: &str, max_age: i64) -> HeaderValue {
+pub(crate) fn session_cookie(token: &str, max_age: i64) -> HeaderValue {
     HeaderValue::from_str(&format!(
         "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}"
     ))
-    .expect("token is hex")
+    .expect("tokens are hex with an ASCII prefix")
 }
 
 pub fn api_error(status: StatusCode, error: &'static str, message: &str) -> Response {
     ApiError::new(status, error, message).into_response()
 }
 
-fn internal(e: impl std::fmt::Display) -> Response {
+pub(crate) fn internal(e: impl std::fmt::Display) -> Response {
     ApiError::internal(e).into_response()
 }
 
@@ -169,36 +178,70 @@ pub async fn authenticate(State(state): State<AppState>, mut req: Request, next:
             "This request is missing the x-rt-csrf header. Use the RustyTavern app or API client.",
         );
     }
-    if req.uri().path() == "/api/auth/login" {
+    // Logging in and trading a pairing code are how a client gets a user.
+    if matches!(req.uri().path(), "/api/auth/login" | "/api/auth/pair") {
         return next.run(req).await;
     }
 
-    let user = match resolve_user(&state, req.headers()).await {
-        Ok(user) => user,
+    let (user, device) = match resolve_user(&state, req.headers()).await {
+        Ok(Some(found)) => found,
+        Ok(None) => {
+            return api_error(
+                StatusCode::UNAUTHORIZED,
+                "auth_required",
+                "Log in to continue.",
+            );
+        }
         Err(e) => return internal(e),
     };
-    match user {
-        Some(user) => {
-            req.extensions_mut().insert(CurrentUser(user));
-            next.run(req).await
+    req.extensions_mut().insert(CurrentUser(user));
+    req.extensions_mut()
+        .insert(CurrentDevice(device.as_ref().map(|d| d.id)));
+    let renew = match device {
+        Some(d) if crate::devices::needs_touch(&d) => {
+            let id = d.id;
+            let touched = state
+                .store
+                .write(Durability::Normal, move |tx| devices::touch(tx, id))
+                .await;
+            if let Err(e) = touched {
+                tracing::warn!(error = %e, "could not record that a paired device was used");
+            }
+            // Sent again so the browser's copy lasts as long as the server's.
+            session_token(req.headers()).map(|t| session_cookie(t, crate::devices::COOKIE_SECS))
         }
-        None => api_error(
-            StatusCode::UNAUTHORIZED,
-            "auth_required",
-            "Log in to continue.",
-        ),
+        _ => None,
+    };
+    let mut res = next.run(req).await;
+    // A handler that set the cookie itself (logout) wins.
+    if let Some(cookie) = renew
+        && !res.headers().contains_key(header::SET_COOKIE)
+    {
+        res.headers_mut().insert(header::SET_COOKIE, cookie);
     }
+    res
 }
 
-async fn resolve_user(state: &AppState, headers: &HeaderMap) -> rt_store::Result<Option<User>> {
+async fn resolve_user(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> rt_store::Result<Option<(User, Option<devices::Device>)>> {
     if let Some(token) = session_token(headers) {
         let hash = token_hash(token);
-        if let Some(user) = state
+        if token.starts_with(crate::devices::TOKEN_PREFIX) {
+            let found = state
+                .store
+                .read(move |c| devices::device_user(c, &hash, crate::devices::IDLE_SECS))
+                .await?;
+            if let Some((user, device)) = found {
+                return Ok(Some((user, Some(device))));
+            }
+        } else if let Some(user) = state
             .store
             .read(move |c| users::session_user(c, &hash))
             .await?
         {
-            return Ok(Some(user));
+            return Ok(Some((user, None)));
         }
     }
     if state.auth == AuthMode::Local {
@@ -206,7 +249,7 @@ async fn resolve_user(state: &AppState, headers: &HeaderMap) -> rt_store::Result
             .store
             .read(|c| users::by_handle(c, LOCAL_USER))
             .await?;
-        return Ok(local.filter(|u| !u.has_password));
+        return Ok(local.filter(|u| !u.has_password).map(|u| (u, None)));
     }
     Ok(None)
 }
@@ -297,8 +340,20 @@ pub async fn login(State(state): State<AppState>, Json(body): Json<Login>) -> Re
     res
 }
 
-pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Some(token) = session_token(&headers) {
+/// Ends the session. On a paired device this unpairs it: logging out means
+/// the device should stop having access, and the token cannot be shown
+/// again to bring it back.
+pub async fn logout(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    axum::Extension(CurrentDevice(device)): axum::Extension<CurrentDevice>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(id) = device {
+        if let Err(e) = crate::devices::unpair(&state, user.id, id).await {
+            return internal(e);
+        }
+    } else if let Some(token) = session_token(&headers) {
         let hash = token_hash(token);
         if let Err(e) = state
             .store

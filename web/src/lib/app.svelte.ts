@@ -13,6 +13,7 @@ import type {
   Message,
   ChatEventPayload,
   ChatSummary,
+  ClaimPairing,
   Entry,
   Event,
   Me,
@@ -29,6 +30,7 @@ import { unread } from './chat/unread.svelte';
 import { library, type TagRuleEvent } from './library/library.svelte';
 import { EventClient, type ConnState } from './sync/events';
 import { outbox } from './sync/outbox';
+import { deviceLabel, pairCodeFromHash } from './devices/pairing';
 import * as tabs from './tabs';
 
 export type Phase = 'starting' | 'login' | 'ready' | 'offline';
@@ -51,6 +53,8 @@ function deviceId(): string {
 class App {
   phase = $state<Phase>('starting');
   me = $state<Me | null>(null);
+  /** Why the login screen is showing when it is not the plain case, such as a refused pairing code. */
+  loginNote = $state('');
   conn = $state<ConnState>('closed');
   /** False while the first connection is still being made, so the reconnect banner does not flash on every load. */
   connSettled = $state(false);
@@ -85,6 +89,7 @@ class App {
     outbox.onSettled((s) => {
       if (s.disposition.kind === 'refused' && s.error) this.toast(s.error.message, 'error');
     });
+    if (await this.claimPairing()) return;
     try {
       this.me = await http.get<Me>('/api/auth/me', { quietAuth: true });
     } catch (e) {
@@ -96,11 +101,46 @@ class App {
       if (e instanceof NetworkError) setTimeout(() => void this.start(), 3000);
       return;
     }
+    // Already signed in here, so there is no login screen to show the reason on.
+    if (this.loginNote) {
+      this.toast(this.loginNote, 'error');
+      this.loginNote = '';
+    }
     await this.enter();
+  }
+
+  /**
+   * Opened from a pairing link (OPS-12): trade the code for a sign-in.
+   * True when this page is now signed in or waiting to retry; false to
+   * carry on with the normal start, with `loginNote` saying why.
+   */
+  private async claimPairing(): Promise<boolean> {
+    const code = pairCodeFromHash(location.hash);
+    if (!code) return false;
+    const dropCode = () => history.replaceState(history.state, '', location.pathname + location.search);
+    try {
+      const body: ClaimPairing = { code, name: deviceLabel(navigator.userAgent) };
+      this.me = await http.post<Me>('/api/auth/pair', body, { quietAuth: true });
+    } catch (e) {
+      if (e instanceof NetworkError) {
+        // The code stays in the address so the retry can use it.
+        this.phase = 'offline';
+        setTimeout(() => void this.start(), 3000);
+        return true;
+      }
+      dropCode();
+      this.loginNote = errText(e);
+      return false;
+    }
+    // The code is spent; keep it out of the history and of a reload.
+    dropCode();
+    await this.enter();
+    return true;
   }
 
   async login(handle: string, password: string): Promise<void> {
     this.me = await http.post<Me>('/api/auth/login', { handle, password }, { quietAuth: true });
+    this.loginNote = '';
     if (this.events) {
       this.events.reconnect();
       outbox.wake();
