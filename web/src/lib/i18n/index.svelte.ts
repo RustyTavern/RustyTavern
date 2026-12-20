@@ -8,7 +8,7 @@ import { dateFormat, format, lookup, numberFormat, relativeFormat, type Params }
 import { pseudoCatalog } from './pseudo';
 import type { Args, DeepPartial, Key, ParamsOf, Tree } from './types';
 
-export type { Key } from './types';
+export type { Key, PlainKey } from './types';
 
 export const SOURCE_LOCALE = 'en';
 export const PSEUDO_LOCALE = 'en-XA';
