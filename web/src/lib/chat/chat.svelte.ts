@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// One open chat: the visible path of messages, kept current by sync events.
+// Everything the user does is an operation with an op_id sent through the
+// outbox, so nothing typed is lost to a dropped connection, and nothing is
+// ever saved by uploading the chat (core rule 1).
+
+import { ApiError, http, newOpId, qs } from '../api/http';
+import type {
+  AddSwipe,
+  Changed,
+  ChatEventPayload,
+  ChatView,
+  DeleteMessages,
+  EditMessage,
+  Member,
+  Message,
+  MoveHead,
+  Part,
+  SendMessage,
+  StreamEvent,
+  SwipeOp,
+  TreeNode,
+} from '../api/types';
+import { outbox } from '../sync/outbox';
+
+/** Messages per page. The chat opens with the newest page only. */
+export const PAGE = 40;
+
+export interface PendingMessage {
+  op_id: string;
+  text: string;
+  failed?: string;
+}
+
+export interface Conflict {
+  message: Message;
+  mine: string;
+  theirs?: Message;
+}
+
+export function textOf(m: Pick<Message, 'parts'>): string {
+  return m.parts
+    .filter((p) => p.kind === 'text')
+    .map((p) => p.content)
+    .join('');
+}
+
+export function reasoningOf(m: Pick<Message, 'parts'>): string {
+  return m.parts
+    .filter((p) => p.kind === 'reasoning')
+    .map((p) => p.content)
+    .join('');
+}
+
+export class ChatState {
+  readonly id: number;
+  title = $state('');
+  rev = $state(0);
+  head = $state<number | null>(null);
+  members = $state<Member[]>([]);
+  messages = $state<Message[]>([]);
+  hasMore = $state(false);
+  loading = $state(false);
+  loadingOlder = $state(false);
+  error = $state<string | null>(null);
+  pending = $state<PendingMessage[]>([]);
+  conflict = $state<Conflict | null>(null);
+  /** Names of whoever is writing right now (UI-11). */
+  typing = $state<string[]>([]);
+  private loaded = false;
+  private reloadTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(id: number) {
+    this.id = id;
+  }
+
+  get lane(): string {
+    return `chat:${this.id}`;
+  }
+
+  /** Loads the newest page the first time the chat is shown. */
+  async ensureLoaded(): Promise<void> {
+    if (this.loaded || this.loading) return;
+    await this.reload();
+  }
+
+  async reload(): Promise<void> {
+    this.loading = true;
+    try {
+      const v = await http.get<ChatView>(`/api/chats/${this.id}` + qs({ limit: PAGE }));
+      this.applyView(v, 'replace');
+      this.loaded = true;
+      this.error = null;
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : String(e);
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  async loadOlder(): Promise<boolean> {
+    const first = this.messages[0];
+    if (!this.hasMore || this.loadingOlder || !first) return false;
+    this.loadingOlder = true;
+    try {
+      const v = await http.get<ChatView>(`/api/chats/${this.id}` + qs({ limit: PAGE, before: first.id }));
+      this.applyView(v, 'prepend');
+      return v.messages.length > 0;
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : String(e);
+      return false;
+    } finally {
+      this.loadingOlder = false;
+    }
+  }
+
+  private applyView(v: ChatView, mode: 'replace' | 'prepend'): void {
+    this.title = v.title;
+    this.rev = v.rev;
+    this.head = v.head_message_id;
+    this.members = v.members;
+    if (mode === 'replace') {
+      this.messages = v.messages;
+      this.hasMore = v.has_more;
+    } else {
+      const have = new Set(this.messages.map((m) => m.id));
+      this.messages = [...v.messages.filter((m) => !have.has(m.id)), ...this.messages];
+      this.hasMore = v.has_more;
+    }
+  }
+
+  /** A `chat` sync event for this chat. */
+  applyEvent(p: ChatEventPayload, rev: number | undefined): void {
+    if (rev !== undefined) {
+      if (rev <= this.rev && p.op !== 'message_changed') return;
+      this.rev = Math.max(this.rev, rev);
+    }
+    switch (p.op) {
+      case 'renamed':
+        this.title = p.title;
+        break;
+      case 'message_added':
+        this.head = p.head;
+        this.addMessage(p.message);
+        break;
+      case 'message_changed':
+        this.replaceMessage(p.message);
+        break;
+      default:
+        // Deletes, restores and branch switches change the path; the
+        // newest page is small, so fetch it again rather than patch.
+        this.head = p.head;
+        this.scheduleReload();
+    }
+  }
+
+  private scheduleReload(): void {
+    clearTimeout(this.reloadTimer);
+    this.reloadTimer = setTimeout(() => void this.reload(), 50);
+  }
+
+  private addMessage(m: Message): void {
+    if (this.messages.some((x) => x.id === m.id)) return this.replaceMessage(m);
+    const last = this.messages[this.messages.length - 1];
+    if (m.parent_id === (last?.id ?? null)) {
+      this.messages.push(m);
+    } else {
+      this.scheduleReload();
+    }
+  }
+
+  private replaceMessage(m: Message): void {
+    const i = this.messages.findIndex((x) => x.id === m.id);
+    const cur = this.messages[i];
+    if (cur && m.rev >= cur.rev) this.messages[i] = m;
+  }
+
+  private applyChanged(c: Changed): void {
+    this.rev = Math.max(this.rev, c.chat_rev);
+    if (this.messages.some((x) => x.id === c.message.id)) this.replaceMessage(c.message);
+    else this.addMessage(c.message);
+  }
+
+  /** A live update to a message being generated (generation API, phase 3). */
+  applyStream(e: StreamEvent): void {
+    if (e.type === 'typing') {
+      const others = this.typing.filter((n) => n !== e.name);
+      this.typing = e.active ? [...others, e.name] : others;
+      return;
+    }
+    const m = this.messages.find((x) => x.id === e.message_id);
+    if (!m) return;
+    if (e.type === 'status') {
+      m.status = e.status;
+      return;
+    }
+    let part = m.parts.find((p) => p.kind === e.part);
+    if (!part) {
+      part = { kind: e.part, content: '' } as Part;
+      // Reasoning comes before the reply text.
+      if (e.part === 'reasoning') m.parts.unshift(part);
+      else m.parts.push(part);
+      part = m.parts.find((p) => p.kind === e.part)!;
+    }
+    if (part.content.length !== e.offset) {
+      // A delta was missed: take the stored text instead of guessing.
+      void http.get<Message>(`/api/messages/${m.id}`).then((fresh) => this.replaceMessage(fresh));
+      return;
+    }
+    part.content += e.text;
+  }
+
+  // ---- operations ---------------------------------------------------------
+
+  /** Sends a message. It shows at once as pending and survives a reload. */
+  send(text: string): Promise<void> {
+    const op_id = newOpId();
+    const body: SendMessage = { op_id, text };
+    this.pending.push({ op_id, text });
+    return outbox
+      .send<Changed>(this.lane, { path: `/api/chats/${this.id}/messages`, body: { ...body }, label: 'Send message' })
+      .then((c) => {
+        this.pending = this.pending.filter((p) => p.op_id !== op_id);
+        this.applyChanged(c);
+      })
+      .catch((e: unknown) => {
+        const p = this.pending.find((x) => x.op_id === op_id);
+        if (p) p.failed = e instanceof Error ? e.message : 'Not sent.';
+      });
+  }
+
+  dropPending(op_id: string): void {
+    outbox.discard(op_id);
+    this.pending = this.pending.filter((p) => p.op_id !== op_id);
+  }
+
+  /** Puts pending ops that were queued before a reload back on screen. */
+  restorePending(): void {
+    for (const p of outbox.queue.items) {
+      if (p.lane !== this.lane || !p.body.path.endsWith('/messages')) continue;
+      if (this.pending.some((x) => x.op_id === p.op_id)) continue;
+      this.pending.push({ op_id: p.op_id, text: String(p.body.body.text ?? '') });
+    }
+  }
+
+  async edit(m: Message, text: string): Promise<boolean> {
+    const body: EditMessage = { op_id: newOpId(), base_rev: m.rev, text };
+    try {
+      const c = await outbox.send<Changed>(this.lane, {
+        path: `/api/messages/${m.id}/edit`,
+        body: { ...body },
+        label: 'Edit message',
+      });
+      this.applyChanged(c);
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict') {
+        this.conflict = { message: m, mine: text, theirs: e.current as Message | undefined };
+        return false;
+      }
+      this.error = e instanceof Error ? e.message : String(e);
+      return false;
+    }
+  }
+
+  /** Conflict resolution: keep my text as a new swipe of the message. */
+  async keepMineAsSwipe(): Promise<void> {
+    const c = this.conflict;
+    if (!c) return;
+    this.conflict = null;
+    const body: AddSwipe = { op_id: newOpId(), text: c.mine };
+    const res = await outbox.send<Changed>(this.lane, {
+      path: `/api/messages/${c.message.id}/swipes`,
+      body: { ...body },
+      label: 'Add swipe',
+    });
+    this.applyChanged(res);
+  }
+
+  async keepTheirs(): Promise<void> {
+    const c = this.conflict;
+    this.conflict = null;
+    if (!c) return;
+    const fresh = await http.get<Message>(`/api/messages/${c.message.id}`);
+    this.replaceMessage(fresh);
+  }
+
+  /** Shows another swipe. Its text loads from the server only now (CHAT-18). */
+  async selectSwipe(m: Message, index: number): Promise<void> {
+    if (index < 0 || index >= m.swipe_count || index === m.active_swipe) return;
+    const body: SwipeOp = { op_id: newOpId(), base_rev: m.rev, index };
+    try {
+      const c = await outbox.send<Changed>(this.lane, {
+        path: `/api/messages/${m.id}/swipe`,
+        body: { ...body },
+        label: 'Change swipe',
+      });
+      this.applyChanged(c);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict') {
+        const fresh = await http.get<Message>(`/api/messages/${m.id}`);
+        this.replaceMessage(fresh);
+        return;
+      }
+      this.error = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  /** Deletes a message and everything after it on this path (to the trash). */
+  async deleteFrom(m: Message): Promise<void> {
+    const idx = this.messages.findIndex((x) => x.id === m.id);
+    if (idx < 0) return;
+    const items = this.messages.slice(idx).map((x) => ({ id: x.id, base_rev: x.rev }));
+    const body: DeleteMessages = { op_id: newOpId(), items };
+    try {
+      await outbox.send(this.lane, {
+        path: `/api/chats/${this.id}/messages/delete`,
+        body: { ...body },
+        label: 'Delete messages',
+      });
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : String(e);
+    }
+    await this.reload();
+  }
+
+  /** Branch navigation: moves the head to a sibling branch of `m`. */
+  async switchBranch(m: Message, dir: -1 | 1): Promise<void> {
+    const tree = await http.get<TreeNode[]>(`/api/chats/${this.id}/tree`);
+    const siblings = tree.filter((n) => n.parent_id === m.parent_id && !n.deleted).sort((a, b) => a.id - b.id);
+    const at = siblings.findIndex((n) => n.id === m.id);
+    const target = siblings[at + dir];
+    if (!target) return;
+    const body: MoveHead = { op_id: newOpId(), message_id: target.id, exact: false };
+    await outbox.send(this.lane, { path: `/api/chats/${this.id}/head`, body: { ...body }, label: 'Switch branch' });
+    await this.reload();
+  }
+}
+
+const open = new Map<number, ChatState>();
+
+/** The one state object per chat in this page, shared by every view of it. */
+export function chatState(id: number): ChatState {
+  let s = open.get(id);
+  if (!s) {
+    s = new ChatState(id);
+    open.set(id, s);
+  }
+  return s;
+}
+
+export function knownChat(id: number): ChatState | undefined {
+  return open.get(id);
+}
+
+export function forgetChat(id: number): void {
+  open.delete(id);
+}
+
+export function allChats(): Iterable<ChatState> {
+  return open.values();
+}

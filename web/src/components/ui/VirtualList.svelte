@@ -1,0 +1,187 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!--
+  A virtualized list for chats (ARCHITECTURE.md 2.1: virtualize from day one).
+  Rows have any height; each is measured once drawn and estimated before.
+  Contract for row renderers: a row may change height at any time (streaming,
+  images, a reasoning block opening); the list keeps the row the user is
+  reading in place, or stays at the bottom if the user was at the bottom.
+  Only rows near the viewport exist in the DOM.
+-->
+<script lang="ts" generics="T">
+  import { tick, type Snippet } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
+
+  interface Props {
+    items: T[];
+    key: (item: T) => string | number;
+    row: Snippet<[T, number]>;
+    footer?: Snippet;
+    estimate?: number;
+    /** Extra pixels drawn above and below the viewport. */
+    overscan?: number;
+    active?: boolean;
+    atBottom?: boolean;
+    onneartop?: () => void;
+  }
+
+  let {
+    items,
+    key,
+    row,
+    footer,
+    estimate = 120,
+    overscan = 800,
+    active = true,
+    atBottom = $bindable(true),
+    onneartop,
+  }: Props = $props();
+
+  let el: HTMLDivElement | undefined = $state();
+  let scrollTop = $state(0);
+  let viewH = $state(0);
+  let footH = $state(0);
+  const heights = new SvelteMap<string | number, number>();
+
+  // The row the user is reading and how far into it, so layout changes
+  // above it never move it.
+  let anchorKey: string | number | undefined;
+  let anchorDelta = 0;
+  let stick = true;
+
+  const offsets = $derived.by(() => {
+    const o = new Array<number>(items.length + 1);
+    o[0] = 0;
+    for (let i = 0; i < items.length; i++) o[i + 1] = o[i]! + (heights.get(key(items[i]!)) ?? estimate);
+    return o;
+  });
+  const total = $derived((offsets[items.length] ?? 0) + footH);
+
+  function firstAfter(y: number): number {
+    let lo = 0;
+    let hi = items.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (offsets[mid + 1]! > y) hi = mid;
+      else lo = mid + 1;
+    }
+    return lo;
+  }
+
+  const range = $derived.by(() => {
+    const start = firstAfter(Math.max(0, scrollTop - overscan));
+    const end = Math.min(items.length, firstAfter(scrollTop + viewH + overscan) + 1);
+    return [start, end] as const;
+  });
+
+  function remember() {
+    if (!el || !active || el.clientHeight === 0) return;
+    scrollTop = el.scrollTop;
+    viewH = el.clientHeight;
+    stick = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    atBottom = stick;
+    const i = firstAfter(el.scrollTop);
+    const it = items[i];
+    if (it !== undefined) {
+      anchorKey = key(it);
+      anchorDelta = el.scrollTop - offsets[i]!;
+    }
+    if (el.scrollTop < 600) onneartop?.();
+  }
+
+  function restore() {
+    if (!el || !active || el.clientHeight === 0) return;
+    if (stick) {
+      el.scrollTop = el.scrollHeight;
+    } else if (anchorKey !== undefined) {
+      const i = items.findIndex((x) => key(x) === anchorKey);
+      if (i >= 0) {
+        const y = offsets[i]! + anchorDelta;
+        if (Math.abs(el.scrollTop - y) > 1) el.scrollTop = y;
+      }
+    }
+    scrollTop = el.scrollTop;
+  }
+
+  // After any change of size or content, put the reader back where they were.
+  $effect(() => {
+    void total;
+    void items.length;
+    void tick().then(restore);
+  });
+
+  // A tab that was hidden lost its scroll position with its layout box.
+  $effect(() => {
+    if (active) void tick().then(() => {
+      if (el) viewH = el.clientHeight;
+      restore();
+    });
+  });
+
+  let ro: ResizeObserver | undefined;
+  const watched = new Map<Element, string | number>();
+
+  function measure(k: string | number) {
+    return (node: HTMLElement) => {
+      ro ??= new ResizeObserver((entries) => {
+        for (const e of entries) {
+          const kk = watched.get(e.target);
+          const h = (e.target as HTMLElement).offsetHeight;
+          // Zero means hidden (tab in the background), not a real size.
+          if (kk !== undefined && h > 0 && heights.get(kk) !== h) heights.set(kk, h);
+        }
+      });
+      watched.set(node, k);
+      ro.observe(node);
+      return () => {
+        watched.delete(node);
+        ro?.unobserve(node);
+      };
+    };
+  }
+
+  function watchFoot(node: HTMLElement) {
+    const r = new ResizeObserver(() => {
+      if (node.offsetHeight > 0 || active) footH = node.offsetHeight;
+    });
+    r.observe(node);
+    return () => r.disconnect();
+  }
+
+  function watchView(node: HTMLElement) {
+    const r = new ResizeObserver(() => {
+      if (node.clientHeight > 0) {
+        viewH = node.clientHeight;
+        restore();
+      }
+    });
+    r.observe(node);
+    return () => r.disconnect();
+  }
+
+  export function scrollToBottom() {
+    stick = true;
+    atBottom = true;
+    if (el) el.scrollTop = el.scrollHeight;
+  }
+</script>
+
+<div class="vl" bind:this={el} onscroll={remember} {@attach watchView}>
+  <div class="space" style:height="{total}px">
+    {#each items.slice(range[0], range[1]) as it, j (key(it))}
+      <div class="row" style:transform="translateY({offsets[range[0] + j]}px)" {@attach measure(key(it))}>
+        {@render row(it, range[0] + j)}
+      </div>
+    {/each}
+    {#if footer}
+      <div class="foot" style:transform="translateY({offsets[items.length]}px)" {@attach watchFoot}>
+        {@render footer()}
+      </div>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .vl { height: 100%; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain; contain: strict; }
+  .space { position: relative; width: 100%; }
+  .row, .foot { position: absolute; top: 0; left: 0; right: 0; contain: layout style; }
+</style>

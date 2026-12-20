@@ -1,0 +1,84 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { app, errText } from '../../lib/app.svelte';
+  import { ApiError, http, newOpId } from '../../lib/api/http';
+  import type { Approval, ApproveEndpoint, RevokeEndpoint } from '../../lib/api/types';
+
+  let list = $state<Approval[]>([]);
+  let url = $state('');
+  let allUsers = $state(false);
+  let error = $state('');
+  let busy = $state(false);
+
+  async function load() {
+    try {
+      list = await http.get<Approval[]>('/api/endpoints');
+    } catch (e) {
+      error = errText(e);
+    }
+  }
+  onMount(load);
+
+  async function approve(e: SubmitEvent) {
+    e.preventDefault();
+    busy = true;
+    error = '';
+    const body: ApproveEndpoint = { op_id: newOpId(), url, all_users: allUsers };
+    try {
+      await http.post('/api/endpoints/approve', body);
+      url = '';
+      await load();
+    } catch (err) {
+      // The server explains internal or forbidden addresses in its message.
+      error = err instanceof ApiError ? err.message : errText(err);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function revoke(a: Approval) {
+    const body: RevokeEndpoint = { op_id: newOpId(), origin: a.origin, all_users: a.all_users };
+    try {
+      await http.post('/api/endpoints/revoke', body);
+      await load();
+    } catch (err) {
+      app.toast(errText(err), 'error');
+    }
+  }
+</script>
+
+<div class="ep">
+  <h1>Approved addresses</h1>
+  <p class="muted">
+    RustyTavern only contacts model servers and other addresses you approve here. Addresses on this computer or your
+    local network need an administrator's approval.
+  </p>
+  <form onsubmit={approve}>
+    <input type="url" placeholder="http://127.0.0.1:5001" bind:value={url} required aria-label="Address to approve" />
+    {#if app.me?.admin}<label><input type="checkbox" bind:checked={allUsers} /> For every account</label>{/if}
+    <button class="primary" disabled={busy}>Approve</button>
+  </form>
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  <ul>
+    {#each list as a (a.origin + a.all_users)}
+      <li>
+        <code>{a.origin}</code>
+        <span class="muted">{a.all_users ? 'everyone' : 'you'}{a.by_admin ? ', by an administrator' : ''}</span>
+        <button class="danger" onclick={() => revoke(a)}>Remove</button>
+      </li>
+    {:else}
+      <li class="muted">Nothing approved yet.</li>
+    {/each}
+  </ul>
+</div>
+
+<style>
+  .ep { padding: 16px; max-width: 720px; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 12px 0; }
+  form input[type='url'] { flex: 1; min-width: 220px; }
+  ul { list-style: none; padding: 0; display: grid; gap: 6px; }
+  li { display: flex; gap: 10px; align-items: center; background: var(--panel); border-radius: 8px; padding: 8px 10px; flex-wrap: wrap; }
+  li code { flex: 1; }
+</style>

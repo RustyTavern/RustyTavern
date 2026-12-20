@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// App-wide state for this page: who is logged in, the event connection, the
+// chat list and the open tabs. All of it is a cache of the server; closing
+// the page loses nothing.
+
+import { ApiError, NetworkError, http, newOpId, onAuthRequired, qs, setDevice } from './api/http';
+import type {
+  ChatEventPayload,
+  ChatSummary,
+  Entry,
+  Event,
+  Me,
+  ScopeView,
+  SettingEvent,
+  SetResult,
+  SetSettings,
+  TabSet,
+  TabTarget,
+} from './api/types';
+import { allChats, chatState, forgetChat, knownChat } from './chat/chat.svelte';
+import { EventClient, type ConnState } from './sync/events';
+import { outbox } from './sync/outbox';
+import * as tabs from './tabs';
+
+export type Phase = 'starting' | 'login' | 'ready' | 'offline';
+export type TabMode = 'in_app' | 'browser';
+
+const TABS_KEY = 'rt.tabs';
+const DEVICE_KEY = 'rt.device';
+
+function deviceId(): string {
+  let id = localStorage.getItem(DEVICE_KEY);
+  if (!id) {
+    const ua = navigator.userAgent;
+    const kind = /Mobi|Android|iPhone|iPad/.test(ua) ? 'phone' : 'desktop';
+    id = `${kind}-${newOpId().slice(0, 8)}`;
+    localStorage.setItem(DEVICE_KEY, id);
+  }
+  return id;
+}
+
+class App {
+  phase = $state<Phase>('starting');
+  me = $state<Me | null>(null);
+  conn = $state<ConnState>('closed');
+  chats = $state<ChatSummary[]>([]);
+  chatsLoaded = $state(false);
+  tabSet = $state<TabSet>(tabs.emptyTabs());
+  /** User-scope settings, kept current by events. */
+  userSettings = $state<Record<string, Entry>>({});
+  toasts = $state<{ id: number; text: string; kind: 'info' | 'error' }[]>([]);
+  pendingOps = $state(0);
+  /** Set when the page shows a single chat in browser-tab mode. */
+  soloTarget = $state<TabTarget | null>(null);
+  private events: EventClient | undefined;
+  private toastSeq = 0;
+
+  get tabMode(): TabMode {
+    return this.userSettings['ui.tab_mode']?.value === 'browser' ? 'browser' : 'in_app';
+  }
+
+  get active(): TabTarget | undefined {
+    return this.soloTarget ?? tabs.activeTarget(this.tabSet);
+  }
+
+  async start(): Promise<void> {
+    setDevice(deviceId());
+    onAuthRequired(() => {
+      if (this.phase === 'ready') this.phase = 'login';
+    });
+    outbox.onChange(() => (this.pendingOps = outbox.queue.length));
+    outbox.onSettled((s) => {
+      if (s.disposition.kind === 'refused' && s.error) this.toast(s.error.message, 'error');
+    });
+    try {
+      this.me = await http.get<Me>('/api/auth/me', { quietAuth: true });
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) {
+        this.phase = 'login';
+        return;
+      }
+      this.phase = 'offline';
+      if (e instanceof NetworkError) setTimeout(() => void this.start(), 3000);
+      return;
+    }
+    await this.enter();
+  }
+
+  async login(handle: string, password: string): Promise<void> {
+    this.me = await http.post<Me>('/api/auth/login', { handle, password }, { quietAuth: true });
+    if (this.events) {
+      this.events.reconnect();
+      outbox.wake();
+      this.phase = 'ready';
+      void this.events.catchUp();
+    } else {
+      await this.enter();
+    }
+  }
+
+  async logout(): Promise<void> {
+    await http.post('/api/auth/logout', {}).catch(() => undefined);
+    location.reload();
+  }
+
+  /** Shell first, data after (UI-13): the frame is already on screen. */
+  private async enter(): Promise<void> {
+    // The seq is read before any data, so nothing changed between the two
+    // is missed: the stream starts from it.
+    const since = await EventClient.latest().catch(() => 0);
+    this.restoreTabs();
+    this.phase = 'ready';
+    this.events = new EventClient({
+      event: (e) => this.onEvent(e),
+      reload: () => void this.reloadAll(),
+      status: (s) => {
+        this.conn = s;
+        if (s === 'open') outbox.wake();
+        if (s === 'closed') void this.checkSession();
+      },
+    });
+    this.events.start(since);
+    await Promise.all([this.loadSettings(), this.loadChats()]);
+    if (this.chatsLoaded) tabs.retainChats(this.tabSet, (id) => this.chats.some((c) => c.id === id));
+    this.saveTabs();
+  }
+
+  private async checkSession(): Promise<void> {
+    try {
+      await http.get<Me>('/api/auth/me');
+      setTimeout(() => this.events?.reconnect(), 2000);
+    } catch {
+      // A 401 already moved the phase to login.
+    }
+  }
+
+  private async reloadAll(): Promise<void> {
+    await Promise.all([this.loadSettings(), this.loadChats()]);
+    for (const c of allChats()) void c.reload();
+  }
+
+  async loadChats(): Promise<void> {
+    try {
+      this.chats = await http.get<ChatSummary[]>('/api/chats' + qs({ limit: 200 }));
+      this.chatsLoaded = true;
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 401)) this.toast(errText(e), 'error');
+    }
+  }
+
+  async loadSettings(): Promise<void> {
+    try {
+      const v = await http.get<ScopeView>('/api/settings' + qs({ scope: 'user' }));
+      this.userSettings = v.entries;
+    } catch {
+      // Defaults apply until the next reload.
+    }
+  }
+
+  /** Saves one user setting key with the revision this page saw. */
+  async setUserSetting(key: string, value: unknown): Promise<void> {
+    const base_rev = this.userSettings[key]?.rev ?? 0;
+    const body: SetSettings = { op_id: newOpId(), changes: [{ scope: 'user', key, value, base_rev }] };
+    try {
+      const r = await outbox.send<SetResult>('settings', { path: '/api/settings', body: { ...body }, label: 'Save setting' });
+      const rev = r.revs[0] ?? 0;
+      if (value === null) delete this.userSettings[key];
+      else this.userSettings[key] = { value, rev };
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict') {
+        this.toast('That setting was changed in another tab. The current value is shown; change it again if needed.', 'info');
+        await this.loadSettings();
+      }
+    }
+  }
+
+  private onEvent(e: Event): void {
+    switch (e.kind) {
+      case 'chat': {
+        const p = e.payload as ChatEventPayload;
+        knownChat(p.chat_id)?.applyEvent(p, e.rev);
+        this.patchSummary(p, e.rev);
+        break;
+      }
+      case 'setting': {
+        const p = e.payload as SettingEvent;
+        if (p.scope === 'user') {
+          if (p.value === null) delete this.userSettings[p.key];
+          else this.userSettings[p.key] = { value: p.value, rev: p.rev };
+        }
+        break;
+      }
+      case 'trash': {
+        const p = e.payload as { kind: string; id: number; action: string };
+        if (p.kind === 'chat') {
+          void this.loadChats().then(() => {
+            if (p.action === 'deleted') {
+              tabs.retainChats(this.tabSet, (id) => id !== p.id);
+              forgetChat(p.id);
+              this.saveTabs();
+            }
+          });
+        }
+        break;
+      }
+    }
+  }
+
+  private patchSummary(p: ChatEventPayload, rev: number | undefined): void {
+    const s = this.chats.find((c) => c.id === p.chat_id);
+    if (!s) {
+      if (p.op === 'created') void this.loadChats();
+      return;
+    }
+    if (rev !== undefined) s.rev = rev;
+    s.updated_at = Math.floor(Date.now() / 1000);
+    if (p.op === 'renamed') s.title = p.title;
+    if (p.op === 'message_added') {
+      s.message_count += 1;
+      const text = p.message.parts.find((x) => x.kind === 'text')?.content ?? '';
+      s.last_preview = text.slice(0, 120);
+    }
+    this.chats.sort((a, b) => b.updated_at - a.updated_at || b.id - a.id);
+  }
+
+  // ---- tabs ---------------------------------------------------------------
+
+  private restoreTabs(): void {
+    const hash = location.hash.match(/^#\/chat\/(\d+)$/);
+    if (this.tabMode === 'browser' && hash) {
+      this.soloTarget = { kind: 'chat', id: Number(hash[1]) };
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(TABS_KEY);
+      if (raw) this.tabSet = JSON.parse(raw) as TabSet;
+    } catch {
+      this.tabSet = tabs.emptyTabs();
+    }
+    if (hash) this.open({ kind: 'chat', id: Number(hash[1]) });
+  }
+
+  saveTabs(): void {
+    if (this.soloTarget) return;
+    localStorage.setItem(TABS_KEY, JSON.stringify($state.snapshot(this.tabSet)));
+  }
+
+  open(target: TabTarget): void {
+    if (this.tabMode === 'browser' && target.kind === 'chat' && this.soloTarget?.kind !== 'chat') {
+      // Browser-tab mode: each chat in its own real tab.
+      window.open(`${location.pathname}#/chat/${target.id}`, `rt-chat-${target.id}`);
+      return;
+    }
+    if (this.soloTarget) {
+      this.soloTarget = target;
+      if (target.kind === 'chat') history.replaceState(null, '', `#/chat/${target.id}`);
+      return;
+    }
+    tabs.open(this.tabSet, target);
+    if (target.kind === 'chat') chatState(target.id);
+    this.saveTabs();
+  }
+
+  focus(idx: number): void {
+    tabs.focus(this.tabSet, idx);
+    this.saveTabs();
+  }
+
+  close(idx: number): void {
+    tabs.close(this.tabSet, idx);
+    this.saveTabs();
+  }
+
+  reorder(from: number, to: number): void {
+    tabs.reorder(this.tabSet, from, to);
+    this.saveTabs();
+  }
+
+  chatTitle(id: number): string {
+    return knownChat(id)?.title || this.chats.find((c) => c.id === id)?.title || `Chat ${id}`;
+  }
+
+  toast(text: string, kind: 'info' | 'error' = 'info'): void {
+    const id = ++this.toastSeq;
+    this.toasts.push({ id, text, kind });
+    setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), kind === 'error' ? 8000 : 4000);
+  }
+}
+
+export function errText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+export const app = new App();
