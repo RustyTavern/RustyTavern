@@ -17,7 +17,7 @@ use serde_json::json;
 
 use super::*;
 
-fn card_png(name: &str) -> Vec<u8> {
+pub(super) fn card_png(name: &str) -> Vec<u8> {
     let img = image::RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 255]));
     let mut out = std::io::Cursor::new(Vec::new());
     image::DynamicImage::ImageRgba8(img)
@@ -32,7 +32,7 @@ fn card_png(name: &str) -> Vec<u8> {
     rt_core::card::export_png(&out.into_inner(), &card, None).unwrap()
 }
 
-async fn stand_in(downloads: Arc<AtomicUsize>) -> Sites {
+pub(super) async fn stand_in(downloads: Arc<AtomicUsize>) -> Sites {
     let d = downloads.clone();
     let app = Router::new()
         .route(
