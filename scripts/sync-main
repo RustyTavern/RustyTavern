@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Brings this branch up to date with main and fixes the two things parallel
+# branches keep colliding on, then runs scripts/preflight:
+#
+# - Migrations: a migration this branch adds is renumbered to follow main's
+#   last one (crates/rt-store/build.rs refuses gaps and repeats).
+# - The i18n baseline: a conflict in hardcoded-baseline.json is resolved to the
+#   lower count of each side, then re-blessed. Counts can only go down here; a
+#   file that now has more hardcoded text than either side allowed still fails.
+#
+#   scripts/sync-main [--no-check]
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  echo "sync-main: commit or stash your changes first" >&2
+  exit 1
+fi
+
+git fetch -q origin main
+mig=crates/rt-store/migrations
+baseline=web/src/lib/i18n/hardcoded-baseline.json
+
+# Renumber before merging, so main's new migration and ours never share a number.
+last=$(git ls-tree --name-only origin/main "$mig/" | sed -n 's#.*/\([0-9]\{4\}\)_.*\.sql$#\1#p' | sort -n | tail -1)
+last=$((10#${last:-0}))
+ours=$(git diff --name-only --diff-filter=A origin/main...HEAD -- "$mig" | grep '\.sql$' | sort || true)
+next=$((last + 1)); renamed=false
+for f in $ours; do
+  file=${f##*/}; name=${file#*_}
+  want=$(printf '%s/%04d_%s' "$mig" "$next" "$name")
+  if [ "$f" != "$want" ]; then
+    git mv "$f" "$want"
+    echo "sync-main: renumbered ${f##*/} to ${want##*/}"
+    renamed=true
+  fi
+  next=$((next + 1))
+done
+$renamed && git commit -q -m "Renumber migration to follow main"
+
+before=$(git rev-parse HEAD)
+if ! git merge --no-edit -q origin/main; then
+  conflicts=$(git diff --name-only --diff-filter=U)
+  if [ "$conflicts" = "$baseline" ]; then
+    node -e '
+      const fs = require("fs"), { execSync } = require("child_process");
+      const side = (n) => JSON.parse(execSync(`git show :${n}:${process.argv[1]}`, { encoding: "utf8" }));
+      const a = side(2), b = side(3), out = {};
+      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+        // A file only one side lists is new on that side: keep its count.
+        out[k] = k in a && k in b ? Math.min(a[k], b[k]) : (a[k] ?? b[k]);
+      }
+      const sorted = Object.fromEntries(Object.keys(out).sort().map((k) => [k, out[k]]));
+      fs.writeFileSync(process.argv[1], JSON.stringify(sorted, null, 2) + "\n");
+    ' "$baseline"
+    git add "$baseline"
+    git commit -q --no-edit
+    echo "sync-main: resolved the i18n baseline to the lower count per file"
+  else
+    echo "sync-main: merge stopped on conflicts; resolve them, commit, then rerun:" >&2
+    echo "$conflicts" >&2
+    exit 1
+  fi
+fi
+
+# Main may have moved strings out of files this branch also touches: lower the
+# baseline to match, but never raise it.
+if [ -f "$baseline" ] && git diff --name-only "$before" HEAD -- web | grep -q .; then
+  [ -d web/node_modules ] || npm --prefix web ci --no-audit --no-fund
+  cp "$baseline" /tmp/rt-baseline-before.json
+  npm --prefix web run -s i18n:bless >/dev/null
+  if ! node -e '
+    const [a, b] = process.argv.slice(1).map((p) => JSON.parse(require("fs").readFileSync(p, "utf8")));
+    const up = Object.keys(b).filter((k) => b[k] > (a[k] ?? 0));
+    if (up.length) { console.error("sync-main: these files gained hardcoded UI text; move it into the catalog:\n" + up.join("\n")); process.exit(1); }
+  ' /tmp/rt-baseline-before.json "$baseline"; then
+    cp /tmp/rt-baseline-before.json "$baseline"
+    exit 1
+  fi
+  if ! git diff --quiet -- "$baseline"; then
+    git commit -q -m "Lower the i18n baseline after merging main" -- "$baseline"
+    echo "sync-main: lowered the i18n baseline"
+  fi
+fi
+
+[ "${1:-}" = --no-check ] || exec scripts/preflight

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Installed by `git config core.hooksPath .githooks` (repository-local).
+# Skip once with `git push --no-verify` or RT_SKIP_PREFLIGHT=1.
+[ -n "${RT_SKIP_PREFLIGHT:-}" ] && exit 0
+exec "$(git rev-parse --show-toplevel)/scripts/preflight" --fast
