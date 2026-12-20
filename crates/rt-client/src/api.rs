@@ -1150,3 +1150,32 @@ mod tests {
         assert_eq!(p.change, ChatChange::HeadMoved);
     }
 }
+
+/// An import inbox item (LIB-10).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct InboxItem {
+    pub id: i64,
+    pub url: String,
+    pub kind: String,
+    pub remote_id: String,
+    /// `queued`, `importing`, `imported`, `existing` or `failed`.
+    pub status: String,
+    pub character_id: Option<i64>,
+    pub message: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// `GET /api/inbox`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct InboxList {
+    pub items: Vec<InboxItem>,
+    /// When the current inbox token was made; `None` if there is none.
+    pub token_created: Option<i64>,
+}
+
+/// `POST /api/inbox/token`: shown once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct InboxToken {
+    pub token: String,
+}

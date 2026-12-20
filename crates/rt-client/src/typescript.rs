@@ -30,7 +30,7 @@ fn render() -> String {
         ChatKind, ChatSummary, Member, AuthorKind, MessageStatus, PartKind, Part, Message,
         ChatView, TreeNode, Created, Changed, CreateChat, RenameChat, SendAs, SendMessage,
         DeleteItem, DeleteMessages, RestoreMessages, MoveHead, EditMessage, SwipeOp, AddSwipe,
-        ChatChange, ChatEventPayload, CreateGroup, MemberOp, Rev, CharacterEntry, TagKind, TagInfo, CharacterList, SetFavorite, FollowPolicy, SetFollowPolicy, PinMember, SourceInfo, ImportUrl, ImportedByUrl, SourceLookup, UpdateCheck, FieldUpdate, FieldChange, RemoteUpdate, RemoteUpdateView, AcceptUpdate, DismissUpdate, PendingUpdate, SetWatch, CharacterEvent, TagEvent, VersionInfo, CharacterView, EditCharacter, NewCharacter, RestoreVersion, CharacterCreated, NewTag, UpdateTag, AssignTag, GenerateKind, GenerateRequest, GenerationStatus,
+        ChatChange, ChatEventPayload, CreateGroup, MemberOp, Rev, CharacterEntry, TagKind, TagInfo, CharacterList, SetFavorite, FollowPolicy, SetFollowPolicy, PinMember, SourceInfo, ImportUrl, ImportedByUrl, SourceLookup, UpdateCheck, FieldUpdate, FieldChange, RemoteUpdate, RemoteUpdateView, AcceptUpdate, DismissUpdate, PendingUpdate, SetWatch, InboxItem, InboxList, InboxToken, CharacterEvent, TagEvent, VersionInfo, CharacterView, EditCharacter, NewCharacter, RestoreVersion, CharacterCreated, NewTag, UpdateTag, AssignTag, GenerateKind, GenerateRequest, GenerationStatus,
         Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration,
         MoveGeneration, BackendKind, Caps, Connection, ProbeConnection, Probed, CreateConnection, UpdateConnection, PreviewRequest, Segment, PromptPreview,
         Typing,
