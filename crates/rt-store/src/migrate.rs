@@ -86,6 +86,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "generations",
         sql: include_str!("../migrations/0013_generations.sql"),
     },
+    Migration {
+        version: 14,
+        name: "member_card_in_prompt",
+        sql: include_str!("../migrations/0014_member_card_in_prompt.sql"),
+    },
 ];
 
 pub fn latest_version() -> u32 {
