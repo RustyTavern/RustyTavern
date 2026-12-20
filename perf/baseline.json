@@ -1,0 +1,30 @@
+{
+  "windows": {
+    "card_2m": {
+      "alloc_bytes": 17024263,
+      "allocs": 6452,
+      "card_json_bytes": 2035535
+    },
+    "chat_41000": {
+      "alloc_bytes": 13017145,
+      "allocs": 41922,
+      "messages_sent": 100,
+      "response_bytes": 70800
+    },
+    "image_reload": {
+      "reload_body_bytes": 0,
+      "thumbnail_bytes": 9814
+    },
+    "library_2400": {
+      "alloc_bytes": 3485905,
+      "allocs": 17486,
+      "response_bytes": 674125
+    },
+    "lore_200": {
+      "activated": 200,
+      "alloc_bytes": 10388058,
+      "allocs": 2579
+    }
+  },
+  "_note": "Written by `cargo run -p rt-perf --release -- bless`. Raising a number needs a PR labeled perf-baseline-increase, a reason, an entry in perf/CHANGELOG.md and the owner's review."
+}
