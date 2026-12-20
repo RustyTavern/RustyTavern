@@ -31,6 +31,26 @@ pub enum StoreError {
 
     #[error("a write panicked and was rolled back: {0}")]
     WritePanicked(String),
+
+    /// The record changed since the client read it. Carries the current
+    /// revision so the client can show both versions instead of overwriting.
+    #[error(
+        "{what} was changed elsewhere (now at revision {current_rev}); reload it and try again"
+    )]
+    Conflict {
+        what: String,
+        current_rev: i64,
+        current: Option<serde_json::Value>,
+    },
+
+    #[error("{0} was not found")]
+    NotFound(String),
+
+    #[error("{0}")]
+    Invalid(String),
+
+    #[error("the op_id {0} was already used for a different request")]
+    OpReused(String),
 }
 
 pub type Result<T, E = StoreError> = std::result::Result<T, E>;

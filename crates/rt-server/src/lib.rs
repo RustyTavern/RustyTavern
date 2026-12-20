@@ -3,6 +3,10 @@
 //! HTTP API for RustyTavern.
 
 pub mod auth;
+pub mod error;
+pub mod events;
+
+use std::time::Duration;
 
 use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
@@ -10,11 +14,56 @@ use rt_store::Store;
 use serde::Serialize;
 
 pub use auth::AuthMode;
+pub use events::EventHub;
+
+/// Header a client sets to name its device, recorded with each op.
+pub const DEVICE_HEADER: &str = "x-rt-device";
 
 #[derive(Clone)]
 pub struct AppState {
     pub store: Store,
     pub auth: AuthMode,
+    pub events: EventHub,
+}
+
+impl AppState {
+    pub fn new(store: Store, auth: AuthMode) -> Self {
+        AppState {
+            store,
+            auth,
+            events: EventHub::default(),
+        }
+    }
+}
+
+/// How long events stay in the sync log. A device offline longer than this
+/// reloads in full when it comes back.
+pub const EVENT_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
+/// How long an `op_id` is remembered. Retries happen within minutes.
+pub const OP_RETENTION_SECS: i64 = 24 * 60 * 60;
+
+/// Hourly cleanup of the sync log and op records, so neither grows forever.
+pub fn spawn_maintenance(store: Store) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60 * 60));
+        loop {
+            tick.tick().await;
+            let result = store
+                .write(rt_store::Durability::Normal, |tx| {
+                    let events = rt_store::sync::prune(tx, EVENT_RETENTION_SECS)?;
+                    let ops = rt_store::sync::prune_ops(tx, OP_RETENTION_SECS)?;
+                    Ok((events, ops))
+                })
+                .await;
+            match result {
+                Ok((events, ops)) if events + ops > 0 => {
+                    tracing::info!(events, ops, "pruned old sync records")
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = %e, "sync cleanup failed; will retry"),
+            }
+        }
+    })
 }
 
 #[derive(Debug, Serialize)]
@@ -30,6 +79,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/logout", post(auth::logout))
         .route("/api/auth/me", get(auth::me))
+        .route("/api/sync", get(events::catch_up))
+        .route("/api/events", get(events::stream))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::authenticate,

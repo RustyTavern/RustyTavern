@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Live sync (SYS-02). Changes are read from the `events` table, never from
+//! memory, so a client that reconnects gets exactly what it missed. The
+//! broadcast channel only wakes listeners; it carries no data, so a lagging
+//! listener loses nothing.
+
+use std::collections::VecDeque;
+use std::convert::Infallible;
+use std::time::Duration;
+
+use axum::Json;
+use axum::extract::{Query, State};
+use axum::http::HeaderMap;
+use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
+use futures_util::Stream;
+use rt_store::sync::{self, Event, Since};
+use serde::Deserialize;
+use tokio::sync::broadcast;
+
+use crate::AppState;
+use crate::auth::CurrentUser;
+use crate::error::ApiResult;
+
+/// Wakes event streams after a commit. Clone freely.
+#[derive(Clone)]
+pub struct EventHub {
+    wake: broadcast::Sender<i64>,
+}
+
+impl Default for EventHub {
+    fn default() -> Self {
+        let (wake, _) = broadcast::channel(256);
+        EventHub { wake }
+    }
+}
+
+impl EventHub {
+    /// Call after a write that emitted events for `user_id` has committed.
+    pub fn notify(&self, user_id: i64) {
+        let _ = self.wake.send(user_id);
+    }
+
+    fn subscribe(&self) -> broadcast::Receiver<i64> {
+        self.wake.subscribe()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SinceQuery {
+    #[serde(default)]
+    pub since: Option<i64>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// `GET /api/sync?since=N`: one page of missed events, for clients that
+/// poll or catch up before opening the stream.
+pub async fn catch_up(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Query(q): Query<SinceQuery>,
+) -> ApiResult<Json<Since>> {
+    let after = q.since.unwrap_or(0);
+    let limit = q.limit.unwrap_or(sync::PAGE);
+    let page = state
+        .store
+        .read(move |c| sync::since(c, user.id, after, limit))
+        .await?;
+    Ok(Json(page))
+}
+
+struct StreamState {
+    state: AppState,
+    user_id: i64,
+    after: i64,
+    wake: broadcast::Receiver<i64>,
+    pending: VecDeque<SseEvent>,
+}
+
+/// `GET /api/events?since=N`: server-sent events from seq `N` on, then live.
+/// `Last-Event-ID` (sent by browsers on reconnect) wins over `since`.
+pub async fn stream(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    headers: HeaderMap,
+    Query(q): Query<SinceQuery>,
+) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
+    let resume = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok());
+    let after = resume.or(q.since).unwrap_or(0);
+    let wake = state.events.subscribe();
+    let init = StreamState {
+        user_id: user.id,
+        after,
+        wake,
+        pending: VecDeque::new(),
+        state,
+    };
+    let stream = futures_util::stream::unfold(init, |mut s| async move {
+        loop {
+            if let Some(ev) = s.pending.pop_front() {
+                return Some((Ok(ev), s));
+            }
+            let (user_id, after) = (s.user_id, s.after);
+            let page = match s
+                .state
+                .store
+                .read(move |c| sync::since(c, user_id, after, sync::PAGE))
+                .await
+            {
+                Ok(page) => page,
+                Err(e) => {
+                    tracing::warn!(error = %e, "event stream read failed");
+                    // End the stream; the client reconnects with Last-Event-ID.
+                    return None;
+                }
+            };
+            if page.resync {
+                s.after = page.latest;
+                s.pending.push_back(
+                    SseEvent::default()
+                        .event("resync")
+                        .id(page.latest.to_string())
+                        .data(format!("{{\"latest\":{}}}", page.latest)),
+                );
+                continue;
+            }
+            if !page.events.is_empty() {
+                for ev in page.events {
+                    s.after = ev.seq;
+                    s.pending.push_back(to_sse(&ev));
+                }
+                continue;
+            }
+            loop {
+                match s.wake.recv().await {
+                    Ok(id) if id == s.user_id => break,
+                    Ok(_) => continue,
+                    // Missed wakeups only mean we should look again.
+                    Err(broadcast::error::RecvError::Lagged(_)) => break,
+                    Err(broadcast::error::RecvError::Closed) => return None,
+                }
+            }
+        }
+    });
+    Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(20)))
+}
+
+fn to_sse(ev: &Event) -> SseEvent {
+    SseEvent::default()
+        .id(ev.seq.to_string())
+        .data(serde_json::to_string(ev).unwrap_or_default())
+}
