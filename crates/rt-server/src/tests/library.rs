@@ -2,6 +2,7 @@
 
 //! The character list, favorites and image URLs.
 
+use rt_core::card::CardJson;
 use serde_json::json;
 
 use super::*;
@@ -172,4 +173,170 @@ async fn images_are_immutable_and_thumbnails_are_small() {
     assert_eq!(s, StatusCode::NOT_FOUND);
     let (s, _, _) = raw(&h.app, get("/api/images/not-a-hash", None)).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+fn post_bytes(path: &str, body: Vec<u8>) -> Request<Body> {
+    Request::post(path)
+        .header(CSRF_HEADER, "1")
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from(body))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn edit_import_export_and_restore_cards() {
+    let h = harness(AuthMode::Local).await;
+    let card = CardJson::parse(
+        json!({"spec": "chara_card_v2", "spec_version": "2.0", "data": {
+            "name": "Ann", "description": "A sailor.", "extensions": {"tool": {"x": 1}}
+        }})
+        .to_string()
+        .into_bytes(),
+    )
+    .unwrap();
+    let file = rt_core::card::export_png(&png(60, 90), &card, None).unwrap();
+    let (s, _, j) = send(
+        &h.app,
+        post_bytes("/api/characters/import?op_id=op-imp-0001", file),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let id = j["id"].as_i64().unwrap();
+
+    let (_, _, view) = send(&h.app, get(&format!("/api/characters/{id}"), None)).await;
+    assert_eq!(view["fields"]["description"], "A sailor.");
+    assert_eq!(view["spec"], "v2");
+    assert_eq!(view["versions"].as_array().unwrap().len(), 1);
+    let first_version = view["version_id"].clone();
+    let rev = view["rev"].as_i64().unwrap();
+
+    // Edit: set one field, remove another; unknown fields survive.
+    let (s, _, j) = send(&h.app, post_local(&format!("/api/characters/{id}/update"), json!({"op_id": "op-edit-0001", "base_rev": rev, "fields": {"description": "A captain.", "scenario": "At sea."}}))).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (s, _, _) = send(
+        &h.app,
+        post_local(
+            &format!("/api/characters/{id}/update"),
+            json!({"op_id": "op-edit-0002", "base_rev": rev, "fields": {"description": "Lost."}}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let rev = j["rev"].as_i64().unwrap();
+    let (s, _, _) = send(
+        &h.app,
+        post_local(
+            &format!("/api/characters/{id}/update"),
+            json!({"op_id": "op-edit-0003", "base_rev": rev, "fields": {"name": " "}}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Export as PNG reads back with the edit and the unknown extension.
+    let (s, headers, bytes) = raw(&h.app, get(&format!("/api/characters/{id}/export"), None)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(headers["content-type"], "image/png");
+    assert!(
+        headers["content-disposition"]
+            .to_str()
+            .unwrap()
+            .contains("Ann.png")
+    );
+    let back = rt_core::card::import(&bytes).unwrap();
+    assert_eq!(back.card.str_field("description"), Some("A captain."));
+    assert_eq!(back.card.str_field("scenario"), Some("At sea."));
+    assert_eq!(back.card.fields()["extensions"]["tool"]["x"], 1);
+    // The first version is still exportable.
+    let (_, _, old) = raw(
+        &h.app,
+        get(
+            &format!("/api/characters/{id}/export?format=json&version={first_version}"),
+            None,
+        ),
+    )
+    .await;
+    let old: serde_json::Value = serde_json::from_slice(&old).unwrap();
+    assert_eq!(old["data"]["description"], "A sailor.");
+
+    // A JPEG avatar is stored as PNG and becomes a new version.
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(image::RgbImage::new(30, 30))
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .unwrap();
+    let (s, _, j) = send(
+        &h.app,
+        post_bytes(
+            &format!("/api/characters/{id}/image?op_id=op-img-0001&base_rev={rev}"),
+            jpeg.into_inner(),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (_, _, view) = send(&h.app, get(&format!("/api/characters/{id}"), None)).await;
+    let (_, headers, _) = raw(
+        &h.app,
+        get(
+            &format!("/api/images/{}", view["image"].as_str().unwrap()),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(headers["content-type"], "image/png");
+    assert_eq!(view["versions"].as_array().unwrap().len(), 3);
+
+    // Restore the first version.
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            &format!("/api/characters/{id}/restore"),
+            json!({"op_id": "op-rest-0001", "base_rev": view["rev"], "version_id": first_version}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (_, _, view) = send(&h.app, get(&format!("/api/characters/{id}"), None)).await;
+    assert_eq!(view["fields"]["description"], "A sailor.");
+    assert!(view["fields"].get("scenario").is_none());
+    assert_eq!(view["versions"].as_array().unwrap().len(), 4);
+
+    // Not a card.
+    let (s, _, j) = send(
+        &h.app,
+        post_bytes(
+            "/api/characters/import?op_id=op-imp-0002",
+            b"hello".to_vec(),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+}
+
+#[tokio::test]
+async fn a_new_character_exports_as_a_v3_png() {
+    let h = harness(AuthMode::Local).await;
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/characters",
+            json!({"op_id": "op-new-0001", "fields": {"name": "Cy", "first_mes": "Hi."}}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let id = j["id"].as_i64().unwrap();
+    let (s, _, bytes) = raw(&h.app, get(&format!("/api/characters/{id}/export"), None)).await;
+    assert_eq!(s, StatusCode::OK);
+    let back = rt_core::card::import(&bytes).unwrap();
+    assert_eq!(back.card.spec(), rt_core::card::Spec::V3);
+    assert_eq!(back.card.name(), "Cy");
+    let (s, _, _) = send(
+        &h.app,
+        post_local(
+            "/api/characters",
+            json!({"op_id": "op-new-0002", "fields": {"first_mes": "Hi."}}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
 }
