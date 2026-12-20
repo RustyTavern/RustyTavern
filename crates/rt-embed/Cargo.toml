@@ -1,0 +1,33 @@
+[package]
+name = "rt-embed"
+description = "The built-in embedding model (downloaded on first use, run on the CPU) and vector helpers."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+candle-core = "0.11"
+candle-nn = "0.11"
+candle-transformers = "0.11"
+futures-util.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+thiserror.workspace = true
+unicode-normalization = "0.1"
+tokio = { workspace = true, features = ["fs", "io-util"] }
+url.workspace = true
+
+[dev-dependencies]
+# Cross-checks the WordPiece tokenizer against the reference one.
+tokenizers = "1"
+axum.workspace = true
+sha2 = "0.10"
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "fs", "io-util"] }
+
+[lints]
+workspace = true
