@@ -135,6 +135,7 @@ class App {
     });
     this.events.start(since);
     await Promise.all([this.loadSettings(), this.loadChats(), this.loadQueue()]);
+    this.syncTimeZone();
     if (this.chatsLoaded) tabs.retainChats(this.tabSet, (id) => this.chats.some((c) => c.id === id));
     this.saveTabs();
   }
@@ -183,6 +184,12 @@ class App {
     } catch {
       // Defaults apply until the next reload.
     }
+  }
+
+  /** {{time}} and {{date}} in prompts use this device's clock offset; the device used last wins. */
+  private syncTimeZone(): void {
+    const offset = -new Date().getTimezoneOffset();
+    if (this.userSettings.utc_offset_minutes?.value !== offset) void this.setUserSetting('utc_offset_minutes', offset);
   }
 
   /** Saves one user setting key with the revision this page saw. */
