@@ -196,6 +196,7 @@ Switching tabs must not unload the character or lose data, in the desktop window
 
 - All state is on the server, so a tab is only a view. Closing or reloading a tab loses nothing.
 - In the desktop window, in-app tabs keep their chat view alive when hidden (no re-render, no refetch); long chats are virtualized so ten open tabs stay cheap.
+- **Two tab modes, chosen in settings (decided):** *in-app tabs* (chats as tabs inside one page) or *browser tabs* (each chat in its own real browser tab, no tabs inside the page). Both are fully supported in a browser. The desktop window always uses in-app tabs, since it has no browser tabs. Browser-tab mode costs more memory because every browser tab loads its own copy of the page, so it stays lean: shared connection, shared caches, nothing loaded per tab that could be shared.
 - All tabs of one client share one event connection (SharedWorker, BroadcastChannel fallback), so many open chats do not mean many sockets.
 - Characters, presets and connections are cached once per client and updated by server events, not reloaded per tab.
 
@@ -276,6 +277,7 @@ ST UI extensions import internals directly from ST's frontend files and change i
 2. **New extension model.**
    - Server extensions: **WASM components** (wasmtime, WIT interfaces). They hook the pipeline (before prompt build, after generation, on import, scheduled jobs, own API routes). Capabilities are declared and granted by the user: network hosts allowed, storage namespace, data they can read or write. Language-neutral: Rust, TypeScript, Go, Python.
    - UI extensions: **TypeScript ES modules** against a typed SDK (`@rustytavern/sdk`): panels, settings pages, message actions, slash commands, renderers. They use the API, never globals, so the SDK can promise stability across minor versions.
+   - **Declarative UI first.** The SDK's main way to add UI is a small set of described pieces (panel, section, button, toggle, slider, text input, select, list, message action, badge) that the host draws. The web UI draws them as HTML; a native UI could draw the same description with native widgets, so extensions written this way would work in both. Raw HTML and DOM access stay available as an escape hatch, but only in the web UI. A shim that turns DOM calls into native widgets was considered and rejected: extensions also inject HTML and CSS, measure layout and rely on browser event behavior, so a full shim becomes a browser engine.
    - **MCP and tools** built in, with per-tool permissions (always / ask / off).
 3. **ST interop API layer, versioned.** A separate compatibility package that implements a subset of ST's extension surface (`getContext()`, common events, `generateQuietPrompt`, slash command registration) on top of the SDK, versioned against ST releases (`st-compat@1.x` for ST 1.1x). Extensions that stay inside that surface work; a published list says which ones were tested. No promise beyond the list.
 
@@ -368,7 +370,9 @@ First backends: **KoboldCpp and Ollama**, then OpenAI-compatible, Anthropic, Gem
 
 The desktop shell sits behind a small `rt-desktop` interface with two backends: the system webview (default, works today on every platform) and Servo (behind a flag). A memory benchmark (desktop window with 10 chat tabs open, compared with Firefox) runs on both; if Servo wins, it becomes the default.
 
-First benchmark (`spikes/desktop-engine/RESULTS.md`, Windows, 10 chats): WebView2 227 MB, Servo 299 MB, Firefox with 10 browser tabs about 930 MB. Both embedded engines use about a quarter of Firefox; the in-app tab design matters more than the engine. Servo drew the Svelte UI correctly but is not lighter yet, so the system webview stays the default.
+First benchmark (`spikes/desktop-engine/RESULTS.md`, Windows, 10 chats): WebView2 227 MB, Servo 299 MB, Firefox with 10 browser tabs about 930 MB. Both embedded engines use about a quarter of Firefox; the in-app tab design matters more than the engine. Servo drew the Svelte UI correctly but is not lighter yet, so the system webview stays the default. A stress test (10 to 250 chats, 3 to 20 replies streaming, 60 runs) had no crashes or hangs on either engine; at 100 chats WebView2 used 502 MB and Servo 574 MB. Memory grows with chat data held in the page, so the client keeps only a window of each long chat in memory and loads a tab's chat the first time it is shown.
+
+**Browser access is unchanged.** The server serves the same web UI to any browser, including phones; the desktop window is an optional frame around it. In a browser the user picks the tab mode (section 6.3): in-app tabs, or one chat per real browser tab.
 
 **Native UI later, not now.** Client logic (API types, op queue, events, settings scopes, view models) lives in a shared `rt-client` crate, so a native UI (Slint, or Blitz from Dioxus) could be added later without duplicating logic; only the screens would be written twice. Writing our own web engine was assessed and rejected: it is years of work for several people before any RustyTavern feature. Whatever the engine, the UI is kept lean: one renderer, virtualized chats, hidden tabs kept but parked, no heavy iframes by default.
 - Tray icon: closing the window keeps the server running so your phone can still connect; quit from the tray.
