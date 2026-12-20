@@ -1013,6 +1013,7 @@ async fn connections_probe_save_and_count() {
 }
 
 mod generation;
+mod inbox;
 mod library;
 mod sources;
 mod updates;
