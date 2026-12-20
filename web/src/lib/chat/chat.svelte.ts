@@ -81,6 +81,8 @@ export class ChatState {
   settings = $state<Record<string, Entry>>({});
   /** Why the last reply failed, until dismissed. */
   genError = $state<string | null>(null);
+  /** The job that failed, so it can be tried again on another connection. */
+  failedGen = $state<Generation | null>(null);
   private loaded = false;
   private reloadTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -235,7 +237,10 @@ export class ChatState {
 
   /** A job for this chat ended. */
   applyFinished(g: Generation): void {
-    if (g.status === 'error' && g.error) this.genError = g.error;
+    if (g.status === 'error' && g.error) {
+      this.genError = g.error;
+      this.failedGen = g;
+    }
   }
 
   // ---- members and chat settings -------------------------------------------

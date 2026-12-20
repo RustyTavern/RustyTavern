@@ -1364,6 +1364,58 @@ pub struct Connection {
     pub has_key: bool,
 }
 
+/// Where a chat's connection or preset comes from (GEN-07).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum LockSource {
+    /// Named in the request, for one reply only.
+    Request,
+    Chat,
+    Group,
+    Character,
+    /// The user's own default.
+    User,
+    /// Nothing is set: the first connection in the list.
+    Fallback,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct NamedRef {
+    pub id: i64,
+    pub name: String,
+}
+
+/// The connection a reply in a chat would use.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ConnectionChoice {
+    pub id: i64,
+    /// Null when the connection is gone for good.
+    pub name: Option<String>,
+    pub from: LockSource,
+    /// False when the connection was deleted.
+    pub available: bool,
+    /// The user default, when it is a different usable connection.
+    pub default: Option<NamedRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PresetChoice {
+    pub id: i64,
+    pub name: String,
+    pub from: LockSource,
+}
+
+/// `GET /api/chats/{id}/connection?speaker=`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ChatConnection {
+    /// Null when there is no connection at all.
+    pub connection: Option<ConnectionChoice>,
+    pub preset: Option<PresetChoice>,
+    /// Where a lock can be set for this chat, widest first: `user`, then
+    /// `character:<id>` and/or `group:<id>`, then `chat:<id>`.
+    pub scopes: Vec<Scope>,
+}
+
 /// `POST /api/connections/probe`
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct ProbeConnection {
