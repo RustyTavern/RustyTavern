@@ -18,6 +18,29 @@ export interface EventSink {
   status(s: ConnState): void;
 }
 
+/** How long the shared worker's stream gets to open before the page opens its own. */
+const WORKER_OPEN_MS = 1500;
+/** After a worker failed, pages use their own stream for this long before trying the worker again. */
+const WORKER_RETRY_MS = 24 * 60 * 60 * 1000;
+const WORKER_BROKEN_KEY = 'rt.events.worker-broken-at';
+
+function workerKnownBroken(): boolean {
+  try {
+    const at = Number(localStorage.getItem(WORKER_BROKEN_KEY));
+    return at > 0 && Date.now() - at < WORKER_RETRY_MS;
+  } catch {
+    return false;
+  }
+}
+
+function markWorkerBroken(): void {
+  try {
+    localStorage.setItem(WORKER_BROKEN_KEY, String(Date.now()));
+  } catch {
+    // Private mode: the next load just tries again.
+  }
+}
+
 export class EventClient {
   private last = 0;
   private sink: EventSink;
@@ -44,7 +67,7 @@ export class EventClient {
     this.last = since;
     const onMessage = (m: WireMessage) => this.onWire(m);
     try {
-      if (typeof SharedWorker === 'undefined') throw new Error('no shared worker');
+      if (typeof SharedWorker === 'undefined' || workerKnownBroken()) throw new Error('no shared worker');
       const w = new SharedWorker(new URL('./events.worker.ts', import.meta.url), {
         type: 'module',
         name: 'rt-events',
@@ -60,16 +83,18 @@ export class EventClient {
       this.send({ type: 'start', since });
       addEventListener('pagehide', () => this.send({ type: 'leave' }));
       // Some engines construct the worker and then fail to load it, or let
-      // it run without network access. If its stream has not opened in a
-      // few seconds, this page opens its own.
+      // it run without network access (Chromium on loopback: the worker's
+      // EventSource never connects). If its stream has not opened soon, this
+      // page opens its own and later loads skip the worker for a day.
       const fallback = () => {
         if (opened || this.local) return;
+        markWorkerBroken();
         this.send({ type: 'leave' });
         this.port = undefined;
         this.startLocal(onMessage);
       };
       w.onerror = fallback;
-      setTimeout(fallback, 4000);
+      setTimeout(fallback, WORKER_OPEN_MS);
     } catch {
       this.startLocal(onMessage);
     }
