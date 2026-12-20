@@ -1,0 +1,17 @@
+label	processes	private_MB_median	workingset_MB_median	private_spread_MB	free_RAM_before_MB	free_RAM_after_MB
+webview2_10tabs	7	225	407	30	4,766	4,341
+servo_10tabs	1	283	247	0	4,540	4,054
+firefox_1tab_10inapp	11	791	1,011	184	4,250	2,989
+firefox_10browsertabs	14	954	1,248	16	3,686	3,420
+webview2_10tabs_streaming	7	263	459	28	4,128	3,598
+servo_10tabs_streaming	1	340	242	8	3,854	3,494
+webview2_10tabs	7	227	404	34	3,792	3,736
+servo_10tabs	1	311	205	0	3,933	1,398
+firefox_1tab_10inapp	12	730	947	15	1,429	4,794
+firefox_10browsertabs	16	911	1,232	7	5,342	4,311
+webview2_10tabs_streaming	7	253	444	41	4,965	4,283
+servo_10tabs_streaming	1	323	216	7	4,559	3,874
+webview2_10tabs	7	227	414	35	4,068	3,700
+servo_10tabs	1	299	201	0	3,894	3,256
+firefox_1tab_10inapp	11	728	920	9	3,439	3,170
+# Third firefox_10browsertabs run removed: the old script counted unrelated Firefox processes (bug fixed in measure.ps1). Run stopped there.

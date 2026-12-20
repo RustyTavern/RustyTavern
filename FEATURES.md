@@ -296,3 +296,12 @@ TauriTavern keeps SillyTavern's frontend on a Rust backend. These ideas came fro
 | OPS-10 | Packages: WinGet, Homebrew, AUR, Flatpak, APT/RPM, Nix | P2 | Later | TT |
 | OPS-11 | Native mobile apps (Android, iOS) | P3 | Later | TT |
 | OPS-12 | Connect a phone by scanning a QR code (device token, no password typing) | P1 | M2 | TT LAN pairing |
+
+## 16. Added from the owner's answers (2026-12-19)
+
+| ID | Feature | P | M | Inspired by |
+|---|---|---|---|---|
+| SYS-17 | Settings scopes (user, connection, preset, character, chat, tab) saved per key with revisions; tabs never overwrite each other; queued generations keep the settings they were queued with | P0 | M1 | OWN request |
+| UI-15 | Desktop shell with two engines (system webview, Servo) and a memory benchmark against Firefox to pick the default | P0 | M1 | OWN request |
+| TAG-09 | Personal embedding adapter trained from accepted and rejected merges | P2 | M2 | OWN request |
+| UI-16 | Shared `rt-client` crate (API types, op queue, events, settings, view models) used by every UI shell | P1 | M1 | OWN spike |
