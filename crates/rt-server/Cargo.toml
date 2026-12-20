@@ -16,6 +16,11 @@ path = "src/main.rs"
 rt-core.workspace = true
 rt-store.workspace = true
 anyhow.workspace = true
+argon2.workspace = true
+blake3.workspace = true
+getrandom.workspace = true
+rpassword.workspace = true
+serde_json.workspace = true
 axum.workspace = true
 clap.workspace = true
 serde.workspace = true
@@ -24,7 +29,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
+tempfile.workspace = true
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 

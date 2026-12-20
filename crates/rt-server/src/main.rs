@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use std::io::{BufRead, IsTerminal};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 use anyhow::Context;
-use clap::Parser;
+use clap::{Parser, Subcommand};
+use rt_server::auth::{self, AuthMode};
+use rt_server::{AppState, router};
+use rt_store::users::{self, Role};
+use rt_store::{Durability, Store};
 use tracing_subscriber::EnvFilter;
 
 /// RustyTavern server. The desktop window is not built yet (UI-15), so this
@@ -12,17 +17,40 @@ use tracing_subscriber::EnvFilter;
 #[derive(Debug, Parser)]
 #[command(version, about)]
 struct Args {
-    /// Address to listen on. Defaults to localhost only; listening on other
-    /// addresses will require auth once OPS-01 lands.
+    /// Folder for the database, images and backups.
+    #[arg(long, default_value = "data", global = true)]
+    data_dir: PathBuf,
+
+    /// Address to listen on. Anything other than localhost requires every
+    /// account to have a password.
     #[arg(long, default_value_t = IpAddr::V4(Ipv4Addr::LOCALHOST))]
     host: IpAddr,
 
     #[arg(long, default_value_t = 8800)]
     port: u16,
 
-    /// Folder for the database, images and backups.
-    #[arg(long, default_value = "data")]
-    data_dir: PathBuf,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Manage accounts.
+    #[command(subcommand)]
+    User(UserCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum UserCommand {
+    /// Create an account. The password is read from the terminal, or from
+    /// the first line of standard input when it is piped.
+    Add {
+        name: String,
+        #[arg(long)]
+        admin: bool,
+    },
+    /// Set or change an account's password. Ends its existing sessions.
+    Passwd { name: String },
 }
 
 #[tokio::main]
@@ -34,20 +62,94 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let args = Args::parse();
-    let store = rt_store::Store::open(&args.data_dir)
+    let store = Store::open(&args.data_dir)
         .with_context(|| format!("could not open the database in {}", args.data_dir.display()))?;
-    tracing::info!(data_dir = %store.data_dir().display(), "database ready");
-    let addr = SocketAddr::new(args.host, args.port);
+
+    match args.command {
+        Some(Command::User(cmd)) => user_command(&store, cmd).await,
+        None => serve(store, args.host, args.port).await,
+    }
+}
+
+async fn serve(store: Store, host: IpAddr, port: u16) -> anyhow::Result<()> {
+    let mode = AuthMode::for_listen_addr(host);
+    auth::prepare(&store, mode).await?;
+
+    let addr = SocketAddr::new(host, port);
     let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| {
         format!("could not listen on {addr}; is another program using that port? Try --port")
     })?;
-    tracing::info!(%addr, version = rt_core::VERSION, "RustyTavern listening");
+    tracing::info!(%addr, ?mode, version = rt_core::VERSION, "RustyTavern listening");
 
-    axum::serve(listener, rt_server::router())
+    axum::serve(listener, router(AppState { store, auth: mode }))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await
         .context("server stopped with an error")?;
     Ok(())
+}
+
+async fn user_command(store: &Store, cmd: UserCommand) -> anyhow::Result<()> {
+    // Make sure the `default` account exists before adding others, so the
+    // first account created by hand never becomes the only admin by accident.
+    auth::prepare(store, AuthMode::Local).await?;
+    match cmd {
+        UserCommand::Add { name, admin } => {
+            let name = name.to_ascii_lowercase();
+            anyhow::ensure!(
+                auth::valid_handle(&name),
+                "\"{name}\" is not a valid account name: use 1 to 32 lowercase letters, digits, \
+                 '_', '-' or '.', starting with a letter or digit"
+            );
+            let hash = read_new_password()?;
+            let role = if admin { Role::Admin } else { Role::User };
+            let created = store
+                .write(Durability::Full, move |tx| {
+                    users::create(tx, &name, Some(&hash), role)
+                })
+                .await?;
+            let user = created.context("an account with that name already exists")?;
+            println!("Created account \"{}\".", user.handle);
+        }
+        UserCommand::Passwd { name } => {
+            let name = name.to_ascii_lowercase();
+            let user = store
+                .read({
+                    let name = name.clone();
+                    move |c| users::by_handle(c, &name)
+                })
+                .await?
+                .with_context(|| format!("there is no account named \"{name}\""))?;
+            let hash = read_new_password()?;
+            store
+                .write(Durability::Full, move |tx| {
+                    users::set_password(tx, user.id, &hash)
+                })
+                .await?;
+            println!("Password changed for \"{name}\". Its sessions were signed out.");
+        }
+    }
+    Ok(())
+}
+
+fn read_new_password() -> anyhow::Result<String> {
+    let password = if std::io::stdin().is_terminal() {
+        let first = rpassword::prompt_password("New password: ")?;
+        let second = rpassword::prompt_password("Repeat it: ")?;
+        anyhow::ensure!(
+            first == second,
+            "the two passwords did not match; nothing was changed"
+        );
+        first
+    } else {
+        let mut line = String::new();
+        std::io::stdin().lock().read_line(&mut line)?;
+        line.trim_end_matches(['\r', '\n']).to_string()
+    };
+    anyhow::ensure!(
+        !password.is_empty(),
+        "the password is empty; nothing was changed"
+    );
+    auth::hash_password(&password)
 }

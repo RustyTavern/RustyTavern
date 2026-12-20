@@ -11,6 +11,7 @@ mod error;
 pub mod migrate;
 pub mod ops;
 pub mod outbox;
+pub mod users;
 
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
