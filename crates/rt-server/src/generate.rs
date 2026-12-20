@@ -220,10 +220,25 @@ impl Job {
 
 async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
     let id = g.id;
+    // Jobs queued before GEN-07 have no record of their connection.
+    let choice = crate::chat_connection::from_request(&g.request);
+    let failed = |msg: String| match &choice {
+        Some(c) => c.explain(&format!("failed: {msg}")),
+        None => msg,
+    };
     let job = match prepare(state, &g).await {
         Ok(j) => j,
         Err(e) => {
-            end(state, id, End::Error, "", Some(&e.message)).await;
+            let msg = match &choice {
+                Some(c)
+                    if e.error == crate::error::ErrorCode::NotFound
+                        && e.message.starts_with("Connection") =>
+                {
+                    c.explain("was deleted while this reply waited.")
+                }
+                _ => e.message,
+            };
+            end(state, id, End::Error, "", Some(&msg)).await;
             return;
         }
     };
@@ -278,7 +293,7 @@ async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
     let mut stream = match rt_gen::stream(&job.target, job.kind, &job.request).await {
         Ok(s) => s,
         Err(e) => {
-            let msg = ApiError::from(e).message;
+            let msg = failed(ApiError::from(e).message);
             end(state, id, End::Error, "", Some(&msg)).await;
             return;
         }
@@ -316,7 +331,7 @@ async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
                         flushed = output.len();
                     }
                 }
-                Some(Err(e)) => break (End::Error, Some(ApiError::from(e).message)),
+                Some(Err(e)) => break (End::Error, Some(failed(ApiError::from(e).message))),
                 None => break (End::Done, None),
             },
             _ = tick.tick() => {
@@ -972,44 +987,14 @@ fn snapshot(
     overrides: &Map<String, Value>,
 ) -> rt_store::Result<(i64, Value)> {
     rt_store::conversation::chat_rev(c, uid, chat_id)?;
-    let speaker: Option<i64> = speaker.or_else(|| {
-        c.query_row(
-            "SELECT character_id FROM chat_members
-             WHERE chat_id = ?1 AND left_at_message_id IS NULL
-             ORDER BY muted, position LIMIT 1",
-            rt_store::rusqlite::params![chat_id],
-            |r| r.get(0),
-        )
-        .ok()
-    });
-    let mut scopes = vec![Scope::User];
-    if let Some(s) = speaker {
-        scopes.push(Scope::Character(s));
-    }
-    scopes.push(Scope::Chat(chat_id));
-    let chosen = settings::resolve(c, uid, &scopes)?
-        .get("connection")
-        .and_then(|r| r.value.as_i64());
-    let connection_id = match connection_id.or(chosen) {
-        Some(id) => id,
-        None => connections::list(c, uid)?
-            .first()
-            .map(|c| c.id)
-            .ok_or_else(|| {
-                rt_store::StoreError::Invalid(
-                    "there is no connection yet; add your KoboldCpp or Ollama address under Connections first".into(),
-                )
-            })?,
-    };
+    let mut scopes = crate::chat_connection::chat_scopes(c, uid, chat_id, speaker)?;
+    let choice = crate::chat_connection::require(c, uid, &scopes, connection_id)?;
+    let connection_id = choice.id;
     scopes.insert(1, Scope::Connection(connection_id));
     // The active preset (SYS-17) sits between the connection and the
     // character, so a chat can still override one value.
-    let preset = settings::resolve(c, uid, &scopes)?
-        .get("preset")
-        .and_then(|r| r.value.as_i64())
-        .filter(|p| rt_store::books::preset(c, uid, *p).is_ok());
-    if let Some(p) = preset {
-        scopes.insert(2, Scope::Preset(p));
+    if let Some((p, _)) = crate::chat_connection::preset(c, uid, &scopes)? {
+        scopes.insert(2, Scope::Preset(p.id));
     }
     let resolved = settings::resolve(c, uid, &scopes)?;
     let mut snapshot: Map<String, Value> = GEN_KEYS
@@ -1027,7 +1012,13 @@ fn snapshot(
     } else {
         snapshot.insert("samplers".into(), Value::Object(samplers));
     }
-    Ok((connection_id, json!({ "settings": snapshot })))
+    Ok((
+        connection_id,
+        json!({
+            "settings": snapshot,
+            "connection": crate::chat_connection::for_request(&choice),
+        }),
+    ))
 }
 
 #[derive(Debug, Deserialize)]

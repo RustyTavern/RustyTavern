@@ -2277,3 +2277,5 @@ async fn the_inspector_never_shows_or_stores_the_api_key() {
             .unwrap();
     assert!(!String::from_utf8_lossy(&stored).contains(KEY));
 }
+
+mod locks;
