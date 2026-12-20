@@ -224,16 +224,19 @@ pub async fn import_characters(
     let tag_ids: HashMap<String, i64> = store
         .write(Durability::Full, move |tx| {
             let mut ids = HashMap::new();
+            // Saved merges and deletes apply, and names that fold together
+            // ("Cat Girl", "cat-girl") land on one tag.
+            let mut index = rt_store::tag_rules::Index::load(tx, user_id)?;
             for t in &tag_rows {
-                let id = library::ensure_tag(
+                if let Some(id) = index.apply(
                     tx,
-                    user_id,
                     &t.name,
                     t.folder,
                     t.color.as_deref(),
                     t.color2.as_deref(),
-                )?;
-                ids.insert(t.st_id.clone(), id);
+                )? {
+                    ids.insert(t.st_id.clone(), id);
+                }
             }
             Ok(ids)
         })
