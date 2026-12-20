@@ -28,5 +28,6 @@ export const terms = {
     searchBadgeHint: 'This text is in an alternate reply that is not the one shown',
     allSearched: 'Every alternate reply is searched.',
     commandHelp: 'Show another alternate reply in place of the last reply. With nothing after it, the next one.',
+    keyHelp: 'Previous or next alternate reply; → past the last asks for a new one',
   },
 } as const;

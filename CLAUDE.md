@@ -1,12 +1,10 @@
 # CLAUDE.md
 
-Guidance for Claude (and other agents) working in this repository.
+Standing rules for Claude and other agents in this repository. A task brief only needs the issue number: everything that applies to every task is here.
 
 ## What this is
 
-RustyTavern is a self-hosted chat frontend for LLM roleplay, written from scratch in Rust and used from its own desktop window, other browsers and a phone against the same server. SillyTavern is the inspiration and the format users come from: RustyTavern imports and exports its formats and covers the features people rely on, but it has its own design and does not copy SillyTavern's code or structure. Read `ARCHITECTURE.md` before changing anything structural; it holds the decisions and the reasons for them.
-
-Status: early development; the first usable version (M1) is nearly done. Decisions marked **Proposed** in `ARCHITECTURE.md` are not final until the owner approves them; section 18 lists what is decided. `FEATURES.md` holds the feature list and priorities. Work is tracked as GitHub issues and in the RustyTavern GitHub Project; reference the issue in each PR.
+RustyTavern is a self-hosted chat frontend for LLM roleplay, written from scratch in Rust, used from its own desktop window, other browsers and a phone against one server. SillyTavern is the inspiration and the format users come from: RustyTavern imports and exports its formats but has its own design and copies none of its code. Decisions marked **Proposed** in `ARCHITECTURE.md` are not final until the owner approves them (section 18 lists what is decided).
 
 ## Core rules (do not break these)
 
@@ -25,67 +23,35 @@ Status: early development; the first usable version (M1) is nearly done. Decisio
 
 ## Stack
 
-- Rust stable, edition 2024. tokio, axum, rusqlite (bundled, WAL), reqwest, serde, tracing, thiserror (libraries) / anyhow (binary only), blake3, zstd, png/image, wasmtime, utoipa.
-- Frontend: Svelte 5 + TypeScript + Vite in `web/`, built and embedded into the binary. PWA, mobile first.
-- Desktop window: `rt-desktop` (tray, system webview through `wry`) in the main binary; Servo, the default engine, runs as the separate `rustytavern-servo` program (`crates/rt-servo-host`, its own workspace and lockfile) because its SQLite cannot link next to ours. `--headless` for server only. See `docs/desktop.md`.
-- Built-in embedder: candle or ONNX Runtime with a small embedding model, downloaded on first use.
-- One SQLite writer task; reads from a pool. Schema changes only through numbered migrations in `crates/rt-store/migrations/`.
+Rust stable, edition 2024: tokio, axum, rusqlite (bundled, WAL, one writer task, reads from a pool), reqwest, serde, tracing, thiserror in libraries and anyhow only in the binary, blake3, zstd, png/image, wasmtime, utoipa. Web client: Svelte 5, TypeScript, Vite in `web/`, embedded in the binary, PWA, mobile first. Desktop: `rt-desktop` (tray, system webview through `wry`); Servo runs as the separate `rustytavern-servo` program (`crates/rt-servo-host`, its own workspace). `--headless` runs the server only.
 
-## Layout
+## How a task runs
 
-See `ARCHITECTURE.md` section 16. Crates are `rt-*` under `crates/`; the binary is `rt-server`.
+1. **Start.** Fresh container: `scripts/setup` (skip if `web/node_modules` exists). Read the issue and its acceptance criteria. Read only the docs and `ARCHITECTURE.md` sections the index below points to for your area; do not read whole design docs to rediscover conventions. A structural change needs its `ARCHITECTURE.md` section read first.
+2. **Branch.** One issue per branch and PR. Parallel work in one checkout uses `git worktree`.
+3. **Build it** with tests: every storage, sync and generation rule gets one, especially conflict and crash paths (kill mid-stream, stale rev, retried `op_id`). Anything a person can click or call also gets an end-to-end test in `e2e/tests/`.
+4. **Before pushing:** `scripts/sync-main`. It merges main, renumbers your new migration, resolves the i18n baseline and runs `scripts/preflight`. The pre-push hook runs `preflight --fast`.
+5. **Open the PR** from the template (Why, What, How to test, acceptance criteria ticked), `Closes #n`. Turn on auto-merge (merge commit): once the required checks pass the PR joins the merge queue, which runs them again on top of `main` and the PRs ahead of it. A PR that fails in the queue is taken out; fix it and it rejoins. Do not wait idle on CI: subscribe to the PR and end the turn.
+6. **Merge** as soon as the required checks pass. The owner has given standing approval: do not ask.
 
-## Commands
+Repo: `RustyTavern/RustyTavern`. `main` takes changes only through PRs merged with a merge commit; no force-pushes; `v*` tags never move. Work is tracked in GitHub issues and the RustyTavern GitHub Project.
 
-Keep this section current:
+The `issue-to-pr` and `ship-pr` skills in `.claude/skills/` walk through these steps.
 
-```
-cargo build --workspace
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt --all
-npm --prefix web run dev | build | check | test
-npm --prefix web run i18n:bless           # lower web/src/lib/i18n/hardcoded-baseline.json after moving strings
-cargo run -p rt-perf --release -- check   # counts vs perf/baseline.json; `bless` writes it
-npm --prefix e2e test                     # end-to-end: real server, headless browser, fake model; needs web/dist and a server build
-```
+## Standing rules
 
-On Linux the workspace needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev`, and the server embeds `web/dist`, so build the web client first. `docs/development.md` has the full setup, how to run the server headless on a scratch data folder and how to seed synthetic cards and chats.
-
-The Servo window program is outside the workspace (`docs/desktop.md`):
-
-```
-cargo build --release --manifest-path crates/rt-servo-host/Cargo.toml --target-dir target/servo-host
-```
-
-## Conventions
-
-- Tests for every storage, sync and generation rule, especially conflict and crash paths (kill mid-stream, reconnect with a stale rev, retry with the same `op_id`).
-- New features ship with an end-to-end test in `e2e/tests/` that drives them the way a user does (UI or HTTP against the real binary on scratch data). A check goes into `docs/checkpoints-runbook.md` only when it needs the owner's real library, a real phone, Tailscale or a real model.
-- Pure logic lives in crates with no I/O so it can be unit tested (the same split the owner's ST extensions use: `pipeline.js`, `keeper-core.js`, `library.js`).
-- Comments explain why, not what. No comments that restate the code.
-- Errors shown to users say what happened and what to do.
-- No disclaimers in the GUI. Text in the web client says what a control does, never what RustyTavern lacks or how it differs from SillyTavern. Interop limits go in `docs/interop.md`.
-- Never display a control that cannot work. Imported data that has no working control stays stored (core rule 6) and shows only in its editor, quietly. `web/src/lib/ui/copy.test.ts` guards both rules; add new wording to it when you find some.
+- No em dashes anywhere: code, comments, docs, commits, PR text, UI strings. Plain, concise sentences; lead with the result.
+- Log every bug you find as a GitHub issue with the `bug` label and repro steps on scratch data, even when the same PR fixes it.
+- Only stop processes you started, by process id. Never kill by name.
+- Commits use the GitHub noreply address (`scripts/setup` sets it in the repository config) and are unsigned. Never change global git config.
+- After a test fails, rerun only what failed. A test that fails and then passes unchanged is flaky: file a `bug` issue, do not loop on reruns.
+- Errors shown to users say what happened and what to do. No disclaimers or dead controls in the GUI: text says what a control does, never what RustyTavern lacks; interop limits go in `docs/interop.md`. Imported data without a working control stays stored and shows only in its editor. `web/src/lib/ui/copy.test.ts` guards this.
+- UI text goes through `t()` from `web/src/lib/i18n` (`docs/i18n.md`); user content and prompts never do. Never bless the i18n baseline to let new text in.
+- Comments explain why, not what. Pure logic lives in crates with no I/O so it can be unit tested.
 - Keep the API documented through utoipa; the web client is generated from it.
-- UI text goes through `t()` from `web/src/lib/i18n` (`docs/i18n.md`); user content and prompts never do. A test fails on new hardcoded UI strings.
-
-## Writing style (docs, commit messages, PR text, UI strings)
-
-- No em dashes. Use commas, colons, parentheses or separate sentences.
-- Concise, plain sentences. Lead with the result.
-- PR descriptions follow the owner's ST PR style: Why, What, How to test, with measured numbers when performance is involved.
-
-## Reference material (read-only)
-
-None of this is needed to do a task. Cloud agents do not have it: work from `ARCHITECTURE.md`, `FEATURES.md` and the issue, and test on scratch data (`docs/development.md`). Checks on the owner's real library are his milestone checkpoints (`docs/checkpoints.md`), not part of a task. On the owner's machine, local paths to these live in `CLAUDE.local.md` (untracked, one per machine); the names below refer to them.
-
-- A SillyTavern checkout (`<ST>`). Useful files: `src/endpoints/chats.js` (save and integrity check), `src/endpoints/characters.js`, `src/endpoints/thumbnails.js`, `public/scripts/st-context.js` (extension API), `public/script.js`.
-- The owner's ST server plugins in `<ST>/plugins/` (stream-keeper, tag-merger-server, botbooru-bridge, ollama-lore-server). Never read or copy `botbooru-bridge/bridge-key.txt`; it is a secret.
-- The owner's ST UI extensions in `<ST>/public/scripts/extensions/third-party/` (tag-merger, stream-keeper, botbooru-bridge, chat-cleaner, live-markdown, random-character).
-- MemoryBooks: https://github.com/aikohanasaki/SillyTavern-MemoryBooks (AGPL-3.0-only; features as inspiration only, credit Aiko Hanasaki).
-- Vibely branch: https://github.com/SillyTavern/SillyTavern/tree/vibely (tools, MCP, skills, extension library).
-- The owner's live data in `<ST>/data/default-user/`. Read only, for measuring and importer testing. Never write to it. Never paste card or chat contents into commits, issues or external services.
+- Raising a count in `perf/baseline.json` needs the `perf-baseline-increase` label, the reason in the PR and a line in `perf/CHANGELOG.md`. When `rt-perf check` says a count improved, `bless` it in the same PR.
+- Schema changes only through a new file in `crates/rt-store/migrations/` (the list is built from the folder). Never edit or renumber a migration that has shipped.
+- Checks that need the owner's real library, a real phone, Tailscale or a real model go in `docs/checkpoints.md`; they never block a task.
 
 ## Licensing care
 
@@ -94,15 +60,47 @@ None of this is needed to do a task. Cloud agents do not have it: work from `ARC
 - Credit sources of inspiration in docs (for example: the memory module is inspired by MemoryBooks by Aiko Hanasaki).
 - License: AGPL-3.0-or-later for everything except `sdk/`, which is MIT OR Apache-2.0. Start each new source file with an SPDX header: `// SPDX-License-Identifier: AGPL-3.0-or-later` (or `MIT OR Apache-2.0` under `sdk/`).
 
-## Git
+## Commands
 
-- Repo: `https://github.com/RustyTavern/RustyTavern`. Work on a branch and open a PR into `main`.
-- Commit with the GitHub noreply address (set `user.email` in the repository's local config), never a personal email.
-- Branch per change, small PRs, CI green before review. One issue per PR, with acceptance criteria that pass on scratch data.
-- Use `git worktree` for parallel work in one checkout.
-- Turn on auto-merge for a PR once it is open; the required checks are `fmt`, `clippy`, `test` (Linux, Windows, macOS), `perf` and `docker`.
-- Raising a count in `perf/baseline.json` needs the `perf-baseline-increase` label, the reason in the PR and a line in `perf/CHANGELOG.md`.
-- Log every bug found as an issue with the `bug` label and repro steps, even if the same PR fixes it.
-- Only stop processes you started, by process id. Never kill by name.
-- Commits are unsigned by the owner's choice. Never change global git config.
-- `main` is protected by a ruleset: no direct pushes, force-pushes or deletion; changes land through a pull request merged with a merge commit (`gh pr merge --merge`, or `--auto --merge` to merge when checks pass). `v*` tags cannot be moved or deleted.
+```
+scripts/setup [--warm]                    # fresh checkout: git config, Linux libs, npm, web build (--warm: compile too)
+scripts/preflight [--fast|--full]         # CI checks for what this branch changed
+scripts/sync-main                         # merge main, renumber migration, fix i18n baseline, preflight
+cargo test -p <crate>                     # one crate; the workspace takes ~8 min CPU cold
+npm --prefix web run check | test | build
+npm --prefix web run i18n:bless           # after moving strings out of a file
+cargo run -p rt-perf --release -- check   # counts vs perf/baseline.json; `bless` writes it
+npm --prefix e2e test                     # needs web/dist and `cargo build -p rt-server`
+cargo run -p rt-server -- --data-dir /tmp/rt-data --headless --port 8800
+```
+
+The server embeds `web/dist`, so build the web client first. Required checks: `fmt`, `clippy`, `test` (Linux, Windows, macOS), `perf`, `docker`. The Servo window program is outside the workspace (`docs/desktop.md`).
+
+## Where things are
+
+| Area | Look in |
+|---|---|
+| Domain types, no I/O | `crates/rt-core` |
+| SQLite schema, migrations, writer, blobs | `crates/rt-store` |
+| Prompt building, no I/O | `crates/rt-prompt` |
+| Model backends, `FakeKobold` for tests | `crates/rt-gen` |
+| SillyTavern import and export | `crates/rt-interop` (test fixtures in `tests/`) |
+| Card sources (Chub, Botbooru) | `crates/rt-library` |
+| HTTP routes, one file per area; server tests | `crates/rt-server/src/*.rs`, `crates/rt-server/src/tests/` |
+| Web client | `web/src/components` (UI), `web/src/lib` (api, sync, chat, i18n) |
+| End-to-end tests, fake model server | `e2e/tests`, `e2e/lib/fixtures.ts`, `e2e/fake-model.mjs` |
+
+| Topic | Doc |
+|---|---|
+| Setup, scratch data, seeding, headless server | `docs/development.md` |
+| Design decisions and reasons | `ARCHITECTURE.md` (sections: 4 storage, 5 generation, 6 sync, 9 tags, 11 library, 12 perf, 16 layout, 18 decided) |
+| Feature list and priorities | `FEATURES.md` |
+| UI strings and the i18n ratchet | `docs/i18n.md` |
+| What SillyTavern data carries over | `docs/interop.md` |
+| Owner's milestone checks | `docs/checkpoints.md` |
+| Desktop window, Servo | `docs/desktop.md` |
+| Docker, HTTPS, releasing | `docs/docker.md`, `docs/https.md`, `docs/releasing.md` |
+
+## Reference material on the owner's machine
+
+Cloud agents do not have it and no task needs it. Local paths live in the untracked `CLAUDE.local.md`. It covers a SillyTavern checkout, the owner's ST plugins and extensions, and his live data, which is read only: never write to it and never paste card or chat contents into commits, issues or external services. Never read or copy `botbooru-bridge/bridge-key.txt`; it is a secret. MemoryBooks (AGPL-3.0-only, by Aiko Hanasaki) and the SillyTavern vibely branch are feature inspiration only.

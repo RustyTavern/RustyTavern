@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
   import LeaveDialog from './LeaveDialog.svelte';
+  import { t } from '../lib/i18n/index.svelte';
   import { app } from '../lib/app.svelte';
   import { queue } from '../lib/chat/generation.svelte';
   import { tabKey } from '../lib/tabs';
@@ -109,26 +110,26 @@
     {#if !app.soloTarget && app.tabMode === 'in_app'}<TabBar />{/if}
     {#if app.safeMode?.active}
       <div class="safe" role="status">
-        Safe mode: extensions and custom CSS are off{app.safeMode.reason === 'failed_starts' ? ' because RustyTavern failed to start several times' : ''}.
-        <button class="link" onclick={() => app.open({ kind: 'settings' })}>Undo a recent settings change</button>
+        {app.safeMode.reason === 'failed_starts' ? t('shell.banner.safeModeFailedStarts') : t('shell.banner.safeMode')}
+        <button class="link" onclick={() => app.open({ kind: 'settings' })}>{t('shell.banner.safeModeUndo')}</button>
       </div>
     {/if}
     {#if app.conn !== 'open' && app.phase === 'ready' && app.connSettled}
       <div class="conn" role="status">
-        {app.conn === 'connecting' ? 'Reconnecting… changes are kept and sent when the server is back.' : 'Live updates paused.'}
+        {app.conn === 'connecting' ? t('shell.banner.reconnecting') : t('shell.banner.paused')}
       </div>
     {/if}
     <div class="panes">
       <!-- Hidden tabs stay mounted: switching back costs nothing and loses nothing (UI-02). -->
-      {#each panes as t (tabKey(t))}
-        <div class={['pane', { hidden: tabKey(t) !== activeKey }]}>
-          <TabContent target={t} active={tabKey(t) === activeKey} />
+      {#each panes as pane (tabKey(pane))}
+        <div class={['pane', { hidden: tabKey(pane) !== activeKey }]}>
+          <TabContent target={pane} active={tabKey(pane) === activeKey} />
         </div>
       {/each}
       {#if panes.length === 0}
         <div class="empty">
-          <p>No chat open.</p>
-          <p class="muted">Pick a chat from the list{narrow ? ' (Chats, below)' : ''}.</p>
+          <p>{t('shell.empty.title')}</p>
+          <p class="muted">{narrow ? t('shell.empty.hintPhone') : t('shell.empty.hint')}</p>
         </div>
       {/if}
     </div>
@@ -137,13 +138,13 @@
   {#if narrow && !app.soloTarget}
     <nav class="bottom">
       <button class={{ on: phoneView === 'chats' }} onclick={() => (phoneView = 'chats')}>
-        Chats{#if unread.count}<span class="badge" aria-label="{unread.count} unread">{unread.count}</span>{/if}
+        {t('shell.phone.chats')}{#if unread.count}<span class="badge" aria-label={t('shell.phone.unread', { count: unread.count })}>{unread.count}</span>{/if}
       </button>
       <button class={{ on: phoneView === 'tabs' }} onclick={() => (phoneView = 'tabs')}>
-        Open{app.tabSet.tabs.length ? ` (${app.tabSet.tabs.length})` : ''}
+        {app.tabSet.tabs.length ? t('shell.phone.openCount', { count: app.tabSet.tabs.length }) : t('shell.phone.open')}
       </button>
-      <button onclick={() => openPage('library')}>Characters</button>
-      <button onclick={() => openPage('settings')}>Settings</button>
+      <button onclick={() => openPage('library')}>{t('shell.phone.characters')}</button>
+      <button onclick={() => openPage('settings')}>{t('shell.phone.settings')}</button>
     </nav>
   {/if}
   <Toasts />

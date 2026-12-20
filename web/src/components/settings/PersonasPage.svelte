@@ -5,6 +5,7 @@
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, CSRF_HEADER, http, newOpId, qs, responseError } from '../../lib/api/http';
+  import { t } from '../../lib/i18n/index.svelte';
 
   interface Persona {
     id: number;
@@ -33,7 +34,7 @@
 
   function conflict(e: unknown): boolean {
     if (e instanceof ApiError && e.code === 'conflict') {
-      app.toast('This persona was changed somewhere else. The current version is shown.', 'info');
+      app.toast(t('settings.personas.conflict'), 'info');
       load();
       return true;
     }
@@ -42,7 +43,7 @@
 
   async function create() {
     try {
-      const made = await http.post<Partial<Persona>>('/api/personas', { op_id: newOpId(), name: 'New persona', description: '' });
+      const made = await http.post<Partial<Persona>>('/api/personas', { op_id: newOpId(), name: t('settings.personas.newPersona'), description: '' });
       await load();
       const p = list.find((x) => x.id === made.id) ?? list[list.length - 1];
       editing = p ? { ...p } : null;
@@ -55,7 +56,7 @@
     if (!editing) return;
     const p = editing;
     if (!p.name.trim()) {
-      app.toast('A persona needs a name.', 'error');
+      app.toast(t('settings.personas.needsName'), 'error');
       return;
     }
     try {
@@ -67,7 +68,7 @@
         pronouns: p.pronouns?.trim() ? p.pronouns.trim() : null,
       });
       await load();
-      app.toast('Persona saved.');
+      app.toast(t('settings.personas.saved'));
     } catch (e) {
       if (!conflict(e)) app.toast(errText(e), 'error');
     }
@@ -83,7 +84,7 @@
   }
 
   async function remove(p: Persona) {
-    if (!confirm(`Move "${p.name}" to the trash? Chats that use it keep their messages.`)) return;
+    if (!confirm(t('settings.personas.trashConfirm', { name: p.name }))) return;
     try {
       await http.post('/api/trash/delete', { op_id: newOpId(), kind: 'persona', id: p.id, base_rev: p.rev });
       if (editing?.id === p.id) editing = null;
@@ -111,8 +112,8 @@
 </script>
 
 <div class="pp">
-  <h1>Personas</h1>
-  <p class="muted">Who you are in chats. {'{{user}}'} becomes the persona's name and its description goes into the prompt.</p>
+  <h1>{t('settings.personas.title')}</h1>
+  <p class="muted">{t('settings.personas.intro', { macro: '{{user}}' })}</p>
   {#if error}<p class="error">{error}</p>{/if}
 
   <ul>
@@ -124,26 +125,26 @@
           <span class="ph">{p.name.slice(0, 1).toUpperCase()}</span>
         {/if}
         <button class="link" onclick={() => (editing = { ...p })}>
-          {p.name}{#if p.pronouns}<span class="muted small"> ({p.pronouns})</span>{/if}
+          {p.name}{#if p.pronouns}<span class="muted small">{t('settings.personas.pronounsShown', { pronouns: p.pronouns })}</span>{/if}
         </button>
-        {#if p.is_default}<span class="tag">default</span>{/if}
+        {#if p.is_default}<span class="tag">{t('settings.personas.default')}</span>{/if}
         <span class="grow"></span>
-        {#if !p.is_default}<button onclick={() => makeDefault(p)}>Make default</button>{/if}
-        <button class="danger" onclick={() => remove(p)}>Delete</button>
+        {#if !p.is_default}<button onclick={() => makeDefault(p)}>{t('settings.personas.makeDefault')}</button>{/if}
+        <button class="danger" onclick={() => remove(p)}>{t('common.action.delete')}</button>
       </li>
     {/each}
   </ul>
-  <div><button onclick={create}>Add persona</button></div>
+  <div><button onclick={create}>{t('settings.personas.add')}</button></div>
 
   {#if editing}
     <div class="editor">
-      <label><span>Name</span><input bind:value={editing.name} maxlength="200" /></label>
-      <label><span>Pronouns</span><input value={editing.pronouns ?? ''} oninput={(e) => editing && (editing.pronouns = e.currentTarget.value)} placeholder="optional, e.g. she/her" maxlength="40" /></label>
-      <label><span>Description</span><textarea rows="6" bind:value={editing.description}></textarea></label>
-      <label><span>Picture</span><input type="file" accept="image/png,image/jpeg,image/gif,image/webp" onchange={(e) => editing && upload(editing, e.currentTarget.files?.[0])} /></label>
+      <label><span>{t('settings.personas.name')}</span><input bind:value={editing.name} maxlength="200" /></label>
+      <label><span>{t('settings.personas.pronouns')}</span><input value={editing.pronouns ?? ''} oninput={(e) => editing && (editing.pronouns = e.currentTarget.value)} placeholder={t('settings.personas.pronounsPlaceholder')} maxlength="40" /></label>
+      <label><span>{t('settings.personas.description')}</span><textarea rows="6" bind:value={editing.description}></textarea></label>
+      <label><span>{t('settings.personas.picture')}</span><input type="file" accept="image/png,image/jpeg,image/gif,image/webp" onchange={(e) => editing && upload(editing, e.currentTarget.files?.[0])} /></label>
       <div class="row">
-        <button onclick={save}>Save</button>
-        <button onclick={() => (editing = null)}>Close</button>
+        <button onclick={save}>{t('common.action.save')}</button>
+        <button onclick={() => (editing = null)}>{t('common.action.close')}</button>
       </div>
     </div>
   {/if}

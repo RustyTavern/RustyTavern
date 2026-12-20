@@ -1,12 +1,15 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
   import { app } from '../lib/app.svelte';
+  import { t } from '../lib/i18n/index.svelte';
   import { unread } from '../lib/chat/unread.svelte';
   import NewGroup from './NewGroup.svelte';
 
   let { onopen }: { onopen: (id: number) => void } = $props();
   let q = $state('');
   let newGroup = $state(false);
+  // The command is shown as code, so the sentence is split around it.
+  const none = $derived(t('shell.chats.none', { command: '\u0000' }).split('\u0000'));
 
   const shown = $derived.by(() => {
     const needle = q.trim().toLowerCase();
@@ -26,8 +29,8 @@
 </script>
 
 <div class="head">
-  <input type="search" placeholder="Search chats" bind:value={q} aria-label="Search chats" />
-  <button class="icon" title="New group chat" aria-label="New group chat" onclick={() => (newGroup = true)}>+</button>
+  <input type="search" placeholder={t('shell.chats.search')} bind:value={q} aria-label={t('shell.chats.search')} />
+  <button class="icon" title={t('shell.chats.newGroup')} aria-label={t('shell.chats.newGroup')} onclick={() => (newGroup = true)}>+</button>
 </div>
 {#if newGroup}
   <NewGroup onclose={() => (newGroup = false)} oncreated={(id) => ((newGroup = false), onopen(id))} />
@@ -36,15 +39,16 @@
   {#each shown as c (c.id)}
     <li>
       <button class={['row', { unread: unread.has(c.id) }]} onclick={() => onopen(c.id)}>
-        <span class="title">{#if unread.has(c.id)}<span class="new" aria-label="New reply"></span>{/if}{c.title || c.members.join(', ') || `Chat ${c.id}`}</span>
+        <span class="title">{#if unread.has(c.id)}<span class="new" aria-label={t('shell.chats.newReply')}></span>{/if}{c.title || c.members.join(', ') || t('shell.chats.untitled', { id: c.id })}</span>
         <span class="when muted">{when(c.updated_at)}</span>
         <span class="preview muted">{c.members.join(', ')}{c.last_preview ? `: ${c.last_preview}` : ''}</span>
       </button>
     </li>
   {:else}
     <li class="none muted">
-      {#if !app.chatsLoaded}Loading chats…{:else if q}No chat matches “{q}”.{:else}No chats yet. Import from SillyTavern with
-        <code>rustytavern import-st</code>, or start one from a character.{/if}
+      {#if !app.chatsLoaded}{t('shell.chats.loading')}{:else if q}{t('shell.chats.noMatch', { query: q })}{:else}{none[0]}<code
+          >rustytavern import-st</code
+        >{none[1]}{/if}
     </li>
   {/each}
 </ul>

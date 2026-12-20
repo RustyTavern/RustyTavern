@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Prepares a checkout for work: repository-local git settings, the Linux
+# desktop libraries, npm packages and the web build. Safe to run again.
+#
+#   scripts/setup          set up
+#   scripts/setup --warm   also compile the workspace, its tests and clippy, so
+#                          the first check in a fresh container is incremental
+#
+# Cloud environments run `cd RustyTavern && scripts/setup --warm` as their
+# setup script. Never touches global git config.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+git config core.hooksPath .githooks
+email=$(git config user.email || true)
+if [ -z "$email" ] || [[ $email == *@anthropic.com ]]; then
+  git config user.name Rihoj
+  git config user.email 1520296+Rihoj@users.noreply.github.com
+fi
+
+if [ "$(uname -s)" = Linux ] && ! pkg-config --exists webkit2gtk-4.1 2>/dev/null; then
+  sudo=""; [ "$(id -u)" = 0 ] || sudo=sudo
+  $sudo apt-get update -q
+  DEBIAN_FRONTEND=noninteractive $sudo apt-get install -y -q libgtk-3-dev libwebkit2gtk-4.1-dev
+fi
+
+npm --prefix web ci --no-audit --no-fund
+npm --prefix web run build
+npm --prefix e2e ci --no-audit --no-fund
+
+if [ "${1:-}" = --warm ]; then
+  cargo fetch --locked
+  cargo build --workspace --tests --locked
+  cargo clippy --workspace --all-targets --locked -- -D warnings
+fi

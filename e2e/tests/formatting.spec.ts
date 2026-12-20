@@ -74,25 +74,29 @@ test('nested emphasis keeps its color, and typing, streaming and posting agree',
   await page.locator('.pane:not(.hidden) button.send', { hasText: 'Send' }).click();
   const posted = page.locator('.pane:not(.hidden) .md', { hasText: 'really smiles' }).last();
   await expect(posted).toBeVisible();
-  const role = await posted.evaluate((el) => {
-    const c = (sel: string) => getComputedStyle(el.querySelector(sel)!).color;
-    return {
-      action: c('p > em'),
-      boldInAction: c('p > em > strong'),
-      boldWeight: getComputedStyle(el.querySelector('p > em > strong')!).fontWeight,
-      speech: c('p > q.dq'),
-      boldInSpeech: c('p > q.dq > strong'),
-      italicInSpeech: c('p > q.dq > em'),
-      boldSpeechInAction: c('em > q.dq > strong'),
-    };
-  });
-  expect(role.action).not.toBe(role.speech);
-  expect(role.boldInAction).toBe(role.action);
-  expect(role.boldWeight).toBe('700');
-  expect(role.boldInSpeech).toBe(role.speech);
-  expect(role.italicInSpeech).toBe(role.speech);
-  expect(role.boldSpeechInAction).toBe(role.speech);
-  expect(await colors(posted)).toEqual(typed);
+  // The pending message is replaced by the stored one right after sending, and
+  // a detached element reports no color (#375, #376): retry on the current one.
+  await expect(async () => {
+    const role = await posted.evaluate((el) => {
+      const c = (sel: string) => getComputedStyle(el.querySelector(sel)!).color;
+      return {
+        action: c('p > em'),
+        boldInAction: c('p > em > strong'),
+        boldWeight: getComputedStyle(el.querySelector('p > em > strong')!).fontWeight,
+        speech: c('p > q.dq'),
+        boldInSpeech: c('p > q.dq > strong'),
+        italicInSpeech: c('p > q.dq > em'),
+        boldSpeechInAction: c('em > q.dq > strong'),
+      };
+    });
+    expect(role.action).not.toBe(role.speech);
+    expect(role.boldInAction).toBe(role.action);
+    expect(role.boldWeight).toBe('700');
+    expect(role.boldInSpeech).toBe(role.speech);
+    expect(role.italicInSpeech).toBe(role.speech);
+    expect(role.boldSpeechInAction).toBe(role.speech);
+    expect(await colors(posted)).toEqual(typed);
+  }).toPass({ timeout: 10_000 });
 
   // The reply, while it streams and once it is done.
   const streaming = page.locator('.pane:not(.hidden) .md.streaming');
@@ -101,10 +105,13 @@ test('nested emphasis keeps its color, and typing, streaming and posting agree',
   const mid = await colors(streaming);
   await expect(streaming).toBeHidden({ timeout: 30_000 });
   const reply = page.locator('.pane:not(.hidden) .md', { hasText: 'leans in' }).last();
-  const done = await colors(reply);
   // The closed action seen mid-stream is colored as it is at the end.
   const closed = '*She leans in, **very** close.*'.replace(/[*\s]/g, '').length;
-  expect(mid.slice(0, closed)).toEqual(done.slice(0, closed));
+  let done: string[] = [];
+  await expect(async () => {
+    done = await colors(reply);
+    expect(mid.slice(0, closed)).toEqual(done.slice(0, closed));
+  }).toPass({ timeout: 10_000 });
 
   await box(page).fill(REPLY);
   expect(await colors(overlay(page))).toEqual(done);

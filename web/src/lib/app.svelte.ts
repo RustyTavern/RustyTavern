@@ -3,6 +3,7 @@
 // chat list and the open tabs. All of it is a cache of the server; closing
 // the page loses nothing.
 
+import { t } from './i18n/index.svelte';
 import { ApiError, NetworkError, http, newOpId, onAuthRequired, qs, setDevice } from './api/http';
 import type {
   CharacterEvent,
@@ -219,7 +220,7 @@ class App {
   async leaveSafeMode(): Promise<void> {
     try {
       this.safeMode = await http.post<SafeMode>('/api/safe-mode/leave', {});
-      this.toast('Safe mode is off. Reload the page to load extensions and custom CSS again.');
+      this.toast(t('shell.banner.safeModeOff'));
     } catch (e) {
       this.toast(errText(e), 'error');
     }
@@ -288,7 +289,7 @@ class App {
       else this.userSettings[key] = { value, rev };
     } catch (e) {
       if (e instanceof ApiError && e.code === 'conflict') {
-        this.toast('That setting was changed in another tab. The current value is shown; change it again if needed.', 'info');
+        this.toast(t('shell.settingConflict.otherTab'), 'info');
         await this.loadSettings();
       }
     }
@@ -386,10 +387,10 @@ class App {
     const title = this.chatTitle(g.chat_id);
     const preview = g.output.trim().replace(/\s+/g, ' ').slice(0, 140);
     if (unread.pageVisible) {
-      this.toast(`New reply in ${title}`, 'info', { label: 'Open', run: () => this.open({ kind: 'chat', id: g.chat_id }) });
+      this.toast(t('shell.chats.replyIn', { title }), 'info', { label: t('shell.phone.open'), run: () => this.open({ kind: 'chat', id: g.chat_id }) });
     } else if (unread.notify && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
       // The tag keeps one notification per chat when several pages are open.
-      const n = new Notification(`New reply in ${title}`, { body: preview, tag: `rt-chat-${g.chat_id}` });
+      const n = new Notification(t('shell.chats.replyIn', { title }), { body: preview, tag: `rt-chat-${g.chat_id}` });
       n.onclick = () => {
         window.focus();
         this.open({ kind: 'chat', id: g.chat_id });

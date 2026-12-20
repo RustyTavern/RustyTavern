@@ -11,6 +11,7 @@ import { errors } from './en/errors';
 import { search } from './en/search';
 import { settings } from './en/settings';
 import { shell } from './en/shell';
+import { tags } from './en/tags';
 import { terms } from './en/terms';
 
 export const en = {
@@ -21,6 +22,7 @@ export const en = {
   chat,
   commands,
   settings,
+  tags,
   admin,
   search,
 } as const satisfies Tree;

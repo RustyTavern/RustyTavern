@@ -3,6 +3,7 @@
      library of thousands stays quick. -->
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { t } from '../lib/i18n/index.svelte';
   import { avatarUrl, listCharacters, matches, type CharacterPick } from '../lib/chat/characters';
 
   interface Props {
@@ -31,12 +32,12 @@
 </script>
 
 <div class="picker">
-  <input type="search" placeholder="Search characters" bind:value={q} aria-label="Search characters" />
+  <input type="search" placeholder={t('shell.picker.search')} bind:value={q} aria-label={t('shell.picker.search')} />
   <div class="list" role="listbox" aria-multiselectable={multiple}>
     {#if error}
       <p class="error">{error}</p>
     {:else if all === null}
-      <p class="muted">Loading characters…</p>
+      <p class="muted">{t('shell.picker.loading')}</p>
     {:else}
       {#each found.slice(0, SHOW) as c (c.id)}
         <button role="option" aria-selected={selected.includes(c.id)} class={{ on: selected.includes(c.id) }} onclick={() => onpick(c, !selected.includes(c.id))}>
@@ -45,9 +46,9 @@
           {#if multiple && selected.includes(c.id)}<span aria-hidden="true">✓</span>{/if}
         </button>
       {:else}
-        <p class="muted">{q ? `No character matches “${q}”.` : 'No characters yet. Import some from SillyTavern first.'}</p>
+        <p class="muted">{q ? t('shell.picker.noMatch', { query: q }) : t('shell.picker.none')}</p>
       {/each}
-      {#if found.length > SHOW}<p class="muted small">{found.length - SHOW} more; type to narrow it down.</p>{/if}
+      {#if found.length > SHOW}<p class="muted small">{t('shell.picker.more', { count: found.length - SHOW })}</p>{/if}
     {/if}
   </div>
 </div>
