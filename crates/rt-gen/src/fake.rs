@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 struct Inner {
     aborted: Vec<String>,
     requests: Vec<Value>,
+    counts: usize,
 }
 
 #[derive(Clone)]
@@ -56,14 +57,17 @@ impl FakeKobold {
             )
             .route(
                 "/api/extra/tokencount",
-                post(|Json(b): Json<Value>| async move {
-                    let n = b["prompt"]
-                        .as_str()
-                        .unwrap_or("")
-                        .split_whitespace()
-                        .count();
-                    Json(json!({"value": n}))
-                }),
+                post(
+                    |State(f): State<FakeKobold>, Json(b): Json<Value>| async move {
+                        f.inner.lock().unwrap().counts += 1;
+                        let n = b["prompt"]
+                            .as_str()
+                            .unwrap_or("")
+                            .split_whitespace()
+                            .count();
+                        Json(json!({"value": n}))
+                    },
+                ),
             )
             .route("/api/extra/abort", post(abort))
             .route("/api/extra/generate/stream", post(generate))
@@ -82,6 +86,11 @@ impl FakeKobold {
 
     pub fn requests(&self) -> Vec<Value> {
         self.inner.lock().unwrap().requests.clone()
+    }
+
+    /// How many token counts were asked for.
+    pub fn counts(&self) -> usize {
+        self.inner.lock().unwrap().counts
     }
 }
 

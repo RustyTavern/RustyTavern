@@ -34,6 +34,7 @@ async fn setup_at<F>(fake: F, url: &str, extra: Value) -> Gen<F> {
         _dir: dir,
         store: store.clone(),
         events: state.events.clone(),
+        tokens: state.tokens.clone(),
         app: router(state),
     };
     let (s, _, j) = send(
@@ -951,4 +952,38 @@ async fn macro_variables_persist_per_chat_but_not_from_the_inspector() {
     }
     let sent = g.fake.requests();
     assert!(sent[1]["prompt"].as_str().unwrap().contains("Turn 2."));
+}
+
+#[tokio::test]
+async fn token_counts_are_cached_until_the_chat_changes() {
+    let g = setup(&["Ok."], 1).await;
+    let path = format!("/api/chats/{}/tokens", g.chat);
+    let (s, _, a) = send(&g.h.app, get(&path, None)).await;
+    assert_eq!(s, StatusCode::OK, "{a}");
+    let before = a["messages"].as_array().unwrap().len();
+    assert_eq!(g.h.state_tokens().cached_chats(), 1);
+    let (_, _, b) = send(&g.h.app, get(&path, None)).await;
+    assert_eq!(a, b);
+    g.say(
+        "op-say-t0001",
+        "A much longer message with quite a few words in it",
+    )
+    .await;
+    let (_, _, c) = send(&g.h.app, get(&path, None)).await;
+    assert_ne!(c["rev"], a["rev"]);
+    assert_eq!(c["messages"].as_array().unwrap().len(), before + 1);
+    assert!(c["total"].as_u64() > a["total"].as_u64());
+
+    // Exact counts go to the backend once per prompt text.
+    let prompt = format!("/api/chats/{}/prompt", g.chat);
+    for _ in 0..3 {
+        let (s, _, p) = send(
+            &g.h.app,
+            post_local(&prompt, json!({"kind": "new", "exact": true})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{p}");
+        assert!(p["exact_tokens"].as_u64().unwrap() > 0);
+    }
+    assert_eq!(g.fake.counts(), 1);
 }
