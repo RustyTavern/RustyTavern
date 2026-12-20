@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// @vitest-environment happy-dom
+// @vitest-environment jsdom
 //
 // DOM snapshots of the components that show message text (#356): the
 // posted message, the same text while it streams, and the message box
@@ -9,6 +9,13 @@ import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import LiveTextarea from './LiveTextarea.svelte';
 import MessageBody from './MessageBody.svelte';
+
+// jsdom has no layout; the box only uses this to re-measure its height.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
 
 const TEXT = '*She **really** smiles.* "Hello **there**," she says. "I *said* no."\n\n- *one*\n- "two"';
 

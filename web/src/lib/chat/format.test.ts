@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// @vitest-environment happy-dom
+// @vitest-environment jsdom
 //
 // One table of formatting cases, checked three ways at every prefix length
 // (what a streaming reply shows after each token):
