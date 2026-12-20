@@ -43,3 +43,6 @@ export type Catalog = typeof en;
 export type Key = Leaves<Catalog>;
 export type Args<K extends Key> = ArgsIn<Catalog, K>;
 export type ParamsOf<K extends Key> = ParamNames<At<Catalog, K>>;
+
+/** A key whose message takes no params, for label maps that call `t(entry.label)`. */
+export type PlainKey = { [K in Key]: Args<K> extends [] ? K : never }[Key];

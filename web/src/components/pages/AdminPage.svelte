@@ -4,6 +4,8 @@
 <script lang="ts">
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http, newOpId } from '../../lib/api/http';
+  import { around, fmt, t, type PlainKey } from '../../lib/i18n/index.svelte';
+  import { bytes } from '../../lib/ui/size';
   import ArchiveSection from '../library/ArchiveSection.svelte';
 
   let { active = true }: { active?: boolean } = $props();
@@ -82,10 +84,10 @@
   $effect(() => {
     if (!active) return;
     void loadAll();
-    const t = setInterval(() => {
+    const timer = setInterval(() => {
       if (document.visibilityState === 'visible') void loadJobs().catch(() => undefined);
     }, 5000);
-    return () => clearInterval(t);
+    return () => clearInterval(timer);
   });
 
   // New account form.
@@ -98,7 +100,7 @@
     busy = true;
     try {
       await http.post('/api/admin/users', { op_id: newOpId(), handle: newHandle.trim(), password: newPassword, admin: newAdmin });
-      app.toast(`Account ${newHandle.trim()} made. Give them the password to sign in.`);
+      app.toast(t('admin.accounts.made', { name: newHandle.trim() }));
       newHandle = '';
       newPassword = '';
       newAdmin = false;
@@ -113,13 +115,13 @@
   /** `box` is the checkbox that asked; it is put back when the change does not happen. */
   async function update(u: Account, change: { admin?: boolean; disabled?: boolean }, box: HTMLInputElement) {
     const undo = () => (box.checked = !box.checked);
-    if (change.disabled && !confirm(`Turn off sign-in for ${u.handle}? Their sessions end now; their chats and characters are kept.`)) return undo();
-    if (change.admin === false && !confirm(`Make ${u.handle} a regular account? They lose access to this page.`)) return undo();
+    if (change.disabled && !confirm(t('admin.accounts.confirmDisable', { name: u.handle }))) return undo();
+    if (change.admin === false && !confirm(t('admin.accounts.confirmDemote', { name: u.handle }))) return undo();
     try {
       await http.post(`/api/admin/users/${u.id}/update`, { op_id: newOpId(), base_rev: u.rev, ...change });
     } catch (e) {
       undo();
-      app.toast(e instanceof ApiError && e.status === 409 ? 'That account changed elsewhere. The current state is shown; try again.' : errText(e), 'error');
+      app.toast(e instanceof ApiError && e.status === 409 ? t('admin.accounts.conflict') : errText(e), 'error');
     }
     await loadUsers().catch(() => undefined);
   }
@@ -131,7 +133,7 @@
     busy = true;
     try {
       await http.post(`/api/admin/users/${u.id}/password`, { op_id: newOpId(), password: pw });
-      app.toast(u.id === you ? 'Password changed. Other devices are signed out.' : `Password for ${u.handle} set. They are signed out everywhere.`);
+      app.toast(u.id === you ? t('admin.accounts.selfPasswordChanged') : t('admin.accounts.passwordSet', { name: u.handle }));
       pwFor = null;
       pw = '';
       await loadUsers();
@@ -146,7 +148,7 @@
     busy = true;
     try {
       const r = await http.post<{ file: string; bytes: number }>('/api/admin/backups', { op_id: newOpId() });
-      app.toast(`Backup made: ${r.file} (${size(r.bytes)}).`);
+      app.toast(t('admin.backups.made', { file: r.file, size: size(r.bytes) }));
       await Promise.all([loadBackups(), loadStorage()]);
     } catch (e) {
       app.toast(errText(e), 'error');
@@ -155,97 +157,93 @@
     }
   }
 
-  function size(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 ** 2) return `${Math.round(bytes / 1024).toLocaleString()} KB`;
-    if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-    return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
-  }
-  const n = (x: number) => x.toLocaleString();
-  const day = (secs: number) => new Date(secs * 1000).toLocaleDateString([], { dateStyle: 'medium' });
-  const when = (ms: number) => new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  const size = bytes;
+  const n = (x: number) => fmt.number(x);
+  const day = (secs: number) => fmt.date(secs * 1000);
+  const when = (ms: number) => fmt.dateTime(ms);
+  const folderText = $derived(around('admin.storage.folder', 'folder', { folder: '' }));
 
   const total = $derived(
     storage
       ? storage.database_bytes + storage.images.bytes + storage.archive.bytes + storage.backups.bytes + storage.models.bytes + storage.accounts.reduce((s, a) => s + a.bytes, 0)
       : 0,
   );
-  const JOBS: { key: Exclude<keyof Jobs, 'generating'>; label: string }[] = [
-    { key: 'generations_running', label: 'Replies being written' },
-    { key: 'generations_queued', label: 'Replies waiting' },
-    { key: 'inbox_queued', label: 'Cards waiting to import' },
-    { key: 'inbox_failed_recently', label: 'Card imports failed (last day)' },
-    { key: 'updates_pending', label: 'Card updates waiting for review' },
-    { key: 'watched_sources', label: 'Cards checked for updates' },
-    { key: 'search_unindexed', label: 'Messages not yet ready for search by meaning' },
-    { key: 'jsonl_unwritten_changes', label: 'Chat changes not yet in .jsonl files' },
+  const JOBS: { key: Exclude<keyof Jobs, 'generating'>; label: PlainKey }[] = [
+    { key: 'generations_running', label: 'admin.jobs.generationsRunning' },
+    { key: 'generations_queued', label: 'admin.jobs.generationsQueued' },
+    { key: 'inbox_queued', label: 'admin.jobs.inboxQueued' },
+    { key: 'inbox_failed_recently', label: 'admin.jobs.inboxFailed' },
+    { key: 'updates_pending', label: 'admin.jobs.updatesPending' },
+    { key: 'watched_sources', label: 'admin.jobs.watchedSources' },
+    { key: 'search_unindexed', label: 'admin.jobs.searchUnindexed' },
+    { key: 'jsonl_unwritten_changes', label: 'admin.jobs.jsonlUnwritten' },
   ];
 </script>
 
 <div class="admin">
-  <h1>Server administration</h1>
+  <h1>{t('admin.title')}</h1>
   {#if error}
-    <p class="error">{error} <button onclick={loadAll}>Try again</button></p>
+    <p class="error">{error} <button onclick={loadAll}>{t('common.action.retry')}</button></p>
   {/if}
 
   <section>
-    <h2>Accounts</h2>
+    <h2>{t('admin.accounts.title')}</h2>
     {#if users}
       <ul class="users">
         {#each users as u (u.id)}
           <li class={{ off: u.disabled }}>
             <div class="row">
               <b>{u.handle}</b>
-              {#if u.id === you}<span class="tag">you</span>{/if}
-              {#if u.admin}<span class="tag">admin</span>{/if}
-              {#if u.disabled}<span class="tag warn">sign-in off</span>{/if}
-              {#if !u.has_password}<span class="tag warn">no password</span>{/if}
+              {#if u.id === you}<span class="tag">{t('admin.accounts.you')}</span>{/if}
+              {#if u.admin}<span class="tag">{t('admin.accounts.admin')}</span>{/if}
+              {#if u.disabled}<span class="tag warn">{t('admin.accounts.signInOff')}</span>{/if}
+              {#if !u.has_password}<span class="tag warn">{t('admin.accounts.noPassword')}</span>{/if}
               <span class="grow"></span>
-              <span class="muted small">since {day(u.created_at)}</span>
+              <span class="muted small">{t('admin.accounts.since', { date: day(u.created_at) })}</span>
             </div>
             <div class="muted small">
-              {n(u.characters)} characters, {n(u.chats)} chats, {n(u.messages)} messages, {n(u.sessions)} signed-in {u.sessions === 1 ? 'device' : 'devices'}
+              {t('admin.accounts.stats', { characters: u.characters, chats: u.chats, messages: u.messages, count: u.sessions })}
             </div>
             <div class="row">
-              <label class="small"><input type="checkbox" checked={u.admin} onchange={(e) => update(u, { admin: e.currentTarget.checked }, e.currentTarget)} /> Administrator</label>
+              <label class="small"><input type="checkbox" checked={u.admin} onchange={(e) => update(u, { admin: e.currentTarget.checked }, e.currentTarget)} /> {t('admin.accounts.administrator')}</label>
               {#if u.id !== you}
-                <label class="small"><input type="checkbox" checked={!u.disabled} onchange={(e) => update(u, { disabled: !e.currentTarget.checked }, e.currentTarget)} /> Can sign in</label>
+                <label class="small"><input type="checkbox" checked={!u.disabled} onchange={(e) => update(u, { disabled: !e.currentTarget.checked }, e.currentTarget)} /> {t('admin.accounts.canSignIn')}</label>
               {/if}
-              <button class="small" onclick={() => ((pwFor = pwFor === u.id ? null : u.id), (pw = ''))}>{u.has_password ? 'Set a new password' : 'Set a password'}</button>
+              <button class="small" onclick={() => ((pwFor = pwFor === u.id ? null : u.id), (pw = ''))}>{u.has_password ? t('admin.accounts.setNewPassword') : t('admin.accounts.setPassword')}</button>
             </div>
             {#if pwFor === u.id}
               <form class="row" onsubmit={(e) => (e.preventDefault(), void setPassword(u))}>
-                <input type="password" bind:value={pw} autocomplete="new-password" placeholder="At least {MIN_PASSWORD} characters" aria-label="New password for {u.handle}" />
-                <button type="submit" disabled={busy || pw.length < MIN_PASSWORD}>Save password</button>
-                <button type="button" onclick={() => (pwFor = null)}>Cancel</button>
+                <input type="password" bind:value={pw} autocomplete="new-password" placeholder={t('admin.accounts.passwordPlaceholder', { min: MIN_PASSWORD })} aria-label={t('admin.accounts.passwordFor', { name: u.handle })} />
+                <button type="submit" disabled={busy || pw.length < MIN_PASSWORD}>{t('admin.accounts.savePassword')}</button>
+                <button type="button" onclick={() => (pwFor = null)}>{t('common.action.cancel')}</button>
               </form>
-              <p class="muted small">{u.id === you ? 'Your other devices are signed out.' : `${u.handle} is signed out everywhere and signs in with the new password.`}</p>
+              <p class="muted small">{u.id === you ? t('admin.accounts.selfSignedOut') : t('admin.accounts.otherSignedOut', { name: u.handle })}</p>
             {/if}
           </li>
         {/each}
       </ul>
       <form class="add" onsubmit={(e) => (e.preventDefault(), void addUser())}>
-        <h3>Add an account</h3>
+        <h3>{t('admin.accounts.addTitle')}</h3>
         <div class="row">
-          <input bind:value={newHandle} placeholder="Name to sign in with" aria-label="New account name" autocomplete="off" spellcheck="false" />
-          <input type="password" bind:value={newPassword} placeholder="Password, at least {MIN_PASSWORD} characters" aria-label="New account password" autocomplete="new-password" />
-          <label class="small"><input type="checkbox" bind:checked={newAdmin} /> Administrator</label>
-          <button type="submit" disabled={busy || !newHandle.trim() || newPassword.length < MIN_PASSWORD}>Add</button>
+          <input bind:value={newHandle} placeholder={t('admin.accounts.namePlaceholder')} aria-label={t('admin.accounts.nameLabel')} autocomplete="off" spellcheck="false" />
+          <input type="password" bind:value={newPassword} placeholder={t('admin.accounts.newPasswordPlaceholder', { min: MIN_PASSWORD })} aria-label={t('admin.accounts.newPasswordLabel')} autocomplete="new-password" />
+          <label class="small"><input type="checkbox" bind:checked={newAdmin} /> {t('admin.accounts.administrator')}</label>
+          <button type="submit" disabled={busy || !newHandle.trim() || newPassword.length < MIN_PASSWORD}>{t('admin.accounts.add')}</button>
         </div>
-        <p class="muted small">Each account has its own characters, chats and settings. Images are shared on this server.</p>
+        <p class="muted small">{t('admin.accounts.about')}</p>
       </form>
     {:else if !error}
-      <p class="muted">Loading…</p>
+      <p class="muted">{t('common.state.loading')}</p>
     {/if}
   </section>
 
   <section>
-    <h2>Background work</h2>
+    <h2>{t('admin.jobs.title')}</h2>
     {#if jobs}
-      <p class="small">{jobs.generating ? 'A reply is being written now; background work waits behind it.' : 'No reply is being written now.'}</p>
+      <p class="small">{jobs.generating ? t('admin.jobs.generating') : t('admin.jobs.idle')}</p>
       <dl>
         {#each JOBS as j (j.key)}
-          <dt>{j.label}</dt>
+          <dt>{t(j.label)}</dt>
           <dd class={{ zero: jobs[j.key] === 0 }}>{n(jobs[j.key])}</dd>
         {/each}
       </dl>
@@ -253,28 +251,28 @@
   </section>
 
   <section>
-    <h2>Storage</h2>
+    <h2>{t('admin.storage.title')}</h2>
     {#if storage}
-      <p class="small">Data folder: <code>{storage.folder}</code></p>
+      <p class="small">{folderText[0]}<code>{storage.folder}</code>{folderText[1]}</p>
       <dl>
-        <dt>Database</dt><dd>{size(storage.database_bytes)}</dd>
-        <dt>Images</dt><dd>{size(storage.images.bytes)} <span class="muted">({n(storage.images.files)} files)</span></dd>
-        <dt>Image archive</dt><dd>{size(storage.archive.bytes)} <span class="muted">({n(storage.archive.files)} files)</span></dd>
-        <dt>Backups</dt><dd>{size(storage.backups.bytes)} <span class="muted">({n(storage.backups.files)} files)</span></dd>
-        <dt>Search model</dt><dd>{size(storage.models.bytes)}</dd>
+        <dt>{t('admin.storage.database')}</dt><dd>{size(storage.database_bytes)}</dd>
+        <dt>{t('admin.storage.images')}</dt><dd>{size(storage.images.bytes)} <span class="muted">{t('admin.storage.files', { count: storage.images.files })}</span></dd>
+        <dt>{t('admin.storage.archive')}</dt><dd>{size(storage.archive.bytes)} <span class="muted">{t('admin.storage.files', { count: storage.archive.files })}</span></dd>
+        <dt>{t('admin.storage.backups')}</dt><dd>{size(storage.backups.bytes)} <span class="muted">{t('admin.storage.files', { count: storage.backups.files })}</span></dd>
+        <dt>{t('admin.storage.model')}</dt><dd>{size(storage.models.bytes)}</dd>
         {#each storage.accounts as a (a.id)}
-          <dt>Folders of {a.handle}</dt><dd>{size(a.bytes)} <span class="muted">({n(a.files)} files: drop folder, chat files)</span></dd>
+          <dt>{t('admin.storage.accountFolders', { name: a.handle })}</dt><dd>{size(a.bytes)} <span class="muted">{t('admin.storage.accountFiles', { count: a.files })}</span></dd>
         {/each}
-        <dt><b>Total</b></dt><dd><b>{size(total)}</b></dd>
+        <dt><b>{t('admin.storage.total')}</b></dt><dd><b>{size(total)}</b></dd>
       </dl>
     {/if}
   </section>
 
   <section>
-    <h2>Backups</h2>
+    <h2>{t('admin.backups.title')}</h2>
     <div class="row">
-      <button onclick={backupNow} disabled={busy}>{busy ? 'Working…' : 'Back up the database now'}</button>
-      <span class="muted small">Backups are also made before upgrades and big changes, and old ones are pruned.</span>
+      <button onclick={backupNow} disabled={busy}>{busy ? t('admin.backups.working') : t('admin.backups.now')}</button>
+      <span class="muted small">{t('admin.backups.about')}</span>
     </div>
     {#if backups}
       {#if backups.length}
@@ -289,9 +287,9 @@
             </li>
           {/each}
         </ul>
-        {#if backups.length > 20}<p class="muted small">And {backups.length - 20} older.</p>{/if}
+        {#if backups.length > 20}<p class="muted small">{t('admin.backups.older', { count: backups.length - 20 })}</p>{/if}
       {:else}
-        <p class="muted small">No backups yet.</p>
+        <p class="muted small">{t('admin.backups.none')}</p>
       {/if}
     {/if}
   </section>

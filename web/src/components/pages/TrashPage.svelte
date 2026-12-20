@@ -3,7 +3,19 @@
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId } from '../../lib/api/http';
-  import type { TrashItem, TrashTarget } from '../../lib/api/types';
+  import type { TrashItem, TrashKind, TrashTarget } from '../../lib/api/types';
+  import { fmt, t } from '../../lib/i18n/index.svelte';
+
+  const KIND = {
+    chat: 'admin.trash.kind.chat',
+    group: 'admin.trash.kind.group',
+    character: 'admin.trash.kind.character',
+    tag: 'admin.trash.kind.tag',
+    lorebook: 'admin.trash.kind.lorebook',
+    persona: 'admin.trash.kind.persona',
+    preset: 'admin.trash.kind.preset',
+    connection: 'admin.trash.kind.connection',
+  } as const satisfies Record<TrashKind, string>;
 
   let items = $state<TrashItem[]>([]);
   let loading = $state(true);
@@ -24,11 +36,11 @@
   onMount(load);
 
   async function act(it: TrashItem, action: 'restore' | 'purge') {
-    if (action === 'purge' && !confirm(`Delete “${it.name}” forever? This cannot be undone.`)) return;
+    if (action === 'purge' && !confirm(t('admin.trash.confirmPurge', { name: it.name }))) return;
     const body: TrashTarget = { op_id: newOpId(), kind: it.kind, id: it.id };
     try {
       const r = await http.post<{ purged?: boolean }>(`/api/trash/${action}`, body);
-      if (action === 'purge' && r.purged === false) app.toast('Kept in the trash: something outside the trash still uses it.', 'info');
+      if (action === 'purge' && r.purged === false) app.toast(t('admin.trash.kept'), 'info');
       await load();
       if (it.kind === 'chat') void app.loadChats();
     } catch (e) {
@@ -38,25 +50,25 @@
 </script>
 
 <div class="trash">
-  <h1>Trash</h1>
+  <h1>{t('admin.trash.title')}</h1>
   <p class="muted">
-    Deleted items stay here for 30 days, then are removed for good.
-    <button class="icon" onclick={() => app.open({ kind: 'cleanup' })}>Clean up chats and characters…</button>
+    {t('admin.trash.about')}
+    <button class="icon" onclick={() => app.open({ kind: 'cleanup' })}>{t('admin.trash.cleanup')}</button>
   </p>
   {#if error}<p class="error">{error}</p>{/if}
   {#if loading}
-    <p class="muted">Loading…</p>
+    <p class="muted">{t('common.state.loading')}</p>
   {:else if items.length === 0}
-    <p class="muted">The trash is empty.</p>
+    <p class="muted">{t('admin.trash.empty')}</p>
   {:else}
     <ul>
       {#each items as it (`${it.kind}:${it.id}`)}
         <li>
-          <span class="kind">{it.kind}</span>
+          <span class="kind">{t(KIND[it.kind])}</span>
           <span class="name">{it.name}</span>
-          <span class="muted when">{new Date(it.deleted_at * 1000).toLocaleString()}</span>
-          <button onclick={() => act(it, 'restore')}>Restore</button>
-          <button class="danger" onclick={() => act(it, 'purge')}>Delete forever</button>
+          <span class="muted when">{fmt.dateTime(it.deleted_at * 1000)}</span>
+          <button onclick={() => act(it, 'restore')}>{t('admin.trash.restore')}</button>
+          <button class="danger" onclick={() => act(it, 'purge')}>{t('admin.trash.purge')}</button>
         </li>
       {/each}
     </ul>

@@ -3,10 +3,12 @@
 // One file per screen area under en/ keeps parallel changes apart.
 
 import type { Tree } from './types';
+import { admin } from './en/admin';
 import { chat } from './en/chat';
 import { commands } from './en/commands';
 import { common } from './en/common';
 import { errors } from './en/errors';
+import { search } from './en/search';
 import { settings } from './en/settings';
 import { shell } from './en/shell';
 import { terms } from './en/terms';
@@ -19,4 +21,6 @@ export const en = {
   chat,
   commands,
   settings,
+  admin,
+  search,
 } as const satisfies Tree;

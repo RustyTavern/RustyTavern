@@ -24,6 +24,9 @@ export const terms = {
     },
     regenerateHelp: 'Write the last reply again as a new swipe.',
     commandUsage: '/swipe [left|right|new|number]',
+    searchBadge: 'another swipe',
+    searchBadgeHint: 'This text is in a swipe that is not the one shown',
+    allSearched: 'Every swipe is searched.',
     commandHelp: 'Show another swipe of the last reply. With nothing after it, the next one.',
   },
 } as const;
