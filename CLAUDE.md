@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Standing rules for Claude and other agents in this repository. A task brief only needs the issue number: everything that applies to every task is here.
+Standing rules for Claude and other agents in this repository. A brief is two lines (`docs/thread-brief-template.md`); everything that applies to every task is here.
 
 ## What this is
 
@@ -31,7 +31,7 @@ Rust stable, edition 2024: tokio, axum, rusqlite (bundled, WAL, one writer task,
 2. **Branch.** One issue per branch and PR. Parallel work in one checkout uses `git worktree`.
 3. **Build it** with tests: every storage, sync and generation rule gets one, especially conflict and crash paths (kill mid-stream, stale rev, retried `op_id`). Anything a person can click or call also gets an end-to-end test in `e2e/tests/`.
 4. **Before pushing:** `scripts/sync-main`. It merges main, renumbers your new migration, resolves the i18n baseline and runs `scripts/preflight`. The pre-push hook runs `preflight --fast`.
-5. **Open the PR** from the template (Why, What, How to test, acceptance criteria ticked), `Closes #n`. Turn on auto-merge (merge commit): once the required checks pass the PR joins the merge queue, which runs them again on top of `main` and the PRs ahead of it. A PR that fails in the queue is taken out; fix it and it rejoins. Do not wait idle on CI: subscribe to the PR and end the turn.
+5. **Open the PR** from the template (Why, What, How to test, acceptance criteria ticked), `Closes #n`. Turn on auto-merge (merge commit): once the required checks pass the PR joins the merge queue, which runs them again on top of `main` and the PRs ahead of it. A PR that fails in the queue is taken out; fix it and it rejoins. Then end the turn: do not poll CI. A failed run wakes the thread; if the PR is red, fix it, otherwise leave it.
 6. **Merge** as soon as the required checks pass. The owner has given standing approval: do not ask.
 
 Repo: `RustyTavern/RustyTavern`. `main` takes changes only through PRs merged with a merge commit; no force-pushes; `v*` tags never move. Work is tracked in GitHub issues and the RustyTavern GitHub Project.
@@ -41,10 +41,11 @@ The `issue-to-pr` and `ship-pr` skills in `.claude/skills/` walk through these s
 ## Standing rules
 
 - No em dashes anywhere: code, comments, docs, commits, PR text, UI strings. Plain, concise sentences; lead with the result.
+- A PR whose only red check fails the same way on `main`, with a diff that does not touch that code, may merge (admin or auto-merge). Open or reference one separate issue to fix `main`; do not fix it in this PR.
 - Log every bug you find as a GitHub issue with the `bug` label and repro steps on scratch data, even when the same PR fixes it.
 - Only stop processes you started, by process id. Never kill by name.
 - Commits use the GitHub noreply address (`scripts/setup` sets it in the repository config) and are unsigned. Never change global git config.
-- After a test fails, rerun only what failed. A test that fails and then passes unchanged is flaky: file a `bug` issue, do not loop on reruns.
+- Rerun only what failed. A test that fails then passes unchanged is flaky: file a `bug` issue, do not loop.
 - Errors shown to users say what happened and what to do. No disclaimers or dead controls in the GUI: text says what a control does, never what RustyTavern lacks; interop limits go in `docs/interop.md`. Imported data without a working control stays stored and shows only in its editor. `web/src/lib/ui/copy.test.ts` guards this.
 - UI text goes through `t()` from `web/src/lib/i18n` (`docs/i18n.md`); user content and prompts never do. Never bless the i18n baseline to let new text in.
 - Comments explain why, not what. Pure logic lives in crates with no I/O so it can be unit tested.
