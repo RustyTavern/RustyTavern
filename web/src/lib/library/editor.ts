@@ -43,6 +43,17 @@ export function rebase(base: Fields, draft: Fields, server: Fields): Rebased {
   return { draft: next, conflicts };
 }
 
+/**
+ * The patch that undoes a save: every key the save sent goes back to its
+ * value before (`null` where it was not set). Sent as a normal edit, so the
+ * undo is a new version and the history keeps both.
+ */
+export function revert(before: Fields, saved: Fields): Fields {
+  const out: Fields = {};
+  for (const k of Object.keys(saved)) out[k] = k in before && before[k] !== undefined ? structuredClone(before[k]) : null;
+  return out;
+}
+
 export function text(f: Fields, k: string): string {
   const v = f[k];
   return typeof v === 'string' ? v : '';
