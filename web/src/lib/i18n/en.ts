@@ -10,6 +10,7 @@ import { errors } from './en/errors';
 import { library } from './en/library';
 import { settings } from './en/settings';
 import { shell } from './en/shell';
+import { tags } from './en/tags';
 import { terms } from './en/terms';
 
 export const en = {
@@ -21,4 +22,5 @@ export const en = {
   commands,
   library,
   settings,
+  tags,
 } as const satisfies Tree;

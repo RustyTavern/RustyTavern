@@ -8,6 +8,7 @@
   import { http, newOpId } from '../../lib/api/http';
   import type { AcceptUpdate, CharacterView, DismissUpdate, RemoteUpdate, RemoteUpdateView, SetWatch } from '../../lib/api/types';
   import { library } from '../../lib/library/library.svelte';
+  import { fmt, t } from '../../lib/i18n/index.svelte';
 
   let { id, view, onchanged }: { id: number; view: CharacterView; onchanged: () => Promise<void> } = $props();
 
@@ -20,7 +21,7 @@
   // A character with no source can still have an update waiting, from a
   // card dropped in the drop folder; the library's list knows about it.
   const updateId = $derived(view.source?.update_id ?? (library.updates.has(id) ? 0 : null));
-  const newLabel = $derived(view.source ? 'At the source' : 'New card');
+  const newLabel = $derived(view.source ? t('tags.updates.atSource') : t('tags.updates.newCard'));
 
   async function load() {
     if (updateId === null) {
@@ -50,10 +51,10 @@
       const r = await http.post<{ status: 'unchanged' | 'update' | 'gone' }>(`/api/characters/${id}/check`, {});
       checked =
         r.status === 'unchanged'
-          ? 'No changes at the source.'
+          ? t('tags.updates.unchanged')
           : r.status === 'gone'
-            ? 'The card is no longer at its source. Your copy is kept.'
-            : 'The source has a newer card. See below.';
+            ? t('tags.updates.gone')
+            : t('tags.updates.newer');
       await onchanged();
       void library.loadUpdates();
     } catch (e) {
@@ -90,7 +91,7 @@
     };
     try {
       await http.post(`/api/characters/${id}/remote-update/accept`, body);
-      app.toast('Update taken. The previous version is in the history.');
+      app.toast(t('tags.updates.taken'));
       await onchanged();
       void library.loadUpdates();
     } catch (e) {
@@ -117,28 +118,37 @@
   }
 
   function show(v: unknown): string {
-    if (v === undefined || v === null) return '(empty)';
-    return typeof v === 'string' ? v || '(empty)' : JSON.stringify(v, null, 2);
+    if (v === undefined || v === null) return t('tags.updates.empty');
+    return typeof v === 'string' ? v || t('tags.updates.empty') : JSON.stringify(v, null, 2);
   }
 
-  const LABEL: Record<string, string> = { first_mes: 'First message', mes_example: 'Example messages', alternate_greetings: 'Other greetings', character_book: 'Lorebook', system_prompt: 'System prompt', post_history_instructions: 'Post-history instructions', creator_notes: 'Creator notes' };
-  const label = (f: string) => LABEL[f] ?? f.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+  const LABEL = {
+    first_mes: 'tags.updates.field.firstMes',
+    mes_example: 'tags.updates.field.mesExample',
+    alternate_greetings: 'tags.updates.field.alternateGreetings',
+    character_book: 'tags.updates.field.characterBook',
+    system_prompt: 'tags.updates.field.systemPrompt',
+    post_history_instructions: 'tags.updates.field.postHistoryInstructions',
+    creator_notes: 'tags.updates.field.creatorNotes',
+  } as const;
+  const label = (f: string) =>
+    f in LABEL ? t(LABEL[f as keyof typeof LABEL]) : f.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 </script>
 
 <section class="updates">
   <div class="row">
-    <h3>Updates</h3>
+    <h3>{t('tags.updates.title')}</h3>
     <span class="grow"></span>
-    {#if view.source}<button onclick={check} disabled={busy}>{busy && !update ? 'Checking…' : 'Check for updates'}</button>{/if}
+    {#if view.source}<button onclick={check} disabled={busy}>{busy && !update ? t('tags.updates.checking') : t('tags.updates.check')}</button>{/if}
   </div>
   {#if checked}<p class="muted small">{checked}</p>{/if}
   {#if !view.source}
-    <p class="muted small">A changed copy of this card was dropped in your drop folder.</p>
+    <p class="muted small">{t('tags.updates.dropped')}</p>
   {:else if auto}
     <div class="row small">
-      <label><input type="checkbox" checked={view.source?.watch !== false} onchange={(e) => setWatch(e.currentTarget.checked, days)} /> Check automatically</label>
+      <label><input type="checkbox" checked={view.source?.watch !== false} onchange={(e) => setWatch(e.currentTarget.checked, days)} /> {t('tags.updates.auto')}</label>
       <label>
-        every
+        {t('tags.updates.every')}
         <input
           class="days"
           type="number"
@@ -147,26 +157,28 @@
           value={days ?? ''}
           placeholder={String(defaultDays)}
           disabled={view.source?.watch === false}
-          aria-label="Days between checks"
+          aria-label={t('tags.updates.daysLabel')}
           onchange={(e) => {
             const v = e.currentTarget.value.trim() === '' ? null : Math.max(1, Math.round(Number(e.currentTarget.value)));
             if (v === null || Number.isFinite(v)) void setWatch(true, v);
           }}
         />
-        days{days === null ? ' (your default)' : ''}
+        {days === null ? t('tags.updates.daysDefault') : t('tags.updates.days')}
       </label>
     </div>
   {:else}
-    <p class="muted small">Botbooru cards are not checked automatically. Use Check for updates when you want to know.</p>
+    <p class="muted small">{t('tags.updates.botbooru')}</p>
   {/if}
 
   {#if update}
     <p class="small">
-      Found {new Date(update.found_at * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}{update.remote_updated ? `, changed at the source ${update.remote_updated}` : ''}.
-      {#if update.yours.length}You changed {update.yours.map((y) => label(y.field)).join(', ')} since the last sync.{/if}
+      {update.remote_updated
+        ? t('tags.updates.foundChanged', { when: fmt.dateTime(update.found_at * 1000), changed: update.remote_updated })
+        : t('tags.updates.found', { when: fmt.dateTime(update.found_at * 1000) })}
+      {#if update.yours.length}{t('tags.updates.yours', { fields: update.yours.map((y) => label(y.field)).join(', ') })}{/if}
     </p>
     {#if update.changes.length === 0 && !update.image_changed}
-      <p class="muted small">Only details that are not shown here changed.</p>
+      <p class="muted small">{t('tags.updates.hiddenOnly')}</p>
     {/if}
     <ul>
       {#each update.changes as c (c.field)}
@@ -174,12 +186,12 @@
           <div class="row">
             <b>{label(c.field)}</b>
             <span class="muted small">{c.change}</span>
-            {#if update.conflicts.includes(c.field)}<span class="warn small">you changed this too</span>{/if}
+            {#if update.conflicts.includes(c.field)}<span class="warn small">{t('tags.updates.youToo')}</span>{/if}
             <span class="grow"></span>
-            <label class="small"><input type="checkbox" bind:checked={keep[c.field]} /> Keep mine</label>
+            <label class="small"><input type="checkbox" bind:checked={keep[c.field]} /> {t('tags.updates.keepMine')}</label>
           </div>
           <div class="cmp">
-            <div class={{ dim: !keep[c.field] }}><span class="muted small">Now</span><pre>{show(c.current)}</pre></div>
+            <div class={{ dim: !keep[c.field] }}><span class="muted small">{t('tags.updates.now')}</span><pre>{show(c.current)}</pre></div>
             <div class={{ dim: keep[c.field] }}><span class="muted small">{newLabel}</span><pre>{show(c.new)}</pre></div>
           </div>
         </li>
@@ -187,20 +199,20 @@
       {#if update.image_changed}
         <li>
           <div class="row">
-            <b>Image</b>
+            <b>{t('tags.updates.image')}</b>
             <span class="grow"></span>
-            <label class="small"><input type="checkbox" bind:checked={keepImage} /> Keep mine</label>
+            <label class="small"><input type="checkbox" bind:checked={keepImage} /> {t('tags.updates.keepMine')}</label>
           </div>
           <div class="cmp imgs">
-            {#if view.image}<img src={`/api/images/${view.image}/small`} alt="Current" class={{ dim: !keepImage }} />{/if}
+            {#if view.image}<img src={`/api/images/${view.image}/small`} alt={t('tags.updates.current')} class={{ dim: !keepImage }} />{/if}
             {#if update.image_hash}<img src={`/api/images/${update.image_hash}/small`} alt={newLabel} class={{ dim: keepImage }} />{/if}
           </div>
         </li>
       {/if}
     </ul>
     <div class="row">
-      <button onclick={accept} disabled={busy}>Take the update</button>
-      <button onclick={dismiss} disabled={busy}>Dismiss</button>
+      <button onclick={accept} disabled={busy}>{t('tags.updates.take')}</button>
+      <button onclick={dismiss} disabled={busy}>{t('common.action.dismiss')}</button>
     </div>
   {/if}
 </section>
