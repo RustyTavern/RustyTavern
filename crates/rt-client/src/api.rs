@@ -661,6 +661,58 @@ pub struct CharacterView {
     pub tags: Vec<i64>,
     pub versions: Vec<VersionInfo>,
     pub follow_policy: Option<FollowPolicy>,
+    /// Where the character came from, when it was imported from a site.
+    pub source: Option<SourceInfo>,
+}
+
+/// A character's source link (LIB-07 to LIB-09).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SourceInfo {
+    /// `botbooru`, `chub`, `risu` or `url`.
+    pub kind: String,
+    pub remote_id: String,
+    /// The card's page.
+    pub url: String,
+    pub last_checked: Option<i64>,
+    pub check_interval: Option<i64>,
+    pub watch: Option<bool>,
+    pub update_mode: Option<String>,
+    /// Set when the link stopped working; it is flagged, never removed.
+    pub broken_since: Option<i64>,
+    pub last_error: Option<String>,
+}
+
+/// `POST /api/characters/import-url`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ImportUrl {
+    pub op_id: String,
+    pub url: String,
+    /// Import again even when a character already comes from this card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub allow_duplicate: Option<bool>,
+}
+
+/// Answer to an import by link: a new character, or the one you already
+/// have from that card (`existing`, nothing downloaded).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ImportedByUrl {
+    pub id: i64,
+    pub existing: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rev: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
+}
+
+/// `GET /api/sources/lookup?url=`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SourceLookup {
+    pub kind: String,
+    pub remote_id: String,
+    pub character_id: Option<i64>,
 }
 
 /// `POST /api/characters/{id}/update`. A `null` field removes the key.

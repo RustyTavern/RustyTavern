@@ -101,6 +101,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "follow_policy",
         sql: include_str!("../migrations/0016_follow_policy.sql"),
     },
+    Migration {
+        version: 17,
+        name: "sources",
+        sql: include_str!("../migrations/0017_sources.sql"),
+    },
 ];
 
 pub fn latest_version() -> u32 {

@@ -3084,6 +3084,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rt-library"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "rt-perf"
 version = "0.0.0"
 dependencies = [
@@ -3131,6 +3145,7 @@ dependencies = [
  "rt-desktop",
  "rt-gen",
  "rt-interop",
+ "rt-library",
  "rt-prompt",
  "rt-store",
  "serde",

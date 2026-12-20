@@ -344,8 +344,43 @@ pub async fn import(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
+    import_card(
+        &state,
+        user.id,
+        &headers,
+        p.op_id,
+        "characters/import".into(),
+        body.to_vec(),
+        "import-file",
+        None,
+    )
+    .await
+}
+
+/// Where an imported card came from, recorded with the new character.
+pub struct ImportSource {
+    pub kind: &'static str,
+    pub remote_id: String,
+    pub url: String,
+    pub etag: Option<String>,
+    pub remote_updated: Option<String>,
+}
+
+/// Turns card bytes into a new character, linked to `source` when given.
+#[allow(clippy::too_many_arguments)]
+pub async fn import_card(
+    state: &AppState,
+    uid: i64,
+    headers: &HeaderMap,
+    op_id: String,
+    target: String,
+    body: Vec<u8>,
+    reason: &'static str,
+    source: Option<ImportSource>,
+) -> ApiResult<Json<Value>> {
     let blob_store = state.store.blobs();
-    let (imported, put) = tokio::task::spawn_blocking(move || -> ApiResult<_> {
+    let (imported, put, hash) = tokio::task::spawn_blocking(move || -> ApiResult<_> {
+        let hash = blake3::hash(&body).to_hex().to_string();
         let imported = card::import(&body).map_err(|e| {
             ApiError::bad_request(format!(
                 "This file is not a character card ({e}). Send a PNG card, card JSON or CHARX file."
@@ -358,44 +393,53 @@ pub async fn import(
             }
             None => None,
         };
-        Ok((imported, put))
+        Ok((imported, put, hash))
     })
     .await
     .map_err(ApiError::internal)??;
-    let uid = user.id;
-    op(
-        &state,
-        uid,
-        &headers,
-        p.op_id,
-        "characters/import".into(),
-        move |tx| {
-            if let Some(put) = &put {
-                blobs::record(tx, put)?;
-            }
-            let image = put.map(|p| p.hash.to_hex());
-            let c = &imported.card;
-            let (id, _) = library::create_character(
+    op(state, uid, headers, op_id, target, move |tx| {
+        if let Some(put) = &put {
+            blobs::record(tx, put)?;
+        }
+        let image = put.map(|p| p.hash.to_hex());
+        let c = &imported.card;
+        let (id, _) = library::create_character(
+            tx,
+            uid,
+            false,
+            &library::NewVersion {
+                spec: library::spec_name(c.spec()),
+                name: c.name(),
+                creator: c.creator(),
+                image_hash: image.as_deref(),
+                image_animated: imported.animated,
+                card_json: c.raw(),
+                v2_companion: imported.v2_companion.as_ref().map(CardJson::raw),
+                source_ref: source.as_ref().map(|s| s.url.as_str()),
+                reason,
+            },
+        )?;
+        if let Some(s) = &source {
+            rt_store::sources::link(
                 tx,
-                uid,
-                false,
-                &library::NewVersion {
-                    spec: library::spec_name(c.spec()),
-                    name: c.name(),
-                    creator: c.creator(),
-                    image_hash: image.as_deref(),
-                    image_animated: imported.animated,
-                    card_json: c.raw(),
-                    v2_companion: imported.v2_companion.as_ref().map(CardJson::raw),
-                    source_ref: None,
-                    reason: "import-file",
+                id,
+                &rt_store::sources::NewSource {
+                    kind: s.kind,
+                    remote_id: &s.remote_id,
+                    url: &s.url,
+                    etag: s.etag.as_deref(),
+                    remote_updated: s.remote_updated.as_deref(),
+                    remote_hash: &hash,
                 },
             )?;
-            let view = library::character(tx, uid, id)?;
-            let rev = view.rev;
-            Ok((json!({ "id": id, "rev": rev, "name": c.name() }), Some(rev)))
-        },
-    )
+        }
+        let view = library::character(tx, uid, id)?;
+        let rev = view.rev;
+        Ok((
+            json!({ "id": id, "rev": rev, "name": c.name(), "existing": false }),
+            Some(rev),
+        ))
+    })
     .await
 }
 

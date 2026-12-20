@@ -25,10 +25,17 @@ impl Harness {
 }
 
 async fn harness(mode: AuthMode) -> Harness {
+    harness_with(mode, |_| {}).await
+}
+
+/// A harness whose state can be adjusted first (for example, card sites
+/// pointed at a local stand-in).
+async fn harness_with(mode: AuthMode, adjust: impl FnOnce(&mut AppState)) -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
     auth::prepare(&store, AuthMode::Local).await.unwrap();
-    let state = AppState::new(store.clone(), mode);
+    let mut state = AppState::new(store.clone(), mode);
+    adjust(&mut state);
     let events = state.events.clone();
     let tokens = state.tokens.clone();
     let app = router(state);
@@ -1004,3 +1011,4 @@ async fn connections_probe_save_and_count() {
 
 mod generation;
 mod library;
+mod sources;

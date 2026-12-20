@@ -183,6 +183,30 @@ export type PinMember = { op_id: string,
  */
 base_rev: number, character_id: number, version_id: number | null, };
 
+export type SourceInfo = { 
+/**
+ * `botbooru`, `chub`, `risu` or `url`.
+ */
+kind: string, remote_id: string, 
+/**
+ * The card's page.
+ */
+url: string, last_checked: number | null, check_interval: number | null, watch: boolean | null, update_mode: string | null, 
+/**
+ * Set when the link stopped working; it is flagged, never removed.
+ */
+broken_since: number | null, last_error: string | null, };
+
+export type ImportUrl = { op_id: string, url: string, 
+/**
+ * Import again even when a character already comes from this card.
+ */
+allow_duplicate?: boolean, };
+
+export type ImportedByUrl = { id: number, existing: boolean, rev?: number, name?: string, };
+
+export type SourceLookup = { kind: string, remote_id: string, character_id: number | null, };
+
 export type CharacterEvent = { "op": "created", id: number, } | { "op": "edited", id: number, } | { "op": "favorite", id: number, favorite: boolean, };
 
 export type TagEvent = { "op": "created", tag: TagInfo, } | { "op": "updated", tag: TagInfo, } | { "op": "assigned", tag_id: number, characters: Array<number>, } | { "op": "unassigned", tag_id: number, characters: Array<number>, };
@@ -197,7 +221,11 @@ export type CharacterView = { id: number, rev: number, favorite: boolean, versio
 /**
  * The card's character fields (`data` for V2 and V3).
  */
-fields: Record<string, unknown>, tags: Array<number>, versions: Array<VersionInfo>, follow_policy: FollowPolicy | null, };
+fields: Record<string, unknown>, tags: Array<number>, versions: Array<VersionInfo>, follow_policy: FollowPolicy | null, 
+/**
+ * Where the character came from, when it was imported from a site.
+ */
+source: SourceInfo | null, };
 
 export type EditCharacter = { op_id: string, base_rev: number, fields: Record<string, unknown>, };
 

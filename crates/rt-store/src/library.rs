@@ -439,6 +439,8 @@ pub struct CharacterView {
     pub versions: Vec<VersionInfo>,
     /// `pin`, `latest`, or `None` for the user's default.
     pub follow_policy: Option<String>,
+    /// Where the character came from, when it was imported from a site.
+    pub source: Option<crate::sources::SourceView>,
 }
 
 fn character_rev(conn: &Connection, user_id: i64, id: i64) -> Result<i64> {
@@ -499,6 +501,7 @@ pub fn character(conn: &Connection, user_id: i64, id: i64) -> Result<CharacterVi
         tags,
         versions,
         follow_policy,
+        source: crate::sources::of_character(conn, id)?,
     })
 }
 

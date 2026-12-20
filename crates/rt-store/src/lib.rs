@@ -22,6 +22,7 @@ pub mod ops;
 pub mod outbox;
 pub mod personas;
 pub mod settings;
+pub mod sources;
 pub mod sync;
 pub mod tags;
 pub mod trash;
