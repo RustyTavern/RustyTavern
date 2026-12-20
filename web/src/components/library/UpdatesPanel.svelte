@@ -5,7 +5,7 @@
 <script lang="ts">
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId } from '../../lib/api/http';
-  import type { AcceptUpdate, CharacterView, DismissUpdate, RemoteUpdate, RemoteUpdateView } from '../../lib/api/types';
+  import type { AcceptUpdate, CharacterView, DismissUpdate, RemoteUpdate, RemoteUpdateView, SetWatch } from '../../lib/api/types';
   import { library } from '../../lib/library/library.svelte';
 
   let { id, view, onchanged }: { id: number; view: CharacterView; onchanged: () => Promise<void> } = $props();
@@ -56,6 +56,21 @@
       app.toast(errText(e), 'error');
     } finally {
       busy = false;
+    }
+  }
+
+  const auto = $derived(view.source?.kind !== 'botbooru');
+  const defaultDays = $derived(Number(app.userSettings['library.check_interval_days']?.value ?? 7) || 7);
+  const days = $derived(view.source?.check_interval ? Math.round(view.source.check_interval / 86400) : null);
+
+  /** Turns automatic checks on or off, with this card's interval (`null` uses the default). */
+  async function setWatch(watch: boolean, interval: number | null) {
+    const body: SetWatch = { op_id: newOpId(), watch, check_interval_days: interval };
+    try {
+      await http.post(`/api/characters/${id}/watch`, body);
+      await onchanged();
+    } catch (e) {
+      app.toast(errText(e), 'error');
     }
   }
 
@@ -113,6 +128,31 @@
     <button onclick={check} disabled={busy}>{busy && !update ? 'Checking…' : 'Check for updates'}</button>
   </div>
   {#if checked}<p class="muted small">{checked}</p>{/if}
+  {#if auto}
+    <div class="row small">
+      <label><input type="checkbox" checked={view.source?.watch !== false} onchange={(e) => setWatch(e.currentTarget.checked, days)} /> Check automatically</label>
+      <label>
+        every
+        <input
+          class="days"
+          type="number"
+          min="1"
+          step="1"
+          value={days ?? ''}
+          placeholder={String(defaultDays)}
+          disabled={view.source?.watch === false}
+          aria-label="Days between checks"
+          onchange={(e) => {
+            const v = e.currentTarget.value.trim() === '' ? null : Math.max(1, Math.round(Number(e.currentTarget.value)));
+            if (v === null || Number.isFinite(v)) void setWatch(true, v);
+          }}
+        />
+        days{days === null ? ' (your default)' : ''}
+      </label>
+    </div>
+  {:else}
+    <p class="muted small">Botbooru cards are not checked automatically. Use Check for updates when you want to know.</p>
+  {/if}
 
   {#if update}
     <p class="small">
@@ -164,6 +204,7 @@
   h3 { margin: 0; font-size: 15px; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .grow { flex: 1; }
+  .days { width: 60px; }
   .small { font-size: 12px; margin: 0; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
   li.conflict { border-left: 3px solid var(--accent); padding-left: 8px; }
