@@ -20,6 +20,8 @@
         return import('./pages/EndpointsPage.svelte');
       case 'connections':
         return import('./pages/ConnectionsPage.svelte');
+      case 'inbox':
+        return import('./library/InboxPage.svelte');
       case 'link_library':
         return import('./library/LinkLibraryPage.svelte');
       case 'queue':
