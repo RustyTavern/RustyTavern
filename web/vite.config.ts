@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { defineConfig } from 'vitest/config';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { svelteTesting } from '@testing-library/svelte/vite';
 
 // The dev server proxies the API to a running `rustytavern` (default port).
 const server = process.env.RT_SERVER ?? 'http://127.0.0.1:8800';
 
 export default defineConfig({
-  plugins: [svelte()],
+  // svelteTesting only acts under vitest: it resolves Svelte's browser build
+  // for component tests and cleans up the DOM after each one.
+  plugins: [svelte(), svelteTesting()],
   build: {
     // The oldest engines the desktop shell and phones run: WebKit on macOS
     // and Linux (ARCHITECTURE.md 14). Chrome-only features are not used.
