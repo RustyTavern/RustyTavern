@@ -249,7 +249,7 @@ export const chat = {
     kind: 'Reply type',
     kinds: {
       new: 'New reply',
-      swipe: 'Regenerate',
+      swipe: 'Alternate reply',
       continue: 'Continue',
       impersonate: 'My reply',
     },
@@ -311,7 +311,7 @@ export const chat = {
     empty: 'Nothing is being written or waiting.',
     kind: {
       new: 'Reply',
-      swipe: 'Another reply',
+      swipe: 'Alternate reply',
       continue: 'Continue',
       impersonate: 'Your reply',
     },
