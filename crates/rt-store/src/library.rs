@@ -402,3 +402,281 @@ pub fn favorite(
     )?;
     Ok(rev)
 }
+
+/// Spec name stored with a version.
+pub fn spec_name(spec: rt_core::card::Spec) -> &'static str {
+    match spec {
+        rt_core::card::Spec::V1 => "v1",
+        rt_core::card::Spec::V2 => "v2",
+        rt_core::card::Spec::V3 => "v3",
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct VersionInfo {
+    pub id: i64,
+    pub name: String,
+    pub image: Option<String>,
+    pub reason: String,
+    pub created_at: i64,
+}
+
+/// A character opened in the editor (LIB-04).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CharacterView {
+    pub id: i64,
+    pub rev: i64,
+    pub favorite: bool,
+    pub version_id: i64,
+    pub spec: String,
+    pub image: Option<String>,
+    pub animated: bool,
+    /// The card's character fields (`data` for V2/V3), as stored.
+    pub fields: serde_json::Map<String, serde_json::Value>,
+    pub tags: Vec<i64>,
+    pub versions: Vec<VersionInfo>,
+}
+
+fn character_rev(conn: &Connection, user_id: i64, id: i64) -> Result<i64> {
+    conn.query_row(
+        "SELECT rev FROM characters WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+        params![id, user_id],
+        |r| r.get(0),
+    )
+    .optional()?
+    .ok_or_else(|| crate::StoreError::NotFound(format!("Character {id}")))
+}
+
+pub fn character(conn: &Connection, user_id: i64, id: i64) -> Result<CharacterView> {
+    let rev = character_rev(conn, user_id, id)?;
+    let (favorite, spec, animated): (bool, String, bool) = conn.query_row(
+        "SELECT c.favorite, v.spec, v.image_animated FROM characters c
+         JOIN card_versions v ON v.id = c.current_version_id WHERE c.id = ?1",
+        params![id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let v = current_version(conn, id)?
+        .ok_or_else(|| crate::StoreError::NotFound(format!("Character {id}")))?;
+    let card = rt_core::card::CardJson::parse(v.card_json)
+        .map_err(|e| crate::StoreError::Invalid(format!("stored card is unreadable: {e}")))?;
+    let mut st = conn.prepare(
+        "SELECT id, name, image_hash, reason, created_at FROM card_versions
+         WHERE character_id = ?1 ORDER BY id DESC",
+    )?;
+    let versions = st
+        .query_map(params![id], |r| {
+            Ok(VersionInfo {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                image: r.get(2)?,
+                reason: r.get(3)?,
+                created_at: r.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut tags: Vec<i64> = conn
+        .prepare("SELECT tag_id FROM character_tags WHERE character_id = ?1")?
+        .query_map(params![id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    tags.sort_unstable();
+    Ok(CharacterView {
+        id,
+        rev,
+        favorite,
+        version_id: v.id,
+        spec,
+        image: v.image_hash,
+        animated,
+        fields: card.fields().clone(),
+        tags,
+        versions,
+    })
+}
+
+fn emit_character(conn: &Connection, user_id: i64, id: i64, op: &str) -> Result<i64> {
+    let rev = character_rev(conn, user_id, id)?;
+    crate::sync::emit(
+        conn,
+        user_id,
+        "character",
+        &format!("character/{id}"),
+        Some(rev),
+        &serde_json::json!({ "op": op, "id": id }),
+    )?;
+    Ok(rev)
+}
+
+fn store_card(
+    conn: &Connection,
+    character_id: i64,
+    card: &rt_core::card::CardJson,
+    image_hash: Option<&str>,
+    animated: bool,
+    companion: Option<&[u8]>,
+    reason: &str,
+) -> Result<i64> {
+    add_version(
+        conn,
+        character_id,
+        &NewVersion {
+            spec: spec_name(card.spec()),
+            name: card.name(),
+            creator: card.creator(),
+            image_hash,
+            image_animated: animated,
+            card_json: card.raw(),
+            v2_companion: companion,
+            source_ref: None,
+            reason,
+        },
+    )
+}
+
+fn check_name(fields: &serde_json::Map<String, serde_json::Value>) -> Result<()> {
+    match fields.get("name").and_then(serde_json::Value::as_str) {
+        Some(n) if !n.trim().is_empty() && n.chars().count() <= 200 => Ok(()),
+        _ => Err(crate::StoreError::Invalid(
+            "a character needs a name of 1 to 200 characters".into(),
+        )),
+    }
+}
+
+/// A new character with a V3 card holding `fields`.
+pub fn create_blank(
+    conn: &Connection,
+    user_id: i64,
+    fields: serde_json::Map<String, serde_json::Value>,
+) -> Result<(i64, i64)> {
+    check_name(&fields)?;
+    let card = rt_core::card::CardJson::from_value(serde_json::json!({
+        "spec": "chara_card_v3",
+        "spec_version": "3.0",
+        "data": fields,
+    }))
+    .map_err(|e| crate::StoreError::Invalid(e.to_string()))?;
+    conn.execute(
+        "INSERT INTO characters (user_id, favorite, created_at) VALUES (?1, 0, ?2)",
+        params![user_id, now_secs()],
+    )?;
+    let id = conn.last_insert_rowid();
+    store_card(conn, id, &card, None, false, None, "create")?;
+    Ok((id, emit_character(conn, user_id, id, "created")?))
+}
+
+/// Edits card fields: each key in `patch` is set, or removed when null.
+/// Saves a new version; the old one stays.
+pub fn edit(
+    conn: &Connection,
+    user_id: i64,
+    id: i64,
+    base_rev: i64,
+    patch: &serde_json::Map<String, serde_json::Value>,
+) -> Result<i64> {
+    let rev = character_rev(conn, user_id, id)?;
+    crate::sync::check_rev(&format!("Character {id}"), base_rev, rev, || None)?;
+    let (animated,): (bool,) = conn.query_row(
+        "SELECT v.image_animated FROM characters c
+         JOIN card_versions v ON v.id = c.current_version_id WHERE c.id = ?1",
+        params![id],
+        |r| Ok((r.get(0)?,)),
+    )?;
+    let v = current_version(conn, id)?
+        .ok_or_else(|| crate::StoreError::NotFound(format!("Character {id}")))?;
+    let card = rt_core::card::CardJson::parse(v.card_json)
+        .map_err(|e| crate::StoreError::Invalid(format!("stored card is unreadable: {e}")))?;
+    let mut value = card.value().clone();
+    let fields = match card.spec() {
+        rt_core::card::Spec::V1 => value.as_object_mut(),
+        _ => value
+            .get_mut("data")
+            .and_then(serde_json::Value::as_object_mut),
+    }
+    .expect("checked when parsed");
+    let before = fields.clone();
+    for (k, val) in patch {
+        if val.is_null() {
+            fields.remove(k);
+        } else {
+            fields.insert(k.clone(), val.clone());
+        }
+    }
+    if *fields == before {
+        return Ok(rev);
+    }
+    check_name(fields)?;
+    let edited = rt_core::card::CardJson::from_value(value)
+        .map_err(|e| crate::StoreError::Invalid(e.to_string()))?;
+    // The kept `chara` companion no longer matches; export derives a fresh one.
+    store_card(
+        conn,
+        id,
+        &edited,
+        v.image_hash.as_deref(),
+        animated,
+        None,
+        "edit",
+    )?;
+    emit_character(conn, user_id, id, "edited")
+}
+
+/// Makes an older version current again, as a new version.
+pub fn restore_version(
+    conn: &Connection,
+    user_id: i64,
+    id: i64,
+    base_rev: i64,
+    version_id: i64,
+) -> Result<i64> {
+    let rev = character_rev(conn, user_id, id)?;
+    crate::sync::check_rev(&format!("Character {id}"), base_rev, rev, || None)?;
+    let old = version(conn, version_id)?
+        .filter(|v| v.character_id == id)
+        .ok_or_else(|| crate::StoreError::NotFound(format!("Version {version_id}")))?;
+    let animated: bool = conn.query_row(
+        "SELECT image_animated FROM card_versions WHERE id = ?1",
+        params![version_id],
+        |r| r.get(0),
+    )?;
+    let card = rt_core::card::CardJson::parse(old.card_json)
+        .map_err(|e| crate::StoreError::Invalid(e.to_string()))?;
+    store_card(
+        conn,
+        id,
+        &card,
+        old.image_hash.as_deref(),
+        animated,
+        old.v2_companion.as_deref(),
+        "restore",
+    )?;
+    emit_character(conn, user_id, id, "edited")
+}
+
+/// Replaces the avatar (already recorded as a blob), as a new version.
+pub fn set_image(
+    conn: &Connection,
+    user_id: i64,
+    id: i64,
+    base_rev: i64,
+    image_hash: &str,
+    animated: bool,
+) -> Result<i64> {
+    let rev = character_rev(conn, user_id, id)?;
+    crate::sync::check_rev(&format!("Character {id}"), base_rev, rev, || None)?;
+    let v = current_version(conn, id)?
+        .ok_or_else(|| crate::StoreError::NotFound(format!("Character {id}")))?;
+    if v.image_hash.as_deref() == Some(image_hash) {
+        return Ok(rev);
+    }
+    let card = rt_core::card::CardJson::parse(v.card_json)
+        .map_err(|e| crate::StoreError::Invalid(e.to_string()))?;
+    store_card(
+        conn,
+        id,
+        &card,
+        Some(image_hash),
+        animated,
+        v.v2_companion.as_deref(),
+        "image",
+    )?;
+    emit_character(conn, user_id, id, "edited")
+}
