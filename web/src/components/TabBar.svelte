@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import { t } from '../lib/i18n/index.svelte';
   import { app } from '../lib/app.svelte';
   import { unread } from '../lib/chat/unread.svelte';
   import { tabKey } from '../lib/tabs';
@@ -7,35 +8,38 @@
   import { knownChat } from '../lib/chat/chat.svelte';
   import { library } from '../lib/library/library.svelte';
 
-  const PAGE_TITLES: Record<string, string> = {
-    settings: 'Settings',
-    trash: 'Trash',
-    endpoints: 'Approved addresses',
-    connections: 'Connections',
-    library: 'Characters',
-    tags: 'Tags',
-    queue: 'Replies queue',
-    link_library: 'Link your library',
-    inbox: 'Inbox',
-    world_info: 'World Info',
-    generation: 'Generation',
-    prompt_format: 'Prompt format',
-    personas: 'Personas',
-    search: 'Search',
-    cleanup: 'Clean up',
-    admin: 'Admin',
-    devices: 'Paired devices',
+  import type { shell } from '../lib/i18n/en/shell';
+
+  const PAGE_TITLES: Record<string, `shell.page.${keyof typeof shell.page}`> = {
+    settings: 'shell.page.settings',
+    trash: 'shell.page.trash',
+    endpoints: 'shell.page.endpoints',
+    connections: 'shell.page.connections',
+    library: 'shell.page.library',
+    tags: 'shell.page.tags',
+    queue: 'shell.page.queue',
+    link_library: 'shell.page.linkLibrary',
+    inbox: 'shell.page.inbox',
+    world_info: 'shell.page.worldInfo',
+    generation: 'shell.page.generation',
+    prompt_format: 'shell.page.promptFormat',
+    personas: 'shell.page.personas',
+    search: 'shell.page.search',
+    cleanup: 'shell.page.cleanup',
+    admin: 'shell.page.admin',
+    devices: 'shell.page.devices',
   };
 
-  function title(t: TabTarget): string {
-    if (t.kind === 'chat') return app.chatTitle(t.id);
-    if (t.kind === 'character') return library.byId(t.id)?.name ?? 'Character';
-    return PAGE_TITLES[t.kind] ?? t.kind;
+  function title(tab: TabTarget): string {
+    if (tab.kind === 'chat') return app.chatTitle(tab.id);
+    if (tab.kind === 'character') return library.byId(tab.id)?.name ?? t('shell.page.character');
+    const key = PAGE_TITLES[tab.kind];
+    return key ? t(key) : tab.kind;
   }
 
-  function busy(t: TabTarget): boolean {
-    if (t.kind !== 'chat') return false;
-    const c = knownChat(t.id);
+  function busy(tab: TabTarget): boolean {
+    if (tab.kind !== 'chat') return false;
+    const c = knownChat(tab.id);
     return !!c && (c.typing.length > 0 || c.messages.some((m) => m.status === 'streaming' || m.status === 'queued'));
   }
 
@@ -43,7 +47,7 @@
 </script>
 
 <div class="bar" role="tablist">
-  {#each app.tabSet.tabs as t, i (tabKey(t))}
+  {#each app.tabSet.tabs as tab, i (tabKey(tab))}
     <div
       class={['tab', { on: app.tabSet.active === i }]}
       role="tab"
@@ -57,10 +61,10 @@
       onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && app.focus(i)}
       onauxclick={(e) => e.button === 1 && app.close(i)}
     >
-      {#if busy(t)}<span class="dot" title="Writing"></span>
-      {:else if t.kind === 'chat' && unread.has(t.id)}<span class="dot new" title="New reply" aria-label="New reply"></span>{/if}
-      <span class="t">{title(t)}</span>
-      <button class="icon x" aria-label="Close tab" onclick={(e) => (e.stopPropagation(), app.close(i))}>×</button>
+      {#if busy(tab)}<span class="dot" title={t('shell.tabs.writing')}></span>
+      {:else if tab.kind === 'chat' && unread.has(tab.id)}<span class="dot new" title={t('shell.tabs.newReply')} aria-label={t('shell.tabs.newReply')}></span>{/if}
+      <span class="t">{title(tab)}</span>
+      <button class="icon x" aria-label={t('shell.tabs.close')} onclick={(e) => (e.stopPropagation(), app.close(i))}>×</button>
     </div>
   {/each}
 </div>

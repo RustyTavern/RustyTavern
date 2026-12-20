@@ -2,6 +2,7 @@
 <!-- A searchable model list: OpenAI-compatible services list hundreds of
      models, too many for a plain select. Picking one calls onpick. -->
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   interface Props {
     models: string[];
     value: string;
@@ -53,7 +54,7 @@
     aria-label={label}
     aria-expanded={open}
     aria-controls={listId}
-    placeholder={value || 'Search models'}
+    placeholder={value || t('shell.picker.searchModels')}
     bind:value={q}
     onfocus={() => (open = true)}
     oninput={() => {
@@ -71,9 +72,9 @@
           <button type="button" onmousedown={(e) => e.preventDefault()} onclick={() => pick(m)}>{m}</button>
         </li>
       {:else}
-        <li class="muted small">No model matches “{q}”.</li>
+        <li class="muted small">{t('shell.picker.noModel', { query: q })}</li>
       {/each}
-      {#if matches.length > SHOWN}<li class="muted small">{matches.length - SHOWN} more; keep typing to narrow down.</li>{/if}
+      {#if matches.length > SHOWN}<li class="muted small">{t('shell.picker.moreModels', { count: matches.length - SHOWN })}</li>{/if}
     </ul>
   {/if}
 </div>

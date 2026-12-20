@@ -2,11 +2,14 @@
 <!-- Closing an editor tab with unsaved changes (CHAT-21). -->
 <script lang="ts">
   import { app } from '../lib/app.svelte';
+  import { t } from '../lib/i18n/index.svelte';
   import { closable } from '../lib/ui/back.svelte';
 
   import type { LeaveChoice } from '../lib/ui/leave';
 
   const answer = (c: LeaveChoice) => app.leaving?.answer(c);
+  // The name is shown bold, so the sentence is split around it.
+  const question = $derived(t('shell.leave.question', { what: '\u0000' }).split('\u0000'));
   let saveBtn: HTMLButtonElement | undefined = $state();
   $effect(() => {
     if (app.leaving) saveBtn?.focus();
@@ -16,11 +19,11 @@
 {#if app.leaving}
   <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="leave-q" {@attach closable(() => answer('stay'))}>
     <div class="dialog">
-      <p id="leave-q"><b>{app.leaving.what}</b> has changes that are not saved.</p>
+      <p id="leave-q">{question[0]}<b>{app.leaving.what}</b>{question[1]}</p>
       <div class="row">
-        <button bind:this={saveBtn} class="primary" onclick={() => answer('save')}>Save</button>
-        <button class="danger" onclick={() => answer('discard')}>Discard changes</button>
-        <button onclick={() => answer('stay')}>Keep editing</button>
+        <button bind:this={saveBtn} class="primary" onclick={() => answer('save')}>{t('shell.leave.save')}</button>
+        <button class="danger" onclick={() => answer('discard')}>{t('shell.leave.discard')}</button>
+        <button onclick={() => answer('stay')}>{t('shell.leave.stay')}</button>
       </div>
     </div>
   </div>

@@ -67,7 +67,7 @@ export class EventClient {
     this.last = since;
     const onMessage = (m: WireMessage) => this.onWire(m);
     try {
-      if (typeof SharedWorker === 'undefined' || workerKnownBroken()) throw new Error('no shared worker');
+      if (typeof SharedWorker === 'undefined' || workerKnownBroken()) throw new Error('no shared worker'); // i18n-ignore: internal, caught below
       const w = new SharedWorker(new URL('./events.worker.ts', import.meta.url), {
         type: 'module',
         name: 'rt-events',
