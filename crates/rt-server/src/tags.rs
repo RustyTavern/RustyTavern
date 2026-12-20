@@ -128,3 +128,112 @@ pub async fn remove_rule(
     )
     .await
 }
+
+/// Tags written as booru tags (`long_hair`) read as words to the model.
+fn embed_text(name: &str) -> String {
+    name.replace('_', " ").trim().to_string()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SuggestQuery {
+    /// Cosine similarity for a pair to be proposed; 0.85 unless given.
+    pub threshold: Option<f32>,
+    /// `false` skips the embedding model (plural pairs only).
+    pub embeddings: Option<bool>,
+}
+
+/// `GET /api/tags/suggestions?threshold=&embeddings=`: groups of tags
+/// that look like one thing, each with the most used tag as the target.
+/// Pairs that share many characters or were turned down are left out.
+/// The first call downloads the embedding model (about 130 MB); if that
+/// fails the plural pairs still come back, with `embed_error` saying why.
+pub async fn suggestions(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    axum::extract::Query(q): axum::extract::Query<SuggestQuery>,
+) -> ApiResult<Json<Value>> {
+    let mut params = rt_core::tag_suggest::Params::default();
+    if let Some(t) = q.threshold {
+        if !(0.5..=1.0).contains(&t) {
+            return Err(ApiError::bad_request(
+                "threshold must be between 0.5 and 1.0.",
+            ));
+        }
+        params.threshold = t;
+    }
+    let uid = user.id;
+    let input = state
+        .store
+        .read(move |c| rt_store::tag_rules::suggest_input(c, uid))
+        .await?;
+    let mut vectors = std::collections::HashMap::new();
+    let mut embed_error = None;
+    if q.embeddings != Some(false) && !input.tags.is_empty() {
+        let names = input.tags.iter().map(|(_, n, _)| embed_text(n)).collect();
+        match state.embedder.vectors(&state.store, names).await {
+            Ok(v) => vectors = v,
+            Err(e) => {
+                tracing::warn!(error = %e, "tag suggestions without embeddings");
+                embed_error = Some(format!(
+                    "Could not load the embedding model, so only plural pairs are suggested: {e}"
+                ));
+            }
+        }
+    }
+    let tags: Vec<rt_core::tag_suggest::Tag> = input
+        .tags
+        .into_iter()
+        .map(|(id, name, count)| rt_core::tag_suggest::Tag {
+            vector: vectors.get(&embed_text(&name)).cloned(),
+            id,
+            name,
+            count,
+        })
+        .collect();
+    let groups = tokio::task::spawn_blocking(move || {
+        rt_core::tag_suggest::suggest(&tags, &input.together, &input.rejected, params)
+    })
+    .await
+    .map_err(|e| {
+        ApiError::new(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            e.to_string(),
+        )
+    })?;
+    Ok(Json(json!({
+        "threshold": params.threshold,
+        "groups": groups,
+        "embed_error": embed_error,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RejectBody {
+    pub op_id: String,
+    pub a: i64,
+    pub b: i64,
+}
+
+/// `POST /api/tags/suggestions/reject {op_id, a, b}`: the two tags are
+/// different things; the pair is not suggested again.
+pub async fn reject(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    headers: HeaderMap,
+    Json(b): Json<RejectBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        "tags/suggestions/reject".into(),
+        move |tx| {
+            rt_store::tag_rules::reject(tx, uid, b.a, b.b)?;
+            Ok((json!({ "a": b.a, "b": b.b }), None))
+        },
+    )
+    .await
+}

@@ -116,6 +116,11 @@ pub fn merge(conn: &Connection, user_id: i64, from: &[i64], into: i64) -> Result
             params![id, into],
         )?;
         save_rule(conn, user_id, &tag.name, "merge", Some(into))?;
+        let target_name: String =
+            conn.query_row("SELECT name FROM tags WHERE id = ?1", params![into], |r| {
+                r.get(0)
+            })?;
+        decide(conn, user_id, &tag.name, &target_name, "same")?;
         // Rules that pointed at this tag now point at the target, so
         // chains stay one step long.
         conn.execute(
@@ -242,4 +247,99 @@ impl Index {
             }
         }
     }
+}
+
+/// Records what the user decided about two tag names. Pairs that fold to
+/// the same key need no decision and are ignored.
+pub fn decide(conn: &Connection, user_id: i64, a: &str, b: &str, verdict: &str) -> Result<()> {
+    let (a, b) = (key(a), key(b));
+    if a == b {
+        return Ok(());
+    }
+    let (a, b) = if a < b { (a, b) } else { (b, a) };
+    conn.execute(
+        "INSERT INTO tag_decisions (user_id, a_key, b_key, verdict, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (user_id, a_key, b_key) DO UPDATE SET verdict = excluded.verdict,
+                                                          created_at = excluded.created_at",
+        params![user_id, a, b, verdict, now_secs()],
+    )?;
+    Ok(())
+}
+
+/// Turns down a suggested pair, so it is not suggested again.
+pub fn reject(conn: &Connection, user_id: i64, a: i64, b: i64) -> Result<()> {
+    let (ta, tb) = (live_tag(conn, user_id, a)?, live_tag(conn, user_id, b)?);
+    decide(conn, user_id, &ta.name, &tb.name, "different")?;
+    emit(
+        conn,
+        user_id,
+        "suggestion_rejected",
+        json!({ "a": a, "b": b }),
+    )
+}
+
+/// Everything the suggester needs about the user's live, non-folder tags:
+/// the tags with their character counts, how often each pair shares a
+/// character, and the pairs turned down (as tag ids).
+pub struct SuggestInput {
+    pub tags: Vec<(i64, String, usize)>,
+    pub together: HashMap<(i64, i64), usize>,
+    pub rejected: std::collections::HashSet<(i64, i64)>,
+}
+
+pub fn suggest_input(conn: &Connection, user_id: i64) -> Result<SuggestInput> {
+    let mut st = conn.prepare(
+        "SELECT t.id, t.name, count(ct.character_id) FROM tags t
+         LEFT JOIN character_tags ct ON ct.tag_id = t.id
+           AND ct.character_id IN (SELECT id FROM characters WHERE user_id = ?1 AND deleted_at IS NULL)
+         WHERE t.user_id = ?1 AND t.deleted_at IS NULL AND t.kind = 'normal'
+         GROUP BY t.id ORDER BY t.id",
+    )?;
+    let tags: Vec<(i64, String, usize)> = st
+        .query_map(params![user_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? as usize))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut st = conn.prepare(
+        "SELECT a.tag_id, b.tag_id, count(*) FROM character_tags a
+         JOIN character_tags b ON b.character_id = a.character_id AND b.tag_id > a.tag_id
+         JOIN tags ta ON ta.id = a.tag_id AND ta.user_id = ?1 AND ta.deleted_at IS NULL AND ta.kind = 'normal'
+         JOIN tags tb ON tb.id = b.tag_id AND tb.deleted_at IS NULL AND tb.kind = 'normal'
+         GROUP BY a.tag_id, b.tag_id",
+    )?;
+    let together = st
+        .query_map(params![user_id], |r| {
+            Ok((
+                (r.get::<_, i64>(0)?, r.get::<_, i64>(1)?),
+                r.get::<_, i64>(2)? as usize,
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let by_key: HashMap<String, Vec<i64>> =
+        tags.iter().fold(HashMap::new(), |mut m, (id, name, _)| {
+            m.entry(key(name)).or_insert_with(Vec::new).push(*id);
+            m
+        });
+    let mut rejected = std::collections::HashSet::new();
+    let mut st = conn.prepare(
+        "SELECT a_key, b_key FROM tag_decisions WHERE user_id = ?1 AND verdict = 'different'",
+    )?;
+    for row in st.query_map(params![user_id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })? {
+        let (a, b) = row?;
+        if let (Some(xs), Some(ys)) = (by_key.get(&a), by_key.get(&b)) {
+            for &x in xs {
+                for &y in ys {
+                    rejected.insert(if x < y { (x, y) } else { (y, x) });
+                }
+            }
+        }
+    }
+    Ok(SuggestInput {
+        tags,
+        together,
+        rejected,
+    })
 }

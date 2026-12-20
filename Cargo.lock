@@ -4242,6 +4242,7 @@ dependencies = [
  "rpassword",
  "rt-core",
  "rt-desktop",
+ "rt-embed",
  "rt-gen",
  "rt-interop",
  "rt-library",
