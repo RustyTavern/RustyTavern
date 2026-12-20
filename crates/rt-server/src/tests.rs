@@ -992,3 +992,5 @@ async fn connections_probe_save_and_count() {
     assert_eq!(s, StatusCode::BAD_GATEWAY, "{j}");
     assert_eq!(j["error"], "backend_unreachable");
 }
+
+mod generation;
