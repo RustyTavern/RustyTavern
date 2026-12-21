@@ -398,6 +398,27 @@ async fn event_stream_replays_then_goes_live() {
     assert_eq!(ev["payload"]["n"], 3);
 }
 
+// #437: a proxy that holds a response until body bytes arrive must get some
+// at once, before any event exists.
+#[tokio::test]
+async fn event_stream_sends_bytes_before_any_event() {
+    let h = harness(AuthMode::Local).await;
+    let res = h
+        .app
+        .clone()
+        .oneshot(get("/api/events?since=999999", None))
+        .await
+        .unwrap();
+    let mut body = res.into_body();
+    let frame = tokio::time::timeout(std::time::Duration::from_secs(2), body.frame())
+        .await
+        .expect("first bytes arrive at once")
+        .unwrap()
+        .unwrap();
+    let bytes = frame.into_data().unwrap();
+    assert!(std::str::from_utf8(&bytes).unwrap().starts_with(':'));
+}
+
 #[tokio::test]
 async fn event_stream_resumes_from_last_event_id() {
     let h = harness(AuthMode::Local).await;

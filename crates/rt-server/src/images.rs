@@ -31,6 +31,8 @@ pub fn size_px(name: &str) -> Option<u32> {
     match name {
         "small" => Some(128),
         "medium" => Some(384),
+        // Card grids: about 2x the 170 px column, tuned to roughly 10 KB.
+        "list" => Some(320),
         _ => None,
     }
 }
@@ -52,6 +54,20 @@ fn sniff(bytes: &[u8]) -> &'static str {
 /// frame. Images with any transparent pixel become lossless WebP so the
 /// transparency survives; opaque ones become JPEG, which is far smaller.
 pub fn thumbnail(bytes: &[u8], px: u32) -> Result<(Vec<u8>, u32, u32), String> {
+    render(bytes, px, false)
+}
+
+/// JPEG quality of the `list` size; grids show many at once, so bytes matter more than fine detail.
+const LIST_QUALITY: u8 = 55;
+
+/// Like [`thumbnail`] for grids: always a low-quality JPEG, with transparency
+/// flattened onto the dark panel colour, because lossless WebP of a card
+/// picture is 5 to 10 times larger.
+pub fn list_thumbnail(bytes: &[u8], px: u32) -> Result<(Vec<u8>, u32, u32), String> {
+    render(bytes, px, true)
+}
+
+fn render(bytes: &[u8], px: u32, list: bool) -> Result<(Vec<u8>, u32, u32), String> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
@@ -67,13 +83,23 @@ pub fn thumbnail(bytes: &[u8], px: u32) -> Result<(Vec<u8>, u32, u32), String> {
     let (w, h) = img.dimensions();
     let transparent = img.color().has_alpha() && img.to_rgba8().pixels().any(|p| p.0[3] < 255);
     let mut out = Cursor::new(Vec::new());
-    if transparent {
+    if transparent && list {
+        let mut flat = image::RgbImage::new(w, h);
+        for (x, y, p) in img.to_rgba8().enumerate_pixels() {
+            let a = u32::from(p.0[3]);
+            let mix = |c: u8| ((u32::from(c) * a + 28 * (255 - a)) / 255) as u8;
+            flat.put_pixel(x, y, image::Rgb([mix(p.0[0]), mix(p.0[1]), mix(p.0[2])]));
+        }
+        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, LIST_QUALITY);
+        enc.encode_image(&flat).map_err(|e| e.to_string())?;
+    } else if transparent {
         DynamicImage::ImageRgba8(img.to_rgba8())
             .write_to(&mut out, ImageFormat::WebP)
             .map_err(|e| e.to_string())?;
     } else {
         let rgb = DynamicImage::ImageRgb8(img.to_rgb8());
-        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
+        let q = if list { LIST_QUALITY } else { 85 };
+        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, q);
         enc.encode_image(&rgb).map_err(|e| e.to_string())?;
     }
     Ok((out.into_inner(), w, h))
@@ -146,7 +172,7 @@ pub async fn original(
     Ok(respond(&headers, &hash, bytes))
 }
 
-/// `GET /api/images/{hash}/{size}`: a thumbnail (`small` or `medium`),
+/// `GET /api/images/{hash}/{size}`: a thumbnail (`small`, `list` or `medium`),
 /// made on first request and stored.
 pub async fn thumb(
     State(state): State<AppState>,
@@ -159,12 +185,13 @@ pub async fn thumb(
         ApiError::new(
             StatusCode::NOT_FOUND,
             ErrorCode::NotFound,
-            "Thumbnail sizes are small and medium.",
+            "Thumbnail sizes are small, list and medium.",
         )
         .with_variant("thumbnail_size")
     })?;
     let hex = h.to_hex();
     let size2 = size.clone();
+    let list = size == "list";
     let (ok, stored) = state
         .store
         .read(move |c| Ok((visible(c, user.id, &hex)?, blobs::thumbnail(c, &h, &size2)?)))
@@ -187,7 +214,12 @@ pub async fn thumb(
     }
     let (put, bytes, w, hgt) = tokio::task::spawn_blocking(move || -> ApiResult<_> {
         let original = blob_store.get(&h)?.ok_or_else(not_found)?;
-        let (bytes, w, hgt) = thumbnail(&original, px).map_err(|e| {
+        let made = if list {
+            list_thumbnail(&original, px)
+        } else {
+            thumbnail(&original, px)
+        };
+        let (bytes, w, hgt) = made.map_err(|e| {
             ApiError::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 ErrorCode::BadImage,
@@ -353,6 +385,49 @@ mod tests {
         let (_, w, h) = thumbnail(&png(40, 30, 255), 128).unwrap();
         assert_eq!((w, h), (40, 30));
         assert!(thumbnail(b"not an image", 128).is_err());
+    }
+
+    /// A smooth, painterly picture with some texture, standing in for card art.
+    fn art(w: u32, h: u32, alpha: u8) -> Vec<u8> {
+        let img = image::RgbaImage::from_fn(w, h, |x, y| {
+            let (fx, fy) = (f64::from(x), f64::from(y));
+            let tex = ((fx * 0.9).sin() * (fy * 0.7).cos() * 12.0) as i32;
+            let c = |v: f64| (v as i32 + tex).clamp(0, 255) as u8;
+            image::Rgba([
+                c(120.0 + 100.0 * (fx / 90.0).sin()),
+                c(110.0 + 90.0 * (fy / 140.0).cos()),
+                c(140.0 + 80.0 * ((fx + fy) / 200.0).sin()),
+                alpha,
+            ])
+        });
+        let mut out = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(img)
+            .write_to(&mut out, ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    }
+
+    /// Size budget for the grid thumbnails (#440): about 10 KB each, opaque or not.
+    #[test]
+    fn list_thumbnails_stay_within_the_size_budget() {
+        const BUDGET: usize = 16 * 1024;
+        let px = size_px("list").unwrap();
+        for alpha in [255, 120] {
+            let (t, w, h) = list_thumbnail(&art(1200, 1800, alpha), px).unwrap();
+            assert_eq!(sniff(&t), "image/jpeg", "alpha {alpha}");
+            assert_eq!((w, h), (213, 320));
+            assert!(t.len() < BUDGET, "alpha {alpha}: {} bytes", t.len());
+        }
+        let medium = thumbnail(&art(1200, 1800, 255), size_px("medium").unwrap())
+            .unwrap()
+            .0;
+        let list = list_thumbnail(&art(1200, 1800, 255), px).unwrap().0;
+        assert!(
+            list.len() * 2 < medium.len(),
+            "list {} medium {}",
+            list.len(),
+            medium.len()
+        );
     }
 
     #[test]

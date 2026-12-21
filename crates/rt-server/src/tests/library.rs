@@ -204,6 +204,21 @@ async fn images_are_immutable_and_thumbnails_are_small() {
     assert_eq!(s, StatusCode::NOT_MODIFIED);
     assert!(body.is_empty());
 
+    // The grid size is a small JPEG with the same long cache and ETag.
+    let (s, headers, list) = raw(&h.app, get(&format!("/api/images/{hash}/list"), None)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(headers["content-type"], "image/jpeg");
+    assert!(
+        headers["cache-control"]
+            .to_str()
+            .unwrap()
+            .contains("immutable")
+    );
+    assert!(headers.contains_key("etag"));
+    let img = image::load_from_memory(&list).unwrap();
+    assert_eq!((img.width(), img.height()), (213, 320));
+    assert!(list.len() < 16 * 1024);
+
     // Unknown sizes, unknown hashes and other people's images are 404.
     let (s, _, _) = raw(&h.app, get(&format!("/api/images/{hash}/huge"), None)).await;
     assert_eq!(s, StatusCode::NOT_FOUND);

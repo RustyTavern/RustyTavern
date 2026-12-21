@@ -263,6 +263,6 @@ export type TagRuleEvent =
 
 export const library = new Library();
 
-export function avatarUrl(hash: string | null, size: 'small' | 'medium' = 'small'): string | null {
+export function avatarUrl(hash: string | null, size: 'small' | 'list' | 'medium' = 'small'): string | null {
   return hash ? `/api/images/${hash}/${size}` : null;
 }
