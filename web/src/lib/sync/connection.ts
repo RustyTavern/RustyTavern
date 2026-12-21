@@ -8,9 +8,19 @@ import type { Event } from '../api/types';
 export type WireMessage =
   | { type: 'event'; event: Event }
   | { type: 'resync'; latest: number }
+  | { type: 'ping' }
   | { type: 'status'; state: 'connecting' | 'open' | 'closed' };
 
+/** The server pings every 15 s; this much silence means the stream is dead. */
+export const STALE_MS = 40_000;
+/** A stream that has not opened in this long is replaced. */
+const CONNECT_MS = 20_000;
+const WATCH_MS = 5_000;
+
 export class EventConnection {
+  private watch: ReturnType<typeof setInterval> | undefined;
+  private heard = 0;
+  private since = 0;
   private source: EventSource | undefined;
   private last = 0;
   private sinks = new Set<(m: WireMessage) => void>();
@@ -34,10 +44,21 @@ export class EventConnection {
     if (this.source && this.source.readyState !== EventSource.CLOSED) return;
     this.last = Math.max(this.last, since);
     this.setState('connecting');
+    this.heard = Date.now();
+    this.since = Date.now();
+    this.arm();
     const es = new EventSource(`/api/events?since=${this.last}`, { withCredentials: true });
     this.source = es;
-    es.onopen = () => this.setState('open');
+    es.onopen = () => {
+      this.heard = Date.now();
+      this.setState('open');
+    };
+    es.addEventListener('ping', () => {
+      this.heard = Date.now();
+      this.emit({ type: 'ping' });
+    });
     es.onmessage = (m) => {
+      this.heard = Date.now();
       let event: Event;
       try {
         event = JSON.parse(m.data) as Event;
@@ -49,6 +70,7 @@ export class EventConnection {
       this.emit({ type: 'event', event });
     };
     es.addEventListener('resync', (m) => {
+      this.heard = Date.now();
       const latest = Number(JSON.parse((m as MessageEvent).data).latest) || 0;
       this.last = latest;
       this.emit({ type: 'resync', latest });
@@ -61,7 +83,27 @@ export class EventConnection {
     };
   }
 
+  /**
+   * Replaces the stream if it is dead or was never established. A phone that
+   * was locked can leave the socket half-open, which the browser reports as
+   * nothing at all. `force` skips the check, for a page that knows better.
+   */
+  check(force = false): void {
+    // A refused stream (closed) is the page's to retry, with backoff.
+    if (!this.source || (this.state === 'closed' && !force)) return;
+    const now = Date.now();
+    const quiet = this.state === 'open' ? now - this.heard > STALE_MS : now - this.since > CONNECT_MS;
+    if (force || quiet) this.restart(this.last);
+  }
+
+  private arm(): void {
+    if (this.watch) return;
+    this.watch = setInterval(() => this.check(), WATCH_MS);
+  }
+
   stop(): void {
+    if (this.watch) clearInterval(this.watch);
+    this.watch = undefined;
     this.source?.close();
     this.source = undefined;
     this.setState('closed');
@@ -86,4 +128,8 @@ export class EventConnection {
   }
 }
 
-export type PortCommand = { type: 'start'; since: number } | { type: 'restart'; since: number } | { type: 'leave' };
+export type PortCommand =
+  | { type: 'start'; since: number }
+  | { type: 'restart'; since: number }
+  | { type: 'check' }
+  | { type: 'leave' };

@@ -6,7 +6,7 @@
 
 import { http, qs } from '../api/http';
 import type { Event, Since } from '../api/types';
-import { EventConnection, type PortCommand, type WireMessage } from './connection';
+import { EventConnection, STALE_MS, type PortCommand, type WireMessage } from './connection';
 
 export type ConnState = 'connecting' | 'open' | 'closed';
 
@@ -48,6 +48,10 @@ export class EventClient {
   private local: EventConnection | undefined;
   private catchingUp = false;
   private buffered: Event[] = [];
+  private heard = Date.now();
+  private state: ConnState = 'closed';
+  private revive: ReturnType<typeof setTimeout> | undefined;
+  private onWire_: ((m: WireMessage) => void) | undefined;
 
   constructor(sink: EventSink) {
     this.sink = sink;
@@ -66,6 +70,7 @@ export class EventClient {
   start(since: number): void {
     this.last = since;
     const onMessage = (m: WireMessage) => this.onWire(m);
+    this.onWire_ = onMessage;
     try {
       if (typeof SharedWorker === 'undefined' || workerKnownBroken()) throw new Error('no shared worker'); // i18n-ignore: internal, caught below
       const w = new SharedWorker(new URL('./events.worker.ts', import.meta.url), {
@@ -101,13 +106,44 @@ export class EventClient {
     // A phone waking up, or the network coming back: look for anything the
     // stream missed while the page slept.
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') void this.catchUp();
+      if (document.visibilityState === 'visible') this.resume();
     });
-    addEventListener('online', () => {
-      this.reconnect();
-      void this.catchUp();
-    });
+    // Back from the bfcache, or a frozen page thawed.
+    addEventListener('pageshow', () => this.resume());
+    addEventListener('resume', () => this.resume());
+    addEventListener('online', () => this.resume(true));
   }
+
+  /**
+   * The page is back (unlocked, shown again, online). A stream that went
+   * quiet while it slept is dropped and replaced at once, not left to the
+   * browser's own retry, which a phone OS can leave stuck.
+   */
+  resume(force = false): void {
+    const silent = Date.now() - this.heard > STALE_MS;
+    if (force || this.state !== 'open' || silent) {
+      this.onResume?.();
+      this.reconnect();
+      // A shared worker that died with the page never answers: use our own stream.
+      if (this.port && !this.local) {
+        const mark = this.heard;
+        clearTimeout(this.revive);
+        this.revive = setTimeout(() => {
+          if (this.heard !== mark || this.local || !this.onWire_) return;
+          this.send({ type: 'leave' });
+          this.port = undefined;
+          this.startLocal(this.onWire_);
+        }, WORKER_OPEN_MS);
+      }
+    } else {
+      this.send({ type: 'check' });
+      this.local?.check();
+    }
+    void this.catchUp();
+  }
+
+  /** Called when a stale or down stream is being replaced. */
+  onResume: (() => void) | undefined;
 
   private startLocal(onMessage: (m: WireMessage) => void): void {
     this.local = new EventConnection();
@@ -126,8 +162,12 @@ export class EventClient {
   }
 
   private onWire(m: WireMessage): void {
+    this.heard = Date.now();
     switch (m.type) {
+      case 'ping':
+        break;
       case 'status':
+        this.state = m.state;
         this.sink.status(m.state);
         if (m.state === 'open') void this.catchUp();
         break;

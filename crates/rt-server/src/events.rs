@@ -81,6 +81,9 @@ struct StreamState {
     pending: VecDeque<SseEvent>,
 }
 
+/// How often an idle stream sends a `ping` event.
+const PING_EVERY: Duration = Duration::from_secs(15);
+
 /// `GET /api/events?since=N`: server-sent events from seq `N` on, then live.
 /// `Last-Event-ID` (sent by browsers on reconnect) wins over `since`.
 pub async fn stream(
@@ -163,7 +166,18 @@ pub async fn stream(
                 continue;
             }
             loop {
-                match s.wake.recv().await {
+                // A named `ping` event, not a comment: pages cannot see
+                // comments, so they could not tell a quiet stream from a
+                // half-open one left behind by a locked phone (#465).
+                let next = match tokio::time::timeout(PING_EVERY, s.wake.recv()).await {
+                    Ok(r) => r,
+                    Err(_) => {
+                        s.pending
+                            .push_back(SseEvent::default().event("ping").data(""));
+                        break;
+                    }
+                };
+                match next {
                     Ok(id) if id == s.user_id => break,
                     Ok(_) => continue,
                     // Missed wakeups only mean we should look again.
