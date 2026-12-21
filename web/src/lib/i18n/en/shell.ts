@@ -29,6 +29,7 @@ export const shell = {
     generation: 'Generation',
     promptFormat: 'Prompt format',
     personas: 'Personas',
+    presets: 'Presets',
     search: 'Search',
     cleanup: 'Clean up',
     admin: 'Admin',

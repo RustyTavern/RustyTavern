@@ -13,6 +13,13 @@ How to import them is in [slash-commands.md](slash-commands.md).
 - Automatic triggers (run on startup, on a user or AI message, on chat change, on group member draft and the like) are stored with the entry and never acted on. Nothing in an imported set runs by itself.
 - Typing a command that is not built in sends nothing; the message box says which command it did not know.
 
+## Presets
+
+- Settings, Presets imports a preset file (sampler, instruct, context, system prompt, reasoning or chat completion); `import-st` brings in the preset folders. The kind is found from the file's fields, or picked by hand.
+- The file is kept whole, fields RustyTavern has no control for included, and "Export for SillyTavern" gives it back with your edits. Fields named like a password, API key or secret are left out on import.
+- Prompt sections in a chat completion preset are RustyTavern's own and are not in the export; the order and on/off state of the entries are, in SillyTavern's `prompt_order` for character id 100001 (or the first list when that one is missing).
+- The editor shows a preset's plain fields (text, numbers, switches). Nested fields other than the prompt list are kept and exported but not shown.
+
 ## Chat files (.jsonl)
 
 - "Also save my chats as SillyTavern .jsonl files" (Settings) writes a copy of each chat for tools that read SillyTavern chat files. The database stays the source of truth: files you edit in that folder are not read back.

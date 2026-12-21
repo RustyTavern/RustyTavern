@@ -10,9 +10,12 @@
 //! decided in `rt_prompt::lore::resolve_books`; this module only stores
 //! the attachments.
 
+use std::collections::BTreeMap;
+
+use rt_core::preset as keys;
 use rt_core::settings::Scope;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::error::{Result, StoreError};
@@ -545,24 +548,33 @@ pub struct PresetView {
     pub kind: String,
     pub name: String,
     pub rev: i64,
+    /// The section the preset is listed under; empty for none.
+    pub section: String,
     /// The source document for imported presets (e.g. a SillyTavern
     /// preset); RustyTavern's own presets keep their values as settings.
     pub data: Value,
+    /// RustyTavern's own layout for the preset (`layout/<name>` keys), kept
+    /// out of `data` so exports stay SillyTavern's format.
+    pub layout: Value,
 }
 
 pub fn list_presets(conn: &Connection, user_id: i64) -> Result<Vec<PresetView>> {
     let mut st = conn.prepare(
-        "SELECT id, kind, name, rev, data FROM presets WHERE user_id = ?1 AND deleted_at IS NULL
+        "SELECT id, kind, name, rev, data, section, layout FROM presets
+         WHERE user_id = ?1 AND deleted_at IS NULL
          ORDER BY kind, name COLLATE NOCASE",
     )?;
     let rows = st.query_map(params![user_id], |r| {
         let data: String = r.get(4)?;
+        let layout: String = r.get(6)?;
         Ok(PresetView {
             id: r.get(0)?,
             kind: r.get(1)?,
             name: r.get(2)?,
             rev: r.get(3)?,
+            section: r.get(5)?,
             data: serde_json::from_str(&data).unwrap_or(Value::Null),
+            layout: serde_json::from_str(&layout).unwrap_or_else(|_| json!({})),
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -582,7 +594,7 @@ fn emit_preset(conn: &Connection, user_id: i64, p: &PresetView, op: &str) -> Res
         "preset",
         &format!("preset/{}", p.id),
         Some(p.rev),
-        &json!({ "op": op, "preset": { "id": p.id, "kind": p.kind, "name": p.name, "rev": p.rev } }),
+        &json!({ "op": op, "preset": summary(p) }),
     )?;
     Ok(())
 }
@@ -639,6 +651,174 @@ pub fn rename_preset(
     )?;
     let p = preset(conn, user_id, id)?;
     emit_preset(conn, user_id, &p, "updated")?;
+    Ok(p)
+}
+
+fn summary(p: &PresetView) -> Value {
+    json!({ "id": p.id, "kind": p.kind, "name": p.name, "rev": p.rev, "section": p.section })
+}
+
+/// A preset with the revision of each key edited so far. A key missing
+/// from `revs` is at revision 0.
+#[derive(Debug, Clone, Serialize)]
+pub struct PresetDetail {
+    #[serde(flatten)]
+    pub preset: PresetView,
+    pub revs: BTreeMap<String, i64>,
+}
+
+pub fn preset_detail(conn: &Connection, user_id: i64, id: i64) -> Result<PresetDetail> {
+    let preset = preset(conn, user_id, id)?;
+    let mut st = conn.prepare("SELECT key, rev FROM preset_keys WHERE preset_id = ?1")?;
+    let revs = st
+        .query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(PresetDetail { preset, revs })
+}
+
+/// One edit to one key of a preset (see [`rt_core::preset`]).
+#[derive(Debug, Clone, Deserialize)]
+pub struct PresetChange {
+    pub key: String,
+    pub value: Value,
+    pub base_rev: i64,
+}
+
+/// Applies edits to a preset's keys, all or none. Each change carries the
+/// revision of its key the client saw; a stale one is a conflict that
+/// carries the current value, so the client can offer keep mine or take
+/// theirs. Returns the new revision of each key.
+pub fn edit_preset(
+    conn: &Connection,
+    user_id: i64,
+    id: i64,
+    changes: &[PresetChange],
+) -> Result<(PresetView, Vec<i64>)> {
+    if changes.is_empty() {
+        return Err(StoreError::Invalid("no changes to save".into()));
+    }
+    let cur = preset(conn, user_id, id)?;
+    let Value::Object(mut doc) = cur.data else {
+        return Err(StoreError::Invalid(format!(
+            "Preset {id} has no document to edit"
+        )));
+    };
+    let mut layout = cur.layout.as_object().cloned().unwrap_or_default();
+    let mut revs = Vec::with_capacity(changes.len());
+    let mut done = Vec::with_capacity(changes.len());
+    for c in changes {
+        let key = keys::parse_key(&c.key).map_err(|e| StoreError::Invalid(e.to_string()))?;
+        if c.value.to_string().len() > rt_core::settings::MAX_VALUE_BYTES {
+            return Err(StoreError::Invalid(format!(
+                "the value for {} is too large",
+                c.key
+            )));
+        }
+        let rev: i64 = conn
+            .query_row(
+                "SELECT rev FROM preset_keys WHERE preset_id = ?1 AND key = ?2",
+                params![id, c.key],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        sync::check_rev(
+            &format!("Preset {id} key {}", c.key),
+            c.base_rev,
+            rev,
+            || Some(json!({ "key": c.key, "value": keys::get(&doc, &layout, key), "rev": rev })),
+        )?;
+        keys::set(&mut doc, &mut layout, key, c.value.clone())
+            .map_err(|e| StoreError::Invalid(e.to_string()))?;
+        conn.execute(
+            "INSERT INTO preset_keys (preset_id, key, rev) VALUES (?1, ?2, ?3)
+             ON CONFLICT (preset_id, key) DO UPDATE SET rev = excluded.rev",
+            params![id, c.key, rev + 1],
+        )?;
+        revs.push(rev + 1);
+        done.push(json!({ "key": c.key, "value": c.value, "rev": rev + 1 }));
+    }
+    conn.execute(
+        "UPDATE presets SET data = ?2, layout = ?3, rev = rev + 1 WHERE id = ?1",
+        params![
+            id,
+            Value::Object(doc).to_string(),
+            Value::Object(layout).to_string()
+        ],
+    )?;
+    let p = preset(conn, user_id, id)?;
+    sync::emit(
+        conn,
+        user_id,
+        "preset",
+        &format!("preset/{id}"),
+        Some(p.rev),
+        &json!({ "op": "edited", "preset": summary(&p), "changes": done }),
+    )?;
+    Ok((p, revs))
+}
+
+/// Moves a preset into a section (empty for none).
+pub fn set_preset_section(
+    conn: &Connection,
+    user_id: i64,
+    id: i64,
+    base_rev: i64,
+    section: &str,
+) -> Result<PresetView> {
+    let cur = preset(conn, user_id, id)?;
+    sync::check_rev(&format!("Preset {id}"), base_rev, cur.rev, || None)?;
+    let section = section.trim();
+    if section.chars().count() > 200 {
+        return Err(StoreError::Invalid(
+            "a section name is at most 200 characters".into(),
+        ));
+    }
+    conn.execute(
+        "UPDATE presets SET section = ?2, rev = rev + 1 WHERE id = ?1",
+        params![id, section],
+    )?;
+    let p = preset(conn, user_id, id)?;
+    emit_preset(conn, user_id, &p, "updated")?;
+    Ok(p)
+}
+
+/// A SillyTavern preset file imported as a new preset. The document is kept
+/// whole, fields RustyTavern does not use included, so it exports back.
+pub fn import_preset(
+    conn: &Connection,
+    user_id: i64,
+    kind: &str,
+    name: &str,
+    section: &str,
+    data: &Value,
+) -> Result<PresetView> {
+    if !keys::KINDS.contains(&kind) {
+        return Err(StoreError::Invalid(format!(
+            "unknown preset kind {kind:?}; use one of {}",
+            keys::KINDS.join(", ")
+        )));
+    }
+    if !data.is_object() {
+        return Err(StoreError::Invalid(
+            "a preset file holds a JSON object".into(),
+        ));
+    }
+    let name = name_ok(name, "preset")?;
+    conn.execute(
+        "INSERT INTO presets (user_id, kind, name, data, section, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            user_id,
+            kind,
+            name,
+            data.to_string(),
+            section.trim(),
+            now_secs()
+        ],
+    )?;
+    let p = preset(conn, user_id, conn.last_insert_rowid())?;
+    emit_preset(conn, user_id, &p, "created")?;
     Ok(p)
 }
 

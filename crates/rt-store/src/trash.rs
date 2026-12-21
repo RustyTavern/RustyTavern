@@ -253,7 +253,10 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
                 params![id],
             )?;
         }
-        Kind::Group | Kind::Lorebook | Kind::Persona | Kind::Preset => {}
+        Kind::Preset => {
+            conn.execute("DELETE FROM preset_keys WHERE preset_id = ?1", params![id])?;
+        }
+        Kind::Group | Kind::Lorebook | Kind::Persona => {}
     }
     let scope = match kind {
         Kind::Chat => Some("chat"),
