@@ -37,7 +37,7 @@ Rust stable, edition 2024: tokio, axum, rusqlite (bundled, WAL, one writer task,
 **Integration branches.** A release theme (for 0.2: `0.2/memory`, `0.2/group-chat`, `0.2/polish`) collects its issues on one branch, which reaches `main` in one PR. When a brief names one:
 
 - Branch from it, run `scripts/sync-main --base <branch>`, and open the PR with that branch as its base. Never merge `main` into an issue branch.
-- The branch is not protected, so auto-merge may be refused. Then merge with a merge commit once every check on the PR has passed: `gh api -X PUT repos/RustyTavern/RustyTavern/pulls/<n>/merge -f merge_method=merge`. Never merge while a check is pending or red.
+- `0.2/*` requires the same checks as `main` but has no merge queue. Turn on auto-merge (merge commit). If it is refused, merge once every check on the PR has passed: `gh api -X PUT repos/RustyTavern/RustyTavern/pulls/<n>/merge -f merge_method=merge`.
 - Write `Part of #n`, not `Closes #n`: GitHub closes issues only on merges to `main`, so the theme's PR to `main` lists `Closes #n` for each.
 - Pull requests test on Linux only, so platform code is first built on Windows and macOS in the theme PR's merge queue.
 - Bring `main` in through a PR into the integration branch (`scripts/sync-main`, no `--base`), at least before the theme PR. Check that no migration from the two sides rebuilds the same table: the later rebuild would drop the other's columns.
