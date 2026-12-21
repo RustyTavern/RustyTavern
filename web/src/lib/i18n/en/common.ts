@@ -7,6 +7,7 @@ export const common = {
     cancel: 'Cancel',
     close: 'Close',
     collapse: 'Close full screen',
+    confirm: 'Confirm',
     delete: 'Delete',
     dismiss: 'Dismiss',
     edit: 'Edit',
@@ -16,7 +17,7 @@ export const common = {
     undo: 'Undo',
   },
   avatar: {
-    enlarge: 'Enlarge picture of {name}',
+    enlarge: 'Enlarge picture',
     openCard: 'Open the character card of {name}',
   },
   state: {

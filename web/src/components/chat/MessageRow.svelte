@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
   import ExpandBox from '../ui/ExpandBox.svelte';
+  import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { tick } from 'svelte';
   import { closable } from '../../lib/ui/back.svelte';
   import { app, errText } from '../../lib/app.svelte';
@@ -97,7 +98,7 @@
 
   async function del() {
     showActions = false;
-    if (confirm(isLast ? t('chat.message.delConfirm') : t('chat.message.delFromConfirm'))) {
+    if (await askConfirm(isLast ? t('chat.message.delConfirm') : t('chat.message.delFromConfirm'))) {
       const ids = await chat.deleteFrom(m);
       if (ids.length) {
         app.toast(t('chat.message.deleted', { count: ids.length }), 'info', { label: t('common.action.undo'), run: () => void chat.restoreMessages(ids) });

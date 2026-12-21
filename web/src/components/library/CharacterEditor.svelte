@@ -4,6 +4,7 @@
      version and older ones can be restored. -->
 <script lang="ts">
   import ExpandBox from '../ui/ExpandBox.svelte';
+  import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { t, type Key } from '../../lib/i18n/index.svelte';
@@ -272,7 +273,7 @@
 
   async function restore(versionId: number) {
     if (!view) return;
-    if (dirty && !confirm(t('library.editor.restoreConfirm'))) return;
+    if (dirty && !await askConfirm(t('library.editor.restoreConfirm'))) return;
     const body: RestoreVersion = { op_id: newOpId(), base_rev: view.rev, version_id: versionId };
     try {
       await http.post<Rev>(`/api/characters/${id}/restore`, body);
@@ -320,7 +321,7 @@
 
   async function trash() {
     const name = text(base, 'name') || t('library.editor.trashThis');
-    if (!confirm(t('library.editor.trashConfirm', { name }))) return;
+    if (!await askConfirm(t('library.editor.trashConfirm', { name }))) return;
     if (!view) return;
     const body: TrashTarget = { op_id: newOpId(), kind: 'character', id, base_rev: view.rev };
     try {

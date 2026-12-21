@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
   import LeaveDialog from './LeaveDialog.svelte';
+  import DialogHost from './DialogHost.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { app } from '../lib/app.svelte';
   import { queue } from '../lib/chat/generation.svelte';
@@ -173,6 +174,7 @@
   <Toasts />
   <Lightbox />
   <LeaveDialog />
+  <DialogHost />
 </div>
 
 <style>

@@ -5,6 +5,7 @@
      generations, and marks what changed since the one before (PRM-15). -->
 <script lang="ts">
   import ExpandBox from '../ui/ExpandBox.svelte';
+  import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { closable } from '../../lib/ui/back.svelte';
   import { onMount } from 'svelte';
   import { errText } from '../../lib/app.svelte';
@@ -106,10 +107,10 @@
       .catch(() => (sentList = []));
   });
 
-  function choose(value: string) {
+  async function choose(value: string) {
     const next = value === 'next' ? 'next' : Number(value);
     if (next === which) return;
-    if (edited !== null && !confirm(t('chat.prompt.switchConfirm'))) return;
+    if (edited !== null && !await askConfirm(t('chat.prompt.switchConfirm'))) return;
     which = next;
     if (view === 'text' && which !== 'next') view = 'parts';
     void load();
@@ -119,9 +120,9 @@
     return fmt.dateTime(seconds * 1000, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   }
 
-  function pick(k: GenerateKind) {
+  async function pick(k: GenerateKind) {
     if (k === kind) return;
-    if (edited !== null && !confirm(t('chat.prompt.switchConfirm'))) return;
+    if (edited !== null && !await askConfirm(t('chat.prompt.switchConfirm'))) return;
     kind = k;
     void load();
   }

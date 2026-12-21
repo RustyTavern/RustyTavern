@@ -5,6 +5,7 @@
      whole with its revision. -->
 <script lang="ts">
   import ExpandBox from '../ui/ExpandBox.svelte';
+  import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http, qs } from '../../lib/api/http';
@@ -143,7 +144,7 @@
   }
 
   async function removeCustom(name: string) {
-    if (!confirm(t('settings.promptFormat.deleteConfirm', { name }))) return;
+    if (!await askConfirm(t('settings.promptFormat.deleteConfirm', { name }))) return;
     const next = { ...custom };
     delete next[name];
     await user.set('instruct_templates', Object.keys(next).length ? next : null);

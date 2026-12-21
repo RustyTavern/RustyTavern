@@ -3,6 +3,7 @@
      character to a solo chat turns it into a group and keeps the history. -->
 <script lang="ts">
   import ExpandBox from '../ui/ExpandBox.svelte';
+  import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { closable } from '../../lib/ui/back.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
@@ -55,8 +56,8 @@
     });
   }
 
-  function remove(m: Member) {
-    if (!confirm(t('chat.members.removeConfirm', { name: m.name }))) return;
+  async function remove(m: Member) {
+    if (!await askConfirm(t('chat.members.removeConfirm', { name: m.name }))) return;
     void run(() => chat.member('remove', m.character_id));
   }
 

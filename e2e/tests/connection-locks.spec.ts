@@ -31,7 +31,7 @@ test.afterAll(async () => {
 
 async function openChat(page: import('@playwright/test').Page) {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: /Seed 000/ }).click();
+  await page.locator('.list .row').filter({ hasText: 'Seed 000' }).click();
   await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible();
 }
 

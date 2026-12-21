@@ -3,6 +3,7 @@
      account's settings; restoring one sets them back, and the settings it
      replaces are snapshotted first, so a restore can be undone too. -->
 <script lang="ts">
+  import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId } from '../../lib/api/http';
   import { around, fmt, t, type PlainKey } from '../../lib/i18n/index.svelte';
@@ -53,7 +54,7 @@
   }
 
   async function restore(s: Snapshot, undo = false) {
-    if (!undo && !confirm(t('admin.snapshots.confirmRestore', { when: when(s.created_at) }))) return;
+    if (!undo && !await askConfirm(t('admin.snapshots.confirmRestore', { when: when(s.created_at) }))) return;
     busy = true;
     try {
       const r = await http.post<{ kept: number; changed: number }>(`/api/settings/snapshots/${s.id}/restore`, { op_id: newOpId() });

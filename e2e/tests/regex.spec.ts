@@ -65,7 +65,7 @@ test('a script written with the test box changes what the user sends', async ({ 
   expect(saved).toMatchObject({ name: 'Cats to dogs', pattern: 'cat', flags: 'gi', on_input: true, on_output: false, prompt_only: false });
 
   // Send in a chat: the stored message is the replaced text.
-  await page.getByRole('button', { name: /Seed 000/ }).first().click();
+  await page.locator('.list .row').filter({ hasText: 'Seed 000' }).first().click();
   const box = page.getByRole('textbox', { name: 'Message' });
   await box.fill('My cat sleeps.');
   await page.locator('button.send').click();

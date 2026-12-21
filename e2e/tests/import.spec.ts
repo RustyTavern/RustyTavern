@@ -82,7 +82,7 @@ test('quick replies show in a chat; nothing ran during the import or on page loa
   expect(await count()).toBe(seeded.messages);
 
   await page.goto(server.url);
-  await page.getByRole('button', { name: /Seed 000/ }).click();
+  await page.locator('.list .row').filter({ hasText: 'Seed 000' }).click();
   await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Wave', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Go on', exact: true })).toBeVisible();
@@ -95,7 +95,7 @@ test('quick replies show in a chat; nothing ran during the import or on page loa
 test('pressing the script button that needs STscript runs nothing', async ({ page }) => {
   const count = async () => (await api.get<any[]>('/api/chats')).reduce((n, c) => n + c.message_count, 0);
   await page.goto(server.url);
-  await page.getByRole('button', { name: /Seed 000/ }).click();
+  await page.locator('.list .row').filter({ hasText: 'Seed 000' }).click();
   const dice = page.getByRole('button', { name: /Dice/ });
   // The button may be hidden instead of shown as not runnable (#347).
   if (await dice.count()) {
@@ -108,7 +108,7 @@ test('pressing the script button that needs STscript runs nothing', async ({ pag
 
 test('pressing a plain text button sends its text as written', async ({ page }) => {
   await page.goto(server.url);
-  await page.getByRole('button', { name: /Seed 000/ }).click();
+  await page.locator('.list .row').filter({ hasText: 'Seed 000' }).click();
   await page.getByRole('button', { name: 'Wave', exact: true }).click();
   // Markdown shows the asterisks as emphasis. Once on screen (#366).
   await expect(page.getByText('waves from the doorway', { exact: true })).toHaveCount(1);

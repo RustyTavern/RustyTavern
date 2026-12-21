@@ -3,6 +3,7 @@
      new chats; a chat can pick another from its own menu. -->
 <script lang="ts">
   import ExpandBox from '../ui/ExpandBox.svelte';
+  import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, CSRF_HEADER, http, newOpId, qs, responseError } from '../../lib/api/http';
@@ -85,7 +86,7 @@
   }
 
   async function remove(p: Persona) {
-    if (!confirm(t('settings.personas.trashConfirm', { name: p.name }))) return;
+    if (!await askConfirm(t('settings.personas.trashConfirm', { name: p.name }))) return;
     try {
       await http.post('/api/trash/delete', { op_id: newOpId(), kind: 'persona', id: p.id, base_rev: p.rev });
       if (editing?.id === p.id) editing = null;
