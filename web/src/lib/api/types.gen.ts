@@ -267,7 +267,12 @@ siblings: number, sibling_index: number,
  * Lore entries in the prompt of the active swipe. Absent when that was
  * not recorded (older replies, hand-written messages).
  */
-lore_count?: number, };
+lore_count?: number, 
+/**
+ * Earlier versions of the active swipe kept by edits. Absent when it
+ * was never edited.
+ */
+version_count?: number, };
 
 export type ChatView = { id: number, kind: ChatKind, group_id: number | null, title: string, rev: number, head_message_id: number | null, created_at: number, updated_at: number, members: Array<Member>, messages: Array<Message>, 
 /**
@@ -724,6 +729,18 @@ export type MessageLore = {
  * False for replies made before this was recorded.
  */
 recorded: boolean, entries: Array<LoreUse>, };
+
+export type MessageVersion = { id: number, kind: VersionKind, content: string, 
+/**
+ * When an edit replaced it.
+ */
+replaced_at: number, };
+
+export type VersionKind = "text" | "reasoning";
+
+export type MessageVersions = { swipe: number, versions: Array<MessageVersion>, };
+
+export type RestoreMessageVersion = { op_id: string, base_rev: number, };
 
 export type SegmentChange = "same" | "added" | "removed" | "changed";
 

@@ -11,6 +11,7 @@
   import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
   import LiveTextarea from './LiveTextarea.svelte';
   import LoreUsed from './LoreUsed.svelte';
+  import MessageVersions from './MessageVersions.svelte';
   import MessageActions from './MessageActions.svelte';
   import MessageBody from './MessageBody.svelte';
   import MessageImages from './MessageImages.svelte';
@@ -45,6 +46,7 @@
   let saving = $state(false);
   let showActions = $state(false);
   let showLore = $state(false);
+  let showVersions = $state(false);
 
   let draftLoaded = false;
   let editEl = $state<HTMLElement>();
@@ -189,6 +191,9 @@
           {t('chat.message.lore', { count: m.lore_count })}
         </button>
       {/if}
+      {#if m.version_count}
+        <button class="tag edited" aria-expanded={showVersions} title={t('chat.message.editedHint')} onclick={() => (showVersions = !showVersions)}>{t('chat.message.edited')}</button>
+      {/if}
       {#if m.siblings > 1}
         <span class="nav" title={t('chat.branches.title')}>
           <button class="icon" aria-label={t('chat.message.branchPrevious')} disabled={m.sibling_index === 0} onclick={() => chat.switchBranch(m, -1)}>⟨</button>
@@ -221,6 +226,7 @@
       </div>
     {/if}
     {#if showLore}<LoreUsed {m} />{/if}
+    {#if showVersions && m.version_count && !editing}<MessageVersions {m} {chat} />{/if}
     {#if reasoning}<Reasoning text={reasoning} streaming={streaming && !text} />{/if}
     {#if editing}
       <div class="edit" bind:this={editEl}>
@@ -263,8 +269,8 @@
   .tag { font-size: 11px; padding: 0 6px; border-radius: 6px; background: var(--panel-2); color: var(--muted); }
   .tag.warn { color: var(--quote); }
   .tag.err { color: var(--danger); }
-  .tag.lore { border: none; cursor: pointer; font-style: normal; line-height: inherit; padding: 0 6px; min-height: 0; }
-  .tag.lore:hover, .tag.lore[aria-expanded='true'] { color: var(--text); }
+  .tag.lore, .tag.edited { border: none; cursor: pointer; font-style: normal; line-height: inherit; padding: 0 6px; min-height: 0; }
+  .tag.lore:hover, .tag.lore[aria-expanded='true'], .tag.edited:hover, .tag.edited[aria-expanded='true'] { color: var(--text); }
   .nav { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; }
   .spacer { flex: 1; }
   .swipes { display: flex; align-items: center; gap: 4px; justify-content: flex-end; font-size: 13px; }
