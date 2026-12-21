@@ -7,6 +7,19 @@
   import RangeField from '../ui/RangeField.svelte';
   import { around, t } from '../../lib/i18n/index.svelte';
 
+  import type { TabTarget } from '../../lib/api/types';
+
+  /** Settings pages open beside this one; Ctrl+click or middle-click opens a tab. */
+  function beside(kind: TabTarget['kind']) {
+    const target = { kind } as TabTarget;
+    return {
+      onclick: (e: MouseEvent) => void app.openSettingsPage(target, e),
+      onauxclick: (e: MouseEvent) => {
+        if (e.button === 1) void app.openSettingsPage(target, e);
+      },
+    };
+  }
+
   const FONT_KEY = 'rt.chat_font_size';
   let fontSize = $state(Number(localStorage.getItem(FONT_KEY)) || 15);
 
@@ -80,8 +93,8 @@
     <h2>{t('settings.page.connections.title')}</h2>
     <p class="muted">{t('settings.page.connections.about')}</p>
     <div class="row">
-      <button onclick={() => app.open({ kind: 'connections' })}>{t('settings.page.connections.open')}</button>
-      <button onclick={() => app.open({ kind: 'endpoints' })}>{t('settings.page.connections.endpoints')}</button>
+      <button {...beside('connections')}>{t('settings.page.connections.open')}</button>
+      <button {...beside('endpoints')}>{t('settings.page.connections.endpoints')}</button>
     </div>
   </section>
 
@@ -89,12 +102,12 @@
     <h2>{t('settings.page.writing.title')}</h2>
     <p class="muted">{t('settings.page.writing.about')}</p>
     <div class="row">
-      <button onclick={() => app.open({ kind: 'generation' })}>{t('settings.page.writing.generation')}</button>
-      <button onclick={() => app.open({ kind: 'presets' })}>{t('settings.page.writing.presets')}</button>
-      <button onclick={() => app.open({ kind: 'prompt_format' })}>{t('settings.page.writing.promptFormat')}</button>
-      <button onclick={() => app.open({ kind: 'world_info' })}>{t('settings.page.writing.worldInfo')}</button>
-      <button onclick={() => app.open({ kind: 'personas' })}>{t('settings.page.writing.personas')}</button>
-      <button onclick={() => app.open({ kind: 'regex' })}>{t('settings.page.writing.regex')}</button>
+      <button {...beside('generation')}>{t('settings.page.writing.generation')}</button>
+      <button {...beside('presets')}>{t('settings.page.writing.presets')}</button>
+      <button {...beside('prompt_format')}>{t('settings.page.writing.promptFormat')}</button>
+      <button {...beside('world_info')}>{t('settings.page.writing.worldInfo')}</button>
+      <button {...beside('personas')}>{t('settings.page.writing.personas')}</button>
+      <button {...beside('regex')}>{t('settings.page.writing.regex')}</button>
     </div>
   </section>
 
@@ -105,7 +118,7 @@
       {t('settings.page.search.meaning')}
     </label>
     <p class="muted">{t('settings.page.search.about')}</p>
-    <div class="row"><button onclick={() => app.open({ kind: 'search' })}>{t('settings.page.search.open')}</button><span class="muted">{t('settings.page.search.progress')}</span></div>
+    <div class="row"><button {...beside('search')}>{t('settings.page.search.open')}</button><span class="muted">{t('settings.page.search.progress')}</span></div>
   </section>
 
   <section>
@@ -131,7 +144,7 @@
       {checkEvery[1]}
     </label>
     <p class="muted">{t('settings.page.library.checkAbout')}</p>
-    <div class="row"><button onclick={() => app.open({ kind: 'cleanup' })}>{t('settings.page.library.cleanup')}</button></div>
+    <div class="row"><button {...beside('cleanup')}>{t('settings.page.library.cleanup')}</button></div>
     <p class="muted">{t('settings.page.library.cleanupAbout')}</p>
   </section>
 
@@ -142,7 +155,7 @@
   {#if app.me?.admin}
     <section>
       <h2>{t('settings.page.server.title')}</h2>
-      <div class="row"><button onclick={() => app.open({ kind: 'admin' })}>{t('settings.page.server.admin')}</button></div>
+      <div class="row"><button {...beside('admin')}>{t('settings.page.server.admin')}</button></div>
       <p class="muted">{t('settings.page.server.about')}</p>
     </section>
   {/if}
@@ -151,7 +164,7 @@
     <h2>{t('settings.page.account.title')}</h2>
     <p>{signedIn[0]}<b>{app.me?.handle}</b>{signedIn[1]}</p>
     <div class="row">
-      <button onclick={() => app.open({ kind: 'devices' })}>{t('settings.page.account.devices')}</button>
+      <button {...beside('devices')}>{t('settings.page.account.devices')}</button>
       <button onclick={() => app.logout()}>{t('settings.page.account.logOut')}</button>
     </div>
     <p class="muted">{t('settings.page.account.about')}</p>

@@ -22,6 +22,7 @@ import type {
   SettingEvent,
   SetResult,
   SetSettings,
+  Pane,
   TabSet,
   TabTarget,
 } from './api/types';
@@ -46,6 +47,22 @@ export type Phase = 'starting' | 'login' | 'ready' | 'offline';
 export type TabMode = 'in_app' | 'browser';
 
 const TABS_KEY = 'rt.tabs';
+/** The side pane's width in pixels, saved per device under its own key. */
+const SIDE_WIDTH_KEY = 'rt.split.side_width';
+
+/** Two panes fit from about this width (ARCHITECTURE.md 13.1). */
+export const WIDE_QUERY = '(min-width: 1100px)';
+
+/** Ctrl+click or middle-click: open as a normal tab instead of beside. */
+export function wantsNewTab(e: MouseEvent): boolean {
+  return e.ctrlKey || e.metaKey || e.button === 1;
+}
+
+/** The pane a click happened in, from the `data-pane` the shell puts on each pane. */
+export function paneOf(e: MouseEvent): Pane {
+  const el = e.currentTarget instanceof Element ? e.currentTarget : e.target instanceof Element ? e.target : null;
+  return (el?.closest('[data-pane]') as HTMLElement | null)?.dataset.pane === 'side' ? 'side' : 'main';
+}
 const DEVICE_KEY = 'rt.device';
 
 function deviceId(): string {
@@ -76,8 +93,23 @@ class App {
   pendingOps = $state(0);
   /** Set when the page shows a single chat in browser-tab mode. */
   soloTarget = $state<TabTarget | null>(null);
+  /** The page in the side pane next to `soloTarget` in browser-tab mode. */
+  soloSide = $state<TabTarget | null>(null);
+  /** Which of the two solo panes has the focus. */
+  soloFocused = $state<Pane>('main');
   /** A phone is showing the chat list instead of the open tab. */
   listShown = $state(false);
+  /** The window is wide enough for two panes (set by the shell). */
+  wide = $state(typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(WIDE_QUERY).matches);
+  /** Side pane width in pixels. */
+  sideWidth = $state(Number(globalThis.localStorage?.getItem(SIDE_WIDTH_KEY)) || 480);
+  /**
+   * On a narrow screen, a settings page opened over another view: back
+   * closes `page` and returns to `from`.
+   */
+  over = $state<{ page: string; from: TabTarget } | null>(null);
+  /** The tab being dragged in the tab bar, so the panes can take a drop. */
+  dragTab = $state<number | null>(null);
   private events: EventClient | undefined;
   private toastSeq = 0;
 
@@ -85,8 +117,16 @@ class App {
     return this.userSettings['ui.tab_mode']?.value === 'browser' ? 'browser' : 'in_app';
   }
 
+  /** The focused pane's target: what tab actions act on. */
   get active(): TabTarget | undefined {
-    return this.soloTarget ?? tabs.activeTarget(this.tabSet);
+    if (this.soloTarget) return this.soloFocused === 'side' && this.soloSide && this.wide ? this.soloSide : this.soloTarget;
+    return tabs.focusedTarget(this.tabSet);
+  }
+
+  /** What each pane shows on screen now; the side pane only on wide screens. */
+  get shown(): { main: TabTarget | undefined; side: TabTarget | undefined } {
+    if (this.soloTarget) return { main: this.soloTarget, side: this.wide ? (this.soloSide ?? undefined) : undefined };
+    return { main: tabs.activeTarget(this.tabSet), side: this.wide ? tabs.sideTarget(this.tabSet) : undefined };
   }
 
   async start(): Promise<void> {
@@ -375,8 +415,9 @@ class App {
 
   /** The chat is on screen in this page right now. */
   lookingAt(chatId: number): boolean {
-    const a = this.active;
-    return unread.pageVisible && !this.listShown && a?.kind === 'chat' && a.id === chatId;
+    const { main, side } = this.shown;
+    const is = (a: TabTarget | undefined) => a?.kind === 'chat' && a.id === chatId;
+    return unread.pageVisible && !this.listShown && (is(main) || is(side));
   }
 
   /** A reply you are not looking at: mark it unread and tell you (GEN-08). */
@@ -437,7 +478,7 @@ class App {
     }
     try {
       const raw = localStorage.getItem(TABS_KEY);
-      if (raw) this.tabSet = JSON.parse(raw) as TabSet;
+      if (raw) this.tabSet = tabs.normalize(JSON.parse(raw) as TabSet);
     } catch {
       this.tabSet = tabs.emptyTabs();
     }
@@ -468,6 +509,125 @@ class App {
   focus(idx: number): void {
     tabs.focus(this.tabSet, idx);
     this.saveTabs();
+  }
+
+  // ---- split view (ARCHITECTURE.md 13.1) -----------------------------------
+
+  focusPane(pane: Pane): void {
+    if (this.soloTarget) {
+      this.soloFocused = pane === 'side' && this.soloSide ? 'side' : 'main';
+      return;
+    }
+    if (this.tabSet.focused === pane) return;
+    tabs.focusPane(this.tabSet, pane);
+    this.saveTabs();
+  }
+
+  /** Docks an open tab in the side pane. */
+  dock(idx: number): void {
+    tabs.dock(this.tabSet, idx);
+    this.saveTabs();
+  }
+
+  openBeside(target: TabTarget): void {
+    tabs.openBeside(this.tabSet, target);
+    if (target.kind === 'chat') chatState(target.id);
+    this.saveTabs();
+  }
+
+  undock(): void {
+    if (this.soloTarget) {
+      this.soloSide = null;
+      this.soloFocused = 'main';
+      return;
+    }
+    if (this.tabSet.side === null) return;
+    tabs.undock(this.tabSet);
+    this.saveTabs();
+  }
+
+  /** Closes the side pane's page, for layouts without a tab bar. */
+  async closeSide(): Promise<void> {
+    if (this.soloTarget) {
+      const old = this.soloSide;
+      if (old && !(await this.guards.mayLeave(tabs.tabKey(old), (w) => this.askLeave(w)))) return;
+      this.soloSide = null;
+      this.soloFocused = 'main';
+      return;
+    }
+    if (this.tabSet.side !== null) await this.close(this.tabSet.side);
+  }
+
+  swap(): void {
+    if (this.soloTarget) return;
+    tabs.swap(this.tabSet);
+    this.saveTabs();
+  }
+
+  setSideWidth(px: number): void {
+    this.sideWidth = Math.round(px);
+    localStorage.setItem(SIDE_WIDTH_KEY, String(this.sideWidth));
+  }
+
+  /**
+   * A button on the Settings page (or a page reached from it) opens its page
+   * beside the current tab, reusing the side pane when it already shows a
+   * settings page. Ctrl+click or middle-click opens a normal tab. On narrow
+   * screens the page opens over the current view and back returns.
+   */
+  async openSettingsPage(target: TabTarget, e?: MouseEvent): Promise<void> {
+    if (e && wantsNewTab(e)) {
+      e.preventDefault();
+      this.open(target);
+      return;
+    }
+    const from = e ? paneOf(e) : 'main';
+    if (!this.wide) {
+      const was = this.active;
+      this.open(target);
+      if (was && tabs.tabKey(was) !== tabs.tabKey(target)) this.over = { page: tabs.tabKey(target), from: was };
+      return;
+    }
+    if (this.soloTarget) {
+      const old = this.soloSide;
+      if (old && tabs.tabKey(old) !== tabs.tabKey(target) && !(await this.guards.mayLeave(tabs.tabKey(old), (w) => this.askLeave(w)))) return;
+      this.soloSide = target;
+      this.soloFocused = 'side';
+      return;
+    }
+    const s = this.tabSet;
+    // The pane next to the one the button is in.
+    const otherIdx = from === 'side' ? s.active : s.side;
+    const other = otherIdx === null ? undefined : s.tabs[otherIdx];
+    if (otherIdx !== null && other && tabs.isSettingsPage(other)) {
+      if (tabs.tabKey(other) !== tabs.tabKey(target) && !(await this.guards.mayLeave(tabs.tabKey(other), (w) => this.askLeave(w)))) return;
+      // The question may have taken a while: find the tab again.
+      const now = s.tabs.findIndex((x) => tabs.tabKey(x) === tabs.tabKey(other));
+      if (now >= 0 && (now === s.active || now === s.side)) tabs.replace(s, now, target);
+      else if (from === 'side') tabs.openMain(s, target);
+      else tabs.openBeside(s, target);
+    } else if (from === 'side') {
+      tabs.openMain(s, target);
+    } else {
+      tabs.openBeside(s, target);
+    }
+    this.saveTabs();
+  }
+
+  /** Back from a settings page opened over another view on a narrow screen. */
+  async closeOver(): Promise<void> {
+    const o = this.over;
+    if (!o) return;
+    this.over = null;
+    if (this.soloTarget) {
+      if (!(await this.guards.mayLeave(o.page, (w) => this.askLeave(w)))) return;
+      this.soloTarget = o.from;
+      return;
+    }
+    const idx = this.tabSet.tabs.findIndex((x) => tabs.tabKey(x) === o.page);
+    if (idx >= 0) await this.close(idx);
+    const back = this.tabSet.tabs.findIndex((x) => tabs.tabKey(x) === tabs.tabKey(o.from));
+    if (back >= 0 && !this.tabSet.tabs.some((x) => tabs.tabKey(x) === o.page)) this.focus(back);
   }
 
   /** Editors with unsaved changes, by tab key. */
@@ -504,7 +664,7 @@ class App {
   async closeAll(): Promise<void> {
     while (this.tabSet.tabs.length) {
       const before = this.tabSet.tabs.length;
-      await this.close(this.tabSet.active ?? 0);
+      await this.close(tabs.focusedIndex(this.tabSet) ?? 0);
       if (this.tabSet.tabs.length >= before) return;
     }
   }
