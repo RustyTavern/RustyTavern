@@ -26,6 +26,7 @@ fn render() -> String {
         Event, Since,
         Entry, ScopeView, Resolved, SettingChange, SetSettings, SetResult, SettingEvent,
         QuickReply, ImportQuickReplies, QuickRepliesImported,
+        RegexScript, RegexSkipped, RegexTest, RegexTestResult, ImportRegex, RegexImported, CardRegexScript, CardRegexScripts, AllowCardRegex,
         TrashKind, TrashItem, TrashTarget,
         Approval, ApproveEndpoint, RevokeEndpoint,
         Device, Reach, DeviceList, PairingCode, ClaimPairing, RevokeDevice, DeviceEvent,

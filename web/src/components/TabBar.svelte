@@ -24,6 +24,7 @@
     generation: 'shell.page.generation',
     prompt_format: 'shell.page.promptFormat',
     personas: 'shell.page.personas',
+    regex: 'shell.page.regex',
     search: 'shell.page.search',
     cleanup: 'shell.page.cleanup',
     admin: 'shell.page.admin',

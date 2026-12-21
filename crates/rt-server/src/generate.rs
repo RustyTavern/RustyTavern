@@ -180,6 +180,10 @@ struct Job {
     /// The lore entries in the prompt; `None` when the prompt was edited by
     /// hand, since nothing says which entries the edit kept.
     lore: Option<Vec<LoreUse>>,
+    /// The regex scripts for this chat, run on the reply when it ends.
+    scripts: Vec<rt_prompt::scripts::Keyed>,
+    /// Prompt-only scripts that were stopped while the prompt was built.
+    regex_skipped: Vec<rt_prompt::scripts::Skipped>,
 }
 
 impl Job {
@@ -213,6 +217,7 @@ impl Job {
             messages: self.built.messages.clone(),
             body: self.body(),
             lore: self.lore.clone().unwrap_or_default(),
+            regex_skipped: self.regex_skipped.clone(),
         }
         .redacted(self.target.key.as_deref())
     }
@@ -256,7 +261,8 @@ async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
     }
     // The request is stored in the write that marks the job running, so
     // the inspector can show what was sent even after a crash mid-reply.
-    let sent = serde_json::to_vec(&job.sent(g.connection_id)).unwrap_or_default();
+    let sent_view = job.sent(g.connection_id);
+    let sent = serde_json::to_vec(&sent_view).unwrap_or_default();
     match state
         .store
         .write(Durability::Full, move |tx| {
@@ -333,7 +339,48 @@ async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
             }
         }
     };
-    let text = tidy(&g, &output);
+    let mut text = tidy(&g, &output);
+    // Output scripts change the stored reply, so they run on the final
+    // text before it is saved (PRM-07). An impersonated reply is the
+    // user's words, so input scripts run on it instead.
+    let target = if g.kind == GenKind::Impersonate {
+        rt_prompt::scripts::Target::Input
+    } else {
+        rt_prompt::scripts::Target::Output
+    };
+    let stage = rt_prompt::scripts::Stage::Stored;
+    if !text.is_empty() && job.scripts.iter().any(|k| k.script.runs(target, stage)) {
+        let scripts = job.scripts.clone();
+        let raw = text.clone();
+        if let Ok(out) = tokio::task::spawn_blocking(move || {
+            rt_prompt::scripts::run(
+                &scripts,
+                target,
+                stage,
+                &raw,
+                &rt_prompt::scripts::Budget::default(),
+            )
+        })
+        .await
+        {
+            text = out.text;
+            if !out.skipped.is_empty() {
+                crate::scripts::log_skipped(&out.skipped, "output");
+                // The inspector shows which scripts were stopped.
+                let mut s = sent_view;
+                s.regex_skipped.extend(out.skipped);
+                if let Ok(bytes) = serde_json::to_vec(&s) {
+                    let saved = state
+                        .store
+                        .write(Durability::Normal, move |tx| gens::save_request(tx, id, &bytes))
+                        .await;
+                    if let Err(e) = saved {
+                        tracing::warn!(error = %e, id, "could not record skipped regex scripts");
+                    }
+                }
+            }
+        }
+    }
     end(state, id, outcome.0, &text, outcome.1.as_deref()).await;
 }
 
@@ -416,6 +463,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         books,
         others,
         (vars, globals),
+        scripts,
     ) = state
         .store
         .read(move |c| {
@@ -488,6 +536,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
                     "global_variables",
                 )?),
             );
+            let scripts = crate::scripts::load(c, gc.user_id, speaker.map(|s| s.0))?;
             Ok((
                 conn_view,
                 user,
@@ -498,6 +547,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
                 books,
                 others,
                 vars,
+                scripts,
             ))
         })
         .await?;
@@ -529,19 +579,43 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         .as_ref()
         .map_or(personas::FALLBACK_NAME.to_string(), |p| p.name.clone());
 
+    // Prompt-only scripts change the copy of the history sent to the
+    // model; stored messages stay as they are (PRM-07).
+    let mut prompt_scripts =
+        rt_prompt::scripts::Prepared::new(&scripts, rt_prompt::scripts::Stage::Prompt);
+    let budget = rt_prompt::scripts::Budget::default();
     let turns: Vec<Turn> = history
         .iter()
         .filter(|h| !h.hidden)
-        .map(|h| Turn {
-            role: match h.author_kind.as_str() {
+        .map(|h| {
+            let role = match h.author_kind.as_str() {
                 "user" => Role::User,
                 "character" => Role::Character,
                 _ => Role::System,
-            },
-            name: h.name.clone(),
-            text: h.text.clone(),
+            };
+            let target = match role {
+                Role::User => Some(rt_prompt::scripts::Target::Input),
+                Role::Character => Some(rt_prompt::scripts::Target::Output),
+                Role::System => None,
+            };
+            let text = match target {
+                Some(t) if !prompt_scripts.is_empty() => prompt_scripts.apply(
+                    t,
+                    rt_prompt::scripts::Stage::Prompt,
+                    &h.text,
+                    &budget,
+                ),
+                _ => h.text.clone(),
+            };
+            Turn {
+                role,
+                name: h.name.clone(),
+                text,
+            }
         })
         .collect();
+    let regex_skipped = std::mem::take(&mut prompt_scripts.skipped);
+    crate::scripts::log_skipped(&regex_skipped, "the prompt");
     // For continue, the history ends at the message's parent and the
     // message's own text comes back as the reply start (`prefix`).
     let reply = match g.kind {
@@ -746,6 +820,8 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         },
         built,
         lore,
+        scripts,
+        regex_skipped,
     })
 }
 
@@ -1071,6 +1147,9 @@ pub struct Preview {
     pub previous_generation_id: Option<i64>,
     /// The lore entries in this prompt and why each one fired (PRM-08).
     pub lore: Vec<LoreUse>,
+    /// Regex scripts stopped by their bound (PRM-07).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub regex_skipped: Vec<rt_prompt::scripts::Skipped>,
 }
 
 impl Preview {
@@ -1096,6 +1175,7 @@ impl Preview {
             diff,
             previous_generation_id,
             lore: sent.lore,
+            regex_skipped: sent.regex_skipped,
         })
     }
 }

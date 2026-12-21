@@ -58,6 +58,10 @@ pub struct Sent {
     /// lore was recorded.
     #[serde(default)]
     pub lore: Vec<LoreUse>,
+    /// Regex scripts that were stopped by their bound, on the prompt or on
+    /// the reply.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regex_skipped: Vec<rt_prompt::scripts::Skipped>,
 }
 
 impl Sent {

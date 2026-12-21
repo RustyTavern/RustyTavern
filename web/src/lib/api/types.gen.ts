@@ -104,6 +104,66 @@ export type QuickRepliesImported = { name: string, imported: number, unchanged: 
  */
 commands: number, skipped: Array<string>, };
 
+export type RegexScript = { name: string, pattern: string, 
+/**
+ * `g` every match, `i` ignore case, `m` multi-line, `s` dot matches
+ * newline, `u` accepted.
+ */
+flags: string, replacement: string, 
+/**
+ * Strings removed from the match before it goes into the replacement.
+ */
+trim?: Array<string>, on_input: boolean, on_output: boolean, prompt_only: boolean, enabled: boolean, order: number, 
+/**
+ * `st` from SillyTavern settings, `card` from a character card.
+ */
+origin?: string, 
+/**
+ * SillyTavern fields with no equivalent here. Kept for export.
+ */
+st?: Record<string, unknown>, };
+
+export type RegexSkipped = { key: string, name: string, reason: string, };
+
+export type RegexTest = { pattern: string, flags: string, replacement: string, trim: Array<string>, text: string, };
+
+export type RegexTestResult = { text?: string, error?: string, };
+
+export type ImportRegex = { op_id: string, scope: string, 
+/**
+ * One SillyTavern script, a list, or SillyTavern's `settings.json`.
+ */
+scripts: unknown, };
+
+export type RegexImported = { imported: number, unchanged: number, skipped: Array<string>, };
+
+export type CardRegexScript = { key: string, 
+/**
+ * Already allowed and among the character's scripts.
+ */
+added: boolean, name: string, pattern: string, 
+/**
+ * `g` every match, `i` ignore case, `m` multi-line, `s` dot matches
+ * newline, `u` accepted.
+ */
+flags: string, replacement: string, 
+/**
+ * Strings removed from the match before it goes into the replacement.
+ */
+trim?: Array<string>, on_input: boolean, on_output: boolean, prompt_only: boolean, enabled: boolean, order: number, 
+/**
+ * `st` from SillyTavern settings, `card` from a character card.
+ */
+origin?: string, 
+/**
+ * SillyTavern fields with no equivalent here. Kept for export.
+ */
+st?: Record<string, unknown>, };
+
+export type CardRegexScripts = { scripts: Array<CardRegexScript>, skipped: Array<string>, };
+
+export type AllowCardRegex = { op_id: string, };
+
 export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "persona" | "preset" | "connection";
 
 export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };
@@ -540,7 +600,11 @@ previous_generation_id: number | null,
 /**
  * The lore entries in this prompt and why each one fired.
  */
-lore: Array<LoreUse>, };
+lore: Array<LoreUse>, 
+/**
+ * Regex scripts stopped by their bound, on the prompt or the reply.
+ */
+regex_skipped?: Array<RegexSkipped>, };
 
 export type LoreWhy = "keyword" | "constant" | "recursion";
 
@@ -602,7 +666,7 @@ sent_at: number, request: PromptPreview, };
 
 export type Typing = { name: string, active: boolean, };
 
-export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" };
+export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" };
 
 export type TabSet = { tabs: Array<TabTarget>, 
 /**

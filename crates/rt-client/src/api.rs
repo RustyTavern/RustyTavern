@@ -205,6 +205,118 @@ pub struct QuickRepliesImported {
     pub skipped: Vec<String>,
 }
 
+/// One regex script (PRM-07), the value of a `regex_script.<id>` settings
+/// key in the `user` scope (global) or a `character:<id>` scope.
+///
+/// `on_input` and `on_output` without `prompt_only` change stored text:
+/// the user's message before it is saved, the model's reply when it ends.
+/// With `prompt_only`, only the copy of the history sent to the model is
+/// changed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct RegexScript {
+    #[serde(default)]
+    pub name: String,
+    pub pattern: String,
+    /// `g` every match, `i` ignore case, `m` multi-line, `s` dot matches
+    /// newline, `u` accepted.
+    #[serde(default)]
+    pub flags: String,
+    #[serde(default)]
+    pub replacement: String,
+    /// Strings removed from the match before it goes into the replacement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub trim: Option<Vec<String>>,
+    #[serde(default)]
+    pub on_input: bool,
+    #[serde(default)]
+    pub on_output: bool,
+    #[serde(default)]
+    pub prompt_only: bool,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub order: i64,
+    /// `st` from SillyTavern settings, `card` from a character card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub origin: Option<String>,
+    /// SillyTavern fields with no equivalent here. Kept for export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "Record<string, unknown>")]
+    pub st: Option<Value>,
+}
+
+/// A script that was stopped by its bound and left the text as it was.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct RegexSkipped {
+    pub key: String,
+    pub name: String,
+    pub reason: String,
+}
+
+/// `POST /api/regex/test`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct RegexTest {
+    pub pattern: String,
+    pub flags: String,
+    pub replacement: String,
+    #[serde(default)]
+    pub trim: Vec<String>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct RegexTestResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+}
+
+/// `POST /api/regex/import`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ImportRegex {
+    pub op_id: String,
+    pub scope: Scope,
+    /// One SillyTavern script, a list, or SillyTavern's `settings.json`.
+    #[ts(type = "unknown")]
+    pub scripts: Value,
+}
+
+/// The answer to an import or to allowing a card's scripts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct RegexImported {
+    pub imported: usize,
+    pub unchanged: usize,
+    pub skipped: Vec<String>,
+}
+
+/// One script embedded in a card.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CardRegexScript {
+    pub key: String,
+    #[serde(flatten)]
+    pub script: RegexScript,
+    /// Already allowed and among the character's scripts.
+    pub added: bool,
+}
+
+/// `GET /api/regex/card/{character_id}`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CardRegexScripts {
+    pub scripts: Vec<CardRegexScript>,
+    pub skipped: Vec<String>,
+}
+
+/// `POST /api/regex/card/{character_id}/allow`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct AllowCardRegex {
+    pub op_id: String,
+}
+
 // ---- trash ----------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1208,6 +1320,10 @@ pub struct PromptPreview {
     /// The lore entries in this prompt and why each one fired.
     #[serde(default)]
     pub lore: Vec<LoreUse>,
+    /// Regex scripts stopped by their bound, on the prompt or the reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub regex_skipped: Option<Vec<RegexSkipped>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
