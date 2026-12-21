@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import ExpandBox from '../ui/ExpandBox.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { tick } from 'svelte';
   import { closable } from '../../lib/ui/back.svelte';
@@ -155,7 +156,7 @@
     {#if reasoning}<Reasoning text={reasoning} streaming={streaming && !text} />{/if}
     {#if editing}
       <div class="edit" bind:this={editEl}>
-        <LiveTextarea bind:value={draft} maxRows={16} label={t('chat.message.editLabel')} oninput={(v) => saveDraft(`edit:${m.id}`, v)} />
+        <ExpandBox label={t('chat.message.editLabel')} placement="beside"><LiveTextarea bind:value={draft} maxRows={16} label={t('chat.message.editLabel')} oninput={(v) => saveDraft(`edit:${m.id}`, v)} /></ExpandBox>
         <div class="edit-actions">
           <button onclick={cancel} disabled={saving}>{t('common.action.cancel')}</button>
           <button class="primary" onclick={save} disabled={saving}>{saving ? t('common.state.saving') : t('common.action.save')}</button>

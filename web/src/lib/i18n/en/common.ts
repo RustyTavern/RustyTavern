@@ -6,10 +6,12 @@ export const common = {
   action: {
     cancel: 'Cancel',
     close: 'Close',
+    collapse: 'Close full screen',
     confirm: 'Confirm',
     delete: 'Delete',
     dismiss: 'Dismiss',
     edit: 'Edit',
+    expand: 'Open {name} full screen',
     retry: 'Try again',
     save: 'Save',
     undo: 'Undo',

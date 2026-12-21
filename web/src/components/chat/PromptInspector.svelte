@@ -4,6 +4,7 @@
      shows the requests the chat already sent, read from the stored
      generations, and marks what changed since the one before (PRM-15). -->
 <script lang="ts">
+  import ExpandBox from '../ui/ExpandBox.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { closable } from '../../lib/ui/back.svelte';
   import { onMount } from 'svelte';
@@ -226,11 +227,11 @@
         {:else if view === 'text' && which !== 'next'}
           <pre>{preview.prompt}</pre>
         {:else if view === 'text'}
-          <textarea
+          <ExpandBox label={t('chat.prompt.text')}><textarea
             aria-label={t('chat.prompt.text')}
             value={edited ?? preview.prompt}
             oninput={(e) => (edited = e.currentTarget.value === preview?.prompt ? null : e.currentTarget.value)}
-          ></textarea>
+          ></textarea></ExpandBox>
           {#if edited !== null}<button class="link" onclick={() => (edited = null)}>{t('chat.prompt.undoEdits')}</button>{/if}
         {:else}
           <pre>{JSON.stringify(preview.body, null, 2)}</pre>

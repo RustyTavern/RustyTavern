@@ -145,6 +145,7 @@ export const chat = {
   },
   composer: {
     commands: 'Commands',
+    label: 'Message',
     noMatch: 'No command starts with {text}. Type /help to see them all.',
     more: 'More actions',
     continue: 'Continue the last reply',

@@ -2,6 +2,7 @@
 <!-- Personas (CHAT-09): who you are in chats. The default one is used for
      new chats; a chat can pick another from its own menu. -->
 <script lang="ts">
+  import ExpandBox from '../ui/ExpandBox.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
@@ -141,7 +142,7 @@
     <div class="editor">
       <label><span>{t('settings.personas.name')}</span><input bind:value={editing.name} maxlength="200" /></label>
       <label><span>{t('settings.personas.pronouns')}</span><input value={editing.pronouns ?? ''} oninput={(e) => editing && (editing.pronouns = e.currentTarget.value)} placeholder={t('settings.personas.pronounsPlaceholder')} maxlength="40" /></label>
-      <label><span>{t('settings.personas.description')}</span><textarea rows="6" bind:value={editing.description}></textarea></label>
+      <label><span>{t('settings.personas.description')}</span><ExpandBox label={t('settings.personas.description')}><textarea rows="6" bind:value={editing.description}></textarea></ExpandBox></label>
       <label><span>{t('settings.personas.picture')}</span><input type="file" accept="image/png,image/jpeg,image/gif,image/webp" onchange={(e) => editing && upload(editing, e.currentTarget.files?.[0])} /></label>
       <div class="row">
         <button onclick={save}>{t('common.action.save')}</button>

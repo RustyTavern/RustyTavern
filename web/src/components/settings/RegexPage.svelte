@@ -4,6 +4,7 @@
      script in the form on sample text through the server, with the same
      bounds a chat uses. -->
 <script lang="ts">
+  import ExpandBox from '../ui/ExpandBox.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId } from '../../lib/api/http';
@@ -253,7 +254,7 @@
         </fieldset>
         <label>{t('settings.regex.replacement')} <input bind:value={form.replacement} class="mono" spellcheck="false" autocomplete="off" /></label>
         <p class="muted small">{t('settings.regex.replacementHelp')}</p>
-        <label>{t('settings.regex.trim')} <textarea bind:value={trimText} rows="2" class="mono"></textarea></label>
+        <label>{t('settings.regex.trim')} <ExpandBox label={t('settings.regex.trim')}><textarea bind:value={trimText} rows="2" class="mono"></textarea></ExpandBox></label>
         <p class="muted small">{t('settings.regex.trimHelp')}</p>
         <fieldset>
           <legend>{t('settings.regex.runsOn')}</legend>
@@ -266,7 +267,7 @@
 
         <fieldset class="test">
           <legend>{t('settings.regex.test')}</legend>
-          <label>{t('settings.regex.testText')} <textarea bind:value={sample} rows="3" placeholder={t('settings.regex.testPlaceholder')}></textarea></label>
+          <label>{t('settings.regex.testText')} <ExpandBox label={t('settings.regex.testText')}><textarea bind:value={sample} rows="3" placeholder={t('settings.regex.testPlaceholder')}></textarea></ExpandBox></label>
           {#if result?.error}
             <p class="error small" role="alert">{result.error}</p>
           {:else if result?.text !== undefined && sample}

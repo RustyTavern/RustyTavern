@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import ExpandBox from '../ui/ExpandBox.svelte';
   import { closable } from '../../lib/ui/back.svelte';
   import { onMount } from 'svelte';
   import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
@@ -191,13 +192,13 @@
       </div>
     {/if}
   </div>
-  <LiveTextarea
+  <ExpandBox label={t('chat.composer.label')} placement="beside"><LiveTextarea
     bind:this={box}
     bind:value={text}
     placeholder={restored ? t('chat.composer.placeholder') : t('chat.composer.placeholderLoading')}
     oninput={(v) => ((commandError = null), saveDraft(draftKey, v))}
     onkeydown={keydown}
-  />
+  /></ExpandBox>
   {#if busy && !text.trim()}
     <button class="danger send" onclick={onstop}>{t('chat.composer.stop')}</button>
   {:else}

@@ -3,6 +3,7 @@
      named settings scope; the active one applies between the connection and
      the character, so a chat can still override a single value. -->
 <script lang="ts">
+  import ExpandBox from '../ui/ExpandBox.svelte';
   import { askConfirm, askText } from '../../lib/ui/dialog.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
@@ -233,7 +234,7 @@
       </div>
       {#if editing === 'user'}
         <h3>{t('settings.generation.systemPromptTitle')}</h3>
-        <textarea rows="4" value={scope.get<string>('system_prompt', '')} placeholder={t('settings.generation.systemPromptPlaceholder')} onchange={(e) => scope.set('system_prompt', e.currentTarget.value.trim() ? e.currentTarget.value : null)}></textarea>
+        <ExpandBox label={t('settings.generation.systemPromptTitle')}><textarea rows="4" value={scope.get<string>('system_prompt', '')} placeholder={t('settings.generation.systemPromptPlaceholder')} onchange={(e) => scope.set('system_prompt', e.currentTarget.value.trim() ? e.currentTarget.value : null)}></textarea></ExpandBox>
       {/if}
     {/if}
   </section>

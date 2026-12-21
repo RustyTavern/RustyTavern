@@ -19,6 +19,8 @@
     up: 'M6 15l6-6 6 6',
     down: 'M6 9l6 6 6-6',
     chevron: 'M9 6l6 6-6 6',
+    expand: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
+    collapse: 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5',
   } as const;
 
   export type IconName = keyof typeof ICONS;
