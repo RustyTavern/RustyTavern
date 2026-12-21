@@ -1,0 +1,21 @@
+# Changelog
+
+Notable changes to RustyTavern. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Before 1.0, any release can break data formats or the API; the notes say when one does and how to move over.
+
+GitHub release notes list every merged pull request, grouped by label (`.github/release.yml`). This file is the short, human version.
+
+## [Unreleased]
+
+First public release (planned as 0.1.0, a pre-release).
+
+### Added
+
+- Server-owned chats: generations run and save on the server, survive closed tabs and dropped connections, and a stale device can never overwrite newer history.
+- Solo and group chats with alternate replies (swipes), branches, continue, impersonate and regenerate.
+- Generation through KoboldCpp and Ollama, with connections and presets that can be locked to a character, group or chat.
+- World Info and lorebooks, attachable from the character editor and the chat.
+- A character library built for thousands of cards: thumbnails, tags, sources and versions.
+- SillyTavern import (read only) and export: PNG cards, chats, World Info, presets and Quick Reply sets.
+- A request inspector showing what was sent to the model, with redaction.
+- Desktop window (Servo, with the system webview as a fallback), a tray icon, and a mobile-first web client for phones and other browsers.
+- Docker image and a headless server mode; multi-user accounts with passwords.

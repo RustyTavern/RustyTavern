@@ -37,7 +37,25 @@ Windows needs Git Bash. The first Servo build takes a long time.
 - `--webview=system`: the system webview shows the same page.
 - Rename `rustytavern-servo` away and start again: the system webview opens without an error.
 
-## Not done yet
+## After publishing
 
-- Code signing and notarization (Windows SmartScreen and macOS Gatekeeper warn on unsigned apps).
-- Installers (MSI, DMG, AppImage or .deb) and the WebView2 runtime bootstrapper for Windows 10.
+- Publishing the release runs `.github/workflows/announce.yml`, which opens an issue with a Reddit post and a Discord blurb to review and post by hand. Nothing is posted automatically.
+- Move the `Unreleased` section of `CHANGELOG.md` under the new version with its date.
+- On the first release, change "Supported versions" in `SECURITY.md` to the latest release.
+
+GitHub's generated notes group pull requests by label (`.github/release.yml`), so label PRs `enhancement`, `bug`, `security` or `documentation`.
+
+## Signing and distribution
+
+The project has no budget, so only free signing and channels are planned. Each needs a published release first.
+
+| Platform | Plan | Cost | Status |
+|---|---|---|---|
+| Windows | [SignPath Foundation](https://signpath.org/) signs open source builds. It asks for an existing release, an OSI license with no commercial dual license, MFA on the GitHub account, and a code signing policy linked from the download page. Signing then runs from the release workflow. | Free | Apply after the first release |
+| Windows | winget manifest pointing at the release zip, opened as a PR to `microsoft/winget-pkgs` | Free | After the first release |
+| Linux | Flathub, app id `io.github.RustyTavern.RustyTavern` (verified through the GitHub organization) | Free | After the first release |
+| Linux, servers | Docker image on GHCR, already built by the release workflow | Free | Done |
+| macOS | Signing and notarization need the Apple Developer Program (about USD 99 a year), so builds ship unsigned. The README says how to open them; building from source avoids the warning. | Paid, skipped | Unsigned |
+| macOS | A Homebrew tap (`RustyTavern/homebrew-tap`). Homebrew announced it would disable casks that fail Gatekeeper from September 2026; whether that is enforced, and whether it reaches third-party taps, is unconfirmed. A formula that builds from source avoids it. | Free | Check before adding |
+
+Not planned: installers (MSI, DMG, AppImage or .deb) and the WebView2 runtime bootstrapper for Windows 10. Add them if users ask.
