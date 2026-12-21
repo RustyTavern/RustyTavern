@@ -413,4 +413,10 @@ async fn the_server_says_where_a_phone_can_reach_it() {
     .await;
     assert_eq!(j["reach"]["loopback_only"], false);
     assert_eq!(j["reach"]["origins"], json!(["http://10.0.0.5:8800"]));
+    let first = &j["reach"]["addresses"][0];
+    assert_eq!(first["url"], "http://10.0.0.5:8800");
+    assert!(
+        matches!(first["kind"].as_str(), Some("lan" | "vpn" | "virtual")),
+        "{first}"
+    );
 }

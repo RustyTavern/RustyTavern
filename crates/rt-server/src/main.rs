@@ -6,6 +6,8 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
+use rt_core::net::NetKind;
+use rt_server::access_log::Peer;
 use rt_server::auth::{self, AuthMode, Transport};
 use rt_server::tls::{self, TlsListener};
 use rt_server::{AppState, router};
@@ -174,6 +176,62 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
+/// Says where other devices can open the server, so a wrong address or a
+/// loopback-only start shows in the console before anyone scans a code.
+fn log_reach(addr: SocketAddr, scheme: &str, mode: AuthMode) {
+    tracing::info!("open on this computer: {scheme}://{}", window_addr(addr));
+    if mode == AuthMode::Local && !addr.ip().is_unspecified() {
+        tracing::info!(
+            "other devices cannot reach this address; start with --host 0.0.0.0 to pair a phone \
+             on this network"
+        );
+        return;
+    }
+    let origins = rt_server::devices::origins_for(addr, scheme == "https");
+    if origins.is_empty() {
+        tracing::warn!(
+            "found no network address another device could open; check that this computer is \
+             on a network"
+        );
+    }
+    for (i, o) in origins.iter().enumerate() {
+        let interface = o.interface.as_deref().unwrap_or("default route");
+        let kind = match o.kind {
+            NetKind::Lan => "home network",
+            NetKind::Vpn => "VPN",
+            NetKind::Virtual => "inside this computer, a phone cannot use it",
+        };
+        if i == 0 {
+            tracing::info!(
+                "phones on this network open: {} ({interface}, {kind})",
+                o.url
+            );
+        } else {
+            tracing::info!("also listening on: {} ({interface}, {kind})", o.url);
+        }
+    }
+    if cfg!(windows) && !origins.is_empty() {
+        tracing::info!(
+            "if a phone times out and no \"first request from a new address\" line shows here, Windows Firewall most likely dropped it: allow rustytavern.exe for \
+             this network's profile (docs/troubleshooting.md)"
+        );
+    }
+}
+
+/// The loopback form of a listen address, for a link on this computer.
+fn window_addr(addr: SocketAddr) -> SocketAddr {
+    if addr.ip().is_unspecified() {
+        let ip = if addr.is_ipv4() {
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        } else {
+            IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)
+        };
+        SocketAddr::new(ip, addr.port())
+    } else {
+        addr
+    }
+}
+
 /// A bound, ready server. Split from serving so the desktop window can learn
 /// the address before it opens, and stop the server when it closes.
 struct Server {
@@ -239,6 +297,7 @@ impl Server {
             version = rt_core::VERSION,
             "RustyTavern listening"
         );
+        log_reach(addr, scheme, mode);
         let mut state = AppState::new(store, mode);
         state.transport = transport;
         state.safe = safe;
@@ -268,10 +327,19 @@ impl Server {
         rt_server::search::spawn_indexer(self.state.clone());
         rt_server::safemode::spawn_quiet_start(self.state.safe.clone());
         let safe = self.state.safe.clone();
+        // The peer address feeds the access log.
         let app = router(self.state);
         match self.listener {
-            Bound::Plain(l) => axum::serve(l, app).with_graceful_shutdown(shutdown).await,
-            Bound::Tls(l) => axum::serve(l, app).with_graceful_shutdown(shutdown).await,
+            Bound::Plain(l) => {
+                axum::serve(l, app.into_make_service_with_connect_info::<Peer>())
+                    .with_graceful_shutdown(shutdown)
+                    .await
+            }
+            Bound::Tls(l) => {
+                axum::serve(l, app.into_make_service_with_connect_info::<Peer>())
+                    .with_graceful_shutdown(shutdown)
+                    .await
+            }
         }
         .context("server stopped with an error")?;
         safe.ran_cleanly();

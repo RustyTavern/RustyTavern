@@ -207,6 +207,15 @@ export const settings = {
     badAddress:
       "That is not an address a phone can open. Enter this computer's network address, like http://192.168.1.20:8800 (not localhost).",
     noAddress: "RustyTavern could not work out this computer's network address. Enter it above, like http://192.168.1.20:8800.",
+    addresses: 'Addresses on this computer',
+    addressDetail: '{interface}, {kind}',
+    kind: {
+      lan: 'home network',
+      vpn: 'VPN, the phone must be on it too',
+      virtual: 'inside this computer, a phone cannot open it',
+    },
+    timeoutHelp:
+      'If the phone waits and then times out, pick the next address. If none opens, the firewall on this computer is blocking RustyTavern on this network: allow it for this network type, or see the troubleshooting guide.',
     expiresIn: 'The code works once and expires in {time}.',
     newCode: 'Make a new code',
     done: 'Done',

@@ -71,3 +71,42 @@ test('pairing a phone by the QR link signs it in once, and unpairing signs it ou
 
   await Promise.all([desktop.close(), phone.close(), second.close()]);
 });
+
+test('the pairing page offers every address on the computer, home network first', async ({ browser }) => {
+  // The addresses come from the machine's adapters, so the answer is fixed
+  // here to look like a Windows PC with Wi-Fi, Tailscale and WSL.
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  const port = env.server.port;
+  const addresses = [
+    { url: `http://192.168.1.20:${port}`, interface: 'Wi-Fi', kind: 'lan' },
+    { url: `http://100.101.1.2:${port}`, interface: 'Tailscale', kind: 'vpn' },
+    { url: `http://172.28.80.1:${port}`, interface: 'vEthernet (WSL)', kind: 'virtual' },
+  ];
+  await page.route('**/api/devices/pair', async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    body.reach = { loopback_only: false, origins: addresses.map((a) => a.url), addresses };
+    await route.fulfill({ response: res, json: body });
+  });
+  await page.goto(env.server.url);
+  await page.getByLabel('Name').fill('default');
+  await page.getByLabel('Password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Log in' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Paired devices…' }).click();
+  await page.getByRole('button', { name: 'Pair a phone' }).click();
+
+  const field = page.getByLabel('Address the phone will open');
+  await expect(field).toHaveValue(addresses[0]!.url);
+  const list = page.getByRole('group', { name: 'Addresses on this computer' });
+  await expect(list.getByRole('button')).toHaveCount(3);
+  await expect(list.getByRole('button', { name: /Wi-Fi, home network/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(list.getByRole('button', { name: /a phone cannot open it/ })).toBeVisible();
+
+  await list.getByRole('button', { name: /Tailscale/ }).click();
+  await expect(field).toHaveValue(addresses[1]!.url);
+  await expect(page.locator('code.link')).toContainText(`${addresses[1]!.url}/#/pair/`);
+  await expect(page.getByText(/times out, pick the next address/)).toBeVisible();
+  await ctx.close();
+});
