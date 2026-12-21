@@ -4,7 +4,7 @@
   import { t } from '../lib/i18n/index.svelte';
   import IconButton from './ui/IconButton.svelte';
 
-  export type NavPage = 'library' | 'settings' | 'trash' | 'queue';
+  export type NavPage = 'library' | 'tags' | 'settings' | 'trash' | 'queue';
 
   interface Props {
     queued: number;
@@ -17,6 +17,7 @@
 
 <nav class="side-foot" aria-label={t('shell.nav.label')}>
   <IconButton icon="characters" label={t('shell.nav.characters')} onclick={() => onpage('library')} />
+  <IconButton icon="tags" label={t('shell.nav.tags')} onclick={() => onpage('tags')} />
   <IconButton icon="search" label={t('shell.nav.search')} hint={t('shell.nav.searchHint')} onclick={onsearch} />
   <IconButton icon="settings" label={t('shell.nav.settings')} onclick={() => onpage('settings')} />
   <IconButton icon="trash" label={t('shell.nav.trash')} onclick={() => onpage('trash')} />
