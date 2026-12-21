@@ -10,6 +10,12 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# One run per tag or branch; a second run waits instead of cancelling a build
+# that may be producing the release.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 # Least privilege: jobs that need more ask for it themselves.
 permissions:
   contents: read
