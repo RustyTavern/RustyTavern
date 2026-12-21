@@ -237,7 +237,7 @@ pub async fn generate(
                         .into(),
                 ));
             }
-            let catch_up = b.catch_up.then(|| CatchUpStart {
+            let catch_up = b.catch_up.then_some(CatchUpStart {
                 total: pending.messages.len() as i64,
                 rev: pending.base_rev,
             });
