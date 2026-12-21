@@ -229,3 +229,151 @@ async fn edits_on_both_sides_import_a_separate_chat() {
         .unwrap();
     assert_eq!(count, 2, "the edited chat is kept and the new one is added");
 }
+
+// The Summarize extension keeps the summary in `extra.memory` of the message
+// it was written at; a later run writes a newer text on a later message.
+const S1: &str = r#"{"name":"Ada","is_user":false,"is_system":false,"mes":"Hello.","extra":{"memory":"Ada greeted you."}}"#;
+const S2: &str = r#"{"name":"You","is_user":true,"is_system":false,"mes":"Hi!","extra":{}}"#;
+const S3: &str = r#"{"name":"Ada","is_user":false,"is_system":true,"mes":"two","swipes":["one","two"],"swipe_id":1,"swipe_info":[{},{}],"extra":{"memory":"You and Ada said hello."}}"#;
+const S4: &str = r#"{"name":"You","is_user":true,"is_system":false,"mes":"more","extra":{}}"#;
+
+async fn summary_of(store: &Store, user: i64, chat: i64) -> Option<rt_store::memory::Summary> {
+    store
+        .read(move |c| rt_store::memory::summary(c, user, chat))
+        .await
+        .unwrap()
+}
+
+fn write_first(st: &Path, lines: &[&str]) {
+    std::fs::write(
+        st.join("chats").join("Ada").join("first.jsonl"),
+        jsonl(lines),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn imports_the_newest_summary_and_keeps_earlier_ones() {
+    let (st, _data, store, user, folder) = setup().await;
+    write_first(st.path(), &[HEADER, S1, S2, S3, S4]);
+    let before = std::fs::read(st.path().join("chats/Ada/first.jsonl")).unwrap();
+    import_all(&store, user, &folder).await.unwrap();
+    let chat = chat_id(&store, "first").await;
+
+    let s = summary_of(&store, user, chat).await.unwrap();
+    assert_eq!(s.content, "You and Ada said hello.");
+    assert_eq!(s.rev, 2);
+    assert!(!s.cleared);
+    let (third,): (i64,) = store
+        .read(move |c| {
+            Ok((c.query_row(
+                "SELECT id FROM messages WHERE chat_id = ?1 ORDER BY id LIMIT 1 OFFSET 2",
+                [chat],
+                |r| r.get(0),
+            )?,))
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        s.last_message_id, third,
+        "covers through the message that carries it"
+    );
+    let versions = store
+        .read(move |c| rt_store::memory::summary_versions(c, user, chat))
+        .await
+        .unwrap();
+    let texts: Vec<_> = versions.iter().map(|v| v.content.as_str()).collect();
+    assert_eq!(texts, ["You and Ada said hello.", "Ada greeted you."]);
+
+    // The prompt leaves out the covered messages on this branch.
+    let head = store
+        .read(move |c| {
+            Ok(c.query_row(
+                "SELECT head_message_id FROM chats WHERE id = ?1",
+                [chat],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    let (_, covered) = store
+        .read(move |c| rt_store::memory::for_prompt(c, chat, Some(head)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(covered.len(), 3);
+    assert_eq!(
+        std::fs::read(st.path().join("chats/Ada/first.jsonl")).unwrap(),
+        before,
+        "the SillyTavern file is only read"
+    );
+}
+
+#[tokio::test]
+async fn a_second_import_adds_a_missing_summary_but_never_overwrites() {
+    let (st, _data, store, user, folder) = setup().await;
+    write_first(st.path(), &[HEADER, S1, S2, S3]);
+    import_all(&store, user, &folder).await.unwrap();
+    let chat = chat_id(&store, "first").await;
+    // A chat imported before summaries were read has none.
+    store
+        .write(Durability::Full, |tx| {
+            tx.execute("DELETE FROM memory_entry_versions", [])?;
+            tx.execute("DELETE FROM memory_entries", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let chats_before: i64 = store
+        .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM chats", [], |r| r.get(0))?))
+        .await
+        .unwrap();
+
+    let again = import_all(&store, user, &folder).await.unwrap();
+    assert_eq!(again.chats.unchanged, 2);
+    let s = summary_of(&store, user, chat).await.unwrap();
+    assert_eq!(s.content, "You and Ada said hello.");
+    let chats_after: i64 = store
+        .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM chats", [], |r| r.get(0))?))
+        .await
+        .unwrap();
+    assert_eq!(chats_before, chats_after, "no chat was duplicated");
+
+    // An edit made in RustyTavern is kept by the next import.
+    let id = s.last_message_id;
+    store
+        .write(Durability::Full, move |tx| {
+            rt_store::memory::save_summary(
+                tx,
+                user,
+                chat,
+                s.rev,
+                &rt_store::memory::NewSummary {
+                    content: "My own words.",
+                    last_message_id: id,
+                    source: rt_store::memory::Source::Manual,
+                    connection_id: None,
+                    prompt: None,
+                },
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    import_all(&store, user, &folder).await.unwrap();
+    assert_eq!(
+        summary_of(&store, user, chat).await.unwrap().content,
+        "My own words."
+    );
+}
+
+#[tokio::test]
+async fn a_chat_without_a_summary_has_none() {
+    let (_st, _data, store, user, folder) = setup().await;
+    import_all(&store, user, &folder).await.unwrap();
+    let count: i64 = store
+        .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM memory_entries", [], |r| r.get(0))?))
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
