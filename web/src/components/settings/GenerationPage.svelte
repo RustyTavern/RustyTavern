@@ -8,12 +8,14 @@
   import { http, newOpId } from '../../lib/api/http';
   import { ScopeSettings, num } from '../../lib/settings/scope.svelte';
   import { t } from '../../lib/i18n/index.svelte';
+  import PresetPicker from '../ui/PresetPicker.svelte';
 
   interface Preset {
     id: number;
     kind: string;
     name: string;
     rev: number;
+    section: string;
     data: unknown;
   }
 
@@ -157,10 +159,7 @@
 
   <section>
     <h2>{t('settings.generation.activeTitle')}</h2>
-    <select value={active ?? ''} onchange={(e) => app.setUserSetting('preset', e.currentTarget.value ? Number(e.currentTarget.value) : null)}>
-      <option value="">{t('settings.generation.none')}</option>
-      {#each [...ours, ...imported] as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-    </select>
+    <PresetPicker presets={[...ours, ...imported]} value={active ?? null} none noneLabel={t('settings.generation.none')} label={t('settings.generation.activeTitle')} onpick={(id) => app.setUserSetting('preset', id)} />
   </section>
 
   <section>
