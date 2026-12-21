@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use ts_rs::{Config, TS};
 
 use crate::api::*;
-use crate::tabs::{TabSet, TabTarget};
+use crate::tabs::{Pane, TabSet, TabTarget};
 
 macro_rules! decls {
     ($cfg:expr; $($t:ty),* $(,)?) => {
@@ -37,7 +37,7 @@ fn render() -> String {
         Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration,
         MoveGeneration, BackendKind, Caps, Connection, LockSource, NamedRef, ConnectionChoice, PresetChoice, ChatConnection, ProbeConnection, Probed, CreateConnection, UpdateConnection, PreviewRequest, Segment, PromptMessage, PromptRole, PromptPreview, LoreWhy, LoreUse, MessageLore, SegmentChange, SegmentDiff, SentSummary, SentRequest,
         Typing,
-        TabTarget, TabSet,
+        TabTarget, Pane, TabSet,
     ];
     let mut out = String::from(
         "// SPDX-License-Identifier: AGPL-3.0-or-later\n\
