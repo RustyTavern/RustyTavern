@@ -5,6 +5,7 @@
      sections, switched a section at a time and reordered by drag (mouse or
      touch) or with the arrow buttons. -->
 <script lang="ts">
+  import ExpandBox from '../ui/ExpandBox.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http, newOpId, qs } from '../../lib/api/http';
@@ -301,7 +302,7 @@
       <p class="muted small">{t('settings.presets.prompts.marker')}</p>
     {:else}
       <label><span class="small">{t('settings.presets.prompts.name')}</span><input value={entry.name ?? ''} onchange={(e) => saveEntry(entry, { name: e.currentTarget.value })} /></label>
-      <label><span class="small">{t('settings.presets.prompts.content')}</span><textarea rows="5" value={entry.content ?? ''} onchange={(e) => saveEntry(entry, { content: e.currentTarget.value })}></textarea></label>
+      <label><span class="small">{t('settings.presets.prompts.content')}</span><ExpandBox label={t('settings.presets.prompts.content')}><textarea rows="5" value={entry.content ?? ''} onchange={(e) => saveEntry(entry, { content: e.currentTarget.value })}></textarea></ExpandBox></label>
     {/if}
   </div>
 {/snippet}
@@ -404,7 +405,7 @@
                 {:else if typeof v === 'number'}
                   <input type="number" step="any" value={v} onchange={(e) => e.currentTarget.value !== '' && setField(k, Number(e.currentTarget.value))} />
                 {:else if v.length > 60 || v.includes('\n')}
-                  <textarea rows="3" value={v} onchange={(e) => setField(k, e.currentTarget.value)}></textarea>
+                  <ExpandBox label={k}><textarea rows="3" value={v} onchange={(e) => setField(k, e.currentTarget.value)}></textarea></ExpandBox>
                 {:else}
                   <input value={v} onchange={(e) => setField(k, e.currentTarget.value)} />
                 {/if}

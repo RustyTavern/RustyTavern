@@ -3,6 +3,7 @@
      SillyTavern world file layout, so export is unchanged. Each save sends
      only the entries that changed, with the book's revision. -->
 <script lang="ts">
+  import ExpandBox from '../ui/ExpandBox.svelte';
   import { onMount, untrack } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, CSRF_HEADER, http, newOpId, qs, responseError } from '../../lib/api/http';
@@ -391,7 +392,7 @@
             {/if}
             <label><span>{t('settings.worldInfo.entryTitle')}</span><input value={entry.comment ?? ''} oninput={(e) => setField('comment', e.currentTarget.value)} /></label>
             <label><span>{t('settings.worldInfo.keywords')}</span><input value={keys(entry.key).join(', ')} onchange={(e) => setKeys('key', e.currentTarget.value)} /></label>
-            <label><span>{t('settings.worldInfo.content')}</span><textarea rows="7" value={entry.content ?? ''} oninput={(e) => setField('content', e.currentTarget.value)}></textarea></label>
+            <label><span>{t('settings.worldInfo.content')}</span><ExpandBox label={t('settings.worldInfo.content')}><textarea rows="7" value={entry.content ?? ''} oninput={(e) => setField('content', e.currentTarget.value)}></textarea></ExpandBox></label>
             <div class="grid">
               <label class="check"><input type="checkbox" checked={!!entry.constant} onchange={(e) => setField('constant', e.currentTarget.checked)} /> {t('settings.worldInfo.alwaysOn')}</label>
               <label class="check"><input type="checkbox" checked={!entry.disable} onchange={(e) => setField('disable', !e.currentTarget.checked)} /> {t('settings.worldInfo.enabled')}</label>

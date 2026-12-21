@@ -3,6 +3,7 @@
      is saved by itself, so editing one never overwrites another that was
      changed in a different tab. -->
 <script lang="ts">
+  import ExpandBox from '../ui/ExpandBox.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import type { QuickReply } from '../../lib/api/types';
   import { checkQuickReply } from '../../lib/chat/commands';
@@ -140,7 +141,7 @@
         <h3>{editing === 'new' ? t('chat.quickReplies.newTitle', { level: info.title }) : t('chat.quickReplies.editTitle')}</h3>
         <label>{t('chat.quickReplies.label')} <input bind:value={label} maxlength="60" placeholder={t('chat.quickReplies.labelPlaceholder')} /></label>
         <label>{t('chat.quickReplies.text')}
-          <textarea bind:value={text} rows="3" placeholder={t('chat.quickReplies.textPlaceholder')}></textarea>
+          <ExpandBox label={t('chat.quickReplies.text')}><textarea bind:value={text} rows="3" placeholder={t('chat.quickReplies.textPlaceholder')}></textarea></ExpandBox>
         </label>
         {#if text.trim() && !check.runnable}<p class="small warn" role="status">{check.reason}</p>{/if}
         {#if !isCommand}

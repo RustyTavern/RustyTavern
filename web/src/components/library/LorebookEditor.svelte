@@ -2,6 +2,7 @@
 <!-- The lorebook embedded in a card. Fields this editor does not show are
      kept as they are, so a card from another app round-trips unchanged. -->
 <script lang="ts">
+  import ExpandBox from '../ui/ExpandBox.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { asBook, newEntry, splitList, strings, type Book, type BookEntry } from '../../lib/library/editor';
 
@@ -90,7 +91,7 @@
           }}
         />
       </label>
-      <textarea rows="4" value={typeof entry.content === 'string' ? entry.content : ''} oninput={(e) => set(i, { content: e.currentTarget.value })} aria-label={t('library.lorebook.text')}></textarea>
+      <ExpandBox label={t('library.lorebook.text')}><textarea rows="4" value={typeof entry.content === 'string' ? entry.content : ''} oninput={(e) => set(i, { content: e.currentTarget.value })} aria-label={t('library.lorebook.text')}></textarea></ExpandBox>
       <div class="opts">
         <label>{t('library.lorebook.order')} <input type="number" value={Number(entry.insertion_order) || 0} onchange={(e) => set(i, { insertion_order: Number(e.currentTarget.value) || 0 })} /></label>
         <label>

@@ -3,6 +3,7 @@
      changed, with the revision they were based on; every save is a new card
      version and older ones can be restored. -->
 <script lang="ts">
+  import ExpandBox from '../ui/ExpandBox.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { t, type Key } from '../../lib/i18n/index.svelte';
@@ -346,7 +347,7 @@
   <label class="field">
     <span>{label(k)}{#if k in changes}<em class="changed"> {t('library.editor.changed')}</em>{/if}</span>
     {#if hint}<small class="muted">{hint}</small>{/if}
-    <textarea {rows} value={text(draft, k)} oninput={(e) => setText(k, e.currentTarget.value)}></textarea>
+    <ExpandBox label={label(k)}><textarea {rows} value={text(draft, k)} oninput={(e) => setText(k, e.currentTarget.value)}></textarea></ExpandBox>
   </label>
 {/snippet}
 
@@ -439,7 +440,7 @@
       <span>{t(LABELS.alternate_greetings)}{#if 'alternate_greetings' in changes}<em class="changed"> {t('library.editor.changed')}</em>{/if}</span>
       {#each greetings as g, i (i)}
         <div class="greeting">
-          <textarea rows="3" value={g} oninput={(e) => setGreeting(i, e.currentTarget.value)} aria-label={t('library.editor.greeting', { n: i + 2 })}></textarea>
+          <ExpandBox label={t('library.editor.greeting', { n: i + 2 })}><textarea rows="3" value={g} oninput={(e) => setGreeting(i, e.currentTarget.value)} aria-label={t('library.editor.greeting', { n: i + 2 })}></textarea></ExpandBox>
           <button class="icon" onclick={() => removeGreeting(i)} aria-label={t('library.editor.removeGreeting', { n: i + 2 })}>✕</button>
         </div>
       {/each}
@@ -485,7 +486,7 @@
       <summary>{t('library.editor.extensions')}{#if 'extensions' in changes}<em class="changed"> {t('library.editor.changed')}</em>{/if}</summary>
       <label class="field">
         <small class="muted">{t('library.editor.hint.extensions')}</small>
-        <textarea rows="8" class="mono" value={extText} oninput={(e) => setExtensions(e.currentTarget.value)} aria-label={t('library.editor.extensionsLabel')}></textarea>
+        <ExpandBox label={t('library.editor.extensionsLabel')}><textarea rows="8" class="mono" value={extText} oninput={(e) => setExtensions(e.currentTarget.value)} aria-label={t('library.editor.extensionsLabel')}></textarea></ExpandBox>
         {#if extError}<small class="error">{extError}</small>{/if}
       </label>
     </details>

@@ -2,6 +2,7 @@
 <!-- Who is in a chat and how they take turns (GRP-01 to GRP-04). Adding a
      character to a solo chat turns it into a group and keeps the history. -->
 <script lang="ts">
+  import ExpandBox from '../ui/ExpandBox.svelte';
   import { closable } from '../../lib/ui/back.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
@@ -141,7 +142,7 @@
       </section>
       <section>
         <h3>{t('chat.members.scenario')}</h3>
-        <textarea bind:value={scenario} onblur={saveScenario} rows="3" placeholder={t('chat.members.scenarioPlaceholder')}></textarea>
+        <ExpandBox label={t('chat.members.scenario')}><textarea bind:value={scenario} onblur={saveScenario} rows="3" placeholder={t('chat.members.scenarioPlaceholder')}></textarea></ExpandBox>
       </section>
     {/if}
   </div>

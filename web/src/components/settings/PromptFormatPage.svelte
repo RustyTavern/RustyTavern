@@ -4,6 +4,7 @@
      templates live in the `instruct_templates` setting, one key, saved
      whole with its revision. -->
 <script lang="ts">
+  import ExpandBox from '../ui/ExpandBox.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http, qs } from '../../lib/api/http';
@@ -231,13 +232,13 @@
       <div class="editor">
         <label><span>{t('settings.promptFormat.name')}</span><input bind:value={draft.name} maxlength="60" /></label>
         {#each FIELDS as fld (fld.key)}
-          <label><span>{t(fld.label)}</span><textarea rows="2" bind:value={draft[fld.key] as string}></textarea></label>
+          <label><span>{t(fld.label)}</span><ExpandBox label={t(fld.label)}><textarea rows="2" bind:value={draft[fld.key] as string}></textarea></ExpandBox></label>
         {/each}
         <label class="check"><input type="checkbox" bind:checked={draft.names} /> {t('settings.promptFormat.names')}</label>
-        <label><span>{t('settings.promptFormat.stop')}</span><textarea rows="2" bind:value={stopText}></textarea></label>
+        <label><span>{t('settings.promptFormat.stop')}</span><ExpandBox label={t('settings.promptFormat.stop')}><textarea rows="2" bind:value={stopText}></textarea></ExpandBox></label>
         <label>
           <span>{t('settings.promptFormat.story')}</span>
-          <textarea rows="4" value={draft.story ?? ''} oninput={(e) => draft && (draft.story = e.currentTarget.value)} placeholder={STORY_EXAMPLE}></textarea>
+          <ExpandBox label={t('settings.promptFormat.story')}><textarea rows="4" value={draft.story ?? ''} oninput={(e) => draft && (draft.story = e.currentTarget.value)} placeholder={STORY_EXAMPLE}></textarea></ExpandBox>
           <small class="muted">{t('settings.promptFormat.storyHelp', { fields: STORY_FIELDS, last: '{{user}}' })}</small>
         </label>
         <div class="row">
