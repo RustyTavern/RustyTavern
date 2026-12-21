@@ -2,6 +2,7 @@
 
 use rt_store::chats::{AuthorKind, Part, PartKind};
 use rt_store::conversation::{self as conv, Edit, ListQuery, NewTurn};
+use rt_store::groups;
 use rt_store::library::{self, NewVersion};
 use rt_store::users::{self, Role};
 use rt_store::{Durability, Store, StoreError, sync};
@@ -330,6 +331,111 @@ async fn duplicate_whole_chat_or_up_to_a_message() {
         .unwrap();
     assert_eq!(view.title, "Seraphina (copy)");
     assert_eq!(view.members.len(), 1);
+}
+
+/// A group of Seraphina and Bram where Bram has left after message "b".
+async fn group_with_a_leaver(w: &World) -> (i64, i64, i64, conv::MessageView, conv::MessageView) {
+    let u = w.user;
+    let (bram, _) = w
+        .w(move |tx| {
+            library::create_character(
+                tx,
+                u,
+                false,
+                &NewVersion {
+                    spec: "v2",
+                    name: "Bram",
+                    creator: None,
+                    image_hash: None,
+                    image_animated: false,
+                    card_json: CARD.replace("Seraphina", "Bram").as_bytes(),
+                    v2_companion: None,
+                    source_ref: None,
+                    reason: "test",
+                },
+            )
+        })
+        .await
+        .unwrap();
+    let sera = w.character;
+    let chat = w
+        .w(move |tx| groups::create_group_chat(tx, u, &[sera, bram], None))
+        .await
+        .unwrap()
+        .chat_id;
+    let a = w.say(chat, "a").await;
+    let b = w.say(chat, "b").await;
+    let rev = w
+        .store
+        .read(move |c| conv::chat_rev(c, u, chat))
+        .await
+        .unwrap();
+    w.w(move |tx| groups::remove_member(tx, u, chat, bram, rev))
+        .await
+        .unwrap();
+    (chat, bram, sera, a, b)
+}
+
+#[tokio::test]
+async fn duplicate_keeps_who_left_and_remaps_to_copied_messages() {
+    let w = world().await;
+    let (chat, bram, _, _, b) = group_with_a_leaver(&w).await;
+    let u = w.user;
+    let copy = w
+        .w(move |tx| conv::duplicate(tx, u, chat, None))
+        .await
+        .unwrap()
+        .chat_id;
+    let view = w
+        .store
+        .read(move |c| conv::chat(c, u, copy, 100, None))
+        .await
+        .unwrap();
+    let left = view
+        .members
+        .iter()
+        .find(|m| m.character_id == bram)
+        .unwrap();
+    let copied_b = view
+        .messages
+        .iter()
+        .find(|m| m.parts.iter().any(|p| p.content == "b"))
+        .unwrap();
+    assert_ne!(copied_b.id, b.id);
+    assert_eq!(left.left_at_message_id, Some(copied_b.id));
+    assert_eq!(
+        view.members
+            .iter()
+            .filter(|m| m.left_at_message_id.is_none())
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn path_copy_keeps_who_left_even_without_the_leave_message() {
+    let w = world().await;
+    let (chat, bram, _, a, _) = group_with_a_leaver(&w).await;
+    let u = w.user;
+    // Up to "a": the message Bram left at ("b") is not in the copy.
+    let a_id = a.id;
+    let copy = w
+        .w(move |tx| conv::duplicate(tx, u, chat, Some(a_id)))
+        .await
+        .unwrap()
+        .chat_id;
+    let view = w
+        .store
+        .read(move |c| conv::chat(c, u, copy, 100, None))
+        .await
+        .unwrap();
+    let left = view
+        .members
+        .iter()
+        .find(|m| m.character_id == bram)
+        .unwrap();
+    let last = view.messages.last().unwrap().id;
+    assert_eq!(left.left_at_message_id, Some(last));
 }
 
 #[tokio::test]

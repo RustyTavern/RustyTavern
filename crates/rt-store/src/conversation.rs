@@ -977,6 +977,7 @@ pub fn duplicate(
         map.insert(*id, new_id);
         prev = Some(new_id);
     }
+    copy_member_spans(conn, chat_id, new_chat, &map, prev)?;
     crate::memory::copy_summary(conn, user_id, chat_id, new_chat, &map)?;
     let head = match upto {
         Some(m) => map.get(&m).copied(),
@@ -993,6 +994,53 @@ pub fn duplicate(
         chat_id: new_chat,
         rev,
     })
+}
+
+/// Carries each member's join and leave points into a copy. Both point at
+/// messages, so they are remapped to the copied ones. A path copy may not hold
+/// the message a member left at; they stay gone, marked as leaving at the last
+/// copied message, or dropped when the copy has no messages. An unmapped join
+/// point reads as a member from the start.
+fn copy_member_spans(
+    conn: &Connection,
+    from_chat: i64,
+    to_chat: i64,
+    map: &HashMap<i64, i64>,
+    last_copied: Option<i64>,
+) -> Result<()> {
+    let spans: Vec<(i64, Option<i64>, Option<i64>)> = {
+        let mut stmt = conn.prepare(
+            "SELECT character_id, joined_at_message_id, left_at_message_id
+             FROM chat_members WHERE chat_id = ?1",
+        )?;
+        stmt.query_map(params![from_chat], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
+        .collect::<std::result::Result<_, _>>()?
+    };
+    for (character_id, joined, left) in spans {
+        let joined = joined.and_then(|j| map.get(&j).copied());
+        if let Some(left) = left {
+            match map.get(&left).copied().or(last_copied) {
+                Some(l) => conn.execute(
+                    "UPDATE chat_members SET joined_at_message_id = ?3, left_at_message_id = ?4
+                     WHERE chat_id = ?1 AND character_id = ?2",
+                    params![to_chat, character_id, joined, l],
+                )?,
+                None => conn.execute(
+                    "DELETE FROM chat_members WHERE chat_id = ?1 AND character_id = ?2",
+                    params![to_chat, character_id],
+                )?,
+            };
+        } else if joined.is_some() {
+            conn.execute(
+                "UPDATE chat_members SET joined_at_message_id = ?3
+                 WHERE chat_id = ?1 AND character_id = ?2",
+                params![to_chat, character_id, joined],
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// A message written by the user (or a system or narrator note).
