@@ -128,11 +128,21 @@
 
   let url = $state('');
   let fetching = $state(false);
+  /** Progress and per-link outcomes of the last multi-link import. */
+  let linkRun = $state<{ done: number; total: number; failed: { link: string; error: string }[]; existing: string[] } | null>(null);
+
+  function linksOf(text: string): string[] {
+    return [...new Set(text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean))];
+  }
+  const linkCount = $derived(linksOf(url).length);
 
   async function importUrl(again = false) {
-    const link = url.trim();
-    if (!link || fetching) return;
+    const links = linksOf(url);
+    if (!links.length || fetching) return;
+    if (links.length > 1) return importLinks(links);
+    const link = links[0]!;
     fetching = true;
+    linkRun = null;
     try {
       const r = await library.importUrl(link, again);
       url = '';
@@ -153,6 +163,28 @@
     } finally {
       fetching = false;
     }
+  }
+
+  /** One link at a time, so a bad link never stops the rest. Failed links stay in the box for a retry. */
+  async function importLinks(links: string[]) {
+    fetching = true;
+    const run = { done: 0, total: links.length, failed: [] as { link: string; error: string }[], existing: [] as string[] };
+    linkRun = run;
+    let added = 0;
+    for (const link of links) {
+      try {
+        const r = await library.importUrl(link);
+        if (r.existing) run.existing.push(link);
+        else added++;
+      } catch (e) {
+        run.failed.push({ link, error: errText(e) });
+      }
+      run.done++;
+    }
+    url = run.failed.map((f) => f.link).join('\n');
+    fetching = false;
+    if (run.failed.length) app.toast(t('library.page.url.someFailed', { added, total: run.total }), 'error');
+    else app.toast(t('library.page.importedMany', { count: added }));
   }
 
   async function newCharacter() {
@@ -241,9 +273,35 @@
       void importUrl();
     }}
   >
-    <input type="url" placeholder={t('library.page.url.placeholder')} bind:value={url} aria-label={t('library.page.url.label')} />
-    <button type="submit" disabled={!url.trim() || fetching}>{fetching ? t('library.page.url.downloading') : t('library.page.url.submit')}</button>
+    <textarea
+      rows="1"
+      placeholder={t('library.page.url.placeholder')}
+      bind:value={url}
+      aria-label={t('library.page.url.label')}
+      onkeydown={(e) => {
+        if (e.key === 'Enter' && !e.shiftKey && linkCount <= 1) {
+          e.preventDefault();
+          void importUrl();
+        }
+      }}
+    ></textarea>
+    <button type="submit" disabled={!linkCount || fetching}>
+      {#if fetching && linkRun}{t('library.page.url.progress', { done: linkRun.done, total: linkRun.total })}
+      {:else if fetching}{t('library.page.url.downloading')}
+      {:else if linkCount > 1}{t('library.page.url.submitMany', { count: linkCount })}
+      {:else}{t('library.page.url.submit')}{/if}
+    </button>
   </form>
+  {#if linkRun && !fetching && (linkRun.failed.length || linkRun.existing.length)}
+    <ul class="link-results" aria-label={t('library.page.url.results')}>
+      {#each linkRun.failed as f (f.link)}
+        <li class="bad"><span class="l">{f.link}</span> {f.error}</li>
+      {/each}
+      {#each linkRun.existing as l (l)}
+        <li><span class="l">{l}</span> {t('library.page.url.existing')}</li>
+      {/each}
+    </ul>
+  {/if}
 
   {#if tagList.length}
     <div class="tags" aria-label={t('library.page.tags.label')}>
@@ -324,7 +382,11 @@
 <style>
   .upd { position: absolute; top: 6px; left: 6px; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--accent); color: var(--bg); }
   .url { display: flex; gap: 6px; }
-  .url input { flex: 1; min-width: 0; }
+  .url textarea { flex: 1; min-width: 0; resize: vertical; field-sizing: content; max-height: 40vh; }
+  .url button { align-self: flex-start; }
+  .link-results { list-style: none; margin: 4px 0 0; padding: 0; font-size: 12px; display: flex; flex-direction: column; gap: 2px; }
+  .link-results .bad { color: var(--danger, #e5484d); }
+  .link-results .l { font-family: monospace; word-break: break-all; }
   .lib.dragging { outline: 2px dashed var(--accent); outline-offset: -6px; }
   .lib { display: flex; flex-direction: column; height: 100%; min-height: 0; }
   .tools { display: flex; gap: 6px; padding: 8px; flex-wrap: wrap; flex: none; }
