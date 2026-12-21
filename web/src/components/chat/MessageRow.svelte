@@ -109,6 +109,11 @@
     showActions = false;
   }
 
+  async function toggleHidden() {
+    showActions = false;
+    await chat.setHidden(m, !m.hidden);
+  }
+
   async function branch() {
     showActions = false;
     await chat.branchFrom(m);
@@ -205,6 +210,8 @@
           onedit={() => ((showActions = false), startEdit())}
           oncopy={copy}
           onlore={() => ((showActions = false), (showLore = !showLore))}
+          hidden={m.hidden}
+          onhide={toggleHidden}
           onbranch={branch}
           oncopychat={newChat}
           ondelete={del}

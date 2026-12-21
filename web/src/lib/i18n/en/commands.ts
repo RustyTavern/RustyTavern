@@ -15,6 +15,14 @@ export const commands = {
   narrator: { usage: '/narrator text', help: 'Send the text as the narrator.' },
   system: { usage: '/system text', help: 'Send the text as a system note.' },
   send: { usage: '/send text', help: 'Send the text as you, even if it starts with a slash.' },
+  hide: {
+    usage: '/hide [number | from-to | all]',
+    help: 'Hide messages from the model. They stay in the chat. Numbers count from the first message; with none, the last message.',
+  },
+  unhide: {
+    usage: '/unhide [number | from-to | all]',
+    help: 'Send hidden messages to the model again. With no number, the last message.',
+  },
   help: { help: 'Show this list.' },
   error: {
     notCommand: 'A command starts with a slash, for example /help.',
@@ -30,6 +38,8 @@ export const commands = {
     noArg: '/{name} takes nothing after it. Usage: {usage}',
     needsArg: '/{name} needs text after it. Usage: {usage}',
     badArg: '/{name} does not understand "{arg}". Usage: {usage}',
+    noMessage: 'There is no message {number} in this chat.',
+    noMessages: 'There are no messages from {from} to {to} in this chat.',
     notRunnable: '/{name} is not a command.',
   },
   quickReply: {

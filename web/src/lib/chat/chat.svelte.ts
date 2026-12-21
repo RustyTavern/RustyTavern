@@ -402,6 +402,25 @@ export class ChatState {
     }
   }
 
+  /** Hides a message from the model, or shows it to the model again. Hidden messages stay in the chat. */
+  async setHidden(m: Message, hidden: boolean): Promise<boolean> {
+    if (m.hidden === hidden) return true;
+    const body: EditMessage = { op_id: newOpId(), base_rev: m.rev, hidden };
+    try {
+      const c = await outbox.send<Changed>(this.lane, {
+        path: `/api/messages/${m.id}/edit`,
+        body: { ...body },
+        label: hidden ? 'Hide message' : 'Show message',
+      });
+      this.applyChanged(c);
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict' && e.current) this.replaceMessage(e.current as Message);
+      this.error = e instanceof Error ? e.message : String(e);
+      return false;
+    }
+  }
+
   /** Conflict resolution: keep my text as a new swipe of the message. */
   async keepMineAsSwipe(): Promise<void> {
     const c = this.conflict;
