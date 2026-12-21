@@ -1,0 +1,58 @@
+name: Announce
+
+# When a release is published, opens an issue with announcement drafts for
+# the owner to review and post by hand. Nothing is posted anywhere else:
+# community venues have their own self-promotion rules, and a person checks
+# each post against them.
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open the drafts issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+          URL: ${{ github.event.release.html_url }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+          NOTES: ${{ github.event.release.body }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          kind="release"
+          if [ "$PRERELEASE" = "true" ]; then kind="pre-release"; fi
+          # Release notes are written by people: they go in as data through
+          # the environment, never into the script text.
+          body_file="$(mktemp)"
+          {
+            printf 'Drafts for the RustyTavern %s %s. Edit them, check the rules of each venue, post by hand, then close this issue.\n\n' "$TAG" "$kind"
+            printf '## Reddit post\n\n'
+            printf '**Title:** RustyTavern %s: self-hosted roleplay chat where replies survive closed tabs and device switches\n\n' "$TAG"
+            printf '```markdown\n'
+            printf 'I have been building RustyTavern, a self-hosted chat frontend for LLM roleplay written in Rust. It imports your SillyTavern library (cards stay PNGs) and is AGPL, free, with no paid tier.\n\n'
+            printf 'What is different: the server owns every chat. Start a reply on your desktop, close the tab or lose signal, and finish reading it on your phone. A stale device can never overwrite newer history.\n\n'
+            printf 'Works with KoboldCpp and Ollama. One binary, a Docker image, or build from source. Builds are not code signed yet; the README says how to open them.\n\n'
+            printf 'Download and notes: %s\n\n' "$URL"
+            printf 'Feedback and bug reports welcome.\n'
+            printf '```\n\n'
+            printf '## Discord blurb\n\n'
+            printf '```\n'
+            printf 'RustyTavern %s is out: self-hosted roleplay chat in Rust. Replies keep generating when you close the tab, and phone and desktop never overwrite each other. Imports SillyTavern cards and chats. %s\n' "$TAG" "$URL"
+            printf '```\n\n'
+            printf '## Release notes\n\n'
+            printf '%s\n' "$NOTES"
+          } > "$body_file"
+          gh issue create --repo "$REPO" \
+            --title "Announce $TAG" \
+            --assignee Rihoj \
+            --body-file "$body_file"

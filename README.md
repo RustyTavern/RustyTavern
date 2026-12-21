@@ -1,12 +1,18 @@
 # RustyTavern
 
-A self-hosted chat frontend for LLM roleplay, written from scratch in Rust. One binary runs the server and a lightweight desktop window; phones and other browsers connect to the same server.
+Self-hosted chat for LLM roleplay. Start a reply on your desktop and finish reading it on your phone: the server owns every chat, so closing a tab, losing signal or switching devices never costs you a reply or rolls a conversation back. Bring your SillyTavern library; cards stay PNGs.
 
-Status: early development. The first usable version (milestone M1) is nearly done: solo and group chats with swipes and branches, server-side generation with KoboldCpp and Ollama, World Info, presets, a character library that handles thousands of cards, SillyTavern import and export, and a desktop window. Expect rough edges and breaking changes before 1.0.
+One binary runs the server and a lightweight desktop window. Phones and other browsers connect to the same server. Works with KoboldCpp and Ollama.
 
-- [ARCHITECTURE.md](ARCHITECTURE.md): design, decisions and open questions
-- [FEATURES.md](FEATURES.md): feature list with priorities and milestones
-- [CLAUDE.md](CLAUDE.md): guidance for AI agents working in this repo
+**Status: early development.** The first usable version (milestone M1) is nearly done: solo and group chats with swipes and branches, server-side generation, World Info, presets, a character library that handles thousands of cards, SillyTavern import and export, and a desktop window. Expect rough edges and breaking changes before 1.0. See [CHANGELOG.md](CHANGELOG.md).
+
+## Get it
+
+- **Download:** archives for Windows, macOS and Linux are on the [Releases](https://github.com/RustyTavern/RustyTavern/releases) page once the first release ships. Builds are not code signed yet; see [Opening an unsigned build](#opening-an-unsigned-build).
+- **Docker:** `ghcr.io/rustytavern/rustytavern`, see [docs/docker.md](docs/docker.md).
+- **From source:** see [Building](#building).
+
+Questions and ideas go in [Discussions](https://github.com/RustyTavern/RustyTavern/discussions); bugs go in [Issues](https://github.com/RustyTavern/RustyTavern/issues).
 
 ## Goals
 
@@ -32,6 +38,9 @@ This opens the desktop window and serves the same UI to other browsers. `--headl
 cargo run --release -p rt-server -- import-st <path to SillyTavern>/data/default-user
 ```
 
+- [ARCHITECTURE.md](ARCHITECTURE.md): design, decisions and open questions
+- [FEATURES.md](FEATURES.md): feature list with priorities and milestones
+- [CLAUDE.md](CLAUDE.md): guidance for AI agents working in this repo
 - [docs/development.md](docs/development.md): build, test and run on scratch data, with no SillyTavern install
 - [docs/checkpoints.md](docs/checkpoints.md): live checks the owner runs on a real library at each milestone
 - [docs/slash-commands.md](docs/slash-commands.md): slash commands, quick replies and importing SillyTavern Quick Reply sets
@@ -40,6 +49,16 @@ cargo run --release -p rt-server -- import-st <path to SillyTavern>/data/default
 - [docs/https.md](docs/https.md): HTTPS with your own certificate, Tailscale Serve, Caddy and nginx
 - [docs/desktop.md](docs/desktop.md): the desktop window and its engines
 - [docs/releasing.md](docs/releasing.md): release builds
+
+## Opening an unsigned build
+
+Release builds are not code signed yet, so the operating system warns the first time you open one. Check the download against its `.sha256` file first.
+
+- **Windows:** SmartScreen says "Windows protected your PC". Choose **More info**, then **Run anyway**.
+- **macOS:** Gatekeeper refuses to open the app. Open **System Settings**, **Privacy & Security**, and choose **Open Anyway** next to the RustyTavern message. From a terminal, `xattr -dr com.apple.quarantine <unpacked folder>` does the same. Building from source avoids the warning.
+- **Linux:** no warning; mark `rustytavern` executable if your archive tool drops the bit.
+
+[docs/releasing.md](docs/releasing.md) has the signing plan.
 
 ## Credits
 
