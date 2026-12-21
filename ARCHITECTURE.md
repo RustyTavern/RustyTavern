@@ -175,7 +175,7 @@ Limits carried over from Stream Keeper: max bytes per job, a hard timeout for jo
 ### 6.1 Crash recovery
 
 - On startup, any message still `streaming` becomes `interrupted` with its partial text; `queued` jobs go back in the queue. The UI offers Continue, Regenerate or Keep.
-- Rotating `VACUUM INTO` snapshots (default: hourly while active, keep 24 hourly + 14 daily) and one before every migration or bulk operation.
+- Rotating `VACUUM INTO` snapshots, taken hourly only when user data changed (housekeeping writes such as a device's last-seen time do not count), and one before every migration or bulk operation. Defaults keep 24 hourly, 7 daily and 4 weekly copies within a 2 GB total; an admin changes all four on the admin page (server-wide `server_settings`). The size cap removes the oldest first but never the newest snapshot, the newest rotating one or the newest pre-migration one. Measured: a synthetic library of 2,382 cards and 80,000 messages is a 130 MB database, so each copy is about 130 MB.
 - Destructive operations are soft deletes with a trash and a retention period.
 
 ### 6.2 Sync model

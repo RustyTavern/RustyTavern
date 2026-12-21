@@ -63,6 +63,10 @@ async fn only_admins_reach_the_admin_api() {
             json!({"op_id": "op-adm-0003", "password": "long enough"}),
         ),
         ("/api/admin/backups", json!({"op_id": "op-adm-0004"})),
+        (
+            "/api/admin/backups/settings",
+            json!({"op_id": "op-adm-0005", "key": "backups.hourly", "value": 1, "base_rev": 0}),
+        ),
     ] {
         let (s, _, j) = send(&h.app, post_as(path, body, &rin)).await;
         assert_eq!(s, StatusCode::FORBIDDEN, "{path}: {j}");
@@ -289,4 +293,66 @@ async fn storage_backups_and_jobs_report() {
     assert_eq!(j["generating"], false);
     assert_eq!(j["generations_queued"], 0);
     assert_eq!(j["jsonl_unwritten_changes"], 0);
+}
+
+#[tokio::test]
+async fn backup_retention_settings_are_saved_per_key() {
+    let h = harness(AuthMode::Local).await;
+    let (s, _, j) = send(&h.app, get("/api/admin/backups", None)).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(
+        j["settings"]["backups.hourly"],
+        json!({"value": 24, "rev": 0})
+    );
+    assert_eq!(j["settings"]["backups.weekly"]["value"], 4);
+    assert_eq!(j["settings"]["backups.max_gb"]["value"], 2.0);
+    assert_eq!(j["total_bytes"], 0);
+
+    // Three old manual snapshots, 1 MiB each, then a cap below their total.
+    let dir = h.store.data_dir().join(rt_store::BACKUP_DIR);
+    std::fs::create_dir_all(&dir).unwrap();
+    for i in 1..=3 {
+        std::fs::write(dir.join(format!("manual-{i}000.db")), vec![0u8; 1 << 20]).unwrap();
+    }
+    let set = |op: &str, value: serde_json::Value, base: i64| {
+        post_local(
+            "/api/admin/backups/settings",
+            json!({"op_id": op, "key": "backups.max_gb", "value": value, "base_rev": base}),
+        )
+    };
+    let (s, _, j) = send(&h.app, set("op-ret-0001", json!(0.0015), 0)).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["rev"], 1);
+    assert_eq!(j["removed"], 2, "only the newest fits under the cap");
+    let (_, _, again) = send(&h.app, set("op-ret-0001", json!(0.0015), 0)).await;
+    assert_eq!(again["rev"], 1, "a retry applies once");
+
+    let (s, _, j) = send(&h.app, set("op-ret-0002", json!(2), 0)).await;
+    assert_eq!(s, StatusCode::CONFLICT, "stale base_rev: {j}");
+
+    let (_, _, j) = send(&h.app, get("/api/admin/backups", None)).await;
+    assert_eq!(
+        j["settings"]["backups.max_gb"],
+        json!({"value": 0.0015, "rev": 1})
+    );
+    assert_eq!(j["backups"].as_array().unwrap().len(), 1);
+    assert_eq!(j["total_bytes"], 1 << 20);
+
+    for (key, value) in [
+        ("backups.hourly", json!(-1)),
+        ("backups.daily", json!(1000)),
+        ("backups.weekly", json!(1.5)),
+        ("backups.max_gb", json!(-2)),
+        ("backups.other", json!(1)),
+    ] {
+        let (s, _, j) = send(
+            &h.app,
+            post_local(
+                "/api/admin/backups/settings",
+                json!({"op_id": format!("op-bad-{key}"), "key": key, "value": value, "base_rev": 0}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{key}: {j}");
+    }
 }
