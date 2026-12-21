@@ -43,7 +43,9 @@ test('administration, trash, clean up and search follow the pseudo-locale', asyn
 
   await page.getByRole('button', { name: xa('Trash') }).first().click();
   await expect(page.getByRole('heading', { name: xa('Trash') })).toBeVisible();
-  await page.getByRole('button', { name: xa('Clean up chats and characters…') }).click();
+  // Settings stays open beside the other pages (split view), and has the same button.
+  const trash = page.locator('.pane:not(.hidden)', { has: page.getByRole('heading', { name: xa('Trash') }) });
+  await trash.getByRole('button', { name: xa('Clean up chats and characters…') }).click();
   await expect(page.getByRole('heading', { name: xa('Clean up') })).toBeVisible();
   await expect(page.getByRole('button', { name: xa('Look again') })).toBeVisible();
 
