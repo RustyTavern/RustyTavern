@@ -3,6 +3,7 @@
      filtered here, and only the rows on screen are drawn, so thousands of
      cards stay quick. Avatars are 384 px thumbnails, never originals. -->
 <script lang="ts">
+  import { askConfirm, askText } from '../../lib/ui/dialog.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import type { CharacterEntry, TagInfo } from '../../lib/api/types';
@@ -156,10 +157,10 @@
   }
 
   async function newCharacter() {
-    const name = prompt(t('library.page.newPrompt'));
-    if (!name?.trim()) return;
+    const name = await askText(t('library.page.newPrompt'));
+    if (!name) return;
     try {
-      app.open({ kind: 'character', id: await library.create(name.trim()) });
+      app.open({ kind: 'character', id: await library.create(name) });
     } catch (e) {
       app.toast(errText(e), 'error');
     }

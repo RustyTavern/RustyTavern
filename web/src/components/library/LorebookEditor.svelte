@@ -2,6 +2,7 @@
 <!-- The lorebook embedded in a card. Fields this editor does not show are
      kept as they are, so a card from another app round-trips unchanged. -->
 <script lang="ts">
+  import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { asBook, newEntry, splitList, strings, type Book, type BookEntry } from '../../lib/library/editor';
 
@@ -41,13 +42,13 @@
     update((b) => b.entries.push(newEntry(b.entries.length ? Math.max(...b.entries.map((e) => Number(e.insertion_order) || 0)) + 10 : 100)));
   }
 
-  function remove(i: number) {
-    if (!confirm(t('library.lorebook.removeEntryConfirm'))) return;
+  async function remove(i: number) {
+    if (!await askConfirm(t('library.lorebook.removeEntryConfirm'))) return;
     update((b) => b.entries.splice(i, 1));
   }
 
-  function removeBook() {
-    if (!confirm(t('library.lorebook.removeConfirm'))) return;
+  async function removeBook() {
+    if (!await askConfirm(t('library.lorebook.removeConfirm'))) return;
     onchange(undefined);
   }
 </script>

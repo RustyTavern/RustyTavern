@@ -3,6 +3,7 @@
      SillyTavern world file layout, so export is unchanged. Each save sends
      only the entries that changed, with the book's revision. -->
 <script lang="ts">
+  import { askConfirm, askText } from '../../lib/ui/dialog.svelte';
   import { onMount, untrack } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, CSRF_HEADER, http, newOpId, qs, responseError } from '../../lib/api/http';
@@ -78,7 +79,7 @@
   }
 
   async function open(id: number) {
-    if (dirty && !confirm(t('settings.worldInfo.discardConfirm'))) return;
+    if (dirty && !await askConfirm(t('settings.worldInfo.discardConfirm'))) return;
     try {
       book = await http.get<Book>(`/api/lorebooks/${id}`);
       entry = null;
@@ -157,7 +158,7 @@
   }
 
   async function createBook() {
-    const name = prompt(t('settings.worldInfo.newBookPrompt'))?.trim();
+    const name = await askText(t('settings.worldInfo.newBookPrompt'));
     if (!name) return;
     try {
       const b = await http.post<Book>('/api/lorebooks', { op_id: newOpId(), name });
@@ -178,13 +179,13 @@
 
   async function renameBook() {
     if (!book) return;
-    const name = prompt(t('settings.worldInfo.renamePrompt'), book.name)?.trim();
+    const name = await askText(t('settings.worldInfo.renamePrompt'), { value: book.name });
     if (!name || name === book.name) return;
     if (await update({ name })) book.name = name;
   }
 
   async function deleteBook(b: Summary) {
-    if (!confirm(t('settings.worldInfo.trashConfirm', { name: b.name }))) return;
+    if (!await askConfirm(t('settings.worldInfo.trashConfirm', { name: b.name }))) return;
     try {
       await http.post('/api/trash/delete', { op_id: newOpId(), kind: 'lorebook', id: b.id, base_rev: b.rev });
       if (active.includes(b.id)) await user.set('lorebooks', active.filter((x) => x !== b.id));
@@ -228,8 +229,14 @@
     dirty = true;
   }
 
-  function edit(e: Entry) {
-    if (dirty && !confirm(t('settings.worldInfo.discardConfirm'))) return;
+  async function closeEntry() {
+    if (dirty && !(await askConfirm(t('settings.worldInfo.discardConfirm')))) return;
+    entry = null;
+    dirty = false;
+  }
+
+  async function edit(e: Entry) {
+    if (dirty && !await askConfirm(t('settings.worldInfo.discardConfirm'))) return;
     entry = structuredClone($state.snapshot(e)) as Entry;
     entryBase = structuredClone($state.snapshot(e)) as Entry;
     entryConflict = false;
@@ -423,7 +430,7 @@
             </details>
             <div class="row">
               <button onclick={() => saveEntry()} disabled={!dirty}>{t('settings.worldInfo.saveEntry')}</button>
-              <button onclick={() => { if (!dirty || confirm(t('settings.worldInfo.discardConfirm'))) { entry = null; dirty = false; } }}>{t('common.action.close')}</button>
+              <button onclick={closeEntry}>{t('common.action.close')}</button>
               <span class="grow"></span>
               {#if book.data.entries[String(entry.uid)]}<button class="danger" onclick={() => entry && deleteEntry(entry)}>{t('settings.worldInfo.deleteEntry')}</button>{/if}
             </div>

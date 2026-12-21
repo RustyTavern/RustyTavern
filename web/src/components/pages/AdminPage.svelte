@@ -2,6 +2,7 @@
 <!-- Server administration, for admins: accounts, what takes space on disk,
      database backups, background work, and the image archive. -->
 <script lang="ts">
+  import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http, newOpId } from '../../lib/api/http';
   import { around, fmt, t, type PlainKey } from '../../lib/i18n/index.svelte';
@@ -115,8 +116,8 @@
   /** `box` is the checkbox that asked; it is put back when the change does not happen. */
   async function update(u: Account, change: { admin?: boolean; disabled?: boolean }, box: HTMLInputElement) {
     const undo = () => (box.checked = !box.checked);
-    if (change.disabled && !confirm(t('admin.accounts.confirmDisable', { name: u.handle }))) return undo();
-    if (change.admin === false && !confirm(t('admin.accounts.confirmDemote', { name: u.handle }))) return undo();
+    if (change.disabled && !await askConfirm(t('admin.accounts.confirmDisable', { name: u.handle }))) return undo();
+    if (change.admin === false && !await askConfirm(t('admin.accounts.confirmDemote', { name: u.handle }))) return undo();
     try {
       await http.post(`/api/admin/users/${u.id}/update`, { op_id: newOpId(), base_rev: u.rev, ...change });
     } catch (e) {
