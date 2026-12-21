@@ -70,6 +70,29 @@ test('no reconnect banner on load while the server is up', async ({ page }) => {
   expect(await page.evaluate(() => (window as unknown as { bannerSeen: boolean }).bannerSeen)).toBe(false);
 });
 
+// #495: a stream that drops and comes back within a moment (here the
+// `online` event, which replaces the stream at once) flashed the banner for a
+// few frames, too fast to read.
+test('no reconnect banner when the stream is replaced at once', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { bannerSeen: boolean };
+    w.bannerSeen = false;
+    new MutationObserver(() => {
+      if (document.querySelector('.conn')) w.bannerSeen = true;
+    }).observe(document, { subtree: true, childList: true });
+  });
+  await page.goto(env.server.url);
+  await expect(page.locator('.list .row').first()).toBeVisible();
+  // Past the 3 s settle time, so a banner would show at once before the fix.
+  await page.waitForTimeout(3500);
+  for (let i = 0; i < 3; i++) {
+    await page.evaluate(() => dispatchEvent(new Event('online')));
+    await page.waitForTimeout(300);
+  }
+  await page.waitForTimeout(1500);
+  expect(await page.evaluate(() => (window as unknown as { bannerSeen: boolean }).bannerSeen)).toBe(false);
+});
+
 // #437: some proxies and tunnels hold a response until its first body bytes,
 // so a stream that only sent headers never opened and the banner showed on
 // every load. This proxy does the same.
