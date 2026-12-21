@@ -500,6 +500,15 @@ class App {
     this.saveTabs();
   }
 
+  /** Closes every tab, front to back; stops if an editor's owner keeps one open. */
+  async closeAll(): Promise<void> {
+    while (this.tabSet.tabs.length) {
+      const before = this.tabSet.tabs.length;
+      await this.close(this.tabSet.active ?? 0);
+      if (this.tabSet.tabs.length >= before) return;
+    }
+  }
+
   reorder(from: number, to: number): void {
     tabs.reorder(this.tabSet, from, to);
     this.saveTabs();

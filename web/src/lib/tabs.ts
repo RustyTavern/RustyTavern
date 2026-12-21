@@ -57,6 +57,13 @@ export function close(s: TabSet, idx: number): void {
   }
 }
 
+/** Index of the tab `step` places from the front one, wrapping around the ends. */
+export function neighbour(s: TabSet, step: number): number | undefined {
+  const n = s.tabs.length;
+  if (!n || s.active === null) return undefined;
+  return (((s.active + step) % n) + n) % n;
+}
+
 export function reorder(s: TabSet, from: number, to: number): void {
   if (from === to || from < 0 || to < 0 || from >= s.tabs.length || to >= s.tabs.length) return;
   const front = activeTarget(s);
