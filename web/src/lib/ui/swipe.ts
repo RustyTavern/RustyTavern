@@ -27,7 +27,8 @@ export function onSwipe(handler: (dir: -1 | 1) => void, enabled: () => boolean =
     let start: { x: number; y: number; at: number } | null = null;
     const down = (e: TouchEvent) => {
       const target = e.target as Element | null;
-      start = e.touches.length === 1 && !target?.closest(OWN_GESTURE) ? { x: e.touches[0].clientX, y: e.touches[0].clientY, at: Date.now() } : null;
+      const t = e.touches[0];
+      start = t && e.touches.length === 1 && !target?.closest(OWN_GESTURE) ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
     };
     const up = (e: TouchEvent) => {
       const s = start;
