@@ -306,6 +306,8 @@ TauriTavern keeps SillyTavern's frontend on a Rust backend. These ideas came fro
 | UI-15 | Desktop shell with two engines (system webview, Servo) and a memory benchmark against Firefox to pick the default | P0 | M1 | OWN request |
 | TAG-09 | Personal embedding adapter trained from accepted and rejected merges | P2 | M2 | OWN request |
 | UI-16 | Shared `rt-client` crate (API types, op queue, events, settings, view models) used by every UI shell | P1 | M1 | OWN spike |
+| UI-17 | Split view: two panes on wide screens, any tab docked beside another; Settings pages open beside the current tab (#412) | P1 | M2 | OWN request |
+| OPS-13 | SillyTavern support as a bundled module behind one `Interop` interface, on by default, switchable off; RisuAI and Agnai use the same interface (#413) | P1 | M2 | OWN request |
 
 ## 17. Extension candidates
 
@@ -313,5 +315,5 @@ Features planned as first-party extensions on the SDK (EXT-01, EXT-02) rather th
 
 | ID | Extension | What it does | Why an extension |
 |---|---|---|---|
-| EXT-15 | Card creator | Interactive card building: a short interview (concept, tone, setting, POV), LLM drafts per field with accept, edit or regenerate, a live card preview with token counts, a test chat against the draft that is never saved to the library, and a review pass (contradictions, missing fields, LIB-17). Exports a normal V3 PNG card. "Competitive" is an open question (ARCHITECTURE.md section 19): match or beat the best existing creators, or a head-to-head mode where two drafts compete and you pick the winner each round | Uses only public pieces (quiet prompts, card write, declarative panels), so it is a good first real test of the SDK |
+| EXT-15 | Card creator | Interactive card building: a short interview (concept, tone, setting, POV), LLM drafts per field with accept, edit or regenerate, a live card preview with token counts, a test chat against the draft that is never saved to the library, and a review pass (contradictions, missing fields, LIB-17). Exports a normal V3 PNG card. Competitive in both senses (decided 2026-12-21): aims to match or beat the best existing creators, and has an optional head-to-head mode where two drafts compete and you pick the winner each round | Uses only public pieces (quiet prompts, card write, declarative panels), so it is a good first real test of the SDK |
 | EXT-07 | SillyTavern extension compatibility (`st-compat`) | Runs ST UI extensions that stay inside a tested subset | It is JavaScript against an emulated ST surface; off by default (ARCHITECTURE.md section 10.3) |

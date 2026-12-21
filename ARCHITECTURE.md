@@ -284,7 +284,7 @@ ST UI extensions import internals directly from ST's frontend files and change i
 
 Always supported: importing data that ST extensions produced (MemoryBooks books, Quick Replies, regex scripts, World Info, presets, Tag Merger rules).
 
-### 10.3 SillyTavern support as a module (Proposed, 2026-12-21)
+### 10.3 SillyTavern support as a module (decided 2026-12-21)
 
 The owner asked whether SillyTavern support should be an extension instead of core.
 
@@ -296,7 +296,7 @@ What counts as "SillyTavern support" today: the `import-st` folder importer, ST 
 | B. Real extension now (WASM server part, SDK UI part) | Cleanest split; dogfoods the API on the hardest case | The extension runtime does not exist until M4, so this blocks or waits; bulk import of 5 GB through host calls and capability grants is slower and adds risk to rule 6 (snapshot first, read only); a sandbox that may write every table is full trust anyway |
 | C. Bundled module now, extension later | Same binary and speed as today; ST code sits behind one boundary that can be switched off; the boundary becomes the extension API's import/export/destination hooks, so moving it later is a port, not a rewrite | A boundary to design and keep; ST importers stay Rust, not WASM, until M4 |
 
-**Recommendation: C.**
+**Decided: C.**
 
 - `rt-interop` already holds the parsing. Route everything ST-specific through one `Interop` interface in the server: an *import source* (scan, preview, import into new records with a snapshot), an *export target* (card, chat, preset to a file) and a *mirror destination* (op-log subscriber, which the JSONL writer already is). RisuAI and Agnai (OPS-08) plug into the same interface.
 - Ship it in the binary and on by default, so drop-in stays drop-in: first run still offers "import my SillyTavern folder". A Settings switch turns it off and hides every ST control (import-st, "Export for SillyTavern", JSONL destination, ST preset fields).
@@ -364,23 +364,6 @@ These go in CI as benchmarks. Following TauriTavern's method, CI counts work (al
 - The API client is generated from the server's OpenAPI spec (utoipa).
 - Theming with CSS variables; import of ST theme colors where they map cleanly.
 
-### 13.1 Settings: split pane instead of a tab per page (Proposed, 2026-12-21)
-
-Today every button on the Settings page (Connections, Presets, World Info, Regex and the rest) opens its own tab. In browser-tab mode that is a new browser tab per settings page.
-
-| Option | For | Against |
-|---|---|---|
-| A. Tab per page (today) | Already built; several settings pages open at once | Tab bar fills with settings; in browser-tab mode each click opens a browser tab; on a phone a tab is a full screen with no list to go back to |
-| B. Split pane inside one Settings tab | Section list on the left, the chosen page on the right; one tab for all settings; matches how people expect settings to work | No two settings pages side by side unless popped out |
-| C. Dock any tab beside another (general split view) | Edit World Info or a persona next to the chat it affects | Bigger change to the tab model and layout; does not by itself stop settings from making tabs |
-
-**Recommendation: B now, C later as its own feature.**
-
-- Desktop and wide browsers: Settings is one tab with a section list and a detail pane. The chosen section is the tab's view state (section 6.3: switching away keeps it), and the URL carries it (`#settings/presets`) so a reload or a link lands on the same page.
-- Each section has a pop-out icon; Ctrl+click or middle-click does the same. Pop-out opens that page as its own tab, the way it works today, for people who want two at once.
-- Phones (one column): the section list is the page; tapping a section slides to it, and the back button or back gesture returns to the list (UI-08). No tab is created.
-- C (dock a tab to the right of the active one at widths over about 1100 px, drag to resize, each side keeps its own view) is filed as a later feature. It reuses the same rule that tabs are views, so a docked page is just a second visible view.
-
 **Connections without the API-type split.** ST makes you first pick an API type (Text Completion, Chat Completion, NovelAI, AI Horde, KoboldAI Classic) and then a backend inside it. RustyTavern has one **Connections** list:
 
 - Add a connection by picking the backend you run (KoboldCpp, Ollama, llama.cpp, OpenAI, Anthropic, OpenRouter, ...) or pasting a URL. The server probes it and fills in what it supports: chat and/or text completion, model name, context size, tokenizer, tool calling, vision.
@@ -389,6 +372,25 @@ Today every button on the Settings page (Connections, Presets, World Info, Regex
 - Connection profiles can be assigned per character, group or chat (character locks), and per background task.
 
 First backends: **KoboldCpp and Ollama**, then OpenAI-compatible, Anthropic, Gemini, OpenRouter, llama.cpp server.
+
+### 13.1 Split view, and where Settings pages open (decided 2026-12-21)
+
+Before this, every button on the Settings page (Connections, Presets, World Info, Regex and the rest) opened its own tab; in browser-tab mode, a new browser tab per settings page.
+
+| Option | For | Against |
+|---|---|---|
+| A. Tab per page (old behavior) | Already built; several settings pages open at once | Tab bar fills with settings; in browser-tab mode each click opens a browser tab |
+| B. Split pane inside one Settings tab | One tab for all settings | Only fixes Settings; no way to keep a chat and a page side by side |
+| C. General split view (chosen) | Edit World Info, a persona or a preset next to the chat it affects; Settings opens beside the chat instead of on top of it | Bigger change to the tab model and layout |
+
+**Decided: C, built now.**
+
+- **Two panes on wide screens** (about 1100 px and up). Each pane shows one tab; the tab bar is shared and marks which tab is in the side pane. "Open beside" in a tab's menu, or dragging a tab to the right edge, docks it. The divider drags to resize; its width is a per-device setting saved per key (section 6.4).
+- **Tab model.** `TabSet` (`crates/rt-client/src/tabs.rs`, mirrored in `web/src/lib/tabs.ts`) gains the side pane's tab index and which pane has focus. Both panes are views (core rule 9): hiding, swapping or closing a pane never unloads state or loses input. Split state is saved with the tab set, per device.
+- **Settings pages open beside.** A button on the Settings page opens its page in the side pane next to whatever is in front, reusing the side pane if it already shows a settings page, so settings do not pile up as tabs. Ctrl+click or middle-click opens it as a normal tab instead.
+- **Keyboard.** Tab shortcuts (close, next, previous) act on the focused pane.
+- **Phones and narrow windows** show one pane. A docked tab becomes a normal tab again. A settings page opens over the current view, and the back button or back gesture returns to it (UI-08).
+- **Browser-tab mode** gets the same split view inside each browser tab, so a settings button no longer opens a browser tab.
 
 ## 14. Deployment
 
@@ -540,8 +542,12 @@ From the owner's answers on 2026-12-19:
 - License: AGPL-3.0-or-later for the app, MIT OR Apache-2.0 for the SDK.
 - Botbooru update watching is on hold out of respect for its robots.txt; only user-initiated fetches (import by link, check now). The owner will ask the operator for an exception (section 11.2).
 
+From the owner's answers on 2026-12-21:
+
+- General split view on wide screens; Settings pages open beside the current tab (section 13.1).
+- SillyTavern support is a bundled module behind one `Interop` interface, on by default and switchable off; it moves to a WASM extension at M4 only if the API carries it within the perf budgets (section 10.3).
+- Card creator (EXT-15) is a first-party extension: a best-in-class interactive flow plus an optional head-to-head mode where two drafts compete each round.
+
 ## 19. Open questions
 
-- Settings layout: split pane inside one tab, or keep a tab per settings page (section 13.1)?
-- SillyTavern support: keep in core, bundled switchable module now, or a real extension at M4 (section 10.3)?
-- Card creator: what "competitive" means (FEATURES.md EXT-15).
+None right now.
