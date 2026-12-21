@@ -52,7 +52,15 @@ fn hex(bytes: &[u8]) -> String {
 fn sha256_file(path: &Path) -> Result<String> {
     let mut f = std::fs::File::open(path)?;
     let mut h = Sha256::new();
-    std::io::copy(&mut f, &mut h)?;
+    // sha2 0.11 hashers no longer implement io::Write, so feed them by hand.
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = std::io::Read::read(&mut f, &mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
     Ok(hex(&h.finalize()))
 }
 
