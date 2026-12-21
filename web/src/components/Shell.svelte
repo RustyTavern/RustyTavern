@@ -14,6 +14,7 @@
   import TabBar from './TabBar.svelte';
   import TabContent from './TabContent.svelte';
   import Toasts from './Toasts.svelte';
+  import Lightbox from './ui/Lightbox.svelte';
 
   // Phones show one thing at a time; the bottom bar switches between them.
   let phoneView = $state<'chats' | 'tabs'>('tabs');
@@ -148,6 +149,7 @@
     </nav>
   {/if}
   <Toasts />
+  <Lightbox />
   <LeaveDialog />
 </div>
 

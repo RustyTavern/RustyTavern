@@ -12,6 +12,7 @@
   import MessageActions from './MessageActions.svelte';
   import MessageBody from './MessageBody.svelte';
   import Reasoning from './Reasoning.svelte';
+  import Avatar from '../ui/Avatar.svelte';
 
   interface Props {
     m: Message;
@@ -105,10 +106,14 @@
 </script>
 
 <article class={['msg', { user: m.author_kind === 'user', sys: m.author_kind === 'system' || m.author_kind === 'narrator', hiddenmsg: m.hidden }]}>
-  <div class="avatar" aria-hidden="true">{m.author_name.slice(0, 1).toUpperCase()}</div>
+  <Avatar id={m.author_kind === 'character' ? m.author_id : null} name={m.author_name} />
   <div class="main">
     <header>
-      <span class="name">{m.author_name}</span>
+      {#if m.author_kind === 'character' && m.author_id !== null}
+        <button class="name link" title={t('common.avatar.openCard', { name: m.author_name })} onclick={() => app.open({ kind: 'character', id: m.author_id! })}>{m.author_name}</button>
+      {:else}
+        <span class="name">{m.author_name}</span>
+      {/if}
       {#if m.hidden}<span class="tag" title={t('chat.message.status.hiddenHint')}>{t('chat.message.status.hidden')}</span>{/if}
       {#if m.status === 'interrupted'}<span class="tag warn" title={t('chat.message.status.interruptedHint')}>{t('chat.message.status.interrupted')}</span>{/if}
       {#if m.status === 'error'}<span class="tag err">{t('chat.message.status.error')}</span>{/if}
@@ -173,7 +178,8 @@
   .msg.user { background: var(--user-bg); }
   .msg.sys { opacity: 0.85; font-style: italic; }
   .msg.hiddenmsg { opacity: 0.55; }
-  .avatar { flex: none; width: 36px; height: 36px; border-radius: 50%; background: var(--panel-2); display: grid; place-items: center; font-weight: 600; color: var(--muted); }
+  .name.link { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: inherit; cursor: pointer; }
+  .name.link:hover { text-decoration: underline; }
   .main { flex: 1; min-width: 0; }
   header { display: flex; align-items: center; gap: 6px; min-height: 26px; margin-bottom: 2px; flex-wrap: wrap; }
   .name { font-weight: 600; }
