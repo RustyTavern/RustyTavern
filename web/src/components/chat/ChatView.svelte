@@ -257,6 +257,19 @@
       await sent;
     },
     send: sendNow,
+    async setHidden(range, hidden) {
+      while (chat.hasMore && (await chat.loadOlder())) {
+        /* numbers count from the first message, so all of them must be here */
+      }
+      const all = chat.messages;
+      const picked = range === 'last' ? all.slice(-1) : range === 'all' ? all : all.slice(range.from - 1, range.to);
+      if (picked.length === 0) {
+        const from = typeof range === 'object' ? range.from : 0;
+        const to = typeof range === 'object' ? range.to : 0;
+        throw new Error(from === to ? t('commands.error.noMessage', { number: String(from) }) : t('commands.error.noMessages', { from: String(from), to: String(to) }));
+      }
+      for (const m of picked) if (!(await chat.setHidden(m, hidden))) throw new Error(chat.error ?? '');
+    },
     help: () => (showHelp = true),
   };
 

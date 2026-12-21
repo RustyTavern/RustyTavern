@@ -13,17 +13,20 @@
     onedit: () => void;
     oncopy: () => void;
     onlore: () => void;
+    hidden: boolean;
+    onhide: () => void;
     onbranch: () => void;
     oncopychat: () => void;
     ondelete: () => void;
   }
-  let { hasLore, loreShown, isLast, onedit, oncopy, onlore, onbranch, oncopychat, ondelete }: Props = $props();
+  let { hasLore, loreShown, isLast, hidden, onhide, onedit, oncopy, onlore, onbranch, oncopychat, ondelete }: Props = $props();
 </script>
 
 <div class="actions" role="toolbar" aria-label={t('chat.message.actions')}>
   <IconButton icon="edit" label={t('chat.message.edit')} onclick={onedit} />
   <IconButton icon="copy" label={t('chat.message.copyText')} onclick={oncopy} />
   {#if hasLore}<IconButton icon="lore" label={loreShown ? t('chat.message.loreHide') : t('chat.message.loreShow')} pressed={loreShown} onclick={onlore} />{/if}
+  <IconButton icon={hidden ? 'show' : 'hide'} label={hidden ? t('chat.message.unhide') : t('chat.message.hide')} onclick={onhide} />
   <!-- The newest message is already where the next one goes, so there is nothing to branch from. -->
   {#if !isLast}<IconButton icon="branch" label={t('chat.message.branch')} onclick={onbranch} />{/if}
   <IconButton icon="copyChat" label={t('chat.message.copyChat')} onclick={oncopychat} />

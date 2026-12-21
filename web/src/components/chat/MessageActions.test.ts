@@ -5,9 +5,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { t } from '../../lib/i18n/index.svelte';
 import MessageActions from './MessageActions.svelte';
 
-function setup(over: Partial<{ hasLore: boolean; loreShown: boolean; isLast: boolean }> = {}) {
-  const on = { onedit: vi.fn(), oncopy: vi.fn(), onlore: vi.fn(), onbranch: vi.fn(), oncopychat: vi.fn(), ondelete: vi.fn() };
-  render(MessageActions, { hasLore: true, loreShown: false, isLast: false, ...over, ...on });
+function setup(over: Partial<{ hasLore: boolean; loreShown: boolean; isLast: boolean; hidden: boolean }> = {}) {
+  const on = { onedit: vi.fn(), oncopy: vi.fn(), onlore: vi.fn(), onhide: vi.fn(), onbranch: vi.fn(), oncopychat: vi.fn(), ondelete: vi.fn() };
+  render(MessageActions, { hasLore: true, loreShown: false, isLast: false, hidden: false, ...over, ...on });
   return on;
 }
 
@@ -19,6 +19,7 @@ describe('message actions', () => {
       t('chat.message.edit'),
       t('chat.message.copyText'),
       t('chat.message.loreShow'),
+      t('chat.message.hide'),
       t('chat.message.branch'),
       t('chat.message.copyChat'),
       t('chat.message.delFrom'),
@@ -35,6 +36,7 @@ describe('message actions', () => {
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.edit') }));
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.copyText') }));
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.loreShow') }));
+    await fireEvent.click(screen.getByRole('button', { name: t('chat.message.hide') }));
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.branch') }));
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.copyChat') }));
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.delFrom') }));
@@ -52,6 +54,12 @@ describe('message actions', () => {
   it('marks the lore button while lore is shown, and hides it where there is none', () => {
     setup({ loreShown: true });
     expect(screen.getByRole('button', { name: t('chat.message.loreHide') }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('offers to send a hidden message to the model again', () => {
+    setup({ hidden: true });
+    expect(screen.getByRole('button', { name: t('chat.message.unhide') })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: t('chat.message.hide') })).toBeNull();
   });
 
   it('has no lore button on a message without lore', () => {

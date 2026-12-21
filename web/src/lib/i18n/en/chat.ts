@@ -11,6 +11,8 @@ export const chat = {
     copyText: 'Copy text',
     loreShow: 'Show lore used',
     loreHide: 'Hide lore used',
+    hide: 'Hide from the model',
+    unhide: 'Send to the model again',
     branch: 'Branch from here',
     copyChat: 'Copy chat up to here',
     del: 'Delete message',
