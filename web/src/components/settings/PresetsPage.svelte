@@ -313,15 +313,17 @@
 
   <section class="row">
     <PresetPicker presets={presets} value={selected} label={t('settings.presets.pick')} onpick={(id) => load(id)} />
-    <label class="kind">
-      <span class="small">{t('settings.presets.kindLabel')}</span>
-      <select bind:value={importKind}>
-        <option value="">{t('settings.presets.detect')}</option>
-        {#each KINDS as k (k)}<option value={k}>{kindLabel(k)}</option>{/each}
-      </select>
-    </label>
-    <button type="button" onclick={() => fileInput?.click()}>{t('settings.presets.importFile')}</button>
-    <input bind:this={fileInput} class="hidden" type="file" accept=".json,application/json" data-testid="preset-file" onchange={(e) => importFile(e.currentTarget.files?.[0])} />
+    {#if app.stEnabled}
+      <label class="kind">
+        <span class="small">{t('settings.presets.kindLabel')}</span>
+        <select bind:value={importKind}>
+          <option value="">{t('settings.presets.detect')}</option>
+          {#each KINDS as k (k)}<option value={k}>{kindLabel(k)}</option>{/each}
+        </select>
+      </label>
+      <button type="button" onclick={() => fileInput?.click()}>{t('settings.presets.importFile')}</button>
+      <input bind:this={fileInput} class="hidden" type="file" accept=".json,application/json" data-testid="preset-file" onchange={(e) => importFile(e.currentTarget.files?.[0])} />
+    {/if}
   </section>
 
   {#if detail}
@@ -336,7 +338,7 @@
         {#if detail.kind === 'generation' || detail.kind === 'text_completion'}
           <button type="button" onclick={() => app.open({ kind: 'generation' })}>{t('settings.presets.editValues')}</button>
         {/if}
-        {#if detail.kind !== 'generation'}<a class="button" href={`/api/presets/${detail.id}/export`} download>{t('settings.presets.export')}</a>{/if}
+        {#if detail.kind !== 'generation' && app.stEnabled}<a class="button" href={`/api/presets/${detail.id}/export`} download>{t('settings.presets.export')}</a>{/if}
       </div>
     </section>
 

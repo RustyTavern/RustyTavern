@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::error::{ApiError, ApiResult};
+use crate::interop::{self, DocKind, Document};
 use crate::settings::device;
 
 /// Refuses a script that would not run: a bad pattern or flag, a value
@@ -161,14 +162,20 @@ pub async fn import(
     headers: HeaderMap,
     Json(b): Json<ImportBody>,
 ) -> ApiResult<Json<Value>> {
+    let module = interop::sillytavern(&state, user.id).await?;
     let scope = script_scope(&b.scope)?;
-    let (list, skipped) = rt_interop::st::regex_scripts::parse_any(&b.scripts);
-    if list.is_empty() && !skipped.is_empty() {
-        return Err(ApiError::bad_request(format!(
-            "Nothing was imported: {}.",
-            skipped.join("; ")
-        )));
-    }
+    let Document::RegexScripts {
+        scripts: list,
+        skipped,
+    } = module
+        .import()
+        .read(DocKind::RegexScripts, b.scripts.clone(), None, None)
+        .map_err(ApiError::bad_request)?
+    else {
+        return Err(ApiError::internal(
+            "the module read regex scripts as something else",
+        ));
+    };
     let (uid, device) = (user.id, device(&headers));
     let target = format!("regex/import/{scope}");
     let outcome = state

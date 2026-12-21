@@ -89,6 +89,12 @@ export const settings = {
       open: 'Open search',
       progress: 'It shows how far the preparing has got.',
     },
+    sillytavern: {
+      title: 'SillyTavern',
+      toggle: 'SillyTavern support',
+      about:
+        'Imports and exports SillyTavern chats, presets, World Info, Quick Replies and regex scripts, and can save chats as SillyTavern files. Off hides those controls; your data stays. PNG cards import and export either way.',
+    },
     library: {
       title: 'Character library',
       followLatest: 'New chats follow the newest version of a card',

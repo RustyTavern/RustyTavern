@@ -57,6 +57,9 @@ pub enum ErrorCode {
     /// A validation error. Its English message is specific to the check that
     /// failed, so the client shows the server's message for it.
     Invalid,
+    /// An interop module (such as SillyTavern support) is switched off for
+    /// this account. `module`, `name`.
+    ModuleOff,
     /// `what`; `variant` `thumbnail_size` for an unknown thumbnail size.
     NotFound,
     /// The `op_id` was already used for a different change. `op`.
@@ -104,6 +107,7 @@ impl ErrorCode {
         ErrorCode::InboxTokenRequired,
         ErrorCode::Internal,
         ErrorCode::Invalid,
+        ErrorCode::ModuleOff,
         ErrorCode::NotFound,
         ErrorCode::OpReused,
         ErrorCode::PairCodeExpired,
@@ -143,6 +147,7 @@ impl ErrorCode {
             ErrorCode::InboxTokenRequired => "inbox_token_required",
             ErrorCode::Internal => "internal",
             ErrorCode::Invalid => "invalid",
+            ErrorCode::ModuleOff => "module_off",
             ErrorCode::NotFound => "not_found",
             ErrorCode::OpReused => "op_reused",
             ErrorCode::PairCodeExpired => "pair_code_expired",

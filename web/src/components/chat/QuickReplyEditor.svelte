@@ -155,12 +155,14 @@
     {:else}
       <div class="acts">
         <button class="primary" disabled={busy} onclick={() => open(null)}>{t('chat.quickReplies.add')}</button>
-        <label class="file">
-          <input type="file" accept=".json,application/json" disabled={busy} onchange={importFile} />
-          <span>{t('chat.quickReplies.importSet')}</span>
-        </label>
+        {#if app.stEnabled}
+          <label class="file">
+            <input type="file" accept=".json,application/json" disabled={busy} onchange={importFile} />
+            <span>{t('chat.quickReplies.importSet')}</span>
+          </label>
+        {/if}
       </div>
-      <p class="muted small">{t('chat.quickReplies.importTo', { level: info.title })}</p>
+      {#if app.stEnabled}<p class="muted small">{t('chat.quickReplies.importTo', { level: info.title })}</p>{/if}
     {/if}
   </div>
 </div>

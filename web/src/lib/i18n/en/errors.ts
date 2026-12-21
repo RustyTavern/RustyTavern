@@ -53,6 +53,7 @@ const server = {
   internal: 'Something went wrong on the server. Check the server log for details.',
   // Shown only when the server sent no message; its message names the check that failed.
   invalid: 'The server could not use this request. Reload the page and try again.',
+  moduleOff: '{name} support is turned off for your account. Turn it on in Settings, under {name}, then try again.',
   notFound: {
     default: '{what} was not found. It may have been deleted; reload to see the latest.',
     thumbnailSize: 'Thumbnail sizes are small and medium.',

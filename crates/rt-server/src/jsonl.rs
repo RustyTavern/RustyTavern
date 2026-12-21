@@ -30,6 +30,7 @@ use serde_json::{Value, json};
 use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::error::{ApiError, ApiResult, ErrorCode};
+use crate::interop::{self, Interop, MirrorDestination, SILLYTAVERN};
 use crate::settings::device;
 
 /// How often the log is drained.
@@ -91,7 +92,7 @@ pub async fn write_once(state: &AppState) -> usize {
     if state.engine.busy() {
         return 0;
     }
-    let dests = match state.store.read(jsonl::destinations).await {
+    let dests = match state.store.read(destinations).await {
         Ok(d) => d,
         Err(e) => {
             tracing::warn!(error = %e, "jsonl: could not read settings");
@@ -153,6 +154,18 @@ pub async fn write_once(state: &AppState) -> usize {
     written
 }
 
+/// Users with the destination on and the SillyTavern module on. Turning
+/// the module off pauses the destination without changing its settings.
+fn destinations(c: &Connection) -> rt_store::Result<Vec<Destination>> {
+    let mut out = Vec::new();
+    for d in jsonl::destinations(c)? {
+        if interop::enabled(c, d.user_id, &SILLYTAVERN)? {
+            out.push(d);
+        }
+    }
+    Ok(out)
+}
+
 /// Writes one chat if its owner has the destination on and it is not in
 /// the trash. A trashed chat's file is left as it is.
 async fn write_chat(state: &AppState, dests: &[Destination], chat_id: i64) -> anyhow::Result<bool> {
@@ -187,7 +200,7 @@ async fn write_chat(state: &AppState, dests: &[Destination], chat_id: i64) -> an
             ))
         })
         .await?;
-    let body = rt_interop::st::export::to_st_jsonl(&chat);
+    let body = mirror().render_chat(&chat);
     // Rebuilt on the root as it is spelled now, so the stored path
     // matches the prefix the status and backfill queries look for.
     let kept = known
@@ -224,11 +237,12 @@ async fn free_name(
     stem: &str,
     chat_id: i64,
 ) -> anyhow::Result<PathBuf> {
+    let ext = mirror().extension();
     for n in 0..1000 {
         let name = match n {
-            0 => format!("{stem}.jsonl"),
-            1 => format!("{stem} (RustyTavern).jsonl"),
-            n => format!("{stem} (RustyTavern {n}).jsonl"),
+            0 => format!("{stem}.{ext}"),
+            1 => format!("{stem} (RustyTavern).{ext}"),
+            n => format!("{stem} (RustyTavern {n}).{ext}"),
         };
         let path = dir.join(name);
         let p = path.to_string_lossy().into_owned();
@@ -241,6 +255,12 @@ async fn free_name(
         }
     }
     anyhow::bail!("no free file name for chat {chat_id} in {}", dir.display())
+}
+
+fn mirror() -> &'static dyn MirrorDestination {
+    SILLYTAVERN
+        .mirror()
+        .expect("the SillyTavern module is a mirror destination")
 }
 
 /// Temp file, fsync, rename: a file is never seen half-written.
@@ -319,6 +339,7 @@ pub async fn status(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
 ) -> ApiResult<Json<Value>> {
+    interop::sillytavern(&state, user.id).await?;
     let data_dir = state.store.data_dir().to_path_buf();
     let v = state
         .store
@@ -345,6 +366,7 @@ pub async fn start(
     headers: HeaderMap,
     Json(body): Json<StartBody>,
 ) -> ApiResult<Json<Value>> {
+    interop::sillytavern(&state, user.id).await?;
     let folder = body.folder.trim().to_string();
     let data_dir = state.store.data_dir().to_path_buf();
     if folder.is_empty() {

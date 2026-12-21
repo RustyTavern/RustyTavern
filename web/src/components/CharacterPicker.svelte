@@ -3,6 +3,7 @@
      library of thousands stays quick. -->
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { app } from '../lib/app.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { avatarUrl, listCharacters, matches, type CharacterPick } from '../lib/chat/characters';
 
@@ -46,7 +47,7 @@
           {#if multiple && selected.includes(c.id)}<span aria-hidden="true">✓</span>{/if}
         </button>
       {:else}
-        <p class="muted">{q ? t('shell.picker.noMatch', { query: q }) : t('shell.picker.none')}</p>
+        <p class="muted">{q ? t('shell.picker.noMatch', { query: q }) : app.stEnabled ? t('shell.picker.none') : t('shell.picker.noneCore')}</p>
       {/each}
       {#if found.length > SHOW}<p class="muted small">{t('shell.picker.more', { count: found.length - SHOW })}</p>{/if}
     {/if}

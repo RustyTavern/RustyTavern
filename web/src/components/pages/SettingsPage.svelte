@@ -2,7 +2,7 @@
 <script lang="ts">
   import JsonlSection from './JsonlSection.svelte';
   import SnapshotsSection from './SnapshotsSection.svelte';
-  import { app } from '../../lib/app.svelte';
+  import { ST_KEY, app } from '../../lib/app.svelte';
   import { unread } from '../../lib/chat/unread.svelte';
   import RangeField from '../ui/RangeField.svelte';
   import { around, t } from '../../lib/i18n/index.svelte';
@@ -135,7 +135,16 @@
     <p class="muted">{t('settings.page.library.cleanupAbout')}</p>
   </section>
 
-  <JsonlSection />
+  <section>
+    <h2>{t('settings.page.sillytavern.title')}</h2>
+    <label class="opt">
+      <input type="checkbox" data-testid="st-switch" checked={app.stEnabled} onchange={(e) => app.setUserSetting(ST_KEY, e.currentTarget.checked ? null : false)} />
+      {t('settings.page.sillytavern.toggle')}
+    </label>
+    <p class="muted">{t('settings.page.sillytavern.about')}</p>
+  </section>
+
+  {#if app.stEnabled}<JsonlSection />{/if}
 
   <SnapshotsSection />
 

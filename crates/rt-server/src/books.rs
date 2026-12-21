@@ -5,8 +5,8 @@
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, HeaderValue, header};
-use axum::response::{IntoResponse, Response};
+use axum::http::HeaderMap;
+use axum::response::Response;
 use rt_core::settings::Scope;
 use rt_prompt::lore::{self, BookLink, BookScope, BookSource};
 use rt_store::books::{self, BookPatch, BookSummary, BookView, LinkMode, LinkView, PresetView};
@@ -17,6 +17,7 @@ use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::chats::op;
 use crate::error::{ApiError, ApiResult};
+use crate::interop::{self, DocKind, Document};
 
 type User = axum::Extension<CurrentUser>;
 
@@ -326,8 +327,8 @@ pub struct ImportParams {
     pub name: Option<String>,
 }
 
-/// `POST /api/lorebooks/import?op_id=&name=` with a world file (or a card
-/// book) as the body. Always a new book.
+/// `POST /api/lorebooks/import?op_id=&name=` with a SillyTavern world file
+/// as the body, read by the SillyTavern module. Always a new book.
 pub async fn import(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): User,
@@ -335,15 +336,22 @@ pub async fn import(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
+    let module = interop::sillytavern(&state, user.id).await?;
     let data: Value = serde_json::from_slice(&body).map_err(|e| {
         ApiError::bad_request(format!(
             "This file is not a lorebook ({e}). Send a World Info JSON file."
         ))
     })?;
-    let name = p
-        .name
-        .or_else(|| data.get("name").and_then(Value::as_str).map(str::to_string))
-        .unwrap_or_else(|| "Imported lorebook".into());
+    let Document::Lorebook { name, data } = module
+        .import()
+        .read(DocKind::Lorebook, data, p.name.as_deref(), None)
+        .map_err(ApiError::bad_request)?
+    else {
+        return Err(ApiError::internal(
+            "the module read a lorebook as something else",
+        ));
+    };
+    let name = name.unwrap_or_else(|| "Imported lorebook".into());
     let uid = user.id;
     op(
         &state,
@@ -366,35 +374,15 @@ pub async fn export(
     axum::Extension(CurrentUser(user)): User,
     Path(id): Path<i64>,
 ) -> ApiResult<Response> {
+    let module = interop::sillytavern(&state, user.id).await?;
     let v = state
         .store
         .read(move |c| books::book(c, user.id, id))
         .await?;
-    Ok(json_file(&v.name, &v.data))
-}
-
-/// A JSON document as a download named after `name`.
-fn json_file(name: &str, data: &Value) -> Response {
-    let mut h = HeaderMap::new();
-    h.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/json"),
-    );
-    let clean: String = name
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || " -_".contains(c) {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if let Ok(d) = HeaderValue::from_str(&format!("attachment; filename=\"{}.json\"", clean.trim()))
-    {
-        h.insert(header::CONTENT_DISPOSITION, d);
-    }
-    (h, data.to_string()).into_response()
+    Ok(module
+        .export()
+        .lorebook(&v.name, &v.data)
+        .into_response("lorebook"))
 }
 
 /// `GET /api/presets`
@@ -547,28 +535,27 @@ pub async fn import_preset(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
-    let mut data: Value = serde_json::from_slice(&body).map_err(|e| {
+    let module = interop::sillytavern(&state, user.id).await?;
+    let data: Value = serde_json::from_slice(&body).map_err(|e| {
         ApiError::bad_request(format!(
             "This file is not a preset ({e}). Send a SillyTavern preset JSON file."
         ))
     })?;
-    let kind = match p.kind.filter(|k| !k.is_empty()) {
-        Some(k) => k,
-        None => rt_core::preset::detect_kind(&data)
-            .ok_or_else(|| {
-                ApiError::bad_request(
-                    "This file does not look like a SillyTavern preset. Pick its kind and import it again."
-                        .to_string(),
-                )
-            })?
-            .to_string(),
+    let Document::Preset {
+        kind,
+        name,
+        data,
+        removed,
+    } = module
+        .import()
+        .read(DocKind::Preset, data, p.name.as_deref(), p.kind.as_deref())
+        .map_err(ApiError::bad_request)?
+    else {
+        return Err(ApiError::internal(
+            "the module read a preset as something else",
+        ));
     };
-    let removed = rt_interop::st::documents::strip_credentials(&mut data);
-    let name = p
-        .name
-        .filter(|n| !n.trim().is_empty())
-        .or_else(|| data.get("name").and_then(Value::as_str).map(str::to_string))
-        .unwrap_or_else(|| "Imported preset".into());
+    let name = name.unwrap_or_else(|| "Imported preset".into());
     let section = p.section.unwrap_or_default();
     let uid = user.id;
     op(
@@ -660,9 +647,13 @@ pub async fn export_preset(
     axum::Extension(CurrentUser(user)): User,
     Path(id): Path<i64>,
 ) -> ApiResult<Response> {
+    let module = interop::sillytavern(&state, user.id).await?;
     let p = state
         .store
         .read(move |c| books::preset(c, user.id, id))
         .await?;
-    Ok(json_file(&p.name, &p.data))
+    Ok(module
+        .export()
+        .preset(&p.name, &p.data)
+        .into_response("preset"))
 }

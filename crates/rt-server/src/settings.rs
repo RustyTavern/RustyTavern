@@ -200,14 +200,27 @@ pub async fn import_quick_replies(
 ) -> ApiResult<Json<Value>> {
     use rt_interop::st::quick_replies;
 
+    let module = crate::interop::sillytavern(&state, user.id).await?;
     let scope = parse_scope(&body.scope)?;
     if matches!(scope, Scope::Connection(_) | Scope::Preset(_)) {
         return Err(ApiError::bad_request(
             "quick replies belong to you, a character, a group or a chat; pick one of those",
         ));
     }
-    let set = quick_replies::parse_set(&body.set, body.name.as_deref().unwrap_or_default())
-        .map_err(|e| ApiError::bad_request(format!("This is not a Quick Reply set: {e}.")))?;
+    let crate::interop::Document::QuickReplies(set) = module
+        .import()
+        .read(
+            crate::interop::DocKind::QuickReplies,
+            body.set.clone(),
+            body.name.as_deref(),
+            None,
+        )
+        .map_err(ApiError::bad_request)?
+    else {
+        return Err(ApiError::internal(
+            "the module read a Quick Reply set as something else",
+        ));
+    };
     let device = device(&headers);
     let user_id = user.id;
     let target = format!("quick-replies/import/{scope}");

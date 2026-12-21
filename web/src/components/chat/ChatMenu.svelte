@@ -102,7 +102,7 @@
       <button role="menuitem" onclick={() => ((open = false), (showTree = true))}>{t('chat.branches.menu')}</button>
       <button role="menuitem" onclick={() => ((open = false), (showTweaks = true))}>{t('chat.menu.tryInTab')}</button>
       <button role="menuitem" onclick={() => ((open = false), (showBooks = true))}>{t('lorebooks.menu')}</button>
-      <a role="menuitem" href="/api/chats/{chat.id}/export?format=st-jsonl" download onclick={() => (open = false)} title={t('terms.swipe.exportHint')}>{t('chat.menu.exportSt')}</a>
+      {#if app.stEnabled}<a role="menuitem" href="/api/chats/{chat.id}/export?format=st-jsonl" download onclick={() => (open = false)} title={t('terms.swipe.exportHint')}>{t('chat.menu.exportSt')}</a>{/if}
       <a role="menuitem" href="/api/chats/{chat.id}/export?format=json" download onclick={() => (open = false)}>{t('chat.menu.exportJson')}</a>
     </div>
   {/if}
