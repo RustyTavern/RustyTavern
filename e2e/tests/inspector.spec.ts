@@ -32,7 +32,7 @@ test.afterAll(async () => {
 
 test('a sent request is shown with its parts, changes since the last one, and no key', async ({ page }) => {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: /Seed 000/ }).click();
+  await page.locator('.list .row').filter({ hasText: 'Seed 000' }).click();
   const box = page.getByRole('textbox', { name: 'Message' });
   for (const [i, text] of ['May I cross?', 'What is the toll?'].entries()) {
     await box.fill(text);

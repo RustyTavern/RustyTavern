@@ -33,7 +33,7 @@ test('a message sent in the UI gets a streamed reply from KoboldCpp, saved on th
   expect(conn.kind).toBe('koboldcpp');
 
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: /Seed 000/ }).click();
+  await page.locator('.list .row').filter({ hasText: 'Seed 000' }).click();
   const box = page.getByRole('textbox', { name: 'Message' });
   await expect(box).toBeVisible();
   const before = (await box.boundingBox())!.height;
@@ -83,7 +83,7 @@ test('an OpenAI-compatible chat completions backend streams too', async ({ page 
   await env.api.setUserSetting('connection', id);
 
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: /Seed 001/ }).click();
+  await page.locator('.list .row').filter({ hasText: 'Seed 001' }).click();
   const box = page.getByRole('textbox', { name: 'Message' });
   await box.fill('Say something.');
   await box.press('Enter');
