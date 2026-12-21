@@ -119,3 +119,16 @@ test('a sent message never shows twice, even when the stream beats the POST answ
   await page.waitForTimeout(1200);
   expect(await page.evaluate(() => (window as unknown as { __maxCopies: number }).__maxCopies)).toBe(1);
 });
+
+test('message action icons open under the clicked options control, not at the far left (#478)', async ({ page }) => {
+  await page.goto(env.server.url);
+  await page.locator('.list .row').filter({ hasText: 'Seed 000' }).click();
+  const opener = page.getByRole('button', { name: 'Message actions' }).first();
+  await opener.click();
+  const bar = page.getByRole('toolbar', { name: 'Message actions' }).first();
+  await expect(bar).toBeVisible();
+  const o = (await opener.boundingBox())!;
+  const last = (await bar.getByRole('button').last().boundingBox())!;
+  // The last icon ends at the control's right edge.
+  expect(Math.abs(last.x + last.width - (o.x + o.width))).toBeLessThan(12);
+});
