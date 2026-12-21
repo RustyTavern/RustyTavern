@@ -65,7 +65,10 @@ async fn a_summary_job_updates_incrementally_and_waits_for_review() {
 
     let (s, job) = summarize(&g, "op-sj-gen-1", 0).await;
     assert_eq!(s, StatusCode::OK, "{job}");
-    assert_eq!((job["kind"].as_str(), job["priority"].as_i64()), (Some("summary"), Some(0)));
+    assert_eq!(
+        (job["kind"].as_str(), job["priority"].as_i64()),
+        (Some("summary"), Some(0))
+    );
     let id = job["id"].as_i64().unwrap();
     // Retrying the same request attaches to the same job.
     let (s, again) = summarize(&g, "op-sj-gen-1", 0).await;
@@ -77,13 +80,24 @@ async fn a_summary_job_updates_incrementally_and_waits_for_review() {
     assert_eq!(done["output"], "They met.");
     assert_eq!(done["draft"], "open");
     assert_eq!(done["summary_to"], b["id"]);
-    assert_eq!((done["summary_left"].as_i64(), done["summary_rev"].as_i64()), (Some(0), Some(0)));
+    assert_eq!(
+        (done["summary_left"].as_i64(), done["summary_rev"].as_i64()),
+        (Some(0), Some(0))
+    );
     let prompt = last_prompt(&g);
     assert!(!prompt.contains("Summary so far"), "{prompt}");
-    let at = |t: &str| prompt.find(t).unwrap_or_else(|| panic!("{t} not in {prompt}"));
+    let at = |t: &str| {
+        prompt
+            .find(t)
+            .unwrap_or_else(|| panic!("{t} not in {prompt}"))
+    };
     assert!(at("Welcome.") < at("I am Rin") && at("I am Rin") < at("cross the river"));
     // The draft is not the summary yet, and the chat has no new message.
-    let (_, _, s0) = send(&g.h.app, get(&format!("/api/chats/{}/summary", g.chat), None)).await;
+    let (_, _, s0) = send(
+        &g.h.app,
+        get(&format!("/api/chats/{}/summary", g.chat), None),
+    )
+    .await;
     assert!(s0["summary"].is_null());
     assert_eq!(g.texts().await.len(), 3);
     assert_eq!(draft(&g).await["id"].as_i64(), Some(id));
@@ -94,12 +108,21 @@ async fn a_summary_job_updates_incrementally_and_waits_for_review() {
     let (s, saved) = accept(&g, "op-sj-acc-1", id, 0).await;
     assert_eq!(s, StatusCode::OK, "{saved}");
     assert_eq!(
-        (saved["rev"].as_i64(), saved["source"].as_str(), saved["content"].as_str()),
+        (
+            saved["rev"].as_i64(),
+            saved["source"].as_str(),
+            saved["content"].as_str()
+        ),
         (Some(1), Some("generated"), Some("They met."))
     );
     assert_eq!(saved["last_message_id"], b["id"]);
     assert_eq!(saved["connection_id"], done["connection_id"]);
-    assert!(saved["prompt"].as_str().unwrap().contains("running summary"));
+    assert!(
+        saved["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("running summary")
+    );
     assert!(draft(&g).await.is_null());
     assert_eq!(g.job(id).await["draft"], "accepted");
 
@@ -118,7 +141,10 @@ async fn a_summary_job_updates_incrementally_and_waits_for_review() {
     let prompt = last_prompt(&g);
     assert!(prompt.contains("Summary so far:\nThey met."), "{prompt}");
     assert!(prompt.contains("ferryman"));
-    assert!(!prompt.contains("I am Rin") && !prompt.contains("Welcome."), "{prompt}");
+    assert!(
+        !prompt.contains("I am Rin") && !prompt.contains("Welcome."),
+        "{prompt}"
+    );
     let _ = a;
 }
 
@@ -140,13 +166,15 @@ async fn a_stale_accept_is_a_conflict_and_the_draft_can_be_edited() {
     assert_eq!(s, StatusCode::OK, "{j}");
     let (s, j) = accept(&g, "op-sj2-acc-1", id, 0).await;
     assert_eq!(s, StatusCode::CONFLICT, "{j}");
-    assert_eq!(draft(&g).await["draft"], "open", "the draft survives a conflict");
+    assert_eq!(
+        draft(&g).await["draft"],
+        "open",
+        "the draft survives a conflict"
+    );
 
     // Edits carry the job's revision.
     let rev = done["rev"].as_i64().unwrap();
-    let edit = |op: &'static str, base: i64, text: &'static str| {
-        json!({"op_id": op, "generation_id": id, "base_rev": base, "content": text})
-    };
+    let edit = |op: &'static str, base: i64, text: &'static str| json!({"op_id": op, "generation_id": id, "base_rev": base, "content": text});
     let (s, edited) = post(&g, "/draft", edit("op-sj2-edit-1", rev, "Edited.")).await;
     assert_eq!(s, StatusCode::OK, "{edited}");
     assert_eq!(edited["output"], "Edited.");
@@ -155,7 +183,10 @@ async fn a_stale_accept_is_a_conflict_and_the_draft_can_be_edited() {
 
     let (s, saved) = accept(&g, "op-sj2-acc-2", id, 1).await;
     assert_eq!(s, StatusCode::OK, "{saved}");
-    assert_eq!((saved["rev"].as_i64(), saved["content"].as_str()), (Some(2), Some("Edited.")));
+    assert_eq!(
+        (saved["rev"].as_i64(), saved["content"].as_str()),
+        (Some(2), Some("Edited."))
+    );
     // The manual revision is kept.
     let (_, _, v) = send(
         &g.h.app,
@@ -178,11 +209,16 @@ async fn cancel_keeps_partial_text_as_a_draft_and_discard_drops_it() {
     // A reply can run beside the summary.
     let (s, reply) = g.generate("op-sj3-reply", json!({"kind": "new"})).await;
     assert_eq!(s, StatusCode::OK, "{reply}");
-    g.wait(id, |j| j["status"] == "running" && !j["output"].as_str().unwrap_or("").is_empty())
-        .await;
+    g.wait(id, |j| {
+        j["status"] == "running" && !j["output"].as_str().unwrap_or("").is_empty()
+    })
+    .await;
     let (s, _, j) = send(
         &g.h.app,
-        post_local(&format!("/api/generations/{id}/cancel"), json!({"op_id": "op-sj3-cancel"})),
+        post_local(
+            &format!("/api/generations/{id}/cancel"),
+            json!({"op_id": "op-sj3-cancel"}),
+        ),
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{j}");
@@ -207,7 +243,11 @@ async fn cancel_keeps_partial_text_as_a_draft_and_discard_drops_it() {
     assert_eq!(s, StatusCode::OK, "{j}");
     assert_eq!(j["draft"], "discarded");
     assert!(draft(&g).await.is_null());
-    let (_, _, s0) = send(&g.h.app, get(&format!("/api/chats/{}/summary", g.chat), None)).await;
+    let (_, _, s0) = send(
+        &g.h.app,
+        get(&format!("/api/chats/{}/summary", g.chat), None),
+    )
+    .await;
     assert!(s0["summary"].is_null());
     // The reply endpoint does not take summary jobs.
     let (s, _) = g.generate("op-sj3-wrong", json!({"kind": "summary"})).await;
@@ -215,7 +255,10 @@ async fn cancel_keeps_partial_text_as_a_draft_and_discard_drops_it() {
     let reply_id = reply["id"].as_i64().unwrap();
     send(
         &g.h.app,
-        post_local(&format!("/api/generations/{reply_id}/cancel"), json!({"op_id": "op-sj3-cancel2"})),
+        post_local(
+            &format!("/api/generations/{reply_id}/cancel"),
+            json!({"op_id": "op-sj3-cancel2"}),
+        ),
     )
     .await;
     g.finished(reply_id).await;
@@ -229,7 +272,11 @@ async fn a_small_context_covers_the_oldest_messages_and_says_how_far() {
     let mut ids = Vec::new();
     for i in 0..8 {
         let text = format!("message {i} {}", "and the road went on ".repeat(8));
-        ids.push(g.say(&format!("op-sj4-say-{i}"), &text).await["id"].as_i64().unwrap());
+        ids.push(
+            g.say(&format!("op-sj4-say-{i}"), &text).await["id"]
+                .as_i64()
+                .unwrap(),
+        );
     }
     let (s, job) = summarize(&g, "op-sj4-gen-1", 0).await;
     assert_eq!(s, StatusCode::OK, "{job}");
@@ -251,14 +298,23 @@ async fn a_small_context_covers_the_oldest_messages_and_says_how_far() {
     let (_, job) = summarize(&g, "op-sj4-gen-2", 1).await;
     g.finished(job["id"].as_i64().unwrap()).await;
     let prompt = last_prompt(&g);
-    assert!(prompt.contains(&format!("message {} ", 8 - left)), "{prompt}");
+    assert!(
+        prompt.contains(&format!("message {} ", 8 - left)),
+        "{prompt}"
+    );
     assert!(!prompt.contains("message 0 "), "{prompt}");
 }
 
 #[tokio::test]
 async fn a_summary_prompt_and_connection_from_settings_are_used() {
     let g = setup(&["ok"], 1).await;
-    set_chat_setting(&g, "op-sj5-p", "summary_prompt", json!("Sum up {{char}} in one line.")).await;
+    set_chat_setting(
+        &g,
+        "op-sj5-p",
+        "summary_prompt",
+        json!("Sum up {{char}} in one line."),
+    )
+    .await;
     // A connection that is not the chat's: an unknown id is refused by name.
     set_chat_setting(&g, "op-sj5-c", "summary_connection", json!(999)).await;
     g.say("op-sj5-say", "hello").await;
@@ -279,7 +335,11 @@ async fn a_summary_prompt_and_connection_from_settings_are_used() {
     assert_eq!(s, StatusCode::OK, "{job}");
     assert_eq!(job["connection_id"].as_i64(), Some(cid));
     g.finished(job["id"].as_i64().unwrap()).await;
-    assert!(last_prompt(&g).contains("in one line."), "{}", last_prompt(&g));
+    assert!(
+        last_prompt(&g).contains("in one line."),
+        "{}",
+        last_prompt(&g)
+    );
 }
 
 #[tokio::test]

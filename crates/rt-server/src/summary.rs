@@ -28,9 +28,7 @@ use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::chats::op;
 use crate::error::{ApiError, ApiResult};
-use crate::generate::{
-    DEFAULT_CONTEXT, Job, SummaryRange, format_from, setting, snapshot,
-};
+use crate::generate::{DEFAULT_CONTEXT, Job, SummaryRange, format_from, setting, snapshot};
 
 type User = axum::Extension<CurrentUser>;
 

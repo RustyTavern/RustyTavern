@@ -182,7 +182,11 @@ pub fn plan(u: &Update<'_>, count: &dyn Fn(&str) -> usize) -> Option<Planned> {
         f.wrap(Role::User, "", &instructions, false),
     );
     let start = seg("reply start", Role::Character, f.open(Role::Character, ""));
-    let fixed: usize = head.iter().chain([&ask, &start]).map(|s| count(&s.text)).sum();
+    let fixed: usize = head
+        .iter()
+        .chain([&ask, &start])
+        .map(|s| count(&s.text))
+        .sum();
     let room = budget.saturating_sub(fixed);
     // Count the wrapped transcript as it grows, so the format's own tokens
     // are in the sum.
@@ -405,7 +409,12 @@ mod tests {
             .collect()
     }
 
-    fn update<'a>(f: &'a Format, current: Option<&'a str>, l: &'a [Line], ctx: usize) -> Update<'a> {
+    fn update<'a>(
+        f: &'a Format,
+        current: Option<&'a str>,
+        l: &'a [Line],
+        ctx: usize,
+    ) -> Update<'a> {
         Update {
             format: f,
             chat: false,
@@ -429,11 +438,20 @@ mod tests {
         let src: Vec<&str> = p.built.segments.iter().map(|s| s.source.as_str()).collect();
         assert_eq!(
             src,
-            ["summary so far", "messages to summarize", "summary instructions", "reply start"]
+            [
+                "summary so far",
+                "messages to summarize",
+                "summary instructions",
+                "reply start"
+            ]
         );
         let at = |t: &str| p.built.prompt.find(t).unwrap();
         assert!(at("They met.") < at("Sera: line 0") && at("Rin: line 1") < at("Sera: line 2"));
-        assert!(p.built.prompt.contains("between Rin and Sera"), "{}", p.built.prompt);
+        assert!(
+            p.built.prompt.contains("between Rin and Sera"),
+            "{}",
+            p.built.prompt
+        );
         assert!(p.built.tokens <= 4096 - 100);
     }
 
@@ -458,7 +476,10 @@ mod tests {
         assert!(!p.built.prompt.contains(&format!("line {} ", p.taken)));
         // Nothing fits beside a summary that fills the context.
         let big = "x".repeat(4000);
-        assert_eq!(plan(&update(&f, Some(&big), &l, 600), &estimate_tokens), None);
+        assert_eq!(
+            plan(&update(&f, Some(&big), &l, 600), &estimate_tokens),
+            None
+        );
         assert_eq!(plan(&update(&f, None, &[], 4096), &estimate_tokens), None);
     }
 
