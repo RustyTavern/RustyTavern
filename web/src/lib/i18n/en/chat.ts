@@ -46,6 +46,8 @@ export const chat = {
     rename: 'Rename…',
     renamePrompt: 'Chat name',
     copy: 'Copy chat',
+    trash: 'Move to trash',
+    trashConfirm: 'Move "{name}" to the trash? You can restore it from the trash.',
     tryInTab: 'Try in this tab…',
     exportSt: 'Export for SillyTavern (.jsonl)',
     exportJson: 'Export as RustyTavern JSON',

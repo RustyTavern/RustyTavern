@@ -5,6 +5,8 @@
   import { unread } from '../lib/chat/unread.svelte';
   import NewGroup from './NewGroup.svelte';
   import Avatar from './ui/Avatar.svelte';
+  import IconButton from './ui/IconButton.svelte';
+  import { trashChat } from '../lib/chat/trashChat';
 
   let { onopen }: { onopen: (id: number) => void } = $props();
   let q = $state('');
@@ -45,6 +47,7 @@
         <span class="when muted">{when(c.updated_at)}</span>
         <span class="preview muted">{c.members.join(', ')}{c.last_preview ? `: ${c.last_preview}` : ''}</span>
       </button>
+      <IconButton icon="trash" danger label={t('shell.chats.trash', { title: c.title || c.members.join(', ') })} onclick={() => trashChat(c.id, c.rev, c.title || c.members.join(', '))} />
     </li>
   {:else}
     <li class="none muted">
