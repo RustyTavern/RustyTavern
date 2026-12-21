@@ -32,6 +32,7 @@ import { unread } from './chat/unread.svelte';
 import { library, type TagRuleEvent } from './library/library.svelte';
 import { EventClient, type ConnState } from './sync/events';
 import { outbox } from './sync/outbox';
+import { BannerTimer } from './sync/banner';
 import type { OutsideMode } from './ui/modal.svelte';
 import { outsideMode } from './ui/modal.svelte';
 import { deviceLabel, pairCodeFromHash } from './devices/pairing';
@@ -88,6 +89,11 @@ class App {
   conn = $state<ConnState>('closed');
   /** False while the first connection is still being made, so the reconnect banner does not flash on every load. */
   connSettled = $state(false);
+  /** The connection banner is on screen: the stream stayed down for a moment, not a blip. */
+  connBanner = $state(false);
+  /** The last state that was not open, so a banner held for reading keeps its words. */
+  connDown = $state<ConnState>('connecting');
+  private bannerTimer = new BannerTimer((shown) => (this.connBanner = shown));
   chats = $state<ChatSummary[]>([]);
   chatsLoaded = $state(false);
   tabSet = $state<TabSet>(tabs.emptyTabs());
@@ -230,14 +236,19 @@ class App {
     const since = await EventClient.latest().catch(() => 0);
     this.restoreTabs();
     this.phase = 'ready';
-    setTimeout(() => (this.connSettled = true), 3000);
+    setTimeout(() => {
+      this.connSettled = true;
+      this.bannerTimer.set(this.conn !== 'open');
+    }, 3000);
     this.events = new EventClient({
       event: (e) => this.onEvent(e),
       reload: () => void this.reloadAll(),
       status: (s) => {
         this.conn = s;
+        if (s !== 'open') this.connDown = s;
+        if (s === 'open') this.connSettled = true;
+        if (this.connSettled) this.bannerTimer.set(s !== 'open');
         if (s === 'open') {
-          this.connSettled = true;
           outbox.wake();
           this.retryDelay = 2000;
         }

@@ -230,9 +230,9 @@
         <button class="link" onclick={() => app.open({ kind: 'settings' })}>{t('shell.banner.safeModeUndo')}</button>
       </div>
     {/if}
-    {#if app.conn !== 'open' && app.phase === 'ready' && app.connSettled}
+    {#if app.connBanner && app.phase === 'ready'}
       <div class="conn" role="status">
-        {app.conn === 'connecting' ? t('shell.banner.reconnecting') : t('shell.banner.paused')}
+        {app.connDown === 'connecting' ? t('shell.banner.reconnecting') : t('shell.banner.paused')}
       </div>
     {/if}
     <div class={['panes', { split }]} bind:this={panesEl} style:--side-w={`${app.sideWidth}px`}>

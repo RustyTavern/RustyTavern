@@ -92,6 +92,9 @@ test('the reconnect banner clears when the page comes back after a dropped strea
     });
     p.drop();
     await expect(page.locator('.conn')).toBeAttached({ timeout: 15_000 });
+    // A banner stays up at least 2.5 s so it can be read (#495); let that pass
+    // so the check below measures only how fast the stream comes back.
+    await page.waitForTimeout(2500);
 
     // Unlock: the network works, the page is shown again.
     p.heal();
