@@ -4,6 +4,7 @@
      cards stay quick. Avatars are 384 px thumbnails, never originals. -->
 <script lang="ts">
   import { app, errText } from '../../lib/app.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
   import type { CharacterEntry, TagInfo } from '../../lib/api/types';
   import { apply, chunk, emptyFilter, tagCounts, type Filter, type SortKey } from '../../lib/library/filter';
   import { avatarUrl, library } from '../../lib/library/library.svelte';
@@ -91,7 +92,7 @@
     sessionStorage.setItem(RANDOM_MODE, randomMode);
     const c = pool.pick(shown, randomMode, filterKey);
     if (!c) {
-      app.toast(randomMode === 'unchatted' ? 'Every character here has a chat already.' : 'No character matches these filters.', 'info');
+      app.toast(randomMode === 'unchatted' ? t('library.page.allChatted') : t('library.page.noMatch'), 'info');
       return;
     }
     open = c;
@@ -120,8 +121,8 @@
     }
     const { total, failed } = importing;
     importing = null;
-    if (failed.length) app.toast(`${total - failed.length} of ${total} imported. ${failed.join(' ')}`, 'error');
-    else app.toast(total === 1 ? 'Imported.' : `${total} characters imported.`);
+    if (failed.length) app.toast(t('library.page.importFailed', { done: total - failed.length, total, errors: failed.join(' ') }), 'error');
+    else app.toast(total === 1 ? t('library.page.imported') : t('library.page.importedMany', { count: total }));
     if (total === 1 && last !== undefined) app.open({ kind: 'character', id: last });
   }
 
@@ -136,15 +137,15 @@
       const r = await library.importUrl(link, again);
       url = '';
       if (r.existing) {
-        app.toast('You already have this card. It was not downloaded again.', 'info', {
-          label: 'Import a copy',
+        app.toast(t('library.page.alreadyHave'), 'info', {
+          label: t('library.page.importCopy'),
           run: () => {
             url = link;
             void importUrl(true);
           },
         });
       } else {
-        app.toast('Imported.');
+        app.toast(t('library.page.imported'));
       }
       app.open({ kind: 'character', id: r.id });
     } catch (e) {
@@ -155,7 +156,7 @@
   }
 
   async function newCharacter() {
-    const name = prompt('Name of the new character');
+    const name = prompt(t('library.page.newPrompt'));
     if (!name?.trim()) return;
     try {
       app.open({ kind: 'character', id: await library.create(name.trim()) });
@@ -172,19 +173,19 @@
     }
   }
 
-  const SORTS: { value: SortKey; label: string }[] = [
-    { value: 'name', label: 'Name' },
-    { value: 'last_chat', label: 'Last chat' },
-    { value: 'chats', label: 'Most chats' },
-    { value: 'created', label: 'Newest' },
-  ];
+  const SORTS = [
+    { value: 'name', label: 'library.page.sort.name' },
+    { value: 'last_chat', label: 'library.page.sort.lastChat' },
+    { value: 'chats', label: 'library.page.sort.chats' },
+    { value: 'created', label: 'library.page.sort.created' },
+  ] as const satisfies readonly { value: SortKey; label: string }[];
 </script>
 
 <div
   class={['lib', { dragging }]}
   bind:clientWidth={width}
   role="region"
-  aria-label="Characters"
+  aria-label={t('library.page.label')}
   ondragover={(e) => {
     if (e.dataTransfer?.types.includes('Files')) {
       e.preventDefault();
@@ -201,23 +202,23 @@
   }}
 >
   <div class="tools">
-    <input type="search" placeholder="Search name or creator" bind:value={filter.q} aria-label="Search characters" />
-    <select bind:value={filter.sort} aria-label="Sort by">
-      {#each SORTS as s (s.value)}<option value={s.value}>{s.label}</option>{/each}
+    <input type="search" placeholder={t('library.page.search')} bind:value={filter.q} aria-label={t('library.page.searchLabel')} />
+    <select bind:value={filter.sort} aria-label={t('library.page.sortBy')}>
+      {#each SORTS as s (s.value)}<option value={s.value}>{t(s.label)}</option>{/each}
     </select>
-    <button class={{ on: filter.favorites }} aria-pressed={filter.favorites} onclick={() => (filter.favorites = !filter.favorites)}>★ Favorites</button>
+    <button class={{ on: filter.favorites }} aria-pressed={filter.favorites} onclick={() => (filter.favorites = !filter.favorites)}>{t('library.page.favorites')}</button>
     <span class="random">
-      <button onclick={pickRandom} disabled={!library.loaded} title="Pick a character at random from those shown; each comes up once before any repeats">🎲 Random</button>
-      <select bind:value={randomMode} aria-label="Random from">
-        <option value="any">any</option>
-        <option value="unchatted">not chatted yet</option>
+      <button onclick={pickRandom} disabled={!library.loaded} title={t('library.page.randomHint')}>{t('library.page.random')}</button>
+      <select bind:value={randomMode} aria-label={t('library.page.randomFrom')}>
+        <option value="any">{t('library.page.randomAny')}</option>
+        <option value="unchatted">{t('library.page.randomUnchatted')}</option>
       </select>
     </span>
-    <button onclick={newCharacter}>New</button>
-    <button onclick={() => app.open({ kind: 'inbox' })} title="Cards from the drop folder, or sent from Botbooru, Chub or RisuRealm with a userscript">Inbox</button>
-    <button onclick={() => app.open({ kind: 'link_library' })} title="Link imported cards to their sources by the ids they carry, or find them on Chub by name">Link sources…</button>
+    <button onclick={newCharacter}>{t('library.page.new')}</button>
+    <button onclick={() => app.open({ kind: 'inbox' })} title={t('library.page.inboxHint')}>{t('library.page.inbox')}</button>
+    <button onclick={() => app.open({ kind: 'link_library' })} title={t('library.page.linkSourcesHint')}>{t('library.page.linkSources')}</button>
     <button onclick={() => fileInput?.click()} disabled={!!importing}>
-      {importing ? `Importing ${importing.done} of ${importing.total}…` : 'Import'}
+      {importing ? t('library.page.importing', { done: importing.done, total: importing.total }) : t('library.page.import')}
     </button>
     <input
       bind:this={fileInput}
@@ -240,47 +241,47 @@
       void importUrl();
     }}
   >
-    <input type="url" placeholder="Card link (Botbooru, Chub, RisuRealm or a .png)" bind:value={url} aria-label="Import from a link" />
-    <button type="submit" disabled={!url.trim() || fetching}>{fetching ? 'Downloading…' : 'Import link'}</button>
+    <input type="url" placeholder={t('library.page.url.placeholder')} bind:value={url} aria-label={t('library.page.url.label')} />
+    <button type="submit" disabled={!url.trim() || fetching}>{fetching ? t('library.page.url.downloading') : t('library.page.url.submit')}</button>
   </form>
 
   {#if tagList.length}
-    <div class="tags" aria-label="Filter by tag">
-      {#each visibleTags as t (t.id)}
+    <div class="tags" aria-label={t('library.page.tags.label')}>
+      {#each visibleTags as tag (tag.id)}
         <button
-          class={['chip', chipState(t)]}
-          style:--chip={t.color ?? undefined}
-          aria-pressed={chipState(t) === 'on' ? 'true' : chipState(t) === 'off' ? 'mixed' : 'false'}
-          title={chipState(t) === 'on' ? 'Showing only these. Click to hide them instead.' : chipState(t) === 'off' ? 'Hiding these. Click to clear.' : 'Click to show only these.'}
-          onclick={() => toggleTag(t)}
+          class={['chip', chipState(tag)]}
+          style:--chip={tag.color ?? undefined}
+          aria-pressed={chipState(tag) === 'on' ? 'true' : chipState(tag) === 'off' ? 'mixed' : 'false'}
+          title={chipState(tag) === 'on' ? t('library.page.tags.showing') : chipState(tag) === 'off' ? t('library.page.tags.hiding') : t('library.page.tags.idle')}
+          onclick={() => toggleTag(tag)}
         >
-          {#if t.kind === 'folder'}<span aria-label="folder">▸</span>{/if}
-          {t.name}{#if t.review}<span class="pend" title="New from an import, waiting for review on the Tags page">•</span>{/if}
-          <span class="n">{counts.get(t.id)}</span>
+          {#if tag.kind === 'folder'}<span aria-label={t('library.page.tags.folder')}>▸</span>{/if}
+          {tag.name}{#if tag.review}<span class="pend" title={t('library.page.tags.review')}>•</span>{/if}
+          <span class="n">{counts.get(tag.id)}</span>
         </button>
       {/each}
       {#if tagList.length > TAGS_SHOWN}
-        <button class="link" onclick={() => (allTags = !allTags)}>{allTags ? 'Fewer tags' : `All ${tagList.length} tags`}</button>
+        <button class="link" onclick={() => (allTags = !allTags)}>{allTags ? t('library.page.tags.fewer') : t('library.page.tags.all', { count: tagList.length })}</button>
       {/if}
-      <button class="link" onclick={() => app.open({ kind: 'tags' })}>Manage tags</button>
+      <button class="link" onclick={() => app.open({ kind: 'tags' })}>{t('library.page.tags.manage')}</button>
     </div>
   {/if}
 
   <div class="count muted">
     {#if library.loaded}
-      {shown.length === library.characters.length ? `${shown.length.toLocaleString()} characters` : `${shown.length.toLocaleString()} of ${library.characters.length.toLocaleString()}`}
-      {#if filter.q || filter.tags.length || filter.notTags?.length || filter.favorites}<button class="link" onclick={clear}>Clear filters</button>{/if}
+      {shown.length === library.characters.length ? t('library.page.count', { count: shown.length }) : t('library.page.countFiltered', { shown: shown.length, total: library.characters.length })}
+      {#if filter.q || filter.tags.length || filter.notTags?.length || filter.favorites}<button class="link" onclick={clear}>{t('library.page.clearFilters')}</button>{/if}
     {/if}
   </div>
 
   <div class="grid">
     {#if library.error && !library.loaded}
-      <p class="error pad">{library.error} <button onclick={() => library.load().catch(() => undefined)}>Retry</button></p>
+      <p class="error pad">{library.error} <button onclick={() => library.load().catch(() => undefined)}>{t('common.action.retry')}</button></p>
     {:else if !library.loaded}
-      <p class="muted pad">Loading characters…</p>
+      <p class="muted pad">{t('library.page.loading')}</p>
     {:else if shown.length === 0}
       <p class="muted pad">
-        {library.characters.length ? 'No character matches these filters.' : 'No characters yet. Drop card files here, press Import, or bring in your SillyTavern folder with rustytavern import-st.'}
+        {library.characters.length ? t('library.page.noMatch') : t('library.page.empty')}
       </p>
     {:else}
       <VirtualList items={rows} key={(r) => r.map((c) => c.id).join(',')} estimate={252} overscan={600} {active} bottom={false}>
@@ -288,17 +289,17 @@
           <div class="row" style:grid-template-columns="repeat({columns}, 1fr)">
             {#each r as c (c.id)}
               <div class="tile">
-                <button class="open" onclick={() => (open = c)} aria-label="Open {c.name}">
+                <button class="open" onclick={() => (open = c)} aria-label={t('library.page.open', { name: c.name })}>
                   {#if avatarUrl(c.image, 'medium')}
                     <img src={avatarUrl(c.image, 'medium')} alt="" loading="lazy" decoding="async" />
                   {:else}
                     <span class="ph" aria-hidden="true">{c.name.slice(0, 1)}</span>
                   {/if}
                   <span class="name">{c.name}</span>
-                  {#if library.updates.has(c.id)}<span class="upd" title="A newer card is waiting at its source">Update</span>{/if}
-                  <span class="meta muted">{c.chats ? `${c.chats} ${c.chats === 1 ? 'chat' : 'chats'}` : 'no chats'}</span>
+                  {#if library.updates.has(c.id)}<span class="upd" title={t('library.page.updateHint')}>{t('library.page.update')}</span>{/if}
+                  <span class="meta muted">{t('library.page.chats', { count: c.chats })}</span>
                 </button>
-                <button class={{ star: true, on: c.favorite }} aria-label={c.favorite ? `Unfavorite ${c.name}` : `Favorite ${c.name}`} aria-pressed={c.favorite} onclick={() => star(c)}>★</button>
+                <button class={{ star: true, on: c.favorite }} aria-label={c.favorite ? t('library.page.unfavoriteName', { name: c.name }) : t('library.page.favoriteName', { name: c.name })} aria-pressed={c.favorite} onclick={() => star(c)}>★</button>
               </div>
             {/each}
           </div>

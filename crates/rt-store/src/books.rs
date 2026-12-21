@@ -475,10 +475,17 @@ pub fn set_link(
         _ => None,
     };
     let cur = link(conn, user_id, book_id, scope)?;
+    // Lists leave detached rows out, so a client that never saw this one
+    // sends 0 for it; that is not a stale write.
+    let cur_rev = match &cur {
+        Some(l) if l.mode == LinkMode::None && base_rev == 0 => 0,
+        Some(l) => l.rev,
+        None => 0,
+    };
     sync::check_rev(
         &format!("The attachment of lorebook {book_id} to {scope}"),
         base_rev,
-        cur.as_ref().map_or(0, |l| l.rev),
+        cur_rev,
         || cur.as_ref().and_then(|l| serde_json::to_value(l).ok()),
     )?;
     conn.execute(

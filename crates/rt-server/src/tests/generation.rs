@@ -1721,6 +1721,32 @@ async fn attached_lorebooks_apply_only_in_their_scope_and_a_chat_can_turn_one_of
 }
 
 #[tokio::test]
+async fn a_detached_book_can_be_attached_again_from_a_fresh_list() {
+    let g = setup(&["ok"], 1).await;
+    let ann = named_character(&g.h.store, g.me, "Ann", "A sailor.").await;
+    let chat = solo_chat(&g, "op-re-chat-01", ann).await;
+    let book = keyed_book(&g, "op-re-book-01", "Ships", "ship", "SHIP-LORE").await;
+    let scope = format!("chat:{chat}");
+    for (op, rev, mode) in [
+        ("op-re-att-001", 0, "on"),
+        ("op-re-det-001", 1, "none"),
+        // Lists leave detached rows out, so a client sends 0 here.
+        ("op-re-att-002", 0, "on"),
+        ("op-re-off-001", 3, "off"),
+        ("op-re-on-0001", 4, "none"),
+        ("op-re-off-002", 0, "off"),
+    ] {
+        let (s, _, j) = send(&g.h.app, attach(op, book, &scope, rev, mode)).await;
+        assert_eq!(s, StatusCode::OK, "{op}: {j}");
+    }
+    // A live attachment still needs its revision.
+    let (s, _, j) = send(&g.h.app, attach("op-re-stale-1", book, &scope, 0, "on")).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{j}");
+    let (s, _, j) = send(&g.h.app, attach("op-re-stale-2", book, &scope, 2, "on")).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{j}");
+}
+
+#[tokio::test]
 async fn a_group_attachment_reaches_the_groups_chats() {
     let g = setup(&["ok"], 1).await;
     let me = g.me;
@@ -2277,3 +2303,5 @@ async fn the_inspector_never_shows_or_stores_the_api_key() {
             .unwrap();
     assert!(!String::from_utf8_lossy(&stored).contains(KEY));
 }
+
+mod locks;

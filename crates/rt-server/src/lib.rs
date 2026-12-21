@@ -7,6 +7,7 @@ pub mod archive;
 pub mod auth;
 pub mod books;
 pub mod characters;
+pub mod chat_connection;
 pub mod chats;
 pub mod cleanup;
 pub mod connections;
@@ -206,6 +207,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/chats/{id}/head", post(chats::head))
         .route("/api/chats/{id}/persona", get(chats::chat_persona))
+        .route("/api/chats/{id}/connection", get(chat_connection::get))
         .route("/api/messages/{id}", get(chats::get_message))
         .route("/api/messages/{id}/lore", get(generate::message_lore))
         .route("/api/messages/{id}/edit", post(chats::edit))

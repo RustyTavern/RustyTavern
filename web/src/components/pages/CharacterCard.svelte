@@ -4,6 +4,7 @@
   import { search } from '../../lib/chat/search.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
   import { http, qs } from '../../lib/api/http';
   import type { CharacterEntry, ChatSummary, TagInfo } from '../../lib/api/types';
   import { avatarUrl, library } from '../../lib/library/library.svelte';
@@ -60,7 +61,7 @@
       {#if avatarUrl(c.image, 'medium')}<img src={avatarUrl(c.image, 'medium')} alt="" />{/if}
       <div class="info">
         <h2 id="cc-name">{c.name}</h2>
-        {#if c.creator}<div class="muted small">by {c.creator}</div>{/if}
+        {#if c.creator}<div class="muted small">{t('library.card.by', { creator: c.creator })}</div>{/if}
         {#if c.tags.length}
           <div class="tags">
             {#each c.tags as id (id)}
@@ -69,28 +70,28 @@
           </div>
         {/if}
         <div class="actions">
-          <button class="primary" disabled={busy} onclick={start}>Start a new chat</button>
-          <button onclick={() => { app.open({ kind: 'character', id: c.id }); onclose(); }}>Edit</button>
-          <button onclick={() => { search.open({ kind: 'character', id: c.id, name: c.name }); onclose(); }}>Search chats</button>
-          <button aria-pressed={c.favorite} onclick={onstar}>{c.favorite ? '★ Favorite' : '☆ Favorite'}</button>
-          {#if onanother}<button onclick={onanother}>🎲 Another</button>{/if}
-          <button onclick={onclose}>Close</button>
+          <button class="primary" disabled={busy} onclick={start}>{t('library.card.start')}</button>
+          <button onclick={() => { app.open({ kind: 'character', id: c.id }); onclose(); }}>{t('common.action.edit')}</button>
+          <button onclick={() => { search.open({ kind: 'character', id: c.id, name: c.name }); onclose(); }}>{t('library.card.searchChats')}</button>
+          <button aria-pressed={c.favorite} onclick={onstar}>{c.favorite ? t('library.favorite') : t('library.notFavorite')}</button>
+          {#if onanother}<button onclick={onanother}>{t('library.card.another')}</button>{/if}
+          <button onclick={onclose}>{t('common.action.close')}</button>
         </div>
       </div>
     </div>
 
-    <h3>Chats</h3>
+    <h3>{t('library.card.chats')}</h3>
     {#if chats === null}
-      <p class="muted">Loading…</p>
+      <p class="muted">{t('common.state.loading')}</p>
     {:else if chats.length === 0}
-      <p class="muted">No chats with {c.name} yet.</p>
+      <p class="muted">{t('library.card.none', { name: c.name })}</p>
     {:else}
       <ul>
         {#each chats as ch (ch.id)}
           <li>
             <button onclick={() => openChat(ch.id)}>
-              <span class="t">{ch.title || `Chat ${ch.id}`}</span>
-              <span class="muted small">{ch.message_count} messages · {when(ch.updated_at)}{ch.kind === 'group' ? ' · group' : ''}</span>
+              <span class="t">{ch.title || t('library.card.untitled', { id: String(ch.id) })}</span>
+              <span class="muted small">{t(ch.kind === 'group' ? 'library.card.metaGroup' : 'library.card.meta', { count: ch.message_count, when: when(ch.updated_at) })}</span>
             </button>
           </li>
         {/each}
