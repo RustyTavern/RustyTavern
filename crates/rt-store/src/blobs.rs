@@ -11,6 +11,7 @@ use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -99,7 +100,7 @@ impl BlobStore {
         let dir = path.parent().expect("blob paths have a parent");
         fs::create_dir_all(dir).map_err(|source| io(dir, source))?;
 
-        let tmp = dir.join(format!(".{}.{}.tmp", hash.to_hex(), std::process::id()));
+        let tmp = dir.join(tmp_name(&hash));
         let written = (|| {
             let mut f = File::create(&tmp)?;
             f.write_all(bytes)?;
@@ -184,7 +185,7 @@ impl BlobStore {
         let to = self.archive_path(hash);
         let dir = to.parent().expect("archive paths have a parent");
         fs::create_dir_all(dir).map_err(|source| io(dir, source))?;
-        let tmp = dir.join(format!(".{}.{}.tmp", hash.to_hex(), std::process::id()));
+        let tmp = dir.join(tmp_name(&hash));
         let written = (|| {
             let mut f = File::create(&tmp)?;
             f.write_all(&packed)?;
@@ -265,6 +266,19 @@ fn io(path: &Path, source: std::io::Error) -> StoreError {
         path: path.to_path_buf(),
         source,
     }
+}
+
+/// A temp name no other writer in this process or another one shares. A name
+/// from the process id alone let threads writing the same content truncate
+/// each other's file, which Windows reports as access denied.
+fn tmp_name(hash: &BlobHash) -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    format!(
+        ".{}.{}.{}.tmp",
+        hash.to_hex(),
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 /// Makes the rename itself durable on Unix. Windows has no directory fsync;
