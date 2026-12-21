@@ -24,6 +24,7 @@ pub mod inspector;
 pub mod jsonl;
 pub mod net;
 pub mod safemode;
+pub mod scripts;
 pub mod search;
 pub mod settings;
 pub mod sources;
@@ -169,6 +170,10 @@ pub fn router(state: AppState) -> Router {
             get(settings::get_scope).post(settings::set),
         )
         .route("/api/settings/resolve", get(settings::resolve))
+        .route("/api/regex/test", post(scripts::test))
+        .route("/api/regex/import", post(scripts::import))
+        .route("/api/regex/card/{id}", get(scripts::card))
+        .route("/api/regex/card/{id}/allow", post(scripts::allow_card))
         .route(
             "/api/quick-replies/import",
             post(settings::import_quick_replies),

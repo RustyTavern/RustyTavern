@@ -91,6 +91,7 @@
       <button onclick={() => app.open({ kind: 'prompt_format' })}>{t('settings.page.writing.promptFormat')}</button>
       <button onclick={() => app.open({ kind: 'world_info' })}>{t('settings.page.writing.worldInfo')}</button>
       <button onclick={() => app.open({ kind: 'personas' })}>{t('settings.page.writing.personas')}</button>
+      <button onclick={() => app.open({ kind: 'regex' })}>{t('settings.page.writing.regex')}</button>
     </div>
   </section>
 

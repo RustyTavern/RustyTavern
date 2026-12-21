@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Settings pages: the main settings page, connections, approved addresses,
-// paired devices, generation, personas, prompt format and World Info.
+// paired devices, generation, personas, prompt format, World Info and
+// regex scripts.
 
 export const settings = {
   jsonl: {
@@ -74,6 +75,7 @@ export const settings = {
       promptFormat: 'Prompt format and variables…',
       worldInfo: 'World Info…',
       personas: 'Personas…',
+      regex: 'Regex scripts…',
       presets: 'Presets…',
     },
     search: {
@@ -467,5 +469,72 @@ export const settings = {
     preventRecursion: 'Does not trigger other entries',
     saveEntry: 'Save entry',
     deleteEntry: 'Delete entry',
+  },
+  regex: {
+    title: 'Regex scripts',
+    intro:
+      'Find and replace rules for what you send, what the model writes, or only the prompt. Global scripts run first, then the character\'s, each list from top to bottom.',
+    levels: 'Where the scripts apply',
+    global: 'Everywhere',
+    character: 'A character',
+    pickCharacter: 'Pick the character whose scripts to edit.',
+    changeCharacter: 'Other character',
+    empty: 'No scripts here yet.',
+    add: 'Add script',
+    importFile: 'Import SillyTavern scripts',
+    importTo: 'Imports go to: {level}. A file can hold one script, a list, or SillyTavern\'s settings.json.',
+    notJson: '{file} is not a JSON file.',
+    imported: { one: '{count} script imported.', other: '{count} scripts imported.' },
+    unchanged: { one: '{count} was already here.', other: '{count} were already here.' },
+    skipped: 'Left out: {list}',
+    deleted: 'Deleted {name}.',
+    unnamed: 'Unnamed script',
+    on: 'On',
+    moveUp: 'Move {name} up',
+    moveDown: 'Move {name} down',
+    tag: {
+      input: 'Your messages',
+      output: 'Model replies',
+      promptOnly: 'Prompt only',
+      st: 'SillyTavern',
+      card: 'From the card',
+      runsNowhere: 'Runs nowhere',
+    },
+    newTitle: 'New script in {level}',
+    editTitle: 'Edit script',
+    name: 'Name',
+    pattern: 'Pattern',
+    patternHelp: 'A regular expression, without the slashes.',
+    flags: 'Flags',
+    flag: {
+      g: 'Every match (g)',
+      i: 'Ignore case (i)',
+      m: 'Lines (m)',
+      s: 'Dot matches newline (s)',
+    },
+    replacement: 'Replace with',
+    replacementHelp: '$1, $2 and so on insert a group; $& inserts the whole match.',
+    trim: 'Remove from the match',
+    trimHelp: 'One string per line, taken out of the match before it is inserted.',
+    runsOn: 'Runs on',
+    onInput: 'Your messages',
+    onOutput: 'Model replies',
+    promptOnly: 'Prompt only',
+    storedHelp: 'Changes the message before it is saved.',
+    promptHelp: 'Saved messages stay as written; only the copy sent to the model changes.',
+    enabled: 'On',
+    test: 'Test',
+    testText: 'Sample text',
+    testResult: 'Result',
+    testPlaceholder: 'Type text to see what the script does to it.',
+    card: {
+      title: 'Scripts in this card',
+      pending: {
+        one: 'This card comes with {count} script. Allow it to add it to this character\'s scripts.',
+        other: 'This card comes with {count} scripts. Allow them to add them to this character\'s scripts.',
+      },
+      allow: 'Allow card scripts',
+      allowed: { one: '{count} card script added.', other: '{count} card scripts added.' },
+    },
   },
 } as const;

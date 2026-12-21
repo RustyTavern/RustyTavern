@@ -12,6 +12,7 @@ pub mod diff;
 pub mod format;
 pub mod lore;
 pub mod macros;
+pub mod scripts;
 pub mod st;
 
 use serde::{Deserialize, Serialize};

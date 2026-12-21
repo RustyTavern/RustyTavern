@@ -44,6 +44,7 @@ cargo run --release -p rt-server -- import-st <path to SillyTavern>/data/default
 - [docs/development.md](docs/development.md): build, test and run on scratch data, with no SillyTavern install
 - [docs/checkpoints.md](docs/checkpoints.md): live checks the owner runs on a real library at each milestone
 - [docs/slash-commands.md](docs/slash-commands.md): slash commands, quick replies and importing SillyTavern Quick Reply sets
+- [docs/regex-scripts.md](docs/regex-scripts.md): regex scripts on input, output and the prompt
 - [docs/interop.md](docs/interop.md): what carries over from SillyTavern and what does not
 - [docs/docker.md](docs/docker.md): Docker and headless servers
 - [docs/https.md](docs/https.md): HTTPS with your own certificate, Tailscale Serve, Caddy and nginx

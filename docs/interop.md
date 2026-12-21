@@ -13,6 +13,16 @@ How to import them is in [slash-commands.md](slash-commands.md).
 - Automatic triggers (run on startup, on a user or AI message, on chat change, on group member draft and the like) are stored with the entry and never acted on. Nothing in an imported set runs by itself.
 - Typing a command that is not built in sends nothing; the message box says which command it did not know.
 
+## Regex scripts
+
+How they run is in [regex-scripts.md](regex-scripts.md).
+
+- Patterns run on the Rust `regex` engine. Look-around (`(?=`, `(?<=`) and back-references (`\1`) are not supported; a script that uses them is left out of an import and listed with the reason.
+- Scripts SillyTavern applies only to how a message looks ("Alter chat display"), or only to slash commands, World Info or reasoning, are imported with both "Your messages" and "Model replies" off. They are stored and listed, and run once you tick one of those.
+- "Run on edit", minimum and maximum depth, and macros in the pattern ("Substitute regex") are stored with the script and not used.
+- SillyTavern's list of characters whose card scripts were allowed is not read; allow them again on the character's page.
+- Preset-scoped scripts are not imported.
+
 ## Presets
 
 - Settings, Presets imports a preset file (sampler, instruct, context, system prompt, reasoning or chat completion); `import-st` brings in the preset folders. The kind is found from the file's fields, or picked by hand.

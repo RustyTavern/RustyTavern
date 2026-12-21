@@ -2304,4 +2304,84 @@ async fn the_inspector_never_shows_or_stores_the_api_key() {
     assert!(!String::from_utf8_lossy(&stored).contains(KEY));
 }
 
+async fn add_script(g: &Gen, op: &str, key: &str, value: Value) {
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/settings",
+            json!({"op_id": op, "changes": [{"scope": "user", "key": key, "value": value, "base_rev": 0}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+}
+
+#[tokio::test]
+async fn regex_scripts_change_the_reply_or_only_the_prompt() {
+    let g = setup(&["Hello", " there", "!"], 0).await;
+    // Output: changes the stored reply.
+    add_script(
+        &g,
+        "op-rx-g0001",
+        "regex_script.out",
+        json!({"pattern": "there", "replacement": "friend", "on_output": true}),
+    )
+    .await;
+    // Prompt only: the user's words are changed in what is sent, not stored.
+    add_script(&g, "op-rx-g0002", "regex_script.p", json!({"pattern": "secret", "flags": "g", "replacement": "[hidden]", "on_input": true, "prompt_only": true})).await;
+    // Prompt only on character turns: the greeting is shortened in the prompt.
+    add_script(
+        &g,
+        "op-rx-g0003",
+        "regex_script.q",
+        json!({"pattern": "Welcome", "replacement": "Hi", "on_output": true, "prompt_only": true}),
+    )
+    .await;
+    g.say("op-say-rx001", "my secret plan").await;
+    let (_, j) = g.generate("op-gen-rx001", json!({"kind": "new"})).await;
+    let done = g.finished(j["id"].as_i64().unwrap()).await;
+    assert_eq!(done["output"], "Hello friend!", "{done}");
+    assert_eq!(
+        g.texts().await,
+        ["Welcome.", "my secret plan", "Hello friend!"]
+    );
+    let prompt = g.fake.requests()[0]["prompt"].as_str().unwrap().to_string();
+    assert!(prompt.contains("You: my [hidden] plan"), "{prompt}");
+    assert!(prompt.contains("Seraphina: Hi."), "{prompt}");
+    assert!(!prompt.contains("secret"), "{prompt}");
+}
+
+#[tokio::test]
+async fn a_regex_script_past_its_bound_is_skipped_and_recorded() {
+    // Every character becomes 4 KB, so the reply would pass the 8 MB
+    // output bound: the script is stopped and the reply is kept as written.
+    let g = setup(&["x".repeat(4096).as_str()], 0).await;
+    add_script(
+        &g,
+        "op-rx-b0001",
+        "regex_script.grow",
+        json!({"name": "Grow", "pattern": "x", "flags": "g", "replacement": "y".repeat(4096), "on_output": true}),
+    )
+    .await;
+    let (_, j) = g.generate("op-gen-rxb01", json!({"kind": "new"})).await;
+    let id = j["id"].as_i64().unwrap();
+    let done = g.finished(id).await;
+    assert_eq!(done["status"], "done");
+    assert_eq!(done["output"], "x".repeat(4096));
+    let (_, _, sent) = send(
+        &g.h.app,
+        get(&format!("/api/generations/{id}/request"), None),
+    )
+    .await;
+    let skipped = &sent["request"]["regex_skipped"][0];
+    assert_eq!(skipped["key"], "regex_script.grow", "{sent}");
+    assert_eq!(skipped["name"], "Grow");
+    // The size or the time bound, whichever comes first on this machine.
+    let reason = skipped["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("grew past") || reason.contains("took longer"),
+        "{reason}"
+    );
+}
+
 mod locks;

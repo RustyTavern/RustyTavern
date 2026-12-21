@@ -38,6 +38,8 @@ pub enum TabTarget {
     Generation,
     PromptFormat,
     Personas,
+    /// Find and replace scripts on input, output and the prompt.
+    Regex,
     /// Import, group, edit and export presets.
     Presets,
     /// Search across all chats.
@@ -68,6 +70,7 @@ impl TabTarget {
             TabTarget::Generation => "generation".into(),
             TabTarget::PromptFormat => "prompt_format".into(),
             TabTarget::Personas => "personas".into(),
+            TabTarget::Regex => "regex".into(),
             TabTarget::Presets => "presets".into(),
             TabTarget::Search => "search".into(),
             TabTarget::Cleanup => "cleanup".into(),

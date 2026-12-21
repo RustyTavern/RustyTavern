@@ -245,7 +245,42 @@ pub async fn send(
     Json(b): Json<SendBody>,
 ) -> ApiResult<Json<Value>> {
     let uid = user.id;
-    op(
+    let mut b = b;
+    // Input scripts change what is stored, so they run before the write
+    // (PRM-07). They are read first and run outside the writer.
+    let mut skipped = Vec::new();
+    if matches!(b.send_as, SendAs::User) {
+        let scripts = state
+            .store
+            .read(move |c| {
+                let who = crate::scripts::input_character(c, id)?;
+                crate::scripts::load(c, uid, who)
+            })
+            .await?;
+        if scripts.iter().any(|k| {
+            k.script.runs(
+                rt_prompt::scripts::Target::Input,
+                rt_prompt::scripts::Stage::Stored,
+            )
+        }) {
+            let text = std::mem::take(&mut b.text);
+            let out = tokio::task::spawn_blocking(move || {
+                rt_prompt::scripts::run(
+                    &scripts,
+                    rt_prompt::scripts::Target::Input,
+                    rt_prompt::scripts::Stage::Stored,
+                    &text,
+                    &rt_prompt::scripts::Budget::default(),
+                )
+            })
+            .await
+            .map_err(ApiError::internal)?;
+            crate::scripts::log_skipped(&out.skipped, "input");
+            b.text = out.text;
+            skipped = out.skipped;
+        }
+    }
+    let mut res = op(
         &state,
         uid,
         &headers,
@@ -301,7 +336,15 @@ pub async fn send(
             Ok((changed, Some(rev)))
         },
     )
-    .await
+    .await?;
+    // Scripts that were stopped are named in the reply, so the client can
+    // say why the text was not changed.
+    if !skipped.is_empty()
+        && let Some(o) = res.0.as_object_mut()
+    {
+        o.insert("regex_skipped".into(), serde_json::json!(skipped));
+    }
+    Ok(res)
 }
 
 #[derive(Debug, Deserialize)]

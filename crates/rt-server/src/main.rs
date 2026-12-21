@@ -407,6 +407,13 @@ async fn import_st(store: &Store, path: &std::path::Path, user: &str) -> anyhow:
             q.imported, q.unchanged, report.quick_reply_commands
         );
     }
+    let r = &report.regex_scripts;
+    if r.imported + r.unchanged > 0 {
+        println!(
+            "Regex scripts: {} new, {} unchanged.",
+            r.imported, r.unchanged
+        );
+    }
     for n in &report.notes {
         println!("  Note, {}: {}", n.path, n.reason);
     }
