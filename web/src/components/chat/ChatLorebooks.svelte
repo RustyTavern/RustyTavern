@@ -2,7 +2,7 @@
 <!-- The chat's lorebooks (PRM-09): what applies here, and the books this
      chat or its group attaches or turns off. -->
 <script lang="ts">
-  import { closable } from '../../lib/ui/back.svelte';
+  import { modal } from '../../lib/ui/modal.svelte';
   import type { ChatState } from '../../lib/chat/chat.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import LorebookLinks from '../library/LorebookLinks.svelte';
@@ -10,7 +10,7 @@
   let { chat, onclose }: { chat: ChatState; onclose: () => void } = $props();
 </script>
 
-<div class="modal" {@attach closable(onclose)} role="dialog" aria-modal="true" aria-labelledby="cl-title">
+<div class="modal" {@attach modal(onclose)} role="dialog" aria-modal="true" aria-labelledby="cl-title">
   <div class="dialog">
     <header>
       <h2 id="cl-title">{t('lorebooks.title')}</h2>

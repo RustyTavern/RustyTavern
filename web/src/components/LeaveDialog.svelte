@@ -3,7 +3,7 @@
 <script lang="ts">
   import { app } from '../lib/app.svelte';
   import { t } from '../lib/i18n/index.svelte';
-  import { closable } from '../lib/ui/back.svelte';
+  import { modal } from '../lib/ui/modal.svelte';
 
   import type { LeaveChoice } from '../lib/ui/leave';
 
@@ -17,7 +17,7 @@
 </script>
 
 {#if app.leaving}
-  <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="leave-q" {@attach closable(() => answer('stay'))}>
+  <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="leave-q" {@attach modal(() => answer('stay'))}>
     <div class="dialog">
       <p id="leave-q">{question[0]}<b>{app.leaving.what}</b>{question[1]}</p>
       <div class="row">

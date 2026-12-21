@@ -1,13 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- A picture shown large in the middle; a tap anywhere outside it closes it. -->
+<!-- A picture shown large in the middle; a tap outside it closes it unless Settings says otherwise. -->
 <script lang="ts">
-  import { closable } from '../../lib/ui/back.svelte';
+  import { modal } from '../../lib/ui/modal.svelte';
   import { lightbox } from '../../lib/ui/lightbox.svelte';
   import { t } from '../../lib/i18n/index.svelte';
 </script>
 
 {#if lightbox.shown}
-  <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && lightbox.close()} {@attach closable(() => lightbox.close())}>
+  <div class="backdrop" role="presentation" {@attach modal(() => lightbox.close())}>
     <img src={lightbox.shown.src} alt={lightbox.shown.name} />
     <button class="close" aria-label={t('common.action.close')} onclick={() => lightbox.close()}>×</button>
   </div>

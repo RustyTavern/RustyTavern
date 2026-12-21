@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
-  import { closable } from '../../lib/ui/back.svelte';
+  import { modal } from '../../lib/ui/modal.svelte';
   import { search } from '../../lib/chat/search.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
@@ -55,7 +55,7 @@
 </script>
 
 
-<div class="modal" {@attach closable(onclose)} role="dialog" aria-modal="true" aria-labelledby="cc-name">
+<div class="modal" {@attach modal(onclose)} role="dialog" aria-modal="true" aria-labelledby="cc-name">
   <div class="dialog">
     <div class="head">
       {#if avatarUrl(c.image, 'medium')}<img src={avatarUrl(c.image, 'medium')} alt="" />{/if}

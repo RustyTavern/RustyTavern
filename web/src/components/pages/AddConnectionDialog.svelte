@@ -6,7 +6,7 @@
   import { t } from '../../lib/i18n/index.svelte';
   import { BACKEND_NAMES, isOpenAiFamily } from '../../lib/api/backends';
   import type { BackendKind, Probed } from '../../lib/api/types';
-  import { closable } from '../../lib/ui/back.svelte';
+  import { modal } from '../../lib/ui/modal.svelte';
   import { trapFocus } from '../../lib/ui/focusTrap';
   import ModelPicker from '../ui/ModelPicker.svelte';
 
@@ -28,7 +28,7 @@
   const caps = $derived(probed.caps);
 </script>
 
-<div class="modal" {@attach closable(onclose)} role="dialog" aria-modal="true" aria-labelledby="ac-title" aria-describedby="ac-next">
+<div class="modal" {@attach modal(onclose)} role="dialog" aria-modal="true" aria-labelledby="ac-title" aria-describedby="ac-next">
   <form
     class="dialog"
     {@attach trapFocus(returnFocus)}

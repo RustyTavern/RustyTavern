@@ -3,12 +3,12 @@
 <script lang="ts">
   import { COMMANDS } from '../../lib/chat/commands';
   import { t } from '../../lib/i18n/index.svelte';
-  import { closable } from '../../lib/ui/back.svelte';
+  import { modal } from '../../lib/ui/modal.svelte';
 
   let { onclose }: { onclose: () => void } = $props();
 </script>
 
-<div class="modal" {@attach closable(onclose)} role="dialog" aria-modal="true" aria-labelledby="ch-title">
+<div class="modal" {@attach modal(onclose)} role="dialog" aria-modal="true" aria-labelledby="ch-title">
   <div class="dialog">
     <header>
       <h2 id="ch-title">{t('chat.help.title')}</h2>

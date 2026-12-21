@@ -10,7 +10,7 @@
   import type { Button, Level } from '../../lib/chat/quickReplies';
   import type { ChatQuickReplies } from '../../lib/chat/quickReplies.svelte';
   import { t } from '../../lib/i18n/index.svelte';
-  import { closable } from '../../lib/ui/back.svelte';
+  import { modal } from '../../lib/ui/modal.svelte';
 
   let { replies, onclose }: { replies: ChatQuickReplies; onclose: () => void } = $props();
 
@@ -92,7 +92,7 @@
   }
 </script>
 
-<div class="modal" {@attach closable(onclose)} role="dialog" aria-modal="true" aria-labelledby="qr-title">
+<div class="modal" {@attach modal(onclose)} role="dialog" aria-modal="true" aria-labelledby="qr-title">
   <div class="dialog">
     <header>
       <h2 id="qr-title">{t('chat.quickReplies.title')}</h2>

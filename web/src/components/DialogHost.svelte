@@ -3,7 +3,7 @@
      the browser's confirm() and prompt(). -->
 <script lang="ts">
   import { t } from '../lib/i18n/index.svelte';
-  import { closable } from '../lib/ui/back.svelte';
+  import { modal } from '../lib/ui/modal.svelte';
   import { dialogs } from '../lib/ui/dialog.svelte';
   import { trapFocus } from '../lib/ui/focusTrap';
 
@@ -16,7 +16,7 @@
 
 {#if cur}
   {#key cur.id}
-    <div class="modal" role={cur.kind === 'confirm' ? 'alertdialog' : 'dialog'} aria-modal="true" aria-labelledby="dlg-q" {@attach closable(() => cur.answer(cur.kind === 'confirm' ? false : null))}>
+    <div class="modal" role={cur.kind === 'confirm' ? 'alertdialog' : 'dialog'} aria-modal="true" aria-labelledby="dlg-q" {@attach modal(() => cur.answer(cur.kind === 'confirm' ? false : null))}>
       <form
         class="dialog"
         {@attach trapFocus()}

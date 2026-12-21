@@ -3,7 +3,7 @@
      browser tab sends with its replies. Nothing is saved unless the user
      keeps them for the chat, so tweaks in one tab never change another. -->
 <script lang="ts">
-  import { closable } from '../../lib/ui/back.svelte';
+  import { modal } from '../../lib/ui/modal.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import type { ChatState } from '../../lib/chat/chat.svelte';
   import { t } from '../../lib/i18n/index.svelte';
@@ -56,7 +56,7 @@
 </script>
 
 
-<div class="modal" {@attach closable(onclose)} role="dialog" aria-modal="true" aria-labelledby="tt-title">
+<div class="modal" {@attach modal(onclose)} role="dialog" aria-modal="true" aria-labelledby="tt-title">
   <div class="dialog">
     <header>
       <h2 id="tt-title">{t('chat.tweaks.title')}</h2>

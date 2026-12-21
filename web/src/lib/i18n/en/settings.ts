@@ -40,6 +40,12 @@ export const settings = {
     display: {
       title: 'Display on this device',
       fontSize: 'Chat text size',
+      outside: {
+        title: 'Close dialogs when clicking outside',
+        smart: 'Smart: close questions and read-only panels, never a dialog with typed text',
+        always: 'Always',
+        never: 'Never',
+      },
     },
     replies: {
       title: 'New replies',
