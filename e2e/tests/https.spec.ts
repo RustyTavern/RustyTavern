@@ -73,7 +73,7 @@ async function streamsAndSyncs(browser: Browser, env: Env, contextOptions: Param
 
   const two = await context.newPage();
   await two.goto(env.server.url);
-  for (const p of [one, two]) await p.getByRole('button', { name: /Seed 000/ }).click();
+  for (const p of [one, two]) await p.locator('.list .row').filter({ hasText: 'Seed 000' }).click();
 
   const box = one.getByRole('textbox', { name: 'Message' });
   await box.fill('Are you there?');
