@@ -6,7 +6,7 @@ import { t } from '../../lib/i18n/index.svelte';
 import MessageActions from './MessageActions.svelte';
 
 function setup(over: Partial<{ hasLore: boolean; loreShown: boolean; isLast: boolean }> = {}) {
-  const on = { onedit: vi.fn(), oncopy: vi.fn(), onlore: vi.fn(), onbranch: vi.fn(), oncopychat: vi.fn(), ondelete: vi.fn() };
+  const on = { onedit: vi.fn(), oncopy: vi.fn(), onlore: vi.fn(), onbranch: vi.fn(), oncopychat: vi.fn(), ondelete: vi.fn(), onselect: vi.fn() };
   render(MessageActions, { hasLore: true, loreShown: false, isLast: false, ...over, ...on });
   return on;
 }
@@ -21,6 +21,7 @@ describe('message actions', () => {
       t('chat.message.loreShow'),
       t('chat.message.branch'),
       t('chat.message.copyChat'),
+      t('chat.select.start'),
       t('chat.message.delFrom'),
     ]);
     for (const b of buttons) {
@@ -37,6 +38,7 @@ describe('message actions', () => {
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.loreShow') }));
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.branch') }));
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.copyChat') }));
+    await fireEvent.click(screen.getByRole('button', { name: t('chat.select.start') }));
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.delFrom') }));
     for (const f of Object.values(on)) expect(f).toHaveBeenCalledTimes(1);
   });
