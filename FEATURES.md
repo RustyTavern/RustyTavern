@@ -118,7 +118,7 @@ Sources: **ST** SillyTavern, **VB** ST's Vibely branch, **RA** RisuAI, **AG** Ag
 | LIB-14 | Optional PNG library folder mirror | P2 | Later | OWN request |
 | LIB-15 | Random character / random chat picker over the current filter | P1 | M2 | OWN Random Character |
 | LIB-16 | Rich library browser: gallery view, creator pages, notes, collections | P2 | Later | EXT CharacterLibrary, EXT Another Character Library |
-| LIB-17 | AI-assisted card creation and card review (find contradictions, missing fields) | P2 | Later | EXT Character Creator, EXT CharacterTools, EXT CharCardStudio |
+| LIB-17 | AI-assisted card creation and card review (find contradictions, missing fields); creation is EXT-15 | P2 | Later | EXT Character Creator, EXT CharacterTools, EXT CharCardStudio |
 | LIB-18 | Per-user Botbooru / Chub sign-in (favorites, private cards) | P3 | Later | OWN request |
 | LIB-19 | Character gallery (extra images per character) | P2 | Later | ST |
 
@@ -288,6 +288,7 @@ TauriTavern keeps SillyTavern's frontend on a Rust backend. These ideas came fro
 | EXT-12 | Message renderer lifecycle contract so a virtualized chat list never breaks extensions | P2 | M4 | TT, TT issues #235, #341 |
 | EXT-13 | Agent runs: sub-agents, run timeline, per-swipe workspace state, sandboxed script runtime for skills | P3 | Later | TT |
 | EXT-14 | Skills carried by cards and presets, scoped global, preset or character | P3 | Later | TT |
+| EXT-15 | Interactive card creator, built as a first-party extension (see section 17, #409) | P2 | Later | OWN request, EXT Character Creator, EXT CharCardStudio |
 | UI-12 | Mobile keyboard and viewport handling: apply keyboard height once, hide the input bar while editing, exact values for sliders | P0 | M1 | TT, TT issue #277 |
 | UI-13 | Staged startup: shell first, heavy panels and extensions after ready | P1 | M1 | TT |
 | UI-14 | Thumbnails keep transparency | P1 | M1 | TT issue #404 |
@@ -305,3 +306,12 @@ TauriTavern keeps SillyTavern's frontend on a Rust backend. These ideas came fro
 | UI-15 | Desktop shell with two engines (system webview, Servo) and a memory benchmark against Firefox to pick the default | P0 | M1 | OWN request |
 | TAG-09 | Personal embedding adapter trained from accepted and rejected merges | P2 | M2 | OWN request |
 | UI-16 | Shared `rt-client` crate (API types, op queue, events, settings, view models) used by every UI shell | P1 | M1 | OWN spike |
+
+## 17. Extension candidates
+
+Features planned as first-party extensions on the SDK (EXT-01, EXT-02) rather than core. They ship with the binary, can be turned off, and double as proof that the extension API can carry real features.
+
+| ID | Extension | What it does | Why an extension |
+|---|---|---|---|
+| EXT-15 | Card creator | Interactive card building: a short interview (concept, tone, setting, POV), LLM drafts per field with accept, edit or regenerate, a live card preview with token counts, a test chat against the draft that is never saved to the library, and a review pass (contradictions, missing fields, LIB-17). Exports a normal V3 PNG card. "Competitive" is an open question (ARCHITECTURE.md section 19): match or beat the best existing creators, or a head-to-head mode where two drafts compete and you pick the winner each round | Uses only public pieces (quiet prompts, card write, declarative panels), so it is a good first real test of the SDK |
+| EXT-07 | SillyTavern extension compatibility (`st-compat`) | Runs ST UI extensions that stay inside a tested subset | It is JavaScript against an emulated ST surface; off by default (ARCHITECTURE.md section 10.3) |

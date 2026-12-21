@@ -284,6 +284,25 @@ ST UI extensions import internals directly from ST's frontend files and change i
 
 Always supported: importing data that ST extensions produced (MemoryBooks books, Quick Replies, regex scripts, World Info, presets, Tag Merger rules).
 
+### 10.3 SillyTavern support as a module (Proposed, 2026-12-21)
+
+The owner asked whether SillyTavern support should be an extension instead of core.
+
+What counts as "SillyTavern support" today: the `import-st` folder importer, ST chat JSONL import and export, the optional JSONL destination, ST preset, World Info, Quick Reply and regex formats, ST theme import, and later the `st-compat` layer (EXT-07). PNG cards (`chara`/`ccv3`) are the community card spec, not ST's, and stay core under every option (core rule 7).
+
+| Option | For | Against |
+|---|---|---|
+| A. Keep it in core (today) | Nothing to build; fastest import; first-run "import my ST folder" just works | ST names and formats leak into core code and UI; nothing proves the extension API can carry real work |
+| B. Real extension now (WASM server part, SDK UI part) | Cleanest split; dogfoods the API on the hardest case | The extension runtime does not exist until M4, so this blocks or waits; bulk import of 5 GB through host calls and capability grants is slower and adds risk to rule 6 (snapshot first, read only); a sandbox that may write every table is full trust anyway |
+| C. Bundled module now, extension later | Same binary and speed as today; ST code sits behind one boundary that can be switched off; the boundary becomes the extension API's import/export/destination hooks, so moving it later is a port, not a rewrite | A boundary to design and keep; ST importers stay Rust, not WASM, until M4 |
+
+**Recommendation: C.**
+
+- `rt-interop` already holds the parsing. Route everything ST-specific through one `Interop` interface in the server: an *import source* (scan, preview, import into new records with a snapshot), an *export target* (card, chat, preset to a file) and a *mirror destination* (op-log subscriber, which the JSONL writer already is). RisuAI and Agnai (OPS-08) plug into the same interface.
+- Ship it in the binary and on by default, so drop-in stays drop-in: first run still offers "import my SillyTavern folder". A Settings switch turns it off and hides every ST control (import-st, "Export for SillyTavern", JSONL destination, ST preset fields).
+- `st-compat` (EXT-07) is JavaScript running ST UI extensions, so it is a real UI extension from the start: bundled, off by default, built on the SDK.
+- At M4, the `Interop` interface is what the WASM extension API must be able to express. Porting the ST importer to a WASM extension is the test that the API is good enough; it moves only if it passes the perf budgets in section 12.
+
 ## 11. Character library
 
 ### 11.1 Sources
@@ -344,6 +363,23 @@ These go in CI as benchmarks. Following TauriTavern's method, CI counts work (al
 - Mobile-first layout: one column with bottom navigation on phones, split panes and tabs on desktop.
 - The API client is generated from the server's OpenAPI spec (utoipa).
 - Theming with CSS variables; import of ST theme colors where they map cleanly.
+
+### 13.1 Settings: split pane instead of a tab per page (Proposed, 2026-12-21)
+
+Today every button on the Settings page (Connections, Presets, World Info, Regex and the rest) opens its own tab. In browser-tab mode that is a new browser tab per settings page.
+
+| Option | For | Against |
+|---|---|---|
+| A. Tab per page (today) | Already built; several settings pages open at once | Tab bar fills with settings; in browser-tab mode each click opens a browser tab; on a phone a tab is a full screen with no list to go back to |
+| B. Split pane inside one Settings tab | Section list on the left, the chosen page on the right; one tab for all settings; matches how people expect settings to work | No two settings pages side by side unless popped out |
+| C. Dock any tab beside another (general split view) | Edit World Info or a persona next to the chat it affects | Bigger change to the tab model and layout; does not by itself stop settings from making tabs |
+
+**Recommendation: B now, C later as its own feature.**
+
+- Desktop and wide browsers: Settings is one tab with a section list and a detail pane. The chosen section is the tab's view state (section 6.3: switching away keeps it), and the URL carries it (`#settings/presets`) so a reload or a link lands on the same page.
+- Each section has a pop-out icon; Ctrl+click or middle-click does the same. Pop-out opens that page as its own tab, the way it works today, for people who want two at once.
+- Phones (one column): the section list is the page; tapping a section slides to it, and the back button or back gesture returns to the list (UI-08). No tab is created.
+- C (dock a tab to the right of the active one at widths over about 1100 px, drag to resize, each side keeps its own view) is filed as a later feature. It reuses the same rule that tabs are views, so a docked page is just a second visible view.
 
 **Connections without the API-type split.** ST makes you first pick an API type (Text Completion, Chat Completion, NovelAI, AI Horde, KoboldAI Classic) and then a backend inside it. RustyTavern has one **Connections** list:
 
@@ -506,4 +542,6 @@ From the owner's answers on 2026-12-19:
 
 ## 19. Open questions
 
-None right now.
+- Settings layout: split pane inside one tab, or keep a tab per settings page (section 13.1)?
+- SillyTavern support: keep in core, bundled switchable module now, or a real extension at M4 (section 10.3)?
+- Card creator: what "competitive" means (FEATURES.md EXT-15).
