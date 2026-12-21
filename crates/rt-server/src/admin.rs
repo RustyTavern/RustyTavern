@@ -3,13 +3,14 @@
 //! The admin page's API (OPS-07): accounts, storage use, backups and
 //! background work. Admins only; in local mode the one account is admin.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use axum::Json;
 use axum::extract::{Path as UrlPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use rt_store::users::{self, Role, User};
-use rt_store::{Durability, sync};
+use rt_store::{Durability, server_settings, sync};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -238,7 +239,9 @@ pub async fn storage(
     Ok(Json(report))
 }
 
-/// `GET /api/admin/backups`: database snapshots, newest first.
+/// `GET /api/admin/backups`: database snapshots, newest first, the bytes
+/// they use together, and the retention settings as
+/// `{key: {value, rev}}` (rev 0 for a key still at its default).
 pub async fn backups(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
@@ -256,7 +259,118 @@ pub async fn backups(
             })
         })
         .collect();
-    Ok(Json(json!({ "backups": list })))
+    let total: u64 = snaps.iter().map(|s| s.bytes).sum();
+    let stored = state.store.read(server_settings::all).await?;
+    Ok(Json(json!({
+        "backups": list,
+        "total_bytes": total,
+        "settings": retention_settings(&stored),
+    })))
+}
+
+fn retention_settings(stored: &BTreeMap<String, server_settings::Entry>) -> Value {
+    let p = server_settings::policy_from(stored);
+    let gib = 1024.0 * 1024.0 * 1024.0;
+    let defaults = [
+        (server_settings::BACKUPS_HOURLY, json!(p.hourly)),
+        (server_settings::BACKUPS_DAILY, json!(p.daily)),
+        (server_settings::BACKUPS_WEEKLY, json!(p.weekly)),
+        (
+            server_settings::BACKUPS_MAX_GB,
+            json!(p.max_bytes as f64 / gib),
+        ),
+    ];
+    let mut out = serde_json::Map::new();
+    for (key, effective) in defaults {
+        // The stored number as the admin typed it, not rounded through bytes.
+        let entry = match stored.get(key) {
+            Some(e) if e.value.is_number() => json!({ "value": e.value, "rev": e.rev }),
+            Some(e) => json!({ "value": effective, "rev": e.rev }),
+            None => json!({ "value": effective, "rev": 0 }),
+        };
+        out.insert(key.into(), entry);
+    }
+    Value::Object(out)
+}
+
+/// Checks a retention setting before it is stored.
+fn check_retention(key: &str, value: &Value) -> ApiResult<()> {
+    use rt_core::retention::{MAX_DAILY, MAX_HOURLY, MAX_WEEKLY};
+    let count = |max: u32| match value.as_u64() {
+        Some(n) if n <= u64::from(max) => Ok(()),
+        _ => Err(ApiError::bad_request(format!(
+            "Use a whole number from 0 to {max}."
+        ))),
+    };
+    match key {
+        server_settings::BACKUPS_HOURLY => count(MAX_HOURLY),
+        server_settings::BACKUPS_DAILY => count(MAX_DAILY),
+        server_settings::BACKUPS_WEEKLY => count(MAX_WEEKLY),
+        server_settings::BACKUPS_MAX_GB => match value.as_f64() {
+            Some(gb) if gb.is_finite() && (0.0..=MAX_BACKUP_GB).contains(&gb) => Ok(()),
+            _ => Err(ApiError::bad_request(format!(
+                "Use a size in GB from 0 (no limit) to {MAX_BACKUP_GB}."
+            ))),
+        },
+        _ => Err(ApiError::bad_request(format!(
+            "{key} is not a backup setting."
+        ))),
+    }
+}
+
+/// Largest size cap an admin may set, in GiB.
+const MAX_BACKUP_GB: f64 = 100_000.0;
+
+#[derive(Debug, Deserialize)]
+pub struct RetentionBody {
+    pub op_id: String,
+    pub key: String,
+    /// The new value, or null to go back to the default.
+    pub value: Option<Value>,
+    pub base_rev: i64,
+}
+
+/// `POST /api/admin/backups/settings {op_id, key, value, base_rev}`: sets
+/// one retention setting (a stale `base_rev` is a 409), then deletes the
+/// snapshots the new setting no longer keeps. Answers `{rev, removed}`.
+pub async fn set_retention(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    headers: HeaderMap,
+    Json(b): Json<RetentionBody>,
+) -> ApiResult<Json<Value>> {
+    admin_only(&user)?;
+    if let Some(v) = &b.value {
+        check_retention(&b.key, v)?;
+    } else {
+        check_retention(&b.key, &json!(0))?;
+    }
+    let (uid, device) = (user.id, device(&headers));
+    let outcome = state
+        .store
+        .write(Durability::Full, move |tx| {
+            sync::once(
+                tx,
+                uid,
+                &b.op_id,
+                device.as_deref(),
+                "admin/backups/settings",
+                || {
+                    let rev = server_settings::set(tx, &b.key, b.value.as_ref(), b.base_rev)?;
+                    Ok((json!({ "rev": rev }), None))
+                },
+            )
+        })
+        .await?;
+    let mut answer = outcome.value;
+    let policy = state.store.read(server_settings::backup_policy).await?;
+    let removed = if outcome.replayed {
+        0
+    } else {
+        state.store.prune_snapshots(&policy)?
+    };
+    answer["removed"] = json!(removed);
+    Ok(Json(answer))
 }
 
 #[derive(Debug, Deserialize)]

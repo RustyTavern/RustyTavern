@@ -608,6 +608,28 @@ async fn maintenance_pass_runs_cleanly() {
         1,
         "idle database is not copied again"
     );
+
+    // An old op record for the pass to prune: its own cleanup is not a
+    // reason to copy the database next hour (issue #424).
+    store
+        .write(Durability::Full, |tx| {
+            tx.execute(
+                "INSERT INTO ops (op_id, result, applied_at) VALUES ('op-old-0001', '{}', 0)",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let newest = || store.snapshots().unwrap()[0].path.clone();
+    let before = newest();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    maintain(&state).await;
+    let after_insert = newest();
+    assert_ne!(after_insert, before, "the op record was a change");
+    maintain(&state).await;
+    maintain(&state).await;
+    assert_eq!(newest(), after_insert, "pruning alone takes no snapshot");
 }
 
 /// A tiny HTTP server on 127.0.0.1 standing in for a model backend.
