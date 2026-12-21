@@ -379,6 +379,7 @@ export const chat = {
       swipe: 'Alternate reply',
       continue: 'Continue',
       impersonate: 'Your reply',
+      summary: 'Chat summary',
     },
     writing: 'writing now',
     next: 'Next',

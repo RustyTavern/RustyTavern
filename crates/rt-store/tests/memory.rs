@@ -436,3 +436,67 @@ async fn purging_a_chat_removes_its_summary() {
         .unwrap();
     assert_eq!(left, 0);
 }
+
+/// The summary jobs migration rebuilds `generations` while foreign keys are
+/// on and `generation_requests` points at it. Running its SQL again on a
+/// database with jobs and stored requests must keep both.
+#[tokio::test]
+async fn the_summary_jobs_migration_keeps_jobs_and_their_requests() {
+    use rt_store::generations::{self as gens, Enqueue, GenKind};
+    let w = world().await;
+    let (u, ch) = (w.user, w.character);
+    let id = w
+        .store
+        .write(Durability::Full, move |tx| {
+            let conn = rt_store::connections::create(
+                tx,
+                u,
+                &rt_store::connections::NewConnection {
+                    name: "k",
+                    kind: "koboldcpp",
+                    base_url: "http://127.0.0.1:9/",
+                    caps: &serde_json::json!({}),
+                },
+            )?;
+            let chat = conv::create_chat(tx, u, ch, None)?.chat_id;
+            let g = gens::enqueue(
+                tx,
+                u,
+                &Enqueue {
+                    chat_id: chat,
+                    kind: GenKind::New,
+                    target: None,
+                    connection_id: conn.id,
+                    request: serde_json::json!({}),
+                    priority: 0,
+                },
+            )?;
+            gens::start(tx, g.id, Some(5), None)?;
+            gens::save_request(tx, g.id, b"{\"sent\":1}")?;
+            gens::finish(tx, g.id, gens::End::Done, "hi", None)?;
+            Ok(g.id)
+        })
+        .await
+        .unwrap();
+    let sql = rt_store::migrate::MIGRATIONS
+        .iter()
+        .find(|m| m.name == "summary_jobs")
+        .expect("the summary_jobs migration")
+        .sql;
+    w.store
+        .write(Durability::Full, move |tx| {
+            let fk: bool = tx.query_row("PRAGMA foreign_keys", [], |r| r.get(0))?;
+            assert!(fk, "migrations run with foreign keys on");
+            tx.execute_batch(sql)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (g, sent) = w
+        .store
+        .read(move |c| Ok((gens::get(c, u, id)?, gens::request(c, u, id)?)))
+        .await
+        .unwrap();
+    assert_eq!((g.status.as_str(), g.output.as_str()), ("done", "hi"));
+    assert_eq!(sent.unwrap().sent, b"{\"sent\":1}");
+}

@@ -145,11 +145,29 @@ fn generation_view_parses() {
         created_at: 1,
         started_at: Some(2),
         finished_at: None,
+        summary_to: None,
+        summary_left: None,
+        summary_rev: None,
+        draft: None,
         user_id: 1,
     };
     let c: api::Generation = round_trip(&g);
     assert_eq!(c.status, api::GenerationStatus::Running);
     assert_eq!(c.kind, api::GenerateKind::Swipe);
+    let s = GenView {
+        kind: GenKind::Summary,
+        message_id: None,
+        swipe_index: None,
+        summary_to: Some(7),
+        summary_left: Some(2),
+        summary_rev: Some(1),
+        draft: Some(rt_store::generations::Draft::Open),
+        ..g
+    };
+    let c: api::Generation = round_trip(&s);
+    assert_eq!(c.kind, api::GenerateKind::Summary);
+    assert_eq!(c.draft, Some(api::DraftStatus::Open));
+    assert_eq!((c.summary_to, c.summary_left), (Some(7), Some(2)));
 }
 
 #[test]

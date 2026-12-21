@@ -29,6 +29,9 @@ pub enum GenKind {
     /// The user's next message, written for them. Its text goes to the
     /// input box, not the chat.
     Impersonate,
+    /// The chat's summary, brought up to date (SUM-02). Its text becomes a
+    /// draft the user reviews before it replaces the summary.
+    Summary,
 }
 
 impl GenKind {
@@ -38,6 +41,7 @@ impl GenKind {
             GenKind::Swipe => "swipe",
             GenKind::Continue => "continue",
             GenKind::Impersonate => "impersonate",
+            GenKind::Summary => "summary",
         }
     }
 
@@ -46,6 +50,7 @@ impl GenKind {
             "swipe" => GenKind::Swipe,
             "continue" => GenKind::Continue,
             "impersonate" => GenKind::Impersonate,
+            "summary" => GenKind::Summary,
             _ => GenKind::New,
         }
     }
@@ -73,8 +78,39 @@ pub struct GenView {
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
+    /// Summary jobs: the last message the draft covers, known once the job
+    /// starts. Less than the target when not every message fit.
+    pub summary_to: Option<i64>,
+    /// Summary jobs: messages up to the target that did not fit; run again
+    /// after accepting to cover them.
+    pub summary_left: Option<i64>,
+    /// Summary jobs: the summary revision the draft was written from.
+    pub summary_rev: Option<i64>,
+    /// Summary jobs: the draft left for review.
+    pub draft: Option<Draft>,
     #[serde(skip)]
     pub user_id: i64,
+}
+
+/// Where a summary job's draft stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Draft {
+    /// Waiting for the user to accept, edit or discard it.
+    Open,
+    Accepted,
+    Discarded,
+}
+
+impl Draft {
+    fn parse(s: &str) -> Option<Draft> {
+        match s {
+            "open" => Some(Draft::Open),
+            "accepted" => Some(Draft::Accepted),
+            "discarded" => Some(Draft::Discarded),
+            _ => None,
+        }
+    }
 }
 
 impl GenView {
@@ -85,7 +121,7 @@ impl GenView {
 
 const COLUMNS: &str = "id, chat_id, message_id, swipe_index, connection_id, kind, status, priority,
     position, request, prefix, output, error, prompt_tokens, rev, created_at, started_at,
-    finished_at, user_id";
+    finished_at, user_id, summary_to, summary_left, summary_rev, draft";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
     let kind: String = r.get(5)?;
@@ -110,6 +146,13 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
         started_at: r.get(16)?,
         finished_at: r.get(17)?,
         user_id: r.get(18)?,
+        summary_to: r.get(19)?,
+        summary_left: r.get(20)?,
+        summary_rev: r.get(21)?,
+        draft: r
+            .get::<_, Option<String>>(22)?
+            .as_deref()
+            .and_then(Draft::parse),
     })
 }
 
@@ -152,13 +195,33 @@ pub fn queued(conn: &Connection) -> Result<Vec<GenView>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// The job still active in a chat, if any.
+/// The reply job still active in a chat, if any. A summary job runs beside
+/// replies, so it is not one.
 pub fn active_in_chat(conn: &Connection, chat_id: i64) -> Result<Option<GenView>> {
     Ok(conn
         .query_row(
             &format!(
                 "SELECT {COLUMNS} FROM generations
-                 WHERE chat_id = ?1 AND status IN ('queued', 'running') LIMIT 1"
+                 WHERE chat_id = ?1 AND status IN ('queued', 'running') AND kind != 'summary'
+                 LIMIT 1"
+            ),
+            params![chat_id],
+            row,
+        )
+        .optional()?)
+}
+
+/// The chat's newest summary job that is still running or waiting, or
+/// whose draft waits for review.
+pub fn summary_job(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Option<GenView>> {
+    conv::chat_row(conn, user_id, chat_id)?;
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT {COLUMNS} FROM generations
+                 WHERE chat_id = ?1 AND kind = 'summary'
+                   AND (status IN ('queued', 'running') OR draft = 'open')
+                 ORDER BY id DESC LIMIT 1"
             ),
             params![chat_id],
             row,
@@ -260,7 +323,21 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
             e.connection_id
         )));
     }
-    if let Some(busy) = active_in_chat(conn, e.chat_id)? {
+    if e.kind == GenKind::Summary {
+        if let Some(busy) = summary_job(conn, user_id, e.chat_id)? {
+            return Err(StoreError::Invalid(if busy.is_active() {
+                format!(
+                    "a summary is already being written for this chat (job {}); wait for it or stop it first",
+                    busy.id
+                )
+            } else {
+                format!(
+                    "this chat has a summary draft waiting for review (job {}); accept or discard it first",
+                    busy.id
+                )
+            }));
+        }
+    } else if let Some(busy) = active_in_chat(conn, e.chat_id)? {
         return Err(StoreError::Invalid(format!(
             "a reply is already {} in this chat (job {}); wait for it or stop it first",
             if busy.status == "running" {
@@ -363,7 +440,7 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
                 (Some(id), Some(m.active_swipe), prefix)
             }
         }
-        GenKind::Impersonate => (None, None, String::new()),
+        GenKind::Impersonate | GenKind::Summary => (None, None, String::new()),
     };
     let position: f64 = conn.query_row(
         "SELECT coalesce(max(position), 0) + 1 FROM generations WHERE status = 'queued'",
@@ -487,7 +564,9 @@ pub fn request(conn: &Connection, user_id: i64, id: i64) -> Result<Option<SentRe
     row.map(|(packed, at)| unpack(g, packed, at)).transpose()
 }
 
-/// The newest stored request in a chat, or the newest before job `before`.
+/// The newest stored reply request in a chat, or the newest before job
+/// `before`. Summary requests are not replies, so a diff never compares
+/// against one.
 pub fn request_before(
     conn: &Connection,
     user_id: i64,
@@ -499,6 +578,7 @@ pub fn request_before(
             "SELECT r.generation_id FROM generation_requests r
              JOIN generations g ON g.id = r.generation_id
              WHERE r.chat_id = ?1 AND g.user_id = ?2 AND r.generation_id < ?3
+               AND g.kind != 'summary'
              ORDER BY r.generation_id DESC LIMIT 1",
             params![chat_id, user_id, before.unwrap_or(i64::MAX)],
             |r| r.get(0),
@@ -522,12 +602,13 @@ pub struct SentSummary {
     pub sent_at: i64,
 }
 
-/// The requests stored for a chat, newest first.
+/// The reply requests stored for a chat, newest first. A summary job's
+/// request is still there by its job id.
 pub fn requests(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Vec<SentSummary>> {
     let mut stmt = conn.prepare_cached(
         "SELECT g.id, g.message_id, g.swipe_index, g.kind, g.status, g.prompt_tokens, r.created_at
          FROM generation_requests r JOIN generations g ON g.id = r.generation_id
-         WHERE r.chat_id = ?1 AND g.user_id = ?2
+         WHERE r.chat_id = ?1 AND g.user_id = ?2 AND g.kind != 'summary'
          ORDER BY r.generation_id DESC",
     )?;
     let rows = stmt.query_map(params![chat_id, user_id], |r| {
@@ -609,11 +690,13 @@ pub fn finish(
         End::Cancelled => "cancelled",
         End::Error => "error",
     };
+    // A summary job's text, even a partial one, waits for review.
+    let draft = (g.kind == GenKind::Summary && !output.trim().is_empty()).then_some("open");
     conn.execute(
         "UPDATE generations SET status = ?2, output = ?3, error = ?4, finished_at = ?5,
-            rev = rev + 1
+            draft = coalesce(?6, draft), rev = rev + 1
          WHERE id = ?1",
-        params![id, status, output, error, now_secs()],
+        params![id, status, output, error, now_secs(), draft],
     )?;
     if let (Some(m), Some(s)) = (g.message_id, g.swipe_index) {
         let empty = output.trim().is_empty();
@@ -670,6 +753,125 @@ pub fn finish(
     Ok(g)
 }
 
+/// Records what a summary job covers, in the write that starts it: the
+/// last message in its prompt, how many did not fit, and the summary
+/// revision it starts from.
+pub fn set_summary_range(
+    conn: &Connection,
+    id: i64,
+    to: i64,
+    left: i64,
+    summary_rev: i64,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE generations SET summary_to = ?2, summary_left = ?3, summary_rev = ?4
+         WHERE id = ?1 AND kind = 'summary'",
+        params![id, to, left, summary_rev],
+    )?;
+    Ok(())
+}
+
+/// The chat's summary job `id` with an open draft, or why there is none.
+fn open_draft(conn: &Connection, user_id: i64, chat_id: i64, id: i64) -> Result<GenView> {
+    let g = get(conn, user_id, id)?;
+    if g.kind != GenKind::Summary || g.chat_id != chat_id {
+        return Err(StoreError::NotFound(format!(
+            "Summary job {id} in chat {chat_id}"
+        )));
+    }
+    match g.draft {
+        Some(Draft::Open) => Ok(g),
+        Some(Draft::Accepted) => Err(StoreError::Invalid(
+            "this summary draft was already accepted".into(),
+        )),
+        Some(Draft::Discarded) => Err(StoreError::Invalid(
+            "this summary draft was discarded; generate the summary again".into(),
+        )),
+        None if g.is_active() => Err(StoreError::Invalid(
+            "the summary is still being written; wait for it to finish or stop it".into(),
+        )),
+        None => Err(StoreError::Invalid(
+            "this summary job left no text to review; generate the summary again".into(),
+        )),
+    }
+}
+
+fn set_draft(conn: &Connection, id: i64, draft: &str, output: Option<&str>) -> Result<GenView> {
+    conn.execute(
+        "UPDATE generations SET draft = ?2, output = coalesce(?3, output), rev = rev + 1
+         WHERE id = ?1",
+        params![id, draft, output],
+    )?;
+    let g = load(conn, id)?;
+    emit(conn, &g, json!({ "op": "draft" }))?;
+    Ok(g)
+}
+
+/// Replaces the text of an open summary draft. `base_rev` is the job's
+/// revision the client saw, so two tabs editing the draft never overwrite
+/// each other.
+pub fn edit_draft(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    id: i64,
+    base_rev: i64,
+    content: &str,
+) -> Result<GenView> {
+    let g = open_draft(conn, user_id, chat_id, id)?;
+    sync::check_rev(&format!("Summary draft {id}"), base_rev, g.rev, || {
+        serde_json::to_value(&g).ok()
+    })?;
+    if content.len() > crate::memory::MAX_SUMMARY_BYTES {
+        return Err(StoreError::Invalid(format!(
+            "a summary can hold at most {} KB",
+            crate::memory::MAX_SUMMARY_BYTES / 1024
+        )));
+    }
+    set_draft(conn, id, "open", Some(content))
+}
+
+/// Saves an open draft as the chat's summary, covering up to the job's
+/// `summary_to`. `base_rev` is the summary revision the client saw; a
+/// stale one is a conflict and the draft stays open. `content` replaces
+/// the draft's text when given.
+pub fn accept_draft(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    id: i64,
+    base_rev: i64,
+    content: Option<&str>,
+) -> Result<crate::memory::Summary> {
+    let g = open_draft(conn, user_id, chat_id, id)?;
+    let to = g.summary_to.ok_or_else(|| {
+        StoreError::Invalid("this summary job never started, so it covers nothing".into())
+    })?;
+    let text = content.unwrap_or(&g.output).trim().to_string();
+    let prompt = g.request.get("summary_prompt").and_then(Value::as_str);
+    let saved = crate::memory::save_summary(
+        conn,
+        user_id,
+        chat_id,
+        base_rev,
+        &crate::memory::NewSummary {
+            content: &text,
+            last_message_id: to,
+            source: crate::memory::Source::Generated,
+            connection_id: Some(g.connection_id),
+            prompt,
+        },
+    )?;
+    set_draft(conn, id, "accepted", Some(&text))?;
+    Ok(saved)
+}
+
+/// Drops an open draft. The job row keeps its text.
+pub fn discard_draft(conn: &Connection, user_id: i64, chat_id: i64, id: i64) -> Result<GenView> {
+    open_draft(conn, user_id, chat_id, id)?;
+    set_draft(conn, id, "discarded", None)
+}
+
 /// After a restart: running jobs and streaming messages become
 /// `interrupted` with their partial text; queued jobs stay queued and run
 /// again. Returns the users whose data changed.
@@ -681,10 +883,14 @@ pub fn recover(conn: &Connection) -> Result<Vec<i64>> {
     let mut users = Vec::new();
     for id in running {
         let g = load(conn, id)?;
+        // An interrupted summary keeps its partial text as a draft, which
+        // the user can edit, accept or discard.
+        let draft = (g.kind == GenKind::Summary && !g.output.trim().is_empty()).then_some("open");
         conn.execute(
-            "UPDATE generations SET status = 'interrupted', finished_at = ?2, rev = rev + 1
+            "UPDATE generations SET status = 'interrupted', finished_at = ?2,
+                draft = coalesce(?3, draft), rev = rev + 1
              WHERE id = ?1",
-            params![id, now_secs()],
+            params![id, now_secs(), draft],
         )?;
         if let Some(m) = g.message_id {
             set_message_status(conn, m, "interrupted")?;

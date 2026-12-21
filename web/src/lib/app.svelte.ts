@@ -444,8 +444,9 @@ class App {
 
   /** A reply you are not looking at: mark it unread and tell you (GEN-08). */
   private replyFinished(g: Generation): void {
-    // An impersonation lands in the input box of the page that asked.
-    if (g.kind === 'impersonate' || g.status !== 'done' || this.lookingAt(g.chat_id)) return;
+    // An impersonation lands in the input box of the page that asked; a
+    // summary is a draft for the summary panel, not a reply.
+    if (g.kind === 'impersonate' || g.kind === 'summary' || g.status !== 'done' || this.lookingAt(g.chat_id)) return;
     unread.mark(g.chat_id);
     const title = this.chatTitle(g.chat_id);
     const preview = g.output.trim().replace(/\s+/g, ' ').slice(0, 140);

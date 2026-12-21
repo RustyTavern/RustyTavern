@@ -924,6 +924,63 @@ pub struct SummaryEvent {
     pub summary: StoredSummary,
 }
 
+/// `POST /api/chats/{id}/summary/generate`: queue a job that brings the
+/// summary up to date. Answers with the [`Generation`]. Uses the settings
+/// `summary_prompt`, `summary_connection` and `summary_max_tokens`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct GenerateSummary {
+    pub op_id: String,
+    /// The summary revision this tab saw, 0 when there is none; stale is a
+    /// 409.
+    pub base_rev: i64,
+    /// The last message to cover; the newest message by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub to_message_id: Option<i64>,
+}
+
+/// `GET /api/chats/{id}/summary/draft`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SummaryDraft {
+    /// The summary job that is running or waiting, or whose draft waits
+    /// for review; null when there is none.
+    pub generation: Option<Generation>,
+}
+
+/// `POST /api/chats/{id}/summary/draft`: change the draft's text. Answers
+/// with the [`Generation`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct EditSummaryDraft {
+    pub op_id: String,
+    pub generation_id: i64,
+    /// The job's revision this tab saw.
+    pub base_rev: i64,
+    pub content: String,
+}
+
+/// `POST /api/chats/{id}/summary/draft/accept`: save the draft as a new
+/// summary revision covering up to `summary_to`. Answers with the
+/// [`StoredSummary`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct AcceptSummaryDraft {
+    pub op_id: String,
+    pub generation_id: i64,
+    /// The summary revision this tab saw, 0 when there is none.
+    pub base_rev: i64,
+    /// Save this text instead of the draft's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub content: Option<String>,
+}
+
+/// `POST /api/chats/{id}/summary/draft/discard`. Answers with the
+/// [`Generation`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct DiscardSummaryDraft {
+    pub op_id: String,
+    pub generation_id: i64,
+}
+
 /// The `summary_position` setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -1281,6 +1338,9 @@ pub enum GenerateKind {
     Swipe,
     Continue,
     Impersonate,
+    /// The chat's summary, queued with `POST /api/chats/{id}/summary/generate`
+    /// (never through `generate`). Its text is a draft for review.
+    Summary,
 }
 
 /// `POST /api/chats/{id}/generate`
@@ -1339,6 +1399,25 @@ pub struct Generation {
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
+    /// Summary jobs: the last message the draft covers, known once the job
+    /// starts. Short of the target when not every message fit the context.
+    pub summary_to: Option<i64>,
+    /// Summary jobs: messages up to the target that did not fit. Accept,
+    /// then generate again to cover them.
+    pub summary_left: Option<i64>,
+    /// Summary jobs: the summary revision the draft was written from.
+    pub summary_rev: Option<i64>,
+    /// Summary jobs: the draft left for review.
+    pub draft: Option<DraftStatus>,
+}
+
+/// Where a summary job's draft stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DraftStatus {
+    Open,
+    Accepted,
+    Discarded,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1349,6 +1428,8 @@ pub enum GenerationOp {
     Finished,
     Moved,
     Interrupted,
+    /// A summary draft was edited, accepted or discarded.
+    Draft,
 }
 
 /// Payload of a `generation` sync event.

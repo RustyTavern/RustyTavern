@@ -17,6 +17,7 @@
     swipe: () => t('chat.queue.kind.swipe'),
     continue: () => t('chat.queue.kind.continue'),
     impersonate: () => t('chat.queue.kind.impersonate'),
+    summary: () => t('chat.queue.kind.summary'),
   };
 
   const waiting = $derived(queue.items.filter((g) => g.status === 'queued'));

@@ -47,8 +47,8 @@ const POLL: Duration = Duration::from_secs(15);
 
 const DEFAULT_SYSTEM_PROMPT: &str = "This is a fictional roleplay between {{user}} and {{char}}. \
 Write {{char}}'s next reply. Stay in character and keep the story moving.";
-const DEFAULT_MAX_TOKENS: u64 = 300;
-const DEFAULT_CONTEXT: u64 = 4096;
+pub(crate) const DEFAULT_MAX_TOKENS: u64 = 300;
+pub(crate) const DEFAULT_CONTEXT: u64 = 4096;
 const DEFAULT_NOTE_DEPTH: u64 = 4;
 
 #[derive(Default)]
@@ -171,19 +171,29 @@ async fn dispatch(state: &AppState) -> ApiResult<()> {
 }
 
 /// Everything needed to call the backend, read in one go.
-struct Job {
-    kind: Kind,
-    target: rt_gen::Target,
-    request: TextRequest,
-    prompt_tokens: usize,
-    built: rt_prompt::Built,
+pub(crate) struct Job {
+    pub(crate) kind: Kind,
+    pub(crate) target: rt_gen::Target,
+    pub(crate) request: TextRequest,
+    pub(crate) prompt_tokens: usize,
+    pub(crate) built: rt_prompt::Built,
     /// The lore entries in the prompt; `None` when the prompt was edited by
     /// hand, since nothing says which entries the edit kept.
-    lore: Option<Vec<LoreUse>>,
+    pub(crate) lore: Option<Vec<LoreUse>>,
     /// The regex scripts for this chat, run on the reply when it ends.
-    scripts: Vec<rt_prompt::scripts::Keyed>,
+    pub(crate) scripts: Vec<rt_prompt::scripts::Keyed>,
     /// Prompt-only scripts that were stopped while the prompt was built.
-    regex_skipped: Vec<rt_prompt::scripts::Skipped>,
+    pub(crate) regex_skipped: Vec<rt_prompt::scripts::Skipped>,
+    /// Summary jobs: what the draft covers (see `summary::prepare`).
+    pub(crate) summary: Option<SummaryRange>,
+}
+
+/// What a summary job's prompt reaches.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SummaryRange {
+    pub(crate) to: i64,
+    pub(crate) left: i64,
+    pub(crate) rev: i64,
 }
 
 impl Job {
@@ -244,7 +254,12 @@ async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
         Some(c) => c.explain(&format!("failed: {msg}")),
         None => msg,
     };
-    let job = match prepare(state, &g).await {
+    let prepared = if g.kind == GenKind::Summary {
+        crate::summary::prepare(state, &g).await
+    } else {
+        prepare(state, &g).await
+    };
+    let job = match prepared {
         Ok(j) => j,
         Err(e) => {
             let msg = match &choice {
@@ -291,12 +306,16 @@ async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
     // the inspector can show what was sent even after a crash mid-reply.
     let sent_view = job.sent(g.connection_id);
     let sent = serde_json::to_vec(&sent_view).unwrap_or_default();
+    let range = job.summary;
     match state
         .store
         .write(Durability::Full, move |tx| {
             let started = gens::start(tx, id, Some(tokens), lore.as_deref())?;
             if started && !sent.is_empty() {
                 gens::save_request(tx, id, &sent)?;
+            }
+            if let (true, Some(r)) = (started, range) {
+                gens::set_summary_range(tx, id, r.to, r.left, r.rev)?;
             }
             Ok(started)
         })
@@ -449,7 +468,7 @@ async fn end(state: &AppState, id: i64, how: End, output: &str, error: Option<&s
     }
 }
 
-fn setting<'a>(req: &'a Value, key: &str) -> Option<&'a Value> {
+pub(crate) fn setting<'a>(req: &'a Value, key: &str) -> Option<&'a Value> {
     req.get("settings").and_then(|s| s.get(key))
 }
 
@@ -888,6 +907,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         lore,
         scripts,
         regex_skipped,
+        summary: None,
     })
 }
 
@@ -1188,7 +1208,7 @@ fn pick_speaker(
 
 /// Picks the connection and copies the settings a reply uses, so a queued
 /// job keeps them even if they change while it waits.
-fn snapshot(
+pub(crate) fn snapshot(
     c: &rt_store::rusqlite::Connection,
     uid: i64,
     chat_id: i64,
@@ -1328,6 +1348,9 @@ pub async fn preview(
             let head = rt_store::conversation::chat(c, uid, chat_id, 1, None)?.head_message_id;
             let (message_id, prefix) = match b.kind {
                 GenKind::New | GenKind::Impersonate => (None, String::new()),
+                GenKind::Summary => {
+                    return Err(rt_store::StoreError::Invalid(SUMMARY_ELSEWHERE.into()));
+                }
                 GenKind::Swipe | GenKind::Continue => {
                     let id = b.target.or(head).ok_or_else(|| {
                         rt_store::StoreError::Invalid("this chat has no messages yet".into())
@@ -1373,6 +1396,10 @@ pub async fn preview(
                 created_at: 0,
                 started_at: None,
                 finished_at: None,
+                summary_to: None,
+                summary_left: None,
+                summary_rev: None,
+                draft: None,
                 user_id: uid,
             })
         })
@@ -1430,6 +1457,11 @@ pub async fn message_lore(
     ))
 }
 
+/// Summary jobs have their own endpoint, which checks the summary's
+/// revision and keeps the result as a draft.
+const SUMMARY_ELSEWHERE: &str =
+    "a summary is generated with POST /api/chats/{id}/summary/generate, not as a reply";
+
 /// `POST /api/chats/{id}/generate`
 pub async fn generate(
     State(state): State<AppState>,
@@ -1446,6 +1478,9 @@ pub async fn generate(
             "An edited prompt can be at most {} MB.",
             MAX_EDITED_PROMPT >> 20
         )));
+    }
+    if b.kind == GenKind::Summary {
+        return Err(ApiError::bad_request(SUMMARY_ELSEWHERE));
     }
     let uid = user.id;
     let result = op(
