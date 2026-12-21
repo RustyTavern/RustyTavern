@@ -11,6 +11,8 @@
   import { ScopeSettings, num } from '../../lib/settings/scope.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import PresetPicker from '../ui/PresetPicker.svelte';
+  import InfoPopover from '../ui/InfoPopover.svelte';
+  import { BUILT_IN, SAMPLERS } from '../../lib/settings/generationFields';
 
   interface Preset {
     id: number;
@@ -20,30 +22,6 @@
     section: string;
     data: unknown;
   }
-
-  /** Neutral sampler names; the server maps them for each backend. */
-  const SAMPLERS = [
-    { key: 'temperature', label: 'settings.generation.sampler.temperature', hint: 'settings.generation.hint.temperature', step: 0.01 },
-    { key: 'min_p', label: 'settings.generation.sampler.minP', hint: 'settings.generation.hint.minP', step: 0.01 },
-    { key: 'top_p', label: 'settings.generation.sampler.topP', hint: 'settings.generation.hint.oneOff', step: 0.01 },
-    { key: 'top_k', label: 'settings.generation.sampler.topK', hint: 'settings.generation.hint.zeroOff', step: 1 },
-    { key: 'typical_p', label: 'settings.generation.sampler.typicalP', hint: 'settings.generation.hint.oneOff', step: 0.01 },
-    { key: 'tfs', label: 'settings.generation.sampler.tfs', hint: 'settings.generation.hint.oneOff', step: 0.01 },
-    { key: 'top_a', label: 'settings.generation.sampler.topA', hint: 'settings.generation.hint.zeroOff', step: 0.01 },
-    { key: 'rep_pen', label: 'settings.generation.sampler.repPen', hint: 'settings.generation.hint.repPen', step: 0.01 },
-    { key: 'rep_pen_range', label: 'settings.generation.sampler.repPenRange', hint: 'settings.generation.hint.repPenRange', step: 1 },
-    { key: 'presence_penalty', label: 'settings.generation.sampler.presencePenalty', hint: null, step: 0.01 },
-    { key: 'frequency_penalty', label: 'settings.generation.sampler.frequencyPenalty', hint: null, step: 0.01 },
-    { key: 'dry_multiplier', label: 'settings.generation.sampler.dryMultiplier', hint: 'settings.generation.hint.dryMultiplier', step: 0.01 },
-    { key: 'dry_base', label: 'settings.generation.sampler.dryBase', hint: null, step: 0.01 },
-    { key: 'dry_allowed_length', label: 'settings.generation.sampler.dryAllowedLength', hint: null, step: 1 },
-    { key: 'xtc_threshold', label: 'settings.generation.sampler.xtcThreshold', hint: null, step: 0.01 },
-    { key: 'xtc_probability', label: 'settings.generation.sampler.xtcProbability', hint: 'settings.generation.hint.xtcProbability', step: 0.01 },
-    { key: 'mirostat', label: 'settings.generation.sampler.mirostat', hint: 'settings.generation.hint.mirostat', step: 1 },
-    { key: 'mirostat_tau', label: 'settings.generation.sampler.mirostatTau', hint: null, step: 0.01 },
-    { key: 'mirostat_eta', label: 'settings.generation.sampler.mirostatEta', hint: null, step: 0.01 },
-    { key: 'seed', label: 'settings.generation.sampler.seed', hint: 'settings.generation.hint.seed', step: 1 },
-  ] as const;
 
   let presets = $state<Preset[]>([]);
   let editing = $state('user');
@@ -202,38 +180,37 @@
       <p class="muted">{t('common.state.loading')}</p>
     {:else}
       <div class="grid">
-        <label>
-          <span>{t('settings.generation.replyLength')}</span>
-          <input type="number" min="1" max="16384" value={scope.get<number | string>('max_tokens', '')} placeholder="300" onchange={(e) => setNumber('max_tokens', e.currentTarget.value)} />
-        </label>
-        <label>
-          <span>{t('settings.generation.contextSize')}</span>
-          <input type="number" min="256" max="1048576" value={scope.get<number | string>('context_length', '')} placeholder={t('settings.generation.fromBackend')} onchange={(e) => setNumber('context_length', e.currentTarget.value)} />
-        </label>
+        <div class="field">
+          <span class="lab"><label for="gen-max_tokens">{t('settings.generation.replyLength')}</label><InfoPopover name={t('settings.generation.replyLength')} text={t('settings.generation.help.replyLength')} /></span>
+          <input id="gen-max_tokens" type="number" min="1" max="16384" value={scope.get<number | string>('max_tokens', '')} placeholder={String(BUILT_IN.maxTokens)} onchange={(e) => setNumber('max_tokens', e.currentTarget.value)} />
+        </div>
+        <div class="field">
+          <span class="lab"><label for="gen-context_length">{t('settings.generation.contextSize')}</label><InfoPopover name={t('settings.generation.contextSize')} text={t('settings.generation.help.contextSize')} /></span>
+          <input id="gen-context_length" type="number" min="256" max="1048576" value={scope.get<number | string>('context_length', '')} placeholder={t('settings.generation.fromBackend')} onchange={(e) => setNumber('context_length', e.currentTarget.value)} />
+        </div>
       </div>
       <h3>{t('settings.generation.samplersTitle')}</h3>
       <div class="grid">
         {#each SAMPLERS as s (s.key)}
-          <label title={s.hint ? t(s.hint) : ''}>
-            <span>{t(s.label)}</span>
-            <input type="number" step={s.step} value={sampler(s.key)} placeholder={t('settings.generation.default')} onchange={(e) => setSampler(s.key, e.currentTarget.value)} />
-            {#if s.hint}<small class="muted">{t(s.hint)}</small>{/if}
-          </label>
+          <div class="field">
+            <span class="lab"><label for="gen-{s.key}">{t(s.label)}</label><InfoPopover name={t(s.label)} text={t(s.help)} /></span>
+            <input id="gen-{s.key}" type="number" step={s.step} value={sampler(s.key)} placeholder={t('settings.generation.fromBackend')} onchange={(e) => setSampler(s.key, e.currentTarget.value)} />
+          </div>
         {/each}
       </div>
       <h3>{t('settings.generation.worldInfoTitle')}</h3>
       <div class="grid">
-        <label>
-          <span>{t('settings.generation.scanDepth')}</span>
-          <input type="number" min="0" max="1000" value={scope.get<number | string>('lore_scan_depth', '')} placeholder="2" onchange={(e) => setNumber('lore_scan_depth', e.currentTarget.value)} />
-        </label>
-        <label>
-          <span>{t('settings.generation.budget')}</span>
-          <input type="number" min="0" value={scope.get<number | string>('lore_budget', '')} placeholder={t('settings.generation.quarterContext')} onchange={(e) => setNumber('lore_budget', e.currentTarget.value)} />
-        </label>
+        <div class="field">
+          <span class="lab"><label for="gen-lore_scan_depth">{t('settings.generation.scanDepth')}</label><InfoPopover name={t('settings.generation.scanDepth')} text={t('settings.generation.help.scanDepth')} /></span>
+          <input id="gen-lore_scan_depth" type="number" min="0" max="1000" value={scope.get<number | string>('lore_scan_depth', '')} placeholder={String(BUILT_IN.scanDepth)} onchange={(e) => setNumber('lore_scan_depth', e.currentTarget.value)} />
+        </div>
+        <div class="field">
+          <span class="lab"><label for="gen-lore_budget">{t('settings.generation.budget')}</label><InfoPopover name={t('settings.generation.budget')} text={t('settings.generation.help.budget')} /></span>
+          <input id="gen-lore_budget" type="number" min="0" value={scope.get<number | string>('lore_budget', '')} placeholder={t('settings.generation.quarterContext')} onchange={(e) => setNumber('lore_budget', e.currentTarget.value)} />
+        </div>
       </div>
       {#if editing === 'user'}
-        <h3>{t('settings.generation.systemPromptTitle')}</h3>
+        <h3>{t('settings.generation.systemPromptTitle')} <InfoPopover name={t('settings.generation.systemPromptTitle')} text={t('settings.generation.help.systemPrompt')} /></h3>
         <ExpandBox label={t('settings.generation.systemPromptTitle')}><textarea rows="4" value={scope.get<string>('system_prompt', '')} placeholder={t('settings.generation.systemPromptPlaceholder')} onchange={(e) => scope.set('system_prompt', e.currentTarget.value.trim() ? e.currentTarget.value : null)}></textarea></ExpandBox>
       {/if}
     {/if}
@@ -255,9 +232,9 @@
   .row { display: flex; gap: 8px; flex-wrap: wrap; }
   .row input { flex: 1; min-width: 180px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
-  .grid label { display: grid; gap: 3px; }
-  .grid span { font-size: 13px; }
-  small, .small { font-size: 11px; }
+  .field { display: grid; gap: 3px; align-content: start; }
+  .lab { display: flex; align-items: center; gap: 2px; font-size: 13px; }
+  .small { font-size: 11px; }
   .tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--accent); color: var(--bg); }
   textarea { width: 100%; font-family: inherit; }
   .danger { color: var(--danger); }
