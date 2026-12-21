@@ -150,9 +150,7 @@ pub fn compile(pattern: &str, flags: &str) -> Result<Compiled, String> {
             }
             'u' => {}
             other => {
-                return Err(format!(
-                    "The flag {other:?} is not one of g, i, m, s or u."
-                ));
+                return Err(format!("The flag {other:?} is not one of g, i, m, s or u."));
             }
         }
     }
@@ -222,10 +220,7 @@ pub fn replace(
     budget: &Budget,
 ) -> Result<String, String> {
     if text.len() > budget.max_text {
-        return Err(format!(
-            "the text is longer than {} bytes",
-            budget.max_text
-        ));
+        return Err(format!("the text is longer than {} bytes", budget.max_text));
     }
     let start = Instant::now();
     let mut out = String::with_capacity(text.len());
@@ -247,17 +242,17 @@ pub fn replace(
         expand(&caps, &c.re, replacement, trim, text, &mut out);
         last = m.end();
         if out.len() > budget.max_output {
-            return Err(format!(
-                "the result grew past {} bytes",
-                budget.max_output
-            ));
+            return Err(format!("the result grew past {} bytes", budget.max_output));
         }
         if !c.global {
             break;
         }
     }
     if start.elapsed() > budget.time {
-        return Err(format!("it took longer than {} ms", budget.time.as_millis()));
+        return Err(format!(
+            "it took longer than {} ms",
+            budget.time.as_millis()
+        ));
     }
     out.push_str(&text[last..]);
     Ok(out)
@@ -404,7 +399,13 @@ pub struct Outcome {
 /// Runs every script in `scripts` that applies to `target` at `stage`, in
 /// the order given. A script whose pattern no longer compiles, or that runs
 /// past the budget, is skipped and reported; the rest still run.
-pub fn run(scripts: &[Keyed], target: Target, stage: Stage, text: &str, budget: &Budget) -> Outcome {
+pub fn run(
+    scripts: &[Keyed],
+    target: Target,
+    stage: Stage,
+    text: &str,
+    budget: &Budget,
+) -> Outcome {
     let mut out = Outcome {
         text: text.to_string(),
         ..Outcome::default()
@@ -612,9 +613,14 @@ pub fn key_for(id: &str, script: &Script) -> String {
     }
     // No id: name the key after the content, which is stable.
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in [&script.name, &script.pattern, &script.flags, &script.replacement]
-        .iter()
-        .flat_map(|s| s.bytes().chain([0]))
+    for b in [
+        &script.name,
+        &script.pattern,
+        &script.flags,
+        &script.replacement,
+    ]
+    .iter()
+    .flat_map(|s| s.bytes().chain([0]))
     {
         h ^= b as u64;
         h = h.wrapping_mul(0x0100_0000_01b3);
@@ -703,7 +709,10 @@ mod tests {
 
     #[test]
     fn replacement_tokens_follow_javascript() {
-        assert_eq!(sub("(\\w+)@(\\w+)", "", "$2 at $1", "me@home"), "home at me");
+        assert_eq!(
+            sub("(\\w+)@(\\w+)", "", "$2 at $1", "me@home"),
+            "home at me"
+        );
         assert_eq!(sub("b", "", "[$&]", "abc"), "a[b]c");
         assert_eq!(sub("b", "", "[{{match}}]", "abc"), "a[b]c");
         assert_eq!(sub("b", "", "$`|$'", "abc"), "aa|cc");
@@ -756,7 +765,11 @@ mod tests {
         assert_eq!(out.text, "zzz");
         assert_eq!(out.skipped.len(), 1);
         assert_eq!(out.skipped[0].key, "regex_script.c");
-        assert!(out.skipped[0].reason.contains("more than 2"), "{:?}", out.skipped);
+        assert!(
+            out.skipped[0].reason.contains("more than 2"),
+            "{:?}",
+            out.skipped
+        );
         // "a" is skipped and the later scripts still run.
         let out = run(&scripts, Target::Input, Stage::Stored, "xxxy", &tight);
         assert_eq!(out.text, "xxxw");
@@ -848,7 +861,13 @@ mod tests {
             off,
             keyed("1", script("b", "g", "c")),
         ];
-        let out = run(&scripts, Target::Output, Stage::Stored, "ab", &Budget::default());
+        let out = run(
+            &scripts,
+            Target::Output,
+            Stage::Stored,
+            "ab",
+            &Budget::default(),
+        );
         assert_eq!(out.text, "cc");
         assert_eq!(out.changed_by, ["regex_script.0", "regex_script.1"]);
     }
@@ -906,7 +925,10 @@ mod tests {
         assert_eq!(st["runOnEdit"], json!(true));
         assert_eq!(st["maxDepth"], json!(3));
         assert!(st.get("findRegex").is_none());
-        assert_eq!(key_for(&id, &from_st(&v, 0, "st").unwrap().0), "regex_script.1b3c-aa");
+        assert_eq!(
+            key_for(&id, &from_st(&v, 0, "st").unwrap().0),
+            "regex_script.1b3c-aa"
+        );
     }
 
     #[test]
@@ -968,7 +990,10 @@ mod tests {
         let s: Script = serde_json::from_value(v).unwrap();
         assert!(s.enabled && s.on_input && !s.on_output && !s.prompt_only);
         let entries = [
-            ("regex_script.a".to_string(), serde_json::to_value(&s).unwrap()),
+            (
+                "regex_script.a".to_string(),
+                serde_json::to_value(&s).unwrap(),
+            ),
             ("other".to_string(), json!(1)),
             ("regex_script.bad".to_string(), json!("x")),
         ];

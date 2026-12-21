@@ -2294,16 +2294,31 @@ async fn add_script(g: &Gen, op: &str, key: &str, value: Value) {
 async fn regex_scripts_change_the_reply_or_only_the_prompt() {
     let g = setup(&["Hello", " there", "!"], 0).await;
     // Output: changes the stored reply.
-    add_script(&g, "op-rx-g0001", "regex_script.out", json!({"pattern": "there", "replacement": "friend", "on_output": true})).await;
+    add_script(
+        &g,
+        "op-rx-g0001",
+        "regex_script.out",
+        json!({"pattern": "there", "replacement": "friend", "on_output": true}),
+    )
+    .await;
     // Prompt only: the user's words are changed in what is sent, not stored.
     add_script(&g, "op-rx-g0002", "regex_script.p", json!({"pattern": "secret", "flags": "g", "replacement": "[hidden]", "on_input": true, "prompt_only": true})).await;
     // Prompt only on character turns: the greeting is shortened in the prompt.
-    add_script(&g, "op-rx-g0003", "regex_script.q", json!({"pattern": "Welcome", "replacement": "Hi", "on_output": true, "prompt_only": true})).await;
+    add_script(
+        &g,
+        "op-rx-g0003",
+        "regex_script.q",
+        json!({"pattern": "Welcome", "replacement": "Hi", "on_output": true, "prompt_only": true}),
+    )
+    .await;
     g.say("op-say-rx001", "my secret plan").await;
     let (_, j) = g.generate("op-gen-rx001", json!({"kind": "new"})).await;
     let done = g.finished(j["id"].as_i64().unwrap()).await;
     assert_eq!(done["output"], "Hello friend!", "{done}");
-    assert_eq!(g.texts().await, ["Welcome.", "my secret plan", "Hello friend!"]);
+    assert_eq!(
+        g.texts().await,
+        ["Welcome.", "my secret plan", "Hello friend!"]
+    );
     let prompt = g.fake.requests()[0]["prompt"].as_str().unwrap().to_string();
     assert!(prompt.contains("You: my [hidden] plan"), "{prompt}");
     assert!(prompt.contains("Seraphina: Hi."), "{prompt}");
@@ -2327,11 +2342,18 @@ async fn a_regex_script_past_its_bound_is_skipped_and_recorded() {
     let done = g.finished(id).await;
     assert_eq!(done["status"], "done");
     assert_eq!(done["output"], "x".repeat(4096));
-    let (_, _, sent) = send(&g.h.app, get(&format!("/api/generations/{id}/request"), None)).await;
+    let (_, _, sent) = send(
+        &g.h.app,
+        get(&format!("/api/generations/{id}/request"), None),
+    )
+    .await;
     let skipped = &sent["request"]["regex_skipped"][0];
     assert_eq!(skipped["key"], "regex_script.grow", "{sent}");
     assert_eq!(skipped["name"], "Grow");
     // The size or the time bound, whichever comes first on this machine.
     let reason = skipped["reason"].as_str().unwrap();
-    assert!(reason.contains("grew past") || reason.contains("took longer"), "{reason}");
+    assert!(
+        reason.contains("grew past") || reason.contains("took longer"),
+        "{reason}"
+    );
 }

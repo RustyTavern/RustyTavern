@@ -372,7 +372,9 @@ async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
                 if let Ok(bytes) = serde_json::to_vec(&s) {
                     let saved = state
                         .store
-                        .write(Durability::Normal, move |tx| gens::save_request(tx, id, &bytes))
+                        .write(Durability::Normal, move |tx| {
+                            gens::save_request(tx, id, &bytes)
+                        })
                         .await;
                     if let Err(e) = saved {
                         tracing::warn!(error = %e, id, "could not record skipped regex scripts");
@@ -599,12 +601,9 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
                 Role::System => None,
             };
             let text = match target {
-                Some(t) if !prompt_scripts.is_empty() => prompt_scripts.apply(
-                    t,
-                    rt_prompt::scripts::Stage::Prompt,
-                    &h.text,
-                    &budget,
-                ),
+                Some(t) if !prompt_scripts.is_empty() => {
+                    prompt_scripts.apply(t, rt_prompt::scripts::Stage::Prompt, &h.text, &budget)
+                }
                 _ => h.text.clone(),
             };
             Turn {

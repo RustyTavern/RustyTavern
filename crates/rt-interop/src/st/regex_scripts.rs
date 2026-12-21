@@ -118,7 +118,12 @@ mod tests {
     fn any_shape_parses() {
         let one = json!({"id": "a", "findRegex": "/x/g", "placement": [1]});
         assert_eq!(parse_any(&one).0.len(), 1);
-        assert_eq!(parse_any(&json!([one, {"id": "b", "findRegex": "y"}])).0.len(), 2);
+        assert_eq!(
+            parse_any(&json!([one, {"id": "b", "findRegex": "y"}]))
+                .0
+                .len(),
+            2
+        );
         let settings = json!({"extension_settings": {"regex": [one]}});
         assert_eq!(parse_any(&settings).0[0].key, "regex_script.a");
         let (none, why) = parse_any(&json!({"name": "x"}));

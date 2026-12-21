@@ -257,10 +257,12 @@ pub async fn send(
                 crate::scripts::load(c, uid, who)
             })
             .await?;
-        if scripts
-            .iter()
-            .any(|k| k.script.runs(rt_prompt::scripts::Target::Input, rt_prompt::scripts::Stage::Stored))
-        {
+        if scripts.iter().any(|k| {
+            k.script.runs(
+                rt_prompt::scripts::Target::Input,
+                rt_prompt::scripts::Stage::Stored,
+            )
+        }) {
             let text = std::mem::take(&mut b.text);
             let out = tokio::task::spawn_blocking(move || {
                 rt_prompt::scripts::run(

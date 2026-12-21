@@ -178,8 +178,7 @@ pub async fn import(
                 if let Scope::Character(id) = scope {
                     library::character(tx, uid, id)?;
                 }
-                let stored =
-                    rt_interop::st::regex_scripts::store_scripts(tx, uid, scope, &list)?;
+                let stored = rt_interop::st::regex_scripts::store_scripts(tx, uid, scope, &list)?;
                 Ok((
                     Imported {
                         imported: stored.imported,
@@ -219,8 +218,8 @@ fn card_scripts(
     character: i64,
 ) -> rt_store::Result<(Vec<Keyed>, Vec<String>)> {
     library::character(c, user_id, character)?;
-    let card = library::current_version(c, character)?
-        .and_then(|v| CardJson::parse(v.card_json).ok());
+    let card =
+        library::current_version(c, character)?.and_then(|v| CardJson::parse(v.card_json).ok());
     Ok(card.map_or_else(Default::default, |c| scripts::from_card(c.fields())))
 }
 

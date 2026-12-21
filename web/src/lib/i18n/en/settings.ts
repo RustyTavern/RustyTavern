@@ -441,7 +441,7 @@ export const settings = {
       s: 'Dot matches newline (s)',
     },
     replacement: 'Replace with',
-    replacementHelp: '$1 and $<name> insert a group, $& or {{match}} the whole match.',
+    replacementHelp: '$1, $2 and so on insert a group; $& inserts the whole match.',
     trim: 'Remove from the match',
     trimHelp: 'One string per line, taken out of the match before it is inserted.',
     runsOn: 'Runs on',
@@ -458,8 +458,8 @@ export const settings = {
     card: {
       title: 'Scripts in this card',
       pending: {
-        one: 'This card comes with {count} script. It does not run until you allow it.',
-        other: 'This card comes with {count} scripts. They do not run until you allow them.',
+        one: 'This card comes with {count} script. Allow it to add it to this character\'s scripts.',
+        other: 'This card comes with {count} scripts. Allow them to add them to this character\'s scripts.',
       },
       allow: 'Allow card scripts',
       allowed: { one: '{count} card script added.', other: '{count} card scripts added.' },
