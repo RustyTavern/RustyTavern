@@ -185,7 +185,7 @@ impl BlobStore {
         let to = self.archive_path(hash);
         let dir = to.parent().expect("archive paths have a parent");
         fs::create_dir_all(dir).map_err(|source| io(dir, source))?;
-        let tmp = dir.join(tmp_name(&hash));
+        let tmp = dir.join(tmp_name(hash));
         let written = (|| {
             let mut f = File::create(&tmp)?;
             f.write_all(&packed)?;
