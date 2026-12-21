@@ -49,7 +49,8 @@ test('the chat lorebook dialog fits the screen', async ({ page }) => {
   expect(select.x + select.width).toBeLessThanOrEqual(box!.x + box!.width);
 });
 
-test('the library tag row is capped on a phone and expands on tap', async ({ page }) => {
+test('the library tag row is capped on a phone and expands on tap', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone', 'the cap is phone only');
   await page.goto(env.server.url);
   await page.getByRole('button', { name: 'Characters', exact: true }).first().click();
   const tags = page.locator('.tags');
