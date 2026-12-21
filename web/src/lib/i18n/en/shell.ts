@@ -72,6 +72,7 @@ export const shell = {
     search: 'Search chats',
     newGroup: 'New group chat',
     newReply: 'New reply',
+    trash: 'Move {title} to trash',
     untitled: 'Chat {id}',
     loading: 'Loading chats…',
     noMatch: 'No chat matches “{query}”.',

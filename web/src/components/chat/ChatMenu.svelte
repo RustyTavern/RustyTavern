@@ -10,6 +10,7 @@
   import { tabOverrides } from '../../lib/settings/tabOverrides.svelte';
   import { search } from '../../lib/chat/search.svelte';
   import { t } from '../../lib/i18n/index.svelte';
+  import { trashChat } from '../../lib/chat/trashChat';
   import BranchTree from './BranchTree.svelte';
   import ChatLorebooks from './ChatLorebooks.svelte';
   import TabTweaks from './TabTweaks.svelte';
@@ -78,6 +79,10 @@
       app.toast(errText(e), 'error');
     }
   }
+  async function trash() {
+    open = false;
+    await trashChat(chat.id, chat.rev, chat.title);
+  }
 </script>
 
 {#if personas.length > 0}
@@ -99,6 +104,7 @@
       <button role="menuitem" onclick={() => ((open = false), search.open({ kind: 'chat', id: chat.id, title: app.chatTitle(chat.id) }))}>{t('chat.menu.search')}</button>
       <button role="menuitem" onclick={rename}>{t('chat.menu.rename')}</button>
       <button role="menuitem" onclick={duplicate}>{t('chat.menu.copy')}</button>
+      <button role="menuitem" class="danger" onclick={trash}>{t('chat.menu.trash')}</button>
       <button role="menuitem" onclick={() => ((open = false), (showTree = true))}>{t('chat.branches.menu')}</button>
       <button role="menuitem" onclick={() => ((open = false), (showTweaks = true))}>{t('chat.menu.tryInTab')}</button>
       <button role="menuitem" onclick={() => ((open = false), (showBooks = true))}>{t('lorebooks.menu')}</button>
@@ -119,5 +125,6 @@
   .tweak { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--accent); background: none; color: var(--accent); }
   .menu { position: absolute; right: 0; top: 100%; z-index: 10; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 4px; display: grid; min-width: 150px; }
   .menu button, .menu a { text-align: left; color: inherit; text-decoration: none; font-size: 13px; background: none; border: none; padding: 6px 8px; border-radius: 4px; }
+  .menu .danger { color: var(--danger); }
   .menu button:hover, .menu a:hover { background: var(--bg-2); }
 </style>
