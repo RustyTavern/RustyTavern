@@ -133,3 +133,83 @@ async fn size_cap_keeps_the_newest_pre_migration_snapshot() {
     left.sort();
     assert_eq!(left, ["manual", "pre-migration-v31"]);
 }
+
+#[tokio::test]
+async fn auto_snapshots_are_zstd_and_restore_to_a_working_database() {
+    let (dir, store, _user) = store_with_user().await;
+    let path = store.rotate_snapshots().await.unwrap().unwrap();
+    assert!(path.to_string_lossy().ends_with(".db.zst"));
+    let listed = store.snapshots().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].compressed);
+    let backups = dir.path().join("backups");
+    let stray: Vec<_> = std::fs::read_dir(&backups)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path() != path)
+        .collect();
+    assert!(stray.is_empty(), "no temporary files left: {stray:?}");
+
+    // Restore steps from docs/backups.md: decompress, open.
+    let restored = dir.path().join("restored.db");
+    let mut out = std::fs::File::create(&restored).unwrap();
+    zstd::stream::copy_decode(std::fs::File::open(&path).unwrap(), &mut out).unwrap();
+    drop(out);
+    let conn = rusqlite::Connection::open(&restored).unwrap();
+    let name: String = conn
+        .query_row("SELECT handle FROM users", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(name, "alice");
+}
+
+#[tokio::test]
+async fn pre_migration_style_snapshots_stay_plain_copies() {
+    let (_dir, store, _user) = store_with_user().await;
+    let path = store.snapshot("before-bulk").await.unwrap();
+    assert!(path.to_string_lossy().ends_with(".db"));
+    let listed = store.snapshots().unwrap();
+    assert!(!listed[0].compressed);
+    // A plain copy opens as SQLite without any restore step.
+    rusqlite::Connection::open(&path).unwrap();
+}
+
+#[tokio::test]
+async fn interrupted_compression_leaves_no_snapshot_and_old_plain_ones_rotate() {
+    let (dir, store, user) = store_with_user().await;
+    let backups = dir.path().join("backups");
+    std::fs::create_dir_all(&backups).unwrap();
+    // Leftovers of a crash mid rotation, and a plain snapshot from before
+    // compression existed.
+    std::fs::write(backups.join("auto-5.db.tmp"), b"half").unwrap();
+    std::fs::write(backups.join("auto-5.db.zst.part"), b"half").unwrap();
+    std::fs::write(backups.join("auto-1000.db"), vec![0u8; 64]).unwrap();
+    assert_eq!(
+        store.snapshots().unwrap().len(),
+        1,
+        "partials are not snapshots"
+    );
+
+    store
+        .write(Durability::Full, move |tx| {
+            users::create(tx, "carol", None, Role::User)?;
+            let _ = user;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    store.rotate_snapshots().await.unwrap().unwrap();
+    assert!(!backups.join("auto-5.db.tmp").exists());
+    assert!(!backups.join("auto-5.db.zst.part").exists());
+
+    // The plain one is old; a tight policy removes it and keeps the newest.
+    let policy = Policy {
+        hourly: 0,
+        daily: 0,
+        weekly: 0,
+        max_bytes: 0,
+    };
+    store.prune_snapshots(&policy).unwrap();
+    let left = store.snapshots().unwrap();
+    assert_eq!(left.len(), 1);
+    assert!(left[0].compressed);
+}
