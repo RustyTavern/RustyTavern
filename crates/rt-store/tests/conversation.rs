@@ -774,21 +774,20 @@ async fn edits_keep_earlier_versions_per_swipe() {
         .await
         .unwrap();
     let rev = c.message.rev;
-    let c = w
-        .w(move |tx| {
-            conv::edit(
-                tx,
-                u,
-                id,
-                rev,
-                &Edit {
-                    reasoning: Some(String::new()),
-                    ..Edit::default()
-                },
-            )
-        })
-        .await
-        .unwrap();
+    w.w(move |tx| {
+        conv::edit(
+            tx,
+            u,
+            id,
+            rev,
+            &Edit {
+                reasoning: Some(String::new()),
+                ..Edit::default()
+            },
+        )
+    })
+    .await
+    .unwrap();
     assert_eq!(
         w.history(id, None).await,
         [
