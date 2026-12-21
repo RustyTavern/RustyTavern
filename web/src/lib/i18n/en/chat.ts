@@ -295,6 +295,7 @@ export const chat = {
     intro:
       'These values go only with replies asked for from this tab, until it is closed. Other tabs and devices keep their own. Leave a box empty to use the saved value.',
     field: {
+      maxTokens: 'Reply length (max tokens)',
       temperature: 'Temperature',
       minP: 'Min P',
       topP: 'Top P',
@@ -380,6 +381,7 @@ export const chat = {
       swipe: 'Alternate reply',
       continue: 'Continue',
       impersonate: 'Your reply',
+      summary: 'Chat summary',
     },
     writing: 'writing now',
     next: 'Next',

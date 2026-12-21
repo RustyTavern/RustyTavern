@@ -484,3 +484,60 @@ pub(crate) fn purge_chat(conn: &Connection, chat_id: i64) -> Result<()> {
     )?;
     Ok(())
 }
+
+/// What a summary job would add to the chat's summary: the messages after
+/// the covered range, up to `to`.
+#[derive(Debug, Clone)]
+pub struct Pending {
+    /// The last message to cover: `to`, or the chat's newest message.
+    pub to: i64,
+    /// The summary the job updates; `None` when there is none, it was
+    /// cleared, or it describes another branch, so the job starts from the
+    /// first message.
+    pub summary: Option<Summary>,
+    /// The revision a save must name as its base: the current summary's,
+    /// cleared or not, 0 when the chat never had one.
+    pub base_rev: i64,
+    /// The visible messages after the covered range through `to`, oldest
+    /// first. Hidden messages are left out, as in every prompt.
+    pub messages: Vec<crate::generations::HistoryTurn>,
+}
+
+/// The messages a summary job for chat `chat_id` would read. `to` must be a
+/// live message of the chat; the newest message by default.
+pub fn pending(conn: &Connection, user_id: i64, chat_id: i64, to: Option<i64>) -> Result<Pending> {
+    let chat = chat_row(conn, user_id, chat_id)?;
+    let to = to
+        .or(chat.head)
+        .ok_or_else(|| StoreError::Invalid("this chat has no messages to summarize yet".into()))?;
+    let m = message_row(conn, user_id, to)?;
+    if m.chat_id != chat_id || m.deleted {
+        return Err(StoreError::Invalid(format!(
+            "message {to} is not a live message of chat {chat_id}; pick the last message the summary should cover"
+        )));
+    }
+    let current = load(conn, chat_id)?;
+    if let Some(s) = &current
+        && !s.cleared
+        && ancestors(conn, s.last_message_id)?.contains(&to)
+    {
+        return Err(StoreError::Invalid(
+            "the summary already covers this message; there is nothing new to summarize".into(),
+        ));
+    }
+    let base_rev = current.map_or(0, |s| s.rev);
+    let (summary, covered) = match for_prompt(conn, chat_id, Some(to))? {
+        Some((s, covered)) => (Some(s), covered),
+        None => (None, HashSet::new()),
+    };
+    let messages = crate::generations::history(conn, chat_id, Some(to))?
+        .into_iter()
+        .filter(|h| !h.hidden && !covered.contains(&h.id))
+        .collect();
+    Ok(Pending {
+        to,
+        summary,
+        base_rev,
+        messages,
+    })
+}

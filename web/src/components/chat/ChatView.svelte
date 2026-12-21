@@ -4,7 +4,7 @@
   import { tick } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
-  import type { Message } from '../../lib/api/types';
+  import type { GenerateKind, Message } from '../../lib/api/types';
   import { chatState, textOf } from '../../lib/chat/chat.svelte';
   import { execute, matchPersona, type CommandHost } from '../../lib/chat/commands';
   import { queue } from '../../lib/chat/generation.svelte';
@@ -97,10 +97,13 @@
   const speakers = $derived(chat.activeMembers.filter((m) => !m.muted));
 
   $effect(() => {
-    if (active) void chat.loadSettings();
+    if (active) {
+      void chat.loadSettings();
+      void chat.summary.load();
+    }
   });
 
-  type Kind = 'new' | 'swipe' | 'continue' | 'impersonate';
+  type Kind = Exclude<GenerateKind, 'summary'>;
   /** The last reply asked for here, to try again on the default connection. */
   let lastAsk = $state<{ kind: Kind; target?: number; prompt?: string } | null>(null);
 
@@ -131,7 +134,7 @@
     const g = chat.failedGen;
     if (g && g.message_id !== null) {
       void ask(g.kind === 'continue' ? 'continue' : 'swipe', g.message_id, undefined, fallback.id);
-    } else if (g) {
+    } else if (g && g.kind !== 'summary') {
       void ask(g.kind, undefined, undefined, fallback.id);
     } else if (lastAsk) {
       void ask(lastAsk.kind, lastAsk.target, lastAsk.prompt, fallback.id);
@@ -382,6 +385,7 @@
             selected={picked?.has(m.id) ?? false}
             onselect={(extend) => pick(m.id, extend)}
             onstartselect={() => startSelect(m.id)}
+            covered={chat.summary.covered(chat.messages.findIndex((x) => x.id === m.id))}
           />
           </div>
         {/snippet}

@@ -20,8 +20,11 @@
   interface Props {
     chatId: number;
     onclose: () => void;
-    onsend: (kind: GenerateKind, prompt: string | undefined) => void;
+    onsend: (kind: ReplyKind, prompt: string | undefined) => void;
   }
+  /** The kinds a reply can be; a summary job has its own panel. */
+  type ReplyKind = Exclude<GenerateKind, 'summary'>;
+
   let { chatId, onclose, onsend }: Props = $props();
 
   const KINDS = [
@@ -29,7 +32,7 @@
     { kind: 'swipe', label: 'chat.prompt.kinds.swipe' },
     { kind: 'continue', label: 'chat.prompt.kinds.continue' },
     { kind: 'impersonate', label: 'chat.prompt.kinds.impersonate' },
-  ] as const satisfies readonly { kind: GenerateKind; label: string }[];
+  ] as const satisfies readonly { kind: ReplyKind; label: string }[];
 
   const KIND_LABELS = Object.fromEntries(KINDS.map((k) => [k.kind, k.label])) as Record<GenerateKind, (typeof KINDS)[number]['label']>;
   const CHANGE_LABELS = {
@@ -38,7 +41,7 @@
     changed: 'chat.prompt.change.changed',
   } as const satisfies Record<Exclude<SegmentChange, 'same'>, string>;
 
-  let kind = $state<GenerateKind>('new');
+  let kind = $state<ReplyKind>('new');
   /** The preview of the next request, or the generation whose sent request is shown. */
   let which = $state<'next' | number>('next');
   let sentList = $state<SentSummary[]>([]);
@@ -121,7 +124,7 @@
     return fmt.dateTime(seconds * 1000, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   }
 
-  async function pick(k: GenerateKind) {
+  async function pick(k: ReplyKind) {
     if (k === kind) return;
     if (edited !== null && !await askConfirm(t('chat.prompt.switchConfirm'))) return;
     kind = k;

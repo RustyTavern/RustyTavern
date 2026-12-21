@@ -213,6 +213,19 @@ pub fn router(state: AppState) -> Router {
         .route("/api/chats/{id}/summary/versions", get(summary::versions))
         .route("/api/chats/{id}/summary/clear", post(summary::clear))
         .route("/api/chats/{id}/summary/restore", post(summary::restore))
+        .route("/api/chats/{id}/summary/generate", post(summary::generate))
+        .route(
+            "/api/chats/{id}/summary/draft",
+            get(summary::draft).post(summary::edit_draft),
+        )
+        .route(
+            "/api/chats/{id}/summary/draft/accept",
+            post(summary::accept_draft),
+        )
+        .route(
+            "/api/chats/{id}/summary/draft/discard",
+            post(summary::discard_draft),
+        )
         .route("/api/chats/{id}/rename", post(chats::rename))
         .route("/api/chats/{id}/duplicate", post(chats::duplicate))
         .route("/api/chats/{id}/messages", post(chats::send))

@@ -20,8 +20,10 @@
     ondelete: () => void;
     /** Starts picking several messages, with this one picked. */
     onselect: () => void;
+    /** Writes the chat summary up to this message. */
+    onsummarize: () => void;
   }
-  let { hasLore, loreShown, isLast, hidden, onhide, onedit, oncopy, onlore, onbranch, oncopychat, ondelete, onselect }: Props = $props();
+  let { hasLore, loreShown, isLast, hidden, onhide, onedit, oncopy, onlore, onbranch, oncopychat, ondelete, onselect, onsummarize }: Props = $props();
 </script>
 
 <div class="actions" role="toolbar" aria-label={t('chat.message.actions')}>
@@ -33,9 +35,10 @@
   {#if !isLast}<IconButton icon="branch" label={t('chat.message.branch')} onclick={onbranch} />{/if}
   <IconButton icon="copyChat" label={t('chat.message.copyChat')} onclick={oncopychat} />
   <IconButton icon="select" label={t('chat.select.start')} onclick={onselect} />
+  <IconButton icon="summary" label={t('summary.upToHere')} onclick={onsummarize} />
   <IconButton icon="trash" label={isLast ? t('chat.message.del') : t('chat.message.delFrom')} danger onclick={ondelete} />
 </div>
 
 <style>
-  .actions { display: flex; gap: 2px; margin: 2px 0 6px; flex-wrap: wrap; }
+  .actions { display: flex; justify-content: flex-end; gap: 2px; margin: 2px 0 6px; flex-wrap: wrap; }
 </style>
