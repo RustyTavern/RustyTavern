@@ -213,6 +213,19 @@
     if (await sent) await ask('new');
   }
 
+  /** Stores a message as yourself and asks for no reply, so several can be written before one answer. */
+  async function addNow(text: string, images: string[] = []): Promise<void> {
+    if (writeAs !== null) {
+      const sent = chat.sendAs(writeAs, text, images);
+      list?.scrollToBottom();
+      await sent;
+      return;
+    }
+    const sent = chat.send(text, images);
+    list?.scrollToBottom();
+    await sent;
+  }
+
   // ---- image attachments (MED-01) ------------------------------------------
 
   /** Files are being dragged over the chat. */
@@ -239,6 +252,10 @@
 
   function send(text: string, images: string[] = []) {
     sendNow(text, images).catch((e: unknown) => app.toast(errText(e), 'error'));
+  }
+
+  function add(text: string, images: string[] = []) {
+    addNow(text, images).catch((e: unknown) => app.toast(errText(e), 'error'));
   }
 
   // ---- slash commands and quick replies (UI-07) ----------------------------
@@ -471,7 +488,7 @@
       {#if replyButtons.length > 0}
         <QuickReplyBar buttons={replyButtons} onrun={(b) => void quickReply(b)} onedit={() => (editingReplies = true)} />
       {/if}
-      <Composer bind:this={composer} chatId={id} draftKey={`chat:${id}`} onsend={send} ongenerate={(k) => ask(k)} onstop={stop} oninspect={() => (inspecting = true)} oncommand={command} onquickreplies={() => (editingReplies = true)} busy={!!gen} onarrow={arrow} {blindModel} />
+      <Composer bind:this={composer} chatId={id} draftKey={`chat:${id}`} onsend={send} onadd={add} ongenerate={(k) => ask(k)} onstop={stop} oninspect={() => (inspecting = true)} oncommand={command} onquickreplies={() => (editingReplies = true)} busy={!!gen} onarrow={arrow} {blindModel} />
     </div>
   {/if}
 

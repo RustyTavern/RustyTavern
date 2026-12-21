@@ -166,6 +166,7 @@ export const chat = {
     label: 'Message',
     noMatch: 'No command starts with {text}. Type /help to see them all.',
     more: 'More actions',
+    addOnly: 'Add without asking for a reply',
     continue: 'Continue the last reply',
     impersonate: 'Write my reply for me',
     inspect: 'See and edit the prompt…',

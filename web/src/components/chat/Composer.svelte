@@ -17,6 +17,8 @@
     draftKey: string;
     /** Sends the text and the hashes of the attached images. */
     onsend: (text: string, images: string[]) => void;
+    /** Adds the message and asks for no reply. */
+    onadd: (text: string, images: string[]) => void;
     ongenerate: (kind: 'new' | 'continue' | 'impersonate') => void;
     onstop: () => void;
     oninspect: () => void;
@@ -31,7 +33,7 @@
     /** The connection that will reply, when its model cannot see images. */
     blindModel?: string | null;
   }
-  let { chatId, draftKey, onsend, ongenerate, onstop, oninspect, oncommand, onquickreplies, busy = false, onarrow, blindModel = null }: Props = $props();
+  let { chatId, draftKey, onsend, onadd, ongenerate, onstop, oninspect, oncommand, onquickreplies, busy = false, onarrow, blindModel = null }: Props = $props();
 
   let text = $state('');
   let restored = $state(false);
@@ -155,6 +157,18 @@
     void addFiles(files);
   }
 
+  /** The box has a message that "Add without reply" can store. */
+  const addable = $derived((text.trim() !== '' || images.length > 0) && !isCommand(text.trim()) && uploading === 0);
+
+  function add() {
+    if (!addable) return;
+    onadd(text.trim(), images);
+    images = [];
+    attachError = null;
+    text = '';
+    clearDraft(draftKey);
+  }
+
   function send() {
     const line = text.trim();
     if (uploading) return;
@@ -260,6 +274,7 @@
     <button class="icon" aria-label={t('chat.composer.more')} aria-expanded={menu} onclick={() => (menu = !menu)}>⋯</button>
     {#if menu}
       <div class="menu" role="menu" {@attach closable(() => (menu = false))}>
+        <button role="menuitem" disabled={!addable} onclick={() => ((menu = false), add())}>{t('chat.composer.addOnly')}</button>
         <button role="menuitem" onclick={() => ((menu = false), ongenerate('continue'))}>{t('chat.composer.continue')}</button>
         <button role="menuitem" onclick={() => ((menu = false), ongenerate('impersonate'))}>{t('chat.composer.impersonate')}</button>
         <button role="menuitem" onclick={() => ((menu = false), oninspect())}>{t('chat.composer.inspect')}</button>
