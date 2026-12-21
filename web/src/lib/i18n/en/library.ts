@@ -39,10 +39,15 @@ export const library = {
     alreadyHave: 'You already have this card. It was not downloaded again.',
     importCopy: 'Import a copy',
     url: {
-      placeholder: 'Card link (Botbooru, Chub, RisuRealm or a .png)',
-      label: 'Import from a link',
+      placeholder: 'Card links (Botbooru, Chub, RisuRealm or a .png), one per line',
+      label: 'Import from links',
       downloading: 'Downloading…',
       submit: 'Import link',
+      submitMany: { one: 'Import {count} link', other: 'Import {count} links' },
+      progress: 'Importing {done} of {total}…',
+      someFailed: '{added} of {total} links imported. The ones that failed are still in the box.',
+      results: 'Link import results',
+      existing: 'You already have this card. It was not downloaded again.',
     },
     tags: {
       label: 'Filter by tag',
