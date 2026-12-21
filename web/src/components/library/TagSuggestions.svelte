@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Tag merge suggestions (TAG-02): plurals and look-alikes from the
-     built-in embedder. Each member is accepted or turned down on its own,
+<!-- Tag merge suggestions (TAG-02): plurals, spelling variants and, on request,
+     meaning matches from the built-in embedder. Each member is accepted or turned down on its own,
      because the small model sometimes pairs opposites. -->
 <script lang="ts">
   import { app, errText } from '../../lib/app.svelte';
@@ -13,7 +13,7 @@
     name: string;
     count: number;
     score: number;
-    reason: 'plural' | 'similar' | string;
+    reason: 'plural' | 'spelling' | 'typo' | 'similar' | string;
   }
   interface Group {
     into: number;
@@ -22,7 +22,8 @@
     members: Member[];
   }
 
-  let threshold = $state(0.85);
+  let threshold = $state(0.9);
+  let byMeaning = $state(false);
   let groups = $state<Group[] | null>(null);
   let embedError = $state<string | null>(null);
   let loading = $state(false);
@@ -35,8 +36,9 @@
     error = '';
     try {
       const th = Math.min(1, Math.max(0.5, threshold));
+      // Spelling variants need no model; meaning matches download and run it.
       const r = await http.get<{ groups: Group[]; embed_error: string | null }>(
-        `/api/tags/suggestions?threshold=${th}&embeddings=true`,
+        `/api/tags/suggestions?threshold=${th}&embeddings=${byMeaning}`,
       );
       groups = r.groups;
       embedError = r.embed_error;
@@ -80,6 +82,13 @@
     if (await run(m, () => http.post('/api/tags/suggestions/reject', { op_id: newOpId(), a: g.into, b: m.id }))) drop(g, m);
   }
 
+  function why(m: Member): string {
+    if (m.reason === 'plural') return t('tags.suggest.plural');
+    if (m.reason === 'spelling') return t('tags.suggest.spelling');
+    if (m.reason === 'typo') return t('tags.suggest.typo');
+    return t('tags.suggest.alike', { percent: Math.round(m.score * 100) });
+  }
+
   const keepText = $derived(around('tags.suggest.keep', 'name', { name: '' }));
   const total = $derived((groups ?? []).reduce((n, g) => n + g.members.length, 0));
 </script>
@@ -88,9 +97,15 @@
   <div class="row">
     <h3>{t('tags.suggest.title')}</h3>
     <label class="small">
-      {t('tags.suggest.threshold')}
-      <input type="number" min="0.5" max="1" step="0.01" bind:value={threshold} aria-label={t('tags.suggest.thresholdLabel')} />
+      <input type="checkbox" bind:checked={byMeaning} />
+      {t('tags.suggest.byMeaning')}
     </label>
+    {#if byMeaning}
+      <label class="small">
+        {t('tags.suggest.threshold')}
+        <input type="number" min="0.5" max="1" step="0.01" bind:value={threshold} aria-label={t('tags.suggest.thresholdLabel')} />
+      </label>
+    {/if}
     <button onclick={find} disabled={loading}>{groups ? t('tags.suggest.again') : t('tags.suggest.find')}</button>
   </div>
   <p class="muted small">
@@ -109,7 +124,7 @@
 
   {#if groups && !loading}
     {#if groups.length === 0}
-      <p class="muted small">{t('tags.suggest.none', { threshold })}</p>
+      <p class="muted small">{byMeaning ? t('tags.suggest.none', { threshold }) : t('tags.suggest.noneSpelling')}</p>
     {:else}
       <p class="muted small">{t('tags.suggest.count', { count: total })}</p>
       <ul class="groups">
@@ -120,7 +135,7 @@
               {#each g.members as m (m.id)}
                 <li class="member">
                   <span>{m.name} <span class="muted small">({m.count})</span></span>
-                  <span class="small muted">{m.reason === 'plural' ? t('tags.suggest.plural') : t('tags.suggest.alike', { percent: Math.round(m.score * 100) })}</span>
+                  <span class="small muted">{why(m)}</span>
                   <span class="grow"></span>
                   <button disabled={busy.has(m.id)} onclick={() => accept(g, m)} title={t('tags.suggest.mergeHint', { name: g.name })}>{t('tags.suggest.merge')}</button>
                   <button disabled={busy.has(m.id)} onclick={() => reject(g, m)} title={t('tags.suggest.differentHint')}>{t('tags.suggest.different')}</button>
