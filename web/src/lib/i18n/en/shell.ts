@@ -76,6 +76,7 @@ export const shell = {
     loading: 'Loading chats…',
     noMatch: 'No chat matches “{query}”.',
     none: 'No chats yet. Import from SillyTavern with {command}, or start one from a character.',
+    noneCore: 'No chats yet. Start one from a character.',
     replyIn: 'New reply in {title}',
   },
   tabs: {
@@ -114,6 +115,7 @@ export const shell = {
     loading: 'Loading characters…',
     noMatch: 'No character matches “{query}”.',
     none: 'No characters yet. Import some from SillyTavern first.',
+    noneCore: 'No characters yet. Import a PNG card in the library first.',
     more: '{count} more; type to narrow it down.',
     searchModels: 'Search models',
     noModel: 'No model matches “{query}”.',

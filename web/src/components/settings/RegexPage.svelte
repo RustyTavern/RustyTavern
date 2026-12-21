@@ -283,12 +283,14 @@
     {:else}
       <div class="acts left">
         <button class="primary" disabled={busy || !view} onclick={() => open(null)}>{t('settings.regex.add')}</button>
-        <label class="file">
-          <input type="file" accept=".json,application/json" disabled={busy} onchange={importFile} />
-          <span>{t('settings.regex.importFile')}</span>
-        </label>
+        {#if app.stEnabled}
+          <label class="file">
+            <input type="file" accept=".json,application/json" disabled={busy} onchange={importFile} />
+            <span>{t('settings.regex.importFile')}</span>
+          </label>
+        {/if}
       </div>
-      <p class="muted small">{t('settings.regex.importTo', { level: levelName })}</p>
+      {#if app.stEnabled}<p class="muted small">{t('settings.regex.importTo', { level: levelName })}</p>{/if}
     {/if}
   {/if}
 </section>

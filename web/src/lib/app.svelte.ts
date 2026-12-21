@@ -46,6 +46,8 @@ import { Guards, type LeaveChoice } from './ui/leave';
 export type Phase = 'starting' | 'login' | 'ready' | 'offline';
 export type TabMode = 'in_app' | 'browser';
 
+/** The user setting that turns SillyTavern support off when false. */
+export const ST_KEY = 'interop.sillytavern';
 const TABS_KEY = 'rt.tabs';
 /** The side pane's width in pixels, saved per device under its own key. */
 const SIDE_WIDTH_KEY = 'rt.split.side_width';
@@ -115,6 +117,12 @@ class App {
 
   get tabMode(): TabMode {
     return this.userSettings['ui.tab_mode']?.value === 'browser' ? 'browser' : 'in_app';
+  }
+
+  /** SillyTavern support (OPS-13): on unless the user turned it off.
+   *  Every SillyTavern control checks this. */
+  get stEnabled(): boolean {
+    return this.userSettings[ST_KEY]?.value !== false;
   }
 
   /** The focused pane's target: what tab actions act on. */

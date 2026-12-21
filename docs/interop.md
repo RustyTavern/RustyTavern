@@ -2,6 +2,17 @@
 
 RustyTavern reads and writes SillyTavern's data formats; it does not run SillyTavern's code. This page is the one place for the limits of that. The web client does not repeat them: it shows what works and leaves out what does not.
 
+## Turning SillyTavern support off
+
+SillyTavern support is a bundled module, on by default. Settings, SillyTavern, "SillyTavern support" turns it off for your account. While it is off:
+
+- Every SillyTavern control is hidden: preset, World Info, Quick Reply and regex imports, "Export for SillyTavern" on chats, presets and lorebooks, and the JSONL destination.
+- The server answers its routes with `module_off` (HTTP 403), which says where to turn it back on, and `rustytavern import-st` refuses that account.
+- The JSONL destination pauses without changing its own setting. Turning the module back on writes every chat changed in the meantime.
+- Everything already imported stays and keeps working. PNG card import and export (`chara`/`ccv3`), card-embedded lorebooks and regex scripts, and RustyTavern's own chat JSON are core and work either way.
+
+The setting is the user key `interop.sillytavern`: `false` is off, anything else (or no key) is on. The module's design is in ARCHITECTURE.md section 10.3; the code is `crates/rt-server/src/interop/`.
+
 Nothing is dropped on import. Data RustyTavern cannot use yet is stored as it was written, so a later version can pick it up and an export gives it back.
 
 ## Quick Reply sets
