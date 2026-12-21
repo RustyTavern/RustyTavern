@@ -2,6 +2,7 @@
 
 //! HTTP API for RustyTavern.
 
+pub mod access_log;
 pub mod admin;
 pub mod archive;
 pub mod auth;
@@ -416,6 +417,7 @@ pub fn router(state: AppState) -> Router {
         .merge(inbox_api)
         .fallback(web::serve)
         .layer(middleware::from_fn(security_headers))
+        .layer(middleware::from_fn(access_log::log))
         .with_state(state)
 }
 

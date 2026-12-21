@@ -97,6 +97,7 @@
 
   const password = $derived(around('settings.devices.localOnly.password', 'command', { command: '' }));
   const listen = $derived(slots('settings.devices.localOnly.listen', ['command', 'env'], { command: '', env: '' }));
+  const KIND = { lan: 'settings.devices.kind.lan', vpn: 'settings.devices.kind.vpn', virtual: 'settings.devices.kind.virtual' } as const;
   const LISTEN = { command: 'rustytavern --host 0.0.0.0', env: 'RUSTYTAVERN_HOST=0.0.0.0' } as const;
 </script>
 
@@ -122,12 +123,28 @@
           {t('settings.devices.address')}
           <input type="url" bind:value={origin} placeholder="http://192.168.1.20:8800" aria-describedby="addr-help" /> <!-- i18n-ignore: an example address -->
         </label>
+        {#if reach.addresses.length > 1 || (reach.addresses.length === 1 && reach.addresses[0]?.url !== origin)}
+          <fieldset class="addrs">
+            <legend>{t('settings.devices.addresses')}</legend>
+            {#each reach.addresses as a (a.url)}
+              <button class="pick" aria-pressed={origin === a.url} onclick={() => (origin = a.url)}>
+                <code>{a.url}</code>
+                <span class="muted small">
+                  {a.interface
+                    ? t('settings.devices.addressDetail', { interface: a.interface, kind: t(KIND[a.kind]) })
+                    : t(KIND[a.kind])}
+                </span>
+              </button>
+            {/each}
+          </fieldset>
+        {/if}
         {#if qr}
           <svg class="qr" viewBox={`0 0 ${qr.size} ${qr.size}`} role="img" aria-label={t('settings.devices.qr')} shape-rendering="crispEdges">
             <rect width={qr.size} height={qr.size} fill="#fff" />
             <path d={qr.path} fill="#000" />
           </svg>
           <p>{t('settings.devices.scan')}</p>
+          <p class="muted small">{t('settings.devices.timeoutHelp')}</p>
           <div class="row">
             <code class="link">{link}</code>
             <button onclick={copy}>{copied ? t('settings.devices.copied') : t('settings.devices.copyLink')}</button>
@@ -178,6 +195,10 @@
   .panel { display: grid; gap: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; }
   .addr { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
   .addr input { color: var(--text); }
+  .addrs { display: grid; gap: 6px; border: 0; padding: 0; margin: 0; }
+  .addrs legend { font-size: 13px; color: var(--muted); padding: 0; margin-bottom: 4px; }
+  .pick { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; text-align: left; }
+  .pick[aria-pressed='true'] { border-color: var(--accent); }
   /* White with its own quiet zone, so it scans on a dark theme too. */
   .qr { width: min(280px, 100%); height: auto; border-radius: 8px; justify-self: center; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }

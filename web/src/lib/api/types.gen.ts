@@ -182,15 +182,28 @@ export type Device = { id: number, name: string, created_at: number, last_seen_a
  */
 current: boolean, };
 
+export type NetKind = "lan" | "vpn" | "virtual";
+
+export type ReachAddress = { url: string, 
+/**
+ * Such as `Wi-Fi` or `vEthernet (WSL)`, when known.
+ */
+interface: string | null, kind: NetKind, };
+
 export type Reach = { 
 /**
  * The server only listens on this computer, so no phone can open it.
  */
 loopback_only: boolean, 
 /**
- * Network addresses such as `http://192.168.1.20:8800`. May be empty.
+ * Network addresses such as `http://192.168.1.20:8800`, likeliest
+ * first. May be empty.
  */
-origins: Array<string>, };
+origins: Array<string>, 
+/**
+ * The same addresses with the adapter each belongs to.
+ */
+addresses: Array<ReachAddress>, };
 
 export type DeviceList = { devices: Array<Device>, reach: Reach, };
 

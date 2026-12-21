@@ -48,6 +48,7 @@ cargo run --release -p rt-server -- import-st <path to SillyTavern>/data/default
 - [docs/interop.md](docs/interop.md): what carries over from SillyTavern and what does not
 - [docs/docker.md](docs/docker.md): Docker and headless servers
 - [docs/https.md](docs/https.md): HTTPS with your own certificate, Tailscale Serve, Caddy and nginx
+- [docs/troubleshooting.md](docs/troubleshooting.md): a phone that times out on the LAN, Windows Firewall, browser proxies
 - [docs/desktop.md](docs/desktop.md): the desktop window and its engines
 - [docs/releasing.md](docs/releasing.md): release builds
 
