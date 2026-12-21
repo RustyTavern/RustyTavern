@@ -9,8 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
-    "test": "vitest run",
-    "i18n:bless": "node scripts/i18n-bless.mjs"
+    "test": "vitest run"
   },
   "dependencies": {
     "markdown-it": "^14.1.0",
