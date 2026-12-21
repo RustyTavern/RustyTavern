@@ -54,6 +54,8 @@
     if (refocus) btn?.focus();
   }
 
+  // The highlight follows the pointer only when it moves: a list that opens
+  // under a resting pointer fires mouseenter and would undo an arrow key.
   function pick(o: SelectOption) {
     if (o.disabled) return;
     close(true);
@@ -142,7 +144,7 @@
     {#each options as o, i (o.value + ':' + i)}
       {#if o.group && o.group !== options[i - 1]?.group}<li role="presentation" class="head">{o.group}</li>{/if}
       <li role="option" aria-selected={o.value === value} aria-disabled={o.disabled} class={{ active: i === active, chosen: o.value === value, off: o.disabled }}>
-        <button type="button" tabindex="-1" disabled={o.disabled} onmousedown={(e) => e.preventDefault()} onmouseenter={() => (active = i)} onclick={() => pick(o)}>{o.label}</button>
+        <button type="button" tabindex="-1" disabled={o.disabled} onmousedown={(e) => e.preventDefault()} onmousemove={() => active !== i && (active = i)} onclick={() => pick(o)}>{o.label}</button>
       </li>
     {/each}
   </ul>
