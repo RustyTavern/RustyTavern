@@ -100,11 +100,14 @@ pub const EVENT_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
 /// How long an `op_id` is remembered. Retries happen within minutes.
 pub const OP_RETENTION_SECS: i64 = 24 * 60 * 60;
 
-/// Hourly upkeep: a rotating snapshot if anything changed, then cleanup of
-/// the sync log, op records, expired job state and expired trash.
+/// Hourly upkeep: a rotating snapshot if user data changed, then cleanup of
+/// the sync log, op records, expired job state and expired trash. The first
+/// pass runs an hour after start, so restarting never copies the database.
 pub fn spawn_maintenance(state: AppState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(60 * 60));
+        let hour = Duration::from_secs(60 * 60);
+        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + hour, hour);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tick.tick().await;
             maintain(&state).await;
@@ -120,9 +123,10 @@ pub async fn maintain(state: &AppState) {
         Ok(None) => {}
         Err(e) => tracing::warn!(error = %e, "rotating snapshot failed; will retry"),
     }
+    // Pruning is housekeeping, so it alone never causes the next snapshot.
     let result = state
         .store
-        .write(rt_store::Durability::Normal, |tx| {
+        .write_housekeeping(rt_store::Durability::Normal, |tx| {
             let events = rt_store::sync::prune(tx, EVENT_RETENTION_SECS)?;
             let ops = rt_store::sync::prune_ops(tx, OP_RETENTION_SECS)?;
             let jobs = rt_store::settings::prune_ext_state(tx)?
@@ -379,6 +383,7 @@ pub fn router(state: AppState) -> Router {
             "/api/admin/backups",
             get(admin::backups).post(admin::backup_now),
         )
+        .route("/api/admin/backups/settings", post(admin::set_retention))
         .route("/api/admin/jobs", get(admin::jobs))
         .route("/api/trash", get(trash::list))
         .route("/api/trash/delete", post(trash::delete))

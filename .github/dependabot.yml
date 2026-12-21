@@ -6,7 +6,8 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     groups:
-      cargo-minor:
+      cargo:
+        patterns: ["*"]
         update-types: [minor, patch]
   - package-ecosystem: npm
     directory: /web
@@ -14,8 +15,16 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     groups:
-      npm-minor:
+      npm:
+        patterns: ["*"]
         update-types: [minor, patch]
+    ignore:
+      # CI runs Node 22; the types must match the runtime, so only patch and minor.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # svelte-check needs TypeScript 5, 6 or 7.1+ (issue tracks the move).
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

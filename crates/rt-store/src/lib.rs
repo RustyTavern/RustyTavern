@@ -31,6 +31,7 @@ pub mod ops;
 pub mod outbox;
 pub mod personas;
 pub mod search;
+pub mod server_settings;
 pub mod settings;
 pub mod settings_snapshots;
 pub mod sources;
@@ -92,9 +93,13 @@ struct Inner {
     readers: Mutex<Vec<Connection>>,
     reader_slots: Semaphore,
     data_dir: PathBuf,
-    /// Writer's `total_changes` at the last rotating snapshot, so an idle
-    /// database is not copied every hour.
+    /// Changes to user data (writer's `total_changes` less the
+    /// housekeeping ones) at the last rotating snapshot, so an idle database
+    /// is not copied every hour.
     snapshot_changes: Arc<AtomicU64>,
+    /// Changes made by [`Store::write_housekeeping`], which never call for a
+    /// new snapshot.
+    housekeeping_changes: Arc<AtomicU64>,
 }
 
 /// A snapshot file in the backups folder.
@@ -109,6 +114,19 @@ pub struct SnapshotFile {
 /// Label of rotating snapshots; every other label is a snapshot taken before
 /// a migration or bulk change.
 pub const AUTO_SNAPSHOT: &str = "auto";
+
+impl SnapshotFile {
+    pub fn kind(&self) -> rt_core::retention::Kind {
+        use rt_core::retention::Kind;
+        if self.label == AUTO_SNAPSHOT {
+            Kind::Auto
+        } else if self.label.starts_with(migrate::PRE_MIGRATION) {
+            Kind::Migration
+        } else {
+            Kind::Other
+        }
+    }
+}
 
 impl Drop for Inner {
     fn drop(&mut self) {
@@ -169,6 +187,7 @@ impl Store {
                 reader_slots: Semaphore::new(READERS),
                 data_dir,
                 snapshot_changes,
+                housekeeping_changes: Arc::new(AtomicU64::new(0)),
             }),
         })
     }
@@ -193,6 +212,31 @@ impl Store {
         let (reply, result) = oneshot::channel();
         let job: Job = Box::new(move |conn| {
             let _ = reply.send(run_write(conn, durability, f));
+        });
+        self.inner
+            .jobs
+            .as_ref()
+            .ok_or(StoreError::WriterGone)?
+            .send(job)
+            .map_err(|_| StoreError::WriterGone)?;
+        result.await.map_err(|_| StoreError::WriterGone)?
+    }
+
+    /// Like [`Store::write`], for upkeep that changes no user data: a device's
+    /// last-seen time, pruning expired records. These changes alone never
+    /// cause a rotating snapshot.
+    pub async fn write_housekeeping<R, F>(&self, durability: Durability, f: F) -> Result<R>
+    where
+        R: Send + 'static,
+        F: FnOnce(&Transaction<'_>) -> Result<R> + Send + 'static,
+    {
+        let quiet = Arc::clone(&self.inner.housekeeping_changes);
+        let (reply, result) = oneshot::channel();
+        let job: Job = Box::new(move |conn| {
+            let before = conn.total_changes();
+            let out = run_write(conn, durability, f);
+            quiet.fetch_add(conn.total_changes() - before, Ordering::Relaxed);
+            let _ = reply.send(out);
         });
         self.inner
             .jobs
@@ -257,15 +301,16 @@ impl Store {
 }
 
 impl Store {
-    /// Takes a rotating snapshot if anything was written since the last one,
+    /// Takes a rotating snapshot if user data changed since the last one,
     /// then deletes snapshots the retention policy no longer needs. Meant to
     /// run hourly.
     pub async fn rotate_snapshots(&self) -> Result<Option<PathBuf>> {
         let dir = self.inner.data_dir.join(BACKUP_DIR);
         let seen = Arc::clone(&self.inner.snapshot_changes);
+        let quiet = Arc::clone(&self.inner.housekeeping_changes);
         let (reply, result) = oneshot::channel();
         let job: Job = Box::new(move |conn| {
-            let changes = conn.total_changes();
+            let changes = conn.total_changes() - quiet.load(Ordering::Relaxed);
             let out = if changes == seen.load(Ordering::Relaxed) {
                 Ok(None)
             } else {
@@ -283,7 +328,8 @@ impl Store {
             .send(job)
             .map_err(|_| StoreError::WriterGone)?;
         let taken = result.await.map_err(|_| StoreError::WriterGone)??;
-        self.prune_snapshots()?;
+        let policy = self.read(server_settings::backup_policy).await?;
+        self.prune_snapshots(&policy)?;
         Ok(taken)
     }
 
@@ -322,23 +368,31 @@ impl Store {
     }
 
     /// Deletes snapshots outside the retention policy (`rt_core::retention`).
-    pub fn prune_snapshots(&self) -> Result<usize> {
+    /// Returns how many were deleted.
+    pub fn prune_snapshots(&self, policy: &rt_core::retention::Policy) -> Result<usize> {
         let snaps = self.snapshots()?;
-        let policy: Vec<_> = snaps
+        let list: Vec<_> = snaps
             .iter()
             .map(|s| rt_core::retention::Snap {
                 at_ms: s.at_ms,
-                auto: s.label == AUTO_SNAPSHOT,
+                kind: s.kind(),
+                bytes: s.bytes,
             })
             .collect();
         let now = migrate::now_secs() * 1000;
         let mut removed = 0;
-        for (snap, keep) in snaps.iter().zip(rt_core::retention::keep(&policy, now)) {
+        for (snap, keep) in snaps
+            .iter()
+            .zip(rt_core::retention::keep(&list, now, policy))
+        {
             if keep {
                 continue;
             }
             match std::fs::remove_file(&snap.path) {
-                Ok(()) => removed += 1,
+                Ok(()) => {
+                    removed += 1;
+                    tracing::info!(path = %snap.path.display(), "deleted old database snapshot");
+                }
                 Err(e) => {
                     tracing::warn!(path = %snap.path.display(), error = %e, "could not delete old snapshot")
                 }

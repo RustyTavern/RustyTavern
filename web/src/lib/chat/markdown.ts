@@ -14,9 +14,7 @@
 // changes, so only that block is parsed and redrawn again; everything above
 // it stays as it was. Raw HTML in messages is shown as text, never run.
 
-import MarkdownIt from 'markdown-it';
-import type StateCore from 'markdown-it/lib/rules_core/state_core.mjs';
-import type Token from 'markdown-it/lib/token.mjs';
+import MarkdownIt, { type StateCore, type Token } from 'markdown-it';
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true, typographer: false });
 // Remote images in a message would load from any server the text names,
@@ -134,7 +132,7 @@ interface Piece {
   markup: string;
   content: string;
   info: string;
-  attrs: [string, string][] | null;
+  attrs: [string, string | number][] | null;
 }
 
 /**

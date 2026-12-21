@@ -298,7 +298,7 @@ pub async fn authenticate(State(state): State<AppState>, mut req: Request, next:
             let id = d.id;
             let touched = state
                 .store
-                .write(Durability::Normal, move |tx| devices::touch(tx, id))
+                .write_housekeeping(Durability::Normal, move |tx| devices::touch(tx, id))
                 .await;
             if let Err(e) = touched {
                 tracing::warn!(error = %e, "could not record that a paired device was used");

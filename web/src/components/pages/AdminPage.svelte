@@ -43,6 +43,16 @@
     at_ms: number;
     bytes: number;
   }
+  type RetentionKey = 'backups.hourly' | 'backups.daily' | 'backups.weekly' | 'backups.max_gb';
+  interface Setting {
+    value: number;
+    rev: number;
+  }
+  interface BackupList {
+    backups: Backup[];
+    total_bytes: number;
+    settings: Record<RetentionKey, Setting>;
+  }
   interface Jobs {
     generations_queued: number;
     generations_running: number;
@@ -59,6 +69,8 @@
   let you = $state(0);
   let storage = $state<Storage | null>(null);
   let backups = $state<Backup[] | null>(null);
+  let backupBytes = $state(0);
+  let keep = $state<Record<RetentionKey, Setting> | null>(null);
   let jobs = $state<Jobs | null>(null);
   let error = $state('');
   let busy = $state(false);
@@ -69,7 +81,12 @@
     you = r.you;
   }
   const loadStorage = async () => (storage = await http.get<Storage>('/api/admin/storage'));
-  const loadBackups = async () => (backups = (await http.get<{ backups: Backup[] }>('/api/admin/backups')).backups);
+  async function loadBackups() {
+    const r = await http.get<BackupList>('/api/admin/backups');
+    backups = r.backups;
+    backupBytes = r.total_bytes;
+    keep = r.settings;
+  }
   const loadJobs = async () => (jobs = await http.get<Jobs>('/api/admin/jobs'));
 
   async function loadAll() {
@@ -156,6 +173,36 @@
     } finally {
       busy = false;
     }
+  }
+
+  const RETENTION: { key: RetentionKey; label: PlainKey; max: number; step: number | 'any' }[] = [
+    { key: 'backups.hourly', label: 'admin.backups.hourly', max: 168, step: 1 },
+    { key: 'backups.daily', label: 'admin.backups.daily', max: 90, step: 1 },
+    { key: 'backups.weekly', label: 'admin.backups.weekly', max: 52, step: 1 },
+    { key: 'backups.max_gb', label: 'admin.backups.maxGb', max: 100000, step: 'any' },
+  ];
+  const GIB = 1024 * 1024 * 1024;
+
+  /** Saves one retention setting; the server removes what it no longer keeps. */
+  async function saveKeep(key: RetentionKey, box: HTMLInputElement) {
+    if (!keep) return;
+    const value = Number(box.value);
+    if (box.value === '' || !box.checkValidity() || value === keep[key].value) {
+      box.value = String(keep[key].value);
+      return;
+    }
+    try {
+      const r = await http.post<{ rev: number; removed: number }>('/api/admin/backups/settings', {
+        op_id: newOpId(),
+        key,
+        value,
+        base_rev: keep[key].rev,
+      });
+      app.toast(r.removed ? t('admin.backups.savedRemoved', { count: r.removed }) : t('admin.backups.saved'));
+    } catch (e) {
+      app.toast(e instanceof ApiError && e.status === 409 ? t('admin.backups.conflict') : errText(e), 'error');
+    }
+    await Promise.all([loadBackups(), loadStorage()]).catch(() => undefined);
   }
 
   const size = bytes;
@@ -275,6 +322,31 @@
       <button onclick={backupNow} disabled={busy}>{busy ? t('admin.backups.working') : t('admin.backups.now')}</button>
       <span class="muted small">{t('admin.backups.about')}</span>
     </div>
+    {#if keep}
+      <p class="small" data-testid="backup-use">
+        {keep['backups.max_gb'].value > 0
+          ? t('admin.backups.used', { size: size(backupBytes), limit: size(keep['backups.max_gb'].value * GIB) })
+          : t('admin.backups.usedNoLimit', { size: size(backupBytes) })}
+      </p>
+      <fieldset class="keep">
+        <legend>{t('admin.backups.keepTitle')}</legend>
+        {#each RETENTION as r (r.key)}
+          <label class="small">
+            <span>{t(r.label)}</span>
+            <input
+              type="number"
+              min="0"
+              max={r.max}
+              step={r.step}
+              value={keep[r.key].value}
+              data-key={r.key}
+              onchange={(e) => saveKeep(r.key, e.currentTarget)}
+            />
+          </label>
+        {/each}
+        <p class="muted small">{t('admin.backups.keepAbout')}</p>
+      </fieldset>
+    {/if}
     {#if backups}
       {#if backups.length}
         <ul class="backups">
@@ -319,6 +391,10 @@
   dt { color: var(--muted); }
   dd { margin: 0; }
   dd.zero { color: var(--muted); }
+  .keep { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; display: grid; gap: 6px; margin: 0; }
+  .keep legend { font-size: 13px; padding: 0 4px; }
+  .keep label { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+  .keep input { width: 7em; }
   .backups li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 13px; }
   code { word-break: break-all; }
   .error { color: var(--danger, #e66); }

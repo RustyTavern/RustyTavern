@@ -61,6 +61,9 @@ pub fn current_version(conn: &Connection) -> Result<u32> {
     Ok(v.unwrap_or(0))
 }
 
+/// Label prefix of the snapshot taken before migrating.
+pub const PRE_MIGRATION: &str = "pre-migration";
+
 /// What `run` did, for logs and tests.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct MigrationReport {
@@ -103,7 +106,7 @@ pub(crate) fn run_list(
         report.snapshot = Some(snapshot(
             conn,
             backup_dir,
-            &format!("pre-migration-v{current}"),
+            &format!("{PRE_MIGRATION}-v{current}"),
         )?);
     }
 
