@@ -172,7 +172,8 @@ pub async fn stream(
                 let next = match tokio::time::timeout(PING_EVERY, s.wake.recv()).await {
                     Ok(r) => r,
                     Err(_) => {
-                        s.pending.push_back(SseEvent::default().event("ping").data(""));
+                        s.pending
+                            .push_back(SseEvent::default().event("ping").data(""));
                         break;
                     }
                 };
