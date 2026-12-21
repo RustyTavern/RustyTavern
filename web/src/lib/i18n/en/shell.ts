@@ -30,6 +30,7 @@ export const shell = {
     promptFormat: 'Prompt format',
     personas: 'Personas',
     regex: 'Regex scripts',
+    presets: 'Presets',
     search: 'Search',
     cleanup: 'Clean up',
     admin: 'Admin',

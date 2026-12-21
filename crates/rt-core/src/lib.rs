@@ -12,6 +12,7 @@ pub mod error_code;
 pub mod group;
 pub mod net;
 pub mod png;
+pub mod preset;
 pub mod retention;
 pub mod settings;
 pub mod tag_adapter;

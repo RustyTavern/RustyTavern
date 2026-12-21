@@ -23,6 +23,13 @@ How they run is in [regex-scripts.md](regex-scripts.md).
 - SillyTavern's list of characters whose card scripts were allowed is not read; allow them again on the character's page.
 - Preset-scoped scripts are not imported.
 
+## Presets
+
+- Settings, Presets imports a preset file (sampler, instruct, context, system prompt, reasoning or chat completion); `import-st` brings in the preset folders. The kind is found from the file's fields, or picked by hand.
+- The file is kept whole, fields RustyTavern has no control for included, and "Export for SillyTavern" gives it back with your edits. Fields named like a password, API key or secret are left out on import.
+- Prompt sections in a chat completion preset are RustyTavern's own and are not in the export; the order and on/off state of the entries are, in SillyTavern's `prompt_order` for character id 100001 (or the first list when that one is missing).
+- The editor shows a preset's plain fields (text, numbers, switches). Nested fields other than the prompt list are kept and exported but not shown.
+
 ## Chat files (.jsonl)
 
 - "Also save my chats as SillyTavern .jsonl files" (Settings) writes a copy of each chat for tools that read SillyTavern chat files. The database stays the source of truth: files you edit in that folder are not read back.

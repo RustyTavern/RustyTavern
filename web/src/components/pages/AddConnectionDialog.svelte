@@ -2,6 +2,7 @@
 <!-- The second step of adding a connection: what Check found, and one button
      to add it. A dialog because an inline panel was missed (#348). -->
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { BACKEND_NAMES, isOpenAiFamily } from '../../lib/api/backends';
   import type { BackendKind, Probed } from '../../lib/api/types';
   import { closable } from '../../lib/ui/back.svelte';
@@ -35,36 +36,36 @@
       onadd();
     }}
   >
-    <h2 id="ac-title">Server found</h2>
+    <h2 id="ac-title">{t('settings.connections.found.title')}</h2>
     <dl>
-      <dt>Type</dt>
+      <dt>{t('settings.connections.found.type')}</dt>
       <dd>{BACKEND_NAMES[caps.kind] ?? caps.kind}</dd>
       {#if caps.model}
-        <dt>Model</dt>
+        <dt>{t('settings.connections.found.model')}</dt>
         <dd>{caps.model}</dd>
       {/if}
       {#if caps.context_length}
-        <dt>Context</dt>
-        <dd>{caps.context_length.toLocaleString()} tokens</dd>
+        <dt>{t('settings.connections.found.context')}</dt>
+        <dd>{t('settings.connections.found.contextValue', { count: caps.context_length })}</dd>
       {/if}
-      <dt>Address</dt>
+      <dt>{t('settings.connections.found.address')}</dt>
       <dd><code>{probed.base_url}</code></dd>
     </dl>
-    {#if !caps.can_stream}<p class="muted small">This server does not stream: replies appear when they are complete.</p>{/if}
-    <p id="ac-next" class="next">It is not saved yet. Add it to use it for replies.</p>
+    {#if !caps.can_stream}<p class="muted small">{t('settings.connections.found.noStreaming')}</p>{/if}
+    <p id="ac-next" class="next">{t('settings.connections.found.notSaved')}</p>
 
     {#if isOpenAiFamily(caps.kind)}
       <label class="small check">
         <input type="checkbox" checked={caps.kind === 'openai_chat'} disabled={busy} onchange={(e) => onstyle(e.currentTarget.checked ? 'openai_chat' : 'openai')} />
-        <span>Use chat completions. Most hosted models (OpenRouter, OpenAI) are made for chat; text completion gives full control of the prompt format.</span>
+        <span>{t('settings.connections.found.chatStyle')}</span>
       </label>
     {/if}
     {#if caps.models?.length}
       {#if caps.models.length > 12}
-        <ModelPicker models={caps.models} value={model} label="Model" onpick={(m) => (model = m)} />
+        <ModelPicker models={caps.models} value={model} label={t('settings.connections.found.model')} onpick={(m) => (model = m)} />
       {:else if caps.models.length > 1}
         <label class="field">
-          <span class="small muted">Model</span>
+          <span class="small muted">{t('settings.connections.found.model')}</span>
           <select bind:value={model}>
             {#each caps.models as m (m)}<option value={m}>{m}</option>{/each}
           </select>
@@ -72,14 +73,14 @@
       {/if}
     {/if}
     <label class="field">
-      <span class="small muted">Name (optional)</span>
+      <span class="small muted">{t('settings.connections.found.name')}</span>
       <input bind:value={name} placeholder={caps.model ?? BACKEND_NAMES[caps.kind] ?? ''} autocomplete="off" />
     </label>
 
     {#if error}<p class="error small" role="alert">{error}</p>{/if}
     <div class="row">
-      <button type="button" onclick={onclose}>Cancel</button>
-      <button type="submit" class="primary" data-autofocus disabled={busy}>{busy ? 'Adding…' : 'Add connection'}</button>
+      <button type="button" onclick={onclose}>{t('common.action.cancel')}</button>
+      <button type="submit" class="primary" data-autofocus disabled={busy}>{busy ? t('settings.connections.found.adding') : t('settings.connections.found.add')}</button>
     </div>
   </form>
 </div>

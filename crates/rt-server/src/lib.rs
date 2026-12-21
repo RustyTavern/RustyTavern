@@ -321,6 +321,21 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/presets/{id}/rename", post(books::rename_preset))
         .route("/api/presets/{id}/adopt", post(books::adopt))
+        .route(
+            "/api/presets/import",
+            post(books::import_preset).layer(axum::extract::DefaultBodyLimit::max(
+                rt_core::settings::MAX_VALUE_BYTES * 8,
+            )),
+        )
+        .route("/api/presets/{id}", get(books::preset_one))
+        .route(
+            "/api/presets/{id}/edit",
+            post(books::edit_preset).layer(axum::extract::DefaultBodyLimit::max(
+                rt_core::settings::MAX_VALUE_BYTES * 2,
+            )),
+        )
+        .route("/api/presets/{id}/section", post(books::preset_section))
+        .route("/api/presets/{id}/export", get(books::export_preset))
         .route("/api/tags", post(characters::create_tag))
         .route("/api/tags/assign", post(characters::assign))
         .route("/api/tags/merge", post(tags::merge))

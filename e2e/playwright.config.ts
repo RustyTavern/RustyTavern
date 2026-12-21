@@ -23,7 +23,7 @@ export default defineConfig({
     // Layout checks also run at a phone's width (390 px).
     {
       name: 'phone',
-      testMatch: [/shell\.spec\.ts/, /formatting\.spec\.ts/],
+      testMatch: [/shell\.spec\.ts/, /formatting\.spec\.ts/, /presets\.spec\.ts/],
       use: { ...devices['iPhone 13'], browserName: 'chromium', defaultBrowserType: 'chromium' },
     },
   ],

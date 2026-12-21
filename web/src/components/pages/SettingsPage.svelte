@@ -87,6 +87,7 @@
     <p class="muted">{t('settings.page.writing.about')}</p>
     <div class="row">
       <button onclick={() => app.open({ kind: 'generation' })}>{t('settings.page.writing.generation')}</button>
+      <button onclick={() => app.open({ kind: 'presets' })}>{t('settings.page.writing.presets')}</button>
       <button onclick={() => app.open({ kind: 'prompt_format' })}>{t('settings.page.writing.promptFormat')}</button>
       <button onclick={() => app.open({ kind: 'world_info' })}>{t('settings.page.writing.worldInfo')}</button>
       <button onclick={() => app.open({ kind: 'personas' })}>{t('settings.page.writing.personas')}</button>

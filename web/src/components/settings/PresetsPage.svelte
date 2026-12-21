@@ -1,0 +1,459 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Presets (PRM-06): import SillyTavern preset files, group presets into
+     sections, edit a preset one key at a time and export it back. A chat
+     completion preset's prompt entries can be grouped into collapsible
+     sections, switched a section at a time and reordered by drag (mouse or
+     touch) or with the arrow buttons. -->
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { app, errText } from '../../lib/app.svelte';
+  import { ApiError, http, newOpId, qs } from '../../lib/api/http';
+  import { t, tDynamic, type Key } from '../../lib/i18n/index.svelte';
+  import PresetPicker from '../ui/PresetPicker.svelte';
+  import IconButton from '../ui/IconButton.svelte';
+  import Icon from '../ui/Icon.svelte';
+  import {
+    applyKey,
+    block,
+    fromRows,
+    members,
+    move,
+    plainFields,
+    promptEntry,
+    promptOrder,
+    promptSections,
+    sectionNames,
+    stepTarget,
+    switchSection,
+    toRows,
+    withOrder,
+    type Preset,
+    type PresetSummary,
+    type PromptEntry,
+    type OrderItem,
+    type PromptSection,
+    type Row,
+  } from '../../lib/settings/presets';
+
+  const KINDS = ['chat_completion', 'text_completion', 'instruct', 'context', 'system_prompt', 'reasoning'] as const;
+
+  interface Change {
+    key: string;
+    value: unknown;
+  }
+  interface PresetEvent {
+    op: string;
+    preset: PresetSummary;
+    changes?: { key: string; value: unknown; rev: number }[];
+  }
+
+  let presets = $state<PresetSummary[]>([]);
+  let selected = $state<number | null>(null);
+  let detail = $state<Preset | null>(null);
+  let importKind = $state('');
+  /** Changes the server refused because another tab saved those keys first. */
+  let conflict = $state<Change[] | null>(null);
+  let collapsed = $state<Record<string, boolean>>({});
+  let openEntry = $state<string | null>(null);
+  let drag = $state<{ from: number; over: number } | null>(null);
+  let fileInput: HTMLInputElement | undefined = $state();
+
+  const rows = $derived<Row[]>(detail ? toRows(promptOrder(detail.data), promptSections(detail.layout)) : []);
+  const isChat = $derived(detail?.kind === 'chat_completion' || (detail ? Array.isArray(detail.data.prompts) : false));
+  const fields = $derived(detail ? plainFields(detail.data) : []);
+  const sections = $derived(sectionNames(presets));
+
+  /** Rows hidden inside a collapsed section. */
+  const hidden = $derived.by(() => {
+    const out = new Set<number>();
+    rows.forEach((r, i) => {
+      if (r.kind === 'section' && collapsed[r.section.id]) {
+        const [s, e] = block(rows, i);
+        for (let j = s + 1; j < e; j++) out.add(j);
+      }
+    });
+    return out;
+  });
+
+  const KIND_LABELS: Record<string, Key> = {
+    chat_completion: 'settings.presets.kind.chatCompletion',
+    text_completion: 'settings.presets.kind.textCompletion',
+    instruct: 'settings.presets.kind.instruct',
+    context: 'settings.presets.kind.context',
+    system_prompt: 'settings.presets.kind.systemPrompt',
+    reasoning: 'settings.presets.kind.reasoning',
+    koboldai: 'settings.presets.kind.koboldai',
+    novelai: 'settings.presets.kind.novelai',
+    generation: 'settings.presets.kind.generation',
+  };
+
+  function kindLabel(kind: string): string {
+    const k = KIND_LABELS[kind];
+    return (k && tDynamic(k)) || kind;
+  }
+
+  async function loadList() {
+    try {
+      presets = await http.get<PresetSummary[]>('/api/presets');
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    }
+  }
+
+  async function load(id: number | null) {
+    selected = id;
+    conflict = null;
+    openEntry = null;
+    if (id === null) {
+      detail = null;
+      return;
+    }
+    try {
+      const d = await http.get<Preset>(`/api/presets/${id}`);
+      if (selected === id) detail = { ...d, data: (d.data ?? {}) as Record<string, unknown>, layout: (d.layout ?? {}) as Record<string, unknown> };
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    }
+  }
+
+  onMount(() => {
+    void loadList();
+    return app.onAnyEvent((e) => {
+      if (e.kind !== 'preset') return;
+      const p = e.payload as PresetEvent;
+      void loadList();
+      if (!detail || p.preset.id !== detail.id) return;
+      // Another tab saved keys of this preset: take each newer one.
+      let changed = false;
+      for (const c of p.changes ?? []) {
+        if (c.rev > (detail.revs[c.key] ?? 0)) {
+          applyKey(detail, c.key, JSON.parse(JSON.stringify(c.value)), c.rev);
+          changed = true;
+        }
+      }
+      if (p.op === 'updated') detail.section = p.preset.section;
+      detail.rev = Math.max(detail.rev, p.preset.rev);
+      detail.name = p.preset.name;
+      if (changed) app.toast(t('settings.presets.updated'), 'info');
+    });
+  });
+
+  async function importFile(file: File | undefined) {
+    if (!file) return;
+    try {
+      const r = await http.post<{ id: number; name: string; removed: string[] }>(
+        '/api/presets/import' + qs({ op_id: newOpId(), name: file.name.replace(/\.json$/i, ''), kind: importKind || undefined }),
+        file,
+      );
+      if (r.removed.length) app.toast(t('settings.presets.leftOut', { name: r.name, fields: r.removed.join(', ') }), 'info');
+      else app.toast(t('settings.presets.imported', { name: r.name }));
+      await loadList();
+      await load(r.id);
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    } finally {
+      if (fileInput) fileInput.value = '';
+    }
+  }
+
+  async function setSection(name: string) {
+    if (!detail || name.trim() === detail.section) return;
+    try {
+      const p = await http.post<PresetSummary>(`/api/presets/${detail.id}/section`, { op_id: newOpId(), base_rev: detail.rev, section: name });
+      detail.section = p.section;
+      detail.rev = p.rev;
+      await loadList();
+    } catch (e) {
+      app.toast(errText(e), 'error');
+      if (e instanceof ApiError && e.code === 'conflict') await load(detail.id);
+    }
+  }
+
+  /** Saves keys with the revisions this view saw. A conflict shows the
+   *  current values and offers keep mine or take theirs. */
+  async function save(changes: Change[]): Promise<boolean> {
+    if (!detail || !changes.length) return false;
+    const d = detail;
+    try {
+      const r = await http.post<{ rev: number; revs: number[] }>(`/api/presets/${d.id}/edit`, {
+        op_id: newOpId(),
+        changes: changes.map((c) => ({ ...c, base_rev: d.revs[c.key] ?? 0 })),
+      });
+      changes.forEach((c, i) => applyKey(d, c.key, JSON.parse(JSON.stringify(c.value)), r.revs[i] ?? 0));
+      d.rev = r.rev;
+      conflict = null;
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict') {
+        const keep = changes;
+        await load(d.id);
+        conflict = keep;
+      } else {
+        app.toast(errText(e), 'error');
+      }
+      return false;
+    }
+  }
+
+  function keepMine() {
+    const c = conflict;
+    conflict = null;
+    if (c) void save(c);
+  }
+
+  function setField(key: string, value: string | number | boolean) {
+    void save([{ key, value }]);
+  }
+
+  function saveRows(next: Row[]) {
+    if (!detail || next === rows) return;
+    const before = fromRows(rows);
+    const after = fromRows(next);
+    const changes: Change[] = [];
+    if (JSON.stringify(before.order) !== JSON.stringify(after.order)) changes.push({ key: 'prompt_order', value: withOrder(detail.data, after.order) });
+    if (JSON.stringify(before.sections) !== JSON.stringify(after.sections)) changes.push({ key: 'layout/prompt_sections', value: after.sections });
+    void save(changes);
+  }
+
+  function addSection() {
+    const id = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    saveRows([...rows, { kind: 'section', section: { id, name: t('settings.presets.prompts.newSection'), at: null } }]);
+  }
+
+  function renameSection(i: number, name: string) {
+    const r = rows[i];
+    if (r?.kind !== 'section' || !name.trim() || name === r.section.name) return;
+    saveRows(rows.map((x, j) => (j === i && x.kind === 'section' ? { kind: 'section', section: { ...x.section, name: name.trim() } } : x)));
+  }
+
+  function removeSection(i: number) {
+    saveRows(rows.filter((_, j) => j !== i));
+  }
+
+  function toggleEntry(i: number, on: boolean) {
+    saveRows(rows.map((x, j) => (j === i && x.kind === 'entry' ? { kind: 'entry', item: { ...x.item, enabled: on } } : x)));
+  }
+
+  function saveEntry(entry: PromptEntry, patch: Partial<PromptEntry>) {
+    void save([{ key: `prompts/${entry.identifier}`, value: { ...$state.snapshot(entry), ...patch } }]);
+  }
+
+  function entryName(id: string): string {
+    return (detail && promptEntry(detail.data, id)?.name) || id;
+  }
+
+  // Dragging by the handle works with a mouse, a pen and a finger: the
+  // handle captures the pointer and the row under it is the drop target.
+  function dragStart(e: PointerEvent, i: number) {
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    drag = { from: i, over: i };
+    e.preventDefault();
+  }
+
+  function dragMove(e: PointerEvent) {
+    if (!drag) return;
+    const el = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-row]');
+    if (!el) return;
+    const i = Number(el.dataset.row);
+    const box = el.getBoundingClientRect();
+    drag.over = e.clientY > box.top + box.height / 2 ? i + 1 : i;
+  }
+
+  function dragEnd() {
+    if (!drag) return;
+    const { from, over } = drag;
+    drag = null;
+    if (over !== from && over !== from + 1) saveRows(move(rows, from, over));
+  }
+
+  function on(m: OrderItem[]): number {
+    return m.filter((x) => x.enabled).length;
+  }
+
+  function step(i: number, dir: -1 | 1) {
+    saveRows(move(rows, i, stepTarget(rows, i, dir)));
+  }
+</script>
+
+{#snippet sectionRow(section: PromptSection, i: number, m: OrderItem[])}
+  <button
+    type="button"
+    class={['fold', { open: !collapsed[section.id] }]}
+    aria-expanded={!collapsed[section.id]}
+    aria-label={collapsed[section.id] ? t('settings.presets.prompts.expand', { name: section.name }) : t('settings.presets.prompts.collapse', { name: section.name })}
+    onclick={() => (collapsed[section.id] = !collapsed[section.id])}><Icon name="chevron" /></button>
+  <input
+    type="checkbox"
+    aria-label={t('settings.presets.prompts.sectionSwitch', { name: section.name })}
+    checked={m.length > 0 && on(m) === m.length}
+    indeterminate={on(m) > 0 && on(m) < m.length}
+    disabled={m.length === 0}
+    onchange={(e) => saveRows(switchSection(rows, i, e.currentTarget.checked))}
+  />
+  <input class="sname grow" aria-label={t('settings.presets.prompts.sectionName')} value={section.name} onchange={(e) => renameSection(i, e.currentTarget.value)} />
+  <span class="muted small">{t('settings.presets.prompts.count', { on: on(m), count: m.length })}</span>
+  <IconButton icon="trash" label={t('settings.presets.prompts.removeSection')} onclick={() => removeSection(i)} />
+{/snippet}
+
+{#snippet entryEditor(entry: PromptEntry | undefined)}
+  <div class="entry">
+    {#if !entry || entry.marker}
+      <p class="muted small">{t('settings.presets.prompts.marker')}</p>
+    {:else}
+      <label><span class="small">{t('settings.presets.prompts.name')}</span><input value={entry.name ?? ''} onchange={(e) => saveEntry(entry, { name: e.currentTarget.value })} /></label>
+      <label><span class="small">{t('settings.presets.prompts.content')}</span><textarea rows="5" value={entry.content ?? ''} onchange={(e) => saveEntry(entry, { content: e.currentTarget.value })}></textarea></label>
+    {/if}
+  </div>
+{/snippet}
+
+<div class="presets">
+  <h1>{t('settings.presets.title')}</h1>
+  <p class="muted">{t('settings.presets.intro')}</p>
+
+  <section class="row">
+    <PresetPicker presets={presets} value={selected} label={t('settings.presets.pick')} onpick={(id) => load(id)} />
+    <label class="kind">
+      <span class="small">{t('settings.presets.kindLabel')}</span>
+      <select bind:value={importKind}>
+        <option value="">{t('settings.presets.detect')}</option>
+        {#each KINDS as k (k)}<option value={k}>{kindLabel(k)}</option>{/each}
+      </select>
+    </label>
+    <button type="button" onclick={() => fileInput?.click()}>{t('settings.presets.importFile')}</button>
+    <input bind:this={fileInput} class="hidden" type="file" accept=".json,application/json" data-testid="preset-file" onchange={(e) => importFile(e.currentTarget.files?.[0])} />
+  </section>
+
+  {#if detail}
+    <section class="head">
+      <h2>{detail.name} <span class="muted small">{kindLabel(detail.kind)}</span></h2>
+      <div class="row">
+        <label class="grow">
+          <span class="small">{t('settings.presets.section')}</span>
+          <input list="preset-sections" value={detail.section} title={t('settings.presets.sectionHelp')} onchange={(e) => setSection(e.currentTarget.value)} />
+          <datalist id="preset-sections">{#each sections as s (s)}<option value={s}></option>{/each}</datalist>
+        </label>
+        {#if detail.kind === 'generation' || detail.kind === 'text_completion'}
+          <button type="button" onclick={() => app.open({ kind: 'generation' })}>{t('settings.presets.editValues')}</button>
+        {/if}
+        {#if detail.kind !== 'generation'}<a class="button" href={`/api/presets/${detail.id}/export`} download>{t('settings.presets.export')}</a>{/if}
+      </div>
+    </section>
+
+    {#if conflict}
+      <div class="notice" role="alert">
+        <p>{t('settings.presets.conflict')}</p>
+        <div class="row">
+          <button onclick={keepMine}>{t('settings.presets.keepMine')}</button>
+          <button onclick={() => (conflict = null)}>{t('settings.presets.takeTheirs')}</button>
+        </div>
+      </div>
+    {/if}
+
+    {#if isChat}
+      <section>
+        <h3>{t('settings.presets.prompts.title')}</h3>
+        <p class="muted small">{t('settings.presets.prompts.help')}</p>
+        <ul class={['prompts', { dragging: drag !== null }]}>
+          {#each rows as r, i (r.kind === 'section' ? `s:${r.section.id}` : `e:${r.item.identifier}`)}
+            {#if !hidden.has(i)}
+              <li
+                data-row={i}
+                class={[r.kind, { off: r.kind === 'entry' && !r.item.enabled, dropBefore: drag && drag.over === i, dropAfter: drag && drag.over === rows.length && i === rows.length - 1 }]}
+                data-testid={r.kind === 'section' ? 'prompt-section' : 'prompt-entry'}
+              >
+                <button
+                  type="button"
+                  class="handle"
+                  aria-label={t('settings.presets.prompts.drag')}
+                  title={t('settings.presets.prompts.drag')}
+                  onpointerdown={(e) => dragStart(e, i)}
+                  onpointermove={dragMove}
+                  onpointerup={dragEnd}
+                  onpointercancel={() => (drag = null)}><Icon name="grip" /></button>
+                {#if r.kind === 'section'}
+                  {@render sectionRow(r.section, i, members(rows, i))}
+                {:else}
+                  <input type="checkbox" aria-label={t('settings.presets.prompts.enabled', { name: entryName(r.item.identifier) })} checked={r.item.enabled} onchange={(e) => toggleEntry(i, e.currentTarget.checked)} />
+                  <button type="button" class="link grow" aria-expanded={openEntry === r.item.identifier} aria-label={t('settings.presets.prompts.edit', { name: entryName(r.item.identifier) })} onclick={() => (openEntry = openEntry === r.item.identifier ? null : r.item.identifier)}>{entryName(r.item.identifier)}</button>
+                {/if}
+                <IconButton icon="up" label={t('settings.presets.prompts.up')} disabled={stepTarget(rows, i, -1) === i || i === 0} onclick={() => step(i, -1)} />
+                <IconButton icon="down" label={t('settings.presets.prompts.down')} disabled={stepTarget(rows, i, 1) === i || block(rows, i)[1] >= rows.length} onclick={() => step(i, 1)} />
+                {#if r.kind === 'entry' && openEntry === r.item.identifier}
+                  {@render entryEditor(detail ? promptEntry(detail.data, r.item.identifier) : undefined)}
+                {/if}
+              </li>
+            {/if}
+          {/each}
+        </ul>
+        <div><button type="button" onclick={addSection}>{t('settings.presets.prompts.addSection')}</button></div>
+      </section>
+    {/if}
+
+    {#if detail.kind !== 'generation'}
+      <section>
+        <h3>{t('settings.presets.fieldsTitle')}</h3>
+        {#if fields.length === 0}
+          <p class="muted">{t('settings.presets.noFields')}</p>
+        {:else}
+          <div class="grid">
+            {#each fields as [k, v] (k)}
+              <label class={{ wide: typeof v === 'string' && (v.length > 60 || v.includes('\n')) }}>
+                <span class="small mono">{k}</span>
+                {#if typeof v === 'boolean'}
+                  <input type="checkbox" checked={v} onchange={(e) => setField(k, e.currentTarget.checked)} />
+                {:else if typeof v === 'number'}
+                  <input type="number" step="any" value={v} onchange={(e) => e.currentTarget.value !== '' && setField(k, Number(e.currentTarget.value))} />
+                {:else if v.length > 60 || v.includes('\n')}
+                  <textarea rows="3" value={v} onchange={(e) => setField(k, e.currentTarget.value)}></textarea>
+                {:else}
+                  <input value={v} onchange={(e) => setField(k, e.currentTarget.value)} />
+                {/if}
+              </label>
+            {/each}
+          </div>
+        {/if}
+      </section>
+    {/if}
+  {:else if presets.length === 0}
+    <p class="muted">{t('settings.presets.empty')}</p>
+  {/if}
+</div>
+
+<style>
+  .presets { padding: 16px; max-width: 820px; display: grid; gap: 16px; padding-bottom: calc(16px + var(--kb)); }
+  h1 { margin: 0; font-size: 22px; }
+  h2 { margin: 0; font-size: 17px; }
+  h3 { margin: 0 0 4px; font-size: 14px; }
+  p { margin: 0; }
+  section { display: grid; gap: 8px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
+  .grow { flex: 1; min-width: 0; }
+  label { display: grid; gap: 3px; }
+  .kind select { min-width: 150px; }
+  .hidden { display: none; }
+  .small { font-size: 12px; }
+  .mono { font-family: ui-monospace, monospace; }
+  .button { display: inline-flex; align-items: center; padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); text-decoration: none; }
+  .notice { border: 1px solid var(--accent); border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; }
+  .prompts { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+  .prompts li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; background: var(--panel); border-radius: 8px; padding: 2px 6px; position: relative; }
+  .prompts li.section { background: var(--panel-2, var(--panel)); margin-top: 6px; font-weight: 600; }
+  .prompts li.entry { margin-left: 14px; }
+  .prompts li.off .link { opacity: 0.55; text-decoration: line-through; }
+  .prompts li.dropBefore::before, .prompts li.dropAfter::after { content: ''; position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); }
+  .prompts li.dropBefore::before { top: -3px; }
+  .prompts li.dropAfter::after { bottom: -3px; }
+  .dragging { user-select: none; }
+  .handle { touch-action: none; cursor: grab; background: none; border: 0; color: var(--muted); min-width: 36px; min-height: 36px; display: inline-flex; align-items: center; justify-content: center; }
+  .fold { background: none; border: 0; color: var(--muted); min-width: 32px; min-height: 36px; display: inline-flex; align-items: center; justify-content: center; }
+  .fold :global(svg) { transition: transform 0.15s; }
+  .fold.open :global(svg) { transform: rotate(90deg); }
+  .sname { font-weight: 600; background: transparent; border: 1px solid transparent; }
+  .sname:focus { border-color: var(--border); }
+  .link { background: none; border: none; color: var(--text); padding: 6px 0; cursor: pointer; font: inherit; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .entry { flex-basis: 100%; display: grid; gap: 6px; padding: 4px 4px 8px 40px; }
+  .entry textarea, .grid textarea { width: 100%; box-sizing: border-box; font-family: inherit; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+  .grid .wide { grid-column: 1 / -1; }
+  input[type='checkbox'] { width: 20px; height: 20px; }
+</style>

@@ -38,6 +38,8 @@
         return import('./settings/GenerationPage.svelte');
       case 'prompt_format':
         return import('./settings/PromptFormatPage.svelte');
+      case 'presets':
+        return import('./settings/PresetsPage.svelte');
       case 'personas':
         return import('./settings/PersonasPage.svelte');
       case 'regex':
