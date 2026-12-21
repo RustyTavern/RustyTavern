@@ -130,7 +130,7 @@ export const tags = {
     find: "Find similar tags",
     again: "Look again",
     about:
-      'Finds plurals, case and separator variants and one-letter typos. "Also match by meaning" adds tags the built-in model rates alike, skipping pairs that differ by a whole word; lower numbers find more, with more wrong guesses. Merging works like the Merge button above and saves an import rule; "Different" stops that pair from being suggested again.',
+      'Finds plurals, case and separator variants and common misspellings. "Also match by meaning" adds tags the built-in model rates alike, skipping pairs that differ by a whole word; lower numbers find more, with more wrong guesses. Merging works like the Merge button above and saves an import rule; "Different" stops that pair from being suggested again.',
     byMeaning: "Also match by meaning",
     firstRun:
       "Looking… The first time downloads the matching model (about 130 MB), which can take a few minutes.",
@@ -140,7 +140,7 @@ export const tags = {
     keep: "Keep {name}",
     plural: "plural",
     spelling: "same spelling",
-    typo: "one letter off",
+    typo: "misspelling",
     alike: "{percent}% alike",
     merge: "Merge",
     mergeHint: "Move its characters to {name}",
