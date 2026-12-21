@@ -526,6 +526,37 @@ export type Connection = { id: number, name: string, kind: BackendKind, base_url
  */
 has_key: boolean, };
 
+export type LockSource = "request" | "chat" | "group" | "character" | "user" | "fallback";
+
+export type NamedRef = { id: number, name: string, };
+
+export type ConnectionChoice = { id: number, 
+/**
+ * Null when the connection is gone for good.
+ */
+name: string | null, from: LockSource, 
+/**
+ * False when the connection was deleted.
+ */
+available: boolean, 
+/**
+ * The user default, when it is a different usable connection.
+ */
+default: NamedRef | null, };
+
+export type PresetChoice = { id: number, name: string, from: LockSource, };
+
+export type ChatConnection = { 
+/**
+ * Null when there is no connection at all.
+ */
+connection: ConnectionChoice | null, preset: PresetChoice | null, 
+/**
+ * Where a lock can be set for this chat, widest first: `user`, then
+ * `character:<id>` and/or `group:<id>`, then `chat:<id>`.
+ */
+scopes: Array<string>, };
+
 export type ProbeConnection = { url: string, model?: string, api_key?: string, 
 /**
  * Use the backend as this kind, e.g. `openai_chat` for an

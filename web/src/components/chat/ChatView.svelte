@@ -17,6 +17,8 @@
   import MessageBody from './MessageBody.svelte';
   import MessageRow from './MessageRow.svelte';
   import ChatMenu from './ChatMenu.svelte';
+  import ChatConnection from './ChatConnection.svelte';
+  import { connectionInfo } from '../../lib/chat/connection.svelte';
   import MembersPanel from './MembersPanel.svelte';
   import PromptInspector from './PromptInspector.svelte';
   import QuickReplyBar from './QuickReplyBar.svelte';
@@ -55,18 +57,41 @@
     if (active) void chat.loadSettings();
   });
 
+  type Kind = 'new' | 'swipe' | 'continue' | 'impersonate';
+  /** The last reply asked for here, to try again on the default connection. */
+  let lastAsk = $state<{ kind: Kind; target?: number; prompt?: string } | null>(null);
+
   /** Asks for a reply. Buttons and slash commands both come through here. */
-  async function request(kind: 'new' | 'swipe' | 'continue' | 'impersonate', target?: number, prompt?: string) {
+  async function request(kind: Kind, target?: number, prompt?: string, connectionId?: number) {
     chat.genError = null;
-    await queue.generate(chat.id, kind, target, prompt);
+    chat.failedGen = null;
+    lastAsk = { kind, target, prompt };
+    await queue.generate(chat.id, kind, target, prompt, connectionId);
     if (kind !== 'impersonate') list?.scrollToBottom();
   }
 
-  async function ask(kind: 'new' | 'swipe' | 'continue' | 'impersonate', target?: number, prompt?: string) {
+  async function ask(kind: Kind, target?: number, prompt?: string, connectionId?: number) {
     try {
-      await request(kind, target, prompt);
+      await request(kind, target, prompt, connectionId);
     } catch (e) {
       chat.genError = errText(e);
+      void connectionInfo.load(chat.id);
+    }
+  }
+
+  /** The user default, offered when this chat's own connection failed. */
+  const fallback = $derived(chat.genError ? connectionInfo.fallbackFor(chat.id) : null);
+
+  /** Tries the failed reply again on the default, for that reply only. */
+  function retryOnDefault() {
+    if (!fallback) return;
+    const g = chat.failedGen;
+    if (g && g.message_id !== null) {
+      void ask(g.kind === 'continue' ? 'continue' : 'swipe', g.message_id, undefined, fallback.id);
+    } else if (g) {
+      void ask(g.kind, undefined, undefined, fallback.id);
+    } else if (lastAsk) {
+      void ask(lastAsk.kind, lastAsk.target, lastAsk.prompt, fallback.id);
     }
   }
 
@@ -235,6 +260,7 @@
     <button class="icon" onclick={() => (showMembers = true)} aria-label={t('chat.view.charactersHint')}>
       {group ? t('chat.view.members', { count: chat.activeMembers.length }) : t('chat.view.characters')}
     </button>
+    <ChatConnection {chat} />
     <ChatMenu {chat} />
   </div>
   {#if chat.error}
@@ -312,6 +338,7 @@
       {#if chat.genError}
         <div class="gen-error error" role="alert">
           {chat.genError}
+          {#if fallback && (chat.failedGen || lastAsk)}<button onclick={retryOnDefault}>{t('chat.connection.retryWith', { name: fallback.name })}</button>{/if}
           {#if /connection/i.test(chat.genError)}<button onclick={() => app.open({ kind: 'connections' })}>{t('chat.view.openConnections')}</button>{/if}
           <button class="icon" aria-label={t('common.action.dismiss')} onclick={() => (chat.genError = null)}>✕</button>
         </div>

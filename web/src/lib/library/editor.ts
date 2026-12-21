@@ -6,6 +6,8 @@
 // the new version, and a field both sides changed is a conflict the user
 // settles. Pure, so it is unit tested.
 
+import type { Key } from '../i18n/types';
+
 export type Fields = Record<string, unknown>;
 
 function same(a: unknown, b: unknown): boolean {
@@ -95,13 +97,18 @@ export function asBook(v: unknown): Book | null {
   return Array.isArray(b.entries) ? b : { ...b, entries: [] };
 }
 
-/** Labels for the version list. */
-export const REASONS: Record<string, string> = {
-  import: 'Imported',
-  'import-st': 'Imported from SillyTavern',
-  create: 'Created',
-  edit: 'Edited',
-  restore: 'Restored an older version',
-  image: 'New image',
-  update: 'Updated from source',
-};
+/** Catalog keys for the version list. */
+export const REASONS = {
+  import: 'library.editor.reason.import',
+  'import-st': 'library.editor.reason.importSt',
+  create: 'library.editor.reason.create',
+  edit: 'library.editor.reason.edit',
+  restore: 'library.editor.reason.restore',
+  image: 'library.editor.reason.image',
+  update: 'library.editor.reason.update',
+} as const satisfies Record<string, Key>;
+
+/** The catalog key for a version's reason, if it is one this client knows. */
+export function reasonKey(reason: string): (typeof REASONS)[keyof typeof REASONS] | undefined {
+  return Object.hasOwn(REASONS, reason) ? REASONS[reason as keyof typeof REASONS] : undefined;
+}

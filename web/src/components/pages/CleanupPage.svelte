@@ -6,6 +6,7 @@
 <script lang="ts">
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId, qs } from '../../lib/api/http';
+  import { around, fmt, t, type PlainKey } from '../../lib/i18n/index.svelte';
   import { library } from '../../lib/library/library.svelte';
   import { closable } from '../../lib/ui/back.svelte';
 
@@ -38,19 +39,19 @@
   interface Group {
     key: string;
     kind: Kind;
-    title: string;
-    hint: string;
+    title: PlainKey;
+    hint: PlainKey;
     /** Chosen when the list loads: only groups that are safe to clear in bulk. */
     preset: boolean;
   }
 
   const GROUPS: Group[] = [
-    { key: 'chat:empty', kind: 'chat', title: 'Empty chats', hint: 'Only greetings; you never wrote in them.', preset: true },
-    { key: 'chat:duplicate', kind: 'chat', title: 'Copied chats', hint: 'Every message is also at the start of a longer or newer chat with the same characters, which is kept.', preset: true },
-    { key: 'chat:tiny', kind: 'chat', title: 'Tiny chats', hint: 'A few messages at most. Check them before removing.', preset: false },
-    { key: 'character:duplicate', kind: 'character', title: 'Duplicate characters', hint: 'Same card and image as another character, which is kept (the one with more chats).', preset: true },
-    { key: 'character:same_name', kind: 'character', title: 'Same name, different card', hint: 'Possibly an older or edited copy. Compare before removing.', preset: false },
-    { key: 'character:empty', kind: 'character', title: 'Nearly empty characters', hint: 'Almost no description, personality, scenario or first message.', preset: false },
+    { key: 'chat:empty', kind: 'chat', title: 'admin.cleanup.groups.chatEmpty.title', hint: 'admin.cleanup.groups.chatEmpty.hint', preset: true },
+    { key: 'chat:duplicate', kind: 'chat', title: 'admin.cleanup.groups.chatDuplicate.title', hint: 'admin.cleanup.groups.chatDuplicate.hint', preset: true },
+    { key: 'chat:tiny', kind: 'chat', title: 'admin.cleanup.groups.chatTiny.title', hint: 'admin.cleanup.groups.chatTiny.hint', preset: false },
+    { key: 'character:duplicate', kind: 'character', title: 'admin.cleanup.groups.characterDuplicate.title', hint: 'admin.cleanup.groups.characterDuplicate.hint', preset: true },
+    { key: 'character:same_name', kind: 'character', title: 'admin.cleanup.groups.characterSameName.title', hint: 'admin.cleanup.groups.characterSameName.hint', preset: false },
+    { key: 'character:empty', kind: 'character', title: 'admin.cleanup.groups.characterEmpty.title', hint: 'admin.cleanup.groups.characterEmpty.hint', preset: false },
   ];
 
   let { active = true }: { active?: boolean } = $props();
@@ -120,13 +121,17 @@
     picked = next;
   }
 
-  const chatTitle = (id: number | null) => (id === null ? '' : (chats?.find((c) => c.chat_id === id)?.title ?? app.chats.find((c) => c.id === id)?.title ?? `Chat ${id}`));
-  const charName = (id: number | null) => (id === null ? '' : (library.byId(id)?.name ?? `Character ${id}`));
+  const chatTitle = (id: number | null) => (id === null ? '' : (chats?.find((c) => c.chat_id === id)?.title ?? app.chats.find((c) => c.id === id)?.title ?? t('admin.cleanup.chatN', { id })));
+  const charName = (id: number | null) => (id === null ? '' : (library.byId(id)?.name ?? t('admin.cleanup.characterN', { id })));
   const nameOf = (kind: Kind, id: number) =>
-    kind === 'chat' ? chatTitle(id) || `Chat ${id}` : (characters.find((c) => c.character_id === id)?.name ?? charName(id));
-  const count = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
-  const what = (nChats: number, nChars: number) =>
-    [nChats ? count(nChats, 'chat', 'chats') : '', nChars ? count(nChars, 'character', 'characters') : ''].filter(Boolean).join(' and ');
+    kind === 'chat' ? chatTitle(id) || t('admin.cleanup.chatN', { id }) : (characters.find((c) => c.character_id === id)?.name ?? charName(id));
+  /** "3 chats and 2 characters", leaving out a part that is zero; empty when both are. */
+  function what(nChats: number, nChars: number): string {
+    const chats = t('admin.cleanup.chats', { count: nChats });
+    const characters = t('admin.cleanup.characters', { count: nChars });
+    if (nChats && nChars) return t('admin.cleanup.both', { chats, characters });
+    return nChats ? chats : nChars ? characters : '';
+  }
 
   async function trash() {
     busy = true;
@@ -137,15 +142,15 @@
         { op_id: newOpId(), items },
       );
       const done = {
-        trashed: r.trashed.map((t) => ({ kind: t.kind, id: t.id, base_rev: t.rev })),
+        trashed: r.trashed.map((x) => ({ kind: x.kind, id: x.id, base_rev: x.rev })),
         skipped: r.skipped.map((s) => ({ ...s, name: nameOf(s.kind, s.id) })),
       };
       result = done;
       confirming = false;
-      const nChats = r.trashed.filter((t) => t.kind === 'chat').length;
+      const nChats = r.trashed.filter((x) => x.kind === 'chat').length;
       if (r.trashed.length) {
-        undoToast = app.toast(`Moved ${what(nChats, r.trashed.length - nChats)} to the trash.`, 'info', {
-          label: 'Undo',
+        undoToast = app.toast(t('admin.cleanup.moved', { what: what(nChats, r.trashed.length - nChats) }), 'info', {
+          label: t('common.action.undo'),
           run: () => {
             // A later batch replaces `result`; this toast undoes only its own.
             if (result === done) void undo();
@@ -166,54 +171,61 @@
     undoing = true;
     if (undoToast) app.dismissToast(undoToast);
     const failed: string[] = [];
-    for (const t of result.trashed) {
+    for (const item of result.trashed) {
       try {
-        await http.post('/api/trash/restore', { op_id: newOpId(), kind: t.kind, id: t.id });
+        await http.post('/api/trash/restore', { op_id: newOpId(), kind: item.kind, id: item.id });
       } catch (e) {
-        failed.push(`${nameOf(t.kind, t.id)}: ${errText(e)}`);
+        failed.push(`${nameOf(item.kind, item.id)}: ${errText(e)}`);
       }
     }
     undoing = false;
-    app.toast(failed.length ? `Restored all but ${failed.length}. See the trash for the rest.` : 'Restored everything from the trash.', failed.length ? 'error' : 'info');
+    app.toast(failed.length ? t('admin.cleanup.restoredSome', { count: failed.length }) : t('admin.cleanup.restoredAll'), failed.length ? 'error' : 'info');
     result = null;
     void app.loadChats();
     if (library.loaded) void library.load().catch(() => undefined);
     await load();
   }
 
+  const tinyText = $derived(around('admin.cleanup.tiny', 'input', { input: '' }));
+  const movedText = $derived.by(() => {
+    if (!result) return '';
+    const nChats = result.trashed.filter((x) => x.kind === 'chat').length;
+    const moved = what(nChats, result.trashed.length - nChats);
+    return moved ? t('admin.cleanup.moved', { what: moved }) : t('admin.cleanup.movedNothing');
+  });
+
   function when(secs: number): string {
-    return new Date(secs * 1000).toLocaleDateString();
+    return fmt.date(secs * 1000);
   }
 </script>
 
 <div class="cleanup">
-  <h1>Clean up</h1>
+  <h1>{t('admin.cleanup.title')}</h1>
   <p class="muted">
-    Chats you opened and never used, short false starts, backup copies, and characters imported twice. Pick what to remove; it goes to the trash after a backup, and you can restore it
-    for 30 days.
+    {t('admin.cleanup.about')}
   </p>
 
   <div class="row small">
-    <label class="opt">Tiny means at most <input type="number" min="0" max="50" bind:value={tiny} onchange={load} aria-label="Messages in a tiny chat" /> messages</label>
+    <label class="opt">{tinyText[0]}<input type="number" min="0" max="50" bind:value={tiny} onchange={load} aria-label={t('admin.cleanup.tinyLabel')} />{tinyText[1]}</label>
     <span class="grow"></span>
-    <button onclick={load}>Look again</button>
+    <button onclick={load}>{t('admin.cleanup.lookAgain')}</button>
   </div>
 
   {#if error}
-    <p class="error">{error} <button onclick={load}>Try again</button></p>
+    <p class="error">{error} <button onclick={load}>{t('common.action.retry')}</button></p>
   {:else if chats === null}
-    <p class="muted">Looking through your chats and characters…</p>
+    <p class="muted">{t('admin.cleanup.looking')}</p>
   {/if}
 
   {#if result}
     <div class="result" role="status">
       <p>
-        Moved {what(result.trashed.filter((t) => t.kind === 'chat').length, result.trashed.filter((t) => t.kind === 'character').length) || 'nothing'} to the trash.
-        {#if result.trashed.length}<button disabled={undoing} onclick={undo}>{undoing ? 'Restoring…' : 'Undo'}</button>{/if}
-        <button class="icon" aria-label="Dismiss" onclick={() => (result = null)}>×</button>
+        {movedText}
+        {#if result.trashed.length}<button disabled={undoing} onclick={undo}>{undoing ? t('admin.cleanup.restoring') : t('common.action.undo')}</button>{/if}
+        <button class="icon" aria-label={t('common.action.dismiss')} onclick={() => (result = null)}>×</button>
       </p>
       {#if result.skipped.length}
-        <p class="small">These were left alone because they changed since the list was made or are gone. Look again to see them as they are now:</p>
+        <p class="small">{t('admin.cleanup.skipped')}</p>
         <ul class="small">
           {#each result.skipped as s (`${s.kind}:${s.id}`)}<li><strong>{s.name}</strong>: {s.reason}</li>{/each}
         </ul>
@@ -222,7 +234,7 @@
   {/if}
 
   {#if chats !== null && groups.length === 0}
-    <p class="muted">Nothing to clean up.</p>
+    <p class="muted">{t('admin.cleanup.nothing')}</p>
   {/if}
 
   {#each groups as { g, rows } (g.key)}
@@ -232,15 +244,15 @@
   {#if chosen.length}
     <div class="footer">
       {#if confirming}
-        <div class="confirm" role="alertdialog" aria-label="Confirm moving to the trash" {@attach closable(() => (confirming = false))}>
-          <p>Move {what(chosenChats, chosenChars)} to the trash? A backup is taken first, and you can restore them from the trash for 30 days.</p>
+        <div class="confirm" role="alertdialog" aria-label={t('admin.cleanup.confirmLabel')} {@attach closable(() => (confirming = false))}>
+          <p>{t('admin.cleanup.confirm', { what: what(chosenChats, chosenChars) })}</p>
           <div class="row">
-            <button class="danger" disabled={busy} onclick={trash}>{busy ? 'Moving…' : 'Move to the trash'}</button>
-            <button disabled={busy} onclick={() => (confirming = false)}>Cancel</button>
+            <button class="danger" disabled={busy} onclick={trash}>{busy ? t('admin.cleanup.moving') : t('admin.cleanup.moveToTrash')}</button>
+            <button disabled={busy} onclick={() => (confirming = false)}>{t('common.action.cancel')}</button>
           </div>
         </div>
       {:else}
-        <button class="primary" onclick={() => (confirming = true)}>Move {what(chosenChats, chosenChars)} to the trash…</button>
+        <button class="primary" onclick={() => (confirming = true)}>{t('admin.cleanup.moveWhat', { what: what(chosenChats, chosenChars) })}</button>
       {/if}
     </div>
   {/if}
@@ -249,34 +261,34 @@
 {#snippet groupView(g: Group, n: number)}
   <section>
     <div class="ghead">
-      <h2>{g.title} <span class="muted">({n.toLocaleString()})</span></h2>
+      <h2>{t(g.title)} <span class="muted">({fmt.number(n)})</span></h2>
       <span class="grow"></span>
       <span class="pick">
-        <button class="small" onclick={() => setGroup(g, true)}>Select all</button>
-        <button class="small" onclick={() => setGroup(g, false)}>Select none</button>
+        <button class="small" onclick={() => setGroup(g, true)}>{t('admin.cleanup.selectAll')}</button>
+        <button class="small" onclick={() => setGroup(g, false)}>{t('admin.cleanup.selectNone')}</button>
       </span>
     </div>
-    <p class="muted small">{g.hint}</p>
+    <p class="muted small">{t(g.hint)}</p>
     <ul>
       {#if g.kind === 'chat'}
         {#each (chats ?? []).filter((c) => `chat:${c.reason}` === g.key) as c (c.chat_id)}
           <li>
-            <input type="checkbox" checked={picked.has(k('chat', c.chat_id))} onchange={(e) => toggle('chat', c.chat_id, e.currentTarget.checked)} aria-label="Remove {c.title || `chat ${c.chat_id}`}" />
-            <button class="link" onclick={() => app.open({ kind: 'chat', id: c.chat_id })}>{c.title || `Chat ${c.chat_id}`}</button>
+            <input type="checkbox" checked={picked.has(k('chat', c.chat_id))} onchange={(e) => toggle('chat', c.chat_id, e.currentTarget.checked)} aria-label={t('admin.cleanup.remove', { name: c.title || t('admin.cleanup.chatN', { id: c.chat_id }) })} />
+            <button class="link" onclick={() => app.open({ kind: 'chat', id: c.chat_id })}>{c.title || t('admin.cleanup.chatN', { id: c.chat_id })}</button>
             <span class="muted small">
-              {c.characters.join(', ')} · {count(c.messages, 'message', 'messages')}{c.user_messages ? `, ${c.user_messages} yours` : ''} · {when(c.updated_at)}
-              {#if c.duplicate_of !== null}· copy of <button class="link" onclick={() => app.open({ kind: 'chat', id: c.duplicate_of! })}>{chatTitle(c.duplicate_of)}</button>{/if}
+              {c.characters.join(', ')} · {t('admin.cleanup.messages', { count: c.messages })}{c.user_messages ? t('admin.cleanup.yours', { count: c.user_messages }) : ''} · {when(c.updated_at)}
+              {#if c.duplicate_of !== null}· {t('admin.cleanup.copyOf')} <button class="link" onclick={() => app.open({ kind: 'chat', id: c.duplicate_of! })}>{chatTitle(c.duplicate_of)}</button>{/if}
             </span>
           </li>
         {/each}
       {:else}
         {#each characters.filter((c) => `character:${c.reason}` === g.key) as c (c.character_id)}
           <li>
-            <input type="checkbox" checked={picked.has(k('character', c.character_id))} onchange={(e) => toggle('character', c.character_id, e.currentTarget.checked)} aria-label="Remove {c.name}" />
+            <input type="checkbox" checked={picked.has(k('character', c.character_id))} onchange={(e) => toggle('character', c.character_id, e.currentTarget.checked)} aria-label={t('admin.cleanup.remove', { name: c.name })} />
             <button class="link" onclick={() => app.open({ kind: 'character', id: c.character_id })}>{c.name}</button>
             <span class="muted small">
-              {#if c.creator}by {c.creator} · {/if}{count(c.chats, 'chat', 'chats')}
-              {#if c.duplicate_of !== null}· {c.reason === 'duplicate' ? 'same as' : 'also'} <button class="link" onclick={() => app.open({ kind: 'character', id: c.duplicate_of! })}>{charName(c.duplicate_of)}</button>{/if}
+              {#if c.creator}{t('admin.cleanup.by', { creator: c.creator })} · {/if}{t('admin.cleanup.chats', { count: c.chats })}
+              {#if c.duplicate_of !== null}· {c.reason === 'duplicate' ? t('admin.cleanup.sameAs') : t('admin.cleanup.also')} <button class="link" onclick={() => app.open({ kind: 'character', id: c.duplicate_of! })}>{charName(c.duplicate_of)}</button>{/if}
             </span>
           </li>
         {/each}

@@ -2,6 +2,7 @@
 <!-- The lorebook embedded in a card. Fields this editor does not show are
      kept as they are, so a card from another app round-trips unchanged. -->
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { asBook, newEntry, splitList, strings, type Book, type BookEntry } from '../../lib/library/editor';
 
   interface Props {
@@ -41,23 +42,23 @@
   }
 
   function remove(i: number) {
-    if (!confirm('Remove this entry from the lorebook?')) return;
+    if (!confirm(t('library.lorebook.removeEntryConfirm'))) return;
     update((b) => b.entries.splice(i, 1));
   }
 
   function removeBook() {
-    if (!confirm('Remove the whole lorebook from this card? Older versions keep it.')) return;
+    if (!confirm(t('library.lorebook.removeConfirm'))) return;
     onchange(undefined);
   }
 </script>
 
 {#if !book}
-  <p class="muted small">This card has no lorebook.</p>
-  <button onclick={() => onchange({ entries: [] })}>Add a lorebook</button>
+  <p class="muted small">{t('library.lorebook.none')}</p>
+  <button onclick={() => onchange({ entries: [] })}>{t('library.lorebook.add')}</button>
 {:else}
   <div class="book" bind:this={root}>
   <label class="row">
-    <span>Name</span>
+    <span>{t('library.lorebook.name')}</span>
     <input value={typeof book.name === 'string' ? book.name : ''} oninput={(e) => update((b) => (b.name = e.currentTarget.value))} />
   </label>
   {#each book.entries as entry, i (i)}
@@ -65,23 +66,23 @@
       <div class="head">
         <input
           class="title"
-          placeholder="Entry name"
+          placeholder={t('library.lorebook.entryName')}
           value={typeof entry.comment === 'string' ? entry.comment : typeof entry.name === 'string' ? entry.name : ''}
           oninput={(e) => set(i, { comment: e.currentTarget.value })}
-          aria-label="Entry name"
+          aria-label={t('library.lorebook.entryName')}
         />
-        <label><input type="checkbox" checked={entry.enabled !== false} onchange={(e) => set(i, { enabled: e.currentTarget.checked })} /> On</label>
-        <label title="Always in the prompt, no keys needed"><input type="checkbox" checked={entry.constant === true} onchange={(e) => set(i, { constant: e.currentTarget.checked })} /> Always</label>
-        <button class="icon" onclick={() => remove(i)} aria-label="Remove entry">✕</button>
+        <label><input type="checkbox" checked={entry.enabled !== false} onchange={(e) => set(i, { enabled: e.currentTarget.checked })} /> {t('library.lorebook.on')}</label>
+        <label title={t('library.lorebook.alwaysHint')}><input type="checkbox" checked={entry.constant === true} onchange={(e) => set(i, { constant: e.currentTarget.checked })} /> {t('library.lorebook.always')}</label>
+        <button class="icon" onclick={() => remove(i)} aria-label={t('library.lorebook.removeEntry')}>✕</button>
       </div>
       <label class="row">
-        <span>Keys</span>
-        <input placeholder="comma separated" value={strings(entry.keys).join(', ')} onchange={(e) => set(i, { keys: splitList(e.currentTarget.value) })} />
+        <span>{t('library.lorebook.keys')}</span>
+        <input placeholder={t('library.lorebook.keysHint')} value={strings(entry.keys).join(', ')} onchange={(e) => set(i, { keys: splitList(e.currentTarget.value) })} />
       </label>
       <label class="row">
-        <span>Also needs</span>
+        <span>{t('library.lorebook.alsoNeeds')}</span>
         <input
-          placeholder="optional, comma separated"
+          placeholder={t('library.lorebook.alsoNeedsHint')}
           value={strings(entry.secondary_keys).join(', ')}
           onchange={(e) => {
             const keys = splitList(e.currentTarget.value);
@@ -89,24 +90,24 @@
           }}
         />
       </label>
-      <textarea rows="4" value={typeof entry.content === 'string' ? entry.content : ''} oninput={(e) => set(i, { content: e.currentTarget.value })} aria-label="Entry text"></textarea>
+      <textarea rows="4" value={typeof entry.content === 'string' ? entry.content : ''} oninput={(e) => set(i, { content: e.currentTarget.value })} aria-label={t('library.lorebook.text')}></textarea>
       <div class="opts">
-        <label>Order <input type="number" value={Number(entry.insertion_order) || 0} onchange={(e) => set(i, { insertion_order: Number(e.currentTarget.value) || 0 })} /></label>
+        <label>{t('library.lorebook.order')} <input type="number" value={Number(entry.insertion_order) || 0} onchange={(e) => set(i, { insertion_order: Number(e.currentTarget.value) || 0 })} /></label>
         <label>
-          Place
+          {t('library.lorebook.place')}
           <select value={entry.position === 'after_char' ? 'after_char' : 'before_char'} onchange={(e) => set(i, { position: e.currentTarget.value })}>
-            <option value="before_char">Before the character</option>
-            <option value="after_char">After the character</option>
+            <option value="before_char">{t('library.lorebook.before')}</option>
+            <option value="after_char">{t('library.lorebook.after')}</option>
           </select>
         </label>
-        <label><input type="checkbox" checked={entry.case_sensitive === true} onchange={(e) => set(i, { case_sensitive: e.currentTarget.checked })} /> Match case</label>
+        <label><input type="checkbox" checked={entry.case_sensitive === true} onchange={(e) => set(i, { case_sensitive: e.currentTarget.checked })} /> {t('library.lorebook.matchCase')}</label>
       </div>
     </div>
   {/each}
   <div class="foot">
-    <button onclick={add}>Add an entry</button>
+    <button onclick={add}>{t('library.lorebook.addEntry')}</button>
     <span class="grow"></span>
-    <button class="danger" onclick={removeBook}>Remove lorebook</button>
+    <button class="danger" onclick={removeBook}>{t('library.lorebook.remove')}</button>
   </div>
   </div>
 {/if}

@@ -15,4 +15,4 @@ description: Take one RustyTavern GitHub issue from its acceptance criteria to a
    - Anything a person can click or call: a spec in `e2e/tests/` using `seededServer()` from `e2e/lib/fixtures.ts` and `e2e/fake-model.mjs` for a model.
 5. **Check**: `scripts/preflight` while working (only what changed). Before the first push, run the e2e spec you added: `npm --prefix web run build && cargo build -p rt-server && npx --prefix e2e playwright test tests/<file>.spec.ts --trace off`.
 6. **Bugs found on the way**: file each as an issue with the `bug` label and repro steps, even if this PR fixes it.
-7. **Ship**: follow the `ship-pr` skill.
+7. **Ship**: follow the `ship-pr` skill. After auto-merge is on, end the turn; do not poll CI. Briefs follow `docs/thread-brief-template.md`.
