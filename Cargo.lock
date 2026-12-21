@@ -4176,7 +4176,7 @@ dependencies = [
 
 [[package]]
 name = "rt-client"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rt-core",
  "rt-gen",
@@ -4189,7 +4189,7 @@ dependencies = [
 
 [[package]]
 name = "rt-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "crc32fast",
@@ -4204,7 +4204,7 @@ dependencies = [
 
 [[package]]
 name = "rt-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "open",
  "rfd",
@@ -4219,7 +4219,7 @@ dependencies = [
 
 [[package]]
 name = "rt-embed"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "candle-core",
@@ -4239,7 +4239,7 @@ dependencies = [
 
 [[package]]
 name = "rt-gen"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "futures-util",
@@ -4253,7 +4253,7 @@ dependencies = [
 
 [[package]]
 name = "rt-interop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -4269,7 +4269,7 @@ dependencies = [
 
 [[package]]
 name = "rt-library"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "futures-util",
@@ -4283,7 +4283,7 @@ dependencies = [
 
 [[package]]
 name = "rt-perf"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -4303,7 +4303,7 @@ dependencies = [
 
 [[package]]
 name = "rt-prompt"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "regex",
  "serde",
@@ -4312,7 +4312,7 @@ dependencies = [
 
 [[package]]
 name = "rt-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -4351,7 +4351,7 @@ dependencies = [
 
 [[package]]
 name = "rt-store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "rt-core",
