@@ -3,6 +3,7 @@
      the queue of new tags waiting for a look. Approve keeps a tag; merge
      and delete work here as on the list above. -->
 <script lang="ts">
+  import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { onDestroy } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId } from '../../lib/api/http';
@@ -101,17 +102,17 @@
   const approve = (list: number[]) =>
     act(() => http.post('/api/tags/review/approve', { op_id: newOpId(), ids: list }), t('tags.review.kept', { count: list.length }));
 
-  function merge() {
+  async function merge() {
     const target = into;
     if (target === null || !sel.length) return;
     const name = library.tags.find((x) => x.id === target)?.name ?? '';
-    if (!confirm(t('tags.review.mergeConfirm', { count: sel.length, name: sel[0]!.tag.name, into: name }))) return;
+    if (!await askConfirm(t('tags.review.mergeConfirm', { count: sel.length, name: sel[0]!.tag.name, into: name }))) return;
     void act(() => http.post('/api/tags/merge', { op_id: newOpId(), from: ids(), into: target }), t('tags.review.merged', { name }));
   }
 
-  function remove() {
+  async function remove() {
     if (!sel.length) return;
-    if (!confirm(t('tags.review.deleteConfirm', { count: sel.length, name: sel[0]!.tag.name }))) return;
+    if (!await askConfirm(t('tags.review.deleteConfirm', { count: sel.length, name: sel[0]!.tag.name }))) return;
     void act(() => http.post('/api/tags/delete', { op_id: newOpId(), ids: ids() }), t('tags.review.deleted'));
   }
 </script>

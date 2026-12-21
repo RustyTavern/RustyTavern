@@ -4,6 +4,7 @@
      with no tab open. This page shows the folder, makes the token the
      script uses and lists what arrived. -->
 <script lang="ts">
+  import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { onDestroy, onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
@@ -89,7 +90,7 @@
   });
 
   async function makeToken() {
-    if (tokenCreated && !confirm(t('tags.inbox.newConfirm'))) return;
+    if (tokenCreated && !await askConfirm(t('tags.inbox.newConfirm'))) return;
     busy = true;
     try {
       token = (await http.post<InboxToken>('/api/inbox/token', {})).token;

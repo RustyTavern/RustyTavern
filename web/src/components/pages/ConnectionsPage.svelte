@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http, newOpId } from '../../lib/api/http';
@@ -142,7 +143,7 @@
 
   /** Saves a new key, or removes the stored one with ''. The server checks the connection with it first. */
   async function setKey(c: Connection, key: string) {
-    if (key === '' && !confirm(t('settings.connections.removeKeyConfirm', { name: c.name }))) return;
+    if (key === '' && !await askConfirm(t('settings.connections.removeKeyConfirm', { name: c.name }))) return;
     const body: UpdateConnection = { op_id: newOpId(), base_rev: c.rev, api_key: key };
     try {
       await http.post(`/api/connections/${c.id}/update`, body);

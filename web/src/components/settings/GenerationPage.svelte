@@ -3,6 +3,7 @@
      named settings scope; the active one applies between the connection and
      the character, so a chat can still override a single value. -->
 <script lang="ts">
+  import { askConfirm, askText } from '../../lib/ui/dialog.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId } from '../../lib/api/http';
@@ -113,7 +114,7 @@
   }
 
   async function rename(p: Preset) {
-    const name = prompt(t('settings.generation.renamePrompt'), p.name)?.trim();
+    const name = await askText(t('settings.generation.renamePrompt'), { value: p.name });
     if (!name || name === p.name) return;
     try {
       await http.post(`/api/presets/${p.id}/rename`, { op_id: newOpId(), base_rev: p.rev, name });
@@ -134,7 +135,7 @@
   }
 
   async function remove(p: Preset) {
-    if (!confirm(t('settings.generation.trashConfirm', { name: p.name }))) return;
+    if (!await askConfirm(t('settings.generation.trashConfirm', { name: p.name }))) return;
     try {
       await http.post('/api/trash/delete', { op_id: newOpId(), kind: 'preset', id: p.id, base_rev: p.rev });
       if (active === p.id) await app.setUserSetting('preset', null);

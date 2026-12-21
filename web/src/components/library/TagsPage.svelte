@@ -3,6 +3,7 @@
      and delete go to the trash and leave a rule that later imports follow;
      the rules are listed at the bottom and can be removed. -->
 <script lang="ts">
+  import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId } from '../../lib/api/http';
@@ -98,7 +99,7 @@
     if (target === null || pickedTags.length < 2) return;
     const from = pickedTags.filter((x) => x.id !== target);
     const names = from.map((x) => `"${x.name}"`).join(', ');
-    if (!confirm(t('tags.page.mergeConfirm', { names, into: tagName(target) }))) return;
+    if (!await askConfirm(t('tags.page.mergeConfirm', { names, into: tagName(target) }))) return;
     busy = true;
     try {
       const r = await http.post<{ links_added: number }>('/api/tags/merge', { op_id: newOpId(), from: from.map((x) => x.id), into: target });
@@ -122,7 +123,7 @@
       n ? (one ? t('tags.page.loseIt', { count: n }) : t('tags.page.loseThem', { count: n })) : '',
       one ? t('tags.page.laterOne') : t('tags.page.laterMany'),
     ];
-    if (!confirm(parts.filter(Boolean).join(' '))) return;
+    if (!await askConfirm(parts.filter(Boolean).join(' '))) return;
     busy = true;
     try {
       await http.post('/api/tags/delete', { op_id: newOpId(), ids: tags.map((x) => x.id) });

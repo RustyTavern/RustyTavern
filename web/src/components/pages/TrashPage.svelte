@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId } from '../../lib/api/http';
@@ -36,7 +37,7 @@
   onMount(load);
 
   async function act(it: TrashItem, action: 'restore' | 'purge') {
-    if (action === 'purge' && !confirm(t('admin.trash.confirmPurge', { name: it.name }))) return;
+    if (action === 'purge' && !await askConfirm(t('admin.trash.confirmPurge', { name: it.name }))) return;
     const body: TrashTarget = { op_id: newOpId(), kind: it.kind, id: it.id };
     try {
       const r = await http.post<{ purged?: boolean }>(`/api/trash/${action}`, body);

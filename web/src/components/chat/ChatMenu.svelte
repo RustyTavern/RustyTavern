@@ -2,6 +2,7 @@
 <!-- The chat's own menu: rename, copy, branches, and who you speak as here
      (CHAT-05, CHAT-03, CHAT-06). -->
 <script lang="ts">
+  import { askConfirm, askText } from '../../lib/ui/dialog.svelte';
   import { closable } from '../../lib/ui/back.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
@@ -58,7 +59,7 @@
 
   async function rename() {
     open = false;
-    const title = prompt(t('chat.menu.renamePrompt'), chat.title)?.trim();
+    const title = await askText(t('chat.menu.renamePrompt'), { value: chat.title });
     if (!title || title === chat.title) return;
     try {
       await chat.rename(title);
