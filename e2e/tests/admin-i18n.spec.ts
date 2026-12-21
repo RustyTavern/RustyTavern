@@ -41,7 +41,8 @@ test('administration, trash, clean up and search follow the pseudo-locale', asyn
   await expect(page.locator('dt', { hasText: xa('Database') })).toBeVisible();
   await expect(page.getByRole('button', { name: xa('Back up the database now') })).toBeVisible();
 
-  await page.getByRole('button', { name: xa('Trash') }).first().click();
+  // Anchored: a chat row's "Move … to trash" button also contains the word.
+  await page.getByRole('button', { name: new RegExp(`^\\[${xa('Trash')}`) }).first().click();
   await expect(page.getByRole('heading', { name: xa('Trash') })).toBeVisible();
   // Settings stays open beside the other pages (split view), and has the same button.
   const trash = page.locator('.pane:not(.hidden)', { has: page.getByRole('heading', { name: xa('Trash') }) });
