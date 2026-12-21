@@ -250,9 +250,10 @@ export class ChatState {
     part.content += t.text;
   }
 
-  /** A job for this chat ended. */
+  /** A job for this chat ended. A summary job's error stays on the job,
+   *  for the summary panel; it is not a failed reply. */
   applyFinished(g: Generation): void {
-    if (g.status === 'error' && g.error) {
+    if (g.status === 'error' && g.error && g.kind !== 'summary') {
       this.genError = g.error;
       this.failedGen = g;
     }
