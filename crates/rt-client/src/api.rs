@@ -461,6 +461,8 @@ pub struct ChatSummary {
     pub created_at: i64,
     pub updated_at: i64,
     pub members: Vec<String>,
+    /// Character ids, in the same order as `members`.
+    pub member_ids: Vec<i64>,
     pub message_count: i64,
     pub last_preview: Option<String>,
 }

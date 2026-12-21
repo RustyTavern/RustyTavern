@@ -89,6 +89,8 @@ pub struct ChatSummary {
     pub created_at: i64,
     pub updated_at: i64,
     pub members: Vec<String>,
+    /// Character ids, in the same order as `members`.
+    pub member_ids: Vec<i64>,
     pub message_count: i64,
     pub last_preview: Option<String>,
 }
@@ -642,7 +644,7 @@ pub fn list(conn: &Connection, user_id: i64, q: &ListQuery) -> Result<Vec<ChatSu
     let mut stmt = conn.prepare_cached(
         "SELECT c.id, c.kind, c.group_id, c.title, c.rev, c.created_at, c.updated_at,
                 (SELECT count(*) FROM messages m WHERE m.chat_id = c.id AND m.deleted_at IS NULL),
-                (SELECT group_concat(coalesce(v.name, ''), char(31))
+                (SELECT group_concat(cm.character_id || char(30) || coalesce(v.name, ''), char(31))
                    FROM chat_members cm JOIN characters ch ON ch.id = cm.character_id
                    LEFT JOIN card_versions v ON v.id = ch.current_version_id
                    WHERE cm.chat_id = c.id),
@@ -664,6 +666,17 @@ pub fn list(conn: &Connection, user_id: i64, q: &ListQuery) -> Result<Vec<ChatSu
         params![user_id, q.character_id, like, b_upd, b_id, limit],
         |r| {
             let names: Option<String> = r.get(8)?;
+            // Each entry is `id`, a record separator, then the name.
+            let pairs: Vec<(i64, String)> = names
+                .map(|n| {
+                    n.split('\u{1f}')
+                        .filter_map(|e| {
+                            let (id, name) = e.split_once('\u{1e}')?;
+                            Some((id.parse().ok()?, name.to_string()))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
             Ok((
                 ChatSummary {
                     id: r.get(0)?,
@@ -674,9 +687,8 @@ pub fn list(conn: &Connection, user_id: i64, q: &ListQuery) -> Result<Vec<ChatSu
                     created_at: r.get(5)?,
                     updated_at: r.get(6)?,
                     message_count: r.get(7)?,
-                    members: names
-                        .map(|n| n.split('\u{1f}').map(str::to_string).collect())
-                        .unwrap_or_default(),
+                    member_ids: pairs.iter().map(|(id, _)| *id).collect(),
+                    members: pairs.into_iter().map(|(_, n)| n).collect(),
                     last_preview: None,
                 },
                 r.get::<_, Option<i64>>(9)?,
