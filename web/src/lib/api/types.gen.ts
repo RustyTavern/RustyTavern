@@ -536,7 +536,11 @@ summary_rev: number | null,
 /**
  * Summary jobs: the draft left for review.
  */
-draft: DraftStatus | null, };
+draft: DraftStatus | null, 
+/**
+ * Catch-up jobs: how far the chunked run has come.
+ */
+catch_up: SummaryCatchUp | null, };
 
 export type GenerationOp = "queued" | "started" | "finished" | "moved" | "interrupted" | "draft";
 
@@ -789,7 +793,12 @@ base_rev: number,
 /**
  * The last message to cover; the newest message by default.
  */
-to_message_id?: number, };
+to_message_id?: number, 
+/**
+ * Keep going in chunks until every message up to the target is
+ * covered; each chunk waits behind chat replies.
+ */
+catch_up?: boolean, };
 
 export type SummaryDraft = { 
 /**
@@ -818,6 +827,20 @@ content?: string, };
 export type DiscardSummaryDraft = { op_id: string, generation_id: number, };
 
 export type DraftStatus = "open" | "accepted" | "discarded";
+
+export type SummaryCatchUp = { 
+/**
+ * Which chunk this job is, from 1.
+ */
+chunk: number, 
+/**
+ * Messages covered by finished chunks.
+ */
+done: number, 
+/**
+ * Messages the run set out to cover.
+ */
+total: number, };
 
 export type Typing = { name: string, active: boolean, };
 
