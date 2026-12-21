@@ -370,13 +370,17 @@ pub async fn export(
         .store
         .read(move |c| books::book(c, user.id, id))
         .await?;
+    Ok(json_file(&v.name, &v.data))
+}
+
+/// A JSON document as a download named after `name`.
+fn json_file(name: &str, data: &Value) -> Response {
     let mut h = HeaderMap::new();
     h.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/json"),
     );
-    let clean: String = v
-        .name
+    let clean: String = name
         .chars()
         .map(|c| {
             if c.is_alphanumeric() || " -_".contains(c) {
@@ -390,7 +394,7 @@ pub async fn export(
     {
         h.insert(header::CONTENT_DISPOSITION, d);
     }
-    Ok((h, v.data.to_string()).into_response())
+    (h, data.to_string()).into_response()
 }
 
 /// `GET /api/presets`
@@ -506,4 +510,159 @@ pub async fn adopt(
         },
     )
     .await
+}
+
+/// `GET /api/presets/{id}`: the preset with the revision of each key
+/// edited so far.
+pub async fn preset_one(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<books::PresetDetail>> {
+    Ok(Json(
+        state
+            .store
+            .read(move |c| books::preset_detail(c, user.id, id))
+            .await?,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PresetImportParams {
+    pub op_id: String,
+    pub name: Option<String>,
+    /// One of [`rt_core::preset::KINDS`]; found from the file when left out.
+    pub kind: Option<String>,
+    pub section: Option<String>,
+}
+
+/// `POST /api/presets/import?op_id=&name=&kind=&section=` with a
+/// SillyTavern preset file as the body (sampler, instruct, context, system
+/// prompt, reasoning or chat completion). Always a new preset. Credentials
+/// in the file are left out.
+pub async fn import_preset(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Query(p): Query<PresetImportParams>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    let mut data: Value = serde_json::from_slice(&body).map_err(|e| {
+        ApiError::bad_request(format!(
+            "This file is not a preset ({e}). Send a SillyTavern preset JSON file."
+        ))
+    })?;
+    let kind = match p.kind.filter(|k| !k.is_empty()) {
+        Some(k) => k,
+        None => rt_core::preset::detect_kind(&data)
+            .ok_or_else(|| {
+                ApiError::bad_request(
+                    "This file does not look like a SillyTavern preset. Pick its kind and import it again."
+                        .to_string(),
+                )
+            })?
+            .to_string(),
+    };
+    let removed = rt_interop::st::documents::strip_credentials(&mut data);
+    let name = p
+        .name
+        .filter(|n| !n.trim().is_empty())
+        .or_else(|| data.get("name").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| "Imported preset".into());
+    let section = p.section.unwrap_or_default();
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        p.op_id,
+        "presets/import".into(),
+        move |tx| {
+            let v = books::import_preset(tx, uid, &kind, &name, &section, &data)?;
+            let rev = v.rev;
+            Ok((
+                json!({ "id": v.id, "kind": v.kind, "name": v.name, "rev": rev, "section": v.section, "removed": removed }),
+                Some(rev),
+            ))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PresetEditBody {
+    pub op_id: String,
+    pub changes: Vec<books::PresetChange>,
+}
+
+/// `POST /api/presets/{id}/edit {op_id, changes: [{key, value, base_rev}]}`:
+/// changes keys of a preset's document, all or none. A stale `base_rev` is
+/// a 409 whose `current` holds the key's value and revision now.
+pub async fn edit_preset(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<PresetEditBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("preset/{id}/edit"),
+        move |tx| {
+            let (p, revs) = books::edit_preset(tx, uid, id, &b.changes)?;
+            let rev = p.rev;
+            Ok((json!({ "rev": rev, "revs": revs }), Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SectionBody {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub section: String,
+}
+
+/// `POST /api/presets/{id}/section {op_id, base_rev, section}`: the section
+/// the preset is listed under; an empty name takes it out of any section.
+pub async fn preset_section(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<SectionBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("preset/{id}/section"),
+        move |tx| {
+            let p = books::set_preset_section(tx, uid, id, b.base_rev, &b.section)?;
+            let rev = p.rev;
+            Ok((p, Some(rev)))
+        },
+    )
+    .await
+}
+
+/// `GET /api/presets/{id}/export`: the preset's document as SillyTavern
+/// reads it, with every field it was imported with and the edits since.
+pub async fn export_preset(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+) -> ApiResult<Response> {
+    let p = state
+        .store
+        .read(move |c| books::preset(c, user.id, id))
+        .await?;
+    Ok(json_file(&p.name, &p.data))
 }

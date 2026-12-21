@@ -15,6 +15,10 @@
     search: `${dot(11, 11, 6)}M20 20l-4.5-4.5`,
     settings: `M4 7h10M18 7h2M4 17h2M10 17h10${dot(16, 7, 2)}${dot(8, 17, 2)}`,
     queue: `${dot(12, 12, 8)}M12 8v4l3 2`,
+    grip: `${dot(9, 6, 1)}${dot(15, 6, 1)}${dot(9, 12, 1)}${dot(15, 12, 1)}${dot(9, 18, 1)}${dot(15, 18, 1)}`,
+    up: 'M6 15l6-6 6 6',
+    down: 'M6 9l6 6 6-6',
+    chevron: 'M9 6l6 6-6 6',
   } as const;
 
   export type IconName = keyof typeof ICONS;

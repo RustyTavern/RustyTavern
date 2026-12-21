@@ -1022,6 +1022,7 @@ mod generation;
 mod inbox;
 mod jsonl;
 mod library;
+mod presets;
 mod quick_replies;
 mod safemode;
 mod search;
