@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Password managers must not offer to save anything from the chat screen (#455).
+// Password managers must not offer to save anything from the chat screen (#454).
 
 import { expect, test } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
