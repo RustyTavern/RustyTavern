@@ -1,0 +1,302 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// One chat's summary (SUM-03): the stored text, its earlier versions and the
+// summary job. Everything lives on the server, so closing the panel or the
+// tab loses nothing; this only mirrors it and sends operations (core rules
+// 1 and 3). Pure rules are exported so they can be tested without a DOM.
+
+import { ApiError, http, newOpId } from '../api/http';
+import type {
+  AcceptSummaryDraft,
+  DiscardSummaryDraft,
+  EditSummaryDraft,
+  Generation,
+  GenerateSummary,
+  GenerationText,
+  Message,
+  RestoreSummary,
+  SaveSummary,
+  StoredSummary,
+  SummaryDraft,
+  SummaryState as Stored,
+  SummaryVersion,
+} from '../api/types';
+import { queue } from './generation.svelte';
+import type { ChatState } from './chat.svelte';
+
+/** How much of the path a summary covers, as message counts. */
+export type Reach =
+  | { kind: 'count'; count: number }
+  | { kind: 'earlier' }
+  | { kind: 'none' };
+
+/**
+ * Where the summary ends on the messages loaded here. `hasMore` says older
+ * messages exist that are not loaded: a summary that ends before the first
+ * loaded one still covers everything shown.
+ */
+export function reach(path: readonly Pick<Message, 'id'>[], last: number, hasMore: boolean): Reach {
+  const at = path.findIndex((m) => m.id === last);
+  if (at >= 0) return hasMore ? { kind: 'earlier' } : { kind: 'count', count: at + 1 };
+  const first = path[0];
+  if (hasMore && first && first.id > last) return { kind: 'earlier' };
+  return { kind: 'none' };
+}
+
+/** Whether the message at `index` is inside the summary's reach. */
+export function covers(path: readonly Pick<Message, 'id'>[], index: number, last: number, hasMore: boolean): boolean {
+  const r = reach(path, last, hasMore);
+  if (r.kind === 'none') return false;
+  if (r.kind === 'earlier') {
+    const at = path.findIndex((m) => m.id === last);
+    return at < 0 || index <= at;
+  }
+  return index < r.count;
+}
+
+function ended(g: Generation): boolean {
+  return g.status !== 'queued' && g.status !== 'running';
+}
+
+export interface Conflict {
+  /** What was saved from somewhere else. */
+  theirs: StoredSummary;
+}
+
+export class SummaryState {
+  summary = $state<StoredSummary | null>(null);
+  versions = $state<SummaryVersion[]>([]);
+  job = $state<Generation | null>(null);
+  loaded = $state(false);
+  /** The panel is showing. */
+  open = $state(false);
+  /** A hand save that lost to another tab's, with what that tab saved. */
+  conflict = $state<Conflict | null>(null);
+  error = $state<string | null>(null);
+
+  /** The draft edit in flight, which Accept waits for so it cannot bring the job back. */
+  private editing: Promise<void> = Promise.resolve();
+
+  constructor(private readonly chat: ChatState) {}
+
+  /** The covered messages are left out of requests. */
+  get hides(): boolean {
+    return this.chat.settings.summary_hide?.value !== false;
+  }
+
+  get active(): boolean {
+    return !!this.summary && !this.summary.cleared;
+  }
+
+  /** Whether the message at `index` of the chat's path is in the summary. */
+  covered(index: number): boolean {
+    const s = this.summary;
+    if (!s || s.cleared || !this.hides) return false;
+    return covers(this.chat.messages, index, s.last_message_id, this.chat.hasMore);
+  }
+
+  get reach(): Reach | null {
+    const s = this.summary;
+    if (!s || s.cleared) return null;
+    return reach(this.chat.messages, s.last_message_id, this.chat.hasMore);
+  }
+
+  async load(): Promise<void> {
+    try {
+      const [s, d] = await Promise.all([
+        http.get<Stored>(`/api/chats/${this.chat.id}/summary`),
+        http.get<SummaryDraft>(`/api/chats/${this.chat.id}/summary/draft`),
+      ]);
+      this.summary = s.summary;
+      this.job = d.generation;
+      this.loaded = true;
+      if (this.open) await this.loadVersions();
+    } catch {
+      // The chat works without it; the panel shows its own error on use.
+    }
+  }
+
+  async loadVersions(): Promise<void> {
+    try {
+      this.versions = await http.get<SummaryVersion[]>(`/api/chats/${this.chat.id}/summary/versions`);
+    } catch {
+      // The list stays as it was.
+    }
+  }
+
+  async show(): Promise<void> {
+    this.open = true;
+    this.error = null;
+    await this.load();
+    await this.loadVersions();
+  }
+
+  // ---- sync events ---------------------------------------------------------
+
+  applySummary(s: StoredSummary): void {
+    if (this.summary && this.summary.rev > s.rev) return;
+    this.summary = s;
+    if (this.open) void this.loadVersions();
+  }
+
+  applyJob(g: Generation): void {
+    if (this.job && this.job.id === g.id && this.job.rev > g.rev) return;
+    if (g.draft === 'accepted' || g.draft === 'discarded') {
+      if (this.job?.id === g.id) this.job = null;
+      return;
+    }
+    this.job = g;
+  }
+
+  /** Text the running job just wrote. Pieces carry their offset; a gap means refetch. */
+  applyText(t: GenerationText): void {
+    const g = this.job;
+    if (!g || g.id !== t.id || t.message_id !== null) return;
+    const have = new TextEncoder().encode(g.output).length;
+    if (have !== t.offset) {
+      void this.load();
+      return;
+    }
+    g.output += t.text;
+  }
+
+  // ---- operations ----------------------------------------------------------
+
+  private fail(e: unknown): never {
+    this.error = e instanceof Error ? e.message : String(e);
+    throw e;
+  }
+
+  /**
+   * Saves text by hand. `seen` is the revision the typed text started from,
+   * so a newer one saved from another tab is a conflict even when this page
+   * already knows about it. A conflict keeps what was typed and shows the
+   * newer summary; `force` then saves over it.
+   */
+  async save(content: string, seen: number, force = false): Promise<boolean> {
+    const last = this.summary?.last_message_id ?? this.chat.head;
+    if (last === null) return false;
+    const base = force ? (this.summary?.rev ?? 0) : seen;
+    const body: SaveSummary = { op_id: newOpId(), base_rev: base, content, last_message_id: last };
+    this.error = null;
+    try {
+      this.summary = await http.post<StoredSummary>(`/api/chats/${this.chat.id}/summary`, body);
+      this.conflict = null;
+      await this.loadVersions();
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict') {
+        const theirs = (e.current as StoredSummary | undefined) ?? null;
+        if (theirs) {
+          this.summary = theirs;
+          this.conflict = { theirs };
+        } else await this.load();
+        return false;
+      }
+      return this.fail(e);
+    }
+  }
+
+  async clear(): Promise<void> {
+    const s = this.summary;
+    if (!s) return;
+    this.error = null;
+    try {
+      this.summary = await http.post<StoredSummary>(`/api/chats/${this.chat.id}/summary/clear`, { op_id: newOpId(), base_rev: s.rev });
+      await this.loadVersions();
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  async restore(version: number): Promise<void> {
+    const body: RestoreSummary = { op_id: newOpId(), base_rev: this.summary?.rev ?? 0, version };
+    this.error = null;
+    try {
+      this.summary = await http.post<StoredSummary>(`/api/chats/${this.chat.id}/summary/restore`, body);
+      this.conflict = null;
+      await this.loadVersions();
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict') await this.load();
+      this.fail(e);
+    }
+  }
+
+  /** Writes the summary up to `to`, or to the newest message. */
+  async summarize(to?: number): Promise<void> {
+    const body: GenerateSummary = { op_id: newOpId(), base_rev: this.summary?.rev ?? 0 };
+    if (to !== undefined) body.to_message_id = to;
+    this.error = null;
+    try {
+      const g = await http.post<Generation>(`/api/chats/${this.chat.id}/summary/generate`, body);
+      // The job may already have started and told us so before this answer arrived.
+      if (!this.job || this.job.id !== g.id || this.job.rev < g.rev) this.job = g;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict') await this.load();
+      this.fail(e);
+    }
+  }
+
+  async stop(): Promise<void> {
+    const g = this.job;
+    if (!g) return;
+    try {
+      await queue.cancel(g);
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  /** Keeps edits to the draft on the server, so they survive closing the panel. */
+  editDraft(content: string): Promise<void> {
+    const run = this.editing.then(() => this.sendEdit(content));
+    this.editing = run.catch(() => undefined);
+    return run;
+  }
+
+  private async sendEdit(content: string): Promise<void> {
+    const g = this.job;
+    if (!g || g.draft !== 'open' || !ended(g) || content === g.output) return;
+    const body: EditSummaryDraft = { op_id: newOpId(), generation_id: g.id, base_rev: g.rev, content };
+    try {
+      const next = await http.post<Generation>(`/api/chats/${this.chat.id}/summary/draft`, body);
+      if (this.job?.id === g.id) this.job = next;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict') await this.load();
+      else this.fail(e);
+    }
+  }
+
+  async accept(content: string): Promise<boolean> {
+    await this.editing;
+    const g = this.job;
+    if (!g) return false;
+    const body: AcceptSummaryDraft = { op_id: newOpId(), generation_id: g.id, base_rev: this.summary?.rev ?? 0, content };
+    this.error = null;
+    try {
+      this.summary = await http.post<StoredSummary>(`/api/chats/${this.chat.id}/summary/draft/accept`, body);
+      this.job = null;
+      await this.loadVersions();
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict') {
+        await this.load();
+        this.error = e.message;
+        return false;
+      }
+      return this.fail(e);
+    }
+  }
+
+  async discard(): Promise<void> {
+    await this.editing;
+    const g = this.job;
+    if (!g) return;
+    const body: DiscardSummaryDraft = { op_id: newOpId(), generation_id: g.id };
+    try {
+      await http.post(`/api/chats/${this.chat.id}/summary/draft/discard`, body);
+      this.job = null;
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+}

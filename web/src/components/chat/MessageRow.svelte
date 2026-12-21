@@ -33,8 +33,10 @@
     onselect?: (extend: boolean) => void;
     /** Start picking, with this message picked. */
     onstartselect?: () => void;
+    /** The chat summary stands in for this message, so the model does not get it. */
+    covered?: boolean;
   }
-  let { m, chat, isLast, editing, onedit, onnewswipe, selecting = false, selected = false, onselect, onstartselect }: Props = $props();
+  let { m, chat, isLast, editing, onedit, onnewswipe, selecting = false, selected = false, onselect, onstartselect, covered = false }: Props = $props();
 
   const text = $derived(textOf(m));
   const reasoning = $derived(reasoningOf(m));
@@ -46,6 +48,15 @@
 
   let draftLoaded = false;
   let editEl = $state<HTMLElement>();
+
+  async function summarizeHere() {
+    chat.summary.open = true;
+    try {
+      await chat.summary.summarize(m.id);
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    }
+  }
 
   async function startEdit() {
     draftLoaded = true;
@@ -133,7 +144,7 @@
     (dir) => swipe(dir),
     () => isLast && m.author_kind === 'character' && !streaming && !editing,
   )}
-  class={['msg', { user: m.author_kind === 'user', sys: m.author_kind === 'system' || m.author_kind === 'narrator', hiddenmsg: m.hidden, selecting, picked: selected }]}
+  class={['msg', { user: m.author_kind === 'user', sys: m.author_kind === 'system' || m.author_kind === 'narrator', hiddenmsg: m.hidden, summarized: covered, selecting, picked: selected }]}
   onclick={(e) => {
     // The click on "Select messages" that started picking bubbles here too; it must not untick this row.
     if ((e.target as Element).closest('button')) return;
@@ -163,6 +174,7 @@
       {:else}
         <span class="name">{m.author_name}</span>
       {/if}
+      {#if covered}<span class="tag cov" title={t('summary.covered')}>{t('summary.title')}</span>{/if}
       {#if m.hidden}<span class="tag" title={t('chat.message.status.hiddenHint')}>{t('chat.message.status.hidden')}</span>{/if}
       {#if m.status === 'interrupted'}<span class="tag warn" title={t('chat.message.status.interruptedHint')}>{t('chat.message.status.interrupted')}</span>{/if}
       {#if m.status === 'error'}<span class="tag err">{t('chat.message.status.error')}</span>{/if}
@@ -197,6 +209,7 @@
           oncopychat={newChat}
           ondelete={del}
           onselect={() => ((showActions = false), onstartselect?.())}
+          onsummarize={() => ((showActions = false), summarizeHere())}
         />
       </div>
     {/if}
@@ -229,6 +242,7 @@
   .msg.user { background: var(--user-bg); }
   .msg.sys { opacity: 0.85; font-style: italic; }
   .msg.hiddenmsg { opacity: 0.55; }
+  .msg.summarized { opacity: 0.7; }
   /* While picking, a click anywhere on the row toggles it, so links and buttons inside step aside. */
   .msg.selecting { cursor: pointer; user-select: none; }
   .msg.selecting .main { pointer-events: none; }

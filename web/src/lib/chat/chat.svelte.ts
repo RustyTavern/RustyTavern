@@ -30,6 +30,7 @@ import type {
   TreeNode,
 } from '../api/types';
 import { outbox } from '../sync/outbox';
+import { SummaryState } from './summary.svelte';
 import { queue } from './generation.svelte';
 import { utf8Length } from './utf8';
 
@@ -85,6 +86,8 @@ export class ChatState {
   genError = $state<string | null>(null);
   /** The job that failed, so it can be tried again on another connection. */
   failedGen = $state<Generation | null>(null);
+  /** This chat's summary and its panel (SUM-03). */
+  readonly summary = new SummaryState(this);
   private loaded = false;
   private reloadTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -235,6 +238,10 @@ export class ChatState {
 
   /** Text the server just wrote into a reply. */
   applyText(t: GenerationText): void {
+    if (t.message_id === null) {
+      this.summary.applyText(t);
+      return;
+    }
     const m = this.messages.find((x) => x.id === t.message_id);
     if (!m || t.swipe_index !== m.active_swipe) return;
     let part = m.parts.find((p) => p.kind === 'text');
@@ -253,6 +260,7 @@ export class ChatState {
   /** A job for this chat ended. A summary job's error stays on the job,
    *  for the summary panel; it is not a failed reply. */
   applyFinished(g: Generation): void {
+    if (g.kind === 'summary') this.summary.applyJob(g);
     if (g.status === 'error' && g.error && g.kind !== 'summary') {
       this.genError = g.error;
       this.failedGen = g;

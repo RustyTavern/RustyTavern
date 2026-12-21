@@ -11,6 +11,7 @@
     branch: `${dot(6, 5, 2)}${dot(6, 19, 2)}${dot(18, 7, 2)}M6 7v10M18 9c0 5-12 2-12 7`,
     copyChat: 'M4 5h16v11H9l-5 4zM12 8v5M9.5 10.5h5',
     select: 'M4 4h16v16H4zM8 12l3 3 5-6',
+    summary: 'M5 4h14v16H5zM8.5 9h7M8.5 12.5h7M8.5 16h4',
     trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
     characters: `${dot(9, 8, 3)}M3 20a6 6 0 0 1 12 0${dot(17.5, 9, 2.5)}M17 14.5a5 5 0 0 1 4 5.5`,
     search: `${dot(11, 11, 6)}M20 20l-4.5-4.5`,
