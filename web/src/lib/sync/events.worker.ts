@@ -17,6 +17,7 @@ self.onconnect = (e: MessageEvent) => {
     const cmd = m.data;
     if (cmd.type === 'start') conn.start(cmd.since);
     else if (cmd.type === 'restart') conn.restart(cmd.since);
+    else if (cmd.type === 'check') conn.check();
     else if (cmd.type === 'leave') conn.remove(sink);
   };
   port.start();

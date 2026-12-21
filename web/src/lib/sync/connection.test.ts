@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { EventConnection, type WireMessage } from './connection';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EventConnection, STALE_MS, type WireMessage } from './connection';
 
 class FakeSource {
   static CONNECTING = 0;
@@ -14,7 +14,13 @@ class FakeSource {
   constructor(public url: string) {
     FakeSource.last = this;
   }
-  addEventListener(): void {}
+  listeners = new Map<string, () => void>();
+  addEventListener(name: string, fn: () => void): void {
+    this.listeners.set(name, fn);
+  }
+  ping(): void {
+    this.listeners.get('ping')?.();
+  }
   close(): void {
     this.readyState = FakeSource.CLOSED;
   }
@@ -72,5 +78,61 @@ describe('EventConnection', () => {
     es.readyState = FakeSource.CLOSED;
     es.onerror?.();
     expect(states(got)).toEqual(['connecting', 'closed']);
+  });
+
+  // #465: a locked phone left a half-open stream that nothing noticed.
+  it('replaces an open stream that has gone silent', () => {
+    vi.useFakeTimers();
+    try {
+      const c = new EventConnection();
+      const got: WireMessage[] = [];
+      c.add((m) => got.push(m));
+      c.start(1);
+      const first = FakeSource.last!;
+      first.open();
+      vi.advanceTimersByTime(STALE_MS + 10_000);
+      expect(FakeSource.last).not.toBe(first);
+      expect(first.readyState).toBe(FakeSource.CLOSED);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a stream that still gets pings', () => {
+    vi.useFakeTimers();
+    try {
+      const c = new EventConnection();
+      c.add(() => undefined);
+      c.start(1);
+      const first = FakeSource.last!;
+      first.open();
+      for (let i = 0; i < 10; i++) {
+        vi.advanceTimersByTime(15_000);
+        first.ping();
+      }
+      expect(FakeSource.last).toBe(first);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('replaces a stream that never opened, and a forced check always does', () => {
+    vi.useFakeTimers();
+    try {
+      const c = new EventConnection();
+      c.add(() => undefined);
+      c.start(1);
+      const first = FakeSource.last!;
+      vi.advanceTimersByTime(30_000);
+      expect(FakeSource.last).not.toBe(first);
+      const second = FakeSource.last!;
+      second.open();
+      c.check();
+      expect(FakeSource.last).toBe(second);
+      c.check(true);
+      expect(FakeSource.last).not.toBe(second);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
