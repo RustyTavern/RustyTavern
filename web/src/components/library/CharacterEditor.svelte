@@ -537,6 +537,7 @@
   textarea { width: 100%; resize: vertical; font: inherit; }
   .mono { font-family: ui-monospace, monospace; font-size: 12px; }
   .greeting { display: flex; gap: 6px; align-items: start; }
+  .greeting > :global(.xb) { flex: 1; }
   .add { justify-self: start; }
   details { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
   details[open] { display: grid; gap: 10px; padding-bottom: 10px; }
