@@ -13,6 +13,8 @@ import type {
   ChatView,
   DeleteMessages,
   EditMessage,
+  MessageVersion,
+  RestoreMessageVersion,
   Entry,
   Member,
   MemberOp,
@@ -397,6 +399,24 @@ export class ChatState {
         this.conflict = { message: m, mine: text, theirs: e.current as Message | undefined };
         return false;
       }
+      this.error = e instanceof Error ? e.message : String(e);
+      return false;
+    }
+  }
+
+  /** Puts an earlier version of a message back. The text it replaces becomes a version in turn. */
+  async restoreVersion(m: Message, v: MessageVersion): Promise<boolean> {
+    const body: RestoreMessageVersion = { op_id: newOpId(), base_rev: m.rev };
+    try {
+      const c = await outbox.send<Changed>(this.lane, {
+        path: `/api/messages/${m.id}/versions/${v.id}/restore`,
+        body: { ...body },
+        label: 'Restore version',
+      });
+      this.applyChanged(c);
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict' && e.current) this.replaceMessage(e.current as Message);
       this.error = e instanceof Error ? e.message : String(e);
       return false;
     }

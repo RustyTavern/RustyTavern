@@ -219,6 +219,10 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
                 params![id],
             )?;
             conn.execute(
+                "DELETE FROM message_versions WHERE message_id IN (SELECT id FROM messages WHERE chat_id = ?1)",
+                params![id],
+            )?;
+            conn.execute(
                 "DELETE FROM message_lore WHERE message_id IN (SELECT id FROM messages WHERE chat_id = ?1)",
                 params![id],
             )?;

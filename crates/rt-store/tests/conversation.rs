@@ -4,6 +4,7 @@ use rt_store::chats::{AuthorKind, Part, PartKind};
 use rt_store::conversation::{self as conv, Edit, ListQuery, NewTurn};
 use rt_store::groups;
 use rt_store::library::{self, NewVersion};
+use rt_store::message_versions as versions;
 use rt_store::users::{self, Role};
 use rt_store::{Durability, Store, StoreError, sync};
 
@@ -707,4 +708,224 @@ async fn chats_pin_versions_until_moved() {
         .await
         .unwrap();
     assert_eq!(view.follow_policy.as_deref(), Some("pin"));
+}
+
+impl World {
+    async fn edit_text(&self, id: i64, rev: i64, swipe: Option<i64>, text: &str) -> conv::Changed {
+        let (u, text) = (self.user, text.to_string());
+        self.w(move |tx| {
+            conv::edit(
+                tx,
+                u,
+                id,
+                rev,
+                &Edit {
+                    swipe,
+                    text: Some(text),
+                    ..Edit::default()
+                },
+            )
+        })
+        .await
+        .unwrap()
+    }
+
+    async fn history(&self, id: i64, swipe: Option<i64>) -> Vec<(String, String)> {
+        let u = self.user;
+        self.store
+            .read(move |c| versions::for_swipe(c, u, id, swipe))
+            .await
+            .unwrap()
+            .versions
+            .into_iter()
+            .map(|v| (v.kind, v.content))
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn edits_keep_earlier_versions_per_swipe() {
+    let w = world().await;
+    let chat = w.new_chat().await;
+    let m = w.say(chat, "one").await;
+    let (u, id) = (w.user, m.id);
+    assert_eq!(m.version_count, None);
+    let c = w.edit_text(id, m.rev, None, "two").await;
+    assert_eq!(c.message.version_count, Some(1));
+    // Saving the same text again keeps nothing new.
+    let c = w.edit_text(id, c.message.rev, None, "two").await;
+    let c = w.edit_text(id, c.message.rev, None, "three").await;
+    assert_eq!(c.message.version_count, Some(2));
+    // Adding reasoning where there was none keeps nothing; changing it does.
+    let rev = c.message.rev;
+    let c = w
+        .w(move |tx| {
+            conv::edit(
+                tx,
+                u,
+                id,
+                rev,
+                &Edit {
+                    reasoning: Some("first thought".into()),
+                    ..Edit::default()
+                },
+            )
+        })
+        .await
+        .unwrap();
+    let rev = c.message.rev;
+    w.w(move |tx| {
+        conv::edit(
+            tx,
+            u,
+            id,
+            rev,
+            &Edit {
+                reasoning: Some(String::new()),
+                ..Edit::default()
+            },
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        w.history(id, None).await,
+        [
+            ("reasoning".into(), "first thought".into()),
+            ("text".into(), "two".into()),
+            ("text".into(), "one".into()),
+        ]
+    );
+
+    // A second swipe has its own history.
+    let (_, c) = w
+        .w(move |tx| {
+            conv::add_swipe(
+                tx,
+                u,
+                id,
+                &[Part {
+                    kind: PartKind::Text,
+                    content: "alt".into(),
+                }],
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(c.message.version_count, None);
+    let c = w.edit_text(id, c.message.rev, Some(1), "alt edited").await;
+    assert_eq!(
+        w.history(id, Some(1)).await,
+        [("text".into(), "alt".into())]
+    );
+
+    // Removing swipe 0 drops its history and moves swipe 1's down.
+    let rev = c.message.rev;
+    w.w(move |tx| conv::delete_swipe(tx, u, id, 0, rev))
+        .await
+        .unwrap();
+    assert_eq!(
+        w.history(id, Some(0)).await,
+        [("text".into(), "alt".into())]
+    );
+    assert!(w.history(id, Some(1)).await.is_empty());
+}
+
+#[tokio::test]
+async fn restoring_a_version_is_a_new_version() {
+    let w = world().await;
+    let chat = w.new_chat().await;
+    let m = w.say(chat, "original").await;
+    let (u, id) = (w.user, m.id);
+    let c = w.edit_text(id, m.rev, None, "rewritten").await;
+    let old = w
+        .store
+        .read(move |c| versions::for_swipe(c, u, id, None))
+        .await
+        .unwrap()
+        .versions[0]
+        .id;
+    let rev = c.message.rev;
+    let restored = w
+        .w(move |tx| versions::restore(tx, u, id, old, rev))
+        .await
+        .unwrap();
+    assert_eq!(restored.message.parts[0].content, "original");
+    assert_eq!(restored.message.rev, rev + 1);
+    assert_eq!(
+        w.history(id, None).await,
+        [
+            ("text".into(), "rewritten".into()),
+            ("text".into(), "original".into()),
+        ]
+    );
+    // A stale revision is a conflict and keeps nothing.
+    let stale = w.w(move |tx| versions::restore(tx, u, id, old, rev)).await;
+    assert!(
+        matches!(stale, Err(StoreError::Conflict { .. })),
+        "{stale:?}"
+    );
+    assert_eq!(w.history(id, None).await.len(), 2);
+    // Another user cannot read or restore it.
+    let other = w.other;
+    let theirs = w
+        .store
+        .read(move |c| versions::for_swipe(c, other, id, None))
+        .await;
+    assert!(theirs.is_err());
+    let missing = w
+        .w(move |tx| versions::restore(tx, u, id, old + 100, rev + 1))
+        .await;
+    assert!(matches!(missing, Err(StoreError::NotFound(_))));
+}
+
+#[tokio::test]
+async fn versions_survive_copies_and_branches() {
+    let w = world().await;
+    let chat = w.new_chat().await;
+    let a = w.say(chat, "draft").await;
+    let (u, id) = (w.user, a.id);
+    w.edit_text(id, a.rev, None, "final").await;
+    // A branch from the edited message keeps it in the same chat.
+    w.w(move |tx| {
+        conv::append(
+            tx,
+            u,
+            chat,
+            &NewTurn {
+                images: &[],
+                author: AuthorKind::User,
+                author_id: None,
+                author_name: "Alice",
+                text: "other way",
+                parent_id: Some(id),
+                extra: None,
+            },
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(w.history(id, None).await, [("text".into(), "draft".into())]);
+    for upto in [None, Some(id)] {
+        let copy = w
+            .w(move |tx| conv::duplicate(tx, u, chat, upto))
+            .await
+            .unwrap()
+            .chat_id;
+        let view = w
+            .store
+            .read(move |c| conv::chat(c, u, copy, 100, None))
+            .await
+            .unwrap();
+        let copied = view
+            .messages
+            .iter()
+            .find(|m| m.parts.iter().any(|p| p.content == "final"))
+            .unwrap();
+        assert_eq!(copied.version_count, Some(1));
+        assert_eq!(
+            w.history(copied.id, None).await,
+            [("text".into(), "draft".into())]
+        );
+    }
 }

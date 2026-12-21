@@ -574,6 +574,11 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub lore_count: Option<i64>,
+    /// Earlier versions of the active swipe kept by edits. Absent when it
+    /// was never edited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub version_count: Option<i64>,
 }
 
 /// `GET /api/chats/{id}?limit=N&before=<message id>`: the visible path,
@@ -1665,6 +1670,39 @@ pub struct MessageLore {
     /// False for replies made before this was recorded.
     pub recorded: bool,
     pub entries: Vec<LoreUse>,
+}
+
+/// One earlier version of a swipe's text or reasoning.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct MessageVersion {
+    pub id: i64,
+    pub kind: VersionKind,
+    pub content: String,
+    /// When an edit replaced it.
+    pub replaced_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum VersionKind {
+    Text,
+    Reasoning,
+}
+
+/// `GET /api/messages/{id}/versions?swipe=N`: earlier versions of one swipe,
+/// newest first; the active swipe by default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct MessageVersions {
+    pub swipe: i64,
+    pub versions: Vec<MessageVersion>,
+}
+
+/// `POST /api/messages/{id}/versions/{version}/restore`. The version
+/// becomes the swipe's text again; the text it replaces is kept as a version.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct RestoreMessageVersion {
+    pub op_id: String,
+    pub base_rev: i64,
 }
 
 // ---- connections ------------------------------------------------------------

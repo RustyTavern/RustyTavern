@@ -60,6 +60,10 @@ pub struct MessageView {
     /// when that was not recorded (older replies, hand-written messages).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lore_count: Option<i64>,
+    /// How many earlier versions the active swipe has from edits. Absent
+    /// when it was never edited.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version_count: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -441,6 +445,8 @@ fn load_messages(
                 active_swipe, rev, created_at, extra,
                 (SELECT count(DISTINCT swipe_index) FROM message_parts WHERE message_id = m.id),
                 (SELECT json_array_length(entries) FROM message_lore
+                 WHERE message_id = m.id AND swipe_index = m.active_swipe),
+                (SELECT nullif(count(*), 0) FROM message_versions
                  WHERE message_id = m.id AND swipe_index = m.active_swipe)
          FROM messages m WHERE id = ?1",
     )?;
@@ -469,6 +475,7 @@ fn load_messages(
                 siblings: 1,
                 sibling_index: 0,
                 lore_count: r.get(13)?,
+                version_count: r.get(14)?,
             })
         })?;
         view.parts = parts
@@ -974,6 +981,7 @@ pub fn duplicate(
             params![id, new_id],
         )?;
         crate::lore_uses::copy(conn, *id, new_id)?;
+        crate::message_versions::copy(conn, *id, new_id)?;
         map.insert(*id, new_id);
         prev = Some(new_id);
     }
@@ -1192,6 +1200,8 @@ pub fn edit(
     for (kind, value) in [("reasoning", &e.reasoning), ("text", &e.text)] {
         let Some(value) = value else { continue };
         check_text(value)?;
+        let old = crate::message_versions::current(conn, message_id, swipe, kind)?;
+        crate::message_versions::keep(conn, message_id, swipe, kind, &old, value)?;
         conn.execute(
             "DELETE FROM message_parts WHERE message_id = ?1 AND swipe_index = ?2 AND kind = ?3",
             params![message_id, swipe, kind],
@@ -1344,6 +1354,7 @@ pub fn delete_swipe(
         params![message_id],
     )?;
     crate::lore_uses::remove_swipe(conn, message_id, index)?;
+    crate::message_versions::remove_swipe(conn, message_id, index)?;
     let active = if row.active_swipe > index {
         row.active_swipe - 1
     } else if row.active_swipe == index {

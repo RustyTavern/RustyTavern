@@ -805,6 +805,7 @@ pub fn finish(
                     params![m, s],
                 )?;
                 lore_uses::remove_swipe(conn, m, s)?;
+                crate::message_versions::remove_swipe(conn, m, s)?;
                 // The empty swipe was the last one, so the previous is now.
                 conn.execute(
                     "UPDATE messages SET active_swipe = max(?2 - 1, 0), status = 'complete',
