@@ -11,7 +11,9 @@
 
   let { chat, onclose }: { chat: ChatState; onclose: () => void } = $props();
 
+  // `max_tokens` is a plain reply setting, not a sampler, so it has no prefix.
   const FIELDS = [
+    { key: 'max_tokens', label: 'chat.tweaks.field.maxTokens', step: 1 },
     { key: 'temperature', label: 'chat.tweaks.field.temperature', step: 0.01 },
     { key: 'min_p', label: 'chat.tweaks.field.minP', step: 0.01 },
     { key: 'top_p', label: 'chat.tweaks.field.topP', step: 0.01 },
@@ -22,12 +24,14 @@
     { key: 'seed', label: 'chat.tweaks.field.seed', step: 1 },
   ] as const;
 
+  const slot = (key: string) => (key === 'max_tokens' ? key : `sampler.${key}`);
+
   const mine = $derived(tabOverrides.get(chat.id));
   const count = $derived(Object.keys(mine).length);
 
   /** What a reply uses without the tab value: the chat's, else the user's. */
   function inherited(key: string): string {
-    const k = `sampler.${key}`;
+    const k = slot(key);
     // `samplers` is the older one-object form, still honored by the server.
     const old = (s: Record<string, { value: unknown }>) => (s.samplers?.value as Record<string, unknown> | undefined)?.[key];
     const v = chat.settings[k]?.value ?? old(chat.settings) ?? app.userSettings[k]?.value ?? old(app.userSettings);
@@ -37,7 +41,8 @@
   function set(key: string, raw: string) {
     const v = raw.trim() === '' ? undefined : Number(raw);
     if (v !== undefined && !Number.isFinite(v)) return;
-    tabOverrides.set(chat.id, `sampler.${key}`, v);
+    // The server reads a whole number of at least 1 for reply length.
+    tabOverrides.set(chat.id, slot(key), key === 'max_tokens' && v !== undefined ? Math.max(1, Math.round(v)) : v);
   }
 
   let saving = $state(false);
@@ -70,7 +75,7 @@
           <input
             type="number"
             step={f.step}
-            value={typeof mine[`sampler.${f.key}`] === 'number' ? String(mine[`sampler.${f.key}`]) : ''}
+            value={typeof mine[slot(f.key)] === 'number' ? String(mine[slot(f.key)]) : ''}
             placeholder={inherited(f.key)}
             onchange={(e) => set(f.key, e.currentTarget.value)}
           />
