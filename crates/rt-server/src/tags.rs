@@ -131,9 +131,9 @@ pub async fn remove_rule(
 
 #[derive(Debug, Deserialize)]
 pub struct SuggestQuery {
-    /// Cosine similarity for a pair to be proposed; 0.85 unless given.
+    /// Cosine similarity for a pair to be proposed; 0.9 unless given.
     pub threshold: Option<f32>,
-    /// `false` skips the embedding model (plural pairs only).
+    /// `false` skips the embedding model (spelling variants only).
     pub embeddings: Option<bool>,
 }
 
@@ -187,7 +187,7 @@ pub async fn suggestions(
             Err(e) => {
                 tracing::warn!(error = %e, "tag suggestions without embeddings");
                 embed_error = Some(format!(
-                    "Could not load the embedding model, so only plural pairs are suggested: {e}"
+                    "Could not load the embedding model, so only spelling variants are suggested: {e}"
                 ));
             }
         }

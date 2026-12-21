@@ -90,7 +90,7 @@ impl crate::embed::Model for Fake {
             .iter()
             .map(|t| match *t {
                 "kitty" => vec![1.0, 0.0],
-                "Cat Girl" => vec![0.995, 0.0998],
+                "Cat Girl" | "Kitten" => vec![0.995, 0.0998],
                 _ => vec![0.0, 1.0],
             })
             .collect())
@@ -110,7 +110,7 @@ async fn suggestions_group_similar_tags_and_remember_a_no() {
         .write(rt_store::Durability::Full, |tx| {
             let l = rt_store::library::ensure_tag;
             let kitty = l(tx, 1, "kitty", false, None, None)?;
-            let cat = l(tx, 1, "Cat Girl", false, None, None)?;
+            let cat = l(tx, 1, "Kitten", false, None, None)?;
             l(tx, 1, "dragon", false, None, None)?;
             l(tx, 1, "dragons", false, None, None)?;
             Ok((kitty, cat))

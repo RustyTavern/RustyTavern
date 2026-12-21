@@ -17,7 +17,16 @@
   let { active = true }: { active?: boolean } = $props();
 
   const SAVED = 'rt.library.filter';
-  const TAGS_SHOWN = 24;
+  // A phone gets fewer chips so the tag row never takes over the screen.
+  let phone = $state(false);
+  $effect(() => {
+    const mq = window.matchMedia('(max-width: 720px)');
+    phone = mq.matches;
+    const on = () => (phone = mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  });
+  const TAGS_SHOWN = $derived(phone ? 6 : 24);
 
   function restore(): Filter {
     try {
@@ -414,6 +423,7 @@
   .random button { border-top-right-radius: 0; border-bottom-right-radius: 0; }
   .random :global(.select) { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; }
   .tags { display: flex; gap: 4px; padding: 0 8px 6px; flex-wrap: wrap; flex: none; max-height: 30vh; overflow-y: auto; }
+  @media (max-width: 720px) { .tags { max-height: 20vh; } }
   .chip { font-size: 12px; padding: 2px 8px; border-radius: 12px; border: 1px solid var(--chip, var(--border)); background: none; }
   .chip.on { background: var(--chip, var(--accent)); color: var(--bg); }
   .chip.off { text-decoration: line-through; opacity: 0.7; }

@@ -218,15 +218,15 @@
 </div>
 
 <style>
-  .links { display: grid; gap: 8px; }
+  .links { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
   .small { font-size: 12px; margin: 0; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
   li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px; background: var(--bg-2); font-size: 13px; }
   li.off .name { text-decoration: line-through; opacity: 0.6; }
-  .name { flex: 1; min-width: 8em; overflow: hidden; text-overflow: ellipsis; }
+  .name { flex: 1; min-width: 8em; max-width: 100%; overflow: hidden; text-overflow: ellipsis; overflow-wrap: anywhere; }
   .chip { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); }
   .prio { width: 5em; text-align: right; }
   .use { display: flex; align-items: center; gap: 4px; font-size: 12px; }
   .attach { display: flex; flex-wrap: wrap; gap: 6px; }
-  .attach :global(.select.grow) { flex: 1; min-width: 10em; }
+  .attach :global(.select.grow) { flex: 1; min-width: 0; max-width: 100%; }
 </style>

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Tag merge suggestions (TAG-04, ARCHITECTURE.md 9): plural pairs and
-//! embedding neighbours, minus pairs that often sit on the same card
+//! Tag merge suggestions (TAG-04, ARCHITECTURE.md 9): spelling variants
+//! (case, separators, plurals, near-typos) and embedding neighbours.
+//! Embeddings rate opposites, siblings and categories as close ("thick
+//! thighs" and "smooth thighs", "small" and "medium"), so a neighbour is
+//! dropped when the names differ by a whole word, by two terms of one
+//! sibling set, or by a general term. Pairs that often sit on the same card
 //! (two names for one thing rarely do) and pairs the user already turned
 //! down, grouped by union-find with the most used tag as the target.
 //! Pure: the caller supplies tags, vectors and co-occurrence counts.
@@ -24,7 +28,8 @@ pub struct Tag {
 
 #[derive(Debug, Clone, Copy)]
 pub struct Params {
-    /// Cosine similarity at which two tags are proposed.
+    /// Cosine similarity at which two tags are proposed by meaning.
+    /// Spelling variants do not depend on it.
     pub threshold: f32,
     /// Share of the smaller tag's characters that also carry the other at
     /// which the pair is taken to be two different things.
@@ -34,7 +39,7 @@ pub struct Params {
 impl Default for Params {
     fn default() -> Self {
         Params {
-            threshold: 0.85,
+            threshold: 0.9,
             cannot_link: 0.10,
         }
     }
@@ -43,7 +48,13 @@ impl Default for Params {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reason {
+    /// "elves" and "elf".
     Plural,
+    /// Same letters, different case or separators: "sci-fi" and "scifi".
+    Spelling,
+    /// One letter off: "vampyre" and "vampire".
+    Typo,
+    /// The embedding model rates them close.
     Similar,
 }
 
@@ -64,6 +75,130 @@ pub struct Group {
     pub name: String,
     pub count: usize,
     pub members: Vec<Member>,
+}
+
+/// Groups of terms that name different things of one kind. Two names
+/// that differ only by two members of one set are siblings, not synonyms.
+const SIBLINGS: &[&[&str]] = &[
+    &[
+        "tiny", "small", "little", "medium", "large", "big", "huge", "giant",
+    ],
+    &["thick", "thin", "smooth", "slim", "skinny", "chubby", "fat"],
+    &["short", "tall", "long"],
+    &["hairy", "shaved", "bald"],
+    &["bath", "shower"],
+    &["suicidal", "suicide"],
+    &["anime", "cartoon", "manga", "comic", "realistic"],
+    &[
+        "mother", "father", "daughter", "son", "sister", "brother", "mom", "dad",
+    ],
+    &["aunt", "uncle", "niece", "nephew", "cousin"],
+    &["wife", "husband", "girlfriend", "boyfriend"],
+    &["elementary", "middle", "high", "college"],
+    &["male", "female", "man", "woman", "boy", "girl"],
+    &[
+        "black", "white", "red", "blue", "green", "pink", "purple", "blonde", "brunette",
+    ],
+];
+
+/// General terms: a specific tag is not a synonym of one of these.
+const GENERAL: &[&str] = &[
+    "animal",
+    "creature",
+    "monster",
+    "human",
+    "person",
+    "people",
+    "character",
+    "pet",
+    "object",
+];
+
+/// Plural endings `singular` does not cover.
+fn singulars(k: &str) -> Vec<String> {
+    let mut v: Vec<String> = singular(k).into_iter().collect();
+    if let Some(stem) = k.strip_suffix("ves") {
+        v.push(format!("{stem}f"));
+        v.push(format!("{stem}fe"));
+    }
+    if let Some(stem) = k.strip_suffix("men") {
+        v.push(format!("{stem}man"));
+    }
+    v
+}
+
+/// Edit distance of one: a substitution, insertion, deletion or swap of
+/// two neighbours.
+fn one_edit(a: &str, b: &str) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    if a.len().abs_diff(b.len()) > 1 {
+        return false;
+    }
+    let lead = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    if lead == a.len() && lead == b.len() {
+        return false;
+    }
+    let (ra, rb) = (&a[lead..], &b[lead..]);
+    match ra.len().cmp(&rb.len()) {
+        std::cmp::Ordering::Equal => {
+            ra[1..] == rb[1..]
+                || (ra.len() >= 2 && ra[0] == rb[1] && ra[1] == rb[0] && ra[2..] == rb[2..])
+        }
+        std::cmp::Ordering::Greater => ra[1..] == rb[..],
+        std::cmp::Ordering::Less => ra[..] == rb[1..],
+    }
+}
+
+/// Whether two names are the same word spelled differently, and how.
+/// Needs no embedding, so it always applies.
+fn variant(a: &str, b: &str) -> Option<Reason> {
+    let (ka, kb) = (key(a), key(b));
+    if ka == kb {
+        return Some(Reason::Spelling);
+    }
+    if singulars(&ka).contains(&kb) || singulars(&kb).contains(&ka) {
+        return Some(Reason::Plural);
+    }
+    let long_enough = ka.chars().count().min(kb.chars().count()) >= 5;
+    let digits = ka.chars().chain(kb.chars()).any(|c| c.is_ascii_digit());
+    if long_enough && !digits && one_edit(&ka, &kb) && !siblings(&ka, &kb) {
+        return Some(Reason::Typo);
+    }
+    None
+}
+
+/// The names differ only by two terms of one sibling set.
+fn siblings(ka: &str, kb: &str) -> bool {
+    SIBLINGS.iter().any(|set| {
+        set.iter().any(|x| {
+            ka.contains(x)
+                && set.iter().any(|y| {
+                    x != y && kb.contains(y) && ka.replacen(x, "", 1) == kb.replacen(y, "", 1)
+                })
+        })
+    })
+}
+
+/// A meaning match that is not a synonym: the names differ by a whole
+/// word, by sibling terms, or by a general term.
+fn not_synonyms(a: &str, b: &str) -> bool {
+    let (ka, kb) = (key(a), key(b));
+    if siblings(&ka, &kb) {
+        return true;
+    }
+    if GENERAL.contains(&ka.as_str()) || GENERAL.contains(&kb.as_str()) {
+        return true;
+    }
+    let (wa, wb) = (words(a), words(b));
+    if wa.len() < 2 && wb.len() < 2 {
+        return false;
+    }
+    // Words with a spelling variant on the other side do not count.
+    let left = |x: &[String], y: &[String]| {
+        x.iter()
+            .any(|w| !y.iter().any(|v| variant(w, v).is_some() || w == v))
+    };
+    left(&wa, &wb) && left(&wb, &wa)
 }
 
 /// Union-find over indexes.
@@ -133,18 +268,15 @@ pub fn suggest(
     // Each tag's strongest link: (other, score, reason).
     let mut links: Vec<(usize, usize, f32, Reason)> = Vec::new();
 
-    let by_key: HashMap<String, usize> = tags
-        .iter()
-        .enumerate()
-        .map(|(i, t)| (key(&t.name), i))
-        .collect();
-    for (i, t) in tags.iter().enumerate() {
-        if let Some(s) = singular(&key(&t.name))
-            && let Some(&j) = by_key.get(&s)
-            && j != i
-            && !distinct(t, &tags[j])
-        {
-            links.push((i, j, 1.0, Reason::Plural));
+    let mut lexical: HashSet<(usize, usize)> = HashSet::new();
+    for i in 0..n {
+        for j in i + 1..n {
+            if let Some(r) = variant(&tags[i].name, &tags[j].name)
+                && !distinct(&tags[i], &tags[j])
+            {
+                lexical.insert((i, j));
+                links.push((i, j, if r == Reason::Typo { 0.95 } else { 1.0 }, r));
+            }
         }
     }
     for i in 0..n {
@@ -154,7 +286,9 @@ pub fn suggest(
             let s: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
             if s >= p.threshold
                 && !distinct(&tags[i], &tags[j])
+                && !lexical.contains(&(i, j))
                 && !narrower(&tags[i].name, &tags[j].name)
+                && !not_synonyms(&tags[i].name, &tags[j].name)
             {
                 links.push((i, j, s, Reason::Similar));
             }
@@ -291,5 +425,83 @@ mod tests {
             1,
             "a high threshold keeps only the plural"
         );
+    }
+
+    fn names(list: &[&str]) -> Vec<Tag> {
+        // Every name gets the same vector, as the embedder would for
+        // close pairs, so only the rules decide.
+        list.iter()
+            .enumerate()
+            .map(|(i, n)| t(i as i64 + 1, n, 5, Some([1.0, 0.0])))
+            .collect()
+    }
+
+    fn run(list: &[&str]) -> Vec<Group> {
+        suggest(
+            &names(list),
+            &HashMap::new(),
+            &HashSet::new(),
+            Params::default(),
+        )
+    }
+
+    #[test]
+    fn pairs_that_differ_by_a_meaning_are_not_suggested() {
+        for (a, b) in [
+            ("thick_thighs", "smooth_thighs"),
+            ("small_breasts", "medium_breasts"),
+            ("anime_character", "cartoon_character"),
+            ("stepdaughter", "stepmother"),
+            ("high_schooler", "middle_schooler"),
+            ("bath", "shower"),
+            ("suicidal", "suicide"),
+            ("hairy", "shaved"),
+            ("dog", "animal"),
+            ("pet", "animal"),
+        ] {
+            assert!(run(&[a, b]).is_empty(), "{a} / {b}");
+        }
+    }
+
+    #[test]
+    fn spelling_variants_come_with_their_reason() {
+        for (a, b, why) in [
+            ("scifi", "sci-fi", Reason::Spelling),
+            ("cat girl", "catgirl", Reason::Spelling),
+            ("Elf", "elves", Reason::Plural),
+            ("elves", "elf", Reason::Plural),
+            ("vampire", "vampyre", Reason::Typo),
+            ("tsundere", "tsunedre", Reason::Typo),
+        ] {
+            let g = run(&[a, b]);
+            assert_eq!(g.len(), 1, "{a} / {b}");
+            assert_eq!(g[0].members[0].reason, why, "{a} / {b}");
+        }
+    }
+
+    #[test]
+    fn variants_ignore_the_threshold_and_vectors() {
+        let tags = [t(1, "scifi", 9, None), t(2, "sci-fi", 2, None)];
+        let g = suggest(
+            &tags,
+            &HashMap::new(),
+            &HashSet::new(),
+            Params {
+                threshold: 1.0,
+                ..Params::default()
+            },
+        );
+        assert_eq!(g.len(), 1);
+    }
+
+    #[test]
+    fn real_synonyms_still_come_through_by_meaning() {
+        for (a, b) in [
+            ("loving", "love"),
+            ("beautiful", "pretty"),
+            ("livestreamer", "livestream"),
+        ] {
+            assert_eq!(run(&[a, b]).len(), 1, "{a} / {b}");
+        }
     }
 }

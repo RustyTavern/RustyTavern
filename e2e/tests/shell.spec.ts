@@ -4,6 +4,7 @@
 // Runs at desktop width and on a phone (playwright.config.ts).
 
 import { createServer, request, type Server } from 'node:http';
+import type { Socket } from 'node:net';
 import { expect, test, type Page } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
@@ -74,6 +75,7 @@ test('no reconnect banner on load while the server is up', async ({ page }) => {
 // every load. This proxy does the same.
 test('no reconnect banner behind a proxy that holds responses until body bytes', async ({ page }) => {
   const target = new URL(env.server.url);
+  const sockets = new Set<Socket>();
   const proxy: Server = createServer((req, res) => {
     const up = request({ host: target.hostname, port: target.port, path: req.url, method: req.method, headers: req.headers }, (r) => {
       if (!req.url?.startsWith('/api/events')) {
@@ -90,10 +92,22 @@ test('no reconnect banner behind a proxy that holds responses until body bytes',
         res.write(chunk);
       });
       r.on('end', () => res.end());
+      r.on('error', () => res.destroy());
     });
+    // A page that reloads or closes aborts its requests mid-flight. Every
+    // stream here needs an error handler or the abort ends the test process.
+    up.on('error', () => res.destroy());
+    req.on('error', () => up.destroy());
+    res.on('error', () => up.destroy());
     req.pipe(up);
     res.on('close', () => up.destroy());
   });
+  proxy.on('connection', (socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('error', () => socket.destroy());
+  });
+  proxy.on('clientError', (_err, socket) => socket.destroy());
   await new Promise<void>((ok) => proxy.listen(0, '127.0.0.1', ok));
   try {
     const port = (proxy.address() as { port: number }).port;
@@ -110,15 +124,15 @@ test('no reconnect banner behind a proxy that holds responses until body bytes',
     // stream by itself. Later loads have nothing to say.
     await page.goto(`http://127.0.0.1:${port}`);
     await expect(page.locator('.list .row').first()).toBeAttached();
-    await page.waitForTimeout(1500);
-    await page.evaluate(() => ((window as unknown as { bannerSeen: boolean }).bannerSeen = false));
+    // The init script resets the flag on the reload, so no pause is needed.
     await page.reload();
     await expect(page.locator('.list .row').first()).toBeAttached();
     await page.waitForTimeout(5000);
     expect(await page.evaluate(() => (window as unknown as { bannerSeen: boolean }).bannerSeen)).toBe(false);
   } finally {
-    proxy.closeAllConnections();
-    proxy.close();
+    // Close our sockets and wait, so none outlives the test.
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>((done) => proxy.close(() => done()));
   }
 });
 

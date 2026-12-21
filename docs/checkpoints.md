@@ -28,7 +28,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 ## Tags
 
 - [ ] Imported Tag Merger rules are applied: tags merged there show merged here.
-- [ ] Suggestions on the real tag set are mostly right; note the share accepted out of the first 50 reviewed.
+- [ ] Suggestions on the real tag set are mostly right; review the first 50 suggestions, accepting the right ones and rejecting the wrong ones, and note how many of the 50 you accepted (for example 41 of 50). Most accepted means the suggestions are good.
 - [ ] A merge or delete of a widely used tag takes a snapshot first and can be undone from it.
 
 ## Sources and updates

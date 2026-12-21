@@ -25,7 +25,7 @@
 
 <!-- Shown over the app when a session ends, so nothing open is lost. -->
 <div class={['backdrop', { over: !!app.me }]}>
-  <form onsubmit={submit}>
+  <form data-credential onsubmit={submit}>
     <h1>RustyTavern</h1><!-- i18n-ignore: product name -->
     {#if app.loginNote}<p class="error" role="alert">{app.loginNote}</p>{/if}
     {#if app.me}<p class="muted">{t('shell.login.sessionEnded')}</p>{/if}
