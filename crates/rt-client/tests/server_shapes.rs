@@ -149,6 +149,7 @@ fn generation_view_parses() {
         summary_left: None,
         summary_rev: None,
         draft: None,
+        catch_up: None,
         user_id: 1,
     };
     let c: api::Generation = round_trip(&g);
@@ -162,12 +163,19 @@ fn generation_view_parses() {
         summary_left: Some(2),
         summary_rev: Some(1),
         draft: Some(rt_store::generations::Draft::Open),
+        catch_up: Some(rt_store::generations::CatchUp {
+            chunk: 2,
+            done: 5,
+            total: 9,
+        }),
         ..g
     };
     let c: api::Generation = round_trip(&s);
     assert_eq!(c.kind, api::GenerateKind::Summary);
     assert_eq!(c.draft, Some(api::DraftStatus::Open));
     assert_eq!((c.summary_to, c.summary_left), (Some(7), Some(2)));
+    let p = c.catch_up.unwrap();
+    assert_eq!((p.chunk, p.done, p.total), (2, 5, 9));
 }
 
 #[test]

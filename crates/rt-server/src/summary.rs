@@ -12,6 +12,12 @@
 //! it, and leaves a draft the user edits, accepts or discards. Settings:
 //! `summary_prompt` (the instructions), `summary_connection` (a connection
 //! id to use instead of the chat's) and `summary_max_tokens`.
+//!
+//! A catch-up (MEM-05) covers a chat too long for one request: the first
+//! job takes as many messages as fit, and each job that finishes with
+//! messages left queues the next behind any reply (see
+//! `generations::finish`). Every chunk reads the text of the one before as
+//! the summary so far, and only the last one opens a draft for review.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -190,6 +196,10 @@ pub struct GenerateBody {
     pub base_rev: i64,
     /// The last message to cover; the newest message by default.
     pub to_message_id: Option<i64>,
+    /// Keep going in chunks until every message up to the target is
+    /// covered, instead of stopping at what fits in one request.
+    #[serde(default)]
+    pub catch_up: bool,
 }
 
 /// `POST /api/chats/{id}/summary/generate`: queue a job that brings the
@@ -227,8 +237,12 @@ pub async fn generate(
                         .into(),
                 ));
             }
+            let catch_up = b.catch_up.then(|| CatchUpStart {
+                total: pending.messages.len() as i64,
+                rev: pending.base_rev,
+            });
             // Asked for by the user, so it waits like a reply.
-            let g = queue_job(tx, uid, chat_id, pending.to, 0, None)?;
+            let g = queue_job(tx, uid, chat_id, pending.to, 0, None, catch_up)?;
             let rev = g.rev;
             Ok((g, Some(rev)))
         },
@@ -236,6 +250,13 @@ pub async fn generate(
     .await;
     state.engine.wake();
     result
+}
+
+/// The first chunk of a catch-up: how many messages it sets out to cover
+/// and the summary revision it builds on.
+struct CatchUpStart {
+    total: i64,
+    rev: i64,
 }
 
 /// Queues a summary job covering up to message `to`. `auto` is set for an
@@ -247,6 +268,7 @@ fn queue_job(
     to: i64,
     priority: i64,
     auto: Option<bool>,
+    catch_up: Option<CatchUpStart>,
 ) -> Result<GenView, rt_store::StoreError> {
     let scopes = crate::chat_connection::chat_scopes(tx, uid, chat_id, None)?;
     let resolved = settings::resolve(tx, uid, &scopes)?;
@@ -266,6 +288,13 @@ fn queue_job(
     if let Some(save) = auto {
         request["summary_auto"] = json!(true);
         request["summary_auto_save"] = json!(save);
+    }
+    if let Some(c) = catch_up {
+        request["summary_catch_up"] = json!(true);
+        request["summary_catch_up_total"] = json!(c.total);
+        request["summary_catch_up_rev"] = json!(c.rev);
+        request["summary_chunk"] = json!(1);
+        request["summary_done"] = json!(0);
     }
     gens::enqueue(
         tx,
@@ -350,6 +379,7 @@ pub(crate) fn auto_one(
         pending.to,
         gens::BACKGROUND_PRIORITY,
         Some(save),
+        None,
     )
     .map(Some)
 }
@@ -440,13 +470,15 @@ pub fn spawn_auto(state: AppState) -> tokio::task::JoinHandle<()> {
 pub(crate) async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
     let gc = g.clone();
     let to = g.request.get("summary_to").and_then(Value::as_i64);
-    let (conn_view, user, pending, char_name, user_name) = state
+    let from = gens::catch_up_from(g);
+    let (conn_view, user, mut pending, prev, char_name, user_name) = state
         .store
         .read(move |c| {
             let conn_view = connections::get(c, gc.user_id, gc.connection_id)?;
             let user = users::by_id(c, gc.user_id)?
                 .ok_or_else(|| rt_store::StoreError::NotFound(format!("User {}", gc.user_id)))?;
             let pending = memory::pending(c, gc.user_id, gc.chat_id, to)?;
+            let prev = from.map(|id| gens::get(c, gc.user_id, id)).transpose()?;
             let char_name = rt_store::conversation::members(c, gc.chat_id)?
                 .into_iter()
                 .find(|m| m.left_at_message_id.is_none())
@@ -454,9 +486,29 @@ pub(crate) async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
                 .unwrap_or_default();
             let user_name = personas::for_chat(c, gc.user_id, gc.chat_id)?
                 .map_or(personas::FALLBACK_NAME.to_string(), |p| p.name);
-            Ok((conn_view, user, pending, char_name, user_name))
+            Ok((conn_view, user, pending, prev, char_name, user_name))
         })
         .await?;
+    let mut current = pending.summary.as_ref().map(|s| s.content.clone());
+    if g.catch_up.is_some() {
+        let start = g.request.get("summary_catch_up_rev").and_then(Value::as_i64);
+        if start != Some(pending.base_rev) {
+            return Err(ApiError::bad_request(
+                "The summary was changed while the catch-up ran, so the catch-up stopped. Discard what it wrote, then Summarize again to continue from the changed summary.",
+            ));
+        }
+    }
+    if let Some(prev) = prev {
+        // Pick up after the last finished chunk, from its text.
+        let after = prev.summary_to.and_then(|t| pending.messages.iter().position(|m| m.id == t));
+        let Some(after) = after else {
+            return Err(ApiError::bad_request(
+                "A message the catch-up had reached was deleted or hidden, so it stopped. The finished part waits for review; accept it, then Summarize again.",
+            ));
+        };
+        pending.messages.drain(..=after);
+        current = Some(prev.output.clone());
+    }
     if pending.messages.is_empty() {
         return Err(ApiError::bad_request(
             "There is nothing new to summarize: the summary already covers every message up to the chosen one.",
@@ -511,7 +563,7 @@ pub(crate) async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
             instructions,
             char_name: &char_name,
             user_name: &user_name,
-            current: pending.summary.as_ref().map(|s| s.content.as_str()),
+            current: current.as_deref(),
             lines: &lines,
             context_length: context_length as usize,
             max_tokens: max_tokens as usize,

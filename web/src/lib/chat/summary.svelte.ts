@@ -221,9 +221,12 @@ export class SummaryState {
     }
   }
 
-  /** Writes the summary up to `to`, or to the newest message. */
+  /**
+   * Writes the summary up to `to`, or to the newest message. A chat too long
+   * for one request is caught up in chunks, each waiting behind replies.
+   */
   async summarize(to?: number): Promise<void> {
-    const body: GenerateSummary = { op_id: newOpId(), base_rev: this.summary?.rev ?? 0 };
+    const body: GenerateSummary = { op_id: newOpId(), base_rev: this.summary?.rev ?? 0, catch_up: true };
     if (to !== undefined) body.to_message_id = to;
     this.error = null;
     try {

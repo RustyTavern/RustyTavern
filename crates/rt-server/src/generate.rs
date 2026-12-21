@@ -1462,6 +1462,7 @@ pub async fn preview(
                 summary_left: None,
                 summary_rev: None,
                 draft: None,
+                catch_up: None,
                 user_id: uid,
             })
         })
@@ -1625,6 +1626,13 @@ pub async fn cancel(
     Json(b): Json<CancelBody>,
 ) -> ApiResult<Json<Value>> {
     let uid = user.id;
+    // Stop on a catch-up chunk that just handed over stops the run: the
+    // tab may not have seen the next chunk yet.
+    let id = state
+        .store
+        .read(move |c| gens::catch_up_successor(c, uid, id))
+        .await?
+        .unwrap_or(id);
     // A running job is stopped by its task, which aborts the backend and
     // saves the partial text; a queued one is ended here.
     if state.engine.cancel(id) {

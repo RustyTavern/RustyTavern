@@ -123,6 +123,10 @@
     {#if job && working}
       <section class="job" aria-live="polite">
         <p class="muted">{job.status === 'queued' ? t('summary.queued') : t('summary.writing')}</p>
+        {#if job.catch_up && job.catch_up.total > 0}
+          <p class="muted" data-testid="summary-progress">{t('summary.catchUp.progress', { done: job.catch_up.done, left: job.catch_up.total - job.catch_up.done, part: job.catch_up.chunk })}</p>
+          <progress max={job.catch_up.total} value={job.catch_up.done}></progress>
+        {/if}
         {#if job.output}<pre class="stream">{job.output}</pre>{/if}
         <div class="row"><button onclick={() => run(() => sum.stop())}>{t('summary.stop')}</button></div>
       </section>
@@ -130,8 +134,10 @@
       <section class="job">
         <h3>{t('summary.draft')}</h3>
         {#if job.status === 'cancelled'}<p class="muted">{t('summary.stopped')}</p>{/if}
-        {#if job.status === 'error' && job.error}<p class="error">{t('summary.failed', { error: job.error })}</p>{/if}
-        {#if job.summary_left}<p class="muted">{t('summary.left', { count: job.summary_left })}</p>{/if}
+        {#if job.error}<p class="error">{t('summary.failed', { error: job.error })}</p>{/if}
+        {#if job.catch_up && job.catch_up.done < job.catch_up.total}
+          <p class="muted" data-testid="summary-progress">{t('summary.catchUp.stopped', { done: job.catch_up.done, total: job.catch_up.total })}</p>
+        {:else if job.summary_left}<p class="muted">{t('summary.left', { count: job.summary_left })}</p>{/if}
         <p class="muted">{t('summary.draftHint')}</p>
         <textarea rows="8" aria-label={t('summary.draftLabel')} bind:value={draftText} onchange={() => sum.editDraft(draftText).catch(() => undefined)}></textarea>
         <div class="row">
@@ -282,6 +288,7 @@
   .error { color: var(--danger); }
   .warn { color: var(--quote); }
   .stream { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg-2); border-radius: 6px; padding: 8px; font: inherit; max-height: 40vh; overflow: auto; }
+  progress { width: 100%; }
   .conflict { border: 1px solid var(--accent); border-radius: 8px; padding: 8px; display: grid; gap: 6px; }
   .versions { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
   .versions li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; }

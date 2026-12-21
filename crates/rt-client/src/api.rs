@@ -937,6 +937,11 @@ pub struct GenerateSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub to_message_id: Option<i64>,
+    /// Keep going in chunks until every message up to the target is
+    /// covered; each chunk waits behind chat replies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub catch_up: Option<bool>,
 }
 
 /// `GET /api/chats/{id}/summary/draft`
@@ -1410,6 +1415,20 @@ pub struct Generation {
     pub summary_rev: Option<i64>,
     /// Summary jobs: the draft left for review.
     pub draft: Option<DraftStatus>,
+    /// Catch-up jobs: how far the chunked run has come.
+    pub catch_up: Option<SummaryCatchUp>,
+}
+
+/// Progress of a summary catch-up, which covers a long chat in ordered
+/// chunks, each building on the text of the one before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SummaryCatchUp {
+    /// Which chunk this job is, from 1.
+    pub chunk: i64,
+    /// Messages covered by finished chunks.
+    pub done: i64,
+    /// Messages the run set out to cover.
+    pub total: i64,
 }
 
 /// Where a summary job's draft stands.
