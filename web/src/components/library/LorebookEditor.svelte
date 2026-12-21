@@ -2,6 +2,7 @@
 <!-- The lorebook embedded in a card. Fields this editor does not show are
      kept as they are, so a card from another app round-trips unchanged. -->
 <script lang="ts">
+  import Select from '../ui/Select.svelte';
   import ExpandBox from '../ui/ExpandBox.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { t } from '../../lib/i18n/index.svelte';
@@ -97,10 +98,11 @@
         <label>{t('library.lorebook.order')} <input type="number" value={Number(entry.insertion_order) || 0} onchange={(e) => set(i, { insertion_order: Number(e.currentTarget.value) || 0 })} /></label>
         <label>
           {t('library.lorebook.place')}
-          <select value={entry.position === 'after_char' ? 'after_char' : 'before_char'} onchange={(e) => set(i, { position: e.currentTarget.value })}>
-            <option value="before_char">{t('library.lorebook.before')}</option>
-            <option value="after_char">{t('library.lorebook.after')}</option>
-          </select>
+          <Select
+            value={entry.position === 'after_char' ? 'after_char' : 'before_char'}
+            options={[{ value: 'before_char', label: t('library.lorebook.before') }, { value: 'after_char', label: t('library.lorebook.after') }]}
+            onchange={(v) => set(i, { position: v })}
+          />
         </label>
         <label><input type="checkbox" checked={entry.case_sensitive === true} onchange={(e) => set(i, { case_sensitive: e.currentTarget.checked })} /> {t('library.lorebook.matchCase')}</label>
       </div>

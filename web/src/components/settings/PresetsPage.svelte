@@ -5,6 +5,7 @@
      sections, switched a section at a time and reordered by drag (mouse or
      touch) or with the arrow buttons. -->
 <script lang="ts">
+  import Select from '../ui/Select.svelte';
   import ExpandBox from '../ui/ExpandBox.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
@@ -316,10 +317,7 @@
     {#if app.stEnabled}
       <label class="kind">
         <span class="small">{t('settings.presets.kindLabel')}</span>
-        <select bind:value={importKind}>
-          <option value="">{t('settings.presets.detect')}</option>
-          {#each KINDS as k (k)}<option value={k}>{kindLabel(k)}</option>{/each}
-        </select>
+        <Select value={importKind} options={[{ value: '', label: t('settings.presets.detect') }, ...KINDS.map((k) => ({ value: k, label: kindLabel(k) }))]} onchange={(v) => (importKind = v)} />
       </label>
       <button type="button" onclick={() => fileInput?.click()}>{t('settings.presets.importFile')}</button>
       <input bind:this={fileInput} class="hidden" type="file" accept=".json,application/json" data-testid="preset-file" onchange={(e) => importFile(e.currentTarget.files?.[0])} />
@@ -432,7 +430,7 @@
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
   .grow { flex: 1; min-width: 0; }
   label { display: grid; gap: 3px; }
-  .kind select { min-width: 150px; }
+  .kind :global(.select) { min-width: 150px; }
   .hidden { display: none; }
   .small { font-size: 12px; }
   .mono { font-family: ui-monospace, monospace; }

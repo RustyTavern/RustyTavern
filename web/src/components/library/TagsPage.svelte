@@ -3,6 +3,7 @@
      and delete go to the trash and leave a rule that later imports follow;
      the rules are listed at the bottom and can be removed. -->
 <script lang="ts">
+  import Select from '../ui/Select.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
@@ -176,9 +177,12 @@
         {#if pickedTags.length > 1}
           <label class="small">
             {t('tags.page.mergeInto')}
-            <select value={String(target)} onchange={(e) => (into = Number(e.currentTarget.value))} aria-label={t('tags.page.keepTag')}>
-              {#each pickedTags as x (x.id)}<option value={String(x.id)}>{x.name} ({counts.get(x.id) ?? 0})</option>{/each}
-            </select>
+            <Select
+              value={String(target)}
+              label={t('tags.page.keepTag')}
+              options={pickedTags.map((x) => ({ value: String(x.id), label: `${x.name} (${counts.get(x.id) ?? 0})` }))}
+              onchange={(v) => (into = Number(v))}
+            />
           </label>
           <button onclick={merge} disabled={busy}>{t('tags.page.merge')}</button>
         {/if}

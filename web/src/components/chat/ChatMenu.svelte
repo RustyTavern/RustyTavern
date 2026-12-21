@@ -2,6 +2,7 @@
 <!-- The chat's own menu: rename, copy, branches, and who you speak as here
      (CHAT-05, CHAT-03, CHAT-06). -->
 <script lang="ts">
+  import Select from '../ui/Select.svelte';
   import { askConfirm, askText } from '../../lib/ui/dialog.svelte';
   import { closable } from '../../lib/ui/back.svelte';
   import { app, errText } from '../../lib/app.svelte';
@@ -83,10 +84,15 @@
 {#if personas.length > 0}
   <label class="persona" title={t('chat.persona.hint')}>
     <span class="muted">{t('chat.persona.as')}</span>
-    <select value={chosen === null ? '' : String(chosen)} onchange={(e) => setPersona(e.currentTarget.value)} aria-label={t('chat.persona.label')}>
-      <option value="">{current && chosen === null ? t('chat.persona.defaultNamed', { name: current.name }) : t('chat.persona.default')}</option>
-      {#each personas as p (p.id)}<option value={String(p.id)}>{p.name}</option>{/each}
-    </select>
+    <Select
+      value={chosen === null ? '' : String(chosen)}
+      label={t('chat.persona.label')}
+      options={[
+        { value: '', label: current && chosen === null ? t('chat.persona.defaultNamed', { name: current.name }) : t('chat.persona.default') },
+        ...personas.map((p) => ({ value: String(p.id), label: p.name }))
+      ]}
+      onchange={setPersona}
+    />
   </label>
 {/if}
 {#if tweaks}
@@ -114,7 +120,7 @@
 
 <style>
   .persona { display: flex; gap: 4px; align-items: center; font-size: 12px; }
-  .persona select { max-width: 140px; font-size: 12px; }
+  .persona :global(.select) { max-width: 140px; font-size: 12px; }
   .wrap { position: relative; }
   .tweak { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--accent); background: none; color: var(--accent); }
   .menu { position: absolute; right: 0; top: 100%; z-index: 10; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 4px; display: grid; min-width: 150px; }

@@ -39,6 +39,5 @@ The second command builds `rustytavern-servo` (a first build takes a long time; 
 
 ## Known limits
 
-- In the Servo window, `<select>` pickers use a native menu on Windows only; on macOS and Linux they do not open yet. The web UI should use its own dropdown component.
 - `window.prompt()` returns `null` in the Servo window. `alert()` and `confirm()` use native message boxes, and file inputs use the native file picker.
 - Only Windows has been run so far. The release workflow builds macOS and Linux; they need a manual check before each release.
