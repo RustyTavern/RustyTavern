@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+// GUI subsystem on Windows: Explorer opens no console window. console.rs
+// attaches to the parent terminal when there is one.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use std::io::{BufRead, IsTerminal};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -13,10 +17,11 @@ use rt_server::tls::{self, TlsListener};
 use rt_server::{AppState, router};
 use rt_store::users::{self, Role};
 use rt_store::{Durability, Store};
-use tracing_subscriber::EnvFilter;
 
+mod console;
 #[cfg(feature = "desktop")]
 mod desktop;
+mod logging;
 
 /// RustyTavern: the server, and a desktop window onto it. With --headless (or
 /// in a build without the desktop window) it runs the server only.
@@ -119,13 +124,14 @@ enum UserCommand {
 }
 
 fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .init();
-
+    let has_terminal = console::attach_parent();
     let args = Args::parse();
+    // A window launch has no console to read, so it also keeps a log file.
+    logging::init(
+        &args.data_dir,
+        has_terminal,
+        args.command.is_none() && !args.headless,
+    );
     // Built by hand rather than with #[tokio::main]: the desktop window needs
     // the main thread (macOS allows windows nowhere else), so the server runs
     // on the runtime's worker threads.
