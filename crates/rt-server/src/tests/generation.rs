@@ -2385,3 +2385,146 @@ async fn a_regex_script_past_its_bound_is_skipped_and_recorded() {
 }
 
 mod locks;
+
+fn png_bytes(w: u32, h: u32) -> Vec<u8> {
+    let img = image::RgbImage::from_pixel(w, h, image::Rgb([10, 120, 200]));
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(img)
+        .write_to(&mut out, image::ImageFormat::Png)
+        .unwrap();
+    out.into_inner()
+}
+
+impl<F> Gen<F> {
+    async fn attach(&self, bytes: Vec<u8>) -> (StatusCode, Value) {
+        let req = Request::post("/api/attachments")
+            .header(CSRF_HEADER, "1")
+            .body(Body::from(bytes))
+            .unwrap();
+        let (s, _, j) = send(&self.h.app, req).await;
+        (s, j)
+    }
+
+    async fn say_with(&self, op: &str, text: &str, images: Value) -> (StatusCode, Value) {
+        let (s, _, j) = send(
+            &self.h.app,
+            post_local(
+                &format!("/api/chats/{}/messages", self.chat),
+                json!({"op_id": op, "text": text, "images": images}),
+            ),
+        )
+        .await;
+        (s, j)
+    }
+}
+
+#[tokio::test]
+async fn attached_images_reach_a_vision_model() {
+    let fake = FakeKobold::start_vision(&["A", " cat."], Duration::from_millis(1)).await;
+    let url = fake.url();
+    let g = setup_at(fake, &url, json!({})).await;
+
+    let png = png_bytes(64, 48);
+    let (s, att) = g.attach(png.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{att}");
+    let hash = att["hash"].as_str().unwrap().to_string();
+    assert_eq!(hash, blake3::hash(&png).to_hex().to_string());
+    assert_eq!(
+        (att["width"].as_i64(), att["height"].as_i64()),
+        (Some(64), Some(48))
+    );
+    // The same file again is the same attachment, stored once.
+    assert_eq!(g.attach(png).await.1["hash"], hash);
+    // Only images, with a message that says so.
+    let (s, j) = g.attach(b"plain text".to_vec()).await;
+    assert_eq!(s, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(j["details"]["variant"], "attachment_type", "{j}");
+
+    // A hash the user never uploaded is refused.
+    let (s, _) = g
+        .say_with("op-img-bad01", "x", json!(["00".repeat(32)]))
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let (s, j) = g
+        .say_with("op-img-say01", "What is this?", json!([hash]))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let msg = &j["message"];
+    assert_eq!(msg["parts"][1], json!({"kind": "image", "content": hash}));
+    let user_msg = msg["id"].as_i64().unwrap();
+
+    // A thumbnail, never the original, for the chat.
+    let res =
+        g.h.app
+            .clone()
+            .oneshot(get(&format!("/api/images/{hash}/medium"), None))
+            .await
+            .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let (_, j) = g.generate("op-img-gen01", json!({"kind": "new"})).await;
+    let id = j["id"].as_i64().unwrap();
+    assert_eq!(g.finished(id).await["status"], "done");
+    let sent = &g.fake.requests()[0];
+    assert_eq!(sent["images"].as_array().unwrap().len(), 1, "{sent}");
+    let prompt = sent["prompt"].as_str().unwrap();
+    assert!(
+        prompt.contains("What is this?\n(Attached Image 1)"),
+        "{prompt}"
+    );
+    assert!(!prompt.contains('\u{FFFC}'), "{prompt}");
+    // The stored request names the image instead of holding its bytes.
+    let (_, _, stored) = send(
+        &g.h.app,
+        get(&format!("/api/generations/{id}/request"), None),
+    )
+    .await;
+    let noted = stored["request"]["body"]["images"][0]
+        .as_str()
+        .unwrap_or_default();
+    assert!(noted.contains("base64 bytes"), "{stored}");
+
+    // A swipe sends it again, and an edit of the text keeps it.
+    let (_, j) = g.generate("op-img-gen02", json!({"kind": "swipe"})).await;
+    g.finished(j["id"].as_i64().unwrap()).await;
+    assert_eq!(g.fake.requests()[1]["images"].as_array().unwrap().len(), 1);
+    let rev = g.message(user_msg).await["rev"].as_i64().unwrap();
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/messages/{user_msg}/edit"),
+            json!({"op_id": "op-img-edit1", "base_rev": rev, "text": "And this?"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let parts = g.message(user_msg).await["parts"].clone();
+    assert!(
+        parts
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["kind"] == "image"),
+        "{parts}"
+    );
+}
+
+#[tokio::test]
+async fn models_without_vision_get_the_text_only() {
+    let g = setup(&["Ok."], 1).await;
+    let (_, att) = g.attach(png_bytes(8, 8)).await;
+    let (s, _) = g
+        .say_with("op-img-say02", "Look", json!([att["hash"]]))
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, j) = g.generate("op-img-gen03", json!({"kind": "new"})).await;
+    g.finished(j["id"].as_i64().unwrap()).await;
+    let sent = &g.fake.requests()[0];
+    assert!(sent.get("images").is_none(), "{sent}");
+    let prompt = sent["prompt"].as_str().unwrap();
+    assert!(
+        prompt.contains("You: Look") && !prompt.contains("Attached"),
+        "{prompt}"
+    );
+}

@@ -8,11 +8,15 @@
   import { queue } from '../../lib/chat/generation.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import LiveTextarea from './LiveTextarea.svelte';
+  import IconButton from '../ui/IconButton.svelte';
+  import { checkImage, imageFiles, MAX_IMAGES, thumbUrl, uploadImage, IMAGE_TYPES } from '../../lib/chat/attachments';
+  import { errText } from '../../lib/app.svelte';
 
   interface Props {
     chatId: number;
     draftKey: string;
-    onsend: (text: string) => void;
+    /** Sends the text and the hashes of the attached images. */
+    onsend: (text: string, images: string[]) => void;
     ongenerate: (kind: 'new' | 'continue' | 'impersonate') => void;
     onstop: () => void;
     oninspect: () => void;
@@ -24,8 +28,10 @@
     busy?: boolean;
     /** An arrow key in the empty box; true when the chat used it. */
     onarrow?: (key: 'up' | 'left' | 'right') => boolean;
+    /** The connection that will reply, when its model cannot see images. */
+    blindModel?: string | null;
   }
-  let { chatId, draftKey, onsend, ongenerate, onstop, oninspect, oncommand, onquickreplies, busy = false, onarrow }: Props = $props();
+  let { chatId, draftKey, onsend, ongenerate, onstop, oninspect, oncommand, onquickreplies, busy = false, onarrow, blindModel = null }: Props = $props();
 
   let text = $state('');
   let restored = $state(false);
@@ -103,8 +109,63 @@
 
   let box: LiveTextarea | undefined = $state();
 
+  // ---- image attachments (MED-01) ------------------------------------------
+
+  /** Uploaded images waiting to go with the next message. */
+  let images = $state<string[]>([]);
+  let uploading = $state(0);
+  let attachError = $state<string | null>(null);
+  let picker: HTMLInputElement | undefined = $state();
+
+  /** Uploads images picked, pasted or dropped. Other files are refused with a reason. */
+  export async function addFiles(files: File[]) {
+    attachError = null;
+    for (const file of files) {
+      const why = checkImage(file);
+      if (why) {
+        attachError = why;
+        continue;
+      }
+      if (images.length + uploading >= MAX_IMAGES) {
+        attachError = t('chat.attach.tooMany', { max: String(MAX_IMAGES) });
+        break;
+      }
+      uploading++;
+      try {
+        const a = await uploadImage(file);
+        if (!images.includes(a.hash)) images.push(a.hash);
+      } catch (e) {
+        attachError = errText(e);
+      } finally {
+        uploading--;
+      }
+    }
+  }
+
+  function pickedFiles(e: Event & { currentTarget: HTMLInputElement }) {
+    const files = Array.from(e.currentTarget.files ?? []);
+    e.currentTarget.value = '';
+    void addFiles(files);
+  }
+
+  function paste(e: ClipboardEvent) {
+    const files = imageFiles(e.clipboardData?.files);
+    if (!files.length) return;
+    e.preventDefault();
+    void addFiles(files);
+  }
+
   function send() {
     const line = text.trim();
+    if (uploading) return;
+    if (images.length && !isCommand(line)) {
+      onsend(line, images);
+      images = [];
+      attachError = null;
+      text = '';
+      clearDraft(draftKey);
+      return;
+    }
     if (!line) {
       if (busy) return;
       ongenerate('new');
@@ -115,7 +176,7 @@
       void run(line);
       return;
     }
-    onsend(line);
+    onsend(line, []);
     text = '';
     clearDraft(draftKey);
   }
@@ -164,7 +225,22 @@
     <button class="icon" aria-label={t('common.action.dismiss')} onclick={() => (commandError = null)}>✕</button>
   </div>
 {/if}
-<div class="composer">
+{#if images.length || uploading || attachError}
+  <div class="attached">
+    {#each images as h, i (h)}
+      <div class="thumb">
+        <img src={thumbUrl(h)} alt={t('chat.attach.image', { n: String(i + 1) })} />
+        <button class="icon remove" aria-label={t('chat.attach.remove', { n: String(i + 1) })} onclick={() => images.splice(i, 1)}>✕</button>
+      </div>
+    {/each}
+    {#if uploading}<span class="muted small" role="status">{t('chat.attach.uploading')}</span>{/if}
+    {#if attachError}<span class="error small" role="alert">{attachError}</span>{/if}
+    {#if images.length && blindModel}
+      <p class="muted small blind" title={t('chat.attach.noVisionHint', { checkAgain: t('settings.connections.checkAgain') })}>{t('chat.attach.noVision', { name: blindModel })}</p>
+    {/if}
+  </div>
+{/if}
+<div class="composer" onpaste={paste}>
   {#if listed}
     <ul class="commands" role="listbox" aria-label={t('chat.composer.commands')}>
       {#each listed as c, i (c.name)}
@@ -192,6 +268,8 @@
       </div>
     {/if}
   </div>
+  <IconButton icon="image" label={t('chat.attach.button')} hint={t('chat.attach.hint')} onclick={() => picker?.click()} />
+  <input bind:this={picker} class="file" type="file" accept={IMAGE_TYPES.join(',')} multiple onchange={pickedFiles} />
   <ExpandBox label={t('chat.composer.label')} placement="beside"><LiveTextarea
     bind:this={box}
     bind:value={text}
@@ -202,13 +280,20 @@
   {#if busy && !text.trim()}
     <button class="danger send" onclick={onstop}>{t('chat.composer.stop')}</button>
   {:else}
-    <button class="primary send" disabled={running} onclick={send}>{!text.trim() ? t('chat.composer.reply') : isCommand(text) ? t('chat.composer.run') : t('chat.composer.send')}</button>
+    <button class="primary send" disabled={running || uploading > 0} onclick={send}>{!text.trim() && !images.length ? t('chat.composer.reply') : isCommand(text) ? t('chat.composer.run') : t('chat.composer.send')}</button>
   {/if}
 </div>
 
 <style>
   .composer { position: relative; display: flex; gap: 6px; align-items: flex-end; padding: 8px; border-top: 1px solid var(--border); background: var(--bg-2); }
   .send { min-height: 40px; }
+  .file { display: none; }
+  .attached { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 8px 0; border-top: 1px solid var(--border); background: var(--bg-2); }
+  .attached .thumb { position: relative; line-height: 0; }
+  .attached img { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); }
+  .attached .remove { position: absolute; top: -6px; right: -6px; min-width: 24px; min-height: 24px; padding: 0; border-radius: 50%; background: var(--panel); font-size: 12px; line-height: 1; }
+  .attached .blind { flex-basis: 100%; margin: 0; }
+  .small { font-size: 12px; }
   .menu-wrap { position: relative; align-self: flex-end; }
   .menu { position: absolute; bottom: 100%; left: 0; display: grid; gap: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 6px; width: max-content; z-index: 10; }
   .menu button { text-align: left; }

@@ -39,6 +39,8 @@ export const PAGE = 40;
 export interface PendingMessage {
   op_id: string;
   text: string;
+  /** Hashes of attached images. */
+  images?: string[];
   failed?: string;
 }
 
@@ -314,8 +316,9 @@ export class ChatState {
    * Writes a message as one of the members (GRP-02), the narrator or a
    * system note. No reply is asked for.
    */
-  sendAs(who: number | 'narrator' | 'system', text: string): Promise<void> {
+  sendAs(who: number | 'narrator' | 'system', text: string, images: string[] = []): Promise<void> {
     const body: SendMessage = typeof who === 'number' ? { op_id: newOpId(), text, send_as: 'character', character_id: who } : { op_id: newOpId(), text, send_as: who };
+    if (images.length) body.images = images;
     return outbox
       .send<Changed>(this.lane, { path: `/api/chats/${this.id}/messages`, body: { ...body }, label: 'Send message' })
       .then((c) => this.applyChanged(c));
@@ -324,10 +327,10 @@ export class ChatState {
   // ---- operations ---------------------------------------------------------
 
   /** Sends a message. It shows at once as pending and survives a reload. Resolves true once stored. */
-  send(text: string): Promise<boolean> {
+  send(text: string, images: string[] = []): Promise<boolean> {
     const op_id = newOpId();
-    const body: SendMessage = { op_id, text };
-    this.pending.push({ op_id, text });
+    const body: SendMessage = images.length ? { op_id, text, images } : { op_id, text };
+    this.pending.push({ op_id, text, images });
     return outbox
       .send<Changed>(this.lane, { path: `/api/chats/${this.id}/messages`, body: { ...body }, label: 'Send message' })
       .then((c) => {
@@ -352,7 +355,8 @@ export class ChatState {
     for (const p of outbox.queue.items) {
       if (p.lane !== this.lane || !p.body.path.endsWith('/messages')) continue;
       if (this.pending.some((x) => x.op_id === p.op_id)) continue;
-      this.pending.push({ op_id: p.op_id, text: String(p.body.body.text ?? '') });
+      const images = p.body.body.images;
+      this.pending.push({ op_id: p.op_id, text: String(p.body.body.text ?? ''), images: Array.isArray(images) ? images.map(String) : [] });
     }
   }
 

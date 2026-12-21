@@ -101,6 +101,12 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         // Long lists (OpenRouter has hundreds) are capped to keep the
         // stored capabilities small.
         models: ids.iter().take(500).map(|m| name(m)).collect(),
+        // OpenRouter and llama.cpp list what each model reads. OpenAI's
+        // own list does not, but its current chat models all see images.
+        vision: chosen
+            .and_then(|m| m.pointer("/architecture/input_modalities"))
+            .and_then(Value::as_array)
+            .map_or(is_openai(target), |a| a.iter().any(|x| x == "image")),
     }))
 }
 
@@ -122,7 +128,8 @@ const NAMES: &[(&str, &str)] = &[
 pub fn request_body(req: &TextRequest) -> Value {
     let mut body: Map<String, Value> = map_samplers(&req.samplers, NAMES);
     body.insert("model".into(), json!(req.model));
-    body.insert("prompt".into(), json!(req.prompt));
+    // Text completion has no way to send images.
+    body.insert("prompt".into(), json!(crate::strip_images(&req.prompt)));
     body.insert("max_tokens".into(), json!(req.max_tokens));
     body.insert("stream".into(), json!(true));
     if !req.stop.is_empty() {
@@ -172,11 +179,35 @@ const OPENAI_NAMES: &[(&str, &str)] = &[
     ("seed", "seed"),
 ];
 
+/// The messages, with images as `image_url` parts holding a data URL.
+fn chat_messages(req: &TextRequest) -> Vec<Value> {
+    req.messages
+        .iter()
+        .map(|m| {
+            let pieces = crate::pieces(&m.content, &req.images);
+            if !pieces.iter().any(|p| matches!(p, crate::Piece::Image(_))) {
+                return json!({ "role": m.role, "content": crate::strip_images(&m.content) });
+            }
+            let parts: Vec<Value> = pieces
+                .into_iter()
+                .map(|p| match p {
+                    crate::Piece::Text(t) => json!({ "type": "text", "text": t }),
+                    crate::Piece::Image(i) => json!({
+                        "type": "image_url",
+                        "image_url": { "url": format!("data:{};base64,{}", i.mime, i.data) },
+                    }),
+                })
+                .collect();
+            json!({ "role": m.role, "content": parts })
+        })
+        .collect()
+}
+
 pub fn chat_body(req: &TextRequest, strict: bool) -> Value {
     let mut body: Map<String, Value> =
         map_samplers(&req.samplers, if strict { OPENAI_NAMES } else { NAMES });
     body.insert("model".into(), json!(req.model));
-    body.insert("messages".into(), json!(req.messages));
+    body.insert("messages".into(), Value::Array(chat_messages(req)));
     body.insert(
         if strict {
             "max_completion_tokens"
@@ -272,6 +303,38 @@ mod tests {
         assert!(body.get("dry_base").is_none());
         assert_eq!(body["stop"].as_array().unwrap().len(), 4);
         assert_eq!(body["model"], "m");
+    }
+
+    fn with_image(prompt: String) -> TextRequest {
+        TextRequest {
+            prompt,
+            images: vec![crate::Image {
+                hash: "aa".into(),
+                mime: "image/png".into(),
+                data: "QUJD".into(),
+            }],
+            ..TextRequest::default()
+        }
+    }
+
+    #[test]
+    fn chat_images_are_data_urls() {
+        let mut req = with_image(String::new());
+        req.messages = vec![crate::chat::Message {
+            role: crate::chat::Role::User,
+            content: format!("look{}", crate::image_marker("aa")),
+        }];
+        let body = chat_body(&req, false);
+        assert_eq!(
+            body["messages"][0]["content"][0],
+            json!({"type": "text", "text": "look"})
+        );
+        assert_eq!(
+            body["messages"][0]["content"][1]["image_url"]["url"],
+            "data:image/png;base64,QUJD"
+        );
+        req.images.clear();
+        assert_eq!(chat_body(&req, false)["messages"][0]["content"], "look");
     }
 }
 

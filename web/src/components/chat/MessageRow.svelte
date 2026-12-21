@@ -13,6 +13,8 @@
   import LoreUsed from './LoreUsed.svelte';
   import MessageActions from './MessageActions.svelte';
   import MessageBody from './MessageBody.svelte';
+  import MessageImages from './MessageImages.svelte';
+  import { imagesOf } from '../../lib/chat/attachments';
   import Reasoning from './Reasoning.svelte';
   import Avatar from '../ui/Avatar.svelte';
 
@@ -165,6 +167,7 @@
     {:else if text || !streaming}
       <MessageBody {text} streaming={streaming && !!text} />
     {/if}
+    <MessageImages hashes={imagesOf(m)} />
     {#if m.author_kind === 'character' && (m.swipe_count > 1 || isLast) && !streaming}
       <div class="swipes">
         <button class="icon" aria-label={t('terms.swipe.previous')} disabled={m.active_swipe === 0} onclick={() => swipe(-1)}>‹</button>

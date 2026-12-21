@@ -234,6 +234,9 @@ pub struct SendBody {
     pub persona_id: Option<i64>,
     /// With `send_as: character`, the member who speaks.
     pub character_id: Option<i64>,
+    /// Hashes from `POST /api/attachments`, shown after the text.
+    #[serde(default)]
+    pub images: Vec<String>,
 }
 
 /// `POST /api/chats/{id}/messages`: the user sends a message.
@@ -328,6 +331,7 @@ pub async fn send(
                     author_id: None,
                     author_name: &name,
                     text: &b.text,
+                    images: &b.images,
                     parent_id: b.parent_id,
                     extra,
                 },

@@ -72,10 +72,15 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         None => models.first().cloned(),
     };
     let mut max_context = None;
+    let mut vision = false;
     if let Some(m) = &chosen
         && let Some(show) = send_json(target, "api/show", Some(json!({ "model": m }))).await?
     {
         max_context = trained_context(&show);
+        vision = show
+            .get("capabilities")
+            .and_then(Value::as_array)
+            .is_some_and(|c| c.iter().any(|x| x == "vision"));
     }
     Ok(Some(Caps {
         kind: Kind::Ollama,
@@ -88,6 +93,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         can_count_tokens: false,
         parallel: 1,
         models,
+        vision,
     }))
 }
 
@@ -130,13 +136,19 @@ fn options(req: &TextRequest) -> Map<String, Value> {
 }
 
 pub fn request_body(req: &TextRequest) -> Value {
-    json!({
+    // In raw mode Ollama finds each image where the prompt says `[img-N]`.
+    let (prompt, images) = crate::number_images(&req.prompt, &req.images, |n| format!("[img-{n}]"));
+    let mut body = json!({
         "model": req.model,
-        "prompt": req.prompt,
+        "prompt": prompt,
         "raw": true,
         "stream": true,
         "options": options(req),
-    })
+    });
+    if !images.is_empty() {
+        body["images"] = json!(images.iter().map(|i| &i.data).collect::<Vec<_>>());
+    }
+    body
 }
 
 pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, BackendError> {
@@ -207,6 +219,7 @@ mod tests {
             stop: vec!["\nYou:".into()],
             key: "k".into(),
             messages: vec![],
+            images: vec![],
         });
         assert_eq!(body["raw"], true);
         assert_eq!(body["model"], "llama3.2");
@@ -221,6 +234,25 @@ mod tests {
         let show = json!({"model_info": {"general.architecture": "llama", "llama.context_length": 131072}});
         assert_eq!(trained_context(&show), Some(131072));
         assert_eq!(trained_context(&json!({})), None);
+    }
+
+    fn with_image(prompt: String) -> TextRequest {
+        TextRequest {
+            prompt,
+            images: vec![crate::Image {
+                hash: "aa".into(),
+                mime: "image/png".into(),
+                data: "QUJD".into(),
+            }],
+            ..TextRequest::default()
+        }
+    }
+
+    #[test]
+    fn images_are_tagged_in_the_raw_prompt() {
+        let body = request_body(&with_image(format!("look{}", crate::image_marker("aa"))));
+        assert_eq!(body["prompt"], "look[img-0]");
+        assert_eq!(body["images"], json!(["QUJD"]));
     }
 }
 

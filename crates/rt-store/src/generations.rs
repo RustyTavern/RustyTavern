@@ -764,6 +764,8 @@ pub struct HistoryTurn {
     pub author_id: Option<i64>,
     pub name: String,
     pub text: String,
+    /// Hashes of the images attached to the active swipe.
+    pub images: Vec<String>,
     pub hidden: bool,
 }
 
@@ -796,6 +798,7 @@ pub fn history(conn: &Connection, chat_id: i64, upto: Option<i64>) -> Result<Vec
             author_id,
             name,
             text: active_text(conn, id, swipe)?,
+            images: crate::attachments::of_swipe(conn, id, swipe)?,
             hidden,
         });
     }

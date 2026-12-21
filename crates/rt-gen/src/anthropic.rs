@@ -70,6 +70,8 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         can_count_tokens: false,
         parallel: 1,
         models: ids,
+        // Every current Claude model reads images.
+        vision: true,
     }))
 }
 
@@ -80,7 +82,7 @@ pub fn request_body(req: &TextRequest) -> Value {
     body.insert("max_tokens".into(), json!(req.max_tokens));
     body.insert("stream".into(), json!(true));
     if !system.is_empty() {
-        body.insert("system".into(), json!(system));
+        body.insert("system".into(), json!(crate::strip_images(&system)));
     }
     let messages: Vec<Value> = turns
         .iter()
@@ -90,7 +92,21 @@ pub fn request_body(req: &TextRequest) -> Value {
             } else {
                 "user"
             };
-            json!({ "role": role, "content": text })
+            let pieces = crate::pieces(text, &req.images);
+            if !pieces.iter().any(|p| matches!(p, crate::Piece::Image(_))) {
+                return json!({ "role": role, "content": crate::strip_images(text) });
+            }
+            let blocks: Vec<Value> = pieces
+                .into_iter()
+                .map(|p| match p {
+                    crate::Piece::Text(t) => json!({ "type": "text", "text": t }),
+                    crate::Piece::Image(i) => json!({
+                        "type": "image",
+                        "source": { "type": "base64", "media_type": i.mime, "data": i.data },
+                    }),
+                })
+                .collect();
+            json!({ "role": role, "content": blocks })
         })
         .collect();
     body.insert("messages".into(), Value::Array(messages));
@@ -171,6 +187,32 @@ mod tests {
         assert_eq!(body["temperature"], 0.9);
         assert!(body.get("top_p").is_none() && body.get("min_p").is_none());
         assert_eq!(body["stop_sequences"][0], "\nRin:");
+    }
+
+    fn with_image(prompt: String) -> TextRequest {
+        TextRequest {
+            prompt,
+            images: vec![crate::Image {
+                hash: "aa".into(),
+                mime: "image/png".into(),
+                data: "QUJD".into(),
+            }],
+            ..TextRequest::default()
+        }
+    }
+
+    #[test]
+    fn images_are_base64_blocks() {
+        let mut req = with_image(String::new());
+        req.messages = vec![crate::chat::Message {
+            role: crate::chat::Role::User,
+            content: format!("look{}", crate::image_marker("aa")),
+        }];
+        let body = request_body(&req);
+        let block = &body["messages"][0]["content"][1];
+        assert_eq!(block["type"], "image");
+        assert_eq!(block["source"]["media_type"], "image/png");
+        assert_eq!(block["source"]["data"], "QUJD");
     }
 }
 

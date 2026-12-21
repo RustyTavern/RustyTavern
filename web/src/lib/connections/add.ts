@@ -9,6 +9,7 @@ export function capsSummary(c: Caps): string {
   const bits: string[] = [BACKEND_NAMES[c.kind] ?? c.kind];
   if (c.model) bits.push(c.model);
   if (c.context_length) bits.push(`${c.context_length.toLocaleString()} tokens of context`);
+  if (c.vision) bits.push('sees images');
   if (!c.can_stream) bits.push('no streaming');
   return bits.join(' · ');
 }

@@ -641,6 +641,21 @@ pub struct SendMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub character_id: Option<i64>,
+    /// Hashes from `POST /api/attachments`, shown after the text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub images: Vec<String>,
+}
+
+/// `POST /api/attachments` answers with this. The body sent is the image
+/// file itself. A message's `image` part holds the hash.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Attachment {
+    pub hash: String,
+    pub mime: String,
+    pub width: i64,
+    pub height: i64,
+    pub size: i64,
 }
 
 /// `POST /api/chats/group`
@@ -1464,6 +1479,11 @@ pub struct Caps {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub models: Vec<String>,
+    /// Whether the model can see images. False for connections probed
+    /// before this was checked; refreshing the connection probes again.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub vision: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -1514,6 +1534,9 @@ pub struct ConnectionChoice {
     pub available: bool,
     /// The user default, when it is a different usable connection.
     pub default: Option<NamedRef>,
+    /// Whether its model can see images.
+    #[serde(default)]
+    pub vision: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

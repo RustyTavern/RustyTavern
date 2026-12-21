@@ -14,6 +14,8 @@
 //
 //   node e2e/fake-model.mjs --port 5001 --reply "Hello from the fake model."
 //
+// Add --vision to make it a model that sees images.
+//
 // GET /__requests returns every generate request it received, so a test
 // can check what the server sent.
 
@@ -28,6 +30,8 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
  * @property {number} [port] 0 picks a free port.
  * @property {string} [reply] Text streamed back, one word at a time.
  * @property {number} [delayMs] Wait before each token.
+ * @property {boolean} [vision] Says the model can see images (a KoboldCpp
+ *   vision projector, or `image` in the OpenAI model's input modalities).
  *
  * @typedef {object} FakeModel
  * @property {string} url
@@ -76,6 +80,7 @@ export async function startFakeModel(options = {}) {
   let delayMs = options.delayMs ?? 5;
   const requests = [];
   const aborted = [];
+  const vision = options.vision ?? false;
 
   /** Streams the reply as server-sent events; `frame` shapes one token. */
   async function stream(req, res, frame, done, stopped = () => false) {
@@ -92,7 +97,7 @@ export async function startFakeModel(options = {}) {
   }
 
   const kobold = {
-    'GET /api/extra/version': (_req, res) => json(res, { result: 'KoboldCpp', version: '1.99.0', parallelrequests: 1 }),
+    'GET /api/extra/version': (_req, res) => json(res, { result: 'KoboldCpp', version: '1.99.0', parallelrequests: 1, vision }),
     'GET /api/v1/model': (_req, res) => json(res, { result: 'koboldcpp/Fake-7B' }),
     'GET /api/extra/true_max_context_length': (_req, res) => json(res, { value: 8192 }),
     'POST /api/extra/tokencount': async (req, res) => {
@@ -119,7 +124,17 @@ export async function startFakeModel(options = {}) {
   };
 
   const openai = {
-    'GET /v1/models': (_req, res) => json(res, { object: 'list', data: [{ id: 'fake-chat', object: 'model', context_length: 8192 }] }),
+    'GET /v1/models': (_req, res) => json(res, {
+        object: 'list',
+        data: [
+          {
+            id: 'fake-chat',
+            object: 'model',
+            context_length: 8192,
+            architecture: { input_modalities: vision ? ['text', 'image'] : ['text'] },
+          },
+        ],
+      }),
     'POST /v1/completions': async (req, res) => {
       const b = await readJson(req);
       requests.push(b);
@@ -184,6 +199,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     port: Number(arg('port', kind === 'openai' ? '5002' : '5001')),
     reply: arg('reply', DEFAULT_REPLY),
     delayMs: Number(arg('delay-ms', '40')),
+    vision: process.argv.includes('--vision'),
   });
   const address = kind === 'openai' ? `${fake.url}/v1` : fake.url;
   console.log(`Fake ${kind} model server at ${address}. Add it under Connections. Ctrl+C stops it.`);

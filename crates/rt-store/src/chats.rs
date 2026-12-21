@@ -35,6 +35,8 @@ impl AuthorKind {
 pub enum PartKind {
     Text,
     Reasoning,
+    /// An attached image; the content is its blob hash.
+    Image,
 }
 
 impl PartKind {
@@ -42,6 +44,7 @@ impl PartKind {
         match self {
             PartKind::Text => "text",
             PartKind::Reasoning => "reasoning",
+            PartKind::Image => "image",
         }
     }
 }

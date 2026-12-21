@@ -26,7 +26,11 @@ const server = {
   backendUnknown:
     'No supported backend answered at {url}. Check the address (for OpenAI-compatible services, the API root such as https://host/v1), the API key, and that the backend is running.',
   backendUnreachable: 'Could not reach the backend at {url}: {reason}',
-  badImage: 'This image could not be read ({reason}). Replace it with a PNG, JPEG, GIF or WebP.',
+  badImage: {
+    default: 'This image could not be read ({reason}). Replace it with a PNG, JPEG, GIF or WebP.',
+    attachmentType: 'Attach a PNG, JPEG, GIF or WebP image.',
+    attachmentSize: 'Images can be at most {max_mb} MB and 8192 by 8192 pixels.',
+  },
   badLogin: 'That name and password do not match an account.',
   cardTooLarge: 'This card file is too large to import.',
   conflict:
