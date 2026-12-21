@@ -260,7 +260,7 @@
               <button class="small" onclick={() => ((pwFor = pwFor === u.id ? null : u.id), (pw = ''))}>{u.has_password ? t('admin.accounts.setNewPassword') : t('admin.accounts.setPassword')}</button>
             </div>
             {#if pwFor === u.id}
-              <form class="row" onsubmit={(e) => (e.preventDefault(), void setPassword(u))}>
+              <form class="row" data-credential onsubmit={(e) => (e.preventDefault(), void setPassword(u))}>
                 <input type="password" bind:value={pw} autocomplete="new-password" placeholder={t('admin.accounts.passwordPlaceholder', { min: MIN_PASSWORD })} aria-label={t('admin.accounts.passwordFor', { name: u.handle })} />
                 <button type="submit" disabled={busy || pw.length < MIN_PASSWORD}>{t('admin.accounts.savePassword')}</button>
                 <button type="button" onclick={() => (pwFor = null)}>{t('common.action.cancel')}</button>
@@ -270,7 +270,7 @@
           </li>
         {/each}
       </ul>
-      <form class="add" onsubmit={(e) => (e.preventDefault(), void addUser())}>
+      <form class="add" data-credential onsubmit={(e) => (e.preventDefault(), void addUser())}>
         <h3>{t('admin.accounts.addTitle')}</h3>
         <div class="row">
           <input bind:value={newHandle} placeholder={t('admin.accounts.namePlaceholder')} aria-label={t('admin.accounts.nameLabel')} autocomplete="off" spellcheck="false" />
