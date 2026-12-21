@@ -3,6 +3,7 @@
      changed, with the revision they were based on; every save is a new card
      version and older ones can be restored. -->
 <script lang="ts">
+  import Select from '../ui/Select.svelte';
   import ExpandBox from '../ui/ExpandBox.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { onMount } from 'svelte';
@@ -412,11 +413,16 @@
         {/if}
         <label class="field">
           <span>{t('library.editor.follow.label')}</span>
-          <select value={view?.follow_policy ?? ''} onchange={(e) => setFollow(e.currentTarget.value)} aria-label={t('library.editor.follow.aria')}>
-            <option value="">{t('library.editor.follow.default', { policy: followDefault ? t('library.editor.follow.defaultLatest') : t('library.editor.follow.defaultPin') })}</option>
-            <option value="pin">{t('library.editor.follow.pin')}</option>
-            <option value="latest">{t('library.editor.follow.latest')}</option>
-          </select>
+          <Select
+            value={view?.follow_policy ?? ''}
+            label={t('library.editor.follow.aria')}
+            options={[
+              { value: '', label: t('library.editor.follow.default', { policy: followDefault ? t('library.editor.follow.defaultLatest') : t('library.editor.follow.defaultPin') }) },
+              { value: 'pin', label: t('library.editor.follow.pin') },
+              { value: 'latest', label: t('library.editor.follow.latest') }
+            ]}
+            onchange={setFollow}
+          />
         </label>
         <div class="actions">
           <button onclick={startChat} disabled={!entry}>{t('library.editor.startChat')}</button>

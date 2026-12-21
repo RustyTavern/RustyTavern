@@ -13,7 +13,7 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
-use futures_util::Stream;
+use futures_util::{Stream, StreamExt};
 use rt_store::sync::{self, Event, Since};
 use serde::Deserialize;
 use tokio::sync::broadcast;
@@ -109,7 +109,12 @@ pub async fn stream(
         pending: VecDeque::new(),
         state,
     };
-    let stream = futures_util::stream::unfold(init, |mut s| async move {
+    // Headers alone do not always reach the browser: proxies and tunnels
+    // (Windows system proxy, Tailscale Serve) hold a response until its first
+    // body bytes, so `EventSource` never opened and the page showed the
+    // reconnect banner on every load (#437). One comment line goes out at once.
+    let hello = futures_util::stream::once(async { Ok(SseEvent::default().comment("open")) });
+    let stream = hello.chain(futures_util::stream::unfold(init, |mut s| async move {
         loop {
             if let Some(ev) = s.pending.pop_front() {
                 return Some((Ok(ev), s));
@@ -167,7 +172,7 @@ pub async fn stream(
                 }
             }
         }
-    });
+    }));
     (
         // nginx holds a proxied response back until its buffer fills unless
         // told otherwise, which would delay every event.

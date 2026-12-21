@@ -23,7 +23,7 @@ export default defineConfig({
     // Layout checks also run at a phone's width (390 px).
     {
       name: 'phone',
-      testMatch: [/shell\.spec\.ts/, /split-view\.spec\.ts/, /avatars\.spec\.ts/, /formatting\.spec\.ts/, /presets\.spec\.ts/, /expand-box\.spec\.ts/, /chat-delete\.spec\.ts/],
+      testMatch: [/shell\.spec\.ts/, /split-view\.spec\.ts/, /avatars\.spec\.ts/, /formatting\.spec\.ts/, /presets\.spec\.ts/, /expand-box\.spec\.ts/, /swipe\.spec\.ts/, /chat-delete\.spec\.ts/],
       use: { ...devices['iPhone 13'], browserName: 'chromium', defaultBrowserType: 'chromium' },
     },
   ],

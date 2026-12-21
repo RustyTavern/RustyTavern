@@ -4,6 +4,7 @@
      with no tab open. This page shows the folder, makes the token the
      script uses and lists what arrived. -->
 <script lang="ts">
+  import Select from '../ui/Select.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { onDestroy, onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
@@ -130,10 +131,11 @@
     {/if}
     <label class="small">
       {t('tags.inbox.after')}
-      <select value={dropAfter} onchange={(e) => void app.setUserSetting(AFTER_KEY, e.currentTarget.value === 'delete' ? 'delete' : null)}>
-        <option value="move">{t('tags.inbox.afterMove')}</option>
-        <option value="delete">{t('tags.inbox.afterDelete')}</option>
-      </select>
+      <Select
+        value={dropAfter}
+        options={[{ value: 'move', label: t('tags.inbox.afterMove') }, { value: 'delete', label: t('tags.inbox.afterDelete') }]}
+        onchange={(v) => void app.setUserSetting(AFTER_KEY, v === 'delete' ? 'delete' : null)}
+      />
     </label>
     <p class="muted small">{t('tags.inbox.notCards')}</p>
   </section>

@@ -161,6 +161,7 @@ export class ChatState {
         break;
       case 'message_added':
         this.head = p.head;
+        this.settlePending(p.message);
         this.addMessage(p.message);
         break;
       case 'message_changed':
@@ -177,6 +178,18 @@ export class ChatState {
         this.head = p.head;
         this.scheduleReload();
     }
+  }
+
+  /**
+   * The stream can deliver the stored copy of a sent message before the POST
+   * answer arrives. Events carry no op_id, so the oldest pending message with
+   * the same text gives way; the POST answer then finds nothing left to remove.
+   */
+  private settlePending(m: Message): void {
+    if (m.author_kind !== 'user') return;
+    const text = textOf(m);
+    const i = this.pending.findIndex((p) => !p.failed && p.text === text);
+    if (i >= 0) this.pending.splice(i, 1);
   }
 
   private scheduleReload(): void {
