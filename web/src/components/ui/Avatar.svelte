@@ -28,7 +28,7 @@
 </script>
 
 {#if src && !failed}
-  <button class="avatar" style:width="{size}px" style:height="{size}px" title={t('common.avatar.enlarge', { name })} aria-label={t('common.avatar.enlarge', { name })} onclick={() => lightbox.show(big!, name)}>
+  <button class="avatar" style:width="{size}px" style:height="{size}px" title={t('common.avatar.enlarge')} aria-label={t('common.avatar.enlarge')} onclick={() => lightbox.show(big!, name)}>
     <img {src} alt="" width={size} height={size} loading="lazy" onerror={() => (failed = true)} />
   </button>
 {:else}
