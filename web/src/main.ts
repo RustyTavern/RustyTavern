@@ -3,6 +3,7 @@ import { mount } from 'svelte';
 import App from './App.svelte';
 import './app.css';
 import { initLocale } from './lib/i18n/index.svelte';
+import { watchCredentials } from './lib/ui/credentials';
 
 const font = Number(localStorage.getItem('rt.chat_font_size'));
 if (font) document.documentElement.style.setProperty('--chat-font-size', `${font}px`);
@@ -11,6 +12,7 @@ if (font) document.documentElement.style.setProperty('--chat-font-size', `${font
 void initLocale(location.search);
 
 const target = document.getElementById('app')!;
+watchCredentials(document.body);
 const app = mount(App, { target });
 document.getElementById('boot')?.remove();
 
