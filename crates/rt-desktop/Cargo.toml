@@ -23,7 +23,7 @@ wry = "0.58"
 tao = "0.38"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
+windows-sys = { version = "0.101", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
 
 # The workspace forbids unsafe code. This crate needs a few platform calls
 # (showing a window without taking focus, native popup menus), so it denies
