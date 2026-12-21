@@ -47,8 +47,6 @@ test('a message sent in the UI gets a streamed reply from KoboldCpp, saved on th
     [...document.querySelectorAll('p')].some((p) => p.textContent!.startsWith('The lantern') && !p.textContent!.endsWith('opens.')),
   );
   await expect(page.getByText('The lantern flickers twice. Then the door opens.', { exact: true })).toBeVisible();
-  // The sent message can show twice for a moment, as pending and as stored
-  // (#366), but must settle to once.
   await expect(page.getByText('Knock on the door.', { exact: true })).toHaveCount(1);
   await expect(page.getByText('The lantern flickers twice. Then the door opens.', { exact: true })).toHaveCount(1);
 
@@ -89,4 +87,35 @@ test('an OpenAI-compatible chat completions backend streams too', async ({ page 
   await box.press('Enter');
   await expect(page.getByText('A chat model answers in kind.', { exact: true })).toBeVisible();
   expect(openai.requests.at(-1).messages.at(-1).content).toContain('Say something.');
+});
+
+test('a sent message never shows twice, even when the stream beats the POST answer (#366)', async ({ page }) => {
+  // Hold the POST answer back so the stored message arrives by the event stream first.
+  await page.route('**/api/chats/*/messages', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const res = await route.fetch();
+    await new Promise((r) => setTimeout(r, 800));
+    await route.fulfill({ response: res });
+  });
+  await page.goto(env.server.url);
+  await page.locator('.list .row').filter({ hasText: 'Seed 001' }).click();
+  const box = page.getByRole('textbox', { name: 'Message' });
+  await expect(box).toBeVisible();
+  const text = 'Only once please.';
+  await page.evaluate((t) => {
+    const w = window as unknown as { __maxCopies: number };
+    w.__maxCopies = 0;
+    const tick = () => {
+      const n = [...document.querySelectorAll('p')].filter((p) => p.textContent === t).length;
+      w.__maxCopies = Math.max(w.__maxCopies, n);
+      requestAnimationFrame(tick);
+    };
+    tick();
+  }, text);
+  await box.fill(text);
+  await box.press('Enter');
+  await expect(page.getByText(text, { exact: true })).toHaveCount(1);
+  // Outlast the held POST answer, then check the most copies ever on screen.
+  await page.waitForTimeout(1200);
+  expect(await page.evaluate(() => (window as unknown as { __maxCopies: number }).__maxCopies)).toBe(1);
 });

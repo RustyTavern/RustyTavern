@@ -7,6 +7,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { choose } from '../lib/select.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -51,7 +52,7 @@ test('the character editor attaches, sets a priority, clears it and detaches', a
   const world = row(page.locator('.links'), book['World Atlas']);
   await expect(world).toContainText('Global');
 
-  await page.getByRole('combobox', { name: 'Book to attach' }).selectOption({ label: 'Hero Notes' });
+  await choose(page.getByRole('combobox', { name: 'Book to attach' }), 'Hero Notes');
   await page.getByRole('button', { name: 'Attach', exact: true }).click();
   const hero = row(page.locator('.links'), book['Hero Notes']);
   await expect(hero).toContainText('Character');
@@ -72,7 +73,7 @@ test('the character editor attaches, sets a priority, clears it and detaches', a
   await expect(hero).toHaveCount(0);
 
   // Attach it again for the chat tests.
-  await page.getByRole('combobox', { name: 'Book to attach' }).selectOption({ label: 'Hero Notes' });
+  await choose(page.getByRole('combobox', { name: 'Book to attach' }), 'Hero Notes');
   await page.getByRole('button', { name: 'Attach', exact: true }).click();
   await expect(hero).toContainText('Character');
 });
@@ -82,7 +83,7 @@ test('a chat lists where each book comes from, attaches its own and turns a wide
   await expect(row(dialog, book['World Atlas'])).toContainText('Global');
   await expect(row(dialog, book['Hero Notes'])).toContainText('Character');
 
-  await dialog.getByRole('combobox', { name: 'Book to attach' }).selectOption({ label: 'Tavern Rumors' });
+  await choose(dialog.getByRole('combobox', { name: 'Book to attach' }), 'Tavern Rumors');
   await dialog.getByRole('button', { name: 'Attach', exact: true }).click();
   await expect(row(dialog, book['Tavern Rumors'])).toContainText('This chat');
 

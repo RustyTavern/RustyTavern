@@ -3,6 +3,7 @@
      the queue of new tags waiting for a look. Approve keeps a tag; merge
      and delete work here as on the list above. -->
 <script lang="ts">
+  import Select from '../ui/Select.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { onDestroy } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
@@ -137,10 +138,12 @@
       <span class="grow"></span>
       <button disabled={busy} onclick={() => approve(sel.length ? ids() : pending!.map((p) => p.tag.id))}>{sel.length ? t('tags.review.keepSelected') : t('tags.review.keepAll')}</button>
       {#if sel.length}
-        <select value={into === null ? '' : String(into)} onchange={(e) => (into = e.currentTarget.value ? Number(e.currentTarget.value) : null)} aria-label={t('tags.review.mergeInto')}>
-          <option value="">{t('tags.review.mergeIntoPick')}</option>
-          {#each targets as x (x.id)}<option value={String(x.id)}>{x.review ? t('tags.review.isNew', { name: x.name }) : x.name}</option>{/each}
-        </select>
+        <Select
+          value={into === null ? '' : String(into)}
+          label={t('tags.review.mergeInto')}
+          options={[{ value: '', label: t('tags.review.mergeIntoPick') }, ...targets.map((x) => ({ value: String(x.id), label: x.review ? t('tags.review.isNew', { name: x.name }) : x.name }))]}
+          onchange={(v) => (into = v ? Number(v) : null)}
+        />
         <button disabled={busy || into === null} onclick={merge}>{t('tags.review.merge')}</button>
         <button disabled={busy} onclick={remove}>{t('common.action.delete')}</button>
       {/if}

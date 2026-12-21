@@ -4,6 +4,7 @@
      attachment with the revision it was based on; a conflict reloads the
      list and changes nothing. Other tabs' changes arrive as events. -->
 <script lang="ts">
+  import Select from '../ui/Select.svelte';
   import { onMount, untrack } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http, newOpId, qs } from '../../lib/api/http';
@@ -201,14 +202,15 @@
   {/if}
   {#if loaded && choices.length > 0}
     <div class="attach">
-      <select bind:value={pick} aria-label={t('lorebooks.attachBook')}>
-        <option value="">{t('lorebooks.pick')}</option>
-        {#each choices as b (b.id)}<option value={String(b.id)}>{b.name}</option>{/each}
-      </select>
+      <Select
+        class="grow"
+        value={pick}
+        label={t('lorebooks.attachBook')}
+        options={[{ value: '', label: t('lorebooks.pick') }, ...choices.map((b) => ({ value: String(b.id), label: b.name }))]}
+        onchange={(v) => (pick = v)}
+      />
       {#if targets.length}
-        <select bind:value={target} aria-label={t('lorebooks.attachTo')}>
-          {#each targets as o (o.scope)}<option value={o.scope}>{t(o.label)}</option>{/each}
-        </select>
+        <Select value={target} label={t('lorebooks.attachTo')} options={targets.map((o) => ({ value: o.scope, label: t(o.label) }))} onchange={(v) => (target = v)} />
       {/if}
       <button disabled={busy || !pick} onclick={attach}>{t('lorebooks.attach')}</button>
     </div>
@@ -226,5 +228,5 @@
   .prio { width: 5em; text-align: right; }
   .use { display: flex; align-items: center; gap: 4px; font-size: 12px; }
   .attach { display: flex; flex-wrap: wrap; gap: 6px; }
-  .attach select { flex: 1; min-width: 10em; }
+  .attach :global(.select.grow) { flex: 1; min-width: 10em; }
 </style>

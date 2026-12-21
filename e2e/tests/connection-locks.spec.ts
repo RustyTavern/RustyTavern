@@ -7,6 +7,7 @@ import { expect, test } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
 import { type FakeModel, startFakeModel } from '../fake-model.mjs';
+import { choose } from '../lib/select.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -50,7 +51,7 @@ test('the chat bar shows the connection and where it comes from, and a lock pick
   // Lock the character to Beta.
   await bar.click();
   const dialog = page.getByRole('dialog', { name: 'Connection and preset' });
-  await dialog.getByRole('combobox', { name: 'Connection for This character' }).selectOption({ label: 'Beta' });
+  await choose(dialog.getByRole('combobox', { name: 'Connection for This character' }), 'Beta');
   await expect(dialog.getByTestId('chat-connection-now')).toContainText('Replies use Beta (set on the character)');
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(bar).toContainText('Beta');
@@ -63,7 +64,7 @@ test('the chat bar shows the connection and where it comes from, and a lock pick
 
   // A chat lock beats the character's.
   await bar.click();
-  await dialog.getByRole('combobox', { name: 'Connection for This chat' }).selectOption({ label: 'Alpha' });
+  await choose(dialog.getByRole('combobox', { name: 'Connection for This chat' }), 'Alpha');
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(bar).toContainText('set on this chat');
   await say(page, 'And now?');
@@ -77,7 +78,7 @@ test('when the locked connection is unreachable the reply fails by name and offe
   const bar = page.getByTestId('chat-connection');
   await bar.click();
   const dialog = page.getByRole('dialog', { name: 'Connection and preset' });
-  await dialog.getByRole('combobox', { name: 'Connection for This chat' }).selectOption({ label: 'Beta' });
+  await choose(dialog.getByRole('combobox', { name: 'Connection for This chat' }), 'Beta');
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(bar).toContainText('Beta');
   await beta.close();

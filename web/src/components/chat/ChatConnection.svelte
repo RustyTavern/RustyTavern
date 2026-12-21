@@ -4,6 +4,7 @@
      as the default; the most specific one wins. Each change saves one key
      with the revision it saw (rule 12). -->
 <script lang="ts">
+  import Select from '../ui/Select.svelte';
   import { onMount } from 'svelte';
   import { closable } from '../../lib/ui/back.svelte';
   import { app, errText } from '../../lib/app.svelte';
@@ -152,19 +153,29 @@
           <legend>{scopeTitle(scope)}</legend>
           <label>
             <span>{t('chat.connection.connection')}</span>
-            <select value={current(scope, 'connection')} onchange={(e) => save(scope, 'connection', e.currentTarget.value)} aria-label={t('chat.connection.connectionFor', { scope: scopeTitle(scope) })}>
-              <option value="">{scope === 'user' ? t('chat.connection.firstInList') : t('chat.connection.notSet')}</option>
-              {#each connections as c (c.id)}<option value={String(c.id)}>{c.name}</option>{/each}
-              {#if missing(connections, current(scope, 'connection'))}<option value={current(scope, 'connection')}>{t('chat.connection.deletedOption')}</option>{/if}
-            </select>
+            <Select
+              value={current(scope, 'connection')}
+              label={t('chat.connection.connectionFor', { scope: scopeTitle(scope) })}
+              options={[
+                { value: '', label: scope === 'user' ? t('chat.connection.firstInList') : t('chat.connection.notSet') },
+                ...connections.map((c) => ({ value: String(c.id), label: c.name })),
+                ...(missing(connections, current(scope, 'connection')) ? [{ value: current(scope, 'connection'), label: t('chat.connection.deletedOption') }] : [])
+              ]}
+              onchange={(v) => save(scope, 'connection', v)}
+            />
           </label>
           <label>
             <span>{t('chat.connection.preset')}</span>
-            <select value={current(scope, 'preset')} onchange={(e) => save(scope, 'preset', e.currentTarget.value)} aria-label={t('chat.connection.presetFor', { scope: scopeTitle(scope) })}>
-              <option value="">{t('chat.connection.notSet')}</option>
-              {#each presets as p (p.id)}<option value={String(p.id)}>{p.name}</option>{/each}
-              {#if missing(presets, current(scope, 'preset'))}<option value={current(scope, 'preset')}>{t('chat.connection.deletedOption')}</option>{/if}
-            </select>
+            <Select
+              value={current(scope, 'preset')}
+              label={t('chat.connection.presetFor', { scope: scopeTitle(scope) })}
+              options={[
+                { value: '', label: t('chat.connection.notSet') },
+                ...presets.map((p) => ({ value: String(p.id), label: p.name })),
+                ...(missing(presets, current(scope, 'preset')) ? [{ value: current(scope, 'preset'), label: t('chat.connection.deletedOption') }] : [])
+              ]}
+              onchange={(v) => save(scope, 'preset', v)}
+            />
           </label>
         </fieldset>
       {/each}

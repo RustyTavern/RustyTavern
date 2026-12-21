@@ -8,6 +8,7 @@ import { expect, test } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
 import { type FakeModel, startFakeModel } from '../fake-model.mjs';
+import { chooseIndex } from '../lib/select.ts';
 
 test.describe.configure({ mode: 'serial' });
 test.use({ viewport: { width: 390, height: 844 } });
@@ -47,8 +48,10 @@ test('a sent request is shown with its parts, changes since the last one, and no
   const picker = dialog.getByRole('combobox', { name: 'Which request' });
   await expect(picker).toBeVisible();
   // The preview, then the newest sent request.
-  await expect(picker.locator('option')).toHaveCount(3);
-  await picker.selectOption({ index: 1 });
+  await picker.click();
+  await expect(page.locator(`[id="${await picker.getAttribute('aria-controls')}"]`).getByRole('option')).toHaveCount(3);
+  await page.keyboard.press('Escape');
+  await chooseIndex(picker, 1);
   await expect(dialog.getByText(/as stored with the reply/)).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Send' })).toHaveCount(0);
 

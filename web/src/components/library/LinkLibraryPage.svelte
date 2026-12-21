@@ -4,6 +4,7 @@
      want, and link them all in one request. Nothing is downloaded. Cards
      that name no source get searched for by name on the second view. -->
 <script lang="ts">
+  import Select from '../ui/Select.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId } from '../../lib/api/http';
@@ -150,13 +151,12 @@
             <input type="checkbox" checked={!off.has(s.character_id)} onchange={(e) => toggle(s.character_id, e.currentTarget.checked)} aria-label={t('tags.link.linkOne', { name: s.name })} />
             <span class="name">{s.name}</span>
             {#if s.candidates.length > 1}
-              <select
+              <Select
                 value={String(pick[s.character_id] ?? 0)}
-                onchange={(e) => (pick = { ...pick, [s.character_id]: Number(e.currentTarget.value) })}
-                aria-label={t('tags.link.sourceFor', { name: s.name })}
-              >
-                {#each s.candidates as c, i (c.url)}<option value={String(i)}>{site(c.kind)}</option>{/each}
-              </select>
+                label={t('tags.link.sourceFor', { name: s.name })}
+                options={s.candidates.map((c, i) => ({ value: String(i), label: site(c.kind) }))}
+                onchange={(v) => (pick = { ...pick, [s.character_id]: Number(v) })}
+              />
             {:else}
               <span class="kind {chosen(s).kind}">{site(chosen(s).kind)}</span>
             {/if}

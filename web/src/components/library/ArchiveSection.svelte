@@ -4,6 +4,7 @@
      compressed copies, and put back. Archived images keep their URLs and
      still load, so nothing in the app breaks. -->
 <script lang="ts">
+  import Select from '../ui/Select.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId, qs } from '../../lib/api/http';
   import { library } from '../../lib/library/library.svelte';
@@ -114,10 +115,11 @@
   </div>
   <label>
     {t('tags.archive.character')}
-    <select value={character ?? ''} onchange={(e) => (character = e.currentTarget.value ? Number(e.currentTarget.value) : null)}>
-      <option value="">{t('tags.archive.all')}</option>
-      {#each sorted as c (c.id)}<option value={c.id}>{c.name}{c.creator ? ` (${c.creator})` : ''}</option>{/each}
-    </select>
+    <Select
+      value={character === null ? '' : String(character)}
+      options={[{ value: '', label: t('tags.archive.all') }, ...sorted.map((c) => ({ value: String(c.id), label: `${c.name}${c.creator ? ` (${c.creator})` : ''}` }))]}
+      onchange={(v) => (character = v ? Number(v) : null)}
+    />
   </label>
 
   {#if error}
@@ -168,7 +170,7 @@
   p { margin: 0; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   input[type='number'] { width: 72px; }
-  select { max-width: 100%; }
+  :global(.select) { max-width: 100%; }
   .confirm { display: grid; gap: 6px; border: 1px solid var(--accent); border-radius: var(--radius); padding: 8px 10px; }
   .primary { background: var(--accent); color: var(--bg); border: none; }
   .error { color: var(--danger, #e66); }

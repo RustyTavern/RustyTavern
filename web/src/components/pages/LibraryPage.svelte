@@ -3,6 +3,7 @@
      filtered here, and only the rows on screen are drawn, so thousands of
      cards stay quick. Avatars are 384 px thumbnails, never originals. -->
 <script lang="ts">
+  import Select from '../ui/Select.svelte';
   import { askConfirm, askText } from '../../lib/ui/dialog.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { t } from '../../lib/i18n/index.svelte';
@@ -236,16 +237,16 @@
 >
   <div class="tools">
     <input type="search" placeholder={t('library.page.search')} bind:value={filter.q} aria-label={t('library.page.searchLabel')} />
-    <select bind:value={filter.sort} aria-label={t('library.page.sortBy')}>
-      {#each SORTS as s (s.value)}<option value={s.value}>{t(s.label)}</option>{/each}
-    </select>
+    <Select value={filter.sort} label={t('library.page.sortBy')} options={SORTS.map((s) => ({ value: s.value, label: t(s.label) }))} onchange={(v) => (filter.sort = v as typeof filter.sort)} />
     <button class={{ on: filter.favorites }} aria-pressed={filter.favorites} onclick={() => (filter.favorites = !filter.favorites)}>{t('library.page.favorites')}</button>
     <span class="random">
       <button onclick={pickRandom} disabled={!library.loaded} title={t('library.page.randomHint')}>{t('library.page.random')}</button>
-      <select bind:value={randomMode} aria-label={t('library.page.randomFrom')}>
-        <option value="any">{t('library.page.randomAny')}</option>
-        <option value="unchatted">{t('library.page.randomUnchatted')}</option>
-      </select>
+      <Select
+        value={randomMode}
+        label={t('library.page.randomFrom')}
+        options={[{ value: 'any', label: t('library.page.randomAny') }, { value: 'unchatted', label: t('library.page.randomUnchatted') }]}
+        onchange={(v) => (randomMode = v as RandomMode)}
+      />
     </span>
     <button onclick={newCharacter}>{t('library.page.new')}</button>
     <button onclick={() => app.open({ kind: 'inbox' })} title={t('library.page.inboxHint')}>{t('library.page.inbox')}</button>
@@ -395,7 +396,7 @@
   .tools .on { background: var(--accent); color: var(--bg); }
   .random { display: flex; }
   .random button { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-  .random select { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; }
+  .random :global(.select) { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; }
   .tags { display: flex; gap: 4px; padding: 0 8px 6px; flex-wrap: wrap; flex: none; max-height: 30vh; overflow-y: auto; }
   .chip { font-size: 12px; padding: 2px 8px; border-radius: 12px; border: 1px solid var(--chip, var(--border)); background: none; }
   .chip.on { background: var(--chip, var(--accent)); color: var(--bg); }
