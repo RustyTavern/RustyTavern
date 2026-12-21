@@ -15,6 +15,8 @@
   import BranchTree from './BranchTree.svelte';
   import ChatLorebooks from './ChatLorebooks.svelte';
   import TabTweaks from './TabTweaks.svelte';
+  import SummaryPanel from './SummaryPanel.svelte';
+  import Icon from '../ui/Icon.svelte';
 
   let { chat }: { chat: ChatState } = $props();
 
@@ -111,6 +113,7 @@
       <button role="menuitem" onclick={rename}>{t('chat.menu.rename')}</button>
       <button role="menuitem" onclick={duplicate}>{t('chat.menu.copy')}</button>
       <button role="menuitem" class="danger" onclick={trash}>{t('chat.menu.trash')}</button>
+      <button role="menuitem" class="with-icon" onclick={() => ((open = false), void chat.summary.show())}><Icon name="summary" size={16} />{t('summary.menu')}</button>
       <button role="menuitem" onclick={() => ((open = false), (showTree = true))}>{t('chat.branches.menu')}</button>
       <button role="menuitem" onclick={() => ((open = false), (showTweaks = true))}>{t('chat.menu.tryInTab')}</button>
       <button role="menuitem" onclick={() => ((open = false), (showBooks = true))}>{t('lorebooks.menu')}</button>
@@ -122,6 +125,7 @@
 
 {#if showTree}<BranchTree {chat} onclose={() => (showTree = false)} />{/if}
 {#if showTweaks}<TabTweaks {chat} onclose={() => (showTweaks = false)} />{/if}
+{#if chat.summary.open}<SummaryPanel {chat} />{/if}
 {#if showBooks}<ChatLorebooks {chat} onclose={() => (showBooks = false)} />{/if}
 
 <style>
@@ -131,6 +135,7 @@
   .tweak { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--accent); background: none; color: var(--accent); }
   .menu { position: absolute; right: 0; top: 100%; z-index: 10; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 4px; display: grid; min-width: 150px; }
   .menu button, .menu a { text-align: left; color: inherit; text-decoration: none; font-size: 13px; background: none; border: none; padding: 6px 8px; border-radius: 4px; }
+  .menu .with-icon { display: flex; align-items: center; gap: 6px; }
   .menu .danger { color: var(--danger); }
   .menu button:hover, .menu a:hover { background: var(--bg-2); }
 </style>

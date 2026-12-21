@@ -13,6 +13,7 @@ import { lorebooks } from './en/lorebooks';
 import { search } from './en/search';
 import { settings } from './en/settings';
 import { shell } from './en/shell';
+import { summary } from './en/summary';
 import { tags } from './en/tags';
 import { terms } from './en/terms';
 
@@ -29,4 +30,5 @@ export const en = {
   admin,
   search,
   lorebooks,
+  summary,
 } as const satisfies Tree;

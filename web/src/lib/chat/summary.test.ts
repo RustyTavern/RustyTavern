@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { describe, expect, it } from 'vitest';
+import { covers, reach } from './summary.svelte';
+
+const path = [1, 2, 3, 4, 5].map((id) => ({ id }));
+
+describe('summary reach', () => {
+  it('counts the messages up to the last covered one', () => {
+    expect(reach(path, 3, false)).toEqual({ kind: 'count', count: 3 });
+  });
+
+  it('is none when the last message is on another branch', () => {
+    expect(reach(path, 99, false)).toEqual({ kind: 'none' });
+  });
+
+  it('knows an older end while earlier messages are not loaded', () => {
+    expect(reach(path, 0, true)).toEqual({ kind: 'earlier' });
+    expect(reach(path, 3, true)).toEqual({ kind: 'earlier' });
+  });
+
+  it('marks exactly the covered messages', () => {
+    expect(path.map((_, i) => covers(path, i, 2, false))).toEqual([true, true, false, false, false]);
+    expect(path.map((_, i) => covers(path, i, 99, false))).toEqual([false, false, false, false, false]);
+    expect(path.map((_, i) => covers(path, i, 0, true))).toEqual([true, true, true, true, true]);
+  });
+});

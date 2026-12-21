@@ -14,6 +14,7 @@ import type {
   Message,
   ChatEventPayload,
   ChatSummary,
+  SummaryEvent,
   ClaimPairing,
   Entry,
   Event,
@@ -384,9 +385,15 @@ class App {
         }
         break;
       }
+      case 'summary': {
+        const p = e.payload as SummaryEvent;
+        knownChat(p.chat_id)?.summary.applySummary(p.summary);
+        break;
+      }
       case 'generation': {
         const p = e.payload as GenerationEvent;
         queue.apply(p);
+        if (p.generation.kind === 'summary') knownChat(p.generation.chat_id)?.summary.applyJob(p.generation);
         if (p.op === 'finished') {
           knownChat(p.generation.chat_id)?.applyFinished(p.generation);
           this.replyFinished(p.generation);

@@ -97,7 +97,10 @@
   const speakers = $derived(chat.activeMembers.filter((m) => !m.muted));
 
   $effect(() => {
-    if (active) void chat.loadSettings();
+    if (active) {
+      void chat.loadSettings();
+      void chat.summary.load();
+    }
   });
 
   type Kind = Exclude<GenerateKind, 'summary'>;
@@ -369,6 +372,7 @@
             selected={picked?.has(m.id) ?? false}
             onselect={(extend) => pick(m.id, extend)}
             onstartselect={() => startSelect(m.id)}
+            covered={chat.summary.covered(chat.messages.findIndex((x) => x.id === m.id))}
           />
           </div>
         {/snippet}
