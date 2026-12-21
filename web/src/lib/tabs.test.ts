@@ -2,7 +2,7 @@
 // Same cases as crates/rt-client/src/tabs.rs.
 import { describe, expect, it } from 'vitest';
 import type { TabTarget } from './api/types';
-import { activeTarget, close, emptyTabs, focus, open, reorder, retainChats } from './tabs';
+import { activeTarget, close, emptyTabs, focus, neighbour, open, reorder, retainChats } from './tabs';
 
 const chat = (id: number): TabTarget => ({ kind: 'chat', id });
 
@@ -66,5 +66,17 @@ describe('tabs', () => {
     retainChats(t, (id) => id !== 2);
     expect(t.tabs).toEqual([chat(1), { kind: 'settings' }]);
     expect(activeTarget(t)).toEqual({ kind: 'settings' });
+  });
+
+  it('steps to the next and previous tab, wrapping', () => {
+    const t = emptyTabs();
+    expect(neighbour(t, 1)).toBeUndefined();
+    open(t, chat(1));
+    open(t, chat(2));
+    open(t, chat(3));
+    expect(neighbour(t, 1)).toBe(0);
+    expect(neighbour(t, -1)).toBe(1);
+    focus(t, 0);
+    expect(neighbour(t, -1)).toBe(2);
   });
 });

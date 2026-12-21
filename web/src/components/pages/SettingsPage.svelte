@@ -68,6 +68,9 @@
       <dt>{emptyBox[0]}<kbd>↑</kbd>{emptyBox[1]}</dt><dd>{t('settings.page.keys.editLast')}</dd>
       <dt>{emptyBox[0]}<kbd>←</kbd> <kbd>→</kbd>{emptyBox[1]}</dt><dd>{t('terms.swipe.keyHelp')}</dd>
       <dt><kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd></dt><dd>{t('settings.page.keys.tabs')}</dd>
+      <dt><kbd>Ctrl</kbd>+<kbd>W</kbd></dt><dd>{t('settings.page.keys.closeTab')}</dd>
+      <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd></dt><dd>{t('settings.page.keys.closeAll')}</dd>
+      <dt><kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd></dt><dd>{t('settings.page.keys.stepTabs')}</dd>
       <dt><kbd>/</kbd></dt><dd>{t('settings.page.keys.search')}</dd>
       <dt>{inEditor[0]}<kbd>Ctrl</kbd>+<kbd>S</kbd>{inEditor[1]}</dt><dd>{t('settings.page.keys.save')}</dd>
     </dl>
