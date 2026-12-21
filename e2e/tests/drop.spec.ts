@@ -35,9 +35,10 @@ test('a card already in the library is matched and moved, not imported twice', a
   await until('the dropped file to move to drop/imported', () => existsSync(join(drop, 'imported', 'rt-drop-test.png')), 30_000);
   expect(existsSync(join(drop, 'rt-drop-test.png'))).toBe(false);
 
-  const inbox = await until('the inbox to list the dropped card', async () => {
+  // The file moves before the row leaves "importing", so wait for a settled row.
+  const inbox = await until('the inbox to list the dropped card as settled', async () => {
     const j = await env.api.get<any>('/api/inbox');
-    return j.items.length ? j : null;
+    return j.items.length && j.items[0].status !== 'importing' ? j : null;
   });
   const seed0 = (await env.api.get<any>('/api/characters')).characters.find((c: any) => c.name === 'Seed 000');
   expect(inbox.items[0]).toMatchObject({ kind: 'drop', status: 'existing', character_id: seed0.id });
