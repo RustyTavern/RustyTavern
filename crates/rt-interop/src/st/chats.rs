@@ -11,6 +11,7 @@ use rt_store::chats::{
     self as store_chats, AuthorKind, ChatKind, NewChat, NewMessage, Part, PartKind,
 };
 use rt_store::library;
+use rt_store::memory;
 use rt_store::rusqlite;
 use rt_store::{Durability, Store};
 use serde_json::Value;
@@ -46,6 +47,9 @@ pub struct ParsedMessage {
     pub created_at: Option<i64>,
     /// Avatar file of the speaking character, in group chats.
     pub avatar: Option<String>,
+    /// The Summarize extension's text (`extra.memory`): the summary of the
+    /// chat up to and including this message, when it was written here.
+    pub summary: Option<String>,
 }
 
 fn is_header(v: &Value) -> bool {
@@ -167,6 +171,10 @@ fn parse_message(raw: &str, v: &Value) -> ParsedMessage {
         active_swipe,
         extra: extra.map(|e| e.to_string()),
         created_at: v.get("send_date").and_then(parse_send_date),
+        summary: extra
+            .and_then(|e| str_at(e, "memory"))
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string),
         avatar: str_at(v, "original_avatar")
             .or_else(|| str_at(v, "force_avatar"))
             .map(|a| a.rsplit(['/', '=']).next().unwrap_or(a).to_string()),
@@ -487,7 +495,12 @@ fn apply_chat(
 ) -> rt_store::Result<(ChatOutcome, usize)> {
     let link = library::import_link(tx, user_id, SOURCE, &plan.rel)?;
     let (chat_id, skip, outcome) = match link {
-        Some(l) if l.content_hash == plan.content_hash => return Ok((ChatOutcome::Unchanged, 0)),
+        Some(l) if l.content_hash == plan.content_hash => {
+            // A chat imported before summaries were read gets its summary
+            // from a second import.
+            import_summaries(tx, user_id, l.entity_id, plan)?;
+            return Ok((ChatOutcome::Unchanged, 0));
+        }
         Some(l) => {
             let stored = store_chats::unedited_import_lines(tx, l.entity_id)?;
             let extends = stored.len() <= plan.parsed.messages.len()
@@ -538,6 +551,7 @@ fn apply_chat(
         )?;
         added += 1;
     }
+    import_summaries(tx, user_id, chat_id, plan)?;
     library::set_import_link(
         tx,
         user_id,
@@ -548,6 +562,61 @@ fn apply_chat(
         &plan.content_hash,
     )?;
     Ok((outcome, added))
+}
+
+/// Brings in the Summarize extension's summaries, oldest first, so the
+/// newest one is the chat's summary and the earlier ones are its versions.
+/// Each covers the path through the message that carries it. A chat that
+/// already has a summary row (written, edited or cleared in RustyTavern, or
+/// imported before) is left alone, so a re-import never overwrites it.
+fn import_summaries(
+    tx: &rusqlite::Transaction<'_>,
+    user_id: i64,
+    chat_id: i64,
+    plan: &ChatPlan,
+) -> rt_store::Result<()> {
+    if !plan.parsed.messages.iter().any(|m| m.summary.is_some())
+        || memory::summary(tx, user_id, chat_id)?.is_some()
+    {
+        return Ok(());
+    }
+    let mut ids = HashMap::new();
+    for (id, raw) in store_chats::imported_lines(tx, chat_id)? {
+        ids.entry(raw).or_insert(id);
+    }
+    let mut rev = 0;
+    let mut last: Option<&str> = None;
+    for m in &plan.parsed.messages {
+        let (Some(text), Some(&id)) = (m.summary.as_deref(), ids.get(&m.raw)) else {
+            continue;
+        };
+        // The extension copies a summary onto later messages unchanged
+        // only when it did not run again; keep one version per text.
+        if last == Some(text) {
+            continue;
+        }
+        last = Some(text);
+        let mut end = text.len().min(memory::MAX_SUMMARY_BYTES);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let content = &text[..end];
+        let saved = memory::save_summary(
+            tx,
+            user_id,
+            chat_id,
+            rev,
+            &memory::NewSummary {
+                content,
+                last_message_id: id,
+                source: memory::Source::Manual,
+                connection_id: None,
+                prompt: None,
+            },
+        )?;
+        rev = saved.rev;
+    }
+    Ok(())
 }
 
 fn new_chat(

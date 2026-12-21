@@ -17,6 +17,11 @@ use crate::lore_uses::{self, LoreUse};
 use crate::migrate::now_secs;
 use crate::sync;
 
+/// Priority of background jobs such as automatic summaries (MEM-03).
+/// Replies run at 0, so any reply queued goes first, and the engine pauses
+/// a running background job to make room for one.
+pub const BACKGROUND_PRIORITY: i64 = -10;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GenKind {
@@ -88,8 +93,52 @@ pub struct GenView {
     pub summary_rev: Option<i64>,
     /// Summary jobs: the draft left for review.
     pub draft: Option<Draft>,
+    /// Catch-up jobs (MEM-05): where the chunked run stands.
+    pub catch_up: Option<CatchUp>,
     #[serde(skip)]
     pub user_id: i64,
+}
+
+/// Progress of a catch-up (MEM-05): a long chat summarized in ordered
+/// chunks, one job each, every chunk building on the text of the one
+/// before. Counts are messages up to the run's target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct CatchUp {
+    /// Which chunk this job is, from 1.
+    pub chunk: i64,
+    /// Messages covered by finished chunks, this one included once it is
+    /// done.
+    pub done: i64,
+    /// Messages the run set out to cover.
+    pub total: i64,
+}
+
+impl CatchUp {
+    /// Read from a job's request and, once it is done, how many messages
+    /// it left.
+    fn of(request: &Value, status: &str, left: Option<i64>) -> Option<CatchUp> {
+        if request.get("summary_catch_up").and_then(Value::as_bool) != Some(true) {
+            return None;
+        }
+        let num = |k: &str| request.get(k).and_then(Value::as_i64).unwrap_or(0);
+        let total = num("summary_catch_up_total").max(0);
+        let before = num("summary_done").clamp(0, total);
+        let done = match (status, left) {
+            ("done", Some(left)) => (total - left).clamp(before, total),
+            _ => before,
+        };
+        Some(CatchUp {
+            chunk: num("summary_chunk").max(1),
+            done,
+            total,
+        })
+    }
+}
+
+/// The finished chunk a catch-up job continues from, if any.
+pub fn catch_up_from(g: &GenView) -> Option<i64> {
+    g.catch_up?;
+    g.request.get("summary_from").and_then(Value::as_i64)
 }
 
 /// Where a summary job's draft stands.
@@ -125,7 +174,10 @@ const COLUMNS: &str = "id, chat_id, message_id, swipe_index, connection_id, kind
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
     let kind: String = r.get(5)?;
-    let request: String = r.get(9)?;
+    let request: Value = serde_json::from_str(&r.get::<_, String>(9)?).unwrap_or(Value::Null);
+    let status: String = r.get(6)?;
+    let summary_left: Option<i64> = r.get(20)?;
+    let catch_up = CatchUp::of(&request, &status, summary_left);
     Ok(GenView {
         id: r.get(0)?,
         chat_id: r.get(1)?,
@@ -133,10 +185,10 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
         swipe_index: r.get(3)?,
         connection_id: r.get(4)?,
         kind: GenKind::parse(&kind),
-        status: r.get(6)?,
+        status,
         priority: r.get(7)?,
         position: r.get(8)?,
-        request: serde_json::from_str(&request).unwrap_or(Value::Null),
+        request,
         prefix: r.get(10)?,
         output: r.get(11)?,
         error: r.get(12)?,
@@ -147,12 +199,13 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
         finished_at: r.get(17)?,
         user_id: r.get(18)?,
         summary_to: r.get(19)?,
-        summary_left: r.get(20)?,
+        summary_left,
         summary_rev: r.get(21)?,
         draft: r
             .get::<_, Option<String>>(22)?
             .as_deref()
             .and_then(Draft::parse),
+        catch_up,
     })
 }
 
@@ -227,6 +280,23 @@ pub fn summary_job(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Opti
             row,
         )
         .optional()?)
+}
+
+/// The chat's newest summary job when it ended in an error and left no
+/// draft, so the summary panel can say why the summary did not update.
+pub fn failed_summary_job(conn: &Connection, chat_id: i64) -> Result<Option<GenView>> {
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT {COLUMNS} FROM generations
+                 WHERE chat_id = ?1 AND kind = 'summary'
+                 ORDER BY id DESC LIMIT 1"
+            ),
+            params![chat_id],
+            row,
+        )
+        .optional()?
+        .filter(|g| g.status == "error" && g.draft.is_none()))
 }
 
 fn emit(conn: &Connection, g: &GenView, extra: Value) -> Result<()> {
@@ -690,8 +760,16 @@ pub fn finish(
         End::Cancelled => "cancelled",
         End::Error => "error",
     };
+    let wrote = !output.trim().is_empty();
+    // A catch-up chunk that finished with messages still to go hands its
+    // text to the next chunk instead of opening a draft.
+    let chains = g.catch_up.is_some() && end == End::Done && wrote && g.summary_left > Some(0);
+    // A later chunk that did not finish drops its partial text: the run
+    // stops at the last finished chunk, whose draft opens instead.
+    let back = catch_up_from(&g).filter(|_| !(end == End::Done && wrote));
     // A summary job's text, even a partial one, waits for review.
-    let draft = (g.kind == GenKind::Summary && !output.trim().is_empty()).then_some("open");
+    let draft =
+        (g.kind == GenKind::Summary && wrote && !chains && back.is_none()).then_some("open");
     conn.execute(
         "UPDATE generations SET status = ?2, output = ?3, error = ?4, finished_at = ?5,
             draft = coalesce(?6, draft), rev = rev + 1
@@ -750,7 +828,162 @@ pub fn finish(
     }
     let g = load(conn, id)?;
     emit(conn, &g, json!({ "op": "finished" }))?;
+    if chains {
+        return next_chunk(conn, g);
+    }
+    if let Some(prev) = back {
+        reopen_chunk(conn, prev, error)?;
+        return load(conn, id);
+    }
+    if end == End::Done && g.draft == Some(Draft::Open) && auto_save(&g) {
+        return save_auto_draft(conn, g);
+    }
     Ok(g)
+}
+
+/// Queues the chunk after `g` in its catch-up, in the write that ends
+/// `g`, so a crash never loses the hand-over. It waits behind replies
+/// (core rule 11). When it cannot be queued, as when the connection was
+/// deleted, `g`'s text opens as a draft so the finished chunks are kept.
+fn next_chunk(conn: &Connection, g: GenView) -> Result<GenView> {
+    let c = g.catch_up.unwrap_or(CatchUp {
+        chunk: 1,
+        done: 0,
+        total: 0,
+    });
+    let mut request = g.request.clone();
+    request["summary_from"] = json!(g.id);
+    request["summary_done"] = json!(c.done);
+    request["summary_chunk"] = json!(c.chunk + 1);
+    let queued = enqueue(
+        conn,
+        g.user_id,
+        &Enqueue {
+            chat_id: g.chat_id,
+            kind: GenKind::Summary,
+            target: None,
+            connection_id: g.connection_id,
+            request,
+            priority: BACKGROUND_PRIORITY,
+        },
+    );
+    match queued {
+        Ok(_) => Ok(g),
+        Err(StoreError::NotFound(_) | StoreError::Invalid(_)) => {
+            set_draft(conn, g.id, "open", None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The active chunk a finished catch-up chunk `id` handed over to, if
+/// any, following the chain.
+pub fn catch_up_successor(conn: &Connection, user_id: i64, id: i64) -> Result<Option<i64>> {
+    let g = get(conn, user_id, id)?;
+    if g.catch_up.is_none() || g.is_active() || g.draft.is_some() {
+        return Ok(None);
+    }
+    let Some(n) = summary_job(conn, user_id, g.chat_id)?.filter(GenView::is_active) else {
+        return Ok(None);
+    };
+    // Only a chunk of the same run: walk its hand-overs back to `id`.
+    let mut at = catch_up_from(&n);
+    while let Some(prev) = at {
+        if prev == id {
+            return Ok(Some(n.id));
+        }
+        if prev < id {
+            break;
+        }
+        at = catch_up_from(&get(conn, user_id, prev)?);
+    }
+    Ok(None)
+}
+
+/// Opens the draft of finished chunk `id` because the chunk after it
+/// stopped; `error` says why, when it failed.
+fn reopen_chunk(conn: &Connection, id: i64, error: Option<&str>) -> Result<()> {
+    let n = conn.execute(
+        "UPDATE generations SET draft = 'open', error = coalesce(?2, error), rev = rev + 1
+         WHERE id = ?1 AND kind = 'summary' AND status = 'done' AND draft IS NULL",
+        params![id, error],
+    )?;
+    if n > 0 {
+        let g = load(conn, id)?;
+        emit(conn, &g, json!({ "op": "draft" }))?;
+    }
+    Ok(())
+}
+
+/// An automatic summary job set to save without review.
+fn auto_save(g: &GenView) -> bool {
+    g.kind == GenKind::Summary
+        && g.request.get("summary_auto").and_then(Value::as_bool) == Some(true)
+        && g.request.get("summary_auto_save").and_then(Value::as_bool) == Some(true)
+}
+
+/// Saves a finished automatic draft as the summary, from the revision the
+/// job started with. When the summary changed since, the draft stays open
+/// for review instead: an edit is never overwritten.
+fn save_auto_draft(conn: &Connection, g: GenView) -> Result<GenView> {
+    let base = g.summary_rev.unwrap_or(0);
+    match accept_draft(conn, g.user_id, g.chat_id, g.id, base, None) {
+        Ok(_) => load(conn, g.id),
+        Err(StoreError::Conflict { .. } | StoreError::Invalid(_)) => Ok(g),
+        Err(e) => Err(e),
+    }
+}
+
+/// Puts a running background job back in the queue so a reply can use its
+/// connection; it starts over later. Only summary jobs yield: their text
+/// is a draft, so nothing the user sees is lost. False when the job is not
+/// a running summary job.
+pub fn requeue(conn: &Connection, id: i64) -> Result<bool> {
+    let n = conn.execute(
+        "UPDATE generations SET status = 'queued', output = '', error = NULL,
+            started_at = NULL, prompt_tokens = NULL, summary_to = NULL,
+            summary_left = NULL, summary_rev = NULL, rev = rev + 1
+         WHERE id = ?1 AND status = 'running' AND kind = 'summary'",
+        params![id],
+    )?;
+    if n == 0 {
+        return Ok(false);
+    }
+    conn.execute(
+        "DELETE FROM generation_requests WHERE generation_id = ?1",
+        params![id],
+    )?;
+    let g = load(conn, id)?;
+    emit(conn, &g, json!({ "op": "requeued" }))?;
+    Ok(true)
+}
+
+/// The last message the chat's newest automatic summary job was queued to
+/// cover, whatever became of it. Messages up to there do not count toward
+/// the next automatic job, so a failed or discarded one is not retried
+/// until enough new messages arrive.
+pub fn last_auto_target(conn: &Connection, chat_id: i64) -> Result<Option<i64>> {
+    Ok(conn
+        .query_row(
+            "SELECT json_extract(request, '$.summary_to') FROM generations
+             WHERE chat_id = ?1 AND kind = 'summary'
+               AND json_extract(request, '$.summary_auto') = 1
+             ORDER BY id DESC LIMIT 1",
+            params![chat_id],
+            |r| r.get::<_, Option<i64>>(0),
+        )
+        .optional()?
+        .flatten())
+}
+
+/// Chats changed since `since` (unix seconds), for the automatic summary
+/// check: `(user_id, chat_id)`.
+pub fn recently_changed_chats(conn: &Connection, since: i64) -> Result<Vec<(i64, i64)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT user_id, id FROM chats WHERE deleted_at IS NULL AND updated_at >= ?1",
+    )?;
+    let rows = stmt.query_map(params![since], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Records what a summary job covers, in the write that starts it: the
@@ -883,6 +1116,12 @@ pub fn recover(conn: &Connection) -> Result<Vec<i64>> {
     let mut users = Vec::new();
     for id in running {
         let g = load(conn, id)?;
+        // A catch-up chunk starts over; the chunks before it are kept, so
+        // the run resumes where it stopped and repeats none of them.
+        if g.catch_up.is_some() && requeue(conn, id)? {
+            users.push(g.user_id);
+            continue;
+        }
         // An interrupted summary keeps its partial text as a draft, which
         // the user can edit, accept or discard.
         let draft = (g.kind == GenKind::Summary && !g.output.trim().is_empty()).then_some("open");

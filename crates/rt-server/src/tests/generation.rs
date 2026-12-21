@@ -2386,6 +2386,8 @@ async fn a_regex_script_past_its_bound_is_skipped_and_recorded() {
 
 mod locks;
 mod summary;
+mod summary_auto;
+mod summary_catch_up;
 mod summary_job;
 
 fn png_bytes(w: u32, h: u32) -> Vec<u8> {
