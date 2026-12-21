@@ -14,6 +14,7 @@
   import VirtualList from '../ui/VirtualList.svelte';
   import CommandHelp from './CommandHelp.svelte';
   import Composer from './Composer.svelte';
+  import MessageImages from './MessageImages.svelte';
   import MessageBody from './MessageBody.svelte';
   import MessageRow from './MessageRow.svelte';
   import ChatMenu from './ChatMenu.svelte';
@@ -154,21 +155,45 @@
     }
   }
 
-  async function sendNow(text: string): Promise<void> {
+  async function sendNow(text: string, images: string[] = []): Promise<void> {
     if (writeAs !== null) {
-      const sent = chat.sendAs(writeAs, text);
+      const sent = chat.sendAs(writeAs, text, images);
       list?.scrollToBottom();
       await sent;
       return;
     }
-    const sent = chat.send(text);
+    const sent = chat.send(text, images);
     list?.scrollToBottom();
     // Sending asks for a reply, as people expect; a failed send asks for nothing.
     if (await sent) await ask('new');
   }
 
-  function send(text: string) {
-    sendNow(text).catch((e: unknown) => app.toast(errText(e), 'error'));
+  // ---- image attachments (MED-01) ------------------------------------------
+
+  /** Files are being dragged over the chat. */
+  let dropping = $state(false);
+  /** The model that will reply, named when it cannot see images. */
+  const blindModel = $derived.by(() => {
+    const c = connectionInfo.get(chat.id)?.connection;
+    return c && c.available && !c.vision ? (c.name ?? null) : null;
+  });
+
+  function dragOver(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    dropping = true;
+  }
+
+  function drop(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    dropping = false;
+    void composer?.addFiles(Array.from(e.dataTransfer.files));
+  }
+
+  function send(text: string, images: string[] = []) {
+    sendNow(text, images).catch((e: unknown) => app.toast(errText(e), 'error'));
   }
 
   // ---- slash commands and quick replies (UI-07) ----------------------------
@@ -254,7 +279,14 @@
   }
 </script>
 
-<div class="chat">
+<div
+  class={['chat', { dropping }]}
+  role="presentation"
+  ondragover={dragOver}
+  ondragleave={(e) => { if (e.currentTarget === e.target) dropping = false; }}
+  ondrop={drop}
+>
+  {#if dropping}<div class="drop-hint" aria-hidden="true">{t('chat.attach.drop')}</div>{/if}
   <div class="bar">
     <span class="title">{chat.activeMembers.map((m) => m.name).join(", ")}</span>
     <button class="icon" onclick={() => (showMembers = true)} aria-label={t('chat.view.charactersHint')}>
@@ -297,7 +329,7 @@
         {#snippet footer()}
           {#each chat.pending as p (p.op_id)}
             <div class="pending">
-              <div class="md-wrap"><MessageBody text={p.text} /></div>
+              <div class="md-wrap"><MessageBody text={p.text} /><MessageImages hashes={p.images ?? []} /></div>
               {#if p.failed}
                 <div class="error small">
                   {p.failed}
@@ -363,7 +395,7 @@
       {#if replyButtons.length > 0}
         <QuickReplyBar buttons={replyButtons} onrun={(b) => void quickReply(b)} onedit={() => (editingReplies = true)} />
       {/if}
-      <Composer bind:this={composer} chatId={id} draftKey={`chat:${id}`} onsend={send} ongenerate={(k) => ask(k)} onstop={stop} oninspect={() => (inspecting = true)} oncommand={command} onquickreplies={() => (editingReplies = true)} busy={!!gen} onarrow={arrow} />
+      <Composer bind:this={composer} chatId={id} draftKey={`chat:${id}`} onsend={send} ongenerate={(k) => ask(k)} onstop={stop} oninspect={() => (inspecting = true)} oncommand={command} onquickreplies={() => (editingReplies = true)} busy={!!gen} onarrow={arrow} {blindModel} />
     </div>
   {/if}
 
@@ -405,7 +437,8 @@
 </div>
 
 <style>
-  .chat { display: flex; flex-direction: column; height: 100%; min-height: 0; padding-bottom: var(--kb); }
+  .chat { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; padding-bottom: var(--kb); }
+  .drop-hint { position: absolute; inset: 8px; z-index: 20; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: var(--radius); background: rgb(0 0 0 / 0.35); color: var(--text); font-weight: 600; pointer-events: none; }
   .list { position: relative; flex: 1; min-height: 0; }
   .pad { padding: 16px; }
   .banner { padding: 6px 12px; font-size: 13px; background: #3a1d24; }

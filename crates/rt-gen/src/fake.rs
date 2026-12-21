@@ -27,24 +27,39 @@ pub struct FakeKobold {
     pub addr: SocketAddr,
     tokens: Arc<Vec<String>>,
     delay: Duration,
+    /// Says it has a vision projector loaded.
+    vision: bool,
     inner: Arc<Mutex<Inner>>,
 }
 
 impl FakeKobold {
     /// Starts a fake that replies with `tokens`, waiting `delay` before each.
     pub async fn start(tokens: &[&str], delay: Duration) -> FakeKobold {
+        Self::start_with(tokens, delay, false).await
+    }
+
+    /// Like [`FakeKobold::start`], for a model that can see images.
+    pub async fn start_vision(tokens: &[&str], delay: Duration) -> FakeKobold {
+        Self::start_with(tokens, delay, true).await
+    }
+
+    async fn start_with(tokens: &[&str], delay: Duration, vision: bool) -> FakeKobold {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let fake = FakeKobold {
             addr: listener.local_addr().unwrap(),
             tokens: Arc::new(tokens.iter().map(|t| t.to_string()).collect()),
             delay,
+            vision,
             inner: Arc::default(),
         };
         let app = Router::new()
             .route(
                 "/api/extra/version",
-                get(|| async {
-                    Json(json!({"result": "KoboldCpp", "version": "1.99.0", "parallelrequests": 1}))
+                get(|State(f): State<FakeKobold>| async move {
+                    Json(
+                        json!({"result": "KoboldCpp", "version": "1.99.0", "parallelrequests": 1,
+                                "vision": f.vision}),
+                    )
                 }),
             )
             .route(

@@ -151,6 +151,10 @@ pub struct Caps {
     /// this connection uses.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<String>,
+    /// Whether the model can see images (MED-01). Connections probed
+    /// before this existed read as false until refreshed.
+    #[serde(default)]
+    pub vision: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -225,6 +229,90 @@ pub struct TextRequest {
     pub key: String,
     /// The prompt as messages, for chat backends ([`Kind::is_chat`]).
     pub messages: Vec<chat::Message>,
+    /// Images the prompt shows. Each sits where its [`image_marker`]
+    /// appears in `prompt` or `messages`; each backend swaps the marker for
+    /// its own reference.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<Image>,
+}
+
+/// An image for a vision model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Image {
+    /// The blob hash, as in [`image_marker`].
+    pub hash: String,
+    pub mime: String,
+    /// Base64, without a `data:` prefix.
+    pub data: String,
+}
+
+/// Brackets the hash of an image in prompt text. U+FFFC is Unicode's
+/// "object replacement character", which no one types.
+const MARK: char = '\u{FFFC}';
+
+/// The placeholder for an image in prompt text.
+pub fn image_marker(hash: &str) -> String {
+    format!("{MARK}{hash}{MARK}")
+}
+
+/// A piece of prompt text: plain text or an image.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Piece<'a> {
+    Text(&'a str),
+    Image(&'a Image),
+}
+
+/// Splits text at image markers. Markers for images not in `images` are
+/// left out, and so is empty text.
+pub fn pieces<'a>(text: &'a str, images: &'a [Image]) -> Vec<Piece<'a>> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(MARK) {
+        let after = &rest[start + MARK.len_utf8()..];
+        let Some(len) = after.find(MARK) else { break };
+        if start > 0 {
+            out.push(Piece::Text(&rest[..start]));
+        }
+        let hash = &after[..len];
+        if let Some(img) = images.iter().find(|i| i.hash == hash) {
+            out.push(Piece::Image(img));
+        }
+        rest = &after[len + MARK.len_utf8()..];
+    }
+    if !rest.is_empty() {
+        out.push(Piece::Text(rest));
+    }
+    out
+}
+
+/// Replaces each image marker with `tag(n)`, counting from 0 in order of
+/// appearance, and returns the images in that order. For backends that
+/// take one prompt plus a list of images.
+pub fn number_images<'a>(
+    text: &'a str,
+    images: &'a [Image],
+    tag: impl Fn(usize) -> String,
+) -> (String, Vec<&'a Image>) {
+    let mut out = String::with_capacity(text.len());
+    let mut used = Vec::new();
+    for p in pieces(text, images) {
+        match p {
+            Piece::Text(t) => out.push_str(t),
+            Piece::Image(i) => {
+                out.push_str(&tag(used.len()));
+                used.push(i);
+            }
+        }
+    }
+    (out, used)
+}
+
+/// The text without image markers, for backends that cannot see images.
+pub fn strip_images(text: &str) -> String {
+    if !text.contains(MARK) {
+        return text.to_string();
+    }
+    number_images(text, &[], |_| String::new()).0
 }
 
 /// Streamed pieces of a reply.
@@ -323,6 +411,39 @@ pub async fn count_tokens(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn img(hash: &str) -> Image {
+        Image {
+            hash: hash.into(),
+            mime: "image/png".into(),
+            data: "QUJD".into(),
+        }
+    }
+
+    #[test]
+    fn markers_split_and_number() {
+        let images = [img("aa"), img("bb")];
+        let text = format!(
+            "Look{}and{}{}",
+            image_marker("aa"),
+            image_marker("zz"),
+            image_marker("bb")
+        );
+        assert_eq!(
+            pieces(&text, &images),
+            [
+                Piece::Text("Look"),
+                Piece::Image(&images[0]),
+                Piece::Text("and"),
+                Piece::Image(&images[1]),
+            ]
+        );
+        let (t, used) = number_images(&text, &images, |n| format!("[img-{n}]"));
+        assert_eq!(t, "Look[img-0]and[img-1]");
+        assert_eq!(used, [&images[0], &images[1]]);
+        assert_eq!(strip_images(&text), "Lookand");
+        assert_eq!(strip_images("plain"), "plain");
+    }
 
     #[test]
     fn bases_are_normalized() {

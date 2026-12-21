@@ -58,6 +58,11 @@ pub async fn probe(target: &Target) -> Result<Option<Caps>, BackendError> {
             .and_then(Value::as_u64)
             .map_or(1, |p| p.max(1) as u32),
         models: Vec::new(),
+        // True when KoboldCpp was started with a vision projector (mmproj).
+        vision: version
+            .get("vision")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     }))
 }
 
@@ -96,7 +101,19 @@ fn samplers(input: &Map<String, Value>) -> Map<String, Value> {
 
 pub fn request_body(req: &TextRequest) -> Value {
     let mut body = samplers(&req.samplers);
-    body.insert("prompt".into(), json!(req.prompt));
+    // KoboldCpp takes images as a list beside the prompt. The prompt names
+    // each one where it was attached, the way KoboldCpp's own chat
+    // adapter does.
+    let (prompt, images) = crate::number_images(&req.prompt, &req.images, |n| {
+        format!("\n(Attached Image {})\n", n + 1)
+    });
+    body.insert("prompt".into(), json!(prompt));
+    if !images.is_empty() {
+        body.insert(
+            "images".into(),
+            json!(images.iter().map(|i| &i.data).collect::<Vec<_>>()),
+        );
+    }
     body.insert("max_length".into(), json!(req.max_tokens));
     body.insert("max_context_length".into(), json!(req.context_length));
     body.insert("stop_sequence".into(), json!(req.stop));
@@ -197,6 +214,7 @@ mod tests {
             stop: vec!["\nYou:".into()],
             key: "k1".into(),
             messages: vec![],
+            images: vec![],
         });
         assert_eq!(body["temperature"], 0.8);
         assert_eq!(body["typical"], 0.9);
@@ -205,6 +223,29 @@ mod tests {
         assert_eq!(body["max_context_length"], 4096);
         assert_eq!(body["genkey"], "k1");
         assert_eq!(body["stop_sequence"][0], "\nYou:");
+        assert!(body.get("images").is_none());
+    }
+
+    fn with_image(prompt: String) -> TextRequest {
+        TextRequest {
+            prompt,
+            images: vec![crate::Image {
+                hash: "aa".into(),
+                mime: "image/png".into(),
+                data: "QUJD".into(),
+            }],
+            ..TextRequest::default()
+        }
+    }
+
+    #[test]
+    fn images_ride_beside_the_prompt() {
+        let body = request_body(&with_image(format!(
+            "Me: look{}\n",
+            crate::image_marker("aa")
+        )));
+        assert_eq!(body["prompt"], "Me: look\n(Attached Image 1)\n\n");
+        assert_eq!(body["images"], json!(["QUJD"]));
     }
 }
 

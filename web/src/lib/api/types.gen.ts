@@ -282,7 +282,13 @@ parent_id?: number, send_as?: SendAs, persona_id?: number,
 /**
  * With `send_as: character`: which member writes it.
  */
-character_id?: number, };
+character_id?: number, 
+/**
+ * Hashes from `POST /api/attachments`, shown after the text.
+ */
+images?: Array<string>, };
+
+export type Attachment = { hash: string, mime: string, width: number, height: number, size: number, };
 
 export type DeleteItem = { id: number, base_rev: number, };
 
@@ -522,7 +528,12 @@ export type Caps = { kind: BackendKind, model: string | null, version: string | 
  * Models the backend can switch between (Ollama).
  * Left out by the server when empty.
  */
-models?: Array<string>, };
+models?: Array<string>, 
+/**
+ * Whether the model can see images. False for connections probed
+ * before this was checked; refreshing the connection probes again.
+ */
+vision?: boolean, };
 
 export type Connection = { id: number, name: string, kind: BackendKind, base_url: string, caps: Caps, probed_at: number, rev: number, created_at: number, updated_at: number, 
 /**
@@ -546,7 +557,11 @@ available: boolean,
 /**
  * The user default, when it is a different usable connection.
  */
-default: NamedRef | null, };
+default: NamedRef | null, 
+/**
+ * Whether its model can see images.
+ */
+vision: boolean, };
 
 export type PresetChoice = { id: number, name: string, from: LockSource, };
 

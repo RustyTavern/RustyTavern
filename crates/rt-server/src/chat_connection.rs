@@ -81,6 +81,10 @@ pub struct Choice {
     /// What the user default resolves to, when it is a different usable
     /// connection: what the client offers when this one fails.
     pub default: Option<Named>,
+    /// Whether its model can see images, so the composer can say when
+    /// attached images will not reach it.
+    #[serde(default)]
+    pub vision: bool,
 }
 
 impl Choice {
@@ -158,6 +162,17 @@ fn name_of(c: &Connection, uid: i64, id: i64) -> rusqlite::Result<Option<(String
     .optional()
 }
 
+fn sees_images(c: &Connection, uid: i64, id: i64) -> rusqlite::Result<bool> {
+    Ok(c.query_row(
+        "SELECT coalesce(json_extract(caps, '$.vision'), 0) FROM connections
+             WHERE id = ?1 AND user_id = ?2",
+        params![id, uid],
+        |r| r.get::<_, bool>(0),
+    )
+    .optional()?
+    .unwrap_or(false))
+}
+
 fn set_connection(
     c: &Connection,
     uid: i64,
@@ -211,6 +226,7 @@ pub fn choose(
         from,
         available,
         default,
+        vision: sees_images(c, uid, id)?,
     }))
 }
 

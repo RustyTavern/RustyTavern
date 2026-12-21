@@ -76,6 +76,7 @@ impl World {
                 u,
                 chat,
                 &NewTurn {
+                    images: &[],
                     author: AuthorKind::User,
                     author_id: None,
                     author_name: "Alice",

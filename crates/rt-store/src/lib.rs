@@ -8,6 +8,7 @@
 
 pub mod admin;
 pub mod archive;
+pub mod attachments;
 pub mod blobs;
 pub mod books;
 pub mod chats;

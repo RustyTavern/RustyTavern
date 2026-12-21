@@ -61,10 +61,12 @@ pub fn iso_date(secs: i64) -> String {
     )
 }
 
+/// The text of a swipe. Image parts hold a blob hash, which means nothing
+/// outside RustyTavern, so they stay out of `mes`.
 fn text_of(parts: &[ExportPart]) -> String {
     parts
         .iter()
-        .filter(|p| p.kind != "reasoning")
+        .filter(|p| p.kind == "text")
         .map(|p| p.content.as_str())
         .collect::<Vec<_>>()
         .join("\n\n")
@@ -209,7 +211,7 @@ mod tests {
                     name: "Rowan".into(),
                     created_at: 1_709_208_000,
                     hidden: false,
-                    swipes: vec![vec![part("text", "Hello.")]],
+                    swipes: vec![vec![part("text", "Hello."), part("image", "ab12")]],
                     active_swipe: 0,
                 },
                 ExportMessage {
@@ -254,6 +256,8 @@ mod tests {
             .map(|l| serde_json::from_str(l).unwrap())
             .collect();
         assert_eq!(lines.len(), 4);
+        // An attached image is not text.
+        assert_eq!(lines[1]["mes"], "Hello.");
         assert_eq!(lines[0]["user_name"], "Rowan");
         assert_eq!(lines[0]["character_name"], "Mira");
         assert_eq!(lines[2]["mes"], "Second.");

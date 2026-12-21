@@ -247,6 +247,7 @@ fn part_str(kind: PartKind) -> &'static str {
     match kind {
         PartKind::Text => "text",
         PartKind::Reasoning => "reasoning",
+        PartKind::Image => "image",
     }
 }
 
@@ -1000,6 +1001,8 @@ pub struct NewTurn<'a> {
     pub author_id: Option<i64>,
     pub author_name: &'a str,
     pub text: &'a str,
+    /// Hashes of the user's attachments, shown after the text.
+    pub images: &'a [String],
     /// Defaults to the chat's head. Another message makes a new branch.
     pub parent_id: Option<i64>,
     pub extra: Option<Value>,
@@ -1032,7 +1035,13 @@ pub fn append(
         }
         None => row.head,
     };
-    let swipes = [text_part(turn.text.to_string())];
+    let images = crate::attachments::check(conn, user_id, turn.images)?;
+    let mut parts = text_part(turn.text.to_string());
+    parts.extend(images.into_iter().map(|content| Part {
+        kind: PartKind::Image,
+        content,
+    }));
+    let swipes = [parts];
     let id = insert_message(
         conn,
         &Insert {

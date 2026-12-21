@@ -355,6 +355,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tags/suggestions/reject", post(tags::reject))
         .route("/api/tags/rules/{id}/remove", post(tags::remove_rule))
         .route("/api/tags/{id}/update", post(characters::update_tag))
+        .route(
+            "/api/attachments",
+            // A little over the limit, so the handler can answer with a
+            // message that names it.
+            post(images::upload).layer(axum::extract::DefaultBodyLimit::max(
+                images::MAX_ATTACHMENT_BYTES + (64 << 10),
+            )),
+        )
         .route("/api/images/{hash}", get(images::original))
         .route("/api/images/{hash}/{size}", get(images::thumb))
         .route("/api/cleanup", get(cleanup::find))

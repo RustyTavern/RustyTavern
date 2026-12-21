@@ -165,6 +165,7 @@ fn connection_view_parses() {
         parallel: 1,
         max_context_length: Some(32768),
         models: vec!["a".into(), "b".into()],
+        vision: true,
     };
     let v = rt_store::connections::ConnectionView {
         id: 1,

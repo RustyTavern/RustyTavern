@@ -102,6 +102,8 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         can_count_tokens: false,
         parallel: 1,
         models: usable.iter().map(|m| id(m)).collect(),
+        // Gemini models read images.
+        vision: true,
     }))
 }
 
@@ -124,7 +126,16 @@ pub fn request_body(req: &TextRequest) -> Value {
             } else {
                 "user"
             };
-            json!({ "role": role, "parts": [{ "text": text }] })
+            let parts: Vec<Value> = crate::pieces(text, &req.images)
+                .into_iter()
+                .map(|p| match p {
+                    crate::Piece::Text(t) => json!({ "text": t }),
+                    crate::Piece::Image(i) => {
+                        json!({ "inline_data": { "mime_type": i.mime, "data": i.data } })
+                    }
+                })
+                .collect();
+            json!({ "role": role, "parts": parts })
         })
         .collect();
     let mut config: Map<String, Value> = crate::map_samplers(&req.samplers, NAMES);
@@ -143,7 +154,7 @@ pub fn request_body(req: &TextRequest) -> Value {
     if !system.is_empty() {
         body.insert(
             "systemInstruction".into(),
-            json!({ "parts": [{ "text": system }] }),
+            json!({ "parts": [{ "text": crate::strip_images(&system) }] }),
         );
     }
     body.insert("generationConfig".into(), Value::Object(config));
@@ -259,5 +270,32 @@ mod tests {
         let ok = chunk_text(&json!({"candidates": [{"content": {"parts": [
             {"text": "plan", "thought": true}, {"text": "Hi"}]}}]}));
         assert_eq!(ok.unwrap().unwrap(), "Hi");
+    }
+
+    fn with_image(prompt: String) -> TextRequest {
+        TextRequest {
+            prompt,
+            images: vec![crate::Image {
+                hash: "aa".into(),
+                mime: "image/png".into(),
+                data: "QUJD".into(),
+            }],
+            ..TextRequest::default()
+        }
+    }
+
+    #[test]
+    fn images_are_inline_data() {
+        let mut req = with_image(String::new());
+        req.messages = vec![crate::chat::Message {
+            role: crate::chat::Role::User,
+            content: format!("look{}", crate::image_marker("aa")),
+        }];
+        let body = request_body(&req);
+        assert_eq!(body["contents"][0]["parts"][0]["text"], "look");
+        assert_eq!(
+            body["contents"][0]["parts"][1]["inline_data"]["data"],
+            "QUJD"
+        );
     }
 }

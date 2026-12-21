@@ -187,19 +187,32 @@ struct Job {
 }
 
 impl Job {
-    /// The JSON body the backend receives.
+    /// The JSON body the backend receives, with each image's data
+    /// replaced by a short note: the inspector shows the request, and a
+    /// stored request should not hold megabytes of base64.
     fn body(&self) -> Value {
+        let mut req = self.request.clone();
+        for i in &mut req.images {
+            i.data = format!(
+                "<{} image {}, {} base64 bytes>",
+                i.mime,
+                i.hash,
+                i.data.len()
+            );
+        }
         match self.kind {
-            Kind::Koboldcpp => rt_gen::kobold::request_body(&self.request),
-            Kind::Ollama => rt_gen::ollama::request_body(&self.request),
-            Kind::Llamacpp => rt_gen::llamacpp::request_body(&self.request),
-            Kind::Openai => rt_gen::openai::request_body(&self.request),
+            Kind::Koboldcpp => rt_gen::kobold::request_body(&req),
+            Kind::Ollama => rt_gen::ollama::request_body(&req),
+            Kind::Llamacpp => {
+                rt_gen::llamacpp::request_body(&req, rt_gen::llamacpp::DEFAULT_MEDIA_MARKER)
+            }
+            Kind::Openai => rt_gen::openai::request_body(&req),
             Kind::OpenaiChat => rt_gen::openai::chat_body(
-                &self.request,
+                &req,
                 self.target.api.host_str() == Some("api.openai.com"),
             ),
-            Kind::Anthropic => rt_gen::anthropic::request_body(&self.request),
-            Kind::Gemini => rt_gen::gemini::request_body(&self.request),
+            Kind::Anthropic => rt_gen::anthropic::request_body(&req),
+            Kind::Gemini => rt_gen::gemini::request_body(&req),
         }
     }
 
@@ -595,6 +608,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
     let user_name = persona
         .as_ref()
         .map_or(personas::FALLBACK_NAME.to_string(), |p| p.name.clone());
+    let vision = caps.get("vision").and_then(Value::as_bool).unwrap_or(false);
 
     // Prompt-only scripts change the copy of the history sent to the
     // model; stored messages stay as they are (PRM-07).
@@ -620,6 +634,17 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
                     prompt_scripts.apply(t, rt_prompt::scripts::Stage::Prompt, &h.text, &budget)
                 }
                 _ => h.text.clone(),
+            };
+            // On a model that sees images, each attachment sits after the
+            // text it came with; other models get the text alone.
+            let text = if vision && !h.images.is_empty() {
+                let mut t = text;
+                for hash in &h.images {
+                    t.push_str(&rt_gen::image_marker(hash));
+                }
+                t
+            } else {
+                text
             };
             Turn {
                 role,
@@ -777,7 +802,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
             globals,
         },
     };
-    let mut built = rt_prompt::build(&input, &rt_prompt::estimate_tokens);
+    let mut built = rt_prompt::build(&input, &count_with_images);
     let mut lore = Some(lore_uses(&entries, &origins, &used));
     // A prompt the user edited in the inspector is sent exactly as written.
     if let Some(edited) = req.get("prompt").and_then(Value::as_str) {
@@ -803,6 +828,11 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
+    let images = if vision {
+        load_images(state, &built).await?
+    } else {
+        Vec::new()
+    };
     Ok(Job {
         kind,
         target,
@@ -831,12 +861,70 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
                     content: m.content.clone(),
                 })
                 .collect(),
+            images,
         },
         built,
         lore,
         scripts,
         regex_skipped,
     })
+}
+
+/// About what one image costs a vision model, in tokens. Models differ
+/// (Gemma 3 uses 256, LLaVA 576); this keeps the history fitting on most.
+const IMAGE_TOKENS: usize = 512;
+
+/// Longest side of an image sent to a model, in pixels.
+const IMAGE_MAX_PX: u32 = 2048;
+
+/// Token estimate that counts an image marker as an image, not as text.
+fn count_with_images(text: &str) -> usize {
+    let marks = text.matches('\u{FFFC}').count() / 2;
+    rt_prompt::estimate_tokens(text) + marks * IMAGE_TOKENS
+}
+
+/// The images the built prompt shows, each once, ready for the backend.
+async fn load_images(state: &AppState, built: &rt_prompt::Built) -> ApiResult<Vec<rt_gen::Image>> {
+    let mut hashes: Vec<String> = Vec::new();
+    let texts = std::iter::once(built.prompt.as_str())
+        .chain(built.messages.iter().map(|m| m.content.as_str()));
+    for t in texts {
+        for p in t.split('\u{FFFC}').skip(1).step_by(2) {
+            if !hashes.iter().any(|h| h == p) {
+                hashes.push(p.to_string());
+            }
+        }
+    }
+    if hashes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let blobs = state.store.blobs();
+    tokio::task::spawn_blocking(move || -> ApiResult<Vec<rt_gen::Image>> {
+        use base64::Engine as _;
+        let mut out = Vec::with_capacity(hashes.len());
+        for hash in hashes {
+            let Ok(h) = hash.parse::<rt_store::blobs::BlobHash>() else {
+                continue;
+            };
+            // An image whose file is gone is left out rather than failing
+            // the reply; the text still goes.
+            let Some(bytes) = blobs.get(&h)? else {
+                tracing::warn!(%hash, "attached image missing from the blob store");
+                continue;
+            };
+            match crate::images::for_model(&bytes, IMAGE_MAX_PX) {
+                Ok((mime, data)) => out.push(rt_gen::Image {
+                    hash,
+                    mime: mime.to_string(),
+                    data: base64::engine::general_purpose::STANDARD.encode(data),
+                }),
+                Err(e) => tracing::warn!(%hash, error = %e, "attached image could not be read"),
+            }
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(ApiError::internal)?
 }
 
 /// Where a run of lore entries came from.

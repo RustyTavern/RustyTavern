@@ -36,6 +36,7 @@ pub fn candidates(conn: &Connection, f: &Filter) -> Result<Vec<(String, i64)>> {
            AND NOT EXISTS (SELECT 1 FROM characters c JOIN card_versions v ON v.id = c.current_version_id
                            WHERE v.image_hash = b.hash)
            AND NOT EXISTS (SELECT 1 FROM personas p WHERE p.avatar_hash = b.hash)
+           AND NOT EXISTS (SELECT 1 FROM attachments t WHERE t.hash = b.hash)
            AND NOT EXISTS (SELECT 1 FROM card_updates u WHERE u.image_hash = b.hash
                            AND u.status = 'pending')
            AND NOT EXISTS (SELECT 1 FROM sources s WHERE s.remote_image = b.hash)

@@ -63,6 +63,10 @@ pub async fn probe(target: &Target) -> Result<Option<Caps>, BackendError> {
         can_count_tokens: true,
         parallel: slots as u32,
         models: Vec::new(),
+        vision: props
+            .pointer("/modalities/vision")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     }))
 }
 
@@ -87,9 +91,25 @@ const NAMES: &[(&str, &str)] = &[
     ("seed", "seed"),
 ];
 
-pub fn request_body(req: &TextRequest) -> Value {
+/// llama.cpp's media marker before it was made random per server start.
+pub const DEFAULT_MEDIA_MARKER: &str = "<__media__>";
+
+/// The body for `/completion`. `marker` is the server's media marker, from
+/// `/props`; images go in `multimodal_data`, one marker each in the prompt.
+pub fn request_body(req: &TextRequest, marker: &str) -> Value {
     let mut body: Map<String, Value> = map_samplers(&req.samplers, NAMES);
-    body.insert("prompt".into(), json!(req.prompt));
+    let (prompt, images) = crate::number_images(&req.prompt, &req.images, |_| marker.to_string());
+    if images.is_empty() {
+        body.insert("prompt".into(), json!(prompt));
+    } else {
+        body.insert(
+            "prompt".into(),
+            json!({
+                "prompt_string": prompt,
+                "multimodal_data": images.iter().map(|i| &i.data).collect::<Vec<_>>(),
+            }),
+        );
+    }
     body.insert("n_predict".into(), json!(req.max_tokens));
     body.insert("stop".into(), json!(req.stop));
     body.insert("stream".into(), json!(true));
@@ -98,11 +118,37 @@ pub fn request_body(req: &TextRequest) -> Value {
     Value::Object(body)
 }
 
+/// The media marker the running server expects. It changes each time the
+/// server starts, so it is read just before a request with images.
+async fn media_marker(target: &Target) -> String {
+    let url = target.url("props");
+    let props = match target
+        .auth(target.client.get(url))
+        .timeout(PROBE_TIMEOUT)
+        .send()
+        .await
+    {
+        Ok(r) if r.status().is_success() => r.json::<Value>().await.ok(),
+        _ => None,
+    };
+    props
+        .as_ref()
+        .and_then(|p| p.get("media_marker"))
+        .and_then(Value::as_str)
+        .unwrap_or(DEFAULT_MEDIA_MARKER)
+        .to_string()
+}
+
 pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, BackendError> {
+    let marker = if req.images.is_empty() {
+        DEFAULT_MEDIA_MARKER.to_string()
+    } else {
+        media_marker(target).await
+    };
     let url = target.url("completion");
     let res = target
         .auth(target.client.post(url.clone()))
-        .json(&request_body(req))
+        .json(&request_body(req, &marker))
         .send()
         .await
         .map_err(|e| BackendError::from_reqwest(&url, e))?;
@@ -146,18 +192,40 @@ mod tests {
         s.insert("rep_pen".into(), json!(1.1));
         s.insert("dry_multiplier".into(), json!(0.8));
         s.insert("top_a".into(), json!(0.2));
-        let body = request_body(&TextRequest {
-            prompt: "Hi".into(),
-            max_tokens: 64,
-            samplers: s,
-            stop: vec!["\nYou:".into()],
-            ..TextRequest::default()
-        });
+        let body = request_body(
+            &TextRequest {
+                prompt: "Hi".into(),
+                max_tokens: 64,
+                samplers: s,
+                stop: vec!["\nYou:".into()],
+                ..TextRequest::default()
+            },
+            DEFAULT_MEDIA_MARKER,
+        );
         assert_eq!(body["repeat_penalty"], 1.1);
         assert_eq!(body["dry_multiplier"], 0.8);
         assert!(body.get("top_a").is_none());
         assert_eq!(body["n_predict"], 64);
         assert_eq!(body["cache_prompt"], true);
+        assert_eq!(body["prompt"], "Hi");
+    }
+
+    #[test]
+    fn images_go_in_multimodal_data() {
+        let body = request_body(
+            &TextRequest {
+                prompt: format!("See {} now", crate::image_marker("aa")),
+                images: vec![crate::Image {
+                    hash: "aa".into(),
+                    mime: "image/png".into(),
+                    data: "QUJD".into(),
+                }],
+                ..TextRequest::default()
+            },
+            "<__m__>",
+        );
+        assert_eq!(body["prompt"]["prompt_string"], "See <__m__> now");
+        assert_eq!(body["prompt"]["multimodal_data"], json!(["QUJD"]));
     }
 }
 
