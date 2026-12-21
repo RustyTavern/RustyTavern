@@ -284,3 +284,41 @@ fn inbox_items() {
     let c: api::InboxItem = round_trip(&v);
     assert_eq!(c.character_id, Some(2));
 }
+
+#[test]
+fn summary_parses() {
+    use rt_store::memory::{Source, Summary, SummaryVersion};
+    let s = Summary {
+        id: 1,
+        chat_id: 2,
+        content: "They met.".into(),
+        last_message_id: 9,
+        content_hash: "ab".into(),
+        source: Source::Generated,
+        connection_id: Some(3),
+        prompt: Some("Summarize.".into()),
+        stale: true,
+        cleared: false,
+        rev: 4,
+        created_at: 10,
+        updated_at: 11,
+    };
+    let c: api::StoredSummary = round_trip(&s);
+    assert_eq!(c.source, api::SummarySource::Generated);
+    assert!(c.stale);
+    let v = SummaryVersion {
+        rev: 4,
+        content: "They met.".into(),
+        last_message_id: 9,
+        content_hash: "ab".into(),
+        source: Source::Manual,
+        connection_id: None,
+        prompt: None,
+        cleared: true,
+        created_at: 10,
+    };
+    let c: api::SummaryVersion = round_trip(&v);
+    assert!(c.cleared);
+    let p: api::SummaryPosition = round_trip(&rt_prompt::summary::Position::Depth);
+    assert_eq!(p, api::SummaryPosition::Depth);
+}
