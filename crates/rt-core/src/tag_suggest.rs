@@ -52,7 +52,8 @@ pub enum Reason {
     Plural,
     /// Same letters, different case or separators: "sci-fi" and "scifi".
     Spelling,
-    /// One letter off: "vampyre" and "vampire".
+    /// A common misspelling: "vampyre" and "vampire", "assasin" and
+    /// "assassin".
     Typo,
     /// The embedding model rates them close.
     Similar,
@@ -127,25 +128,42 @@ fn singulars(k: &str) -> Vec<String> {
     v
 }
 
-/// Edit distance of one: a substitution, insertion, deletion or swap of
-/// two neighbours.
-fn one_edit(a: &str, b: &str) -> bool {
+/// A one-letter difference that is how people misspell a word, not how
+/// two words differ. Plain edit distance pairs "horny" and "horns",
+/// "hairy" and "fairy", "catgirl" and "camgirl", so only these count: a
+/// doubled letter ("assasin"), `y` for `i` or `s` for `z` inside the word
+/// ("vampyre", "realise"), `our` for `or` ("colour"), and two neighbours
+/// swapped after the first letter in a word of six or more ("tsunedre").
+fn typo(a: &str, b: &str) -> bool {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    if a.len().abs_diff(b.len()) > 1 {
+    if a.len().abs_diff(b.len()) > 1 || a == b {
         return false;
     }
     let lead = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    if lead == a.len() && lead == b.len() {
-        return false;
-    }
-    let (ra, rb) = (&a[lead..], &b[lead..]);
-    match ra.len().cmp(&rb.len()) {
-        std::cmp::Ordering::Equal => {
-            ra[1..] == rb[1..]
-                || (ra.len() >= 2 && ra[0] == rb[1] && ra[1] == rb[0] && ra[2..] == rb[2..])
+    let room = a.len().min(b.len()) - lead;
+    let tail = a
+        .iter()
+        .rev()
+        .zip(b.iter().rev())
+        .take(room)
+        .take_while(|(x, y)| x == y)
+        .count();
+    let (ma, mb) = (&a[lead..a.len() - tail], &b[lead..b.len() - tail]);
+    match (ma, mb) {
+        ([x, y], [p, q]) => x == q && y == p && lead >= 1 && a.len().min(b.len()) >= 6,
+        ([x], [y]) => {
+            lead >= 1
+                && tail >= 1
+                && matches!((x, y), ('y', 'i') | ('i', 'y') | ('s', 'z') | ('z', 's'))
         }
-        std::cmp::Ordering::Greater => ra[1..] == rb[..],
-        std::cmp::Ordering::Less => ra[..] == rb[1..],
+        ([c], []) | ([], [c]) => {
+            let long = if a.len() > b.len() { &a } else { &b };
+            let doubled = lead >= 1 && long[lead - 1] == *c;
+            let british =
+                *c == 'u' && lead >= 1 && long[lead - 1] == 'o' && long.get(lead + 1) == Some(&'r');
+            doubled || british
+        }
+        _ => false,
     }
 }
 
@@ -161,7 +179,7 @@ fn variant(a: &str, b: &str) -> Option<Reason> {
     }
     let long_enough = ka.chars().count().min(kb.chars().count()) >= 5;
     let digits = ka.chars().chain(kb.chars()).any(|c| c.is_ascii_digit());
-    if long_enough && !digits && one_edit(&ka, &kb) && !siblings(&ka, &kb) {
+    if long_enough && !digits && typo(&ka, &kb) && !siblings(&ka, &kb) {
         return Some(Reason::Typo);
     }
     None
@@ -472,6 +490,9 @@ mod tests {
             ("elves", "elf", Reason::Plural),
             ("vampire", "vampyre", Reason::Typo),
             ("tsundere", "tsunedre", Reason::Typo),
+            ("assassin", "assasin", Reason::Typo),
+            ("armour", "armor", Reason::Typo),
+            ("realise", "realize", Reason::Typo),
         ] {
             let g = run(&[a, b]);
             assert_eq!(g.len(), 1, "{a} / {b}");
@@ -502,6 +523,24 @@ mod tests {
             ("livestreamer", "livestream"),
         ] {
             assert_eq!(run(&[a, b]).len(), 1, "{a} / {b}");
+        }
+    }
+
+    #[test]
+    fn one_letter_apart_is_not_a_typo_when_the_words_differ() {
+        for (a, b) in [
+            ("horny", "horns"),
+            ("cat_girl", "camgirl"),
+            ("hairy", "fairy"),
+            ("trial", "trail"),
+            ("planet", "plane"),
+        ] {
+            assert_eq!(variant(a, b), None, "{a} / {b}");
+            let tags = [t(1, a, 5, None), t(2, b, 5, None)];
+            assert!(
+                suggest(&tags, &HashMap::new(), &HashSet::new(), Params::default()).is_empty(),
+                "{a} / {b}"
+            );
         }
     }
 }
