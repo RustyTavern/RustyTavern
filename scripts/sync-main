@@ -1,28 +1,42 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Brings this branch up to date with main and fixes what parallel branches
+# Brings this branch up to date with main (or, with --base, the integration
+# branch it will merge into) and fixes what parallel branches
 # keep colliding on, then runs scripts/preflight:
 #
 # - Migrations: a migration this branch adds is renumbered to follow main's
 #   last one (crates/rt-store/build.rs refuses gaps and repeats).
 #
-#   scripts/sync-main [--no-check]
+#   scripts/sync-main [--base <branch>] [--no-check]
+#
+# An issue branch of an integration branch uses --base, so its migration
+# follows the ones already there. Only the integration branch itself is synced
+# with main (no --base), which renumbers all of the theme's migrations.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+
+base=main; check=true
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --base) base=${2:?sync-main: --base needs a branch name}; shift 2 ;;
+    --no-check) check=false; shift ;;
+    *) echo "usage: scripts/sync-main [--base <branch>] [--no-check]" >&2; exit 2 ;;
+  esac
+done
 
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   echo "sync-main: commit or stash your changes first" >&2
   exit 1
 fi
 
-git fetch -q origin main
+git fetch -q origin "$base"
 mig=crates/rt-store/migrations
 
-# Renumber before merging, so main's new migration and ours never share a number.
-last=$(git ls-tree --name-only origin/main "$mig/" | sed -n 's#.*/\([0-9]\{4\}\)_.*\.sql$#\1#p' | sort -n | tail -1)
+# Renumber before merging, so the base's new migration and ours never share a number.
+last=$(git ls-tree --name-only "origin/$base" "$mig/" | sed -n 's#.*/\([0-9]\{4\}\)_.*\.sql$#\1#p' | sort -n | tail -1)
 last=$((10#${last:-0}))
-ours=$(git diff --name-only --diff-filter=A origin/main...HEAD -- "$mig" | grep '\.sql$' | sort || true)
+ours=$(git diff --name-only --diff-filter=A "origin/$base...HEAD" -- "$mig" | grep '\.sql$' | sort || true)
 next=$((last + 1)); renamed=false
 for f in $ours; do
   file=${f##*/}; name=${file#*_}
@@ -34,12 +48,12 @@ for f in $ours; do
   fi
   next=$((next + 1))
 done
-$renamed && git commit -q -m "Renumber migration to follow main"
+$renamed && git commit -q -m "Renumber migration to follow $base"
 
-if ! git merge --no-edit -q origin/main; then
+if ! git merge --no-edit -q "origin/$base"; then
   echo "sync-main: merge stopped on conflicts; resolve them, commit, then rerun:" >&2
   git diff --name-only --diff-filter=U >&2
   exit 1
 fi
 
-[ "${1:-}" = --no-check ] || exec scripts/preflight
+! $check || BASE="origin/$base" exec scripts/preflight

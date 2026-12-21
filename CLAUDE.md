@@ -34,6 +34,14 @@ Rust stable, edition 2024: tokio, axum, rusqlite (bundled, WAL, one writer task,
 5. **Open the PR** from the template (Why, What, How to test, acceptance criteria ticked), `Closes #n`. Turn on auto-merge (merge commit): once the required checks pass the PR joins the merge queue, which runs them again on top of `main` and the PRs ahead of it. A PR that fails in the queue is taken out; fix it and it rejoins. Then end the turn: do not poll CI. A failed run wakes the thread; if the PR is red, fix it, otherwise leave it.
 6. **Merge** as soon as the required checks pass. The owner has given standing approval: do not ask.
 
+**Integration branches.** A release theme (for 0.2: `0.2/memory`, `0.2/group-chat`, `0.2/polish`) collects its issues on one branch, which reaches `main` in one PR. When a brief names one:
+
+- Branch from it, run `scripts/sync-main --base <branch>`, and open the PR with that branch as its base. Never merge `main` into an issue branch.
+- The branch is not protected, so auto-merge may be refused. Then merge with a merge commit once every check on the PR has passed: `gh api -X PUT repos/RustyTavern/RustyTavern/pulls/<n>/merge -f merge_method=merge`. Never merge while a check is pending or red.
+- Write `Part of #n`, not `Closes #n`: GitHub closes issues only on merges to `main`, so the theme's PR to `main` lists `Closes #n` for each.
+- Pull requests test on Linux only, so platform code is first built on Windows and macOS in the theme PR's merge queue.
+- Bring `main` in through a PR into the integration branch (`scripts/sync-main`, no `--base`), at least before the theme PR. Check that no migration from the two sides rebuilds the same table: the later rebuild would drop the other's columns.
+
 Repo: `RustyTavern/RustyTavern`. `main` takes changes only through PRs merged with a merge commit; no force-pushes; `v*` tags never move. Work is tracked in GitHub issues and the RustyTavern GitHub Project.
 
 The `issue-to-pr` and `ship-pr` skills in `.claude/skills/` walk through these steps.
@@ -66,7 +74,7 @@ The `issue-to-pr` and `ship-pr` skills in `.claude/skills/` walk through these s
 ```
 scripts/setup [--warm]                    # fresh checkout: git config, Linux libs, npm, web build (--warm: compile too)
 scripts/preflight [--fast|--full]         # CI checks for what this branch changed
-scripts/sync-main                         # merge main, renumber migration, preflight
+scripts/sync-main [--base <branch>]       # merge main (or the base), renumber migration, preflight
 cargo test -p <crate>                     # one crate; the workspace takes ~8 min CPU cold
 npm --prefix web run check | test | build
 cargo run -p rt-perf --release -- check   # counts vs perf/baseline.json; `bless` writes it
