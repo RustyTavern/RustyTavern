@@ -34,5 +34,5 @@
 </div>
 
 <style>
-  .actions { display: flex; gap: 2px; margin: 2px 0 6px; flex-wrap: wrap; }
+  .actions { display: flex; justify-content: flex-end; gap: 2px; margin: 2px 0 6px; flex-wrap: wrap; }
 </style>
