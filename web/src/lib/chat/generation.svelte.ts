@@ -46,8 +46,9 @@ export class GenQueue {
     if (this.mine.has(g.id)) this.settle(g);
   }
 
+  /** The chat's reply job. A summary job runs beside replies, so it is not one. */
   forChat(chatId: number): Generation | null {
-    return this.items.find((g) => g.chat_id === chatId) ?? null;
+    return this.items.find((g) => g.chat_id === chatId && g.kind !== 'summary') ?? null;
   }
 
   /** How many jobs run before this one. */

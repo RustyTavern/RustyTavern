@@ -30,6 +30,7 @@ import type {
   TreeNode,
 } from '../api/types';
 import { outbox } from '../sync/outbox';
+import { SummaryState } from './summary.svelte';
 import { queue } from './generation.svelte';
 import { utf8Length } from './utf8';
 
@@ -85,6 +86,8 @@ export class ChatState {
   genError = $state<string | null>(null);
   /** The job that failed, so it can be tried again on another connection. */
   failedGen = $state<Generation | null>(null);
+  /** This chat's summary and its panel (SUM-03). */
+  readonly summary = new SummaryState(this);
   private loaded = false;
   private reloadTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -235,6 +238,10 @@ export class ChatState {
 
   /** Text the server just wrote into a reply. */
   applyText(t: GenerationText): void {
+    if (t.message_id === null) {
+      this.summary.applyText(t);
+      return;
+    }
     const m = this.messages.find((x) => x.id === t.message_id);
     if (!m || t.swipe_index !== m.active_swipe) return;
     let part = m.parts.find((p) => p.kind === 'text');
@@ -250,9 +257,11 @@ export class ChatState {
     part.content += t.text;
   }
 
-  /** A job for this chat ended. */
+  /** A job for this chat ended. A summary job's error stays on the job,
+   *  for the summary panel; it is not a failed reply. */
   applyFinished(g: Generation): void {
-    if (g.status === 'error' && g.error) {
+    if (g.kind === 'summary') this.summary.applyJob(g);
+    if (g.status === 'error' && g.error && g.kind !== 'summary') {
       this.genError = g.error;
       this.failedGen = g;
     }
@@ -393,6 +402,25 @@ export class ChatState {
     }
   }
 
+  /** Hides a message from the model, or shows it to the model again. Hidden messages stay in the chat. */
+  async setHidden(m: Message, hidden: boolean): Promise<boolean> {
+    if (m.hidden === hidden) return true;
+    const body: EditMessage = { op_id: newOpId(), base_rev: m.rev, hidden };
+    try {
+      const c = await outbox.send<Changed>(this.lane, {
+        path: `/api/messages/${m.id}/edit`,
+        body: { ...body },
+        label: hidden ? 'Hide message' : 'Show message',
+      });
+      this.applyChanged(c);
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict' && e.current) this.replaceMessage(e.current as Message);
+      this.error = e instanceof Error ? e.message : String(e);
+      return false;
+    }
+  }
+
   /** Conflict resolution: keep my text as a new swipe of the message. */
   async keepMineAsSwipe(): Promise<void> {
     const c = this.conflict;
@@ -440,7 +468,17 @@ export class ChatState {
   async deleteFrom(m: Message): Promise<number[]> {
     const idx = this.messages.findIndex((x) => x.id === m.id);
     if (idx < 0) return [];
-    const items = this.messages.slice(idx).map((x) => ({ id: x.id, base_rev: x.rev }));
+    return this.deleteMessages(this.messages.slice(idx).map((x) => x.id));
+  }
+
+  /**
+   * Deletes these messages only; any after them stay on the path (#479).
+   * Resolves the deleted ids, for undo.
+   */
+  async deleteMessages(ids: number[]): Promise<number[]> {
+    const want = new Set(ids);
+    const items = this.messages.filter((x) => want.has(x.id)).map((x) => ({ id: x.id, base_rev: x.rev }));
+    if (items.length === 0) return [];
     const body: DeleteMessages = { op_id: newOpId(), items };
     try {
       await outbox.send(this.lane, {
@@ -457,8 +495,12 @@ export class ChatState {
     return items.map((i) => i.id);
   }
 
-  /** Undoes a delete: the messages come back, on their branch. */
-  async restoreMessages(ids: number[]): Promise<void> {
+  /**
+   * Undoes a delete: the messages come back, on their branch. `endAt` is the
+   * message that was last before the delete, when the delete moved the chat's
+   * end; restoring does not move it back on its own. Null leaves the end alone.
+   */
+  async restoreMessages(ids: number[], endAt: number | null): Promise<void> {
     try {
       await outbox.send(this.lane, { path: `/api/chats/${this.id}/messages/restore`, body: { op_id: newOpId(), ids }, label: 'Restore messages' });
     } catch (e) {
@@ -466,9 +508,7 @@ export class ChatState {
       await this.reload();
       return;
     }
-    // Restoring does not move the chat's end back, so go to the old last message.
-    const last = ids[ids.length - 1];
-    if (last !== undefined) await this.moveHead(last, true);
+    if (endAt !== null) await this.moveHead(endAt, true);
     else await this.reload();
   }
 

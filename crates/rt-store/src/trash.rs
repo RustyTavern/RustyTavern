@@ -213,6 +213,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
     }
     match kind {
         Kind::Chat => {
+            crate::memory::purge_chat(conn, id)?;
             conn.execute(
                 "DELETE FROM message_parts WHERE message_id IN (SELECT id FROM messages WHERE chat_id = ?1)",
                 params![id],

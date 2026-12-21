@@ -145,11 +145,29 @@ fn generation_view_parses() {
         created_at: 1,
         started_at: Some(2),
         finished_at: None,
+        summary_to: None,
+        summary_left: None,
+        summary_rev: None,
+        draft: None,
         user_id: 1,
     };
     let c: api::Generation = round_trip(&g);
     assert_eq!(c.status, api::GenerationStatus::Running);
     assert_eq!(c.kind, api::GenerateKind::Swipe);
+    let s = GenView {
+        kind: GenKind::Summary,
+        message_id: None,
+        swipe_index: None,
+        summary_to: Some(7),
+        summary_left: Some(2),
+        summary_rev: Some(1),
+        draft: Some(rt_store::generations::Draft::Open),
+        ..g
+    };
+    let c: api::Generation = round_trip(&s);
+    assert_eq!(c.kind, api::GenerateKind::Summary);
+    assert_eq!(c.draft, Some(api::DraftStatus::Open));
+    assert_eq!((c.summary_to, c.summary_left), (Some(7), Some(2)));
 }
 
 #[test]
@@ -283,4 +301,42 @@ fn inbox_items() {
     };
     let c: api::InboxItem = round_trip(&v);
     assert_eq!(c.character_id, Some(2));
+}
+
+#[test]
+fn summary_parses() {
+    use rt_store::memory::{Source, Summary, SummaryVersion};
+    let s = Summary {
+        id: 1,
+        chat_id: 2,
+        content: "They met.".into(),
+        last_message_id: 9,
+        content_hash: "ab".into(),
+        source: Source::Generated,
+        connection_id: Some(3),
+        prompt: Some("Summarize.".into()),
+        stale: true,
+        cleared: false,
+        rev: 4,
+        created_at: 10,
+        updated_at: 11,
+    };
+    let c: api::StoredSummary = round_trip(&s);
+    assert_eq!(c.source, api::SummarySource::Generated);
+    assert!(c.stale);
+    let v = SummaryVersion {
+        rev: 4,
+        content: "They met.".into(),
+        last_message_id: 9,
+        content_hash: "ab".into(),
+        source: Source::Manual,
+        connection_id: None,
+        prompt: None,
+        cleared: true,
+        created_at: 10,
+    };
+    let c: api::SummaryVersion = round_trip(&v);
+    assert!(c.cleared);
+    let p: api::SummaryPosition = round_trip(&rt_prompt::summary::Position::Depth);
+    assert_eq!(p, api::SummaryPosition::Depth);
 }

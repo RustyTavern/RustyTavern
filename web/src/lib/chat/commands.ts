@@ -47,6 +47,8 @@ export const COMMANDS: CommandSpec[] = [
   spec('narrator', ['nar'], 'required', () => t('commands.narrator.help'), () => t('commands.narrator.usage')),
   spec('system', ['sys'], 'required', () => t('commands.system.help'), () => t('commands.system.usage')),
   spec('send', [], 'required', () => t('commands.send.help'), () => t('commands.send.usage')),
+  spec('hide', [], 'optional', () => t('commands.hide.help'), () => t('commands.hide.usage')),
+  spec('unhide', [], 'optional', () => t('commands.unhide.help'), () => t('commands.unhide.usage')),
   spec('help', ['?'], 'none', () => t('commands.help.help')),
 ];
 
@@ -75,6 +77,20 @@ export type ParseError = {
   word?: string;
 };
 export type ParseResult = { ok: true; calls: Call[] } | ParseError;
+
+/** Which messages `/hide` and `/unhide` act on: numbers count from the first message, 1-based. */
+export type Range = 'last' | 'all' | { from: number; to: number };
+
+export function parseRange(arg: string): Range | null {
+  const a = arg.trim().toLowerCase();
+  if (a === '') return 'last';
+  if (a === 'all') return 'all';
+  const m = /^(\d+)(?:\s*-\s*(\d+))?$/.exec(a);
+  if (!m) return null;
+  const from = Number(m[1]);
+  const to = m[2] === undefined ? from : Number(m[2]);
+  return from >= 1 && to >= from ? { from, to } : null;
+}
 
 /** Text that is a command line and not a message. */
 export function isCommand(text: string): boolean {
@@ -131,6 +147,9 @@ export function parseCommands(text: string): ParseResult {
     if (spec.arg === 'none' && arg !== '') return fail('usage', t('commands.error.noArg', { name: spec.name, usage: spec.usage }));
     if (spec.arg === 'required' && arg === '') return fail('usage', t('commands.error.needsArg', { name: spec.name, usage: spec.usage }));
     if (spec.name === 'swipe' && !/^(|left|right|next|previous|prev|new|\d+)$/i.test(arg)) {
+      return fail('usage', t('commands.error.badArg', { name: spec.name, arg, usage: spec.usage }));
+    }
+    if ((spec.name === 'hide' || spec.name === 'unhide') && parseRange(arg) === null) {
       return fail('usage', t('commands.error.badArg', { name: spec.name, arg, usage: spec.usage }));
     }
     calls.push({ name: spec.name, arg });
@@ -193,6 +212,8 @@ export interface CommandHost {
   persona(name: string | null): Promise<void>;
   sendAs(who: 'narrator' | 'system', text: string): Promise<void>;
   send(text: string): Promise<void>;
+  /** Hides or shows messages. Throws when the range holds no message. */
+  setHidden(range: Range, hidden: boolean): Promise<void>;
   help(): void;
 }
 
@@ -232,6 +253,10 @@ export async function runCommands(calls: Call[], host: CommandHost): Promise<voi
         break;
       case 'send':
         await host.send(c.arg);
+        break;
+      case 'hide':
+      case 'unhide':
+        await host.setHidden(parseRange(c.arg) ?? 'last', c.name === 'hide');
         break;
       case 'help':
         host.help();

@@ -14,6 +14,7 @@ import type {
   Message,
   ChatEventPayload,
   ChatSummary,
+  SummaryEvent,
   ClaimPairing,
   Entry,
   Event,
@@ -32,6 +33,7 @@ import { unread } from './chat/unread.svelte';
 import { library, type TagRuleEvent } from './library/library.svelte';
 import { EventClient, type ConnState } from './sync/events';
 import { outbox } from './sync/outbox';
+import { BannerTimer } from './sync/banner';
 import type { OutsideMode } from './ui/modal.svelte';
 import { outsideMode } from './ui/modal.svelte';
 import { deviceLabel, pairCodeFromHash } from './devices/pairing';
@@ -88,6 +90,11 @@ class App {
   conn = $state<ConnState>('closed');
   /** False while the first connection is still being made, so the reconnect banner does not flash on every load. */
   connSettled = $state(false);
+  /** The connection banner is on screen: the stream stayed down for a moment, not a blip. */
+  connBanner = $state(false);
+  /** The last state that was not open, so a banner held for reading keeps its words. */
+  connDown = $state<ConnState>('connecting');
+  private bannerTimer = new BannerTimer((shown) => (this.connBanner = shown));
   chats = $state<ChatSummary[]>([]);
   chatsLoaded = $state(false);
   tabSet = $state<TabSet>(tabs.emptyTabs());
@@ -230,14 +237,19 @@ class App {
     const since = await EventClient.latest().catch(() => 0);
     this.restoreTabs();
     this.phase = 'ready';
-    setTimeout(() => (this.connSettled = true), 3000);
+    setTimeout(() => {
+      this.connSettled = true;
+      this.bannerTimer.set(this.conn !== 'open');
+    }, 3000);
     this.events = new EventClient({
       event: (e) => this.onEvent(e),
       reload: () => void this.reloadAll(),
       status: (s) => {
         this.conn = s;
+        if (s !== 'open') this.connDown = s;
+        if (s === 'open') this.connSettled = true;
+        if (this.connSettled) this.bannerTimer.set(s !== 'open');
         if (s === 'open') {
-          this.connSettled = true;
           outbox.wake();
           this.retryDelay = 2000;
         }
@@ -384,9 +396,15 @@ class App {
         }
         break;
       }
+      case 'summary': {
+        const p = e.payload as SummaryEvent;
+        knownChat(p.chat_id)?.summary.applySummary(p.summary);
+        break;
+      }
       case 'generation': {
         const p = e.payload as GenerationEvent;
         queue.apply(p);
+        if (p.generation.kind === 'summary') knownChat(p.generation.chat_id)?.summary.applyJob(p.generation);
         if (p.op === 'finished') {
           knownChat(p.generation.chat_id)?.applyFinished(p.generation);
           this.replyFinished(p.generation);
@@ -444,8 +462,9 @@ class App {
 
   /** A reply you are not looking at: mark it unread and tell you (GEN-08). */
   private replyFinished(g: Generation): void {
-    // An impersonation lands in the input box of the page that asked.
-    if (g.kind === 'impersonate' || g.status !== 'done' || this.lookingAt(g.chat_id)) return;
+    // An impersonation lands in the input box of the page that asked; a
+    // summary is a draft for the summary panel, not a reply.
+    if (g.kind === 'impersonate' || g.kind === 'summary' || g.status !== 'done' || this.lookingAt(g.chat_id)) return;
     unread.mark(g.chat_id);
     const title = this.chatTitle(g.chat_id);
     const preview = g.output.trim().replace(/\s+/g, ' ').slice(0, 140);

@@ -493,7 +493,7 @@ export type UpdateTag = { op_id: string, base_rev: number, name?: string, folder
 
 export type AssignTag = { op_id: string, tag_id: number, character_ids: Array<number>, add: boolean, };
 
-export type GenerateKind = "new" | "swipe" | "continue" | "impersonate";
+export type GenerateKind = "new" | "swipe" | "continue" | "impersonate" | "summary";
 
 export type GenerateRequest = { op_id: string, kind: GenerateKind, 
 /**
@@ -518,9 +518,27 @@ export type Generation = { id: number, chat_id: number, message_id: number | nul
  * The text so far. For an impersonation this is what goes into the
  * input box.
  */
-output: string, error: string | null, prompt_tokens: number | null, rev: number, created_at: number, started_at: number | null, finished_at: number | null, };
+output: string, error: string | null, prompt_tokens: number | null, rev: number, created_at: number, started_at: number | null, finished_at: number | null, 
+/**
+ * Summary jobs: the last message the draft covers, known once the job
+ * starts. Short of the target when not every message fit the context.
+ */
+summary_to: number | null, 
+/**
+ * Summary jobs: messages up to the target that did not fit. Accept,
+ * then generate again to cover them.
+ */
+summary_left: number | null, 
+/**
+ * Summary jobs: the summary revision the draft was written from.
+ */
+summary_rev: number | null, 
+/**
+ * Summary jobs: the draft left for review.
+ */
+draft: DraftStatus | null, };
 
-export type GenerationOp = "queued" | "started" | "finished" | "moved" | "interrupted";
+export type GenerationOp = "queued" | "started" | "finished" | "moved" | "interrupted" | "draft";
 
 export type GenerationEvent = { op: GenerationOp, generation: Generation, };
 
@@ -726,6 +744,79 @@ export type SentRequest = { generation_id: number, chat_id: number, message_id: 
  * Unix seconds.
  */
 sent_at: number, request: PromptPreview, };
+
+export type SummarySource = "manual" | "generated";
+
+export type StoredSummary = { id: number, chat_id: number, content: string, last_message_id: number, content_hash: string, source: SummarySource, connection_id: number | null, prompt: string | null, 
+/**
+ * A covered message was edited or deleted since this revision. Saving
+ * again clears it.
+ */
+stale: boolean, 
+/**
+ * Cleared: kept and restorable, but out of the prompt.
+ */
+cleared: boolean, rev: number, created_at: number, updated_at: number, };
+
+export type SummaryState = { 
+/**
+ * Null when the chat never had a summary (save with `base_rev` 0).
+ */
+summary: StoredSummary | null, };
+
+export type SummaryVersion = { rev: number, content: string, last_message_id: number, content_hash: string, source: SummarySource, connection_id: number | null, prompt: string | null, 
+/**
+ * This revision cleared the summary.
+ */
+cleared: boolean, created_at: number, };
+
+export type SaveSummary = { op_id: string, base_rev: number, content: string, last_message_id: number, };
+
+export type ClearSummary = { op_id: string, base_rev: number, };
+
+export type RestoreSummary = { op_id: string, base_rev: number, version: number, };
+
+export type SummaryEvent = { chat_id: number, summary: StoredSummary, };
+
+export type SummaryPosition = "before_history" | "depth";
+
+export type GenerateSummary = { op_id: string, 
+/**
+ * The summary revision this tab saw, 0 when there is none; stale is a
+ * 409.
+ */
+base_rev: number, 
+/**
+ * The last message to cover; the newest message by default.
+ */
+to_message_id?: number, };
+
+export type SummaryDraft = { 
+/**
+ * The summary job that is running or waiting, or whose draft waits
+ * for review; null when there is none.
+ */
+generation: Generation | null, };
+
+export type EditSummaryDraft = { op_id: string, generation_id: number, 
+/**
+ * The job's revision this tab saw.
+ */
+base_rev: number, content: string, };
+
+export type AcceptSummaryDraft = { op_id: string, generation_id: number, 
+/**
+ * The summary revision this tab saw, 0 when there is none.
+ */
+base_rev: number, 
+/**
+ * Save this text instead of the draft's.
+ */
+content?: string, };
+
+export type DiscardSummaryDraft = { op_id: string, generation_id: number, };
+
+export type DraftStatus = "open" | "accepted" | "discarded";
 
 export type Typing = { name: string, active: boolean, };
 

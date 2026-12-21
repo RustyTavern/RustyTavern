@@ -11,6 +11,8 @@ export const chat = {
     copyText: 'Copy text',
     loreShow: 'Show lore used',
     loreHide: 'Hide lore used',
+    hide: 'Hide from the model',
+    unhide: 'Send to the model again',
     branch: 'Branch from here',
     copyChat: 'Copy chat up to here',
     del: 'Delete message',
@@ -39,6 +41,20 @@ export const chat = {
     one: 'This chat has one branch. Use "{action}" on an earlier message, or edit an earlier message, to start another.',
     pick: 'Pick a branch to continue it. The one you are on is marked.',
     folded: { one: '+{count} message', other: '+{count} messages' },
+  },
+  select: {
+    start: 'Select messages',
+    toolbar: 'Selected messages',
+    pick: 'Select message from {name}',
+    count: { one: '{count} selected', other: '{count} selected' },
+    none: 'Tap messages to select them',
+    range: 'Select range',
+    rangeHint: 'Also select every message between the first and last selected. Shift+click on a message does the same.',
+    delete: 'Delete selected',
+    confirm: {
+      one: 'Delete {count} message? Messages after it stay.',
+      other: 'Delete {count} messages? Messages after them stay.',
+    },
   },
   menu: {
     label: 'Chat menu',
@@ -279,6 +295,7 @@ export const chat = {
     intro:
       'These values go only with replies asked for from this tab, until it is closed. Other tabs and devices keep their own. Leave a box empty to use the saved value.',
     field: {
+      maxTokens: 'Reply length (max tokens)',
       temperature: 'Temperature',
       minP: 'Min P',
       topP: 'Top P',
@@ -364,6 +381,7 @@ export const chat = {
       swipe: 'Alternate reply',
       continue: 'Continue',
       impersonate: 'Your reply',
+      summary: 'Chat summary',
     },
     writing: 'writing now',
     next: 'Next',

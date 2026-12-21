@@ -9,7 +9,7 @@ describe('page links', () => {
   it('are icons named for screen readers and tooltips', () => {
     render(NavLinks, { queued: 0, unsent: 0, onpage: vi.fn(), onsearch: vi.fn() });
     const buttons = screen.getAllByRole('button');
-    expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual([t('shell.nav.characters'), t('shell.nav.search'), t('shell.nav.settings'), t('shell.nav.trash')]);
+    expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual([t('shell.nav.characters'), t('shell.nav.tags'), t('shell.nav.search'), t('shell.nav.settings'), t('shell.nav.trash')]);
     for (const b of buttons) {
       expect(b.textContent?.trim()).toBe('');
       expect(b.querySelector('svg')).not.toBeNull();
@@ -23,10 +23,11 @@ describe('page links', () => {
     const onsearch = vi.fn();
     render(NavLinks, { queued: 0, unsent: 0, onpage, onsearch });
     await fireEvent.click(screen.getByRole('button', { name: t('shell.nav.characters') }));
+    await fireEvent.click(screen.getByRole('button', { name: t('shell.nav.tags') }));
     await fireEvent.click(screen.getByRole('button', { name: t('shell.nav.settings') }));
     await fireEvent.click(screen.getByRole('button', { name: t('shell.nav.trash') }));
     await fireEvent.click(screen.getByRole('button', { name: t('shell.nav.search') }));
-    expect(onpage.mock.calls.map((c) => c[0])).toEqual(['library', 'settings', 'trash']);
+    expect(onpage.mock.calls.map((c) => c[0])).toEqual(['library', 'tags', 'settings', 'trash']);
     expect(onsearch).toHaveBeenCalledTimes(1);
   });
 

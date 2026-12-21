@@ -26,8 +26,17 @@
     editing: boolean;
     onedit: (on: boolean) => void;
     onnewswipe: () => void;
+    /** Picking messages to delete: the row shows a checkbox and a click toggles it. */
+    selecting?: boolean;
+    selected?: boolean;
+    /** Toggle this message; `extend` (Shift) picks the run from the last one picked. */
+    onselect?: (extend: boolean) => void;
+    /** Start picking, with this message picked. */
+    onstartselect?: () => void;
+    /** The chat summary stands in for this message, so the model does not get it. */
+    covered?: boolean;
   }
-  let { m, chat, isLast, editing, onedit, onnewswipe }: Props = $props();
+  let { m, chat, isLast, editing, onedit, onnewswipe, selecting = false, selected = false, onselect, onstartselect, covered = false }: Props = $props();
 
   const text = $derived(textOf(m));
   const reasoning = $derived(reasoningOf(m));
@@ -39,6 +48,15 @@
 
   let draftLoaded = false;
   let editEl = $state<HTMLElement>();
+
+  async function summarizeHere() {
+    chat.summary.open = true;
+    try {
+      await chat.summary.summarize(m.id);
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    }
+  }
 
   async function startEdit() {
     draftLoaded = true;
@@ -67,6 +85,13 @@
     }
   }
 
+  function onEditKey(e: KeyboardEvent) {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !saving) {
+      e.preventDefault();
+      void save();
+    }
+  }
+
   function cancel() {
     clearDraft(`edit:${m.id}`);
     onedit(false);
@@ -82,6 +107,11 @@
   async function copy() {
     await navigator.clipboard?.writeText(text).catch(() => undefined);
     showActions = false;
+  }
+
+  async function toggleHidden() {
+    showActions = false;
+    await chat.setHidden(m, !m.hidden);
   }
 
   async function branch() {
@@ -105,20 +135,42 @@
     if (await askConfirm(isLast ? t('chat.message.delConfirm') : t('chat.message.delFromConfirm'))) {
       const ids = await chat.deleteFrom(m);
       if (ids.length) {
-        app.toast(t('chat.message.deleted', { count: ids.length }), 'info', { label: t('common.action.undo'), run: () => void chat.restoreMessages(ids) });
+        app.toast(t('chat.message.deleted', { count: ids.length }), 'info', { label: t('common.action.undo'), run: () => void chat.restoreMessages(ids, ids[ids.length - 1] ?? null) });
       }
     }
   }
 </script>
 
-<!-- A finger swipe on the last reply steps through its alternates, as Left and Right do in the message box. -->
+<!-- A finger swipe on the last reply steps through its alternates, as Left and Right do in the message box.
+     While picking, a click on the row toggles it; the keyboard uses the row's checkbox. -->
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <article
   {@attach onSwipe(
     (dir) => swipe(dir),
     () => isLast && m.author_kind === 'character' && !streaming && !editing,
   )}
-  class={['msg', { user: m.author_kind === 'user', sys: m.author_kind === 'system' || m.author_kind === 'narrator', hiddenmsg: m.hidden }]}
+  class={['msg', { user: m.author_kind === 'user', sys: m.author_kind === 'system' || m.author_kind === 'narrator', hiddenmsg: m.hidden, summarized: covered, selecting, picked: selected }]}
+  onclick={(e) => {
+    // The click on "Select messages" that started picking bubbles here too; it must not untick this row.
+    if ((e.target as Element).closest('button')) return;
+    if (selecting && !streaming) onselect?.(e.shiftKey);
+  }}
 >
+  {#if selecting}
+    <!-- The row takes the click, so the checkbox only shows the state and gives the row a name for screen readers. -->
+    <input
+      type="checkbox"
+      class="pick"
+      aria-label={t('chat.select.pick', { name: m.author_name })}
+      checked={selected}
+      disabled={streaming}
+      onclick={(e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        if (!streaming) onselect?.(e.shiftKey);
+      }}
+    />
+  {/if}
   <Avatar id={m.author_kind === 'character' ? m.author_id : null} name={m.author_name} />
   <div class="main">
     <header>
@@ -127,6 +179,7 @@
       {:else}
         <span class="name">{m.author_name}</span>
       {/if}
+      {#if covered}<span class="tag cov" title={t('summary.covered')}>{t('summary.title')}</span>{/if}
       {#if m.hidden}<span class="tag" title={t('chat.message.status.hiddenHint')}>{t('chat.message.status.hidden')}</span>{/if}
       {#if m.status === 'interrupted'}<span class="tag warn" title={t('chat.message.status.interruptedHint')}>{t('chat.message.status.interrupted')}</span>{/if}
       {#if m.status === 'error'}<span class="tag err">{t('chat.message.status.error')}</span>{/if}
@@ -144,11 +197,11 @@
         </span>
       {/if}
       <span class="spacer"></span>
-      {#if !editing && !streaming}
+      {#if !editing && !streaming && !selecting}
         <button class="icon" aria-label={t('chat.message.actions')} title={t('chat.message.actions')} aria-expanded={showActions} onclick={() => (showActions = !showActions)}>⋯</button>
       {/if}
     </header>
-    {#if showActions}
+    {#if showActions && !selecting}
       <div {@attach closable(() => (showActions = false))}>
         <MessageActions
           hasLore={m.author_kind === 'character'}
@@ -157,9 +210,13 @@
           onedit={() => ((showActions = false), startEdit())}
           oncopy={copy}
           onlore={() => ((showActions = false), (showLore = !showLore))}
+          hidden={m.hidden}
+          onhide={toggleHidden}
           onbranch={branch}
           oncopychat={newChat}
           ondelete={del}
+          onselect={() => ((showActions = false), onstartselect?.())}
+          onsummarize={() => ((showActions = false), summarizeHere())}
         />
       </div>
     {/if}
@@ -167,7 +224,7 @@
     {#if reasoning}<Reasoning text={reasoning} streaming={streaming && !text} />{/if}
     {#if editing}
       <div class="edit" bind:this={editEl}>
-        <ExpandBox label={t('chat.message.editLabel')} placement="beside"><LiveTextarea bind:value={draft} maxRows={16} label={t('chat.message.editLabel')} oninput={(v) => saveDraft(`edit:${m.id}`, v)} /></ExpandBox>
+        <ExpandBox label={t('chat.message.editLabel')} placement="beside"><LiveTextarea bind:value={draft} maxRows={16} label={t('chat.message.editLabel')} oninput={(v) => saveDraft(`edit:${m.id}`, v)} onkeydown={onEditKey} /></ExpandBox>
         <div class="edit-actions">
           <button onclick={cancel} disabled={saving}>{t('common.action.cancel')}</button>
           <button class="primary" onclick={save} disabled={saving}>{saving ? t('common.state.saving') : t('common.action.save')}</button>
@@ -192,6 +249,12 @@
   .msg.user { background: var(--user-bg); }
   .msg.sys { opacity: 0.85; font-style: italic; }
   .msg.hiddenmsg { opacity: 0.55; }
+  .msg.summarized { opacity: 0.7; }
+  /* While picking, a click anywhere on the row toggles it, so links and buttons inside step aside. */
+  .msg.selecting { cursor: pointer; user-select: none; }
+  .msg.selecting .main { pointer-events: none; }
+  .msg.picked { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  .pick { flex: none; width: 20px; height: 20px; margin: 8px 0 0; accent-color: var(--accent); cursor: pointer; }
   .name.link { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: inherit; cursor: pointer; }
   .name.link:hover { text-decoration: underline; }
   .main { flex: 1; min-width: 0; }

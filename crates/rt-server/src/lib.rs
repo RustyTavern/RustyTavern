@@ -30,6 +30,7 @@ pub mod scripts;
 pub mod search;
 pub mod settings;
 pub mod sources;
+pub mod summary;
 pub mod tags;
 pub mod tls;
 pub mod tokens;
@@ -205,6 +206,26 @@ pub fn router(state: AppState) -> Router {
         .route("/api/chats/{id}/members/update", post(chats::update_member))
         .route("/api/chats/{id}/members/pin", post(chats::pin_member))
         .route("/api/chats/{id}/tree", get(chats::tree))
+        .route(
+            "/api/chats/{id}/summary",
+            get(summary::get).post(summary::save),
+        )
+        .route("/api/chats/{id}/summary/versions", get(summary::versions))
+        .route("/api/chats/{id}/summary/clear", post(summary::clear))
+        .route("/api/chats/{id}/summary/restore", post(summary::restore))
+        .route("/api/chats/{id}/summary/generate", post(summary::generate))
+        .route(
+            "/api/chats/{id}/summary/draft",
+            get(summary::draft).post(summary::edit_draft),
+        )
+        .route(
+            "/api/chats/{id}/summary/draft/accept",
+            post(summary::accept_draft),
+        )
+        .route(
+            "/api/chats/{id}/summary/draft/discard",
+            post(summary::discard_draft),
+        )
         .route("/api/chats/{id}/rename", post(chats::rename))
         .route("/api/chats/{id}/duplicate", post(chats::duplicate))
         .route("/api/chats/{id}/messages", post(chats::send))

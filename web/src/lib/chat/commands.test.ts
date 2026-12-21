@@ -8,6 +8,7 @@ import {
   findCommand,
   isCommand,
   matchPersona,
+  parseRange,
   parseCommands,
   suggest,
   type CommandHost,
@@ -41,6 +42,7 @@ function fakeHost(fail?: string): { host: CommandHost; log: string[] } {
     persona: (name) => step(`persona ${name}`),
     sendAs: (who, text) => step(`${who}: ${text}`),
     send: (text) => step(`send: ${text}`),
+    setHidden: (range, hidden) => step(`${hidden ? 'hide' : 'unhide'} ${JSON.stringify(range)}`),
     help: () => void log.push('help'),
   };
   return { host, log };
@@ -215,5 +217,26 @@ describe('matchPersona', () => {
     expect(matchPersona(personas, 'an')).toContain('More than one');
     expect(matchPersona(personas, 'zed')).toContain('Ana, Anabel, Bo');
     expect(matchPersona([], 'zed')).toContain('Settings');
+  });
+});
+
+describe('/hide and /unhide', () => {
+  it('reads a number, a range, all, or nothing', () => {
+    expect(parseRange('')).toBe('last');
+    expect(parseRange('ALL')).toBe('all');
+    expect(parseRange('3')).toEqual({ from: 3, to: 3 });
+    expect(parseRange('2 - 5')).toEqual({ from: 2, to: 5 });
+    for (const bad of ['0', '5-2', 'x', '1-', '-3']) expect(parseRange(bad), bad).toBeNull();
+  });
+
+  it('refuses a bad range and runs nothing', () => {
+    expect(error('/hide 5-2').kind).toBe('usage');
+    expect(error('/unhide soon').kind).toBe('usage');
+  });
+
+  it('asks the host to hide and show', async () => {
+    const { host, log } = fakeHost();
+    expect(await execute('/hide 2-4 | /unhide | /hide all', host)).toBeNull();
+    expect(log).toEqual(['hide {"from":2,"to":4}', 'unhide "last"', 'hide "all"']);
   });
 });

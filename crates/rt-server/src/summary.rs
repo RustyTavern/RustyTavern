@@ -1,0 +1,528 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Chat summary endpoints (SUM-01). Read, save by hand, clear and restore
+//! one chat's running summary; every change is an operation with an
+//! `op_id` and a base revision. Where the summary goes in the prompt is set
+//! per chat through the settings keys `summary_hide`, `summary_position`,
+//! `summary_depth` and `summary_template`.
+//!
+//! The model can write the summary too (SUM-02): `generate` queues a
+//! summary job in the generations queue, at reply priority since the user
+//! asked for it. The job reads the summary so far and the messages after
+//! it, and leaves a draft the user edits, accepts or discards. Settings:
+//! `summary_prompt` (the instructions), `summary_connection` (a connection
+//! id to use instead of the chat's) and `summary_max_tokens`.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::HeaderMap;
+use rt_gen::TextRequest;
+use rt_prompt::{Format, Role};
+use rt_store::generations::{self as gens, Enqueue, GenKind, GenView};
+use rt_store::memory::{self, NewSummary, Source, Summary, SummaryVersion};
+use rt_store::{connections, personas, settings, users};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::AppState;
+use crate::auth::CurrentUser;
+use crate::chats::op;
+use crate::error::{ApiError, ApiResult};
+use crate::generate::{DEFAULT_CONTEXT, Job, SummaryRange, format_from, setting, snapshot};
+
+type User = axum::Extension<CurrentUser>;
+
+#[derive(Debug, Serialize)]
+pub struct SummaryState {
+    /// `None` when the chat never had a summary.
+    pub summary: Option<Summary>,
+}
+
+/// `GET /api/chats/{id}/summary`
+pub async fn get(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<SummaryState>> {
+    let summary = state
+        .store
+        .read(move |c| memory::summary(c, user.id, id))
+        .await?;
+    Ok(Json(SummaryState { summary }))
+}
+
+/// `GET /api/chats/{id}/summary/versions`: newest first.
+pub async fn versions(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<SummaryVersion>>> {
+    Ok(Json(
+        state
+            .store
+            .read(move |c| memory::summary_versions(c, user.id, id))
+            .await?,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SaveBody {
+    pub op_id: String,
+    /// 0 when the chat has no summary yet.
+    pub base_rev: i64,
+    pub content: String,
+    /// The last message the summary covers.
+    pub last_message_id: i64,
+}
+
+/// `POST /api/chats/{id}/summary`: save the summary as written by hand.
+pub async fn save(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<SaveBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("chat/{id}/summary"),
+        move |tx| {
+            let s = memory::save_summary(
+                tx,
+                uid,
+                id,
+                b.base_rev,
+                &NewSummary {
+                    content: &b.content,
+                    last_message_id: b.last_message_id,
+                    source: Source::Manual,
+                    connection_id: None,
+                    prompt: None,
+                },
+            )?;
+            let rev = s.rev;
+            Ok((s, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ClearBody {
+    pub op_id: String,
+    pub base_rev: i64,
+}
+
+/// `POST /api/chats/{id}/summary/clear`: out of the prompt, kept and
+/// restorable.
+pub async fn clear(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<ClearBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("chat/{id}/summary"),
+        move |tx| {
+            let s = memory::clear_summary(tx, uid, id, b.base_rev)?;
+            let rev = s.rev;
+            Ok((s, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RestoreBody {
+    pub op_id: String,
+    pub base_rev: i64,
+    /// The stored revision to bring back.
+    pub version: i64,
+}
+
+/// `POST /api/chats/{id}/summary/restore`: an older revision comes back as
+/// a new one.
+pub async fn restore(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<RestoreBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("chat/{id}/summary"),
+        move |tx| {
+            let s = memory::restore_summary(tx, uid, id, b.version, b.base_rev)?;
+            let rev = s.rev;
+            Ok((s, Some(rev)))
+        },
+    )
+    .await
+}
+
+/// How long a generated summary may be when `summary_max_tokens` is not
+/// set.
+pub const DEFAULT_MAX_TOKENS: u64 = 600;
+
+#[derive(Debug, Deserialize)]
+pub struct GenerateBody {
+    pub op_id: String,
+    /// The summary revision the client saw, 0 when there is none. A stale
+    /// one is a conflict, so a job never starts from text the user has not
+    /// seen.
+    pub base_rev: i64,
+    /// The last message to cover; the newest message by default.
+    pub to_message_id: Option<i64>,
+}
+
+/// `POST /api/chats/{id}/summary/generate`: queue a job that brings the
+/// summary up to date. Answers with the job.
+pub async fn generate(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(chat_id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<GenerateBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    let result = op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("chat/{chat_id}/summary/generate"),
+        move |tx| {
+            let pending = memory::pending(tx, uid, chat_id, b.to_message_id)?;
+            rt_store::sync::check_rev(
+                &format!("The summary of chat {chat_id}"),
+                b.base_rev,
+                pending.base_rev,
+                || {
+                    memory::summary(tx, uid, chat_id)
+                        .ok()
+                        .flatten()
+                        .and_then(|s| serde_json::to_value(s).ok())
+                },
+            )?;
+            if pending.messages.is_empty() {
+                return Err(rt_store::StoreError::Invalid(
+                    "there is nothing new to summarize: every message up to this one is covered or hidden"
+                        .into(),
+                ));
+            }
+            let scopes = crate::chat_connection::chat_scopes(tx, uid, chat_id, None)?;
+            let resolved = settings::resolve(tx, uid, &scopes)?;
+            let value = |k: &str| resolved.get(k).map(|r| r.value.clone());
+            let connection = value("summary_connection").and_then(|v| v.as_i64());
+            let (connection_id, mut request) =
+                snapshot(tx, uid, chat_id, connection, None, &Map::new())?;
+            request["summary_to"] = json!(pending.to);
+            request["summary_prompt"] = json!(
+                value("summary_prompt")
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .filter(|p| !p.trim().is_empty())
+                    .unwrap_or_else(|| rt_prompt::summary::DEFAULT_PROMPT.to_string())
+            );
+            if let Some(n) = value("summary_max_tokens").and_then(|v| v.as_u64()) {
+                request["summary_max_tokens"] = json!(n);
+            }
+            let g = gens::enqueue(
+                tx,
+                uid,
+                &Enqueue {
+                    chat_id,
+                    kind: GenKind::Summary,
+                    target: None,
+                    connection_id,
+                    request,
+                    // Asked for by the user, so it waits like a reply.
+                    priority: 0,
+                },
+            )?;
+            let rev = g.rev;
+            Ok((g, Some(rev)))
+        },
+    )
+    .await;
+    state.engine.wake();
+    result
+}
+
+/// Builds a summary job's request: the summary so far, then as many of the
+/// following messages as fit, then the instructions.
+pub(crate) async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
+    let gc = g.clone();
+    let to = g.request.get("summary_to").and_then(Value::as_i64);
+    let (conn_view, user, pending, char_name, user_name) = state
+        .store
+        .read(move |c| {
+            let conn_view = connections::get(c, gc.user_id, gc.connection_id)?;
+            let user = users::by_id(c, gc.user_id)?
+                .ok_or_else(|| rt_store::StoreError::NotFound(format!("User {}", gc.user_id)))?;
+            let pending = memory::pending(c, gc.user_id, gc.chat_id, to)?;
+            let char_name = rt_store::conversation::members(c, gc.chat_id)?
+                .into_iter()
+                .find(|m| m.left_at_message_id.is_none())
+                .map(|m| m.name)
+                .unwrap_or_default();
+            let user_name = personas::for_chat(c, gc.user_id, gc.chat_id)?
+                .map_or(personas::FALLBACK_NAME.to_string(), |p| p.name);
+            Ok((conn_view, user, pending, char_name, user_name))
+        })
+        .await?;
+    if pending.messages.is_empty() {
+        return Err(ApiError::bad_request(
+            "There is nothing new to summarize: the summary already covers every message up to the chosen one.",
+        ));
+    }
+    let kind = crate::connections::kind_of(&conn_view)?;
+    let target = crate::connections::target_for(state, &user, &conn_view).await?;
+    let req = &g.request;
+    let caps = &conn_view.caps;
+    let backend_ctx = caps
+        .get("context_length")
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_CONTEXT);
+    let ctx_limit = caps
+        .get("max_context_length")
+        .and_then(Value::as_u64)
+        .unwrap_or(backend_ctx);
+    let context_length = setting(req, "context_length")
+        .and_then(Value::as_u64)
+        .map_or(backend_ctx, |c| c.min(ctx_limit));
+    let model = setting(req, "model")
+        .and_then(Value::as_str)
+        .or_else(|| caps.get("model").and_then(Value::as_str))
+        .map(str::to_string);
+    let max_tokens = req
+        .get("summary_max_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_MAX_TOKENS)
+        .min(context_length / 2);
+    let format = if kind.is_chat() {
+        Format::chat(false)
+    } else {
+        format_from(req, model.as_deref())
+    };
+    let lines: Vec<rt_prompt::summary::Line> = pending
+        .messages
+        .iter()
+        .map(|h| rt_prompt::summary::Line {
+            id: h.id,
+            name: h.name.clone(),
+            text: h.text.clone(),
+        })
+        .collect();
+    let instructions = req
+        .get("summary_prompt")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let planned = rt_prompt::summary::plan(
+        &rt_prompt::summary::Update {
+            format: &format,
+            chat: kind.is_chat(),
+            instructions,
+            char_name: &char_name,
+            user_name: &user_name,
+            current: pending.summary.as_ref().map(|s| s.content.as_str()),
+            lines: &lines,
+            context_length: context_length as usize,
+            max_tokens: max_tokens as usize,
+        },
+        &rt_prompt::estimate_tokens,
+    )
+    .ok_or_else(|| {
+        ApiError::bad_request(format!(
+            "The summary so far and the instructions leave no room for even one message in this connection's context ({context_length} tokens). Shorten the summary, raise the context size or lower summary_max_tokens, then generate again."
+        ))
+    })?;
+    let left = lines.len() - planned.taken;
+    let to = if left == 0 {
+        pending.to
+    } else {
+        lines[planned.taken - 1].id
+    };
+    let built = planned.built;
+    let samplers: Map<String, Value> = setting(req, "samplers")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    Ok(Job {
+        kind,
+        target,
+        prompt_tokens: built.tokens,
+        request: TextRequest {
+            prompt: built.prompt.clone(),
+            model,
+            max_tokens: max_tokens as u32,
+            context_length: context_length as u32,
+            samplers,
+            stop: built.stop.clone(),
+            key: format!("rustytavern-{}", g.id),
+            messages: built
+                .messages
+                .iter()
+                .map(|m| rt_gen::chat::Message {
+                    role: match m.role {
+                        Role::System => rt_gen::chat::Role::System,
+                        Role::User => rt_gen::chat::Role::User,
+                        Role::Character => rt_gen::chat::Role::Assistant,
+                    },
+                    content: m.content.clone(),
+                })
+                .collect(),
+            images: Vec::new(),
+        },
+        built,
+        lore: None,
+        scripts: Vec::new(),
+        regex_skipped: Vec::new(),
+        summary: Some(SummaryRange {
+            to,
+            left: left as i64,
+            rev: pending.base_rev,
+        }),
+    })
+}
+
+#[derive(Debug, Serialize)]
+pub struct DraftState {
+    /// The chat's summary job that is running or waiting, or whose draft
+    /// waits for review; null when there is none.
+    pub generation: Option<GenView>,
+}
+
+/// `GET /api/chats/{id}/summary/draft`
+pub async fn draft(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(chat_id): Path<i64>,
+) -> ApiResult<Json<DraftState>> {
+    let generation = state
+        .store
+        .read(move |c| gens::summary_job(c, user.id, chat_id))
+        .await?;
+    Ok(Json(DraftState { generation }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EditDraftBody {
+    pub op_id: String,
+    pub generation_id: i64,
+    /// The job's revision the client saw.
+    pub base_rev: i64,
+    pub content: String,
+}
+
+/// `POST /api/chats/{id}/summary/draft`: change the draft's text before
+/// accepting it. Answers with the job.
+pub async fn edit_draft(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(chat_id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<EditDraftBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("generation/{}", b.generation_id),
+        move |tx| {
+            let g = gens::edit_draft(tx, uid, chat_id, b.generation_id, b.base_rev, &b.content)?;
+            let rev = g.rev;
+            Ok((g, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AcceptBody {
+    pub op_id: String,
+    pub generation_id: i64,
+    /// The summary revision the client saw, 0 when there is none.
+    pub base_rev: i64,
+    /// Save this text instead of the draft's.
+    pub content: Option<String>,
+}
+
+/// `POST /api/chats/{id}/summary/draft/accept`: save the draft as the
+/// summary. Answers with the summary.
+pub async fn accept_draft(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(chat_id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<AcceptBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("chat/{chat_id}/summary"),
+        move |tx| {
+            let s = gens::accept_draft(
+                tx,
+                uid,
+                chat_id,
+                b.generation_id,
+                b.base_rev,
+                b.content.as_deref(),
+            )?;
+            let rev = s.rev;
+            Ok((s, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DiscardBody {
+    pub op_id: String,
+    pub generation_id: i64,
+}
+
+/// `POST /api/chats/{id}/summary/draft/discard`: drop the draft. Answers
+/// with the job.
+pub async fn discard_draft(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(chat_id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<DiscardBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("generation/{}", b.generation_id),
+        move |tx| {
+            let g = gens::discard_draft(tx, uid, chat_id, b.generation_id)?;
+            let rev = g.rev;
+            Ok((g, Some(rev)))
+        },
+    )
+    .await
+}
