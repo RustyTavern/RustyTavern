@@ -869,7 +869,9 @@ fn next_chunk(conn: &Connection, g: GenView) -> Result<GenView> {
     );
     match queued {
         Ok(_) => Ok(g),
-        Err(StoreError::NotFound(_) | StoreError::Invalid(_)) => set_draft(conn, g.id, "open", None),
+        Err(StoreError::NotFound(_) | StoreError::Invalid(_)) => {
+            set_draft(conn, g.id, "open", None)
+        }
         Err(e) => Err(e),
     }
 }

@@ -154,7 +154,10 @@ async fn a_long_chat_is_summarized_in_ordered_chunks_with_one_draft() {
     assert_eq!(s, StatusCode::CONFLICT, "a stale summary revision: {j}");
     let (s, first) = catch_up(&g, "op-cu1-gen-2", 1).await;
     assert_eq!(s, StatusCode::OK, "{first}");
-    assert_eq!(first["catch_up"], json!({"chunk": 1, "done": 0, "total": 8}));
+    assert_eq!(
+        first["catch_up"],
+        json!({"chunk": 1, "done": 0, "total": 8})
+    );
     // A retried request attaches to the same run.
     let (s, again) = catch_up(&g, "op-cu1-gen-2", 1).await;
     assert_eq!(s, StatusCode::OK);
@@ -188,7 +191,11 @@ async fn a_long_chat_is_summarized_in_ordered_chunks_with_one_draft() {
 
     let prompts = summary_prompts(&g);
     assert_eq!(prompts.len(), jobs.len());
-    assert!(prompts[0].contains("Summary so far:\nEarlier: hello."), "{}", prompts[0]);
+    assert!(
+        prompts[0].contains("Summary so far:\nEarlier: hello."),
+        "{}",
+        prompts[0]
+    );
     for p in &prompts[1..] {
         assert!(p.contains("Summary so far:\nPart."), "{p}");
         assert!(!p.contains("Earlier: hello."), "{p}");
@@ -220,7 +227,11 @@ async fn a_long_chat_is_summarized_in_ordered_chunks_with_one_draft() {
         get(&format!("/api/chats/{}/summary/versions", g.chat), None),
     )
     .await;
-    assert_eq!(v.as_array().unwrap().len(), 2, "the summary before stays: {v}");
+    assert_eq!(
+        v.as_array().unwrap().len(),
+        2,
+        "the summary before stays: {v}"
+    );
 }
 
 #[tokio::test]
@@ -244,7 +255,10 @@ async fn cancel_keeps_the_finished_chunks_and_the_next_run_resumes() {
     assert!(c.done > 0 && c.done < c.total, "{c:?}");
     let stopped = jobs.iter().find(|j| j.id == second.id).unwrap();
     assert_eq!(stopped.status, "cancelled");
-    assert_eq!(stopped.draft, None, "the unfinished chunk's text is dropped");
+    assert_eq!(
+        stopped.draft, None,
+        "the unfinished chunk's text is dropped"
+    );
     assert_eq!(jobs.len(), 2, "nothing more was queued");
 
     let (s, saved) = post(
@@ -264,7 +278,11 @@ async fn cancel_keeps_the_finished_chunks_and_the_next_run_resumes() {
     settled(&g).await;
     let prompts = summary_prompts(&g);
     let resumed = &prompts[seen];
-    let next = ids.iter().position(|id| Some(*id) == first.summary_to).unwrap() + 1;
+    let next = ids
+        .iter()
+        .position(|id| Some(*id) == first.summary_to)
+        .unwrap()
+        + 1;
     assert!(resumed.contains(&format!("message {next} ")), "{resumed}");
     assert!(!resumed.contains("message 0 "), "{resumed}");
 }
@@ -291,12 +309,20 @@ async fn a_reply_goes_before_the_next_chunk() {
         .fake
         .requests()
         .iter()
-        .map(|r| r["prompt"].as_str().unwrap_or("").contains("running summary"))
+        .map(|r| {
+            r["prompt"]
+                .as_str()
+                .unwrap_or("")
+                .contains("running summary")
+        })
         .collect();
     let reply_at = order.iter().position(|s| !s).unwrap();
     assert!(order[..reply_at].iter().all(|s| *s), "{order:?}");
     assert_eq!(reply_at, 1, "the reply ran right after chunk 1: {order:?}");
-    assert!(order.len() > 2 && order[2..].iter().all(|s| *s), "{order:?}");
+    assert!(
+        order.len() > 2 && order[2..].iter().all(|s| *s),
+        "{order:?}"
+    );
 }
 
 #[tokio::test]
@@ -320,7 +346,10 @@ async fn a_summary_changed_mid_run_stops_at_the_last_finished_chunk() {
     let d = settled(&g).await;
     assert_eq!(d["id"].as_i64(), Some(first), "{d}");
     assert!(
-        d["error"].as_str().unwrap_or("").contains("changed while the catch-up ran"),
+        d["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("changed while the catch-up ran"),
         "{d}"
     );
     let jobs = summary_jobs(&g).await;
@@ -394,7 +423,10 @@ async fn a_restart_resumes_after_the_last_finished_chunk() {
         .read(move |c| Ok((gens::get(c, me, first)?, gens::get(c, me, second)?)))
         .await
         .unwrap();
-    assert_eq!((a.status.as_str(), a.output.as_str(), a.draft), ("done", "Part one.", None));
+    assert_eq!(
+        (a.status.as_str(), a.output.as_str(), a.draft),
+        ("done", "Part one.", None)
+    );
     assert_eq!(b.status, "queued", "the unfinished chunk runs again");
     assert_eq!(b.output, "");
     assert_eq!(b.request["summary_from"].as_i64(), Some(first));

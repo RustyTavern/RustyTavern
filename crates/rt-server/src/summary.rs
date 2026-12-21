@@ -491,7 +491,10 @@ pub(crate) async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         .await?;
     let mut current = pending.summary.as_ref().map(|s| s.content.clone());
     if g.catch_up.is_some() {
-        let start = g.request.get("summary_catch_up_rev").and_then(Value::as_i64);
+        let start = g
+            .request
+            .get("summary_catch_up_rev")
+            .and_then(Value::as_i64);
         if start != Some(pending.base_rev) {
             return Err(ApiError::bad_request(
                 "The summary was changed while the catch-up ran, so the catch-up stopped. Discard what it wrote, then Summarize again to continue from the changed summary.",
@@ -500,7 +503,9 @@ pub(crate) async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
     }
     if let Some(prev) = prev {
         // Pick up after the last finished chunk, from its text.
-        let after = prev.summary_to.and_then(|t| pending.messages.iter().position(|m| m.id == t));
+        let after = prev
+            .summary_to
+            .and_then(|t| pending.messages.iter().position(|m| m.id == t));
         let Some(after) = after else {
             return Err(ApiError::bad_request(
                 "A message the catch-up had reached was deleted or hidden, so it stopped. The finished part waits for review; accept it, then Summarize again.",
