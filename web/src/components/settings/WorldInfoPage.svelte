@@ -347,7 +347,7 @@
           <button class="link" onclick={() => open(b.id)}>{b.name}</button>
           <span class="muted small">{b.priority ? t('settings.worldInfo.entriesPriority', { count: b.entries, priority: b.priority }) : t('settings.worldInfo.entries', { count: b.entries })}</span>
           <span class="grow"></span>
-          <a href={`/api/lorebooks/${b.id}/export`} download>{t('settings.worldInfo.export')}</a>
+          {#if app.stEnabled}<a href={`/api/lorebooks/${b.id}/export`} download>{t('settings.worldInfo.export')}</a>{/if}
           <button class="danger" onclick={() => deleteBook(b)}>{t('common.action.delete')}</button>
         </li>
       {/each}
@@ -355,7 +355,7 @@
     {#if books.length === 0}<p class="muted">{t('settings.worldInfo.noBooks')}</p>{/if}
     <div class="row">
       <button onclick={createBook}>{t('settings.worldInfo.newBook')}</button>
-      <label class="file">{t('settings.worldInfo.importJson')} <input type="file" accept=".json,application/json" onchange={(e) => importFile(e.currentTarget.files?.[0])} /></label>
+      {#if app.stEnabled}<label class="file">{t('settings.worldInfo.importJson')} <input type="file" accept=".json,application/json" onchange={(e) => importFile(e.currentTarget.files?.[0])} /></label>{/if}
     </div>
   </section>
 

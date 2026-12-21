@@ -344,7 +344,7 @@ fn read_new_password() -> anyhow::Result<String> {
 }
 
 async fn import_st(store: &Store, path: &std::path::Path, user: &str) -> anyhow::Result<()> {
-    use rt_interop::st;
+    use rt_server::interop::{self, Interop, SILLYTAVERN};
 
     auth::prepare(store, AuthMode::Local).await?;
     let handle = user.to_ascii_lowercase();
@@ -357,71 +357,40 @@ async fn import_st(store: &Store, path: &std::path::Path, user: &str) -> anyhow:
         .with_context(|| {
             format!("there is no account named \"{handle}\"; create it with `rustytavern user add`")
         })?;
-    let folder = st::StFolder::locate(path)?;
-    println!(
-        "Importing from {} into \"{}\"...",
-        folder.root().display(),
+    let uid = account.id;
+    let on = store
+        .read(move |c| interop::enabled(c, uid, &SILLYTAVERN))
+        .await?;
+    anyhow::ensure!(
+        on,
+        "SillyTavern support is turned off for \"{}\". Turn it on in Settings, under SillyTavern, then run this again.",
         account.handle
     );
+    let source = SILLYTAVERN.import();
+    let preview = source.scan(path).map_err(anyhow::Error::msg)?;
+    println!(
+        "Importing from {} into \"{}\"...",
+        preview.root.display(),
+        account.handle
+    );
+    let found: Vec<String> = preview
+        .counts
+        .iter()
+        .map(|(what, n)| format!("{n} {what}"))
+        .collect();
+    println!("Found {}.", found.join(", "));
 
     let started = std::time::Instant::now();
-    let report = st::import_all(store, account.id, &folder).await?;
-    let c = &report.characters;
-    if let Some(snapshot) = &report.snapshot {
+    let done = source
+        .import_folder(store, uid, path)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    if let Some(snapshot) = &done.snapshot {
         println!("Snapshot before import: {}", snapshot.display());
     }
-    println!(
-        "Characters: {} new, {} updated, {} unchanged. Tags: {}, tag links added: {}, Tag Merger rules: {}, verdicts: {}. Took {:.1} s.",
-        c.imported,
-        c.updated,
-        c.unchanged,
-        report.tags,
-        report.tag_links,
-        report.tag_rules,
-        report.tag_decisions,
-        started.elapsed().as_secs_f64()
-    );
-    let ch = &report.chats;
-    println!(
-        "Chats: {} new, {} extended, {} unchanged, {} messages added. Groups: {}.",
-        ch.imported, ch.updated, ch.unchanged, report.messages, report.groups
-    );
-    for (label, c) in [
-        ("World Info books", &report.lorebooks),
-        ("Personas", &report.personas),
-        ("Presets", &report.presets),
-    ] {
-        println!(
-            "{label}: {} new, {} updated, {} unchanged.",
-            c.imported, c.updated, c.unchanged
-        );
+    for line in &done.lines {
+        println!("{line}");
     }
-    println!(
-        "World Info books attached to characters and chats: {}.",
-        report.lore_attachments
-    );
-    let q = &report.quick_replies;
-    if q.imported + q.unchanged > 0 {
-        println!(
-            "Quick replies: {} new, {} unchanged. {} of the new ones are slash commands. Limits are in docs/interop.md.",
-            q.imported, q.unchanged, report.quick_reply_commands
-        );
-    }
-    let r = &report.regex_scripts;
-    if r.imported + r.unchanged > 0 {
-        println!(
-            "Regex scripts: {} new, {} unchanged.",
-            r.imported, r.unchanged
-        );
-    }
-    for n in &report.notes {
-        println!("  Note, {}: {}", n.path, n.reason);
-    }
-    if !report.skipped.is_empty() {
-        println!("Skipped {} files:", report.skipped.len());
-        for s in &report.skipped {
-            println!("  {}: {}", s.path, s.reason);
-        }
-    }
+    println!("Took {:.1} s.", started.elapsed().as_secs_f64());
     Ok(())
 }

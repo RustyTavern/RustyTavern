@@ -4,16 +4,15 @@
 //! SillyTavern JSONL file or RustyTavern's own JSON (OPS-03).
 
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, HeaderValue, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use rt_interop::st::export::{self, ExportChat, ExportMessage, ExportPart};
 use rt_store::rusqlite::OptionalExtension;
 use rt_store::{conversation, personas};
 use serde::Deserialize;
 
-use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::error::{ApiError, ApiResult};
+use crate::{AppState, interop};
 
 #[derive(Debug, Deserialize)]
 pub struct ExportQuery {
@@ -87,7 +86,8 @@ pub(crate) fn gather(
     })
 }
 
-/// `GET /api/chats/{id}/export?format=st-jsonl|json`
+/// `GET /api/chats/{id}/export?format=st-jsonl|json`. RustyTavern's own
+/// JSON is core; the SillyTavern file comes from the SillyTavern module.
 pub async fn chat_export(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
@@ -101,43 +101,21 @@ pub async fn chat_export(
         ));
     }
     let uid = user.id;
+    let module = if format == "st-jsonl" {
+        Some(interop::sillytavern(&state, uid).await?)
+    } else {
+        None
+    };
     let chat = state.store.read(move |c| gather(c, uid, id)).await?;
-    let (body, mime, ext) = if format == "json" {
-        (
-            serde_json::to_string_pretty(&export::to_native(&chat)).map_err(ApiError::internal)?,
-            "application/json",
-            "json",
-        )
-    } else {
-        (export::to_st_jsonl(&chat), "application/jsonl", "jsonl")
+    let file = match module {
+        Some(m) => m.export().chat(&chat),
+        None => interop::File {
+            name: chat.title.clone(),
+            ext: "json",
+            mime: "application/json",
+            body: serde_json::to_string_pretty(&export::to_native(&chat))
+                .map_err(ApiError::internal)?,
+        },
     };
-    let mut h = HeaderMap::new();
-    h.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static(if mime == "application/json" {
-            "application/json"
-        } else {
-            "application/jsonl; charset=utf-8"
-        }),
-    );
-    let clean: String = chat
-        .title
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || " -_".contains(c) {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let name = if clean.trim().is_empty() {
-        "chat"
-    } else {
-        clean.trim()
-    };
-    if let Ok(d) = HeaderValue::from_str(&format!("attachment; filename=\"{name}.{ext}\"")) {
-        h.insert(header::CONTENT_DISPOSITION, d);
-    }
-    Ok((h, body).into_response())
+    Ok(file.into_response("chat"))
 }

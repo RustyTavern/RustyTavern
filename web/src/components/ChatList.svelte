@@ -48,9 +48,9 @@
     </li>
   {:else}
     <li class="none muted">
-      {#if !app.chatsLoaded}{t('shell.chats.loading')}{:else if q}{t('shell.chats.noMatch', { query: q })}{:else}{none[0]}<code
+      {#if !app.chatsLoaded}{t('shell.chats.loading')}{:else if q}{t('shell.chats.noMatch', { query: q })}{:else if app.stEnabled}{none[0]}<code
           >rustytavern import-st</code
-        >{none[1]}{/if}
+        >{none[1]}{:else}{t('shell.chats.noneCore')}{/if}
     </li>
   {/each}
 </ul>

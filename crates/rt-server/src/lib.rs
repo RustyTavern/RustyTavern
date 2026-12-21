@@ -21,6 +21,7 @@ pub mod generate;
 pub mod images;
 pub mod inbox;
 pub mod inspector;
+pub mod interop;
 pub mod jsonl;
 pub mod net;
 pub mod safemode;
