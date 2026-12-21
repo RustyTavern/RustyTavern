@@ -7,7 +7,7 @@
   import Select from '../ui/Select.svelte';
   import ExpandBox from '../ui/ExpandBox.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
-  import { closable } from '../../lib/ui/back.svelte';
+  import { modal } from '../../lib/ui/modal.svelte';
   import { onMount } from 'svelte';
   import { errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
@@ -129,7 +129,7 @@
   }
 </script>
 
-<div class="modal" {@attach closable(onclose)} role="dialog" aria-modal="true" aria-labelledby="pi-title">
+<div class="modal" {@attach modal(onclose)} role="dialog" aria-modal="true" aria-labelledby="pi-title">
   <div class="dialog">
     <header>
       <h2 id="pi-title">{t('chat.prompt.title')}</h2>

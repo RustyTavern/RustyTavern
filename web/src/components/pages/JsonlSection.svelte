@@ -7,7 +7,7 @@
 <script lang="ts">
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId } from '../../lib/api/http';
-  import { closable } from '../../lib/ui/back.svelte';
+  import { modal } from '../../lib/ui/modal.svelte';
   import { around, fmt, t } from '../../lib/i18n/index.svelte';
 
   let { active = true }: { active?: boolean } = $props();
@@ -140,7 +140,7 @@
 </section>
 
 {#if confirming && status}
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="jsonl-q" {@attach closable(() => (confirming = false))}>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="jsonl-q" {@attach modal(() => (confirming = false))}>
     <form class="dialog" onsubmit={(e) => (e.preventDefault(), void start())}>
       <h3 id="jsonl-q">{t('settings.jsonl.dialogTitle')}</h3>
       {#if status.can_choose_folder}

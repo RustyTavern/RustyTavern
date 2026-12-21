@@ -4,7 +4,7 @@
 <script lang="ts">
   import ExpandBox from '../ui/ExpandBox.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
-  import { closable } from '../../lib/ui/back.svelte';
+  import { modal } from '../../lib/ui/modal.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import type { Member } from '../../lib/api/types';
@@ -74,7 +74,7 @@
   }
 </script>
 
-<div class="modal" {@attach closable(onclose)} role="dialog" aria-modal="true" aria-labelledby="mp-title">
+<div class="modal" {@attach modal(onclose)} role="dialog" aria-modal="true" aria-labelledby="mp-title">
   <div class="dialog">
     <header>
       <h2 id="mp-title">{chat.kind === 'group' ? t('chat.members.title') : t('chat.members.titleSolo')}</h2>

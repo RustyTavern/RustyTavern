@@ -6,7 +6,7 @@
 <script lang="ts">
   import Select from '../ui/Select.svelte';
   import { onMount } from 'svelte';
-  import { closable } from '../../lib/ui/back.svelte';
+  import { modal } from '../../lib/ui/modal.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http, newOpId, qs } from '../../lib/api/http';
   import type { ChatConnection, Connection, Entry, LockSource, ScopeView, SetResult } from '../../lib/api/types';
@@ -135,7 +135,7 @@
 {/if}
 
 {#if open && info}
-  <div class="modal" {@attach closable(() => (open = false))} role="dialog" aria-modal="true" aria-labelledby="cc-title">
+  <div class="modal" {@attach modal(() => (open = false))} role="dialog" aria-modal="true" aria-labelledby="cc-title">
     <div class="dialog">
       <header>
         <h2 id="cc-title">{t('chat.connection.title')}</h2>

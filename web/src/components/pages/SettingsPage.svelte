@@ -34,6 +34,11 @@
     notifyNote = on && !now ? t('settings.page.replies.refused') : '';
   }
 
+  const outsideModes = $derived([
+    ['smart', t('settings.page.display.outside.smart')],
+    ['always', t('settings.page.display.outside.always')],
+    ['never', t('settings.page.display.outside.never')],
+  ] as const);
   const emptyBox = $derived(around('settings.page.keys.inEmptyBox', 'keys', { keys: '' }));
   const inEditor = $derived(around('settings.page.keys.inEditor', 'keys', { keys: '' }));
   const checkEvery = $derived(around('settings.page.library.checkEvery', 'input', { input: '' }));
@@ -57,6 +62,12 @@
   <section>
     <h2>{t('settings.page.display.title')}</h2>
     <RangeField label={t('settings.page.display.fontSize')} bind:value={fontSize} min={11} max={24} step={1} unit="px" onchange={applyFont} />
+    <fieldset class="outside">
+      <legend>{t('settings.page.display.outside.title')}</legend>
+      {#each outsideModes as [m, label] (m)}
+        <label class="opt"><input type="radio" name="outside" checked={app.dialogClickOutside === m} onchange={() => app.setUserSetting('ui.dialog_click_outside', m)} /> {label}</label>
+      {/each}
+    </fieldset>
   </section>
 
   <section>
@@ -191,5 +202,6 @@
   .keys dd { margin: 0; color: var(--muted); }
   kbd { font: inherit; font-size: 12px; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-2); }
   .small { font-size: 12px; }
+  fieldset.outside { border: none; padding: 0; margin: 8px 0 0; }
   .opt { display: flex; gap: 8px; align-items: center; min-height: 32px; }
 </style>

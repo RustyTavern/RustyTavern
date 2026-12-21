@@ -32,6 +32,8 @@ import { unread } from './chat/unread.svelte';
 import { library, type TagRuleEvent } from './library/library.svelte';
 import { EventClient, type ConnState } from './sync/events';
 import { outbox } from './sync/outbox';
+import type { OutsideMode } from './ui/modal.svelte';
+import { outsideMode } from './ui/modal.svelte';
 import { deviceLabel, pairCodeFromHash } from './devices/pairing';
 export interface SafeMode {
   active: boolean;
@@ -117,6 +119,11 @@ class App {
 
   get tabMode(): TabMode {
     return this.userSettings['ui.tab_mode']?.value === 'browser' ? 'browser' : 'in_app';
+  }
+
+  /** What a click outside a dialog does (ui.dialog_click_outside). */
+  get dialogClickOutside(): OutsideMode {
+    return outsideMode(this.userSettings['ui.dialog_click_outside']?.value);
   }
 
   /** SillyTavern support (OPS-13): on unless the user turned it off.
