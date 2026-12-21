@@ -977,6 +977,7 @@ pub fn duplicate(
         map.insert(*id, new_id);
         prev = Some(new_id);
     }
+    crate::memory::copy_summary(conn, user_id, chat_id, new_chat, &map)?;
     let head = match upto {
         Some(m) => map.get(&m).copied(),
         None => row.head.and_then(|h| map.get(&h).copied()),
@@ -1178,6 +1179,11 @@ pub fn edit(
             params![message_id, hidden],
         )?;
     }
+    // Showing or hiding a message keeps what it says; only new text makes
+    // a summary that covers it out of date.
+    if e.text.is_some() || e.reasoning.is_some() {
+        crate::memory::mark_stale(conn, user_id, row.chat_id, &[message_id])?;
+    }
     conn.execute(
         "UPDATE messages SET rev = rev + 1 WHERE id = ?1",
         params![message_id],
@@ -1207,6 +1213,7 @@ pub fn select_swipe(
         "UPDATE messages SET active_swipe = ?2, rev = rev + 1 WHERE id = ?1",
         params![message_id, index],
     )?;
+    crate::memory::mark_stale(conn, user_id, row.chat_id, &[message_id])?;
     changed(conn, user_id, row.chat_id, message_id)
 }
 
@@ -1245,6 +1252,7 @@ pub fn add_swipe(
         "UPDATE messages SET active_swipe = ?2, rev = rev + 1 WHERE id = ?1",
         params![message_id, index],
     )?;
+    crate::memory::mark_stale(conn, user_id, row.chat_id, &[message_id])?;
     Ok((index, changed(conn, user_id, row.chat_id, message_id)?))
 }
 
@@ -1299,6 +1307,7 @@ pub fn delete_swipe(
         "UPDATE messages SET active_swipe = ?2, rev = rev + 1 WHERE id = ?1",
         params![message_id, active],
     )?;
+    crate::memory::mark_stale(conn, user_id, row.chat_id, &[message_id])?;
     changed(conn, user_id, row.chat_id, message_id)
 }
 
@@ -1340,6 +1349,7 @@ pub fn delete_messages(
         other => other,
     };
     let ids: Vec<i64> = items.iter().map(|i| i.0).collect();
+    crate::memory::mark_stale(conn, user_id, chat_id, &ids)?;
     touch(
         conn,
         user_id,
@@ -1370,6 +1380,7 @@ pub fn undelete_messages(
             params![id],
         )?;
     }
+    crate::memory::mark_stale(conn, user_id, chat_id, ids)?;
     touch(
         conn,
         user_id,

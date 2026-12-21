@@ -132,3 +132,19 @@ test('message action icons open under the clicked options control, not at the fa
   // The last icon ends at the control's right edge.
   expect(Math.abs(last.x + last.width - (o.x + o.width))).toBeLessThan(12);
 });
+
+test('Ctrl+Enter saves an edited message', async ({ page }) => {
+  await page.goto(env.server.url);
+  await page.locator('.list .row').filter({ hasText: 'Seed 000' }).click();
+  const msg = page.locator('article, .message').filter({ hasText: 'Knock on the door.' }).first();
+  await msg.getByRole('button', { name: 'Message actions' }).click();
+  await msg.getByRole('button', { name: 'Edit', exact: true }).click();
+  const edit = page.getByRole('textbox', { name: /edit/i });
+  await edit.fill('Knock twice on the door.');
+  await edit.press('Control+Enter');
+  await expect(edit).toHaveCount(0);
+  await expect(page.getByText('Knock twice on the door.', { exact: true })).toBeVisible();
+  const chats = await env.api.get<any[]>('/api/chats');
+  const chat = chats.find((c) => c.members.includes('Seed 000'));
+  expect(JSON.stringify(await env.api.get<any>(`/api/chats/${chat.id}`))).toContain('Knock twice on the door.');
+});

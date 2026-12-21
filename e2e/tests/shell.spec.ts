@@ -168,3 +168,13 @@ test('Ctrl+Tab steps through tabs, Ctrl+W closes one, Ctrl+Shift+W closes all', 
   await page.keyboard.press('Control+Shift+W');
   await expect(tabs).toHaveCount(0);
 });
+
+test('the Tags icon in the page links opens the tag manager', async ({ page }) => {
+  await page.goto(env.server.url);
+  // The phone shows the bottom bar; the desktop the links under the chat list.
+  const tags = page.getByRole('navigation', { name: 'Pages' }).getByRole('button', { name: 'Tags' }).last();
+  await expect(tags).toBeVisible();
+  await expect(tags).toHaveText('');
+  await tags.click();
+  await expect(page.getByRole('heading', { name: 'Tags' }).first()).toBeVisible();
+});

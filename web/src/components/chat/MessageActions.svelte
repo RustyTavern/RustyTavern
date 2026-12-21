@@ -16,8 +16,10 @@
     onbranch: () => void;
     oncopychat: () => void;
     ondelete: () => void;
+    /** Starts picking several messages, with this one picked. */
+    onselect: () => void;
   }
-  let { hasLore, loreShown, isLast, onedit, oncopy, onlore, onbranch, oncopychat, ondelete }: Props = $props();
+  let { hasLore, loreShown, isLast, onedit, oncopy, onlore, onbranch, oncopychat, ondelete, onselect }: Props = $props();
 </script>
 
 <div class="actions" role="toolbar" aria-label={t('chat.message.actions')}>
@@ -27,6 +29,7 @@
   <!-- The newest message is already where the next one goes, so there is nothing to branch from. -->
   {#if !isLast}<IconButton icon="branch" label={t('chat.message.branch')} onclick={onbranch} />{/if}
   <IconButton icon="copyChat" label={t('chat.message.copyChat')} onclick={oncopychat} />
+  <IconButton icon="select" label={t('chat.select.start')} onclick={onselect} />
   <IconButton icon="trash" label={isLast ? t('chat.message.del') : t('chat.message.delFrom')} danger onclick={ondelete} />
 </div>
 
