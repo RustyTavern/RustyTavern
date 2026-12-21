@@ -54,4 +54,9 @@ export const summary = {
   promptHint: 'Instructions for the model when it writes the summary. Blank uses the built-in prompt.',
   connection: 'Connection for summaries',
   sameConnection: 'The one this chat replies with',
+  autoEvery: 'Update after this many new messages',
+  autoIdle: 'Update when the chat is quiet for this many minutes',
+  autoHint: '0 turns it off. Replies always go first, and each update waits here for review unless the option below is on.',
+  autoSave: 'Save updates without review',
+  autoSaveHint: 'If you change the summary while an update runs, that update waits for review instead.',
 } as const;

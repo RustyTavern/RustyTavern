@@ -264,6 +264,55 @@ fn seg(source: &str, role: Role, text: String) -> Segment {
     }
 }
 
+/// When the summary updates by itself (MEM-03). Both rules are off unless
+/// set; `every` counts new visible messages, `idle_secs` is how long the
+/// chat must be quiet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Auto {
+    pub every: Option<u64>,
+    pub idle_secs: Option<u64>,
+}
+
+/// Why an automatic update starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trigger {
+    Count,
+    Idle,
+}
+
+/// A chat whose newest message is older than this is left alone: turning
+/// the rules on, or importing old chats, must not queue a job for every
+/// chat in the library. The idle rule gets this much time after its delay.
+pub const AUTO_WINDOW_SECS: u64 = 24 * 60 * 60;
+
+impl Auto {
+    pub fn is_on(&self) -> bool {
+        self.every.is_some_and(|n| n > 0) || self.idle_secs.is_some_and(|s| s > 0)
+    }
+
+    /// Whether a chat is due. `new_messages` counts the visible messages
+    /// the summary does not cover and no earlier automatic job was started
+    /// for; `quiet_secs` is the age of the newest message.
+    pub fn due(&self, new_messages: u64, quiet_secs: u64) -> Option<Trigger> {
+        if new_messages == 0 {
+            return None;
+        }
+        if let Some(n) = self.every.filter(|n| *n > 0)
+            && new_messages >= n
+            && quiet_secs <= AUTO_WINDOW_SECS
+        {
+            return Some(Trigger::Count);
+        }
+        if let Some(idle) = self.idle_secs.filter(|s| *s > 0)
+            && quiet_secs >= idle
+            && quiet_secs <= idle.saturating_add(AUTO_WINDOW_SECS)
+        {
+            return Some(Trigger::Idle);
+        }
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -498,5 +547,50 @@ mod tests {
         assert_eq!(m[1].role, Role::User);
         assert!(m[1].content.starts_with("Sera: line 0"));
         assert!(m[1].content.ends_with("Summarize Sera briefly."));
+    }
+
+    #[test]
+    fn auto_rules_are_off_by_default() {
+        let a = Auto::default();
+        assert!(!a.is_on());
+        assert_eq!(a.due(500, 10_000), None);
+        let zero = Auto {
+            every: Some(0),
+            idle_secs: Some(0),
+        };
+        assert!(!zero.is_on());
+        assert_eq!(zero.due(500, 10_000), None);
+    }
+
+    #[test]
+    fn auto_count_needs_n_new_messages() {
+        let a = Auto {
+            every: Some(4),
+            idle_secs: None,
+        };
+        assert_eq!(a.due(3, 0), None);
+        assert_eq!(a.due(4, 0), Some(Trigger::Count));
+        assert_eq!(a.due(9, 60), Some(Trigger::Count));
+        // An old chat is not touched.
+        assert_eq!(a.due(9, AUTO_WINDOW_SECS + 1), None);
+    }
+
+    #[test]
+    fn auto_idle_waits_for_quiet_and_needs_something_new() {
+        let a = Auto {
+            every: None,
+            idle_secs: Some(600),
+        };
+        assert_eq!(a.due(1, 599), None);
+        assert_eq!(a.due(1, 600), Some(Trigger::Idle));
+        assert_eq!(a.due(0, 600), None);
+        assert_eq!(a.due(1, 600 + AUTO_WINDOW_SECS + 1), None);
+        let both = Auto {
+            every: Some(10),
+            idle_secs: Some(600),
+        };
+        assert_eq!(both.due(2, 30), None);
+        assert_eq!(both.due(10, 30), Some(Trigger::Count));
+        assert_eq!(both.due(2, 900), Some(Trigger::Idle));
     }
 }

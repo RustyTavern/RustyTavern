@@ -17,6 +17,11 @@ use crate::lore_uses::{self, LoreUse};
 use crate::migrate::now_secs;
 use crate::sync;
 
+/// Priority of background jobs such as automatic summaries (MEM-03).
+/// Replies run at 0, so any reply queued goes first, and the engine pauses
+/// a running background job to make room for one.
+pub const BACKGROUND_PRIORITY: i64 = -10;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GenKind {
@@ -227,6 +232,23 @@ pub fn summary_job(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Opti
             row,
         )
         .optional()?)
+}
+
+/// The chat's newest summary job when it ended in an error and left no
+/// draft, so the summary panel can say why the summary did not update.
+pub fn failed_summary_job(conn: &Connection, chat_id: i64) -> Result<Option<GenView>> {
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT {COLUMNS} FROM generations
+                 WHERE chat_id = ?1 AND kind = 'summary'
+                 ORDER BY id DESC LIMIT 1"
+            ),
+            params![chat_id],
+            row,
+        )
+        .optional()?
+        .filter(|g| g.status == "error" && g.draft.is_none()))
 }
 
 fn emit(conn: &Connection, g: &GenView, extra: Value) -> Result<()> {
@@ -750,7 +772,81 @@ pub fn finish(
     }
     let g = load(conn, id)?;
     emit(conn, &g, json!({ "op": "finished" }))?;
+    if end == End::Done && g.draft == Some(Draft::Open) && auto_save(&g) {
+        return save_auto_draft(conn, g);
+    }
     Ok(g)
+}
+
+/// An automatic summary job set to save without review.
+fn auto_save(g: &GenView) -> bool {
+    g.kind == GenKind::Summary
+        && g.request.get("summary_auto").and_then(Value::as_bool) == Some(true)
+        && g.request.get("summary_auto_save").and_then(Value::as_bool) == Some(true)
+}
+
+/// Saves a finished automatic draft as the summary, from the revision the
+/// job started with. When the summary changed since, the draft stays open
+/// for review instead: an edit is never overwritten.
+fn save_auto_draft(conn: &Connection, g: GenView) -> Result<GenView> {
+    let base = g.summary_rev.unwrap_or(0);
+    match accept_draft(conn, g.user_id, g.chat_id, g.id, base, None) {
+        Ok(_) => load(conn, g.id),
+        Err(StoreError::Conflict { .. } | StoreError::Invalid(_)) => Ok(g),
+        Err(e) => Err(e),
+    }
+}
+
+/// Puts a running background job back in the queue so a reply can use its
+/// connection; it starts over later. Only summary jobs yield: their text
+/// is a draft, so nothing the user sees is lost. False when the job is not
+/// a running summary job.
+pub fn requeue(conn: &Connection, id: i64) -> Result<bool> {
+    let n = conn.execute(
+        "UPDATE generations SET status = 'queued', output = '', error = NULL,
+            started_at = NULL, prompt_tokens = NULL, summary_to = NULL,
+            summary_left = NULL, summary_rev = NULL, rev = rev + 1
+         WHERE id = ?1 AND status = 'running' AND kind = 'summary'",
+        params![id],
+    )?;
+    if n == 0 {
+        return Ok(false);
+    }
+    conn.execute(
+        "DELETE FROM generation_requests WHERE generation_id = ?1",
+        params![id],
+    )?;
+    let g = load(conn, id)?;
+    emit(conn, &g, json!({ "op": "requeued" }))?;
+    Ok(true)
+}
+
+/// The last message the chat's newest automatic summary job was queued to
+/// cover, whatever became of it. Messages up to there do not count toward
+/// the next automatic job, so a failed or discarded one is not retried
+/// until enough new messages arrive.
+pub fn last_auto_target(conn: &Connection, chat_id: i64) -> Result<Option<i64>> {
+    Ok(conn
+        .query_row(
+            "SELECT json_extract(request, '$.summary_to') FROM generations
+             WHERE chat_id = ?1 AND kind = 'summary'
+               AND json_extract(request, '$.summary_auto') = 1
+             ORDER BY id DESC LIMIT 1",
+            params![chat_id],
+            |r| r.get::<_, Option<i64>>(0),
+        )
+        .optional()?
+        .flatten())
+}
+
+/// Chats changed since `since` (unix seconds), for the automatic summary
+/// check: `(user_id, chat_id)`.
+pub fn recently_changed_chats(conn: &Connection, since: i64) -> Result<Vec<(i64, i64)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT user_id, id FROM chats WHERE deleted_at IS NULL AND updated_at >= ?1",
+    )?;
+    let rows = stmt.query_map(params![since], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Records what a summary job covers, in the write that starts it: the
