@@ -15,7 +15,7 @@ export const common = {
     undo: 'Undo',
   },
   avatar: {
-    enlarge: 'Enlarge picture of {name}',
+    enlarge: 'Enlarge picture',
     openCard: 'Open the character card of {name}',
   },
   state: {
