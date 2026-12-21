@@ -877,6 +877,7 @@ async fn chat_flow_over_http() {
 
     let (_, _, list) = send(&h.app, get("/api/chats?q=sera", None)).await;
     assert_eq!(list[0]["last_preview"], "Hello!");
+    assert_eq!(list[0]["member_ids"], serde_json::json!([character]));
 
     let (_, _, p) = send(&h.app, get(&format!("/api/chats/{chat}/persona"), None)).await;
     assert_eq!(p["name"], "Rin");

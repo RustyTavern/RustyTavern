@@ -15,6 +15,10 @@ export const common = {
     save: 'Save',
     undo: 'Undo',
   },
+  avatar: {
+    enlarge: 'Enlarge picture of {name}',
+    openCard: 'Open the character card of {name}',
+  },
   state: {
     loading: 'Loading…',
     saving: 'Saving…',

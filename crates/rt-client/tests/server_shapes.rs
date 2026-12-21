@@ -109,6 +109,7 @@ fn message_and_chat_views_parse() {
         created_at: 1,
         updated_at: 1,
         members: vec!["Ava".into()],
+        member_ids: vec![1],
         message_count: 3,
         last_preview: None,
     });

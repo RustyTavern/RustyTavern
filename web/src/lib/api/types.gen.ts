@@ -216,7 +216,11 @@ op: string, id: number, name?: string, };
 
 export type ChatKind = "solo" | "group";
 
-export type ChatSummary = { id: number, kind: ChatKind, group_id: number | null, title: string, rev: number, created_at: number, updated_at: number, members: Array<string>, message_count: number, last_preview: string | null, };
+export type ChatSummary = { id: number, kind: ChatKind, group_id: number | null, title: string, rev: number, created_at: number, updated_at: number, members: Array<string>, 
+/**
+ * Character ids, in the same order as `members`.
+ */
+member_ids: Array<number>, message_count: number, last_preview: string | null, };
 
 export type Member = { character_id: number, 
 /**

@@ -284,6 +284,25 @@ ST UI extensions import internals directly from ST's frontend files and change i
 
 Always supported: importing data that ST extensions produced (MemoryBooks books, Quick Replies, regex scripts, World Info, presets, Tag Merger rules).
 
+### 10.3 SillyTavern support as a module (decided 2026-12-21)
+
+The owner asked whether SillyTavern support should be an extension instead of core.
+
+What counts as "SillyTavern support" today: the `import-st` folder importer, ST chat JSONL import and export, the optional JSONL destination, ST preset, World Info, Quick Reply and regex formats, ST theme import, and later the `st-compat` layer (EXT-07). PNG cards (`chara`/`ccv3`) are the community card spec, not ST's, and stay core under every option (core rule 7).
+
+| Option | For | Against |
+|---|---|---|
+| A. Keep it in core (today) | Nothing to build; fastest import; first-run "import my ST folder" just works | ST names and formats leak into core code and UI; nothing proves the extension API can carry real work |
+| B. Real extension now (WASM server part, SDK UI part) | Cleanest split; dogfoods the API on the hardest case | The extension runtime does not exist until M4, so this blocks or waits; bulk import of 5 GB through host calls and capability grants is slower and adds risk to rule 6 (snapshot first, read only); a sandbox that may write every table is full trust anyway |
+| C. Bundled module now, extension later | Same binary and speed as today; ST code sits behind one boundary that can be switched off; the boundary becomes the extension API's import/export/destination hooks, so moving it later is a port, not a rewrite | A boundary to design and keep; ST importers stay Rust, not WASM, until M4 |
+
+**Decided: C.**
+
+- `rt-interop` already holds the parsing. Route everything ST-specific through one `Interop` interface in the server: an *import source* (scan, preview, import into new records with a snapshot), an *export target* (card, chat, preset to a file) and a *mirror destination* (op-log subscriber, which the JSONL writer already is). RisuAI and Agnai (OPS-08) plug into the same interface.
+- Ship it in the binary and on by default, so drop-in stays drop-in: first run still offers "import my SillyTavern folder". A Settings switch turns it off and hides every ST control (import-st, "Export for SillyTavern", JSONL destination, ST preset fields).
+- `st-compat` (EXT-07) is JavaScript running ST UI extensions, so it is a real UI extension from the start: bundled, off by default, built on the SDK.
+- At M4, the `Interop` interface is what the WASM extension API must be able to express. Porting the ST importer to a WASM extension is the test that the API is good enough; it moves only if it passes the perf budgets in section 12.
+
 ## 11. Character library
 
 ### 11.1 Sources
@@ -353,6 +372,25 @@ These go in CI as benchmarks. Following TauriTavern's method, CI counts work (al
 - Connection profiles can be assigned per character, group or chat (character locks), and per background task.
 
 First backends: **KoboldCpp and Ollama**, then OpenAI-compatible, Anthropic, Gemini, OpenRouter, llama.cpp server.
+
+### 13.1 Split view, and where Settings pages open (decided 2026-12-21)
+
+Before this, every button on the Settings page (Connections, Presets, World Info, Regex and the rest) opened its own tab; in browser-tab mode, a new browser tab per settings page.
+
+| Option | For | Against |
+|---|---|---|
+| A. Tab per page (old behavior) | Already built; several settings pages open at once | Tab bar fills with settings; in browser-tab mode each click opens a browser tab |
+| B. Split pane inside one Settings tab | One tab for all settings | Only fixes Settings; no way to keep a chat and a page side by side |
+| C. General split view (chosen) | Edit World Info, a persona or a preset next to the chat it affects; Settings opens beside the chat instead of on top of it | Bigger change to the tab model and layout |
+
+**Decided: C, built now.**
+
+- **Two panes on wide screens** (about 1100 px and up). Each pane shows one tab; the tab bar is shared and marks which tab is in the side pane. "Open beside" in a tab's menu, or dragging a tab to the right edge, docks it. The divider drags to resize; its width is a per-device setting saved per key (section 6.4).
+- **Tab model.** `TabSet` (`crates/rt-client/src/tabs.rs`, mirrored in `web/src/lib/tabs.ts`) gains the side pane's tab index and which pane has focus. Both panes are views (core rule 9): hiding, swapping or closing a pane never unloads state or loses input. Split state is saved with the tab set, per device.
+- **Settings pages open beside.** A button on the Settings page opens its page in the side pane next to whatever is in front, reusing the side pane if it already shows a settings page, so settings do not pile up as tabs. Ctrl+click or middle-click opens it as a normal tab instead.
+- **Keyboard.** Tab shortcuts (close, next, previous) act on the focused pane.
+- **Phones and narrow windows** show one pane. A docked tab becomes a normal tab again. A settings page opens over the current view, and the back button or back gesture returns to it (UI-08).
+- **Browser-tab mode** gets the same split view inside each browser tab, so a settings button no longer opens a browser tab.
 
 ## 14. Deployment
 
@@ -503,6 +541,12 @@ From the owner's answers on 2026-12-19:
 - Repo confirmed: `github.com/RustyTavern/RustyTavern`.
 - License: AGPL-3.0-or-later for the app, MIT OR Apache-2.0 for the SDK.
 - Botbooru update watching is on hold out of respect for its robots.txt; only user-initiated fetches (import by link, check now). The owner will ask the operator for an exception (section 11.2).
+
+From the owner's answers on 2026-12-21:
+
+- General split view on wide screens; Settings pages open beside the current tab (section 13.1).
+- SillyTavern support is a bundled module behind one `Interop` interface, on by default and switchable off; it moves to a WASM extension at M4 only if the API carries it within the perf budgets (section 10.3).
+- Card creator (EXT-15) is a first-party extension: a best-in-class interactive flow plus an optional head-to-head mode where two drafts compete each round.
 
 ## 19. Open questions
 

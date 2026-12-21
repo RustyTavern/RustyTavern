@@ -4,6 +4,7 @@
   import { t } from '../lib/i18n/index.svelte';
   import { app } from '../lib/app.svelte';
   import { queue } from '../lib/chat/generation.svelte';
+  import * as tabs from '../lib/tabs';
   import { tabKey } from '../lib/tabs';
   import { back, guardHistory, typing } from '../lib/ui/back.svelte';
   import { unread } from '../lib/chat/unread.svelte';
@@ -14,6 +15,7 @@
   import TabBar from './TabBar.svelte';
   import TabContent from './TabContent.svelte';
   import Toasts from './Toasts.svelte';
+  import Lightbox from './ui/Lightbox.svelte';
 
   // Phones show one thing at a time; the bottom bar switches between them.
   let phoneView = $state<'chats' | 'tabs'>('tabs');
@@ -71,6 +73,27 @@
       app.focus(n === 9 ? count - 1 : Math.min(n, count) - 1);
       phoneView = 'tabs';
       return;
+    }
+    // Ctrl+W closes the front tab, Ctrl+Shift+W all of them, Ctrl+Tab and
+    // Ctrl+Shift+Tab step through them. A browser keeps these keys for its own
+    // tabs and never shows them to the page; the desktop window does.
+    if (e.ctrlKey && !e.altKey && !e.metaKey && app.tabMode === 'in_app' && !app.soloTarget) {
+      const k = e.key.toLowerCase();
+      if (k === 'w') {
+        e.preventDefault();
+        if (e.shiftKey) void app.closeAll();
+        else if (app.tabSet.active !== null) void app.close(app.tabSet.active);
+        return;
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        const to = tabs.neighbour(app.tabSet, e.shiftKey ? -1 : 1);
+        if (to !== undefined) {
+          app.focus(to);
+          phoneView = 'tabs';
+        }
+        return;
+      }
     }
     // "/" outside a text field jumps to the chat search.
     if (e.key === '/' && !e.ctrlKey && !e.altKey && !e.metaKey && !typing(e) && !back.top(true)) {
@@ -148,6 +171,7 @@
     </nav>
   {/if}
   <Toasts />
+  <Lightbox />
   <LeaveDialog />
 </div>
 

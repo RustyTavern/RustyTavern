@@ -78,3 +78,25 @@ test('the reconnect banner shows when the stream is down', async ({ page }) => {
   // Attached, not visible: on a phone the chat list covers it.
   await expect(page.locator('.conn')).toBeAttached({ timeout: 10_000 });
 });
+
+// Desktop window keys: a browser keeps Ctrl+W and Ctrl+Tab, so the test sends
+// them to the page the way the desktop webview does.
+test('Ctrl+Tab steps through tabs, Ctrl+W closes one, Ctrl+Shift+W closes all', async ({ page }, info) => {
+  test.skip(info.project.name === 'phone', 'desktop keys');
+  await page.goto(env.server.url);
+  await openChat(page, 0);
+  await openChat(page, 1);
+  await openChat(page, 2);
+  const tabs = page.locator('[role="tablist"] [role="tab"]');
+  await expect(tabs).toHaveCount(3);
+  const selected = () => tabs.evaluateAll((els) => els.findIndex((e) => e.getAttribute('aria-selected') === 'true'));
+  const start = await selected();
+  await page.keyboard.press('Control+Tab');
+  expect(await selected()).toBe((start + 1) % 3);
+  await page.keyboard.press('Control+Shift+Tab');
+  expect(await selected()).toBe(start);
+  await page.keyboard.press('Control+w');
+  await expect(tabs).toHaveCount(2);
+  await page.keyboard.press('Control+Shift+W');
+  await expect(tabs).toHaveCount(0);
+});

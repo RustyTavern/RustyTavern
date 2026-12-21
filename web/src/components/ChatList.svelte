@@ -4,6 +4,7 @@
   import { t } from '../lib/i18n/index.svelte';
   import { unread } from '../lib/chat/unread.svelte';
   import NewGroup from './NewGroup.svelte';
+  import Avatar from './ui/Avatar.svelte';
 
   let { onopen }: { onopen: (id: number) => void } = $props();
   let q = $state('');
@@ -37,7 +38,8 @@
 {/if}
 <ul class="list">
   {#each shown as c (c.id)}
-    <li>
+    <li class="item">
+      <div class="pic"><Avatar id={c.member_ids[0] ?? null} name={c.members[0] ?? c.title} size={40} /></div>
       <button class={['row', { unread: unread.has(c.id) }]} onclick={() => onopen(c.id)}>
         <span class="title">{#if unread.has(c.id)}<span class="new" aria-label={t('shell.chats.newReply')}></span>{/if}{c.title || c.members.join(', ') || t('shell.chats.untitled', { id: c.id })}</span>
         <span class="when muted">{when(c.updated_at)}</span>
@@ -57,9 +59,11 @@
   .head { padding: 8px; border-bottom: 1px solid var(--border); display: flex; gap: 6px; }
   .head input { flex: 1; min-width: 0; }
   .list { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 0; }
+  .item { display: flex; align-items: center; gap: 8px; padding-left: 10px; border-bottom: 1px solid var(--border); }
+  .pic { flex: none; }
   .row {
-    width: 100%; text-align: left; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px;
-    border: 0; border-radius: 0; border-bottom: 1px solid var(--border); background: transparent; padding: 10px 12px;
+    flex: 1; min-width: 0; text-align: left; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px;
+    border: 0; border-radius: 0; background: transparent; padding: 10px 12px;
   }
   .row:hover { background: var(--panel); }
   .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
