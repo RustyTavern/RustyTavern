@@ -486,6 +486,140 @@ async fn a_library_links_to_the_sources_its_cards_name() {
     assert_eq!(u["update"]["image_changed"], true);
 }
 
+/// A stand-in Botbooru that counts requests and records who asked.
+async fn botbooru_stand_in(card: Arc<Mutex<Vec<u8>>>, hits: Arc<Mutex<Vec<String>>>) -> Sites {
+    let app = Router::new().route(
+        "/download/png/{id}",
+        route_get(move |headers: HeaderMap| {
+            let (card, hits) = (card.clone(), hits.clone());
+            async move {
+                let ua = headers
+                    .get("user-agent")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default()
+                    .to_string();
+                hits.lock().unwrap().push(ua);
+                card.lock().unwrap().clone().into_response()
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = url::Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    Sites {
+        botbooru: base.clone(),
+        chub_api: base.clone(),
+        chub_avatars: base.clone(),
+        risu: base,
+    }
+}
+
+#[tokio::test]
+async fn botbooru_is_fetched_only_when_the_user_acts() {
+    let card = Arc::new(Mutex::new(card_png(
+        json!({"name": "Bea", "description": "a"}),
+        1,
+    )));
+    let hits: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sites = botbooru_stand_in(card.clone(), hits.clone()).await;
+    let h = harness_with(AuthMode::Local, move |s| {
+        s.sites = Arc::new(sites);
+        s.fetcher = Arc::new(rt_library::Fetcher::with_pacer(Pacer::with_policy(
+            Policy {
+                min_gap: Duration::ZERO,
+                max_gap: Duration::ZERO,
+                slow_gap: Duration::ZERO,
+                slow_for: Duration::ZERO,
+            },
+        )));
+    })
+    .await;
+    let count = || hits.lock().unwrap().len();
+
+    // Import by link: one request, identified, and the source is linked.
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/characters/import-url",
+            json!({"op_id": "op-bb-0001", "url": "https://botbooru.com/post/5"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let id = j["id"].as_i64().unwrap();
+    assert_eq!(count(), 1);
+    assert!(
+        hits.lock().unwrap()[0].starts_with("RustyTavern/"),
+        "requests name the client"
+    );
+    let (_, _, v) = send(&h.app, get(&format!("/api/characters/{id}"), None)).await;
+    assert_eq!(v["source"]["kind"], "botbooru");
+    assert_eq!(v["source"]["remote_id"], "5");
+
+    // The watcher never contacts Botbooru, however overdue the source is.
+    h.store
+        .write(rt_store::Durability::Full, move |tx| {
+            tx.execute(
+                "UPDATE sources SET last_checked = 0 WHERE character_id = ?1",
+                [id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(crate::updates::watch_once(&h.state).await, 0);
+    assert_eq!(count(), 1, "a scheduled pass makes zero requests");
+
+    // Check now: one request, a pending update with a field diff.
+    *card.lock().unwrap() = card_png(json!({"name": "Bea", "description": "b"}), 1);
+    let (s, _, j) = send(
+        &h.app,
+        post_local(&format!("/api/characters/{id}/check"), json!({})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["status"], "update");
+    assert_eq!(count(), 2);
+    let (_, _, u) = send(
+        &h.app,
+        get(&format!("/api/characters/{id}/remote-update"), None),
+    )
+    .await;
+    assert_eq!(u["update"]["changes"][0]["field"], "description");
+    assert_eq!(u["update"]["changes"][0]["new"], "b");
+
+    // Accepting keeps the old version.
+    let (_, _, v) = send(&h.app, get(&format!("/api/characters/{id}"), None)).await;
+    let (rev, old_version) = (
+        v["rev"].as_i64().unwrap(),
+        v["version_id"].as_i64().unwrap(),
+    );
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            &format!("/api/characters/{id}/remote-update/accept"),
+            json!({"op_id": "op-bb-0002", "base_rev": rev, "update_id": u["update"]["id"], "keep": []}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (_, _, v) = send(&h.app, get(&format!("/api/characters/{id}"), None)).await;
+    assert_ne!(v["version_id"].as_i64().unwrap(), old_version);
+    let kept: i64 = h
+        .store
+        .read(move |c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM card_versions WHERE character_id = ?1 AND id = ?2",
+                [id, old_version],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(kept, 1, "the old version is kept");
+    assert_eq!(count(), 2);
+}
+
 fn rt_store_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
