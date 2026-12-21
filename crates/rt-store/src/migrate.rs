@@ -157,6 +157,76 @@ pub fn snapshot(conn: &Connection, backup_dir: &Path, label: &str) -> Result<Pat
     Ok(path)
 }
 
+/// Extension of a compressed snapshot (`auto-<ms>.db.zst`).
+pub const COMPRESSED_EXT: &str = "zst";
+
+/// Writes the `VACUUM INTO` copy for a rotating snapshot under a name that
+/// `Store::snapshots` ignores, so a crash never leaves a half written file
+/// that looks like a snapshot. Finish it with [`compress_snapshot`].
+pub fn snapshot_to_temp(conn: &Connection, backup_dir: &Path, label: &str) -> Result<PathBuf> {
+    std::fs::create_dir_all(backup_dir).map_err(|source| StoreError::Io {
+        path: backup_dir.to_path_buf(),
+        source,
+    })?;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let path = backup_dir.join(format!("{label}-{stamp}.db.tmp"));
+    conn.execute("VACUUM INTO ?1", params![path.to_string_lossy()])?;
+    Ok(path)
+}
+
+/// Compresses `plain` (a `.db.tmp` copy) to `<name>.db.zst`. The output is
+/// written to a `.part` file, synced, then renamed, so the final name only
+/// ever holds a complete file. The plain copy is removed afterwards. Meant
+/// to run off the writer thread.
+pub fn compress_snapshot(plain: &Path) -> Result<PathBuf> {
+    let io = |path: &Path, source| StoreError::Io {
+        path: path.to_path_buf(),
+        source,
+    };
+    let name = plain
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_suffix(".tmp"))
+        .ok_or_else(|| io(plain, std::io::Error::other("not a temporary snapshot")))?;
+    let dir = plain.parent().unwrap_or(Path::new("."));
+    let part = dir.join(format!("{name}.{COMPRESSED_EXT}.part"));
+    let done = dir.join(format!("{name}.{COMPRESSED_EXT}"));
+    let result = (|| {
+        let mut src = std::fs::File::open(plain).map_err(|e| io(plain, e))?;
+        let out = std::fs::File::create(&part).map_err(|e| io(&part, e))?;
+        let mut enc = zstd::Encoder::new(out, 3).map_err(|e| io(&part, e))?;
+        std::io::copy(&mut src, &mut enc).map_err(|e| io(&part, e))?;
+        let out = enc.finish().map_err(|e| io(&part, e))?;
+        out.sync_all().map_err(|e| io(&part, e))?;
+        std::fs::rename(&part, &done).map_err(|e| io(&done, e))
+    })();
+    if let Err(e) = result {
+        // The live database is untouched; drop the partial output.
+        let _ = std::fs::remove_file(&part);
+        let _ = std::fs::remove_file(plain);
+        return Err(e);
+    }
+    let _ = std::fs::remove_file(plain);
+    tracing::info!(path = %done.display(), "wrote compressed database snapshot");
+    Ok(done)
+}
+
+/// Removes leftovers of an interrupted rotation (`.tmp` and `.part` files).
+/// Call before starting a new one.
+pub fn clean_partial_snapshots(backup_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(backup_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if matches!(p.extension().and_then(|e| e.to_str()), Some("tmp" | "part")) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
 pub(crate) fn now_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
