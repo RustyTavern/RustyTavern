@@ -943,7 +943,8 @@ pub struct GenerateSummary {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct SummaryDraft {
     /// The summary job that is running or waiting, or whose draft waits
-    /// for review; null when there is none.
+    /// for review; else the newest one if it failed (`status` `error`, no
+    /// draft), so the panel can show why; null when there is none.
     pub generation: Option<Generation>,
 }
 

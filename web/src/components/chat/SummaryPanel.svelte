@@ -36,6 +36,13 @@
   const depth = $derived(typeof chat.settings.summary_depth?.value === 'number' ? (chat.settings.summary_depth.value as number) : 4);
   const template = $derived(typeof chat.settings.summary_template?.value === 'string' ? (chat.settings.summary_template.value as string) : '');
   const prompt = $derived(typeof chat.settings.summary_prompt?.value === 'string' ? (chat.settings.summary_prompt.value as string) : '');
+  const count = (key: string) => {
+    const v = chat.settings[key]?.value;
+    return typeof v === 'number' && v > 0 ? v : 0;
+  };
+  const autoEvery = $derived(count('summary_auto_every'));
+  const autoIdle = $derived(count('summary_auto_idle'));
+  const autoSave = $derived(chat.settings.summary_auto_save?.value === true);
   const connection = $derived(typeof chat.settings.summary_connection?.value === 'number' ? String(chat.settings.summary_connection.value) : '');
 
   // Take the stored text when it changes, unless there is unsaved typing to keep.
@@ -174,7 +181,7 @@
         <button class="primary" disabled={busy || !dirty || !text.trim() || chat.head === null} onclick={() => save()}>{t('summary.save')}</button>
         <button disabled={busy || !stored || stored.cleared} onclick={() => run(() => sum.clear())}>{t('summary.clear')}</button>
         <span class="spacer"></span>
-        <button disabled={busy || job !== null} title={t('summary.summarizeHint')} onclick={() => run(() => sum.summarize())}>{t('summary.summarize')}</button>
+        <button disabled={busy || working || reviewing} title={t('summary.summarizeHint')} onclick={() => run(() => sum.summarize())}>{t('summary.summarize')}</button>
       </div>
     </section>
 
@@ -242,6 +249,20 @@
           onchange={(v) => setting('summary_connection', v === '' ? null : Number(v))}
         />
       </div>
+      <label class="field">
+        <span>{t('summary.autoEvery')}</span>
+        <input type="number" min="0" max="10000" value={autoEvery} data-testid="summary-auto-every" onchange={(e) => setting('summary_auto_every', Math.max(0, Math.floor(Number(e.currentTarget.value) || 0)) || null)} />
+      </label>
+      <label class="field">
+        <span>{t('summary.autoIdle')}</span>
+        <input type="number" min="0" max="100000" value={autoIdle} onchange={(e) => setting('summary_auto_idle', Math.max(0, Math.floor(Number(e.currentTarget.value) || 0)) || null)} />
+      </label>
+      <p class="muted small">{t('summary.autoHint')}</p>
+      <label class="check">
+        <input type="checkbox" checked={autoSave} onchange={(e) => setting('summary_auto_save', e.currentTarget.checked || null)} />
+        <span>{t('summary.autoSave')}</span>
+      </label>
+      <p class="muted small">{t('summary.autoSaveHint')}</p>
     </details>
   </div>
 </div>

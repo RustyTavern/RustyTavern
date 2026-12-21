@@ -120,10 +120,16 @@ async fn generate(
     Json(b): Json<Value>,
 ) -> Sse<impl futures_util::Stream<Item = Result<Event, std::convert::Infallible>>> {
     let key = b["genkey"].as_str().unwrap_or("").to_string();
-    f.inner.lock().unwrap().requests.push(b);
+    // An abort stops the streams already running under the key, not a
+    // later request that reuses it (a job put back in the queue).
+    let seen = {
+        let mut inner = f.inner.lock().unwrap();
+        inner.requests.push(b);
+        inner.aborted.len()
+    };
     let state = (f, key, 0usize);
-    let events = stream::unfold(state, |(f, key, i)| async move {
-        if i >= f.tokens.len() || f.inner.lock().unwrap().aborted.contains(&key) {
+    let events = stream::unfold(state, move |(f, key, i)| async move {
+        if i >= f.tokens.len() || f.inner.lock().unwrap().aborted[seen..].contains(&key) {
             return None;
         }
         tokio::time::sleep(f.delay).await;

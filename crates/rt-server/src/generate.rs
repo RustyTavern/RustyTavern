@@ -59,7 +59,22 @@ pub struct Engine {
 
 struct Running {
     connection_id: i64,
-    cancel: watch::Sender<bool>,
+    priority: i64,
+    /// Only summary jobs step aside: their text is a draft, so starting
+    /// over loses nothing the user sees.
+    yields: bool,
+    stop: watch::Sender<Stop>,
+}
+
+/// Why a running job is asked to stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    No,
+    /// The user stopped it.
+    Cancel,
+    /// A higher priority job needs its connection: it goes back in the
+    /// queue and starts over later.
+    Yield,
 }
 
 impl Engine {
@@ -71,7 +86,7 @@ impl Engine {
     fn cancel(&self, id: i64) -> bool {
         match self.running.lock().unwrap().get(&id) {
             Some(r) => {
-                let _ = r.cancel.send(true);
+                let _ = r.stop.send(Stop::Cancel);
                 true
             }
             None => false,
@@ -81,6 +96,28 @@ impl Engine {
     /// True while any generation runs here; background jobs wait for it.
     pub fn busy(&self) -> bool {
         !self.running.lock().unwrap().is_empty()
+    }
+
+    /// Asks one running job on the connection with a lower priority than
+    /// `priority` to make room. True if one was asked.
+    fn make_room(&self, connection_id: i64, priority: i64) -> bool {
+        let running = self.running.lock().unwrap();
+        let lowest = running
+            .values()
+            .filter(|r| {
+                r.yields
+                    && r.connection_id == connection_id
+                    && r.priority < priority
+                    && *r.stop.borrow() == Stop::No
+            })
+            .min_by_key(|r| r.priority);
+        match lowest {
+            Some(r) => {
+                let _ = r.stop.send(Stop::Yield);
+                true
+            }
+            None => false,
+        }
     }
 
     fn running_on(&self, connection_id: i64) -> usize {
@@ -146,25 +183,38 @@ async fn dispatch(state: &AppState) -> ApiResult<()> {
                 l
             }
         };
-        if state.engine.running_on(g.connection_id) >= limit {
+        // A job still starting is queued in the database but already ours.
+        if state.engine.running.lock().unwrap().contains_key(&g.id) {
             continue;
         }
-        let (tx, rx) = watch::channel(false);
+        if state.engine.running_on(g.connection_id) >= limit {
+            // A reply never waits behind background work (core rule 11):
+            // a lower priority job on this connection steps aside.
+            state.engine.make_room(g.connection_id, g.priority);
+            continue;
+        }
+        let (tx, rx) = watch::channel(Stop::No);
         state.engine.running.lock().unwrap().insert(
             g.id,
             Running {
                 connection_id: g.connection_id,
-                cancel: tx,
+                priority: g.priority,
+                yields: g.kind == GenKind::Summary,
+                stop: tx,
             },
         );
         let st = state.clone();
         tokio::spawn(async move {
-            let id = g.id;
-            let user = g.user_id;
+            let (id, user, chat) = (g.id, g.user_id, g.chat_id);
+            let reply = g.kind != GenKind::Summary;
             run(&st, g, rx).await;
             st.engine.running.lock().unwrap().remove(&id);
             st.events.notify(user);
             st.engine.wake();
+            // New messages may make the chat's summary due (MEM-03).
+            if reply {
+                crate::summary::auto_chat(&st, user, chat).await;
+            }
         });
     }
     Ok(())
@@ -246,7 +296,7 @@ impl Job {
     }
 }
 
-async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
+async fn run(state: &AppState, g: GenView, mut stop: watch::Receiver<Stop>) {
     let id = g.id;
     // Jobs queued before GEN-07 have no record of their connection.
     let choice = crate::chat_connection::from_request(&g.request);
@@ -344,9 +394,10 @@ async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
     tokio::pin!(idle);
     let outcome: (End, Option<String>) = loop {
         tokio::select! {
-            _ = cancel.changed() => {
+            _ = stop.changed() => {
                 // KoboldCpp keeps generating after the client goes away, so
                 // tell it to stop; the partial text is kept.
+                let how = *stop.borrow();
                 let target = job.target.clone();
                 let key = job.request.key.clone();
                 let kind = job.kind;
@@ -355,6 +406,17 @@ async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
                         tracing::warn!(error = %e, "backend abort failed");
                     }
                 });
+                if how == Stop::Yield {
+                    let requeued = state
+                        .store
+                        .write(Durability::Full, move |tx| gens::requeue(tx, id))
+                        .await;
+                    match requeued {
+                        Ok(true) => return,
+                        Ok(false) => {}
+                        Err(e) => tracing::warn!(error = %e, id, "could not put the job back in the queue"),
+                    }
+                }
                 break (End::Cancelled, None);
             }
             item = stream.next() => match item {
