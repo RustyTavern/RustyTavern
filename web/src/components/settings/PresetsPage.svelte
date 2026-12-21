@@ -336,7 +336,7 @@
           <datalist id="preset-sections">{#each sections as s (s)}<option value={s}></option>{/each}</datalist>
         </label>
         {#if detail.kind === 'generation' || detail.kind === 'text_completion'}
-          <button type="button" onclick={() => app.open({ kind: 'generation' })}>{t('settings.presets.editValues')}</button>
+          <button type="button" onclick={(e) => app.openSettingsPage({ kind: 'generation' }, e)}>{t('settings.presets.editValues')}</button>
         {/if}
         {#if detail.kind !== 'generation' && app.stEnabled}<a class="button" href={`/api/presets/${detail.id}/export`} download>{t('settings.presets.export')}</a>{/if}
       </div>

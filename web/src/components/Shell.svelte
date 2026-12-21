@@ -3,14 +3,14 @@
   import LeaveDialog from './LeaveDialog.svelte';
   import DialogHost from './DialogHost.svelte';
   import { t } from '../lib/i18n/index.svelte';
-  import { app } from '../lib/app.svelte';
+  import { app, WIDE_QUERY } from '../lib/app.svelte';
   import { queue } from '../lib/chat/generation.svelte';
   import * as tabs from '../lib/tabs';
   import { tabKey } from '../lib/tabs';
   import { back, guardHistory, typing } from '../lib/ui/back.svelte';
   import { unread } from '../lib/chat/unread.svelte';
   import { search } from '../lib/chat/search.svelte';
-  import type { TabTarget } from '../lib/api/types';
+  import type { Pane, TabTarget } from '../lib/api/types';
   import ChatList from './ChatList.svelte';
   import NavLinks from './NavLinks.svelte';
   import TabBar from './TabBar.svelte';
@@ -31,6 +31,19 @@
   });
 
   $effect(() => {
+    const mq = window.matchMedia(WIDE_QUERY);
+    app.wide = mq.matches;
+    const on = () => (app.wide = mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  });
+
+  // One pane on narrow screens: a docked tab becomes a normal tab again.
+  $effect(() => {
+    if (!app.wide) app.undock();
+  });
+
+  $effect(() => {
     if (narrow && !app.active) phoneView = 'chats';
   });
 
@@ -42,7 +55,20 @@
     }
   });
 
-  $effect(() => guardHistory(() => activeKey));
+  // A settings page opened over another view: back returns to that view.
+  $effect(() => {
+    const o = app.over;
+    // Pushed after the phone's own entry above, so it closes first.
+    void app.tabSet.tabs.length;
+    if (!o) return;
+    if (app.wide || activeKey !== o.page) {
+      app.over = null;
+      return;
+    }
+    return back.push({ close: () => void app.closeOver(), esc: false });
+  });
+
+  $effect(() => guardHistory(() => mainKey + ' ' + sideKey));
 
   $effect(() => {
     app.listShown = narrow && phoneView === 'chats' && !app.soloTarget;
@@ -83,7 +109,10 @@
       if (k === 'w') {
         e.preventDefault();
         if (e.shiftKey) void app.closeAll();
-        else if (app.tabSet.active !== null) void app.close(app.tabSet.active);
+        else {
+          const f = tabs.focusedIndex(app.tabSet);
+          if (f !== null) void app.close(f);
+        }
         return;
       }
       if (e.key === 'Tab') {
@@ -106,8 +135,70 @@
     }
   }
 
-  const panes = $derived<TabTarget[]>(app.soloTarget ? [app.soloTarget] : app.tabSet.tabs);
+  const panes = $derived<TabTarget[]>(
+    app.soloTarget
+      ? app.soloSide && tabKey(app.soloSide) !== tabKey(app.soloTarget)
+        ? [app.soloTarget, app.soloSide]
+        : [app.soloTarget]
+      : app.tabSet.tabs,
+  );
   const activeKey = $derived(app.active ? tabKey(app.active) : '');
+  const mainKey = $derived(app.shown.main ? tabKey(app.shown.main) : '');
+  const sideKey = $derived(app.shown.side ? tabKey(app.shown.side) : '');
+  const split = $derived(!!sideKey && sideKey !== mainKey);
+  const canDrop = $derived(app.wide && app.dragTab !== null && !app.soloTarget && app.tabSet.tabs.length > 1);
+
+  function whereOf(p: TabTarget): Pane | undefined {
+    const key = tabKey(p);
+    if (key === mainKey) return 'main';
+    if (split && key === sideKey) return 'side';
+    return undefined;
+  }
+
+  function focusOf(p: TabTarget) {
+    const w = whereOf(p);
+    if (w && split) app.focusPane(w);
+  }
+
+  let panesEl: HTMLDivElement | undefined = $state();
+  let resizing = false;
+
+  function clampWidth(px: number): number {
+    const total = panesEl?.clientWidth ?? 1200;
+    return Math.max(280, Math.min(px, total - 360));
+  }
+
+  function dividerDown(e: PointerEvent) {
+    resizing = true;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    e.preventDefault();
+  }
+
+  function dividerMove(e: PointerEvent) {
+    if (!resizing || !panesEl) return;
+    const r = panesEl.getBoundingClientRect();
+    app.sideWidth = clampWidth(r.right - e.clientX - 3);
+  }
+
+  function dividerUp() {
+    if (!resizing) return;
+    resizing = false;
+    app.setSideWidth(app.sideWidth);
+  }
+
+  function dividerKey(e: KeyboardEvent) {
+    const step = e.shiftKey ? 96 : 32;
+    if (e.key === 'ArrowLeft') app.setSideWidth(clampWidth(app.sideWidth + step));
+    else if (e.key === 'ArrowRight') app.setSideWidth(clampWidth(app.sideWidth - step));
+    else return;
+    e.preventDefault();
+  }
+
+  function dropBeside(e: DragEvent) {
+    e.preventDefault();
+    if (app.dragTab !== null) app.dock(app.dragTab);
+    app.dragTab = null;
+  }
 
   function openChat(id: number) {
     app.open({ kind: 'chat', id });
@@ -143,13 +234,46 @@
         {app.conn === 'connecting' ? t('shell.banner.reconnecting') : t('shell.banner.paused')}
       </div>
     {/if}
-    <div class="panes">
-      <!-- Hidden tabs stay mounted: switching back costs nothing and loses nothing (UI-02). -->
+    <div class={['panes', { split }]} bind:this={panesEl} style:--side-w={`${app.sideWidth}px`}>
+      <!-- Hidden tabs stay mounted: switching back costs nothing and loses
+           nothing (UI-02). Both panes draw from this one list, so moving a tab
+           between panes never remounts it (ARCHITECTURE.md 13.1). -->
       {#each panes as pane (tabKey(pane))}
-        <div class={['pane', { hidden: tabKey(pane) !== activeKey }]}>
-          <TabContent target={pane} active={tabKey(pane) === activeKey} />
+        <div
+          class={['pane', whereOf(pane) ? `in-${whereOf(pane)}` : 'hidden', { focused: split && tabKey(pane) === activeKey }]}
+          data-pane={whereOf(pane)}
+          onpointerdowncapture={() => focusOf(pane)}
+          onfocusincapture={() => focusOf(pane)}
+        >
+          <TabContent target={pane} active={whereOf(pane) !== undefined} />
         </div>
       {/each}
+      {#if split}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+        <div
+          class="divider"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t('shell.tabs.resize')}
+          aria-valuenow={app.sideWidth}
+          tabindex="0"
+          onpointerdown={dividerDown}
+          onpointermove={dividerMove}
+          onpointerup={dividerUp}
+          onpointercancel={dividerUp}
+          onkeydown={dividerKey}
+        ></div>
+      {/if}
+      {#if split && (app.soloTarget || app.tabMode !== 'in_app')}
+        <!-- No tab bar here, so the side pane brings its own close button. -->
+        <button class="icon side-close" aria-label={t('shell.tabs.closeSide')} title={t('shell.tabs.closeSide')} onclick={() => void app.closeSide()}>×</button>
+      {/if}
+      {#if canDrop}
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <div class="dropzone" role="region" aria-label={t('shell.tabs.dropBeside')} ondragover={(e) => e.preventDefault()} ondrop={dropBeside}>
+          {t('shell.tabs.dropBeside')}
+        </div>
+      {/if}
       {#if panes.length === 0}
         <div class="empty">
           <p>{t('shell.empty.title')}</p>
@@ -188,6 +312,18 @@
   .panes { position: relative; flex: 1; min-height: 0; }
   .pane { position: absolute; inset: 0; display: flex; flex-direction: column; }
   .pane.hidden { display: none; }
+  .panes.split { display: grid; grid-template-columns: minmax(0, 1fr) 6px minmax(0, var(--side-w)); }
+  .split .pane { position: relative; inset: auto; grid-row: 1; min-width: 0; min-height: 0; }
+  .split .pane.in-main { grid-column: 1; }
+  .split .pane.in-side { grid-column: 3; }
+  .split .pane.focused { box-shadow: inset 0 2px 0 var(--accent); }
+  .divider { grid-row: 1; grid-column: 2; cursor: col-resize; background: var(--border); touch-action: none; }
+  .divider:hover, .divider:focus-visible { background: var(--accent); }
+  .side-close { position: absolute; top: 6px; right: 8px; z-index: 4; font-size: 18px; }
+  .dropzone {
+    position: absolute; top: 0; right: 0; bottom: 0; width: 30%; z-index: 5; display: grid; place-content: center;
+    border: 2px dashed var(--accent); background: color-mix(in srgb, var(--bg-2) 85%, transparent); color: var(--text);
+  }
   .empty { height: 100%; display: grid; place-content: center; text-align: center; }
   .empty p { margin: 4px; }
   .safe { font-size: 13px; padding: 4px 10px; background: #4a2323; color: var(--quote); }

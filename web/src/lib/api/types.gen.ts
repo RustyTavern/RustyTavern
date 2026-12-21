@@ -703,13 +703,23 @@ export type Typing = { name: string, active: boolean, };
 
 export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" };
 
+export type Pane = "main" | "side";
+
 export type TabSet = { tabs: Array<TabTarget>, 
 /**
- * Index into `tabs`, or `None` when no tab is open.
+ * Index into `tabs` of the main pane's tab, or `None` when no tab is open.
  */
 active: number | null, 
 /**
  * Keys in the order they were last in front, most recent last, so
  * closing the front tab returns to the one used before it.
  */
-history: Array<string>, };
+history: Array<string>, 
+/**
+ * Index into `tabs` of the tab docked in the side pane.
+ */
+side: number | null, 
+/**
+ * The pane that tab actions act on.
+ */
+focused: Pane, };
