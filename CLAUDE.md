@@ -30,7 +30,7 @@ Rust stable, edition 2024: tokio, axum, rusqlite (bundled, WAL, one writer task,
 1. **Start.** Fresh container: `scripts/setup` (skip if `web/node_modules` exists). Read the issue and its acceptance criteria. Read only the docs and `ARCHITECTURE.md` sections the index below points to for your area; do not read whole design docs to rediscover conventions. A structural change needs its `ARCHITECTURE.md` section read first.
 2. **Branch.** One issue per branch and PR. Parallel work in one checkout uses `git worktree`.
 3. **Build it** with tests: every storage, sync and generation rule gets one, especially conflict and crash paths (kill mid-stream, stale rev, retried `op_id`). Anything a person can click or call also gets an end-to-end test in `e2e/tests/`.
-4. **Before pushing:** `scripts/sync-main`. It merges main, renumbers your new migration, resolves the i18n baseline and runs `scripts/preflight`. The pre-push hook runs `preflight --fast`.
+4. **Before pushing:** `scripts/sync-main`. It merges main, renumbers your new migration and runs `scripts/preflight`. The pre-push hook runs `preflight --fast`.
 5. **Open the PR** from the template (Why, What, How to test, acceptance criteria ticked), `Closes #n`. Turn on auto-merge (merge commit): once the required checks pass the PR joins the merge queue, which runs them again on top of `main` and the PRs ahead of it. A PR that fails in the queue is taken out; fix it and it rejoins. Then end the turn: do not poll CI. A failed run wakes the thread; if the PR is red, fix it, otherwise leave it.
 6. **Merge** as soon as the required checks pass. The owner has given standing approval: do not ask.
 
@@ -47,7 +47,7 @@ The `issue-to-pr` and `ship-pr` skills in `.claude/skills/` walk through these s
 - Commits use the GitHub noreply address (`scripts/setup` sets it in the repository config) and are unsigned. Never change global git config.
 - Rerun only what failed. A test that fails then passes unchanged is flaky: file a `bug` issue, do not loop.
 - Errors shown to users say what happened and what to do. No disclaimers or dead controls in the GUI: text says what a control does, never what RustyTavern lacks; interop limits go in `docs/interop.md`. Imported data without a working control stays stored and shows only in its editor. `web/src/lib/ui/copy.test.ts` guards this.
-- UI text goes through `t()` from `web/src/lib/i18n` (`docs/i18n.md`); user content and prompts never do. Never bless the i18n baseline to let new text in.
+- UI text goes through `t()` from `web/src/lib/i18n` (`docs/i18n.md`); user content and prompts never do. There is no baseline: any hardcoded UI text fails `npm test`.
 - Comments explain why, not what. Pure logic lives in crates with no I/O so it can be unit tested.
 - Keep the API documented through utoipa; the web client is generated from it.
 - Raising a count in `perf/baseline.json` needs the `perf-baseline-increase` label, the reason in the PR and a line in `perf/CHANGELOG.md`. When `rt-perf check` says a count improved, `bless` it in the same PR.
@@ -66,10 +66,9 @@ The `issue-to-pr` and `ship-pr` skills in `.claude/skills/` walk through these s
 ```
 scripts/setup [--warm]                    # fresh checkout: git config, Linux libs, npm, web build (--warm: compile too)
 scripts/preflight [--fast|--full]         # CI checks for what this branch changed
-scripts/sync-main                         # merge main, renumber migration, fix i18n baseline, preflight
+scripts/sync-main                         # merge main, renumber migration, preflight
 cargo test -p <crate>                     # one crate; the workspace takes ~8 min CPU cold
 npm --prefix web run check | test | build
-npm --prefix web run i18n:bless           # after moving strings out of a file
 cargo run -p rt-perf --release -- check   # counts vs perf/baseline.json; `bless` writes it
 npm --prefix e2e test                     # needs web/dist and `cargo build -p rt-server`
 cargo run -p rt-server -- --data-dir /tmp/rt-data --headless --port 8800

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Runs the checks CI runs, limited to what this branch changed, so a push
-# does not wait on CI to find a formatting slip or a raised i18n count.
+# does not wait on CI to find a formatting slip or hardcoded UI text.
 #
 #   scripts/preflight          fmt, clippy, tests of changed crates, web check and tests
 #   scripts/preflight --fast   fmt, clippy, web check and tests (the pre-push hook)

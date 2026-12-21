@@ -140,6 +140,21 @@ export const settings = {
     useForReplies: 'Use for replies',
     checkAgain: 'Check again',
     empty: 'No connections yet. Replies need one.',
+    found: {
+      title: 'Server found',
+      type: 'Type',
+      model: 'Model',
+      context: 'Context',
+      contextValue: '{count} tokens',
+      address: 'Address',
+      noStreaming: 'This server does not stream: replies appear when they are complete.',
+      notSaved: 'It is not saved yet. Add it to use it for replies.',
+      chatStyle:
+        'Use chat completions. Most hosted models (OpenRouter, OpenAI) are made for chat; text completion gives full control of the prompt format.',
+      name: 'Name (optional)',
+      adding: 'Adding…',
+      add: 'Add connection',
+    },
   },
   endpoints: {
     title: 'Approved addresses',
