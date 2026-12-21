@@ -244,6 +244,11 @@ class App {
         if (s === 'closed') void this.checkSession();
       },
     });
+    // A resume replaces the stream now: forget any backed-off retry.
+    this.events.onResume = () => {
+      this.retryDelay = 2000;
+      clearTimeout(this.retryTimer);
+    };
     this.events.start(since);
     await Promise.all([this.loadSettings(), this.loadChats(), this.loadQueue(), this.loadSafeMode()]);
     this.syncTimeZone();
@@ -255,6 +260,7 @@ class App {
   }
 
   private retryDelay = 2000;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
 
   /**
    * Safe mode (SYS-11): the server started in it after failed starts, or
@@ -286,7 +292,8 @@ class App {
       await http.get<Me>('/api/auth/me');
       // The session is fine, so the server refused the stream for another
       // reason: try again, less often each time.
-      setTimeout(() => {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = setTimeout(() => {
         if (this.conn !== 'open') this.events?.reconnect();
       }, this.retryDelay);
       this.retryDelay = Math.min(this.retryDelay * 2, 60_000);
