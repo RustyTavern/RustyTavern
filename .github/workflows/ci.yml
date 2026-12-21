@@ -97,19 +97,24 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+  # Pull requests test on Linux only; the merge queue and main also test
+  # Windows and macOS, so nothing merges without all three (#499). macOS
+  # runners were often unavailable and cancelled pull request runs (#490).
+  # The three are separate jobs with the old matrix names because a job
+  # skipped by its `if` reports success under its own name, which satisfies
+  # the required check; a skipped matrix job would report as plain `test`
+  # and leave the required names pending. Windows and macOS reuse these
+  # steps through YAML anchors.
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    env:
+    name: test (ubuntu-latest)
+    runs-on: ubuntu-latest
+    env: &test-env
       # Nobody attaches a debugger to a CI test binary, and a failed test
       # still prints its file and line. Without debug info the test
       # binaries compile and link faster (most on Windows, where each one
       # writes a PDB) and the cache is smaller.
       CARGO_PROFILE_DEV_DEBUG: 0
-    steps:
+    steps: &test-steps
       # actions/checkout cannot fetch SHA-256 repositories yet
       # (actions/checkout#1843), and this repository uses SHA-256.
       - name: Checkout
@@ -141,6 +146,20 @@ jobs:
           # Leaves behind the Windows cache that holds the short paths.
           key: ${{ runner.os == 'Windows' && 'long-paths' || '' }}
       - run: cargo test --workspace --locked
+
+  test-windows:
+    name: test (windows-latest)
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    env: *test-env
+    steps: *test-steps
+
+  test-macos:
+    name: test (macos-latest)
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    env: *test-env
+    steps: *test-steps
 
   docker:
     runs-on: ubuntu-latest
