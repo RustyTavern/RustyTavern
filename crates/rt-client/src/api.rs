@@ -835,6 +835,105 @@ pub struct ChatEventPayload {
     pub change: ChatChange,
 }
 
+// ---- chat summary -------------------------------------------------------
+
+/// Who wrote a summary revision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SummarySource {
+    Manual,
+    Generated,
+}
+
+/// A chat's running summary. It covers the path from the chat's first
+/// message to `last_message_id`; with the `summary_hide` setting on (the
+/// default) those messages leave the prompt and the summary takes their
+/// place.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct StoredSummary {
+    pub id: i64,
+    pub chat_id: i64,
+    pub content: String,
+    pub last_message_id: i64,
+    pub content_hash: String,
+    pub source: SummarySource,
+    pub connection_id: Option<i64>,
+    pub prompt: Option<String>,
+    /// A covered message was edited or deleted since this revision. Saving
+    /// again clears it.
+    pub stale: bool,
+    /// Cleared: kept and restorable, but out of the prompt.
+    pub cleared: bool,
+    pub rev: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// `GET /api/chats/{id}/summary`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SummaryState {
+    /// Null when the chat never had a summary (save with `base_rev` 0).
+    pub summary: Option<StoredSummary>,
+}
+
+/// One row of `GET /api/chats/{id}/summary/versions`, newest first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SummaryVersion {
+    pub rev: i64,
+    pub content: String,
+    pub last_message_id: i64,
+    pub content_hash: String,
+    pub source: SummarySource,
+    pub connection_id: Option<i64>,
+    pub prompt: Option<String>,
+    /// This revision cleared the summary.
+    pub cleared: bool,
+    pub created_at: i64,
+}
+
+/// `POST /api/chats/{id}/summary`: save as written by hand. Answers with
+/// the [`StoredSummary`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SaveSummary {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub content: String,
+    pub last_message_id: i64,
+}
+
+/// `POST /api/chats/{id}/summary/clear`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ClearSummary {
+    pub op_id: String,
+    pub base_rev: i64,
+}
+
+/// `POST /api/chats/{id}/summary/restore`: revision `version` comes back as
+/// a new revision.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct RestoreSummary {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub version: i64,
+}
+
+/// Payload of a `summary` event (target `chat/{id}/summary`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SummaryEvent {
+    pub chat_id: i64,
+    pub summary: StoredSummary,
+}
+
+/// The `summary_position` setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SummaryPosition {
+    /// Right before the chat history (the default).
+    BeforeHistory,
+    /// `summary_depth` messages from the end, like the author's note.
+    Depth,
+}
+
 // ---- library --------------------------------------------------------------
 
 /// One row of `GET /api/characters`: only what a list needs.

@@ -14,6 +14,7 @@ pub mod lore;
 pub mod macros;
 pub mod scripts;
 pub mod st;
+pub mod summary;
 
 use serde::{Deserialize, Serialize};
 
@@ -82,6 +83,9 @@ pub struct Input {
     pub lore_after: Vec<(String, String)>,
     /// Other group members whose cards stay in the prompt, as `(name, text)`.
     pub members: Vec<(String, String)>,
+    /// Placed right before the chat history and always kept, as
+    /// `(source, text)`: the chat summary (see [`summary`]).
+    pub before_history: Vec<(String, String)>,
     /// Oldest first, hidden messages already left out.
     pub history: Vec<Turn>,
     pub injections: Vec<Injection>,
@@ -365,7 +369,28 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
     };
     tail.push(seg("reply start", reply_role, tail_text, count));
 
-    let fixed: usize = head.iter().chain(&tail).map(|s| s.tokens).sum();
+    // Before the history and kept like the head, since it stands in for
+    // messages that are no longer there.
+    let before: Vec<Segment> = input
+        .before_history
+        .iter()
+        .filter(|(_, text)| !text.trim().is_empty())
+        .map(|(source, text)| {
+            seg(
+                source,
+                Role::System,
+                f.wrap(Role::System, "", &m(text), false),
+                count,
+            )
+        })
+        .collect();
+
+    let fixed: usize = head
+        .iter()
+        .chain(&before)
+        .chain(&tail)
+        .map(|s| s.tokens)
+        .sum();
     let mut room = budget.saturating_sub(fixed);
 
     // History, newest first, with injections at their depth. Injections are
@@ -442,6 +467,7 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
     let segments: Vec<Segment> = head
         .into_iter()
         .chain(examples)
+        .chain(before)
         .chain(kept)
         .chain(tail)
         .collect();
@@ -679,6 +705,7 @@ mod story_tests {
             lore_before: vec![],
             lore_after: vec![],
             members: vec![],
+            before_history: vec![],
             history: vec![],
             injections: vec![],
             reply: Reply::Character,
@@ -721,6 +748,7 @@ mod macro_tests {
             lore_before: vec![],
             lore_after: vec![],
             members: vec![],
+            before_history: vec![],
             history: vec![],
             injections: vec![],
             reply: Reply::Character,

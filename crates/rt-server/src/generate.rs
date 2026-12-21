@@ -494,6 +494,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         others,
         (vars, globals),
         scripts,
+        summary,
     ) = state
         .store
         .read(move |c| {
@@ -502,6 +503,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
                 .ok_or_else(|| rt_store::StoreError::NotFound(format!("User {}", gc.user_id)))?;
             let end = gens::history_end(c, &gc)?;
             let history = gens::history(c, gc.chat_id, end)?;
+            let summary = rt_store::memory::for_prompt(c, gc.chat_id, end)?;
             // The speaker: the message's author, else the first member.
             let speaker: Option<(i64, Option<i64>)> = c
                 .query_row(
@@ -578,6 +580,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
                 others,
                 vars,
                 scripts,
+                summary,
             ))
         })
         .await?;
@@ -747,7 +750,21 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         });
     }
 
-    let input = Input {
+    // The chat summary stands in for the messages it covers (SUM-01).
+    // Hidden messages are not turns, so they are not counted as covered.
+    let summary = summary.map(|(s, covered)| rt_prompt::summary::Summary {
+        covered: history
+            .iter()
+            .filter(|h| !h.hidden && covered.contains(&h.id))
+            .count(),
+        source: match s.source {
+            rt_store::memory::Source::Manual => "summary (written by hand)",
+            rt_store::memory::Source::Generated => "summary (generated)",
+        }
+        .into(),
+        text: s.content,
+    });
+    let mut input = Input {
         // Chat backends apply the model's own template; names tell group
         // members apart.
         format: if kind.is_chat() {
@@ -781,6 +798,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
             .filter(|(_, _, include, _)| *include)
             .map(|(name, c, _, _)| (name.clone(), card_text(c, "description")))
             .collect(),
+        before_history: Vec::new(),
         history: turns,
         injections,
         reply,
@@ -802,6 +820,9 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
             globals,
         },
     };
+    if let Some(s) = &summary {
+        rt_prompt::summary::apply(&mut input, s, &summary_settings(req));
+    }
     let mut built = rt_prompt::build(&input, &count_with_images);
     let mut lore = Some(lore_uses(&entries, &origins, &used));
     // A prompt the user edited in the inspector is sent exactly as written.
@@ -1035,7 +1056,33 @@ const GEN_KEYS: &[&str] = &[
     "lore_scan_depth",
     "lore_budget",
     "group_scenario",
+    "summary_hide",
+    "summary_position",
+    "summary_depth",
+    "summary_template",
 ];
+
+/// The chat's summary settings from a request's snapshot, defaults for
+/// the ones not set. Each is its own key so two tabs never overwrite each
+/// other (rule 12).
+fn summary_settings(req: &Value) -> rt_prompt::summary::Settings {
+    let d = rt_prompt::summary::Settings::default();
+    rt_prompt::summary::Settings {
+        hide_covered: setting(req, "summary_hide")
+            .and_then(Value::as_bool)
+            .unwrap_or(d.hide_covered),
+        position: setting(req, "summary_position")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or(d.position),
+        depth: setting(req, "summary_depth")
+            .and_then(Value::as_u64)
+            .map_or(d.depth, |v| v.min(1000) as usize),
+        template: setting(req, "summary_template")
+            .and_then(Value::as_str)
+            .filter(|t| !t.trim().is_empty())
+            .map_or(d.template, str::to_string),
+    }
+}
 
 /// Prefix of the per-sampler keys (`sampler.temperature`). Each sampler is
 /// its own key so two tabs editing different samplers never conflict
