@@ -459,7 +459,17 @@ export class ChatState {
   async deleteFrom(m: Message): Promise<number[]> {
     const idx = this.messages.findIndex((x) => x.id === m.id);
     if (idx < 0) return [];
-    const items = this.messages.slice(idx).map((x) => ({ id: x.id, base_rev: x.rev }));
+    return this.deleteMessages(this.messages.slice(idx).map((x) => x.id));
+  }
+
+  /**
+   * Deletes these messages only; any after them stay on the path (#479).
+   * Resolves the deleted ids, for undo.
+   */
+  async deleteMessages(ids: number[]): Promise<number[]> {
+    const want = new Set(ids);
+    const items = this.messages.filter((x) => want.has(x.id)).map((x) => ({ id: x.id, base_rev: x.rev }));
+    if (items.length === 0) return [];
     const body: DeleteMessages = { op_id: newOpId(), items };
     try {
       await outbox.send(this.lane, {
@@ -476,8 +486,12 @@ export class ChatState {
     return items.map((i) => i.id);
   }
 
-  /** Undoes a delete: the messages come back, on their branch. */
-  async restoreMessages(ids: number[]): Promise<void> {
+  /**
+   * Undoes a delete: the messages come back, on their branch. `endAt` is the
+   * message that was last before the delete, when the delete moved the chat's
+   * end; restoring does not move it back on its own. Null leaves the end alone.
+   */
+  async restoreMessages(ids: number[], endAt: number | null): Promise<void> {
     try {
       await outbox.send(this.lane, { path: `/api/chats/${this.id}/messages/restore`, body: { op_id: newOpId(), ids }, label: 'Restore messages' });
     } catch (e) {
@@ -485,9 +499,7 @@ export class ChatState {
       await this.reload();
       return;
     }
-    // Restoring does not move the chat's end back, so go to the old last message.
-    const last = ids[ids.length - 1];
-    if (last !== undefined) await this.moveHead(last, true);
+    if (endAt !== null) await this.moveHead(endAt, true);
     else await this.reload();
   }
 

@@ -36,6 +36,7 @@ fn render() -> String {
         ChatChange, ChatEventPayload, CreateGroup, MemberOp, Rev, CharacterEntry, TagKind, TagInfo, CharacterList, SetFavorite, FollowPolicy, SetFollowPolicy, PinMember, SourceInfo, ImportUrl, ImportedByUrl, SourceLookup, UpdateCheck, FieldUpdate, FieldChange, RemoteUpdate, RemoteUpdateView, AcceptUpdate, DismissUpdate, PendingUpdate, SetWatch, InboxItem, InboxList, InboxToken, CharacterEvent, TagEvent, VersionInfo, CharacterView, EditCharacter, NewCharacter, RestoreVersion, CharacterCreated, NewTag, UpdateTag, AssignTag, GenerateKind, GenerateRequest, GenerationStatus,
         Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration,
         MoveGeneration, BackendKind, Caps, Connection, LockSource, NamedRef, ConnectionChoice, PresetChoice, ChatConnection, ProbeConnection, Probed, CreateConnection, UpdateConnection, PreviewRequest, Segment, PromptMessage, PromptRole, PromptPreview, LoreWhy, LoreUse, MessageLore, SegmentChange, SegmentDiff, SentSummary, SentRequest,
+        SummarySource, StoredSummary, SummaryState, SummaryVersion, SaveSummary, ClearSummary, RestoreSummary, SummaryEvent, SummaryPosition,
         Typing,
         TabTarget, Pane, TabSet,
     ];

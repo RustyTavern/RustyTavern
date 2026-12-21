@@ -36,6 +36,8 @@ test('delete from the chat list asks first, trashes the chat and restore brings 
   await page.goto(env.server.url);
   await showList(page);
   const trashBtn = page.getByRole('button', { name: /^Move .* to trash$/ });
+  // count() does not wait, so let the chat list render before reading it.
+  await expect(trashBtn.first()).toBeVisible();
   const before = await trashBtn.count();
 
   // Cancel keeps it.

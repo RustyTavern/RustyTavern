@@ -727,6 +727,41 @@ export type SentRequest = { generation_id: number, chat_id: number, message_id: 
  */
 sent_at: number, request: PromptPreview, };
 
+export type SummarySource = "manual" | "generated";
+
+export type StoredSummary = { id: number, chat_id: number, content: string, last_message_id: number, content_hash: string, source: SummarySource, connection_id: number | null, prompt: string | null, 
+/**
+ * A covered message was edited or deleted since this revision. Saving
+ * again clears it.
+ */
+stale: boolean, 
+/**
+ * Cleared: kept and restorable, but out of the prompt.
+ */
+cleared: boolean, rev: number, created_at: number, updated_at: number, };
+
+export type SummaryState = { 
+/**
+ * Null when the chat never had a summary (save with `base_rev` 0).
+ */
+summary: StoredSummary | null, };
+
+export type SummaryVersion = { rev: number, content: string, last_message_id: number, content_hash: string, source: SummarySource, connection_id: number | null, prompt: string | null, 
+/**
+ * This revision cleared the summary.
+ */
+cleared: boolean, created_at: number, };
+
+export type SaveSummary = { op_id: string, base_rev: number, content: string, last_message_id: number, };
+
+export type ClearSummary = { op_id: string, base_rev: number, };
+
+export type RestoreSummary = { op_id: string, base_rev: number, version: number, };
+
+export type SummaryEvent = { chat_id: number, summary: StoredSummary, };
+
+export type SummaryPosition = "before_history" | "depth";
+
 export type Typing = { name: string, active: boolean, };
 
 export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" };

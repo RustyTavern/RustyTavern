@@ -5,6 +5,7 @@ export const shell = {
   nav: {
     label: 'Pages',
     characters: 'Characters',
+    tags: 'Tags',
     search: 'Search',
     searchHint: 'Search messages in all chats',
     settings: 'Settings',

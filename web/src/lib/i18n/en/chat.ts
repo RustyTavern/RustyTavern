@@ -42,6 +42,20 @@ export const chat = {
     pick: 'Pick a branch to continue it. The one you are on is marked.',
     folded: { one: '+{count} message', other: '+{count} messages' },
   },
+  select: {
+    start: 'Select messages',
+    toolbar: 'Selected messages',
+    pick: 'Select message from {name}',
+    count: { one: '{count} selected', other: '{count} selected' },
+    none: 'Tap messages to select them',
+    range: 'Select range',
+    rangeHint: 'Also select every message between the first and last selected. Shift+click on a message does the same.',
+    delete: 'Delete selected',
+    confirm: {
+      one: 'Delete {count} message? Messages after it stay.',
+      other: 'Delete {count} messages? Messages after them stay.',
+    },
+  },
   menu: {
     label: 'Chat menu',
     search: 'Search this chat…',

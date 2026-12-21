@@ -119,3 +119,19 @@ test('a sent message never shows twice, even when the stream beats the POST answ
   await page.waitForTimeout(1200);
   expect(await page.evaluate(() => (window as unknown as { __maxCopies: number }).__maxCopies)).toBe(1);
 });
+
+test('Ctrl+Enter saves an edited message', async ({ page }) => {
+  await page.goto(env.server.url);
+  await page.locator('.list .row').filter({ hasText: 'Seed 000' }).click();
+  const msg = page.locator('article, .message').filter({ hasText: 'Knock on the door.' }).first();
+  await msg.getByRole('button', { name: 'Message actions' }).click();
+  await msg.getByRole('button', { name: 'Edit', exact: true }).click();
+  const edit = page.getByRole('textbox', { name: /edit/i });
+  await edit.fill('Knock twice on the door.');
+  await edit.press('Control+Enter');
+  await expect(edit).toHaveCount(0);
+  await expect(page.getByText('Knock twice on the door.', { exact: true })).toBeVisible();
+  const chats = await env.api.get<any[]>('/api/chats');
+  const chat = chats.find((c) => c.members.includes('Seed 000'));
+  expect(JSON.stringify(await env.api.get<any>(`/api/chats/${chat.id}`))).toContain('Knock twice on the door.');
+});

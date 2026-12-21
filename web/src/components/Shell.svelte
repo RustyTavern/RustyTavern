@@ -12,6 +12,7 @@
   import { search } from '../lib/chat/search.svelte';
   import type { Pane, TabTarget } from '../lib/api/types';
   import ChatList from './ChatList.svelte';
+  import Icon from './ui/Icon.svelte';
   import NavLinks from './NavLinks.svelte';
   import TabBar from './TabBar.svelte';
   import TabContent from './TabContent.svelte';
@@ -205,7 +206,7 @@
     phoneView = 'tabs';
   }
 
-  function openPage(kind: 'settings' | 'trash' | 'endpoints' | 'library' | 'queue') {
+  function openPage(kind: 'settings' | 'trash' | 'endpoints' | 'library' | 'tags' | 'queue') {
     app.open({ kind });
     phoneView = 'tabs';
   }
@@ -284,15 +285,16 @@
   </section>
 
   {#if narrow && !app.soloTarget}
-    <nav class="bottom">
-      <button class={{ on: phoneView === 'chats' }} onclick={() => (phoneView = 'chats')}>
-        {t('shell.phone.chats')}{#if unread.count}<span class="badge" aria-label={t('shell.phone.unread', { count: unread.count })}>{unread.count}</span>{/if}
+    <nav class="bottom" aria-label={t('shell.nav.label')}>
+      <button class={{ on: phoneView === 'chats' }} aria-label={t('shell.phone.chats')} title={t('shell.phone.chats')} onclick={() => (phoneView = 'chats')}>
+        <Icon name="chats" size={22} />{#if unread.count}<span class="badge" aria-label={t('shell.phone.unread', { count: unread.count })}>{unread.count}</span>{/if}
       </button>
-      <button class={{ on: phoneView === 'tabs' }} onclick={() => (phoneView = 'tabs')}>
-        {app.tabSet.tabs.length ? t('shell.phone.openCount', { count: app.tabSet.tabs.length }) : t('shell.phone.open')}
+      <button class={{ on: phoneView === 'tabs' }} aria-label={app.tabSet.tabs.length ? t('shell.phone.openCount', { count: app.tabSet.tabs.length }) : t('shell.phone.open')} title={t('shell.phone.open')} onclick={() => (phoneView = 'tabs')}>
+        <Icon name="tabs" size={22} />{#if app.tabSet.tabs.length}<span class="count" aria-hidden="true">{app.tabSet.tabs.length}</span>{/if}
       </button>
-      <button onclick={() => openPage('library')}>{t('shell.phone.characters')}</button>
-      <button onclick={() => openPage('settings')}>{t('shell.phone.settings')}</button>
+      <button aria-label={t('shell.phone.characters')} title={t('shell.phone.characters')} onclick={() => openPage('library')}><Icon name="characters" size={22} /></button>
+      <button aria-label={t('shell.nav.tags')} title={t('shell.nav.tags')} onclick={() => openPage('tags')}><Icon name="tags" size={22} /></button>
+      <button aria-label={t('shell.phone.settings')} title={t('shell.phone.settings')} onclick={() => openPage('settings')}><Icon name="settings" size={22} /></button>
     </nav>
   {/if}
   <Toasts />
@@ -331,7 +333,10 @@
   .conn { font-size: 13px; padding: 4px 10px; background: #3b2f1b; color: var(--quote); }
   .bottom { display: flex; border-top: 1px solid var(--border); background: var(--bg-2); padding-bottom: var(--safe-b); }
   .bottom button { flex: 1; border: 0; border-radius: 0; background: transparent; min-height: 48px; color: var(--muted); }
+  .bottom button { position: relative; display: grid; place-content: center; }
   .bottom button.on { color: var(--accent); }
+  .bottom .badge { position: absolute; top: 4px; left: calc(50% + 6px); margin: 0; }
+  .bottom .count { position: absolute; top: 4px; left: calc(50% + 8px); font-size: 11px; line-height: 14px; color: var(--muted); }
   .badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: var(--accent); color: var(--bg); font-size: 11px; line-height: 18px; }
   :global(.kb-open) .bottom { display: none; }
 </style>

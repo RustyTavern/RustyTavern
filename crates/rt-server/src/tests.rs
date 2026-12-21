@@ -926,6 +926,90 @@ async fn chat_flow_over_http() {
     assert_eq!(p["name"], "Rin");
 }
 
+/// Picking a run of messages in the middle deletes only those: later
+/// messages stay on the path, a retried op_id changes nothing, a stale
+/// revision is a conflict and restore brings the run back in place (#479).
+#[tokio::test]
+async fn delete_a_middle_range_and_restore_it() {
+    let h = harness(AuthMode::Local).await;
+    let me = local_user_id(&h.store).await;
+    let character = add_character(&h.store, me).await;
+    let (_, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/chats",
+            serde_json::json!({"op_id": "op-range-chat", "character_id": character}),
+        ),
+    )
+    .await;
+    let chat = j["chat_id"].as_i64().unwrap();
+    let path = format!("/api/chats/{chat}/messages");
+    let mut sent = Vec::new();
+    for (i, text) in ["one", "two", "three", "four"].iter().enumerate() {
+        let (s, _, j) = send(
+            &h.app,
+            post_local(
+                &path,
+                serde_json::json!({"op_id": format!("op-range-send-{i}"), "text": text}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        sent.push((
+            j["message"]["id"].as_i64().unwrap(),
+            j["message"]["rev"].as_i64().unwrap(),
+        ));
+    }
+    let texts = |j: &serde_json::Value| -> Vec<String> {
+        j["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["parts"][0]["content"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    let del = format!("/api/chats/{chat}/messages/delete");
+    let body = serde_json::json!({"op_id": "op-range-del", "items": [
+        {"id": sent[1].0, "base_rev": sent[1].1},
+        {"id": sent[2].0, "base_rev": sent[2].1},
+    ]});
+    let (s, _, first) = send(&h.app, post_local(&del, body.clone())).await;
+    assert_eq!(s, StatusCode::OK, "{first}");
+    let (_, _, j) = send(&h.app, get(&format!("/api/chats/{chat}"), None)).await;
+    assert_eq!(texts(&j), ["Welcome.", "one", "four"]);
+
+    // The retry of a delete that timed out answers the same and changes nothing.
+    let (s, _, again) = send(&h.app, post_local(&del, body)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(again, first);
+
+    // A new delete with the revision from before is a conflict, not a silent win.
+    let (s, _, _) = send(
+        &h.app,
+        post_local(
+            &del,
+            serde_json::json!({"op_id": "op-range-stale", "items": [
+                {"id": sent[3].0, "base_rev": sent[3].1 - 1},
+            ]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            &format!("/api/chats/{chat}/messages/restore"),
+            serde_json::json!({"op_id": "op-range-restore", "ids": [sent[1].0, sent[2].0]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (_, _, j) = send(&h.app, get(&format!("/api/chats/{chat}"), None)).await;
+    assert_eq!(texts(&j), ["Welcome.", "one", "two", "three", "four"]);
+}
+
 #[tokio::test]
 async fn persona_avatar_upload() {
     let h = harness(AuthMode::Local).await;

@@ -26,6 +26,10 @@
   import QuickReplyBar from './QuickReplyBar.svelte';
   import QuickReplyEditor from './QuickReplyEditor.svelte';
   import TypingIndicator from './TypingIndicator.svelte';
+  import IconButton from '../ui/IconButton.svelte';
+  import { askConfirm } from '../../lib/ui/dialog.svelte';
+  import { closable } from '../../lib/ui/back.svelte';
+  import * as selection from '../../lib/chat/selection';
 
   let { id, active }: { id: number; active: boolean } = $props();
 
@@ -47,6 +51,43 @@
   const lastId = $derived(chat.messages[chat.messages.length - 1]?.id);
 
   const gen = $derived(chat.gen);
+
+  // Picking several messages to delete at once (#479). Null when not picking.
+  let picked = $state<Set<number> | null>(null);
+  let anchor: number | null = null;
+  /** Messages that can be picked, in path order: not ones still being written. */
+  const pickable = $derived(chat.messages.filter((m) => m.status !== 'streaming' && m.status !== 'queued').map((m) => m.id));
+  const pickedIds = $derived(picked ? selection.ordered(picked, pickable) : []);
+
+  function startSelect(id: number) {
+    editingId = null;
+    picked = new Set([id]);
+    anchor = id;
+  }
+
+  function pick(id: number, extend: boolean) {
+    if (!picked) return;
+    picked = selection.toggle(picked, pickable, id, anchor, extend);
+    anchor = id;
+  }
+
+  function stopSelect() {
+    picked = null;
+    anchor = null;
+  }
+
+  async function deletePicked() {
+    const ids = pickedIds;
+    if (ids.length === 0) return;
+    if (!(await askConfirm(t('chat.select.confirm', { count: ids.length }), { confirm: t('chat.select.delete') }))) return;
+    // Deleting the newest message moves the chat's end back, so undo puts it where it was.
+    const endAt = lastId !== undefined && ids.includes(lastId) ? lastId : null;
+    const done = await chat.deleteMessages(ids);
+    stopSelect();
+    if (done.length) {
+      app.toast(t('chat.message.deleted', { count: done.length }), 'info', { label: t('common.action.undo'), run: () => void chat.restoreMessages(done, endAt) });
+    }
+  }
 
   let inspecting = $state(false);
   let showMembers = $state(false);
@@ -337,6 +378,10 @@
             editing={editingId === m.id}
             onedit={(on) => (editingId = on ? m.id : null)}
             onnewswipe={() => ask('swipe', m.id)}
+            selecting={picked !== null}
+            selected={picked?.has(m.id) ?? false}
+            onselect={(extend) => pick(m.id, extend)}
+            onstartselect={() => startSelect(m.id)}
           />
           </div>
         {/snippet}
@@ -379,7 +424,15 @@
 
   <!-- While a message is being edited the input bar steps aside, so the
        phone keyboard does not cover the edit box (UI-12). -->
-  {#if editingId === null}
+  {#if picked !== null}
+    <div class="select-bar" role="toolbar" aria-label={t('chat.select.toolbar')} {@attach closable(stopSelect)}>
+      <span class="count" aria-live="polite">{pickedIds.length ? t('chat.select.count', { count: pickedIds.length }) : t('chat.select.none')}</span>
+      <span class="spacer"></span>
+      <button disabled={!selection.hasGaps(picked, pickable)} title={t('chat.select.rangeHint')} onclick={() => picked && (picked = selection.fillRange(picked, pickable))}>{t('chat.select.range')}</button>
+      <button onclick={stopSelect}>{t('common.action.cancel')}</button>
+      <IconButton icon="trash" label={t('chat.select.delete')} danger disabled={pickedIds.length === 0} onclick={() => void deletePicked()} />
+    </div>
+  {:else if editingId === null}
     <div class="composer-wrap">
       {#if chat.genError}
         <div class="gen-error error" role="alert">
@@ -473,6 +526,8 @@
   .speakers { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 6px 8px 0; font-size: 13px; border-top: 1px solid var(--border); background: var(--bg-2); }
   .speakers .spacer { flex: 1; }
   .chip { border-radius: 14px; padding: 2px 10px; font-size: 13px; }
+  .select-bar { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px calc(8px + var(--safe-b)); border-top: 1px solid var(--border); background: var(--bg-2); font-size: 14px; }
+  .select-bar .spacer { flex: 1; }
   .composer-wrap { flex: none; padding-bottom: var(--safe-b); }
   :global(.kb-open) .composer-wrap { padding-bottom: 0; }
   .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 30; padding: 12px; }
