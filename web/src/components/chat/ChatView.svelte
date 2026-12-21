@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import Select from '../ui/Select.svelte';
   import { tick } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
@@ -383,12 +384,17 @@
           {/each}
           <span class="spacer"></span>
           <label class="muted">{t('chat.group.writeAs')}
-            <select bind:value={writeAs} aria-label={t('chat.group.writeAsLabel')}>
-              <option value={null}>{t('chat.group.you')}</option>
-              {#each chat.activeMembers as m (m.character_id)}<option value={m.character_id}>{m.name}</option>{/each}
-              <option value="narrator">{t('chat.group.narrator')}</option>
-              <option value="system">{t('chat.group.system')}</option>
-            </select>
+            <Select
+              value={writeAs === null ? '' : String(writeAs)}
+              label={t('chat.group.writeAsLabel')}
+              options={[
+                { value: '', label: t('chat.group.you') },
+                ...chat.activeMembers.map((m) => ({ value: String(m.character_id), label: m.name })),
+                { value: 'narrator', label: t('chat.group.narrator') },
+                { value: 'system', label: t('chat.group.system') }
+              ]}
+              onchange={(v) => (writeAs = v === '' ? null : v === 'narrator' || v === 'system' ? v : Number(v))}
+            />
           </label>
         </div>
       {/if}

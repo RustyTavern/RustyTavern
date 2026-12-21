@@ -2,6 +2,7 @@
 <!-- The second step of adding a connection: what Check found, and one button
      to add it. A dialog because an inline panel was missed (#348). -->
 <script lang="ts">
+  import Select from '../ui/Select.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { BACKEND_NAMES, isOpenAiFamily } from '../../lib/api/backends';
   import type { BackendKind, Probed } from '../../lib/api/types';
@@ -66,9 +67,7 @@
       {:else if caps.models.length > 1}
         <label class="field">
           <span class="small muted">{t('settings.connections.found.model')}</span>
-          <select bind:value={model}>
-            {#each caps.models as m (m)}<option value={m}>{m}</option>{/each}
-          </select>
+          <Select value={model} options={caps.models.map((m) => ({ value: m, label: m }))} onchange={(v) => (model = v)} />
         </label>
       {/if}
     {/if}
@@ -96,6 +95,6 @@
   .small { font-size: 12px; }
   .check { display: flex; gap: 6px; align-items: flex-start; }
   .field { display: grid; gap: 2px; }
-  .field input, .field select { width: 100%; box-sizing: border-box; }
+  .field input, .field :global(.select) { width: 100%; box-sizing: border-box; }
   .row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 </style>

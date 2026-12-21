@@ -3,6 +3,7 @@
      SillyTavern world file layout, so export is unchanged. Each save sends
      only the entries that changed, with the book's revision. -->
 <script lang="ts">
+  import Select from '../ui/Select.svelte';
   import ExpandBox from '../ui/ExpandBox.svelte';
   import { askConfirm, askText } from '../../lib/ui/dialog.svelte';
   import { onMount, untrack } from 'svelte';
@@ -404,9 +405,7 @@
               <label class="check"><input type="checkbox" checked={!!entry.constant} onchange={(e) => setField('constant', e.currentTarget.checked)} /> {t('settings.worldInfo.alwaysOn')}</label>
               <label class="check"><input type="checkbox" checked={!entry.disable} onchange={(e) => setField('disable', !e.currentTarget.checked)} /> {t('settings.worldInfo.enabled')}</label>
               <label><span>{t('settings.worldInfo.placement')}</span>
-                <select value={Number(entry.position ?? 0)} onchange={(e) => setField('position', Number(e.currentTarget.value))}>
-                  {#each PLACES as p (p.value)}<option value={p.value}>{t(p.label)}</option>{/each}
-                </select>
+                <Select value={String(Number(entry.position ?? 0))} options={PLACES.map((p) => ({ value: String(p.value), label: t(p.label) }))} onchange={(v) => setField('position', Number(v))} />
               </label>
               {#if Number(entry.position) === 4}
                 <label><span>{t('settings.worldInfo.depth')}</span><input type="number" min="0" max="1000" value={Number(entry.depth ?? 4)} onchange={(e) => setField('depth', Number(e.currentTarget.value))} /></label>
@@ -419,9 +418,11 @@
               <div class="grid">
                 <label><span>{t('settings.worldInfo.secondary')}</span><input value={keys(entry.keysecondary).join(', ')} onchange={(e) => setKeys('keysecondary', e.currentTarget.value)} /></label>
                 <label><span>{t('settings.worldInfo.needs')}</span>
-                  <select value={Number(entry.selectiveLogic ?? 0)} onchange={(e) => { setField('selectiveLogic', Number(e.currentTarget.value)); setField('selective', true); }}>
-                    {#each LOGIC as l, i (i)}<option value={i}>{t(l)}</option>{/each}
-                  </select>
+                  <Select
+                    value={String(Number(entry.selectiveLogic ?? 0))}
+                    options={LOGIC.map((l, i) => ({ value: String(i), label: t(l) }))}
+                    onchange={(v) => { setField('selectiveLogic', Number(v)); setField('selective', true); }}
+                  />
                 </label>
                 <label class="check"><input type="checkbox" checked={!!entry.caseSensitive} onchange={(e) => setField('caseSensitive', e.currentTarget.checked)} /> {t('settings.worldInfo.matchCase')}</label>
                 <label class="check"><input type="checkbox" checked={entry.matchWholeWords !== false} onchange={(e) => setField('matchWholeWords', e.currentTarget.checked)} /> {t('settings.worldInfo.wholeWords')}</label>
