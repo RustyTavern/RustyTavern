@@ -379,8 +379,33 @@ pub struct Device {
 pub struct Reach {
     /// The server only listens on this computer, so no phone can open it.
     pub loopback_only: bool,
-    /// Network addresses such as `http://192.168.1.20:8800`. May be empty.
+    /// Network addresses such as `http://192.168.1.20:8800`, likeliest
+    /// first. May be empty.
     pub origins: Vec<String>,
+    /// The same addresses with the adapter each belongs to.
+    pub addresses: Vec<ReachAddress>,
+}
+
+/// What kind of network an address is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum NetKind {
+    /// A home or office network a phone can join.
+    Lan,
+    /// A VPN such as Tailscale: works only for a phone on it too.
+    Vpn,
+    /// A network inside this computer (WSL, Hyper-V, Docker). A phone
+    /// cannot reach it.
+    Virtual,
+}
+
+/// One address a phone could open, with the adapter it belongs to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ReachAddress {
+    pub url: String,
+    /// Such as `Wi-Fi` or `vEthernet (WSL)`, when known.
+    pub interface: Option<String>,
+    pub kind: NetKind,
 }
 
 /// `GET /api/devices`

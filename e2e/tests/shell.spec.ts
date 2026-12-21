@@ -3,6 +3,7 @@
 // The app shell: the message box and the reconnect banner (#357, #358).
 // Runs at desktop width and on a phone (playwright.config.ts).
 
+import { createServer, request, type Server } from 'node:http';
 import { expect, test, type Page } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
@@ -66,6 +67,59 @@ test('no reconnect banner on load while the server is up', async ({ page }) => {
   // Past the 3 s settle time and the first retry.
   await page.waitForTimeout(5000);
   expect(await page.evaluate(() => (window as unknown as { bannerSeen: boolean }).bannerSeen)).toBe(false);
+});
+
+// #437: some proxies and tunnels hold a response until its first body bytes,
+// so a stream that only sent headers never opened and the banner showed on
+// every load. This proxy does the same.
+test('no reconnect banner behind a proxy that holds responses until body bytes', async ({ page }) => {
+  const target = new URL(env.server.url);
+  const proxy: Server = createServer((req, res) => {
+    const up = request({ host: target.hostname, port: target.port, path: req.url, method: req.method, headers: req.headers }, (r) => {
+      if (!req.url?.startsWith('/api/events')) {
+        res.writeHead(r.statusCode ?? 502, r.headers);
+        r.pipe(res);
+        return;
+      }
+      let sent = false;
+      r.on('data', (chunk) => {
+        if (!sent) {
+          res.writeHead(r.statusCode ?? 502, r.headers);
+          sent = true;
+        }
+        res.write(chunk);
+      });
+      r.on('end', () => res.end());
+    });
+    req.pipe(up);
+    res.on('close', () => up.destroy());
+  });
+  await new Promise<void>((ok) => proxy.listen(0, '127.0.0.1', ok));
+  try {
+    const port = (proxy.address() as { port: number }).port;
+    await page.addInitScript(() => {
+      // The shared worker's stream is not what this checks.
+      localStorage.setItem('rt.events.worker-broken-at', String(Date.now()));
+      const w = window as unknown as { bannerSeen: boolean };
+      w.bannerSeen = false;
+      new MutationObserver(() => {
+        if (document.querySelector('.conn')) w.bannerSeen = true;
+      }).observe(document, { subtree: true, childList: true });
+    });
+    // The first load saves the time zone, an event that would open the
+    // stream by itself. Later loads have nothing to say.
+    await page.goto(`http://127.0.0.1:${port}`);
+    await expect(page.locator('.list .row').first()).toBeAttached();
+    await page.waitForTimeout(1500);
+    await page.evaluate(() => ((window as unknown as { bannerSeen: boolean }).bannerSeen = false));
+    await page.reload();
+    await expect(page.locator('.list .row').first()).toBeAttached();
+    await page.waitForTimeout(5000);
+    expect(await page.evaluate(() => (window as unknown as { bannerSeen: boolean }).bannerSeen)).toBe(false);
+  } finally {
+    proxy.closeAllConnections();
+    proxy.close();
+  }
 });
 
 test('the reconnect banner shows when the stream is down', async ({ page }) => {

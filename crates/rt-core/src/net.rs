@@ -73,29 +73,187 @@ fn classify_v6(ip: Ipv6Addr) -> AddrClass {
     }
 }
 
-/// The addresses another device on the network can open to reach a server
-/// listening on `listen`, as origins such as `http://192.168.1.20:8800`
-/// (OPS-12 puts one in the pairing QR code). `outbound` is this machine's
-/// address on its default route, used when the server listens on every
-/// interface. Empty when no other device can reach it: loopback only, or
-/// every interface with no usable network address.
-pub fn reachable_origins(listen: SocketAddr, outbound: Option<IpAddr>) -> Vec<String> {
-    let ip = if listen.ip().is_unspecified() {
-        match outbound {
-            Some(ip) => ip,
-            None => return Vec::new(),
-        }
+/// What kind of network an address of this machine is on. Orders the
+/// addresses offered for pairing (OPS-12): a phone on the same Wi-Fi needs
+/// the home network's address, and a machine with WSL, Hyper-V, Docker or
+/// a VPN has several others that look just as valid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NetKind {
+    /// A home or office network a phone can join.
+    Lan,
+    /// A VPN or overlay such as Tailscale: works only for a phone on it too.
+    Vpn,
+    /// A network that lives inside this computer (WSL, Hyper-V, Docker,
+    /// VirtualBox, VMware). A phone cannot reach it.
+    Virtual,
+}
+
+/// One address of this machine, as the OS lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalAddr {
+    /// The adapter's name, such as `Wi-Fi`, `eth0` or `vEthernet (WSL)`.
+    pub interface: String,
+    pub ip: IpAddr,
+}
+
+/// An address a phone could open to reach this server.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Origin {
+    /// Such as `http://192.168.1.20:8800`.
+    pub url: String,
+    /// The adapter it belongs to, when known.
+    pub interface: Option<String>,
+    pub kind: NetKind,
+}
+
+// Adapter names that mark a network inside this computer. Matched as
+// lowercase substrings; Windows names Hyper-V and WSL adapters
+// `vEthernet (...)`.
+const VIRTUAL_NAMES: [&str; 9] = [
+    "vethernet",
+    "wsl",
+    "hyper-v",
+    "docker",
+    "virtualbox",
+    "vbox",
+    "vmware",
+    "vmnet",
+    "podman",
+];
+// Linux bridge and container adapters, matched only as prefixes.
+const VIRTUAL_PREFIXES: [&str; 6] = ["veth", "virbr", "lxc", "lxd", "cni", "br-"];
+// VPN adapters: long names as substrings, short ones only as prefixes so
+// that `wg` does not match inside an unrelated name.
+const VPN_NAMES: [&str; 8] = [
+    "tailscale",
+    "zerotier",
+    "wireguard",
+    "openvpn",
+    "nordlynx",
+    "mullvad",
+    "proton",
+    "vpn",
+];
+const VPN_PREFIXES: [&str; 6] = ["wg", "tun", "tap", "utun", "zt", "ppp"];
+
+/// The kind of network an adapter is on, from its name and address.
+/// 100.64.0.0/10 is carrier-grade NAT space, which Tailscale uses.
+pub fn net_kind(interface: &str, ip: IpAddr) -> NetKind {
+    let name = interface.to_lowercase();
+    if VIRTUAL_NAMES.iter().any(|v| name.contains(v))
+        || VIRTUAL_PREFIXES.iter().any(|v| name.starts_with(v))
+    {
+        NetKind::Virtual
+    } else if VPN_NAMES.iter().any(|v| name.contains(v))
+        || VPN_PREFIXES.iter().any(|v| name.starts_with(v))
+        || matches!(ip, IpAddr::V4(v4) if v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1]))
+    {
+        NetKind::Vpn
     } else {
-        listen.ip()
-    };
-    let ip = match ip {
+        NetKind::Lan
+    }
+}
+
+/// Home routers hand out 192.168/16 most often, then 10/8; 172.16/12 is
+/// where WSL, Hyper-V and Docker put their networks.
+fn private_rank(ip: IpAddr) -> u8 {
+    match ip {
+        IpAddr::V4(v4) => match v4.octets() {
+            [192, 168, ..] => 0,
+            [10, ..] => 1,
+            [172, b, ..] if (16..32).contains(&b) => 2,
+            _ => 3,
+        },
+        IpAddr::V6(_) => 4,
+    }
+}
+
+fn unmap(ip: IpAddr) -> IpAddr {
+    match ip {
         IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
         v4 => v4,
-    };
-    if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() {
-        return Vec::new();
     }
-    vec![format!("http://{}", SocketAddr::new(ip, listen.port()))]
+}
+
+/// The addresses another device on the network can open to reach a server
+/// listening on `listen`, likeliest first (OPS-12 puts the first in the
+/// pairing QR code and offers the rest). `outbound` is this machine's
+/// address on its default route and `local` every address the OS lists;
+/// both only matter when the server listens on every interface. Empty when
+/// no other device can reach it: loopback only, or every interface with no
+/// usable network address.
+///
+/// Order: home networks, then VPNs, then networks inside this computer.
+/// Within a kind, the default route's address comes first, then 192.168,
+/// 10 and 172.16 addresses. A virtual adapter that carries the default
+/// route counts as a home network: a Hyper-V external switch wraps the
+/// real network card that way.
+pub fn reachable_origins(
+    listen: SocketAddr,
+    outbound: Option<IpAddr>,
+    local: &[LocalAddr],
+) -> Vec<Origin> {
+    let usable = |ip: IpAddr| !matches!(classify(ip), AddrClass::Loopback | AddrClass::Forbidden);
+    let url = |ip: IpAddr| format!("http://{}", SocketAddr::new(ip, listen.port()));
+    if !listen.ip().is_unspecified() {
+        let ip = unmap(listen.ip());
+        if !usable(ip) {
+            return Vec::new();
+        }
+        let interface = local
+            .iter()
+            .find(|a| unmap(a.ip) == ip)
+            .map(|a| a.interface.clone());
+        let kind = interface
+            .as_deref()
+            .map_or(NetKind::Lan, |i| net_kind(i, ip));
+        return vec![Origin {
+            url: url(ip),
+            interface,
+            kind,
+        }];
+    }
+    let outbound = outbound.map(unmap).filter(|ip| ip.is_ipv4() && usable(*ip));
+    let mut found: Vec<(Origin, IpAddr, bool)> = Vec::new();
+    for a in local {
+        let ip = unmap(a.ip);
+        // A phone link to a bare IPv6 address is rarely what works on a home
+        // network, and Windows does not take IPv4 on an IPv6 socket.
+        if !ip.is_ipv4() || !usable(ip) || found.iter().any(|(_, seen, _)| *seen == ip) {
+            continue;
+        }
+        let default_route = outbound == Some(ip);
+        let mut kind = net_kind(&a.interface, ip);
+        if default_route && kind == NetKind::Virtual {
+            kind = NetKind::Lan;
+        }
+        found.push((
+            Origin {
+                url: url(ip),
+                interface: Some(a.interface.clone()),
+                kind,
+            },
+            ip,
+            default_route,
+        ));
+    }
+    if let Some(ip) = outbound
+        && !found.iter().any(|(_, seen, _)| *seen == ip)
+    {
+        // The OS listing failed or left it out; the route still names it.
+        found.push((
+            Origin {
+                url: url(ip),
+                interface: None,
+                kind: NetKind::Lan,
+            },
+            ip,
+            true,
+        ));
+    }
+    found.sort_by_key(|(o, ip, default_route)| (o.kind, !default_route, private_rank(*ip), *ip));
+    found.into_iter().map(|(o, ..)| o).collect()
 }
 
 #[cfg(test)]
@@ -127,10 +285,23 @@ mod tests {
         assert_eq!(c("172.32.0.1"), AddrClass::Public);
     }
 
+    fn urls(origins: Vec<Origin>) -> Vec<String> {
+        origins.into_iter().map(|o| o.url).collect()
+    }
+
+    fn la(interface: &str, ip: &str) -> LocalAddr {
+        LocalAddr {
+            interface: interface.into(),
+            ip: ip.parse().unwrap(),
+        }
+    }
+
     #[test]
     fn origins_a_phone_can_reach() {
         let lan = Some("192.168.1.20".parse().unwrap());
-        let o = |listen: &str, outbound| reachable_origins(listen.parse().unwrap(), outbound);
+        let o = |listen: &str, outbound| {
+            urls(reachable_origins(listen.parse().unwrap(), outbound, &[]))
+        };
         assert_eq!(o("127.0.0.1:8800", lan), Vec::<String>::new());
         assert_eq!(o("[::1]:8800", lan), Vec::<String>::new());
         assert_eq!(o("0.0.0.0:8800", lan), ["http://192.168.1.20:8800"]);
@@ -146,5 +317,119 @@ mod tests {
             ["http://[fd00::5]:8800"],
             "an IPv6 address needs brackets to be a valid link"
         );
+    }
+
+    #[test]
+    fn kinds_from_adapter_names() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        assert_eq!(net_kind("Wi-Fi", ip("192.168.1.20")), NetKind::Lan);
+        assert_eq!(net_kind("Ethernet 2", ip("10.0.0.4")), NetKind::Lan);
+        assert_eq!(net_kind("eth0", ip("10.0.0.4")), NetKind::Lan);
+        assert_eq!(
+            net_kind("vEthernet (WSL (Hyper-V firewall))", ip("172.28.80.1")),
+            NetKind::Virtual
+        );
+        assert_eq!(
+            net_kind("vEthernet (Default Switch)", ip("172.17.0.1")),
+            NetKind::Virtual
+        );
+        assert_eq!(net_kind("docker0", ip("172.17.0.1")), NetKind::Virtual);
+        assert_eq!(
+            net_kind("VirtualBox Host-Only Network", ip("192.168.56.1")),
+            NetKind::Virtual
+        );
+        assert_eq!(
+            net_kind("VMware Network Adapter VMnet8", ip("192.168.150.1")),
+            NetKind::Virtual
+        );
+        assert_eq!(net_kind("Tailscale", ip("100.101.1.2")), NetKind::Vpn);
+        assert_eq!(net_kind("tailscale0", ip("100.101.1.2")), NetKind::Vpn);
+        assert_eq!(net_kind("wg0", ip("10.8.0.2")), NetKind::Vpn);
+        assert_eq!(
+            net_kind("unnamed", ip("100.101.1.2")),
+            NetKind::Vpn,
+            "CGNAT space is Tailscale's"
+        );
+    }
+
+    #[test]
+    fn a_windows_pc_with_wsl_tailscale_and_wifi_lists_wifi_first() {
+        let local = [
+            la("Loopback Pseudo-Interface 1", "127.0.0.1"),
+            la("vEthernet (WSL (Hyper-V firewall))", "172.28.80.1"),
+            la("vEthernet (Default Switch)", "172.17.32.1"),
+            la("Tailscale", "100.101.1.2"),
+            la("Ethernet", "169.254.10.3"),
+            la("VirtualBox Host-Only Network", "192.168.56.1"),
+            la("Wi-Fi", "192.168.1.20"),
+            la("Wi-Fi", "fe80::1"),
+            la("Wi-Fi", "fd00::20"),
+        ];
+        let got = reachable_origins(
+            "0.0.0.0:8800".parse().unwrap(),
+            Some("192.168.1.20".parse().unwrap()),
+            &local,
+        );
+        let seen: Vec<_> = got.iter().map(|o| (o.url.as_str(), o.kind)).collect();
+        assert_eq!(
+            seen,
+            [
+                ("http://192.168.1.20:8800", NetKind::Lan),
+                ("http://100.101.1.2:8800", NetKind::Vpn),
+                ("http://192.168.56.1:8800", NetKind::Virtual),
+                ("http://172.17.32.1:8800", NetKind::Virtual),
+                ("http://172.28.80.1:8800", NetKind::Virtual),
+            ],
+            "link-local, loopback and IPv6 are left out"
+        );
+        assert_eq!(got[0].interface.as_deref(), Some("Wi-Fi"));
+    }
+
+    #[test]
+    fn the_default_route_wins_within_a_kind_and_lifts_an_external_switch() {
+        let local = [la("Ethernet", "10.0.0.4"), la("Wi-Fi", "192.168.1.20")];
+        let got = urls(reachable_origins(
+            "0.0.0.0:8800".parse().unwrap(),
+            Some("10.0.0.4".parse().unwrap()),
+            &local,
+        ));
+        assert_eq!(got, ["http://10.0.0.4:8800", "http://192.168.1.20:8800"]);
+        let got = urls(reachable_origins(
+            "0.0.0.0:8800".parse().unwrap(),
+            None,
+            &local,
+        ));
+        assert_eq!(got, ["http://192.168.1.20:8800", "http://10.0.0.4:8800"]);
+
+        let local = [
+            la("vEthernet (External)", "192.168.1.20"),
+            la("vEthernet (WSL)", "172.28.80.1"),
+        ];
+        let got = reachable_origins(
+            "0.0.0.0:8800".parse().unwrap(),
+            Some("192.168.1.20".parse().unwrap()),
+            &local,
+        );
+        assert_eq!(got[0].kind, NetKind::Lan);
+        assert_eq!(got[0].url, "http://192.168.1.20:8800");
+    }
+
+    #[test]
+    fn a_vpn_default_route_does_not_push_the_home_network_down() {
+        let local = [la("Wi-Fi", "192.168.1.20"), la("NordLynx", "10.5.0.2")];
+        let got = urls(reachable_origins(
+            "0.0.0.0:8800".parse().unwrap(),
+            Some("10.5.0.2".parse().unwrap()),
+            &local,
+        ));
+        assert_eq!(got, ["http://192.168.1.20:8800", "http://10.5.0.2:8800"]);
+    }
+
+    #[test]
+    fn a_specific_listen_address_names_its_adapter() {
+        let local = [la("Wi-Fi", "192.168.1.20")];
+        let got = reachable_origins("192.168.1.20:8800".parse().unwrap(), None, &local);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].interface.as_deref(), Some("Wi-Fi"));
     }
 }

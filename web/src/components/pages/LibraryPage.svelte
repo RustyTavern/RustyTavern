@@ -32,6 +32,22 @@
   let filter = $state<Filter>(restore());
   let allTags = $state(false);
   let width = $state(0);
+
+  // Rows just outside the drawn range are fetched early so a fast flick on a
+  // phone lands on pictures already in the cache instead of blank tiles.
+  const prefetched = new Set<string>();
+  const PREFETCH_ROWS = 8;
+  function prefetch(start: number, end: number): void {
+    const from = Math.max(0, start - PREFETCH_ROWS);
+    for (const r of rows.slice(from, end + PREFETCH_ROWS)) {
+      for (const c of r) {
+        const url = avatarUrl(c.image, 'list');
+        if (!url || prefetched.has(url)) continue;
+        prefetched.add(url);
+        new Image().src = url;
+      }
+    }
+  }
   let open = $state<CharacterEntry | null>(null);
 
   $effect(() => {
@@ -344,14 +360,14 @@
         {library.characters.length ? t('library.page.noMatch') : t('library.page.empty')}
       </p>
     {:else}
-      <VirtualList items={rows} key={(r) => r.map((c) => c.id).join(',')} estimate={252} overscan={600} {active} bottom={false}>
+      <VirtualList items={rows} key={(r) => r.map((c) => c.id).join(',')} estimate={252} overscan={1200} {active} bottom={false} onrange={prefetch}>
         {#snippet row(r)}
           <div class="row" style:grid-template-columns="repeat({columns}, 1fr)">
             {#each r as c (c.id)}
               <div class="tile">
                 <button class="open" onclick={() => (open = c)} aria-label={t('library.page.open', { name: c.name })}>
-                  {#if avatarUrl(c.image, 'medium')}
-                    <img src={avatarUrl(c.image, 'medium')} alt="" loading="lazy" decoding="async" />
+                  {#if avatarUrl(c.image, 'list')}
+                    <img src={avatarUrl(c.image, 'list')} alt="" decoding="async" />
                   {:else}
                     <span class="ph" aria-hidden="true">{c.name.slice(0, 1)}</span>
                   {/if}

@@ -29,7 +29,7 @@ fn render() -> String {
         RegexScript, RegexSkipped, RegexTest, RegexTestResult, ImportRegex, RegexImported, CardRegexScript, CardRegexScripts, AllowCardRegex,
         TrashKind, TrashItem, TrashTarget,
         Approval, ApproveEndpoint, RevokeEndpoint,
-        Device, Reach, DeviceList, PairingCode, ClaimPairing, RevokeDevice, DeviceEvent,
+        Device, NetKind, ReachAddress, Reach, DeviceList, PairingCode, ClaimPairing, RevokeDevice, DeviceEvent,
         ChatKind, ChatSummary, Member, AuthorKind, MessageStatus, PartKind, Part, Message,
         ChatView, TreeNode, Created, Changed, CreateChat, RenameChat, SendAs, SendMessage, Attachment,
         DeleteItem, DeleteMessages, RestoreMessages, MoveHead, EditMessage, SwipeOp, AddSwipe,

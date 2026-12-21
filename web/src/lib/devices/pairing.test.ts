@@ -3,8 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { clock, deviceLabel, isLoopbackHost, pairCodeFromHash, pairLink, pairOrigin, qrShape, usableOrigin } from './pairing';
 
 const code = 'ab12'.repeat(8);
-const lan = { loopback_only: false, origins: ['http://192.168.1.20:8800'] };
-const local = { loopback_only: true, origins: [] };
+const lan = {
+  loopback_only: false,
+  origins: ['http://192.168.1.20:8800'],
+  addresses: [{ url: 'http://192.168.1.20:8800', interface: 'Wi-Fi', kind: 'lan' as const }],
+};
+const local = { loopback_only: true, origins: [], addresses: [] };
 const page = (url: string) => {
   const u = new URL(url);
   return { origin: u.origin, hostname: u.hostname };
@@ -33,7 +37,7 @@ describe('address in the QR code', () => {
 
   it('never offers a localhost link', () => {
     expect(pairOrigin(page('http://127.0.0.1:8800/'), local)).toBeNull();
-    expect(pairOrigin(page('http://localhost:8800/'), { loopback_only: false, origins: [] })).toBeNull();
+    expect(pairOrigin(page('http://localhost:8800/'), { loopback_only: false, origins: [], addresses: [] })).toBeNull();
   });
 
   it('uses the network address when this page is on localhost', () => {

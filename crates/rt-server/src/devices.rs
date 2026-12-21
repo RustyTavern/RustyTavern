@@ -19,12 +19,13 @@
 //! - Paired devices are listed per user and can be unpaired. An unpaired
 //!   device's next request gets a 401 and its open event stream ends.
 
-use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use rt_core::net::{LocalAddr, Origin};
 use rt_store::devices::{self, Claim, Device};
 use rt_store::{Durability, sync};
 use serde::{Deserialize, Serialize};
@@ -66,10 +67,14 @@ fn now_secs() -> i64 {
 pub struct Reach {
     /// The server only listens on this computer, so no phone can open it.
     pub loopback_only: bool,
-    /// Addresses on the network, such as `http://192.168.1.20:8800`. Can be
-    /// empty or wrong behind Docker or a proxy; the app prefers the address
-    /// its own page was opened with when that is not localhost.
+    /// Addresses on the network, such as `http://192.168.1.20:8800`,
+    /// likeliest first. Can be empty or wrong behind Docker or a proxy; the
+    /// app prefers the address its own page was opened with when that is
+    /// not localhost.
     pub origins: Vec<String>,
+    /// The same addresses with the adapter each belongs to and its kind, so
+    /// the user can pick another when the first does not open.
+    pub addresses: Vec<Origin>,
 }
 
 /// This machine's address on its default route. Connecting a UDP socket
@@ -81,26 +86,49 @@ fn outbound_ip() -> Option<IpAddr> {
     socket.local_addr().ok().map(|a| a.ip())
 }
 
+/// Every address the OS lists for an adapter that is up.
+fn local_addrs() -> Vec<LocalAddr> {
+    match if_addrs::get_if_addrs() {
+        Ok(list) => list
+            .into_iter()
+            .filter(|i| i.is_oper_up())
+            .map(|i| LocalAddr {
+                ip: i.ip(),
+                interface: i.name,
+            })
+            .collect(),
+        Err(e) => {
+            tracing::debug!(error = %e, "could not list network adapters");
+            Vec::new()
+        }
+    }
+}
+
+/// The addresses a phone could open for a server on `listen`, likeliest
+/// first, with `https://` when the server answers HTTPS itself.
+pub fn origins_for(listen: SocketAddr, tls: bool) -> Vec<Origin> {
+    let outbound = listen.ip().is_unspecified().then(outbound_ip).flatten();
+    let mut origins = rt_core::net::reachable_origins(listen, outbound, &local_addrs());
+    if tls {
+        // A phone that opened plain HTTP on the HTTPS port would get
+        // nothing back.
+        for origin in &mut origins {
+            origin.url = origin.url.replacen("http://", "https://", 1);
+        }
+    }
+    origins
+}
+
 fn reach(state: &AppState) -> Reach {
     let loopback_only = state.auth == AuthMode::Local;
-    let origins = match state.listen {
-        Some(listen) if !loopback_only => {
-            let outbound = listen.ip().is_unspecified().then(outbound_ip).flatten();
-            let mut origins = rt_core::net::reachable_origins(listen, outbound);
-            if state.transport.tls {
-                // A phone that opened plain HTTP on the HTTPS port would get
-                // nothing back.
-                for origin in &mut origins {
-                    *origin = origin.replacen("http://", "https://", 1);
-                }
-            }
-            origins
-        }
+    let addresses = match state.listen {
+        Some(listen) if !loopback_only => origins_for(listen, state.transport.tls),
         _ => Vec::new(),
     };
     Reach {
         loopback_only,
-        origins,
+        origins: addresses.iter().map(|o| o.url.clone()).collect(),
+        addresses,
     }
 }
 

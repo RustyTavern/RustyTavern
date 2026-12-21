@@ -22,6 +22,8 @@
     active?: boolean;
     atBottom?: boolean;
     onneartop?: () => void;
+    /** Called with the drawn index range whenever it changes, so a caller can prefetch what is just outside it. */
+    onrange?: (start: number, end: number) => void;
     /** Chats open at the newest message; other lists open at the top. */
     bottom?: boolean;
   }
@@ -36,6 +38,7 @@
     active = true,
     atBottom = $bindable(true),
     onneartop,
+    onrange,
     bottom = true,
   }: Props = $props();
 
@@ -77,6 +80,10 @@
     const start = firstAfter(Math.max(0, scrollTop - overscan));
     const end = Math.min(items.length, firstAfter(scrollTop + viewH + overscan) + 1);
     return [start, end] as const;
+  });
+
+  $effect(() => {
+    onrange?.(range[0], range[1]);
   });
 
   function remember() {
