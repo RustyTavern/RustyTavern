@@ -67,6 +67,13 @@
     }
   }
 
+  function onEditKey(e: KeyboardEvent) {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !saving) {
+      e.preventDefault();
+      void save();
+    }
+  }
+
   function cancel() {
     clearDraft(`edit:${m.id}`);
     onedit(false);
@@ -167,7 +174,7 @@
     {#if reasoning}<Reasoning text={reasoning} streaming={streaming && !text} />{/if}
     {#if editing}
       <div class="edit" bind:this={editEl}>
-        <ExpandBox label={t('chat.message.editLabel')} placement="beside"><LiveTextarea bind:value={draft} maxRows={16} label={t('chat.message.editLabel')} oninput={(v) => saveDraft(`edit:${m.id}`, v)} /></ExpandBox>
+        <ExpandBox label={t('chat.message.editLabel')} placement="beside"><LiveTextarea bind:value={draft} maxRows={16} label={t('chat.message.editLabel')} oninput={(v) => saveDraft(`edit:${m.id}`, v)} onkeydown={onEditKey} /></ExpandBox>
         <div class="edit-actions">
           <button onclick={cancel} disabled={saving}>{t('common.action.cancel')}</button>
           <button class="primary" onclick={save} disabled={saving}>{saving ? t('common.state.saving') : t('common.action.save')}</button>
