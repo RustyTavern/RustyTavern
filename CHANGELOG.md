@@ -6,6 +6,18 @@ GitHub release notes list every merged pull request, grouped by label (`.github/
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-21
+
+### Added
+
+- Hide and unhide messages by slash command and message action.
+
+### Changed
+
+- The connection banner shows only after the connection has been down for 1 second, and is easier to read.
+- Toasts appear at the top on phones.
+- Dependency update: sha2 0.11.
+
 ## [0.1.0] - 2026-12-21
 
 First public release, a pre-release.
