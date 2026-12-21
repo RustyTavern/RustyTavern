@@ -6,7 +6,9 @@ GitHub release notes list every merged pull request, grouped by label (`.github/
 
 ## [Unreleased]
 
-First public release (planned as 0.1.0, a pre-release).
+## [0.1.0] - 2026-12-21
+
+First public release, a pre-release.
 
 ### Added
 
