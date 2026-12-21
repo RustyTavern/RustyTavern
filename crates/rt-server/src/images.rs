@@ -313,7 +313,8 @@ pub fn for_model(bytes: &[u8], px: u32) -> Result<(&'static str, Vec<u8>), Strin
         img
     };
     let mut out = Cursor::new(Vec::new());
-    if img.color().has_alpha() {
+    let transparent = img.color().has_alpha() && img.to_rgba8().pixels().any(|p| p.0[3] < 255);
+    if transparent {
         DynamicImage::ImageRgba8(img.to_rgba8())
             .write_to(&mut out, ImageFormat::Png)
             .map_err(|e| e.to_string())?;
