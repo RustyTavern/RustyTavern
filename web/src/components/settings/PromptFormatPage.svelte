@@ -4,6 +4,7 @@
      templates live in the `instruct_templates` setting, one key, saved
      whole with its revision. -->
 <script lang="ts">
+  import Select from '../ui/Select.svelte';
   import ExpandBox from '../ui/ExpandBox.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { onMount } from 'svelte';
@@ -195,16 +196,22 @@
         {chatConnText[0]}<b>{chatConn.name}</b>{chatConnText[1]}
       </p>
     {/if}
-    <select value={current} disabled={!!chatConn} onchange={(e) => pickFormat(e.currentTarget.value)}>
-      <option value="auto">{t('settings.promptFormat.auto')}</option>
-      {#each builtIn as f (f.name)}<option value={f.name}>{f.name}</option>{/each}
-      {#each Object.keys(custom) as n (n)}<option value={n}>{t('settings.promptFormat.yours', { name: n })}</option>{/each}
-      {#if imported.length}
-        <optgroup label={t('settings.promptFormat.importedGroup')}>
-          {#each imported as x (x.preset_id)}<option value={`imported:${x.preset_id}`}>{x.format.story ? t('settings.promptFormat.withStory', { name: x.format.name }) : x.format.name}</option>{/each}
-        </optgroup>
-      {/if}
-    </select>
+    <Select
+      value={current}
+      disabled={!!chatConn}
+      label={t('settings.promptFormat.instructTitle')}
+      options={[
+        { value: 'auto', label: t('settings.promptFormat.auto') },
+        ...builtIn.map((f) => ({ value: f.name, label: f.name })),
+        ...Object.keys(custom).map((n) => ({ value: n, label: t('settings.promptFormat.yours', { name: n }) })),
+        ...imported.map((x) => ({
+          value: `imported:${x.preset_id}`,
+          label: x.format.story ? t('settings.promptFormat.withStory', { name: x.format.name }) : x.format.name,
+          group: t('settings.promptFormat.importedGroup')
+        }))
+      ]}
+      onchange={pickFormat}
+    />
     <form class="row" onsubmit={(e) => { e.preventDefault(); loadFormats(); }}>
       <input placeholder={t('settings.promptFormat.modelPlaceholder')} bind:value={model} />
       <button type="submit">{t('settings.promptFormat.check')}</button>
@@ -254,10 +261,12 @@
     <section>
       <h2>{t('settings.promptFormat.systemPromptTitle')}</h2>
       <p class="muted">{t('settings.promptFormat.systemPromptAbout')}</p>
-      <select value="" onchange={(e) => { pickSystemPrompt(e.currentTarget.value); e.currentTarget.value = ''; }}>
-        <option value="" disabled>{t('settings.promptFormat.pickSystemPrompt', { count: systemPrompts.length })}</option>
-        {#each systemPrompts as p (p.preset_id)}<option value={String(p.preset_id)}>{p.name}</option>{/each}
-      </select>
+      <Select
+        value=""
+        label={t('settings.promptFormat.pickSystemPrompt', { count: systemPrompts.length })}
+        options={[{ value: '', label: t('settings.promptFormat.pickSystemPrompt', { count: systemPrompts.length }), disabled: true }, ...systemPrompts.map((p) => ({ value: String(p.preset_id), label: p.name }))]}
+        onchange={pickSystemPrompt}
+      />
       {#if systemPrompt}<p class="muted current">{t('settings.promptFormat.systemPromptNow', { prompt: systemPrompt.length > 160 ? systemPrompt.slice(0, 160) + '...' : systemPrompt })}</p>{/if}
     </section>
   {/if}

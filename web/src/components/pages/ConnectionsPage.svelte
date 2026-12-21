@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import Select from '../ui/Select.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
@@ -254,9 +255,7 @@
           {#if c.caps.models && c.caps.models.length > 12}
             <ModelPicker models={c.caps.models} value={c.caps.model ?? ''} label={t('settings.connections.modelFor', { name: c.name })} onpick={(m) => switchModel(c, m)} />
           {:else if c.caps.models && c.caps.models.length > 1}
-            <select value={c.caps.model ?? ''} aria-label={t('settings.connections.modelFor', { name: c.name })} onchange={(e) => switchModel(c, e.currentTarget.value)}>
-              {#each c.caps.models as m (m)}<option value={m}>{m}</option>{/each}
-            </select>
+            <Select value={c.caps.model ?? ''} label={t('settings.connections.modelFor', { name: c.name })} options={c.caps.models.map((m) => ({ value: m, label: m }))} onchange={(v) => switchModel(c, v)} />
           {/if}
           {#if chosen !== c.id}<button onclick={() => app.setUserSetting('connection', c.id)}>{t('settings.connections.useForReplies')}</button>{/if}
           <button onclick={() => refresh(c)}>{t('settings.connections.checkAgain')}</button>

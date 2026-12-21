@@ -17,6 +17,7 @@
   import { imagesOf } from '../../lib/chat/attachments';
   import Reasoning from './Reasoning.svelte';
   import Avatar from '../ui/Avatar.svelte';
+  import { onSwipe } from '../../lib/ui/swipe';
 
   interface Props {
     m: Message;
@@ -72,6 +73,7 @@
   }
 
   function swipe(dir: -1 | 1) {
+    if (dir === -1 && m.active_swipe === 0) return;
     const next = m.active_swipe + dir;
     if (next >= m.swipe_count && dir === 1 && isLast && m.author_kind === 'character') onnewswipe();
     else void chat.selectSwipe(m, next);
@@ -109,7 +111,14 @@
   }
 </script>
 
-<article class={['msg', { user: m.author_kind === 'user', sys: m.author_kind === 'system' || m.author_kind === 'narrator', hiddenmsg: m.hidden }]}>
+<!-- A finger swipe on the last reply steps through its alternates, as Left and Right do in the message box. -->
+<article
+  {@attach onSwipe(
+    (dir) => swipe(dir),
+    () => isLast && m.author_kind === 'character' && !streaming && !editing,
+  )}
+  class={['msg', { user: m.author_kind === 'user', sys: m.author_kind === 'system' || m.author_kind === 'narrator', hiddenmsg: m.hidden }]}
+>
   <Avatar id={m.author_kind === 'character' ? m.author_id : null} name={m.author_name} />
   <div class="main">
     <header>

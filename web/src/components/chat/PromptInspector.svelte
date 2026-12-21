@@ -4,6 +4,7 @@
      shows the requests the chat already sent, read from the stored
      generations, and marks what changed since the one before (PRM-15). -->
 <script lang="ts">
+  import Select from '../ui/Select.svelte';
   import ExpandBox from '../ui/ExpandBox.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { closable } from '../../lib/ui/back.svelte';
@@ -136,16 +137,22 @@
     </header>
 
     {#if sentList.length}
-      <select class="which" aria-label={t('chat.prompt.which')} value={String(which)} onchange={(e) => choose(e.currentTarget.value)}>
-        <option value="next">{t('chat.prompt.next')}</option>
-        {#each sentList as r (r.generation_id)}
-          <option value={String(r.generation_id)}>
-            {r.prompt_tokens === null
-              ? t('chat.prompt.sentOption', { when: when(r.sent_at), kind: t(KIND_LABELS[r.kind]) })
-              : t('chat.prompt.sentOptionTokens', { when: when(r.sent_at), kind: t(KIND_LABELS[r.kind]), count: r.prompt_tokens })}
-          </option>
-        {/each}
-      </select>
+      <Select
+        class="which"
+        label={t('chat.prompt.which')}
+        value={String(which)}
+        options={[
+          { value: 'next', label: t('chat.prompt.next') },
+          ...sentList.map((r) => ({
+            value: String(r.generation_id),
+            label:
+              r.prompt_tokens === null
+                ? t('chat.prompt.sentOption', { when: when(r.sent_at), kind: t(KIND_LABELS[r.kind]) })
+                : t('chat.prompt.sentOptionTokens', { when: when(r.sent_at), kind: t(KIND_LABELS[r.kind]), count: r.prompt_tokens })
+          }))
+        ]}
+        onchange={choose}
+      />
     {/if}
 
     {#if which === 'next'}
@@ -270,7 +277,7 @@
   .msg.system { border-left-color: var(--muted, var(--border)); }
   .msg.user { border-left-color: var(--accent); }
   .msg .role { font-weight: 600; }
-  .which { width: 100%; min-width: 0; }
+  :global(.select.which) { width: 100%; min-width: 0; }
   .sentline { margin: 0; }
   .partsbar { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 2px 0 4px; }
   .only { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }

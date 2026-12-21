@@ -7,6 +7,7 @@
 
 import { expect, test } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
+import { chooseIndex } from '../lib/select.ts';
 import { cleanScratch } from '../lib/server.ts';
 
 let env: Env;
@@ -37,7 +38,7 @@ test('the chat lorebook dialog fits the screen', async ({ page }) => {
   await page.getByRole('menuitem', { name: 'Lorebooks…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Lorebooks' });
   await expect(dialog).toBeVisible();
-  await page.getByRole('combobox', { name: 'Book to attach' }).selectOption({ index: 1 });
+  await chooseIndex(page.getByRole('combobox', { name: 'Book to attach' }), 1);
   await page.getByRole('button', { name: 'Attach', exact: true }).click();
   const box = await dialog.locator('.dialog').boundingBox();
   const vw = page.viewportSize()!.width;
