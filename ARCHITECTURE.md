@@ -307,6 +307,22 @@ What counts as "SillyTavern support" today: the `import-st` folder importer, ST 
 - `st-compat` (EXT-07) is JavaScript running ST UI extensions, so it is a real UI extension from the start: bundled, off by default, built on the SDK.
 - At M4, the `Interop` interface is what the WASM extension API must be able to express. Porting the ST importer to a WASM extension is the test that the API is good enough; it moves only if it passes the perf budgets in section 12.
 
+### 10.4 Trust, installation and ST targets (decided 2026-12-21, release 0.3)
+
+A script served from the app's own address can do anything the signed-in user can, so a permission list only means something if the script is isolated.
+
+| Kind | Runs in | Can reach |
+|---|---|---|
+| Sandboxed UI (default) | A hidden sandboxed frame with its own origin, talking to the app by messages | Only what the user granted; network goes through the server |
+| Trusted UI (an admin turns it on) | The app page | Everything the user can |
+| Server | WASM in wasmtime, with time and memory limits | Declared network hosts, its storage, granted data |
+
+- The sandbox is not yet proven. The first task of EXT-01 shows it holds in Chromium, the Windows webview, WebKit and Servo.
+- An admin installs extensions; each user turns them on and grants access.
+- The SDK ships as 0.x in 0.3 and may break until the card creator has proved it.
+- The catalog is a reviewed index file in a RustyTavern org repository, plus install by URL.
+- `st-compat` must run three extensions unmodified: Dice (tool and slash command), Objective (prompt injection, quiet prompts, events, chat metadata) and WTracker (message UI and stored data). They import SillyTavern modules by path and use its page element ids, so a `getContext()` subset is not enough: the layer also provides stand-in modules and page anchors, limited to what these three use. It is a trusted extension, off by default.
+
 ## 11. Character library
 
 ### 11.1 Sources
@@ -551,6 +567,7 @@ From the owner's answers on 2026-12-21:
 - General split view on wide screens; Settings pages open beside the current tab (section 13.1).
 - SillyTavern support is a bundled module behind one `Interop` interface, on by default and switchable off; it moves to a WASM extension at M4 only if the API carries it within the perf budgets (section 10.3).
 - Card creator (EXT-15) is a first-party extension: a best-in-class interactive flow plus an optional head-to-head mode where two drafts compete each round.
+- Release 0.3 includes all M4 extension work and the card creator, and no memory books. Extension trust, installation, SDK stability, catalog and tested ST extensions: section 10.4.
 
 ## 19. Open questions
 
