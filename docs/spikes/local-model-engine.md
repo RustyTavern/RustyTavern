@@ -27,7 +27,7 @@ What would change this: llama.cpp no longer publishing binaries (we would have t
 | Release size | Unchanged; 18 to 31 MB downloaded on demand | Grows per backend; one archive per GPU type | Grows; one archive per GPU type | Smallest growth |
 | License | MIT | MIT or Apache-2.0 over MIT | MIT | MIT or Apache-2.0 |
 
-The versions, features, architectures and samplers of the embedded options were read from their published source, not run. The one build measured: `llama-cpp-2`, CPU only, takes 3 min 18 s cold on 4 cores (7 min 51 s of CPU time), next to about 8 minutes of CPU time for our whole workspace. Every GPU backend adds to that.
+The versions, features, architectures and samplers of the embedded options were read from their published source, not run. Their memory use was measured later: [engine-memory.md](engine-memory.md). The one build measured: `llama-cpp-2`, CPU only, takes 3 min 18 s cold on 4 cores (7 min 51 s of CPU time), next to about 8 minutes of CPU time for our whole workspace. Every GPU backend adds to that.
 
 Ollama and KoboldCpp could also be sidecars. Ollama brings its own model store and service; KoboldCpp is AGPL and ships as one large file per GPU type. Both stay available as connections.
 

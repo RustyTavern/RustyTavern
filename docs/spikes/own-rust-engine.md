@@ -39,7 +39,7 @@ Candle 0.11.1, same Q4_K_M file, 256 token prompt, second pass:
 | llama.cpp | 98 to 99 tokens/s | 10.6 tokens/s |
 | Candle | 57 to 60 tokens/s | 8.5 to 8.7 tokens/s |
 
-Candle's first pass was slower still (33 and 5). It stopped on our requantized Q4_0 file, trying to allocate 398 GB; not investigated. Memory use of llama.cpp, mistral.rs and Candle is covered by a separate spike.
+Candle's first pass was slower still (33 and 5). It stopped on our requantized Q4_0 file, trying to allocate 398 GB; not investigated. Memory use of llama.cpp, mistral.rs and Candle is in [engine-memory.md](engine-memory.md).
 
 ### Prompt reuse
 
