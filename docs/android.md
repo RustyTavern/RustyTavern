@@ -90,4 +90,6 @@ The app has one screen (start, stop, open in browser, battery setting) and one s
 - **Updates:** installing a newer APK with the same signing key keeps the data. Migrations take their snapshot first, as everywhere else.
 - **Distribution:** an APK on the GitHub release first. From 2027 Android plans to require apps to come from [a registered developer](https://developer.android.com/developer-verification) worldwide. Installs over `adb` stay exempt, and users can turn on an "advanced flow" once to install others.
 
+Follow-ups: the app (#599), export and import (#600), releases, signing and developer registration (#601).
+
 Not verified yet: anything on a real phone, how Doze treats traffic between two apps on the same phone, and battery use.
