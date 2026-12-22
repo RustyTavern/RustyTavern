@@ -5,12 +5,15 @@
 //! runs RustyTavern, not to an account, because the window opens before
 //! anyone has signed in. So it is a server setting that admins change.
 
+use std::net::Ipv4Addr;
+
 use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use rt_store::{Durability, Store, server_settings, sync};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::net::TcpListener;
 
 use crate::AppState;
 use crate::admin::admin_only;
@@ -23,6 +26,29 @@ use crate::settings::device;
 pub enum Engine {
     Servo,
     System,
+}
+
+/// Opens the desktop window's own plain HTTP listener, for a server whose
+/// public port speaks HTTPS. Bound to 127.0.0.1, so no other machine can
+/// reach it.
+///
+/// The port after the public one, because a web view keeps its open tabs and
+/// layout per port: a random port would forget them at every start. When that
+/// port is taken any free one is used, which still keeps the sign-in, since
+/// cookies ignore ports.
+pub async fn listen(public_port: u16) -> std::io::Result<TcpListener> {
+    if let Some(port) = public_port.checked_add(1) {
+        match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+            Ok(listener) => return Ok(listener),
+            Err(e) => tracing::warn!(
+                port,
+                error = %e,
+                "the desktop window's usual port is taken; using another, so the window may open \
+                 without its last tabs"
+            ),
+        }
+    }
+    TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await
 }
 
 /// Where an engine that wins over the setting was named.

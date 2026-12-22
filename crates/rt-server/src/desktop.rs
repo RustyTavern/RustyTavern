@@ -84,9 +84,13 @@ pub fn run(
     start: window::Start,
     safe: rt_server::safemode::SafeMode,
 ) -> anyhow::Result<()> {
-    let server = rt.block_on(Server::bind(store, listen, start, safe))?;
+    let (server, addr) = rt.block_on(async {
+        let mut server = Server::bind(store, listen, start, safe).await?;
+        let addr = server.open_for_window().await?;
+        anyhow::Ok((server, addr))
+    })?;
     let engine = engine_for(&server.state.window);
-    let url = window_url(server.local_addr()?);
+    let url = window_url(addr);
     let quit = QuitHandle::new();
 
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
@@ -249,5 +253,130 @@ mod tests {
         assert_eq!(u("0.0.0.0:8800"), "http://127.0.0.1:8800/");
         assert_eq!(u("[::]:9000"), "http://[::1]:9000/");
         assert_eq!(u("192.168.1.20:8800"), "http://192.168.1.20:8800/");
+    }
+
+    /// A running server with a certificate and a window, as `run` starts it.
+    struct Running {
+        public: SocketAddr,
+        window: SocketAddr,
+        stop: tokio::sync::oneshot::Sender<()>,
+        serving: tokio::task::JoinHandle<anyhow::Result<()>>,
+    }
+
+    impl Running {
+        async fn start(dir: &Path, port: u16) -> Running {
+            let listen = Listen {
+                host: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                port,
+                tls: Some((dir.join("cert.pem"), dir.join("key.pem"))),
+                trust_proxy: false,
+            };
+            let store = Store::open(dir.join("data")).unwrap();
+            let mut server = Server::bind(store, &listen, Default::default(), Default::default())
+                .await
+                .unwrap();
+            let window = server.open_for_window().await.unwrap();
+            let public = server.local_addr().unwrap();
+            let (stop, stopped) = tokio::sync::oneshot::channel();
+            let serving = tokio::spawn(server.serve(async {
+                let _ = stopped.await;
+            }));
+            Running {
+                public,
+                window,
+                stop,
+                serving,
+            }
+        }
+
+        async fn stop(self) {
+            let _ = self.stop.send(());
+            self.serving.await.unwrap().unwrap();
+        }
+    }
+
+    /// Logs in and returns the whole `Set-Cookie` value.
+    async fn login(client: &reqwest::Client, base: &str) -> String {
+        let res = client
+            .post(format!("{base}/api/auth/login"))
+            .header("x-rt-csrf", "1")
+            .json(&serde_json::json!({"handle": "default", "password": "pw"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+        res.headers()["set-cookie"].to_str().unwrap().to_string()
+    }
+
+    /// Issue #336: with a certificate the window gets its own loopback
+    /// listener and stays signed in across a restart, while the public port
+    /// speaks only HTTPS.
+    #[tokio::test]
+    async fn a_certificate_leaves_the_window_a_loopback_listener() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+        std::fs::write(dir.path().join("cert.pem"), made.cert.pem()).unwrap();
+        std::fs::write(dir.path().join("key.pem"), made.signing_key.serialize_pem()).unwrap();
+        {
+            let store = Store::open(dir.path().join("data")).unwrap();
+            crate::auth::prepare(&store, crate::AuthMode::Local)
+                .await
+                .unwrap();
+            let hash = crate::auth::hash_password("pw").unwrap();
+            store
+                .write(rt_store::Durability::Full, move |tx| {
+                    let user = rt_store::users::by_handle(tx, "default")?.unwrap();
+                    rt_store::users::set_password(tx, user.id, &hash)
+                })
+                .await
+                .unwrap();
+        }
+        let client = reqwest::Client::builder()
+            .tls_certs_only([reqwest::Certificate::from_der(made.cert.der()).unwrap()])
+            .no_proxy()
+            // A kept connection would hold the graceful shutdown open.
+            .pool_max_idle_per_host(0)
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .unwrap();
+
+        let first = Running::start(dir.path(), 0).await;
+        assert_eq!(first.window.ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert_ne!(first.window.port(), first.public.port());
+        let https = format!("https://localhost:{}", first.public.port());
+        assert!(login(&client, &https).await.contains("; Secure"));
+        let plain = format!("http://127.0.0.1:{}/api/health", first.public.port());
+        assert!(client.get(plain).send().await.is_err());
+
+        let cookie = login(&client, &format!("http://{}", first.window)).await;
+        assert!(!cookie.contains("Secure"), "{cookie}");
+        let session = cookie.split(';').next().unwrap().to_string();
+        let port = first.public.port();
+        first.stop().await;
+
+        let second = Running::start(dir.path(), port).await;
+        let me = client
+            .get(format!("http://{}/api/auth/me", second.window))
+            .header("cookie", &session)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(me.status(), 200);
+        second.stop().await;
+    }
+
+    #[tokio::test]
+    async fn the_windows_port_follows_the_public_one_when_free() {
+        // Holding the next port forces the fallback.
+        let taken = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = taken.local_addr().unwrap().port();
+        let other = window::listen(port - 1).await.unwrap();
+        assert_ne!(other.local_addr().unwrap().port(), port);
+        assert!(other.local_addr().unwrap().ip().is_loopback());
+        drop(taken);
+        let usual = window::listen(port - 1).await.unwrap();
+        assert_eq!(usual.local_addr().unwrap().port(), port);
+        // No port follows the last one.
+        window::listen(u16::MAX).await.unwrap();
     }
 }
