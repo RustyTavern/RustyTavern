@@ -129,9 +129,15 @@ try {
   await ask(long, 300 * SLOW);
   await until('the reply to begin', () => has('step1 '), 30_000 * SLOW);
   check(awake(), 'keeps the phone awake while a reply runs');
-  shell('dumpsys battery unplug; input keyevent SLEEP');
-  shell('dumpsys deviceidle force-idle');
-  check(shell('dumpsys deviceidle get deep') === 'IDLE' && !(await has('step59')), 'the phone dozes with the reply half written');
+  // Some system images ship with Doze switched off.
+  shell('dumpsys battery unplug; input keyevent SLEEP; dumpsys deviceidle enable');
+  let doze = '';
+  try {
+    await until('the phone to doze', () => (doze = shell('dumpsys deviceidle force-idle; dumpsys deviceidle get deep')).endsWith('\nIDLE'), 10_000 * SLOW);
+  } catch (e) {
+    throw new Error(`Android did not doze: ${doze}\n${shell('dumpsys deviceidle | tail -40; dumpsys power | grep -i wakefulness')}`, { cause: e });
+  }
+  check(!(await has('step59')), 'the phone dozes with the reply half written');
   await until('the reply to finish while dozing', () => has('step59'), 60_000 * SLOW);
   check(shell('dumpsys deviceidle get deep') === 'IDLE', 'finishes the reply with the screen off while the phone dozes');
   shell('dumpsys deviceidle unforce; dumpsys battery reset; input keyevent WAKEUP; wm dismiss-keyguard');
