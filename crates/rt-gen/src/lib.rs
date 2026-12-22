@@ -153,6 +153,12 @@ impl Kind {
             Kind::OpenaiChat | Kind::Anthropic | Kind::Gemini | Kind::Novelai
         )
     }
+
+    /// Whether the service asks that a person starts each request, so jobs
+    /// that start by themselves must not use it.
+    pub fn needs_a_person(self) -> bool {
+        matches!(self, Kind::Novelai)
+    }
 }
 
 /// What a backend can do, found by probing it.

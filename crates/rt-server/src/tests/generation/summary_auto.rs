@@ -7,7 +7,7 @@ use rt_store::generations::{self as gens, BACKGROUND_PRIORITY};
 
 use super::*;
 
-async fn set_chat_setting(g: &Gen, op: &str, key: &str, value: Value) {
+async fn set_chat_setting<F>(g: &Gen<F>, op: &str, key: &str, value: Value) {
     let (s, _, j) = send(
         &g.h.app,
         post_local(
@@ -19,7 +19,7 @@ async fn set_chat_setting(g: &Gen, op: &str, key: &str, value: Value) {
     assert_eq!(s, StatusCode::OK, "{j}");
 }
 
-async fn post(g: &Gen, path: &str, body: Value) -> (StatusCode, Value) {
+async fn post<F>(g: &Gen<F>, path: &str, body: Value) -> (StatusCode, Value) {
     let (s, _, j) = send(
         &g.h.app,
         post_local(&format!("/api/chats/{}/summary{path}", g.chat), body),
@@ -324,4 +324,69 @@ async fn a_restart_never_runs_an_auto_job_twice() {
     assert_eq!(crate::summary::auto_once(&g.h.state).await, 0);
     assert_eq!(summary_jobs(&g).await.len(), 1);
     assert_eq!(summary_requests(&g), 1);
+}
+
+/// NovelAI asks that a person starts each request: nothing is queued by
+/// itself there, by count or by idle time, but Summarize works, and so does
+/// an automatic summary sent to another connection.
+#[tokio::test]
+async fn novelai_only_summarizes_when_asked() {
+    use rt_gen::fake_services::{FakeService, GOOD_KEY, Speaks};
+    let nai = FakeService::start(Speaks::Novelai).await;
+    let g = setup_at(
+        (),
+        &nai.url(),
+        json!({"kind": "novelai", "api_key": GOOD_KEY}),
+    )
+    .await;
+    set_chat_setting(&g, "op-sa-nai-every", "summary_auto_every", json!(2)).await;
+    set_chat_setting(&g, "op-sa-nai-idle", "summary_auto_idle", json!(1)).await;
+    g.say("op-sa-nai-1", "one").await;
+    g.say("op-sa-nai-2", "two").await;
+    assert_eq!(crate::summary::auto_once(&g.h.state).await, 0);
+    assert_eq!(
+        crate::summary::auto_once_at(&g.h.state, now() + 600).await,
+        0
+    );
+    assert!(summary_jobs(&g).await.is_empty());
+
+    let (s, j) = post(
+        &g,
+        "/generate",
+        json!({"op_id": "op-sa-nai-gen", "base_rev": 0}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let id = j["id"].as_i64().unwrap();
+    let done = g.finished(id).await;
+    assert_eq!(done["status"], "done", "{done}");
+    let (s, j) = post(
+        &g,
+        "/draft/discard",
+        json!({"op_id": "op-sa-nai-disc", "generation_id": id}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+
+    let local = FakeKobold::start(&["Sum."], Duration::from_millis(1)).await;
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/endpoints/approve",
+            json!({"op_id": "op-sa-nai-ok", "url": local.url()}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/connections",
+            json!({"op_id": "op-sa-nai-conn", "url": local.url()}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    set_chat_setting(&g, "op-sa-nai-set", "summary_connection", j["id"].clone()).await;
+    assert_eq!(crate::summary::auto_once(&g.h.state).await, 1);
 }
