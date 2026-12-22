@@ -8,18 +8,22 @@
 
 use serde_json::{Map, Value, json};
 
+use crate::chat::{Message, Role, split};
+use crate::service::ChatReader;
 use crate::{
-    BackendError, Caps, Kind, PROBE_TIMEOUT, Target, TextRequest, TokenStream, map_samplers,
+    BackendError, Caps, Kind, PROBE_TIMEOUT, Service, Target, TextRequest, TokenStream,
+    map_samplers,
 };
 
 /// The API root: the address as entered when it already ends in a
-/// version (`/v1/`), otherwise that address plus `v1/`.
+/// version (`/v1/`), otherwise that address plus `v1/`. DeepSeek documents
+/// its API without a version.
 pub fn api_root(target: &Target) -> url::Url {
     let path = target.api.path().trim_end_matches('/');
     let versioned = path.rsplit('/').next().is_some_and(|last| {
         last.len() >= 2 && last.starts_with('v') && last[1..].chars().all(|c| c.is_ascii_digit())
     });
-    if versioned {
+    if versioned || target.service == Some(Service::Deepseek) {
         target.api.clone()
     } else {
         target
@@ -44,14 +48,15 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         .send()
         .await
         .map_err(|e| BackendError::from_reqwest(&url, e))?;
-    if res.status().as_u16() == 401 || res.status().as_u16() == 403 {
-        return Err(BackendError::BadResponse(format!(
-            "the API at {} refused the request ({}); check the API key",
-            api_root(target),
-            res.status().as_u16()
-        )));
-    }
+    let status = res.status().as_u16();
     if !res.status().is_success() {
+        let body = res.text().await.unwrap_or_default();
+        if status == 403 || crate::key_refused(status, &body) {
+            return Err(BackendError::BadResponse(format!(
+                "the API at {} refused the request ({status}); check the API key",
+                api_root(target),
+            )));
+        }
         return Ok(None);
     }
     let Ok(list) = res.json::<Value>().await else {
@@ -60,7 +65,22 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
     let Some(data) = list.get("data").and_then(Value::as_array) else {
         return Ok(None);
     };
-    let ids: Vec<&Value> = data.iter().filter(|m| m.get("id").is_some()).collect();
+    // vLLM and TabbyAPI are told by their model list.
+    let service = target.service.or_else(|| {
+        Service::from_owner(
+            data.first()
+                .and_then(|m| m.get("owned_by"))
+                .and_then(Value::as_str),
+        )
+    });
+    let grok = match service {
+        Some(Service::Xai) => language_models(target).await,
+        _ => None,
+    };
+    let ids: Vec<&Value> = data
+        .iter()
+        .filter(|m| m.get("id").is_some() && writes_chat(service, m, grok.as_deref()))
+        .collect();
     let name = |m: &Value| {
         m.get("id")
             .and_then(Value::as_str)
@@ -78,16 +98,25 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
                 )));
             }
         },
-        None => ids.first().copied(),
+        // TabbyAPI lists every model on disk; the loaded one has a length.
+        None => ids
+            .iter()
+            .find(|m| service == Some(Service::Tabbyapi) && m["max_model_len"].is_u64())
+            .or(ids.first())
+            .copied(),
     };
     // OpenRouter and some servers say how long each model's context is.
     let context = chosen.and_then(|m| {
         m.get("context_length")
             .or_else(|| m.get("max_model_len"))
+            .or_else(|| m.get("max_context_length"))
+            .or_else(|| m.get("context_window"))
             .or_else(|| m.get("top_provider").and_then(|p| p.get("context_length")))
             .and_then(Value::as_u64)
-            .map(|n| n as u32)
+            .and_then(|n| u32::try_from(n).ok())
     });
+    let context = context.or((service == Some(Service::Deepseek)).then_some(DEEPSEEK_CONTEXT));
+    let vision = chosen.is_some_and(|m| sees_images(target, service, m, grok.as_deref()));
     Ok(Some(Caps {
         kind: Kind::Openai,
         model: chosen.map(name).or_else(|| model.map(str::to_string)),
@@ -101,13 +130,70 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         // Long lists (OpenRouter has hundreds) are capped to keep the
         // stored capabilities small.
         models: ids.iter().take(500).map(|m| name(m)).collect(),
+        vision,
+        service,
+    }))
+}
+
+/// DeepSeek's list does not say; its docs give this for every model.
+const DEEPSEEK_CONTEXT: u32 = 1_000_000;
+
+/// xAI's `/models` also lists image and video models and leaves out what a
+/// model reads; its `/language-models` has only those that write.
+async fn language_models(target: &Target) -> Option<Vec<Value>> {
+    let url = endpoint(target, "language-models");
+    let res = target
+        .auth(target.client.get(url))
+        .timeout(PROBE_TIMEOUT)
+        .send()
+        .await
+        .ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    match res.json::<Value>().await.ok()?.get_mut("models")?.take() {
+        Value::Array(a) => Some(a),
+        _ => None,
+    }
+}
+
+/// Whether a listed model writes chat replies, as far as the service says.
+fn writes_chat(service: Option<Service>, m: &Value, grok: Option<&[Value]>) -> bool {
+    let id = m.get("id").and_then(Value::as_str).unwrap_or_default();
+    match service {
+        Some(Service::Mistral) => {
+            m.pointer("/capabilities/completion_chat") != Some(&Value::Bool(false))
+        }
+        // Speech models share the list and nothing marks them but the name.
+        Some(Service::Groq) => !["whisper", "tts", "orpheus"].iter().any(|s| id.contains(s)),
+        Some(Service::Xai) => grok.is_none_or(|g| g.iter().any(|x| x["id"] == id)),
+        _ => true,
+    }
+}
+
+fn sees_images(
+    target: &Target,
+    service: Option<Service>,
+    m: &Value,
+    grok: Option<&[Value]>,
+) -> bool {
+    let lists_image = |v: Option<&Value>| {
+        v.and_then(Value::as_array)
+            .map(|a| a.iter().any(|x| x == "image"))
+    };
+    match service {
+        Some(Service::Mistral) => m.pointer("/capabilities/vision") == Some(&Value::Bool(true)),
+        Some(Service::Xai) => grok
+            .and_then(|g| g.iter().find(|x| x["id"] == m["id"]))
+            .and_then(|x| lists_image(x.get("input_modalities")))
+            .unwrap_or(false),
+        // Per its docs; the list does not say.
+        Some(Service::Deepseek) => m["id"] == "deepseek-flash",
         // OpenRouter and llama.cpp list what each model reads. OpenAI's
         // own list does not, but its current chat models all see images.
-        vision: chosen
-            .and_then(|m| m.pointer("/architecture/input_modalities"))
-            .and_then(Value::as_array)
-            .map_or(is_openai(target), |a| a.iter().any(|x| x == "image")),
-    }))
+        _ => lists_image(m.pointer("/architecture/input_modalities"))
+            .unwrap_or_else(|| is_openai(target)),
+    }
 }
 
 /// Standard OpenAI fields, plus the common extensions that vLLM, TabbyAPI
@@ -125,20 +211,34 @@ const NAMES: &[(&str, &str)] = &[
     ("seed", "seed"),
 ];
 
-pub fn request_body(req: &TextRequest) -> Value {
-    let mut body: Map<String, Value> = map_samplers(&req.samplers, NAMES);
+/// The samplers and stop sequences, in the names `target` takes.
+fn settings(target: &Target, req: &TextRequest) -> Map<String, Value> {
+    if let Some(s) = target.service {
+        return s.settings(req);
+    }
+    let names = if is_openai(target) {
+        OPENAI_NAMES
+    } else {
+        NAMES
+    };
+    let mut out = map_samplers(&req.samplers, names);
+    if !req.stop.is_empty() {
+        // OpenAI accepts at most four stop sequences.
+        out.insert(
+            "stop".into(),
+            json!(req.stop.iter().take(4).collect::<Vec<_>>()),
+        );
+    }
+    out
+}
+
+pub fn request_body(target: &Target, req: &TextRequest) -> Value {
+    let mut body = settings(target, req);
     body.insert("model".into(), json!(req.model));
     // Text completion has no way to send images.
     body.insert("prompt".into(), json!(crate::strip_images(&req.prompt)));
     body.insert("max_tokens".into(), json!(req.max_tokens));
     body.insert("stream".into(), json!(true));
-    if !req.stop.is_empty() {
-        // OpenAI accepts at most four stop sequences.
-        body.insert(
-            "stop".into(),
-            json!(req.stop.iter().take(4).collect::<Vec<_>>()),
-        );
-    }
     Value::Object(body)
 }
 
@@ -151,7 +251,7 @@ pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, B
     let url = endpoint(target, "completions");
     let res = target
         .auth(target.client.post(url.clone()))
-        .json(&request_body(req))
+        .json(&request_body(target, req))
         .send()
         .await
         .map_err(|e| BackendError::from_reqwest(&url, e))?;
@@ -208,28 +308,44 @@ fn chat_messages(req: &TextRequest) -> Vec<Value> {
         .collect()
 }
 
-pub fn chat_body(req: &TextRequest, strict: bool) -> Value {
-    let mut body: Map<String, Value> =
-        map_samplers(&req.samplers, if strict { OPENAI_NAMES } else { NAMES });
+pub fn chat_body(target: &Target, req: &TextRequest) -> Value {
+    let mut body = settings(target, req);
+    let limit = match target.service {
+        Some(s) => s.limit_field(),
+        None if is_openai(target) => "max_completion_tokens",
+        None => "max_tokens",
+    };
+    let messages = if target.service == Some(Service::Mistral) {
+        mistral_messages(req)
+    } else {
+        chat_messages(req)
+    };
     body.insert("model".into(), json!(req.model));
-    body.insert("messages".into(), Value::Array(chat_messages(req)));
-    body.insert(
-        if strict {
-            "max_completion_tokens"
-        } else {
-            "max_tokens"
-        }
-        .into(),
-        json!(req.max_tokens),
-    );
+    body.insert("messages".into(), Value::Array(messages));
+    body.insert(limit.into(), json!(req.max_tokens));
     body.insert("stream".into(), json!(true));
-    if !req.stop.is_empty() {
-        body.insert(
-            "stop".into(),
-            json!(req.stop.iter().take(4).collect::<Vec<_>>()),
-        );
-    }
     Value::Object(body)
+}
+
+/// Mistral takes system messages only at the start, and continues an
+/// assistant message at the end only when it is marked as a prefix.
+fn mistral_messages(req: &TextRequest) -> Vec<Value> {
+    let (system, turns) = split(&req.messages, false);
+    let system = (!system.is_empty()).then_some((Role::System, system));
+    let messages = system
+        .into_iter()
+        .chain(turns)
+        .map(|(role, content)| Message { role, content })
+        .collect();
+    let mut out = chat_messages(&TextRequest {
+        messages,
+        images: req.images.clone(),
+        ..TextRequest::default()
+    });
+    if let Some(last) = out.last_mut().filter(|m| m["role"] == "assistant") {
+        last["prefix"] = json!(true);
+    }
+    out
 }
 
 pub async fn stream_chat(target: &Target, req: &TextRequest) -> Result<TokenStream, BackendError> {
@@ -241,23 +357,12 @@ pub async fn stream_chat(target: &Target, req: &TextRequest) -> Result<TokenStre
     let url = endpoint(target, "chat/completions");
     let res = target
         .auth(target.client.post(url.clone()))
-        .json(&chat_body(req, is_openai(target)))
+        .json(&chat_body(target, req))
         .send()
         .await
         .map_err(|e| BackendError::from_reqwest(&url, e))?;
-    crate::sse::json_tokens(
-        url,
-        res,
-        |v| {
-            v.get("choices")?
-                .get(0)?
-                .pointer("/delta/content")
-                .and_then(Value::as_str)
-                .map(|t| Ok(t.to_string()))
-        },
-        finish,
-    )
-    .await
+    let mut reader = ChatReader::new(target.service);
+    crate::sse::json_chunks(url, res, move |v| reader.read(v)).await
 }
 
 /// `finish_reason` on the first choice; null until the last event.
@@ -322,18 +427,49 @@ mod tests {
         let mut s = Map::new();
         s.insert("rep_pen".into(), json!(1.1));
         s.insert("dry_base".into(), json!(1.75));
-        let body = request_body(&TextRequest {
-            prompt: "Hi".into(),
-            model: Some("m".into()),
-            max_tokens: 10,
-            samplers: s,
-            stop: (0..6).map(|i| i.to_string()).collect(),
-            ..TextRequest::default()
-        });
+        let body = request_body(
+            &t("http://h/"),
+            &TextRequest {
+                prompt: "Hi".into(),
+                model: Some("m".into()),
+                max_tokens: 10,
+                samplers: s,
+                stop: (0..6).map(|i| i.to_string()).collect(),
+                ..TextRequest::default()
+            },
+        );
         assert_eq!(body["repetition_penalty"], 1.1);
         assert!(body.get("dry_base").is_none());
         assert_eq!(body["stop"].as_array().unwrap().len(), 4);
         assert_eq!(body["model"], "m");
+    }
+
+    #[test]
+    fn mistral_gets_the_message_order_it_takes() {
+        let m = |role, content: &str| Message {
+            role,
+            content: content.into(),
+        };
+        let req = TextRequest {
+            messages: vec![
+                m(Role::System, "Rules."),
+                m(Role::System, "Card."),
+                m(Role::User, "Hi"),
+                m(Role::System, "Note."),
+                m(Role::Assistant, "Well"),
+            ],
+            ..TextRequest::default()
+        };
+        assert_eq!(
+            chat_body(&t("https://api.mistral.ai/v1"), &req)["messages"],
+            json!([
+                {"role": "system", "content": "Rules.\n\nCard."},
+                {"role": "user", "content": "Hi\n\nNote."},
+                {"role": "assistant", "content": "Well", "prefix": true},
+            ])
+        );
+        let other = chat_body(&t("https://api.groq.com/openai/v1"), &req);
+        assert_eq!(other["messages"].as_array().unwrap().len(), 5);
     }
 
     fn with_image(prompt: String) -> TextRequest {
@@ -355,7 +491,7 @@ mod tests {
             role: crate::chat::Role::User,
             content: format!("look{}", crate::image_marker("aa")),
         }];
-        let body = chat_body(&req, false);
+        let body = chat_body(&t("http://h/"), &req);
         assert_eq!(
             body["messages"][0]["content"][0],
             json!({"type": "text", "text": "look"})
@@ -365,7 +501,10 @@ mod tests {
             "data:image/png;base64,QUJD"
         );
         req.images.clear();
-        assert_eq!(chat_body(&req, false)["messages"][0]["content"], "look");
+        assert_eq!(
+            chat_body(&t("http://h/"), &req)["messages"][0]["content"],
+            "look"
+        );
     }
 }
 
