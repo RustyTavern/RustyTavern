@@ -151,13 +151,13 @@ pub trait Tools: Send + Sync + 'static {
 
 ## 7. The message row (#10, #187, #192, then #122, #126)
 
-`MessageRow.svelte` draws a frame with fixed slots, and features add to lists instead of editing it:
+`MessageRow.svelte` draws a frame with fixed slots. A feature adds a file to a folder, whose default export is one entry; the files are found by the build, so there is no list to edit. The types are in `lib/chat/row.ts`:
 
-| Slot | List | Entry |
+| Slot | Folder | Entry |
 |---|---|---|
-| Actions | `lib/chat/actions/`, one file each | `{ id, order, label, icon, shown(m, chat), run(m, chat) }` |
-| Header tags | `lib/chat/tags/` | `{ id, order, component, shown(m) }` |
-| Body | `lib/chat/parts/`, by part kind | `{ kind, component }` |
+| Actions | `lib/chat/actions/` | `{ id, order, label, icon, shown, run }`, each a function of the row |
+| Header tags | `lib/chat/tags/` | `{ id, order, shown, text }` or a `component`; `panel` opens a panel under the header |
+| Body | `lib/chat/parts/`, by part kind | `{ kind, order, component }` |
 | Below the body | Renderers (#192) | `mount(el, m)`, `update(m)`, `unmount()` |
 
 A renderer may be unmounted at any time and must rebuild from the message alone. #192 defines how extensions register one.
