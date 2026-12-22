@@ -4239,6 +4239,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "rt-engine"
+version = "0.2.0"
+dependencies = [
+ "base64 0.23.1",
+ "futures-util",
+ "image",
+ "rt-core",
+ "rt-gen",
+ "rt-prompt",
+ "rt-store",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "rt-gen"
 version = "0.2.0"
 dependencies = [
@@ -4333,6 +4351,7 @@ dependencies = [
  "rt-core",
  "rt-desktop",
  "rt-embed",
+ "rt-engine",
  "rt-gen",
  "rt-interop",
  "rt-library",

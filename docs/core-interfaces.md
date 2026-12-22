@@ -34,13 +34,15 @@ The engine asks the server for two things, through one trait:
 ```rust
 pub trait Host: Send + Sync + 'static {
     /// The connection's target, after endpoint approval and address checks.
-    fn target(&self, user: &User, c: &ConnectionView) -> BoxFuture<'_, Result<Target, JobError>>;
+    fn target<'a>(&'a self, user: &'a User, c: &'a ConnectionView) -> BoxFuture<'a, Result<Target, JobError>>;
     /// Wakes the user's event streams after a committed write.
     fn notify(&self, user_id: i64);
 }
 ```
 
-`JobError` holds an `ErrorCode` and a sentence for the user. The server turns it into an `ApiError`. Endpoint approval stays in `rt-server`; the engine cannot reach an address any other way.
+`JobError` is a store error, a backend error, or a refusal with an `ErrorCode`, a sentence for the user and the facts the client needs. The server turns it into an `ApiError`. Endpoint approval stays in `rt-server`; the engine cannot reach an address any other way.
+
+`rt_server::engine::of(&state)` gives the engine handle. The rules a queued job depends on live in the engine too, and the server's routes call them: which connection and preset a chat uses, which lorebooks and regex scripts apply, and the settings copied into a job (`request.rs`).
 
 ## 2. Jobs
 

@@ -313,8 +313,8 @@ pub async fn send(
         let scripts = state
             .store
             .read(move |c| {
-                let who = crate::scripts::input_character(c, id)?;
-                crate::scripts::load(c, uid, who)
+                let who = rt_engine::scripts::input_character(c, id)?;
+                rt_engine::scripts::load(c, uid, who)
             })
             .await?;
         if scripts.iter().any(|k| {
@@ -335,7 +335,7 @@ pub async fn send(
             })
             .await
             .map_err(ApiError::internal)?;
-            crate::scripts::log_skipped(&out.skipped, "input");
+            rt_engine::scripts::log_skipped(&out.skipped, "input");
             b.text = out.text;
             skipped = out.skipped;
         }

@@ -15,6 +15,7 @@ publish = false
 
 [workspace.dependencies]
 rt-core = { path = "crates/rt-core" }
+rt-engine = { path = "crates/rt-engine" }
 rt-embed = { path = "crates/rt-embed" }
 rt-store = { path = "crates/rt-store" }
 rt-interop = { path = "crates/rt-interop" }

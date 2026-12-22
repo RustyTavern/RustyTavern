@@ -15,6 +15,7 @@ pub mod connections;
 pub mod devices;
 pub mod drop;
 pub mod embed;
+pub mod engine;
 pub mod error;
 pub mod events;
 pub mod export;
@@ -25,7 +26,6 @@ pub mod inspector;
 pub mod interop;
 pub mod jsonl;
 pub mod net;
-pub mod prompt;
 pub mod safemode;
 pub mod scripts;
 pub mod search;
@@ -59,7 +59,7 @@ pub struct AppState {
     /// Whether the server speaks HTTPS and whether proxy headers count.
     pub transport: Transport,
     pub events: EventHub,
-    pub engine: generate::SharedEngine,
+    pub engine: std::sync::Arc<rt_engine::Queue>,
     pub tokens: std::sync::Arc<tokens::TokenCache>,
     /// Card sites (Botbooru, Chub, RisuRealm), shared so pacing is global.
     pub fetcher: std::sync::Arc<rt_library::Fetcher>,

@@ -9,26 +9,26 @@ use rt_store::lore_uses::LoreUse;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::inspector::Sent;
+use crate::sent::Sent;
 
 /// Everything needed to call the backend, read in one go.
-pub(crate) struct Job {
-    pub(crate) kind: Kind,
-    pub(crate) target: rt_gen::Target,
-    pub(crate) request: TextRequest,
-    pub(crate) prompt_tokens: usize,
-    pub(crate) built: rt_prompt::Built,
+pub struct Job {
+    pub kind: Kind,
+    pub target: rt_gen::Target,
+    pub request: TextRequest,
+    pub prompt_tokens: usize,
+    pub built: rt_prompt::Built,
     /// The lore entries in the prompt; `None` when the prompt was edited by
     /// hand, since nothing says which entries the edit kept.
-    pub(crate) lore: Option<Vec<LoreUse>>,
+    pub lore: Option<Vec<LoreUse>>,
     /// The regex scripts for this chat, run on the reply when it ends.
-    pub(crate) scripts: Vec<rt_prompt::scripts::Keyed>,
+    pub scripts: Vec<rt_prompt::scripts::Keyed>,
     /// Prompt-only scripts that were stopped while the prompt was built.
-    pub(crate) regex_skipped: Vec<rt_prompt::scripts::Skipped>,
+    pub regex_skipped: Vec<rt_prompt::scripts::Skipped>,
     /// Summary jobs: what the draft covers (see `summary::prepare`).
-    pub(crate) summary: Option<SummaryRange>,
+    pub summary: Option<SummaryRange>,
     /// What the speaker's setting kept out of the prompt (GRP-07).
-    pub(crate) left_out: Option<LeftOut>,
+    pub left_out: Option<LeftOut>,
 }
 
 /// What a group member's setting kept out of their prompt (GRP-07), for
@@ -47,17 +47,17 @@ pub struct LeftOut {
 
 /// What a summary job's prompt reaches.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct SummaryRange {
-    pub(crate) to: i64,
-    pub(crate) left: i64,
-    pub(crate) rev: i64,
+pub struct SummaryRange {
+    pub to: i64,
+    pub left: i64,
+    pub rev: i64,
 }
 
 impl Job {
     /// The JSON body the backend receives, with each image's data
     /// replaced by a short note: the inspector shows the request, and a
     /// stored request should not hold megabytes of base64.
-    pub(crate) fn body(&self) -> Value {
+    pub fn body(&self) -> Value {
         let mut req = self.request.clone();
         for i in &mut req.images {
             i.data = format!(
@@ -84,7 +84,7 @@ impl Job {
     }
 
     /// The request for the inspector and for storage, secrets removed.
-    pub(crate) fn sent(&self, connection_id: i64) -> Sent {
+    pub fn sent(&self, connection_id: i64) -> Sent {
         Sent {
             connection_id,
             backend: self.kind,
