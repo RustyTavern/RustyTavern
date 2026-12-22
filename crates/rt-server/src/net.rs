@@ -189,7 +189,7 @@ pub async fn guard(state: &AppState, user: &User, raw: &str) -> ApiResult<Guarde
     };
     let addrs = resolve(&url).await?;
     check_addrs(&origin, &addrs, by_admin)?;
-    let mut builder = reqwest::Client::builder()
+    let mut builder = rt_http::client_builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(CONNECT_TIMEOUT)

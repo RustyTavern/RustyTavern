@@ -162,7 +162,7 @@ fn site_redirects() -> reqwest::redirect::Policy {
 /// The settings every client for card fetching shares; callers set the
 /// redirect policy.
 pub fn client_builder() -> reqwest::ClientBuilder {
-    reqwest::Client::builder()
+    rt_http::client_builder()
         .user_agent(USER_AGENT)
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(TIMEOUT)
