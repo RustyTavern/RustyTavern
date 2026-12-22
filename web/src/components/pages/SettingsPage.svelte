@@ -2,6 +2,8 @@
 <script lang="ts">
   import JsonlSection from './JsonlSection.svelte';
   import SnapshotsSection from './SnapshotsSection.svelte';
+  import WindowSection from './WindowSection.svelte';
+  import { windowEngine } from '../../lib/settings/window';
   import { ST_KEY, app } from '../../lib/app.svelte';
   import { unread } from '../../lib/chat/unread.svelte';
   import RangeField from '../ui/RangeField.svelte';
@@ -69,6 +71,8 @@
       {/each}
     </fieldset>
   </section>
+
+  {#if windowEngine && app.me?.admin}<WindowSection drawn={windowEngine} />{/if}
 
   <section>
     <h2>{t('settings.page.replies.title')}</h2>
