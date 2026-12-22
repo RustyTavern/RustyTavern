@@ -65,7 +65,7 @@ Release builds are not code signed yet, so the operating system warns the first 
 
 ## Credits
 
-RustyTavern is inspired by [SillyTavern](https://github.com/SillyTavern/SillyTavern) and its extension community. The memory module is inspired by [MemoryBooks](https://github.com/aikohanasaki/SillyTavern-MemoryBooks) by Aiko Hanasaki. Other ideas and their sources are listed in `FEATURES.md`. No code from these projects is used.
+RustyTavern is inspired by [SillyTavern](https://github.com/SillyTavern/SillyTavern) and its extension community. The memory module is inspired by [MemoryBooks](https://github.com/aikohanasaki/SillyTavern-MemoryBooks) by Aiko Hanasaki. Other ideas and their sources are listed in `FEATURES.md`. No code from these projects is used. RustyTavern is an independent project and is not affiliated with or endorsed by SillyTavern.
 
 ## License
 
