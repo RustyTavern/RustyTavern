@@ -25,6 +25,7 @@ pub mod inspector;
 pub mod interop;
 pub mod jsonl;
 pub mod net;
+pub mod prompt;
 pub mod safemode;
 pub mod scripts;
 pub mod search;
