@@ -8,5 +8,8 @@
     "@semantic-release/release-notes-generator": "14.1.1",
     "conventional-changelog-conventionalcommits": "9.3.1",
     "semantic-release": "25.0.9"
+  },
+  "overrides": {
+    "@semantic-release/npm": "npm:@semantic-release/error@4.0.0"
   }
 }
