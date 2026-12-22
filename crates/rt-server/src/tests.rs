@@ -1229,6 +1229,7 @@ mod inbox;
 mod interop;
 mod jsonl;
 mod library;
+mod lore_entries;
 mod message_versions;
 mod presets;
 mod quick_replies;

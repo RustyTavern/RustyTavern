@@ -13,6 +13,7 @@
     character: 'admin.trash.kind.character',
     tag: 'admin.trash.kind.tag',
     lorebook: 'admin.trash.kind.lorebook',
+    lore_entry: 'admin.trash.kind.loreEntry',
     persona: 'admin.trash.kind.persona',
     preset: 'admin.trash.kind.preset',
     connection: 'admin.trash.kind.connection',

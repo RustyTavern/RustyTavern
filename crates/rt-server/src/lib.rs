@@ -345,6 +345,18 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/lorebooks/attachments", get(books::attachments))
         .route("/api/lorebooks/{id}/attach", post(books::attach))
+        .route(
+            "/api/lorebooks/{id}/entries/transfer",
+            post(books::transfer_entries),
+        )
+        .route(
+            "/api/lorebooks/{id}/entries/delete",
+            post(books::delete_entries),
+        )
+        .route(
+            "/api/lorebooks/entries/restore",
+            post(books::restore_entries),
+        )
         .route("/api/chats/{id}/lorebooks", get(books::chat_books))
         .route("/api/lorebooks/{id}", get(books::get_one))
         .route(

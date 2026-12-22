@@ -297,3 +297,69 @@ async fn rotating_snapshot_only_when_something_changed() {
     let snap = Connection::open(&plain).unwrap();
     assert_eq!(count(&snap, "SELECT count(*) FROM tags"), 2);
 }
+
+#[tokio::test]
+async fn purging_a_lorebook_takes_its_attachments_and_deleted_entries_with_it() {
+    use rt_core::settings::Scope;
+    use rt_store::books::{self, LinkMode};
+    use rt_store::lore_entries::{self, BookAt};
+
+    let w = world().await;
+    let (user, other, character) = (w.user, w.other, w.character);
+    let left = w
+        .store
+        .write(Durability::Full, move |tx| {
+            let data = serde_json::json!({"entries": {"0": {"uid": 0}, "1": {"uid": 1}}});
+            let book = books::create_book(tx, user, "Isles", Some(data))?.id;
+            books::set_link(
+                tx,
+                user,
+                book,
+                Scope::Character(character),
+                0,
+                LinkMode::On,
+                None,
+            )?;
+            let at = BookAt {
+                id: book,
+                base_rev: 1,
+            };
+            let gone = lore_entries::delete(tx, user, at, &["0".into()])?;
+            // Another account can neither see nor restore it.
+            assert!(trash::list(tx, other)?.is_empty());
+            assert!(matches!(
+                lore_entries::restore(tx, other, &gone.trash_ids),
+                Err(StoreError::NotFound(_))
+            ));
+            trash::delete(tx, user, Kind::Lorebook, book, gone.rev)?;
+            assert!(trash::purge(tx, user, Kind::Lorebook, book)?);
+            Ok(["lorebooks", "lorebook_links", "lore_entry_trash"]
+                .map(|t| count(tx, &format!("SELECT count(*) FROM {t}"))))
+        })
+        .await
+        .unwrap();
+    assert_eq!(left, [0; 3]);
+}
+
+#[tokio::test]
+async fn a_deleted_lore_entry_expires_with_the_rest_of_the_trash() {
+    use rt_store::books;
+    use rt_store::lore_entries::{self, BookAt};
+
+    let w = world().await;
+    let user = w.user;
+    let (kept, purged, entries) = w
+        .store
+        .write(Durability::Full, move |tx| {
+            let data = serde_json::json!({"entries": {"0": {"uid": 0}, "1": {"uid": 1}}});
+            let id = books::create_book(tx, user, "Isles", Some(data))?.id;
+            lore_entries::delete(tx, user, BookAt { id, base_rev: 1 }, &["0".into()])?;
+            let kept = trash::purge_expired(tx, trash::RETENTION_SECS)?.1;
+            tx.execute("UPDATE lore_entry_trash SET deleted_at = 1", [])?;
+            let purged = trash::purge_expired(tx, trash::RETENTION_SECS)?.1;
+            Ok((kept, purged, books::list_books(tx, user)?[0].entries))
+        })
+        .await
+        .unwrap();
+    assert_eq!((kept, purged, entries), (0, 1, 1));
+}
