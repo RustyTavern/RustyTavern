@@ -110,7 +110,15 @@ export class ChatState {
   async reload(): Promise<void> {
     this.loading = true;
     try {
-      const v = await http.get<ChatView>(`/api/chats/${this.id}` + qs({ limit: PAGE }));
+      let v: ChatView;
+      let before: number;
+      do {
+        before = this.rev;
+        v = await http.get<ChatView>(`/api/chats/${this.id}` + qs({ limit: PAGE }));
+        // An event overtook this answer. It is not sent again, so an older
+        // copy would drop its change from view (#621). A lower revision with
+        // no event in between is a server put back to a backup: take it.
+      } while (v.rev < this.rev && this.rev > before);
       this.applyView(v, 'replace');
       this.loaded = true;
       this.error = null;
@@ -127,6 +135,9 @@ export class ChatState {
     this.loadingOlder = true;
     try {
       const v = await http.get<ChatView>(`/api/chats/${this.id}` + qs({ limit: PAGE, before: first.id }));
+      // The path was replaced while this page was on its way; it may belong to
+      // another branch now.
+      if (this.messages[0]?.id !== first.id) return false;
       this.applyView(v, 'prepend');
       return v.messages.length > 0;
     } catch (e) {
@@ -138,25 +149,27 @@ export class ChatState {
   }
 
   private applyView(v: ChatView, mode: 'replace' | 'prepend'): void {
+    if (mode === 'prepend') {
+      // Older messages only. Taking the revision too would skip an event whose
+      // message this page does not hold (#623).
+      const have = new Set(this.messages.map((m) => m.id));
+      this.messages = [...v.messages.filter((m) => !have.has(m.id)), ...this.messages];
+      this.hasMore = v.has_more;
+      return;
+    }
     this.title = v.title;
     this.rev = v.rev;
     this.head = v.head_message_id;
     this.members = v.members;
     this.kind = v.kind === 'group' ? 'group' : 'solo';
     this.groupId = v.group_id ?? null;
-    if (mode === 'replace') {
-      // A reload can return the stored copy of a sent message before the stream
-      // event does, and the event is then dropped as stale (its rev is already
-      // known). Settle pending sends here too, or the message shows twice.
-      const had = new Set(this.messages.map((m) => m.id));
-      for (const m of v.messages) if (!had.has(m.id)) this.settlePending(m);
-      this.messages = v.messages;
-      this.hasMore = v.has_more;
-    } else {
-      const have = new Set(this.messages.map((m) => m.id));
-      this.messages = [...v.messages.filter((m) => !have.has(m.id)), ...this.messages];
-      this.hasMore = v.has_more;
-    }
+    // A reload can return the stored copy of a sent message before the stream
+    // event does, and the event is then dropped as stale (its rev is already
+    // known). Settle pending sends here too, or the message shows twice.
+    const had = new Set(this.messages.map((m) => m.id));
+    for (const m of v.messages) if (!had.has(m.id)) this.settlePending(m);
+    this.messages = v.messages;
+    this.hasMore = v.has_more;
   }
 
   /** A `chat` sync event for this chat. */
@@ -227,7 +240,9 @@ export class ChatState {
   }
 
   private applyChanged(c: Changed): void {
-    this.rev = Math.max(this.rev, c.chat_rev);
+    // A gap means another change's event is still on its way. Moving past it
+    // would drop that event as stale, so let the events close the gap (#623).
+    if (c.chat_rev === this.rev + 1) this.rev = c.chat_rev;
     if (this.messages.some((x) => x.id === c.message.id)) this.replaceMessage(c.message);
     else this.addMessage(c.message);
   }
