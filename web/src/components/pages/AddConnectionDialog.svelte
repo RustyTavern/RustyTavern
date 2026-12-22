@@ -28,7 +28,7 @@
   const caps = $derived(probed.caps);
 </script>
 
-<div class="modal" {@attach modal(onclose)} role="dialog" aria-modal="true" aria-labelledby="ac-title" aria-describedby="ac-next">
+<div class="modal" {@attach modal(onclose)} role="dialog" aria-modal="true" aria-labelledby="ac-title" aria-describedby={caps.kind === 'novelai' ? 'ac-warn ac-next' : 'ac-next'}>
   <form
     class="dialog"
     {@attach trapFocus(returnFocus)}
@@ -53,6 +53,7 @@
       <dd><code>{probed.base_url}</code></dd>
     </dl>
     {#if !caps.can_stream}<p class="muted small">{t('settings.connections.found.noStreaming')}</p>{/if}
+    {#if caps.kind === 'novelai'}<p id="ac-warn" class="warn small">{t('settings.connections.found.novelaiSummaries')}</p>{/if}
     <p id="ac-next" class="next">{t('settings.connections.found.notSaved')}</p>
 
     {#if canSwitchStyle(caps)}
@@ -93,6 +94,7 @@
   dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
   p { margin: 0; }
   .small { font-size: 12px; }
+  .warn { color: var(--warning, var(--danger)); }
   .check { display: flex; gap: 6px; align-items: flex-start; }
   .field { display: grid; gap: 2px; }
   .field input, .field :global(.select) { width: 100%; box-sizing: border-box; }
