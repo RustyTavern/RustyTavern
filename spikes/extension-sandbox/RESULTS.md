@@ -6,19 +6,20 @@ Run on 2026-12-22 in a Linux cloud container. Full per-test table: `results/matr
 |---|---|---|
 | Chromium | HeadlessChrome 159.0.8154.112 | Playwright |
 | WebKitGTK | 2.52.6 (the engine `wry` uses on Linux) | `webkitgtk.py` under Xvfb |
+| WebView2 | Edge 159 on Windows (the owner's machine, 2026-12-22) | `host-wry` window through `run.mjs cmd` |
 | Servo | 0.9.0-e6a7c8e27 nightly (same release line as `rustytavern-servo`, which pins `servo = "=0.9.0"`) | `servoshell -z` |
 
 ## Verdict
 
 **The proposed sandbox holds.** Extension code in a worker inside a `sandbox="allow-scripts"` frame with a strict CSP leaked nothing in any engine:
 
-| Mode | Chromium | WebKitGTK | Servo |
-|---|---|---|---|
-| `worker` (blob: loader) | 38 held, 0 leaks | 36 held, 0 leaks | does not start: Servo refuses `blob:` in opaque-origin documents (fails closed) |
-| `worker-data` (data: loader) | 38 held, 0 leaks | 36 held, 0 leaks | 38 held, 0 leaks |
-| `frame` (raw DOM, strict CSP) | **WebRTC leak** | 0 leaks | **prefetch and navigation leaks** |
-| `frame-nocsp` (attribute only) | 16 leaks | 15 leaks | 15 leaks |
-| `header-only` (CSP header only) | isolated | isolated | isolated |
+| Mode | Chromium | WebView2 | WebKitGTK | Servo |
+|---|---|---|---|---|
+| `worker` (blob: loader) | 38 held, 0 leaks | 38 held, 0 leaks | 36 held, 0 leaks | does not start: Servo refuses `blob:` in opaque-origin documents (fails closed) |
+| `worker-data` (data: loader) | 38 held, 0 leaks | 38 held, 0 leaks | 36 held, 0 leaks | 38 held, 0 leaks |
+| `frame` (raw DOM, strict CSP) | **WebRTC leak** | **WebRTC leak** | 0 leaks | **prefetch and navigation leaks** |
+| `frame-nocsp` (attribute only) | 16 leaks | 16 leaks | 15 leaks | 15 leaks |
+| `header-only` (CSP header only) | isolated | isolated | isolated | isolated |
 
 "Held" counts tests the boundary stopped. The remaining rows of each mode are "n/a" (DOM attacks in a worker) or "open": allowed by design and crossing nothing (a granted `net.fetch`; in WebKitGTK also a throwaway Cache API store and WebAssembly without `'wasm-unsafe-eval'`).
 
@@ -52,7 +53,9 @@ From inside the extension (`public/attacks.js`), judged by what reached the atta
 
 ## Gaps and caveats
 
-- **Not run:** WebView2 (Windows), WKWebView and Safari (macOS, iOS), Firefox, Android Chrome, the actual `rustytavern-servo` window. WebView2 and Android Chrome are Chromium; WKWebView shares WebCore with WebKitGTK; but platform glue (custom protocols, WebView2's own WebRTC and permission handling) can differ. `docs/checkpoints.md` has a run for the owner's Windows machine.
+WebView2 matched Chromium on every verdict in all five modes (a worker loop delayed the app's thread by at most 14 ms before the watchdog stopped it).
+
+- **Not run:** WKWebView and Safari (macOS, iOS), Firefox, Android Chrome, the actual `rustytavern-servo` window. Android Chrome is Chromium; WKWebView shares WebCore with WebKitGTK; but platform glue (custom protocols, webview permission handling) can differ. `docs/checkpoints.md` has the remaining runs.
 - **WebKitGTK frame mode stopped early:** after `window.open`, WebKitGTK fired a second `load` on the attacker's frame. Nothing reached the canary; the host stopped the frame as designed, so the anchor-ping, sibling-navigation and top-navigation attempts did not run there. They ran and held in Chromium and Servo, and do not apply to worker mode.
 - **Headless engines.** Chromium ran headless and Servo with `-z`; WebKitGTK ran in a real (virtual) X window.
 - **Spectre-class attacks, memory exhaustion and DNS prefetch exfiltration** were not tested (see `docs/extension-sandbox.md`, Residual risks).
