@@ -11,6 +11,14 @@ use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::error::{ApiError, ApiResult, ErrorCode};
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/search/messages", routing::get(messages))
+        .route("/api/search/status", routing::get(status))
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Params {
     pub q: String,

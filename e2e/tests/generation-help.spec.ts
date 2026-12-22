@@ -34,7 +34,7 @@ const FIELDS = [
   'Finish cut-off sentences', 'Finishing budget (tokens)',
 ];
 
-test('placeholders show real values, never the bare word default', async ({ page }) => {
+test('placeholders show real values, never the bare word default', { tag: '@phone' }, async ({ page }) => {
   await openPage(page);
   await expect(page.getByRole('spinbutton', { name: 'Reply length (tokens)' })).toHaveAttribute('placeholder', '300');
   await expect(page.getByRole('spinbutton', { name: 'Scan depth (messages)' })).toHaveAttribute('placeholder', '2');
@@ -44,14 +44,14 @@ test('placeholders show real values, never the bare word default', async ({ page
   }
 });
 
-test('every field has an info control', async ({ page }) => {
+test('every field has an info control', { tag: '@phone' }, async ({ page }) => {
   await openPage(page);
   for (const name of FIELDS) {
     await expect(page.getByRole('button', { name: `About ${name}`, exact: true }), name).toBeVisible();
   }
 });
 
-test('popover opens by click and keyboard, closes with Esc and outside tap', async ({ page }) => {
+test('popover opens by click and keyboard, closes with Esc and outside tap', { tag: '@phone' }, async ({ page }) => {
   await openPage(page);
   const btn = page.getByRole('button', { name: 'About Temperature', exact: true });
   await btn.click();

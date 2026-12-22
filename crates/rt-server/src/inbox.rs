@@ -27,6 +27,28 @@ use crate::characters::{ImportSource, MAX_CARD_BYTES, import_card};
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::sources::{download_new, existing, parse};
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/inbox", routing::get(list))
+        .route("/api/inbox/token", routing::post(new_inbox_token))
+}
+
+/// The routes the userscript calls with its inbox token.
+pub fn token_routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route(
+            "/api/inbox/add",
+            routing::post(add).layer(axum::extract::DefaultBodyLimit::max(
+                crate::characters::MAX_CARD_BYTES * 4 / 3 + 4096,
+            )),
+        )
+        .route("/api/inbox/items/{id}", routing::get(item))
+        .route("/api/inbox/have", routing::post(have))
+}
+
 pub const TOKEN_HEADER: &str = "x-rt-inbox-token";
 
 /// The user an inbox token belongs to, as [`CurrentUser`].

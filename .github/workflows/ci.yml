@@ -127,12 +127,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-  # Pull requests test on Linux only; the merge queue and main also test
-  # Windows and macOS, so nothing merges without all three (#499). macOS
-  # runners were often unavailable and cancelled pull request runs (#490).
-  # On a push to a release/<version>-<theme> branch they run but never fail
-  # the run (continue-on-error); the merge of that branch into main is where
-  # they gate.
+  # Pull requests test on Linux only; the merge queue adds Windows (#499).
+  # macOS runs after the merge, on main: GitHub often has no macOS runner to
+  # give, and a job that never starts fails the queue run and takes a good
+  # pull request out (#490).
+  # On a push to a release/<version>-<theme> branch Windows and macOS run but
+  # never fail the run (continue-on-error).
   # The three are separate jobs with the old matrix names because a job
   # skipped by its `if` reports success under its own name, which satisfies
   # the required check; a skipped matrix job would report as plain `test`
@@ -190,7 +190,7 @@ jobs:
 
   test-macos:
     name: test (macos-latest)
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'push'
     continue-on-error: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' }}
     runs-on: macos-latest
     env: *test-env

@@ -161,9 +161,9 @@ impl Server {
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> anyhow::Result<()> {
         crate::spawn_maintenance(self.state.clone());
-        crate::generate::spawn_engine(self.state.clone());
+        crate::engine::spawn(&self.state);
         crate::updates::spawn_watcher(self.state.clone());
-        crate::summary::spawn_auto(self.state.clone());
+        crate::engine::spawn_auto_summaries(&self.state);
         crate::inbox::spawn_importer(self.state.clone());
         crate::drop::spawn_watcher(self.state.clone());
         crate::jsonl::spawn_writer(self.state.clone());

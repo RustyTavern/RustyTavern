@@ -20,7 +20,7 @@ test.afterAll(async () => {
   cleanScratch();
 });
 
-test('a pick list opens, picks by click and by keyboard, and no native select is used', async ({ page }) => {
+test('a pick list opens, picks by click and by keyboard, and no native select is used', { tag: '@phone' }, async ({ page }) => {
   await page.goto(env.server.url);
   await page.getByRole('button', { name: 'Characters' }).first().click();
   const sort = page.getByRole('combobox', { name: 'Sort by' });

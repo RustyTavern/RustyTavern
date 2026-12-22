@@ -1,0 +1,422 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Running one job. A job is tied to nothing but its row: readers come and
+//! go, and only an explicit cancel stops it, which also tells the backend to
+//! stop.
+
+use std::time::Duration;
+
+use futures_util::StreamExt;
+use rt_core::settings::Scope;
+use rt_store::generations::{self as gens, End, GenKind, GenView};
+use rt_store::{Durability, StoreError, settings};
+use serde_json::{Value, json};
+use tokio::sync::watch;
+
+use crate::prompt::{Job, prepare, setting};
+use crate::queue::Stop;
+use crate::{Engine, JobError};
+
+/// How often streamed text is written to the database.
+pub const FLUSH_EVERY: Duration = Duration::from_millis(250);
+/// Flush sooner when this much new text has arrived.
+pub const FLUSH_BYTES: usize = 2048;
+/// A job that has not produced a token for this long is ended with an error.
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+/// A reply longer than this is cut off.
+pub const MAX_OUTPUT_BYTES: usize = 512 * 1024;
+
+pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<Stop>) {
+    let id = g.id;
+    // Jobs queued before GEN-07 have no record of their connection.
+    let choice = crate::connection::from_request(&g.request);
+    let failed = |msg: String| match &choice {
+        Some(c) => c.explain(&format!("failed: {msg}")),
+        None => msg,
+    };
+    let prepared = if g.kind == GenKind::Summary {
+        crate::summary::prepare(engine, &g).await
+    } else {
+        prepare(engine, &g).await
+    };
+    let job = match prepared {
+        Ok(j) => j,
+        Err(e) => {
+            tracing::warn!(error = %e, id, "could not prepare generation");
+            let msg = match (&choice, &e) {
+                (Some(c), JobError::Store(StoreError::NotFound(what)))
+                    if what.starts_with("Connection") =>
+                {
+                    c.explain("was deleted while this reply waited.")
+                }
+                _ => e.message(),
+            };
+            end(engine, id, End::Error, "", Some(&msg)).await;
+            return;
+        }
+    };
+    let tokens = job.prompt_tokens as i64;
+    let lore = job.lore.clone();
+    // Variables that macros changed are kept for the next prompt. The
+    // inspector builds prompts too but never saves these.
+    if job.built.vars.is_some() || job.built.globals.is_some() {
+        let (vars, globals, uid, chat) = (
+            job.built.vars.clone(),
+            job.built.globals.clone(),
+            g.user_id,
+            g.chat_id,
+        );
+        let saved = engine
+            .store
+            .write(Durability::Normal, move |tx| {
+                if let Some(v) = vars {
+                    settings::set_latest(tx, uid, Scope::Chat(chat), "variables", &json!(v))?;
+                }
+                if let Some(v) = globals {
+                    settings::set_latest(tx, uid, Scope::User, "global_variables", &json!(v))?;
+                }
+                Ok(())
+            })
+            .await;
+        if let Err(e) = saved {
+            tracing::warn!(error = %e, id, "could not save macro variables");
+        }
+    }
+    // The request is stored in the write that marks the job running, so
+    // the inspector can show what was sent even after a crash mid-reply.
+    let sent_view = job.sent(g.connection_id);
+    let sent = serde_json::to_vec(&sent_view).unwrap_or_default();
+    let range = job.summary;
+    match engine
+        .store
+        .write(Durability::Full, move |tx| {
+            let started = gens::start(tx, id, Some(tokens), lore.as_deref())?;
+            if started && !sent.is_empty() {
+                gens::save_request(tx, id, &sent)?;
+            }
+            if let (true, Some(r)) = (started, range) {
+                gens::set_summary_range(tx, id, r.to, r.left, r.rev)?;
+            }
+            Ok(started)
+        })
+        .await
+    {
+        Ok(true) => engine.host.notify(g.user_id),
+        Ok(false) => return,
+        Err(e) => {
+            tracing::error!(error = %e, id, "could not start generation");
+            return;
+        }
+    }
+    let stream = match rt_gen::stream(&job.target, job.kind, &job.request).await {
+        Ok(s) => s,
+        Err(e) => {
+            let msg = failed(JobError::from(e).message());
+            end(engine, id, End::Error, "", Some(&msg)).await;
+            return;
+        }
+    };
+    let mut output = String::new();
+    let mut flushed = 0usize;
+    let (pumped, _) = pump(
+        engine,
+        &g,
+        &job,
+        stream,
+        &mut stop,
+        &mut output,
+        &mut flushed,
+        None,
+    )
+    .await;
+    if matches!(pumped, Pumped::Stopped(Stop::Yield)) {
+        match engine
+            .store
+            .write(Durability::Full, move |tx| gens::requeue(tx, id))
+            .await
+        {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(e) => tracing::warn!(error = %e, id, "could not put the job back in the queue"),
+        }
+    }
+    let mut outcome: (End, Option<String>) = match pumped {
+        Pumped::Ended(_) | Pumped::Full | Pumped::Sentence => (End::Done, None),
+        Pumped::Stopped(_) => (End::Cancelled, None),
+        Pumped::Error(ref e) => (End::Error, Some(failed(e.clone()))),
+    };
+    if let Pumped::Ended(Some(rt_gen::Finish::Length)) = pumped
+        && let Some(budget) = finish_budget(&g, &job, &output)
+    {
+        outcome = finish_sentence(
+            engine,
+            &g,
+            &job,
+            budget,
+            &mut stop,
+            &mut output,
+            &mut flushed,
+        )
+        .await
+        .map_or(outcome, |(end, err)| (end, err.map(&failed)));
+    }
+    let mut text = tidy(&g, &output);
+    // Output scripts change the stored reply, so they run on the final
+    // text before it is saved (PRM-07). An impersonated reply is the
+    // user's words, so input scripts run on it instead.
+    let target = if g.kind == GenKind::Impersonate {
+        rt_prompt::scripts::Target::Input
+    } else {
+        rt_prompt::scripts::Target::Output
+    };
+    let stage = rt_prompt::scripts::Stage::Stored;
+    if !text.is_empty() && job.scripts.iter().any(|k| k.script.runs(target, stage)) {
+        let scripts = job.scripts.clone();
+        let raw = text.clone();
+        if let Ok(out) = tokio::task::spawn_blocking(move || {
+            rt_prompt::scripts::run(
+                &scripts,
+                target,
+                stage,
+                &raw,
+                &rt_prompt::scripts::Budget::default(),
+            )
+        })
+        .await
+        {
+            text = out.text;
+            if !out.skipped.is_empty() {
+                crate::scripts::log_skipped(&out.skipped, "output");
+                // The inspector shows which scripts were stopped.
+                let mut s = sent_view;
+                s.regex_skipped.extend(out.skipped);
+                if let Ok(bytes) = serde_json::to_vec(&s) {
+                    let saved = engine
+                        .store
+                        .write(Durability::Normal, move |tx| {
+                            gens::save_request(tx, id, &bytes)
+                        })
+                        .await;
+                    if let Err(e) = saved {
+                        tracing::warn!(error = %e, id, "could not record skipped regex scripts");
+                    }
+                }
+            }
+        }
+    }
+    end(engine, id, outcome.0, &text, outcome.1.as_deref()).await;
+}
+
+/// How a stream of tokens ended.
+enum Pumped {
+    /// The backend closed the stream, saying why when it does.
+    Ended(Option<rt_gen::Finish>),
+    /// The reply reached [`MAX_OUTPUT_BYTES`].
+    Full,
+    /// Stopped at the first sentence end (only when asked to look).
+    Sentence,
+    /// Cancelled, or asked to step aside for a reply.
+    Stopped(Stop),
+    Error(String),
+}
+
+/// Reads `stream` into `output`, saving it every [`FLUSH_EVERY`]. With
+/// `sentence_from`, stops at the first sentence end after that byte offset,
+/// drops what came after it and tells the backend to stop. Also returns how
+/// many text pieces arrived, about one token each.
+#[allow(clippy::too_many_arguments)]
+async fn pump(
+    engine: &Engine,
+    g: &GenView,
+    job: &Job,
+    mut stream: rt_gen::TokenStream,
+    stop: &mut watch::Receiver<Stop>,
+    output: &mut String,
+    flushed: &mut usize,
+    sentence_from: Option<usize>,
+) -> (Pumped, u32) {
+    let abort = || {
+        // KoboldCpp keeps generating after the client goes away, so tell
+        // it to stop; the text so far is kept.
+        let target = job.target.clone();
+        let key = job.request.key.clone();
+        let kind = job.kind;
+        tokio::spawn(async move {
+            if let Err(e) = rt_gen::abort(&target, kind, &key).await {
+                tracing::warn!(error = %e, "backend abort failed");
+            }
+        });
+    };
+    let mut finish = None;
+    let mut pieces = 0u32;
+    let mut tick = tokio::time::interval(FLUSH_EVERY);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let idle = tokio::time::sleep(IDLE_TIMEOUT);
+    tokio::pin!(idle);
+    let pumped = loop {
+        tokio::select! {
+            _ = stop.changed() => {
+                abort();
+                break Pumped::Stopped(*stop.borrow());
+            }
+            item = stream.next() => match item {
+                Some(Ok(rt_gen::Chunk::Text(t))) => {
+                    output.push_str(&t);
+                    pieces += 1;
+                    idle.as_mut().reset(tokio::time::Instant::now() + IDLE_TIMEOUT);
+                    if let Some(from) = sentence_from
+                        && let Some(end) = output
+                            .get(from..)
+                            .and_then(rt_prompt::finish::first_end)
+                    {
+                        output.truncate(from + end);
+                        abort();
+                        break Pumped::Sentence;
+                    }
+                    if output.len() >= MAX_OUTPUT_BYTES {
+                        break Pumped::Full;
+                    }
+                    if output.len() - *flushed >= FLUSH_BYTES {
+                        flush(engine, g, output).await;
+                        *flushed = output.len();
+                    }
+                }
+                Some(Ok(rt_gen::Chunk::Finish(f))) => finish = Some(f),
+                Some(Err(e)) => break Pumped::Error(JobError::from(e).message()),
+                None => break Pumped::Ended(finish),
+            },
+            _ = tick.tick() => {
+                if output.len() > *flushed {
+                    flush(engine, g, output).await;
+                    *flushed = output.len();
+                }
+            }
+            _ = &mut idle => {
+                break Pumped::Error(format!(
+                    "The backend sent nothing for {} seconds, so the reply was stopped. Check that the backend is still running.",
+                    IDLE_TIMEOUT.as_secs()
+                ));
+            }
+        }
+    };
+    (pumped, pieces)
+}
+
+/// The token budget for finishing a cut-off reply, or `None` when it
+/// should not run: the setting is off, the job writes no chat reply, the
+/// backend takes messages (so it cannot continue from a partial reply in
+/// the same prompt), or the reply is empty or already ends a sentence.
+fn finish_budget(g: &GenView, job: &Job, output: &str) -> Option<u32> {
+    let on = setting(&g.request, "finish_sentences").and_then(Value::as_bool) == Some(true);
+    let kinds = matches!(g.kind, GenKind::New | GenKind::Swipe | GenKind::Continue);
+    let text = format!("{}{}", g.prefix, output);
+    (on && kinds
+        && !job.kind.is_chat()
+        && !output.trim().is_empty()
+        && !rt_prompt::finish::ends_sentence(&text)
+        && output.len() < MAX_OUTPUT_BYTES)
+        .then(|| {
+            rt_prompt::finish::budget(
+                setting(&g.request, "finish_sentences_tokens").and_then(Value::as_u64),
+            )
+        })
+}
+
+/// Finishes a reply the token limit cut off (#491): sends the same prompt
+/// with the partial reply after it, so the backend's prompt cache holds
+/// all but the new tokens, and streams into the same message until the
+/// first sentence ends or `budget` runs out. Returns the job's new end, or
+/// `None` to keep the first one.
+async fn finish_sentence(
+    engine: &Engine,
+    g: &GenView,
+    job: &Job,
+    budget: u32,
+    stop: &mut watch::Receiver<Stop>,
+    output: &mut String,
+    flushed: &mut usize,
+) -> Option<(End, Option<String>)> {
+    let mut request = job.request.clone();
+    request.prompt = rt_prompt::finish::continuation_prompt(&job.request.prompt, output);
+    request.max_tokens = budget;
+    let record = |tokens: u32, finish: &str| gens::AutoFinish {
+        budget,
+        tokens,
+        finish: finish.to_string(),
+    };
+    // Recorded before it starts, so the inspector shows a continuation that
+    // a crash cut short.
+    save_auto_finish(engine, g.id, record(0, "running")).await;
+    let stream = match rt_gen::stream(&job.target, job.kind, &request).await {
+        Ok(s) => s,
+        Err(e) => {
+            // The reply itself is fine; only the extra sentence failed.
+            tracing::warn!(error = %e, id = g.id, "could not finish the cut-off sentence");
+            save_auto_finish(engine, g.id, record(0, "error")).await;
+            return None;
+        }
+    };
+    let from = output.len();
+    let (pumped, n) = pump(engine, g, job, stream, stop, output, flushed, Some(from)).await;
+    let (finish, end) = match &pumped {
+        Pumped::Sentence => ("sentence", None),
+        Pumped::Ended(Some(rt_gen::Finish::Length)) => ("length", None),
+        Pumped::Ended(Some(rt_gen::Finish::Stop)) | Pumped::Ended(None) => ("stop", None),
+        Pumped::Ended(Some(rt_gen::Finish::Other)) => ("other", None),
+        Pumped::Full => ("length", None),
+        Pumped::Stopped(_) => ("cancelled", Some((End::Cancelled, None))),
+        Pumped::Error(e) => {
+            tracing::warn!(error = %e, id = g.id, "finishing the cut-off sentence failed");
+            ("error", None)
+        }
+    };
+    save_auto_finish(engine, g.id, record(n, finish)).await;
+    end
+}
+
+async fn save_auto_finish(engine: &Engine, id: i64, a: gens::AutoFinish) {
+    let saved = engine
+        .store
+        .write(Durability::Normal, move |tx| {
+            gens::set_auto_finish(tx, id, &a)
+        })
+        .await;
+    if let Err(e) = saved {
+        tracing::warn!(error = %e, id, "could not record the sentence finish");
+    }
+}
+
+/// Removes what models often add around a reply: leading space, a repeated
+/// `Name:` and trailing whitespace. A continuation keeps its leading space.
+fn tidy(g: &GenView, output: &str) -> String {
+    let mut text = output.trim_end().to_string();
+    if g.kind != GenKind::Continue {
+        text = text.trim_start().to_string();
+    }
+    text
+}
+
+async fn flush(engine: &Engine, g: &GenView, output: &str) {
+    let (id, out) = (g.id, output.to_string());
+    match engine
+        .store
+        .write(Durability::Normal, move |tx| gens::flush(tx, id, &out))
+        .await
+    {
+        Ok(()) => engine.host.notify(g.user_id),
+        Err(e) => tracing::warn!(error = %e, id, "could not save streamed text"),
+    }
+}
+
+async fn end(engine: &Engine, id: i64, how: End, output: &str, error: Option<&str>) {
+    let (out, err) = (output.to_string(), error.map(str::to_string));
+    if let Err(e) = engine
+        .store
+        .write(Durability::Full, move |tx| {
+            gens::finish(tx, id, how, &out, err.as_deref())
+        })
+        .await
+    {
+        tracing::error!(error = %e, id, "could not finish generation");
+    }
+}

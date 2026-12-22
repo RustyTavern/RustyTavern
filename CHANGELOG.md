@@ -6,6 +6,8 @@ GitHub release notes list every merged pull request, grouped by label (`.github/
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Added
 
 - Import SillyTavern chat summaries.
@@ -26,6 +28,20 @@ GitHub release notes list every merged pull request, grouped by label (`.github/
 
 - Copying a group chat no longer brings back members who left.
 - The prompt preview in a group chat follows the picked speaker.
+
+### Features
+
+* add AUR package for the Linux release ([#535](https://github.com/RustyTavern/RustyTavern/issues/535)) ([7938d71](https://github.com/RustyTavern/RustyTavern/commit/7938d712f86c74d2ca830bbe259b6718ce1ecf748c7daea9ee6796b4fd958c3e))
+* **brand:** use the talking tankard logo for favicon, app icons and desktop icon ([#554](https://github.com/RustyTavern/RustyTavern/issues/554)) ([18dc40c](https://github.com/RustyTavern/RustyTavern/commit/18dc40ce181f374a139682c44d8a33b61da5b7ca010a292231e9e6ed7b327fdf))
+* finish cut-off replies, explain generation settings and shrink backups ([#540](https://github.com/RustyTavern/RustyTavern/issues/540)) ([38c160d](https://github.com/RustyTavern/RustyTavern/commit/38c160dd8514cbaba74a43dd065d4ce07c1d309e449596b9065a0772e6061b60)), closes [#235](https://github.com/RustyTavern/RustyTavern/issues/235) [#426](https://github.com/RustyTavern/RustyTavern/issues/426) [#65](https://github.com/RustyTavern/RustyTavern/issues/65) [#489](https://github.com/RustyTavern/RustyTavern/issues/489) [#491](https://github.com/RustyTavern/RustyTavern/issues/491) [#533](https://github.com/RustyTavern/RustyTavern/issues/533) [#524](https://github.com/RustyTavern/RustyTavern/issues/524) [#514](https://github.com/RustyTavern/RustyTavern/issues/514) [#515](https://github.com/RustyTavern/RustyTavern/issues/515) [#516](https://github.com/RustyTavern/RustyTavern/issues/516) [#235](https://github.com/RustyTavern/RustyTavern/issues/235) [#426](https://github.com/RustyTavern/RustyTavern/issues/426) [#65](https://github.com/RustyTavern/RustyTavern/issues/65) [#489](https://github.com/RustyTavern/RustyTavern/issues/489) [#514](https://github.com/RustyTavern/RustyTavern/issues/514) [#515](https://github.com/RustyTavern/RustyTavern/issues/515) [#516](https://github.com/RustyTavern/RustyTavern/issues/516) [#524](https://github.com/RustyTavern/RustyTavern/issues/524)
+* group members know only what they saw, message edit history, and send without reply ([#534](https://github.com/RustyTavern/RustyTavern/issues/534)) ([d41037e](https://github.com/RustyTavern/RustyTavern/commit/d41037e3de7d1036c045c968effa36d2a9c75866cdc7b3bff7d42743f3a21f1b)), closes [#503](https://github.com/RustyTavern/RustyTavern/issues/503) [#504](https://github.com/RustyTavern/RustyTavern/issues/504) [#505](https://github.com/RustyTavern/RustyTavern/issues/505) [#506](https://github.com/RustyTavern/RustyTavern/issues/506) [#528](https://github.com/RustyTavern/RustyTavern/issues/528) [#522](https://github.com/RustyTavern/RustyTavern/issues/522) [#523](https://github.com/RustyTavern/RustyTavern/issues/523) [#525](https://github.com/RustyTavern/RustyTavern/issues/525) [#529](https://github.com/RustyTavern/RustyTavern/issues/529) [#521](https://github.com/RustyTavern/RustyTavern/issues/521) [#503](https://github.com/RustyTavern/RustyTavern/issues/503) [#506](https://github.com/RustyTavern/RustyTavern/issues/506) [#522](https://github.com/RustyTavern/RustyTavern/issues/522) [#523](https://github.com/RustyTavern/RustyTavern/issues/523) [#525](https://github.com/RustyTavern/RustyTavern/issues/525)
+* **scripts:** add scripts/update to fetch, check out and rebuild ([#559](https://github.com/RustyTavern/RustyTavern/issues/559)) ([878be9e](https://github.com/RustyTavern/RustyTavern/commit/878be9e2a7c48a94997c9d8204b73f05b7f84f3d74946bee7ec9942ed9aa3762))
+
+### Bug Fixes
+
+* **chat:** show group member changes right away ([#549](https://github.com/RustyTavern/RustyTavern/issues/549)) ([0817776](https://github.com/RustyTavern/RustyTavern/commit/081777667885c85b2afd8174d89a84af4e94aea51af0cee11b1d492f13cb7ba0)), closes [#541](https://github.com/RustyTavern/RustyTavern/issues/541)
+* **desktop:** build the Servo window again and drop its flagged cookie version ([#569](https://github.com/RustyTavern/RustyTavern/issues/569)) ([2b32729](https://github.com/RustyTavern/RustyTavern/commit/2b3272903305052a400ec46ceffbfb51a5d2530db23777adb4be7b44cc9d2ad6)), closes [#429](https://github.com/RustyTavern/RustyTavern/issues/429) [#567](https://github.com/RustyTavern/RustyTavern/issues/567) [#567](https://github.com/RustyTavern/RustyTavern/issues/567)
+* **server:** refuse requests for other host names when listening on localhost only ([#556](https://github.com/RustyTavern/RustyTavern/issues/556)) ([f7141a4](https://github.com/RustyTavern/RustyTavern/commit/f7141a4ea0fb3888723094178000bf944d4dbd74ff2da5a08506fc4c7b06a0e0)), closes [#120](https://github.com/RustyTavern/RustyTavern/issues/120)
 
 ## [0.1.1] - 2026-12-21
 
