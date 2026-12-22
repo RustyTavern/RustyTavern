@@ -28,7 +28,7 @@ async function openChat(page: Page): Promise<void> {
   await page.locator('.list .row').first().click();
 }
 
-test('the message box opens full screen with its text and closes again', async ({ page }) => {
+test('the message box opens full screen with its text and closes again', { tag: '@phone' }, async ({ page }) => {
   await openChat(page);
   const pane = page.locator('.pane:not(.hidden)');
   const box = pane.locator('textarea[aria-label="Message"]');

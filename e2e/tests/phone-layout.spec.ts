@@ -32,7 +32,7 @@ test.afterAll(async () => {
   cleanScratch();
 });
 
-test('the chat lorebook dialog fits the screen', async ({ page }) => {
+test('the chat lorebook dialog fits the screen', { tag: '@phone' }, async ({ page }) => {
   await page.goto(`${env.server.url}/#/chat/${chatId}`);
   await page.getByRole('button', { name: 'Chat menu' }).click();
   await page.getByRole('menuitem', { name: 'Lorebooks…' }).click();
@@ -50,7 +50,7 @@ test('the chat lorebook dialog fits the screen', async ({ page }) => {
   expect(select.x + select.width).toBeLessThanOrEqual(box!.x + box!.width);
 });
 
-test('the library tag row is capped on a phone and expands on tap', async ({ page }, info) => {
+test('the library tag row is capped on a phone and expands on tap', { tag: '@phone' }, async ({ page }, info) => {
   test.skip(info.project.name !== 'phone', 'the cap is phone only');
   await page.goto(env.server.url);
   await page.getByRole('button', { name: 'Characters', exact: true }).first().click();
@@ -65,7 +65,7 @@ test('the library tag row is capped on a phone and expands on tap', async ({ pag
   await expect(tags.locator('.chip')).toHaveCount(6);
 });
 
-test('alternate greetings span the width of the other fields', async ({ page }) => {
+test('alternate greetings span the width of the other fields', { tag: '@phone' }, async ({ page }) => {
   await page.goto(env.server.url);
   await page.getByRole('button', { name: 'Characters', exact: true }).first().click();
   await page.getByRole('button', { name: 'Open Seed 000' }).click();

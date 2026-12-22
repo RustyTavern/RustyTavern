@@ -21,6 +21,12 @@ use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::error::ApiResult;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new().route("/api/chats/{id}/connection", routing::get(get))
+}
+
 /// Where the chosen connection or preset came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

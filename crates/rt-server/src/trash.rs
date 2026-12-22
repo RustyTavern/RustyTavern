@@ -16,6 +16,16 @@ use crate::auth::CurrentUser;
 use crate::error::ApiResult;
 use crate::settings::device;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/trash", routing::get(list))
+        .route("/api/trash/delete", routing::post(delete))
+        .route("/api/trash/restore", routing::post(restore))
+        .route("/api/trash/purge", routing::post(purge))
+}
+
 /// `GET /api/trash`
 pub async fn list(
     State(state): State<AppState>,

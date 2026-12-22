@@ -38,6 +38,29 @@ use crate::chats::op;
 use crate::error::{ApiError, ApiResult};
 use crate::generate::{DEFAULT_CONTEXT, Job, SummaryRange, format_from, setting, snapshot};
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/chats/{id}/summary", routing::get(get).post(save))
+        .route("/api/chats/{id}/summary/versions", routing::get(versions))
+        .route("/api/chats/{id}/summary/clear", routing::post(clear))
+        .route("/api/chats/{id}/summary/restore", routing::post(restore))
+        .route("/api/chats/{id}/summary/generate", routing::post(generate))
+        .route(
+            "/api/chats/{id}/summary/draft",
+            routing::get(draft).post(edit_draft),
+        )
+        .route(
+            "/api/chats/{id}/summary/draft/accept",
+            routing::post(accept_draft),
+        )
+        .route(
+            "/api/chats/{id}/summary/draft/discard",
+            routing::post(discard_draft),
+        )
+}
+
 type User = axum::Extension<CurrentUser>;
 
 #[derive(Debug, Serialize)]

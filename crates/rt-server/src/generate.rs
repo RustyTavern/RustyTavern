@@ -34,6 +34,20 @@ use crate::chats::op;
 use crate::error::{ApiError, ApiResult};
 use crate::inspector::Sent;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/messages/{id}/lore", routing::get(message_lore))
+        .route("/api/chats/{id}/generate", routing::post(generate))
+        .route("/api/chats/{id}/prompt", routing::post(preview))
+        .route("/api/formats", routing::get(formats))
+        .route("/api/generations", routing::get(queue))
+        .route("/api/generations/{id}", routing::get(get_one))
+        .route("/api/generations/{id}/cancel", routing::post(cancel))
+        .route("/api/generations/{id}/move", routing::post(reorder))
+}
+
 /// How often streamed text is written to the database.
 pub const FLUSH_EVERY: Duration = Duration::from_millis(250);
 /// Flush sooner when this much new text has arrived.
