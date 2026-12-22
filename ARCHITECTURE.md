@@ -319,7 +319,7 @@ A script served from the app's own address can do anything the signed-in user ca
 | Trusted UI (an admin turns it on) | The app page | Everything the user can |
 | Server | WASM in wasmtime, with time and memory limits | Declared network hosts, its storage, granted data |
 
-- The sandbox is not yet proven. The first task of EXT-01 shows it holds in Chromium, the Windows webview, WebKit and Servo.
+- The sandbox is proven in Chromium, WebKitGTK and Servo (spike, `spikes/extension-sandbox/RESULTS.md`); the Windows webview and Safari are owner checkpoints. **Proposed** (`docs/extension-sandbox.md`): extension code runs in a worker inside the sandboxed frame, never in the frame's document, because a frame that owns a DOM can still reach the network (WebRTC in Chromium, prefetch and navigation in Servo). So the raw-DOM escape hatch of section 10.2 is for trusted extensions only. Calls go over a private message port with the protocol and permissions in that document, and the server checks grants again.
 - An admin installs extensions; each user turns them on and grants access.
 - The SDK ships as 0.x in 0.3 and may break until the card creator has proved it.
 - The catalog is a reviewed index file in a RustyTavern org repository, plus install by URL.

@@ -1,0 +1,149 @@
+# UI extension sandbox
+
+**Status: Proposed** (EXT-01, #120). Not final until the owner approves it; see `ARCHITECTURE.md` section 10.4. The evidence is the spike in `spikes/extension-sandbox/` (results in its `RESULTS.md`).
+
+This page covers sandboxed UI extensions only: TypeScript that an admin installs and a user turns on. Trusted UI extensions (run in the app page, admin switch) and WASM server extensions have their own rules.
+
+## Verdict
+
+- **The proposed sandbox held in every test, in every engine that could run it.** No leak in about 40 applicable attacks per engine in Chromium 159, WebKitGTK 2.52 and Servo 0.9.0: no network request reached the attacker's server, no app data was read, no write was applied, the host protocol refused every forged or out-of-grant call, and a looping extension never blocked the app.
+- **A sandboxed frame that owns a DOM (the "raw HTML" escape hatch) cannot be kept off the network.** Chromium sends WebRTC STUN packets to any host despite the CSP; Servo lets `<link rel=prefetch>` through and lets the frame navigate itself to any site. Recommendation: no DOM escape hatch for sandboxed extensions in 0.3. Extensions that need their own DOM run as trusted extensions.
+- **Not tested here:** WebView2 (Windows), WKWebView and Safari (macOS, iOS), Firefox, Android Chrome. WebView2 and Android Chrome share Chromium's engine and WKWebView shares WebCore with WebKitGTK, so the results are likely to carry over, but not proven. `docs/checkpoints.md` has the run for the owner's Windows machine.
+
+## Threat model
+
+### What is protected
+
+| Asset | Where it lives |
+|---|---|
+| Chats, characters, personas, lorebooks, settings | Server; the app page holds what is on screen |
+| Session cookie | Browser, `HttpOnly`, `SameSite=Lax` |
+| Connection API keys | Server only |
+| Other accounts' data (multi-user) | Server, per-user checks |
+| Actions that cost or destroy: generation, delete, import, settings | Server API |
+| The user's own network (router, NAS, local model servers) | Reachable from the server and from the browser |
+| The device: CPU, memory, the app staying responsive | Browser |
+
+### Who attacks
+
+| | Attacker | Example |
+|---|---|---|
+| A1 | A malicious extension, or a good one after a malicious update or catalog entry | Reads chats and sends them to its own server |
+| A2 | Content that reaches a buggy extension | A card field that a careless extension renders as HTML |
+| A3 | A website the user visits while RustyTavern runs | Cross-site requests, DNS rebinding to 127.0.0.1 |
+| A4 | Another extension | Reads what a second extension was granted |
+| A5 | Another account on the same server | Uses an extension to reach someone else's data |
+
+Out of scope: trusted extensions (they have the user's full power by definition), a malicious admin, a compromised browser or OS, and speculative-execution side channels (see Residual risks).
+
+### Goals
+
+- **G1** An extension reaches app data only through host calls it was granted.
+- **G2** No network except the server's proxy, to granted hosts.
+- **G3** No access to the app's DOM, storage, cookies or session.
+- **G4** No impersonating the app or another extension: extension text is never markup, and every extension surface is labelled.
+- **G5** No freezing or crashing the app; the host can always stop an extension.
+- **G6** No talking to other extensions except through the host.
+- **G7** Grants are enforced by the server too, so a host bug does not open them.
+- **G8** Each boundary has two independent layers where browsers allow it, so one engine bug is not enough.
+
+## Design
+
+### Layers
+
+| Layer | What it stops | Proven by |
+|---|---|---|
+| `<iframe sandbox="allow-scripts">`, never `allow-same-origin` | Opaque origin: no app DOM, cookies, storage, service workers; app API responses unreadable (CORS) | `frame-nocsp` mode: app data held even with no CSP |
+| `Content-Security-Policy: sandbox allow-scripts` header on the frame | Same opaque origin when the frame URL is opened without the attribute | `header-only` mode |
+| Frame CSP: `default-src 'none'`, `connect-src 'none'` and every other fetch directive `'none'` | All network from the frame and its workers | `frame-nocsp` leaks everything this layer blocks |
+| Code runs in a dedicated worker, not the frame document | No DOM, so no navigation, no WebRTC, no prefetch, no DOM-only exits; runs off the app's thread | `worker` vs `frame` modes |
+| Host on a private `MessagePort` per extension | Forged messages from other frames, sibling hijacks | `proto.*` tests |
+| Server re-checks grants on `/api/ext/{id}/...` | Host bugs | Spike server; to build in 0.3 |
+| App CSP `frame-src 'self'` (already `default-src 'self'`) | A frame navigating itself to another site, in Chromium and WebKit | `nav.self-location` |
+
+### The frame
+
+- Served by the server at `/ext/{id}/frame` (spike: `/ext-frame`), never `srcdoc` (a `srcdoc` document inherits the app's policy, not its own).
+- Response headers:
+
+  ```
+  Content-Security-Policy: sandbox allow-scripts; default-src 'none';
+    script-src 'nonce-<fresh per response>' blob: data:; worker-src blob: data:; child-src blob: data:;
+    connect-src 'none'; img-src 'none'; style-src 'none'; font-src 'none'; media-src 'none';
+    frame-src 'none'; object-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none';
+    frame-ancestors <the app's origin, spelled out>
+  ```
+
+  No `'unsafe-eval'`, no `'wasm-unsafe-eval'`. An extension that needs either asks for it as a permission later; it does not weaken the network boundary, but it is off until a real extension needs it.
+- `frame-ancestors` names the origin (scheme, host, port from the request) instead of `'self'`: Servo 0.9 compares `'self'` with the frame's opaque origin and refuses every parent.
+- The iframe gets `sandbox="allow-scripts"` and nothing else: never `allow-same-origin`, `allow-popups`, `allow-popups-to-escape-sandbox`, `allow-top-navigation*`, `allow-forms`, `allow-modals`, `allow-downloads`, `allow-storage-access-by-user-activation`. It is `hidden`; the host draws all UI.
+- The only script in the frame is the bootstrap, inlined with the nonce. It accepts exactly one `rt-init` message, and only when `event.source === window.parent` (every opaque origin serializes to `"null"`, so the origin proves nothing). It starts the extension in a worker from a `blob:` URL, or a `data:` URL where `blob:` fails (Servo 0.9 refuses `blob:` in opaque-origin documents). Both inherit the frame's CSP, which the spike checked in all three engines. The port moves to the worker only after the worker's first message, so a failed loader cannot strand it.
+- The host, not the frame, fetches the extension's bundle from the server and checks it against the installed hash before sending it in `rt-init`.
+
+### The host
+
+- One `MessageChannel` per extension. `postMessage(init, '*', [port])` is the only window message the host sends; `'*'` is unavoidable for an opaque origin and safe because the message carries only the extension's own public code. The host never listens for window messages.
+- If the frame fires `load` a second time, the document the host started is gone (it navigated). The host stops the extension.
+- Stopping removes the iframe, which ends the frame and all its workers.
+- Watchdog: `rt-ping` every 500 ms; no `pong` for 3 s stops the extension. A `for(;;){}` in the worker was stopped in 3.0 s in every engine, with at most 4 ms of delay on the app's thread.
+
+## Message protocol (v0)
+
+All messages are structured-clone data on the extension's port. JSON-compatible values only; the host rejects anything else.
+
+| Direction | Shape | Meaning |
+|---|---|---|
+| ext to host | `{ id, m, p }` | Call method `m` with params `p`. `id` is an integer from 1 to 2^31, unique among the extension's open calls. |
+| host to ext | `{ id, ok: true, r }` | Result |
+| host to ext | `{ id, ok: false, e: { code, message } }` | Error |
+| host to ext | `{ ev, d }` | Event (`chat.message`, `settings.changed` and so on) |
+| host to ext | `{ ev: 'rt-ping', d: n }` | Watchdog; the SDK answers `{ pong: n }` |
+
+Error codes: `bad_request` (unknown field), `unknown_method`, `bad_params`, `too_large`, `not_granted`, `rate_limited`, `failed`.
+
+Host rules, every one tested in the spike:
+
+- Method lookup uses a `Map`, never an object, so `__proto__` or `constructor` cannot resolve to anything.
+- Params are validated against the method's declared shape: unknown keys are refused (this also refuses an own `__proto__` key), types are checked, strings are capped (64 KiB by default, per method later), nesting is capped.
+- Results are built from fresh objects; extension data is never merged into host objects.
+- Extension text is shown with `textContent`, never as HTML.
+- Rate limit per extension: a bucket of 50 calls refilled at 100 per second, at most 32 calls in flight. Calls over the limit get `rate_limited`. 3000 calls in a burst: 50 to 52 accepted, the app never stalled.
+- Malformed messages count as strikes; past 200 the extension is stopped.
+- A call is answered at most once and never after the extension stopped.
+
+## Permissions
+
+- Declared in the manifest; an admin installs, each user turns the extension on and grants what it asks. An update that asks for more stays off for that user until they grant it, with the difference shown.
+- The host checks the grant before it forwards a call. The server checks it again: calls go to `/api/ext/{id}/...` routes that look up the user's grants for that extension (G7).
+- Proposed for 0.3:
+
+| Permission | Allows | Notes |
+|---|---|---|
+| (none) | `ping`, `ui.toast`, its own settings, declarative UI | Always |
+| `ui:panel`, `ui:message-action`, `ui:slash-command` | Declarative UI pieces the host draws | Labelled with the extension's name |
+| `storage` | Its own key-value namespace (EXT-10) | Per user and extension |
+| `chat:read` | Messages of the open chat | Copies, current chat only |
+| `chat:write` | Append, edit with base revision | Through the normal op path, `op_id` and revisions |
+| `characters:read` | Card fields | |
+| `generate:quiet` | Quiet prompts | Costs tokens; per-call "ask" option |
+| `net:<host>` | HTTPS to that host through the server | See below |
+
+- Grants that combine into an exfiltration path are shown together in plain words: "can read your open chat and send data to example.com".
+- `net:<host>` goes through the server: HTTPS only, exact host match, the server resolves the name and refuses loopback, private and link-local addresses unless an admin approved the endpoint (the same rules as connections, `rt_core::net`), checks again on every redirect, caps size and time, and never forwards cookies or the app's credentials.
+
+## Server requirements found by the spike
+
+- The server must never add CORS headers to `/api`. Today it adds none; the sandbox's protection of app data depends on that.
+- In local mode the server must refuse `Host` names other than its own; otherwise DNS rebinding gives any website the passwordless account (fixed in its own PR).
+- Recommended, defense in depth: refuse `/api` requests carrying `Origin: null`. No legitimate client sends it; every request from an opaque-origin frame does.
+- GET routes must never change state. A sandboxed frame without the CSP (or a website) can send blind GETs.
+
+## Residual risks
+
+- **Speculative execution.** All three engines ran the frame's script off the app's thread (a 2 s busy loop in a frame delayed the app by at most 4 ms), but that does not prove a separate process, and WebKit and Servo may share one. Mitigations: never make the app cross-origin isolated (no `SharedArrayBuffer`, coarse timers); keep secrets such as API keys on the server.
+- **Memory.** A worker that allocates without limit can crash the tab's renderer. The watchdog catches loops, not memory. The host restarts the app's state from the server, so data is not lost (rule 2), but the extension should be disabled after a crash.
+- **Grants combine.** An extension granted chat reading and one network host can send chats there. That is the user's choice; the consent screen must say it plainly.
+- **UI deception.** Declarative UI can still say misleading things. The host labels every extension surface and draws permission prompts itself, outside extension areas.
+- **Covert channels between extensions** through shared host state or timing. Accepted.
+- **Allowed but harmless in WebKitGTK:** the Cache API works in an opaque-origin worker (an empty, throwaway store, not the app's) and WebAssembly compiles without `'wasm-unsafe-eval'`. Neither reaches app data or the network.
+- **Engine updates.** A new engine version can regress. The spike harness runs in minutes per engine and should run in CI for Chromium and WebKitGTK, and per release for Servo.
