@@ -141,15 +141,25 @@ pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, B
         .send()
         .await
         .map_err(|e| BackendError::from_reqwest(&url, e))?;
-    crate::sse::json_tokens(url, res, |v| {
-        let delta = v.get("delta")?;
-        (delta.get("type").and_then(Value::as_str) == Some("text_delta")).then(|| {
-            delta
-                .get("text")
+    crate::sse::json_tokens(
+        url,
+        res,
+        |v| {
+            let delta = v.get("delta")?;
+            (delta.get("type").and_then(Value::as_str) == Some("text_delta")).then(|| {
+                delta
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map(|t| Ok(t.to_string()))
+            })?
+        },
+        // `message_delta` carries the stop reason.
+        |v| {
+            v.pointer("/delta/stop_reason")
                 .and_then(Value::as_str)
-                .map(|t| Ok(t.to_string()))
-        })?
-    })
+                .map(crate::Finish::parse)
+        },
+    )
     .await
 }
 
@@ -280,13 +290,13 @@ mod live_tests {
             }],
             ..TextRequest::default()
         };
-        let text: Vec<String> = crate::stream(&t, Kind::Anthropic, &req)
+        let text: Vec<crate::Chunk> = crate::stream(&t, Kind::Anthropic, &req)
             .await
             .unwrap()
             .map(|r| r.unwrap())
             .collect()
             .await;
-        assert_eq!(text.concat(), "Hello");
+        assert_eq!(crate::text_of(&text), "Hello");
         let (h, b) = seen.lock().unwrap()[0].clone();
         assert_eq!(h["anthropic-version"], super::VERSION);
         assert!(

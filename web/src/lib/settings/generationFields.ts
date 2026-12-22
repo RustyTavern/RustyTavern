@@ -4,8 +4,13 @@
 
 /** Built-in values used when a field is empty. They mirror the server:
  *  `DEFAULT_MAX_TOKENS` and the `lore_scan_depth` fallback in
- *  crates/rt-server/src/generate.rs. defaults.test.ts fails if they drift. */
-export const BUILT_IN = { maxTokens: 300, scanDepth: 2 } as const;
+ *  crates/rt-server/src/generate.rs, and `DEFAULT_BUDGET` in
+ *  crates/rt-prompt/src/finish.rs. defaults.test.ts fails if they drift. */
+export const BUILT_IN = { maxTokens: 300, scanDepth: 2, finishBudget: 40 } as const;
+
+/** Range of the finishing budget; the server clamps to the same
+ *  (`MIN_BUDGET`, `MAX_BUDGET` in crates/rt-prompt/src/finish.rs). */
+export const FINISH_BUDGET = { min: 10, max: 100 } as const;
 
 /** Neutral sampler names; the server maps them for each backend. Empty means
  *  the value is not sent and the connected backend decides. */
@@ -40,4 +45,6 @@ export const HELP_KEYS = [
   'settings.generation.help.scanDepth',
   'settings.generation.help.budget',
   'settings.generation.help.systemPrompt',
+  'settings.generation.help.finishSentences',
+  'settings.generation.help.finishBudget',
 ] as const;

@@ -155,13 +155,18 @@ pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, B
         .send()
         .await
         .map_err(|e| BackendError::from_reqwest(&url, e))?;
-    crate::sse::json_tokens(url, res, |v| {
-        v.get("choices")?
-            .get(0)?
-            .get("text")
-            .and_then(Value::as_str)
-            .map(|t| Ok(t.to_string()))
-    })
+    crate::sse::json_tokens(
+        url,
+        res,
+        |v| {
+            v.get("choices")?
+                .get(0)?
+                .get("text")
+                .and_then(Value::as_str)
+                .map(|t| Ok(t.to_string()))
+        },
+        finish,
+    )
     .await
 }
 
@@ -240,19 +245,45 @@ pub async fn stream_chat(target: &Target, req: &TextRequest) -> Result<TokenStre
         .send()
         .await
         .map_err(|e| BackendError::from_reqwest(&url, e))?;
-    crate::sse::json_tokens(url, res, |v| {
-        v.get("choices")?
-            .get(0)?
-            .pointer("/delta/content")
-            .and_then(Value::as_str)
-            .map(|t| Ok(t.to_string()))
-    })
+    crate::sse::json_tokens(
+        url,
+        res,
+        |v| {
+            v.get("choices")?
+                .get(0)?
+                .pointer("/delta/content")
+                .and_then(Value::as_str)
+                .map(|t| Ok(t.to_string()))
+        },
+        finish,
+    )
     .await
+}
+
+/// `finish_reason` on the first choice; null until the last event.
+fn finish(v: &Value) -> Option<crate::Finish> {
+    v.get("choices")?
+        .get(0)?
+        .get("finish_reason")
+        .and_then(Value::as_str)
+        .map(crate::Finish::parse)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finish_reason_on_the_first_choice() {
+        assert_eq!(
+            finish(&json!({"choices": [{"text": "a", "finish_reason": null}]})),
+            None
+        );
+        assert_eq!(
+            finish(&json!({"choices": [{"text": "", "finish_reason": "length"}]})),
+            Some(crate::Finish::Length)
+        );
+    }
 
     fn t(u: &str) -> Target {
         Target::new(
@@ -413,13 +444,13 @@ mod live_tests {
             max_tokens: 5,
             ..TextRequest::default()
         };
-        let text: Vec<String> = crate::stream(&t, crate::Kind::Openai, &req)
+        let text: Vec<crate::Chunk> = crate::stream(&t, crate::Kind::Openai, &req)
             .await
             .unwrap()
             .map(|r| r.unwrap())
             .collect()
             .await;
-        assert_eq!(text.concat(), "Hello");
+        assert_eq!(crate::text_of(&text), "Hello");
         let (key, body) = seen.lock().unwrap()[0].clone();
         assert_eq!(key.as_deref(), Some("Bearer sk-good"));
         assert_eq!(body["prompt"], "Hi");
