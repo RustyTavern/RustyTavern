@@ -73,10 +73,10 @@
 
 <style>
   .ep { padding: 16px; max-width: 720px; }
-  h1 { margin: 0 0 4px; font-size: 22px; }
+  h1 { margin: 0 0 4px; font-size: var(--text-4xl); }
   form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 12px 0; }
   form input[type='url'] { flex: 1; min-width: 220px; }
   ul { list-style: none; padding: 0; display: grid; gap: 6px; }
-  li { display: flex; gap: 10px; align-items: center; background: var(--panel); border-radius: 8px; padding: 8px 10px; flex-wrap: wrap; }
+  li { display: flex; gap: 10px; align-items: center; background: var(--panel); border-radius: var(--radius-md); padding: 8px 10px; flex-wrap: wrap; }
   li code { flex: 1; }
 </style>

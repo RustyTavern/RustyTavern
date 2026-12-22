@@ -70,9 +70,9 @@
   }
   .row:hover { background: var(--panel); }
   .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .when { font-size: 12px; }
+  .when { font-size: var(--text-sm); }
   .new { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 6px; vertical-align: 1px; }
   .row.unread .preview { color: var(--text); }
-  .preview { grid-column: 1 / -1; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .none { padding: 16px; font-size: 14px; }
+  .preview { grid-column: 1 / -1; font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .none { padding: 16px; font-size: var(--text-lg); }
 </style>

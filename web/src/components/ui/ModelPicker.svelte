@@ -83,11 +83,11 @@
   .picker { position: relative; min-width: 220px; flex: 1; }
   .picker input { width: 100%; box-sizing: border-box; }
   .current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.8; }
-  .small { font-size: 12px; }
-  ul { position: absolute; z-index: 5; left: 0; right: 0; top: 100%; max-height: 280px; overflow: auto; margin: 2px 0 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.25); }
+  .small { font-size: var(--text-sm); }
+  ul { position: absolute; z-index: 5; left: 0; right: 0; top: 100%; max-height: 280px; overflow: auto; margin: 2px 0 0; padding: 4px 0; list-style: none; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: 0 4px 16px var(--shadow); }
   li { padding: 0 6px; }
   li.muted { padding: 4px 8px; }
-  li button { display: block; width: 100%; text-align: left; background: none; border: none; padding: 4px 6px; border-radius: 6px; cursor: pointer; color: inherit; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  li button { display: block; width: 100%; text-align: left; background: none; border: none; padding: 4px 6px; border-radius: var(--radius-sm); cursor: pointer; color: inherit; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   li.active button, li button:hover { background: var(--panel); }
   li.chosen button { color: var(--accent); }
 </style>

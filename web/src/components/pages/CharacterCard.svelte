@@ -101,18 +101,18 @@
 </div>
 
 <style>
-  .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 30; padding: 12px; }
+  .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; padding: 12px; }
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(640px, 100%); max-height: 90%; overflow-y: auto; display: grid; gap: 10px; align-content: start; }
   .head { display: flex; gap: 14px; flex-wrap: wrap; }
-  .head img { width: 160px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 10px; }
+  .head img { width: 160px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: var(--radius); }
   .info { flex: 1; min-width: 200px; display: grid; gap: 6px; align-content: start; }
-  h2 { margin: 0; font-size: 20px; }
-  h3 { margin: 0; font-size: 14px; }
-  .small { font-size: 12px; }
+  h2 { margin: 0; font-size: var(--text-3xl); }
+  h3 { margin: 0; font-size: var(--text-lg); }
+  .small { font-size: var(--text-sm); }
   .tags { display: flex; gap: 4px; flex-wrap: wrap; }
-  .chip { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--chip, var(--border)); }
+  .chip { font-size: var(--text-xs); padding: 1px 7px; border-radius: var(--radius); border: 1px solid var(--chip, var(--border)); }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
   ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
-  li button { width: 100%; display: grid; text-align: left; gap: 2px; background: var(--bg-2); border: none; border-radius: 8px; padding: 6px 10px; }
+  li button { width: 100%; display: grid; text-align: left; gap: 2px; background: var(--bg-2); border: none; border-radius: var(--radius-md); padding: 6px 10px; }
   .t { font-weight: 600; }
 </style>

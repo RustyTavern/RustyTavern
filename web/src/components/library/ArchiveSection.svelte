@@ -166,12 +166,12 @@
 
 <style>
   section { display: grid; gap: 6px; }
-  h2 { margin: 0 0 6px; font-size: 15px; }
+  h2 { margin: 0 0 6px; font-size: var(--text-base); }
   p { margin: 0; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   input[type='number'] { width: 72px; }
   :global(.select) { max-width: 100%; }
   .confirm { display: grid; gap: 6px; border: 1px solid var(--accent); border-radius: var(--radius); padding: 8px 10px; }
   .primary { background: var(--accent); color: var(--bg); border: none; }
-  .error { color: var(--danger, #e66); }
+  .error { color: var(--danger); }
 </style>

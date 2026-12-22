@@ -64,6 +64,10 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] The PWA installs from the HTTPS address.
 - [ ] A passwordless scratch data folder behind Serve without `--trust-proxy`: the phone gets the login screen with a note naming `--trust-proxy` and `user passwd`, never the app.
 
+## Themes
+
+- [ ] Settings, Theme and fonts: importing two or three of your own SillyTavern themes gives readable pages in roughly the same colors, and the list of ignored settings holds nothing you miss.
+
 ## Pairing a phone
 
 - [ ] With the server listening on the LAN (`--host 0.0.0.0`, every account with a password): Settings, Paired devices, Pair a phone shows a QR code whose address is this computer's LAN address.

@@ -36,6 +36,7 @@ export const shell = {
     cleanup: 'Clean up',
     admin: 'Admin',
     devices: 'Paired devices',
+    appearance: 'Appearance',
   },
   start: {
     offline: 'Could not reach the RustyTavern server.',

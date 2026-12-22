@@ -42,6 +42,8 @@
         return import('./settings/PresetsPage.svelte');
       case 'personas':
         return import('./settings/PersonasPage.svelte');
+      case 'appearance':
+        return import('./settings/AppearancePage.svelte');
       case 'regex':
         return import('./settings/RegexPage.svelte');
       default:

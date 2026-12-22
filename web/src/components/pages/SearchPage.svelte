@@ -190,21 +190,21 @@
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .row input { flex: 1; min-width: 160px; }
   .grow { flex: 1; }
-  .small { font-size: 12px; }
-  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 0 0 0 8px; border: 1px solid var(--accent); border-radius: 999px; }
+  .small { font-size: var(--text-sm); }
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 0 0 0 8px; border: 1px solid var(--accent); border-radius: var(--radius-pill); }
   .modes { display: flex; gap: 2px; }
   .modes button[aria-pressed='true'] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
   .results { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-  .hit { width: 100%; text-align: left; display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-2); }
+  .hit { width: 100%; text-align: left; display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-2); }
   .hit:hover { border-color: var(--accent); }
   .meta { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
   .snippet { white-space: pre-wrap; overflow-wrap: anywhere; }
-  mark { background: color-mix(in srgb, var(--accent) 35%, transparent); color: inherit; border-radius: 2px; }
-  .badge { padding: 0 6px; border-radius: 999px; border: 1px solid var(--border); }
+  mark { background: color-mix(in srgb, var(--accent) 35%, transparent); color: inherit; border-radius: var(--radius-xs); }
+  .badge { padding: 0 6px; border-radius: var(--radius-pill); border: 1px solid var(--border); }
   .more { justify-self: start; }
   .meaning { display: grid; gap: 4px; border-top: 1px solid var(--border); padding-top: 10px; }
   .opt { display: flex; gap: 8px; align-items: center; }
-  .bar { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+  .bar { height: 6px; border-radius: var(--radius-xs); background: var(--border); overflow: hidden; }
   .bar span { display: block; height: 100%; background: var(--accent); }
   p { margin: 0; }
 </style>

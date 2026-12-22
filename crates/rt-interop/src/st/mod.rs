@@ -13,6 +13,7 @@ pub mod documents;
 pub mod export;
 pub mod quick_replies;
 pub mod regex_scripts;
+pub mod themes;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

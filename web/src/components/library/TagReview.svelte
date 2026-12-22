@@ -167,15 +167,15 @@
 
 <style>
   .review { display: grid; gap: 6px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
-  h3 { margin: 0; font-size: 14px; }
+  h3 { margin: 0; font-size: var(--text-lg); }
   .modes { display: grid; gap: 4px; }
   .mode { display: flex; gap: 6px; align-items: baseline; }
-  .small { font-size: 12px; margin: 0; }
+  .small { font-size: var(--text-sm); margin: 0; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 320px; overflow: auto; }
   li { display: flex; gap: 8px; align-items: center; }
   .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .grow { flex: 1; }
-  .badge { border: 1px solid var(--border); border-radius: 999px; padding: 0 6px; }
-  .link { background: none; border: none; color: var(--accent); font-size: 12px; cursor: pointer; padding: 0 4px; }
+  .badge { border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 0 6px; }
+  .link { background: none; border: none; color: var(--accent); font-size: var(--text-sm); cursor: pointer; padding: 0 4px; }
 </style>

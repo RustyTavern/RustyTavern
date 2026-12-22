@@ -14,7 +14,7 @@
 {/if}
 
 <style>
-  .backdrop { position: fixed; inset: 0; background: rgb(0 0 0 / 0.8); display: grid; place-items: center; z-index: 40; padding: 12px; }
+  .backdrop { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 40; padding: 12px; }
   img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: var(--radius); }
-  .close { position: absolute; top: 8px; right: 8px; font-size: 22px; line-height: 1; }
+  .close { position: absolute; top: 8px; right: 8px; font-size: var(--text-4xl); line-height: 1; }
 </style>

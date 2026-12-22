@@ -206,15 +206,15 @@
 <style>
   .inbox { padding: 12px; max-width: 760px; margin: 0 auto; display: grid; gap: 18px; }
   section { display: grid; gap: 8px; }
-  h2 { margin: 0; font-size: 16px; }
-  .small { font-size: 12px; margin: 0; }
+  h2 { margin: 0; font-size: var(--text-xl); }
+  .small { font-size: var(--text-sm); margin: 0; }
   ol { margin: 0; padding-left: 20px; display: grid; gap: 2px; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .row input { flex: 1; min-width: 200px; font-family: monospace; }
+  .row input { flex: 1; min-width: 200px; font-family: var(--mono); }
   .token { border: 1px solid var(--accent); border-radius: var(--radius); padding: 10px; display: grid; gap: 6px; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
   li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 4px 0; border-bottom: 1px solid var(--border); }
-  .kind { font-size: 11px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); }
+  .kind { font-size: var(--text-xs); padding: 1px 6px; border-radius: var(--radius-pill); border: 1px solid var(--border); }
   .grow { flex: 1; }
   .rid { overflow: hidden; text-overflow: ellipsis; max-width: 50%; white-space: nowrap; }
   .link { background: none; border: none; color: var(--accent); padding: 0; cursor: pointer; font: inherit; }

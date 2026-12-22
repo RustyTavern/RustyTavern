@@ -4,6 +4,8 @@
   import { app } from './lib/app.svelte';
   import { watchViewport } from './lib/ui/viewport';
   import { t } from './lib/i18n/index.svelte';
+  import { applyCustomCss, applyLook, customCssOff } from './lib/theme/look.svelte';
+  import { CSS_KEY, lookOf } from './lib/theme/themes';
   import Login from './components/Login.svelte';
   import Shell from './components/Shell.svelte';
 
@@ -11,6 +13,15 @@
     const stop = watchViewport();
     void app.start();
     return stop;
+  });
+
+  // Settings events from other tabs land in userSettings, so both follow them.
+  $effect(() => {
+    if (app.settingsLoaded) applyLook(lookOf(app.userSettings));
+  });
+  $effect(() => {
+    const css = app.userSettings[CSS_KEY]?.value;
+    applyCustomCss(app.customCssAllowed && !customCssOff && typeof css === 'string' ? css : '');
   });
 </script>
 
