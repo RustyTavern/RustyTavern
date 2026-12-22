@@ -51,3 +51,8 @@ updates:
     groups:
       release:
         patterns: ["*"]
+    ignore:
+      # semantic-release 26 and its plugins need Node 26.13 and .nvmrc is on 24.
+      # CI never runs the release tools, so a major that breaks them looks green.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]

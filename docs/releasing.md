@@ -21,6 +21,10 @@ Releases are cut by hand with one workflow. Never bump versions or push tags you
 
 If the build fails after the tag exists, run **Release** by hand and pick the tag as its ref. Tags cannot be moved or deleted. A run of **Release** on a branch builds everything without pushing the image or making a release.
 
+Nothing is published to npm, so `overrides` in `scripts/release/package.json` swaps semantic-release's npm plugin for a small package it already uses. That keeps the whole npm CLI, and its security alerts, out of the release job. Remove the override if the project ever publishes to npm.
+
+Major updates of the release tools are done by hand: semantic-release 26 needs Node 26.13. After any update, run **Cut release** with *dry run* ticked.
+
 ### Release app (optional)
 
 Lets the release pull request open and merge itself. A pull request opened with the workflow's own token gets no CI run. No key or token is stored: the app trusts this one workflow ([OIDC workload federation](https://github.blog/changelog/2026-12-18-github-apps-now-trust-actions-workflows-as-credentials/), in public preview).
