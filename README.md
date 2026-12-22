@@ -51,6 +51,7 @@ cargo run --release -p rt-server -- import-st <path to SillyTavern>/data/default
 - [docs/troubleshooting.md](docs/troubleshooting.md): a phone that times out on the LAN, Windows Firewall, browser proxies
 - [docs/desktop.md](docs/desktop.md): the desktop window and its engines
 - [docs/releasing.md](docs/releasing.md): release builds
+- [docs/code-signing-policy.md](docs/code-signing-policy.md): code signing policy and privacy
 
 ## Opening an unsigned build
 
@@ -60,7 +61,7 @@ Release builds are not code signed yet, so the operating system warns the first 
 - **macOS:** Gatekeeper refuses to open the app. Open **System Settings**, **Privacy & Security**, and choose **Open Anyway** next to the RustyTavern message. From a terminal, `xattr -dr com.apple.quarantine <unpacked folder>` does the same. Building from source avoids the warning.
 - **Linux:** no warning; mark `rustytavern` executable if your archive tool drops the bit.
 
-[docs/releasing.md](docs/releasing.md) has the signing plan.
+[docs/code-signing-policy.md](docs/code-signing-policy.md) is the code signing policy and [docs/releasing.md](docs/releasing.md) has the signing plan.
 
 ## Credits
 
