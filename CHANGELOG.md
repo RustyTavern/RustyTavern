@@ -6,6 +6,20 @@ GitHub release notes list every merged pull request, grouped by label (`.github/
 
 ## [Unreleased]
 
+### Added
+
+- Import SillyTavern chat summaries.
+- Update the chat summary automatically every N messages or when idle.
+- Catch up a long chat's summary in ordered chunks.
+- Group chats: choose per member whether they know only what happened while they were there. The request inspector shows what was left out.
+- Keep and restore earlier versions of edited messages.
+- Add a message without asking for a reply.
+
+### Fixed
+
+- Copying a group chat no longer brings back members who left.
+- The prompt preview in a group chat follows the picked speaker.
+
 ## [0.1.1] - 2026-12-21
 
 ### Added
