@@ -23,6 +23,7 @@ rt-desktop = { workspace = true, optional = true }
 rt-core.workspace = true
 rt-embed.workspace = true
 rt-gen.workspace = true
+rt-http.workspace = true
 rt-library.workspace = true
 rt-prompt.workspace = true
 rt-store.workspace = true

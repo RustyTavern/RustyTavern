@@ -512,6 +512,7 @@ crates/
   rt-memory/     memory books, jobs, catch-up, consolidation, trackers
   rt-tags/       vocabulary, rules, suggestion pipeline
   rt-embed/      built-in embedding model, vector cache
+  rt-http/       the HTTP client builder every outgoing request starts from
   rt-library/    sources, watchers, inbox, drop folder, versions, archive, thumbnails
   rt-ext/        WASM extension host, capability checks, MCP client
   rt-interop/    SillyTavern import/export, JSONL destination, st-compat layer

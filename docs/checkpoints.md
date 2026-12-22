@@ -69,6 +69,15 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] With the server listening on the LAN (`--host 0.0.0.0`, every account with a password): Settings, Paired devices, Pair a phone shows a QR code whose address is this computer's LAN address.
 - [ ] Scanning it with the phone's camera opens RustyTavern signed in, with no password typed, and the desktop page says which device paired.
 
+## Server on Android
+
+Setup is in [android.md](android.md), "Try it on a phone with Termux". Use a scratch data folder and a KoboldCpp or Ollama connection.
+
+- [ ] The server starts on the phone and Chrome opens `http://127.0.0.1:8800`.
+- [ ] Send a message, lock the screen at once, wait until the model has finished, unlock: the whole reply is there. Do it unplugged.
+- [ ] The same with the phone left locked and still for an hour before unlocking: the server still answers.
+- [ ] A Chub card imports by link (HTTPS works on the phone).
+
 ## Windows console
 
 - [ ] Double-clicking `rustytavern.exe` in Explorer opens the desktop window and no console window, and `data\logs\rustytavern.log` gains lines.

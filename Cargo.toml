@@ -19,6 +19,7 @@ rt-embed = { path = "crates/rt-embed" }
 rt-store = { path = "crates/rt-store" }
 rt-interop = { path = "crates/rt-interop" }
 rt-gen = { path = "crates/rt-gen" }
+rt-http = { path = "crates/rt-http" }
 rt-library = { path = "crates/rt-library" }
 rt-prompt = { path = "crates/rt-prompt" }
 rt-desktop = { path = "crates/rt-desktop" }
