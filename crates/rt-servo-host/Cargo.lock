@@ -5017,10 +5017,12 @@ dependencies = [
 name = "rt-servo-host"
 version = "0.1.1"
 dependencies = [
+ "base64 0.22.1",
  "euclid",
  "open",
  "rfd",
  "rustls",
+ "serde_json",
  "servo",
  "tracing",
  "tracing-subscriber",

@@ -3,11 +3,12 @@
 //! Win32 calls winit does not offer.
 
 use windows_sys::Win32::Foundation::{HWND, POINT};
-use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GWL_EXSTYLE, GetWindowLongPtrW, MF_CHECKED,
-    MF_GRAYED, MF_SEPARATOR, MF_STRING, SW_SHOWNOACTIVATE, SetWindowLongPtrW, ShowWindow,
-    TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_TOPALIGN, TrackPopupMenuEx, WS_EX_NOACTIVATE,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW,
+    MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, SW_SHOWNOACTIVATE, SetWindowLongPtrW,
+    ShowWindow, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_TOPALIGN, TrackPopupMenuEx,
+    WS_EX_NOACTIVATE,
 };
 
 /// Shows a hidden window without activating it, so scripted runs never take
@@ -23,6 +24,16 @@ pub(crate) fn show_without_focus(hwnd: isize) {
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE as isize);
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
+}
+
+/// Where the pointer is, in the window's client pixels.
+#[allow(unsafe_code)]
+pub(crate) fn cursor_in_window(hwnd: isize) -> Option<(i32, i32)> {
+    let mut pt = POINT { x: 0, y: 0 };
+    // SAFETY: `pt` is a valid POINT for both calls, and `hwnd` is this
+    // process's live window.
+    let ok = unsafe { GetCursorPos(&mut pt) != 0 && ScreenToClient(hwnd as HWND, &mut pt) != 0 };
+    ok.then_some((pt.x, pt.y))
 }
 
 pub(crate) enum Entry {
