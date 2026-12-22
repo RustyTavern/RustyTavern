@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Brings a checkout up to date and rebuilds it: fetch, check out a branch,
+# fast-forward it to origin, then web client and release binary.
+#
+#   scripts/update                  update main
+#   scripts/update <branch>         update that branch instead
+#   scripts/update --server-only [<branch>]
+#                                   build without the desktop window (no GUI libraries)
+#
+# Fails closed: any problem before the build (dirty tree, unknown branch, a
+# branch that cannot fast-forward) stops the script with nothing changed beyond
+# the fetch. Never discards local work. Runs under Git Bash on Windows, macOS
+# and Linux. Result: target/release/rustytavern (rustytavern.exe on Windows).
+set -euo pipefail
+
+features=()
+branch=main
+while [ $# -gt 0 ]; do
+  case $1 in
+    --server-only) features=(--no-default-features) ;;
+    -h|--help) sed -n '2,/^set -/p' "$0" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
+    -*) echo "update: unknown option $1" >&2; exit 2 ;;
+    *) branch=$1 ;;
+  esac
+  shift
+done
+
+cd "$(git rev-parse --show-toplevel)"
+
+for tool in git node npm cargo; do
+  command -v "$tool" >/dev/null || { echo "update: $tool is not installed or not on PATH" >&2; exit 1; }
+done
+
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  echo "update: tracked files have uncommitted changes; commit or stash them first" >&2
+  exit 1
+fi
+
+git fetch --prune origin
+git rev-parse --verify --quiet "refs/remotes/origin/$branch" >/dev/null \
+  || { echo "update: origin has no branch '$branch'" >&2; exit 1; }
+
+git checkout "$branch" 2>/dev/null \
+  || git checkout -b "$branch" --track "origin/$branch" \
+  || { echo "update: could not check out '$branch'" >&2; exit 1; }
+[ "$(git symbolic-ref --short HEAD)" = "$branch" ] \
+  || { echo "update: not on '$branch' after checkout" >&2; exit 1; }
+
+if [ "$(git rev-list --count "origin/$branch..HEAD")" != 0 ]; then
+  echo "update: '$branch' has local commits that are not on origin; push or move them first" >&2
+  exit 1
+fi
+git merge --ff-only "origin/$branch" \
+  || { echo "update: '$branch' cannot fast-forward to origin; resolve it by hand" >&2; exit 1; }
+
+echo "update: on $branch at $(git rev-parse --short HEAD)"
+
+# Hooks follow the checkout; same setting scripts/setup makes.
+git config core.hooksPath .githooks
+
+npm --prefix web ci --no-audit --no-fund
+npm --prefix web run build
+# The binary embeds web/dist, so the web build comes first.
+cargo build -p rt-server --release --locked ${features[@]+"${features[@]}"}
+
+echo "update: done. Binary: target/release/rustytavern"

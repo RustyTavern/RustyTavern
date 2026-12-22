@@ -23,6 +23,10 @@ npm --prefix web ci
 npm --prefix web run build
 ```
 
+## Update a checkout
+
+`scripts/update [branch]` fetches, checks out `main` (or the branch you pass), fast-forwards it to origin, then runs `npm ci`, the web build and `cargo build -p rt-server --release`. It stops before changing anything if tracked files are dirty, the branch is missing on origin, or the branch has local commits. `--server-only` skips the desktop window and its GUI libraries. On Windows run it from Git Bash. The binary lands in `target/release/`.
+
 ## Checks before a PR
 
 `scripts/sync-main` merges main, renumbers a migration your branch adds, fixes i18n baseline conflicts and then runs `scripts/preflight`, which runs the checks below that apply to what your branch changed (`--full` for all of them). The pre-push hook that `scripts/setup` installs checks the branch name and runs `preflight --fast`, and its commit-msg hook checks the message (`scripts/conventions.mjs`, rules in `CLAUDE.md`).
