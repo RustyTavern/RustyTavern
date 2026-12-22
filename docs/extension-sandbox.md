@@ -6,9 +6,9 @@ This page covers sandboxed UI extensions only: TypeScript that an admin installs
 
 ## Verdict
 
-- **The proposed sandbox held in every test, in every engine that could run it.** No leak in about 40 applicable attacks per engine in Chromium 159, WebKitGTK 2.52 and Servo 0.9.0: no network request reached the attacker's server, no app data was read, no write was applied, the host protocol refused every forged or out-of-grant call, and a looping extension never blocked the app.
+- **The proposed sandbox held in every test, in every engine that could run it.** No leak in about 40 applicable attacks per engine in Chromium 159, WebView2 (Edge 159, Windows), WebKitGTK 2.52 and Servo 0.9.0: no network request reached the attacker's server, no app data was read, no write was applied, the host protocol refused every forged or out-of-grant call, and a looping extension never blocked the app.
 - **A sandboxed frame that owns a DOM (the "raw HTML" escape hatch) cannot be kept off the network.** Chromium sends WebRTC STUN packets to any host despite the CSP; Servo lets `<link rel=prefetch>` through and lets the frame navigate itself to any site. Decided (owner, 2026-12-22): sandboxed extensions get no DOM escape hatch. Extensions that need their own DOM run as trusted extensions. The rest of this page is still Proposed.
-- **Not tested here:** WebView2 (Windows), WKWebView and Safari (macOS, iOS), Firefox, Android Chrome. WebView2 and Android Chrome share Chromium's engine and WKWebView shares WebCore with WebKitGTK, so the results are likely to carry over, but not proven. `docs/checkpoints.md` has the run for the owner's Windows machine.
+- **Not tested here:** WKWebView and Safari (macOS, iOS), Firefox, Android Chrome. Android Chrome shares Chromium's engine and WKWebView shares WebCore with WebKitGTK, so the results are likely to carry over, but not proven. `docs/checkpoints.md` has the remaining runs.
 
 ## Threat model
 

@@ -78,7 +78,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 
 The spike in `spikes/extension-sandbox/` ran Chromium, WebKitGTK and Servo on Linux. These engines need a real machine. Each run takes about 3 minutes and needs Node; it starts its own test servers on free ports and stops only the window it opened. Pass when `results/<label>.json` has no `LEAK` row in the `worker` or `worker-data` modes (compare with `RESULTS.md`).
 
-- [ ] WebView2 (Windows): `cargo build --release --manifest-path spikes/desktop-engine/host-wry/Cargo.toml`, then `$env:LABEL="webview2"; node spikes/extension-sandbox/run.mjs cmd spikes/desktop-engine/host-wry/target/release/host-wry.exe`.
+- [x] WebView2 (Windows), passed 2026-12-22, same verdicts as Chromium: `cargo build --release --manifest-path spikes/desktop-engine/host-wry/Cargo.toml`, then `$env:LABEL="webview2"; node spikes/extension-sandbox/run.mjs cmd spikes/desktop-engine/host-wry/target/release/host-wry.exe`.
 - [ ] Servo on Windows: the same with `LABEL=servo-windows` and `spikes/desktop-engine/host-servo` (Servo 0.9.0, takes the URL as its argument).
 - [ ] Safari or WKWebView (macOS or iPhone): `node spikes/extension-sandbox/run.mjs url`, open the printed address in Safari on the same machine; the run ends by itself.
 

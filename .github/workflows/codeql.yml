@@ -29,7 +29,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [actions, javascript-typescript, python, rust]
+        # No python: every Python file is under spikes/, which the config
+        # ignores, and CodeQL fails a language that has no source to scan.
+        language: [actions, javascript-typescript, rust]
     steps:
       # actions/checkout cannot fetch SHA-256 repositories yet
       # (actions/checkout#1843), and this repository uses SHA-256.
