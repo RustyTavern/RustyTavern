@@ -124,6 +124,7 @@ The server embeds `web/dist`, so build the web client first. Required checks: `f
 | Design decisions and reasons | `ARCHITECTURE.md` (sections: 4 storage, 5 generation, 6 sync, 9 tags, 11 library, 12 perf, 16 layout, 18 decided) |
 | Feature list and priorities | `FEATURES.md` |
 | UI strings and the i18n ratchet | `docs/i18n.md` |
+| Theme variables, fonts, custom CSS (no literal colors or sizes in components) | `docs/themes.md` |
 | What SillyTavern data carries over | `docs/interop.md` |
 | Owner's milestone checks | `docs/checkpoints.md` |
 | Desktop window, Servo | `docs/desktop.md` |

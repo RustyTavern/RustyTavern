@@ -30,7 +30,7 @@
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
   li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
   p { margin: 0; }
-  .small { font-size: 12px; }
+  .small { font-size: var(--text-sm); }
   .name { font-weight: 600; }
   .link { background: none; border: none; color: var(--accent); padding: 0; cursor: pointer; font: inherit; font-weight: 600; text-align: left; }
   .link:hover { text-decoration: underline; }

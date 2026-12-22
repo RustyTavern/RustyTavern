@@ -140,8 +140,8 @@
         {/if}
         {#if qr}
           <svg class="qr" viewBox={`0 0 ${qr.size} ${qr.size}`} role="img" aria-label={t('settings.devices.qr')} shape-rendering="crispEdges">
-            <rect width={qr.size} height={qr.size} fill="#fff" />
-            <path d={qr.path} fill="#000" />
+            <rect width={qr.size} height={qr.size} fill="#fff" /><!-- theme-ignore: cameras need black on white -->
+            <path d={qr.path} fill="#000" /><!-- theme-ignore: cameras need black on white -->
           </svg>
           <p>{t('settings.devices.scan')}</p>
           <p class="muted small">{t('settings.devices.timeoutHelp')}</p>
@@ -188,25 +188,25 @@
 
 <style>
   .dev { padding: 16px; max-width: 640px; display: grid; gap: 12px; padding-bottom: calc(16px + var(--kb)); }
-  h1 { margin: 0; font-size: 22px; }
-  h2 { margin: 0; font-size: 15px; }
+  h1 { margin: 0; font-size: var(--text-4xl); }
+  h2 { margin: 0; font-size: var(--text-base); }
   p { margin: 0; }
   ol { margin: 0; padding-left: 1.3em; display: grid; gap: 4px; }
   .panel { display: grid; gap: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; }
-  .addr { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  .addr { display: grid; gap: 4px; font-size: var(--text-md); color: var(--muted); }
   .addr input { color: var(--text); }
   .addrs { display: grid; gap: 6px; border: 0; padding: 0; margin: 0; }
-  .addrs legend { font-size: 13px; color: var(--muted); padding: 0; margin-bottom: 4px; }
+  .addrs legend { font-size: var(--text-md); color: var(--muted); padding: 0; margin-bottom: 4px; }
   .pick { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; text-align: left; }
   .pick[aria-pressed='true'] { border-color: var(--accent); }
   /* White with its own quiet zone, so it scans on a dark theme too. */
-  .qr { width: min(280px, 100%); height: auto; border-radius: 8px; justify-self: center; }
+  .qr { width: min(280px, 100%); height: auto; border-radius: var(--radius-md); justify-self: center; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .link { flex: 1; min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; background: var(--bg-2); padding: 6px 8px; border-radius: 6px; user-select: all; }
-  code { font-family: var(--mono); font-size: 0.9em; }
+  .link { flex: 1; min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: var(--text-sm); background: var(--bg-2); padding: 6px 8px; border-radius: var(--radius-sm); user-select: all; }
+  code { font-family: var(--mono); font-size: var(--code-font-size); }
   ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
-  ul li { display: flex; gap: 10px; align-items: center; background: var(--panel); border-radius: 8px; padding: 8px 10px; }
+  ul li { display: flex; gap: 10px; align-items: center; background: var(--panel); border-radius: var(--radius-md); padding: 8px 10px; }
   .who { flex: 1; min-width: 0; }
-  .tag { margin-left: 8px; font-size: 12px; color: var(--ok); }
-  .small { font-size: 12px; }
+  .tag { margin-left: 8px; font-size: var(--text-sm); color: var(--ok); }
+  .small { font-size: var(--text-sm); }
 </style>

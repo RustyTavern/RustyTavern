@@ -100,6 +100,8 @@ class App {
   tabSet = $state<TabSet>(tabs.emptyTabs());
   /** User-scope settings, kept current by events. */
   userSettings = $state<Record<string, Entry>>({});
+  /** False until the first load, while `userSettings` is empty for want of an answer. */
+  settingsLoaded = $state(false);
   toasts = $state<{ id: number; text: string; kind: 'info' | 'error'; action?: { label: string; run: () => void } }[]>([]);
   pendingOps = $state(0);
   /** Set when the page shows a single chat in browser-tab mode. */
@@ -280,10 +282,17 @@ class App {
    * `safeMode?.active` first and load nothing while it is set.
    */
   safeMode = $state<SafeMode | null>(null);
+  /**
+   * Whether this page may load custom CSS. Decided once, by the first answer
+   * about safe mode: a page that loaded in safe mode stays without it, so
+   * leaving safe mode cannot break the page it is left from.
+   */
+  customCssAllowed = $state<boolean | null>(null);
 
   async loadSafeMode(): Promise<void> {
     try {
       this.safeMode = await http.get<SafeMode>('/api/safe-mode');
+      this.customCssAllowed ??= !this.safeMode.active;
     } catch {
       // An older server has no safe mode.
       this.safeMode = null;
@@ -315,7 +324,7 @@ class App {
   }
 
   private async reloadAll(): Promise<void> {
-    await Promise.all([this.loadSettings(), this.loadChats(), this.loadQueue()]);
+    await Promise.all([this.loadSettings(), this.loadChats(), this.loadQueue(), this.customCssAllowed === null ? this.loadSafeMode() : undefined]);
     for (const c of allChats()) void c.reload();
     if (library.loaded) void library.load().catch(() => undefined);
   }
@@ -341,6 +350,7 @@ class App {
     try {
       const v = await http.get<ScopeView>('/api/settings' + qs({ scope: 'user' }));
       this.userSettings = v.entries;
+      this.settingsLoaded = true;
     } catch {
       // Defaults apply until the next reload.
     }
@@ -352,20 +362,24 @@ class App {
     if (this.userSettings.utc_offset_minutes?.value !== offset) void this.setUserSetting('utc_offset_minutes', offset);
   }
 
-  /** Saves one user setting key with the revision this page saw. */
-  async setUserSetting(key: string, value: unknown): Promise<void> {
-    const base_rev = this.userSettings[key]?.rev ?? 0;
+  /**
+   * Saves one user setting key with the revision this page saw, or with
+   * `base_rev`, the one an editor started from. False when it was not saved.
+   */
+  async setUserSetting(key: string, value: unknown, base_rev = this.userSettings[key]?.rev ?? 0): Promise<boolean> {
     const body: SetSettings = { op_id: newOpId(), changes: [{ scope: 'user', key, value, base_rev }] };
     try {
       const r = await outbox.send<SetResult>('settings', { path: '/api/settings', body: { ...body }, label: 'Save setting' });
       const rev = r.revs[0] ?? 0;
       if (value === null) delete this.userSettings[key];
       else this.userSettings[key] = { value, rev };
+      return true;
     } catch (e) {
       if (e instanceof ApiError && e.code === 'conflict') {
         this.toast(t('shell.settingConflict.otherTab'), 'info');
         await this.loadSettings();
       }
+      return false;
     }
   }
 

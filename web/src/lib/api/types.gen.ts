@@ -164,6 +164,42 @@ export type CardRegexScripts = { scripts: Array<CardRegexScript>, skipped: Array
 
 export type AllowCardRegex = { op_id: string, };
 
+export type ThemeBase = "dark" | "light";
+
+export type Theme = { name: string, base: ThemeBase, 
+/**
+ * Color name (`bg`, `text`) to `#rrggbb`.
+ */
+colors: { [key in string]: string }, 
+/**
+ * The SillyTavern file it came from, as it was written.
+ */
+st?: unknown, };
+
+export type ImportTheme = { op_id: string, 
+/**
+ * The theme file SillyTavern saved.
+ */
+theme: unknown, 
+/**
+ * Names a theme that has no name of its own, usually the file name.
+ */
+name?: string, };
+
+export type ThemeImported = { 
+/**
+ * The settings key of the new theme.
+ */
+key: string, name: string, 
+/**
+ * Fields of the file whose color the theme uses.
+ */
+used: Array<string>, 
+/**
+ * Fields of the file the theme does not use.
+ */
+ignored: Array<string>, };
+
 export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "persona" | "preset" | "connection";
 
 export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };
@@ -906,7 +942,7 @@ finish: string, };
 
 export type Typing = { name: string, active: boolean, };
 
-export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" };
+export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" } | { "kind": "appearance" };
 
 export type Pane = "main" | "side";
 

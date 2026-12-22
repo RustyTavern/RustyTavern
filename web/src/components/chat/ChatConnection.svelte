@@ -184,18 +184,18 @@
 {/if}
 
 <style>
-  .conn { display: flex; gap: 4px; align-items: baseline; font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: none; color: inherit; max-width: 220px; overflow: hidden; white-space: nowrap; }
+  .conn { display: flex; gap: 4px; align-items: baseline; font-size: var(--text-sm); padding: 2px 8px; border-radius: var(--radius-pill); border: 1px solid var(--border); background: none; color: inherit; max-width: 220px; overflow: hidden; white-space: nowrap; }
   .conn .name { overflow: hidden; text-overflow: ellipsis; }
-  .conn .from { font-size: 11px; }
-  .conn.gone { border-color: var(--danger, #c44); }
+  .conn .from { font-size: var(--text-xs); }
+  .conn.gone { border-color: var(--danger); }
   @media (max-width: 480px) { .conn .from { display: none; } }
-  .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 30; padding: 12px; }
+  .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; padding: 12px; }
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(480px, 100%); max-height: 90%; overflow-y: auto; display: grid; gap: 10px; }
   header { display: flex; align-items: center; }
-  h2 { margin: 0; font-size: 16px; flex: 1; }
-  .small { font-size: 12px; margin: 0; }
-  .now { margin: 0; font-size: 13px; }
-  fieldset { border: 1px solid var(--border); border-radius: 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px; }
-  legend { font-size: 13px; }
-  label { display: grid; gap: 2px; font-size: 12px; }
+  h2 { margin: 0; font-size: var(--text-xl); flex: 1; }
+  .small { font-size: var(--text-sm); margin: 0; }
+  .now { margin: 0; font-size: var(--text-md); }
+  fieldset { border: 1px solid var(--border); border-radius: var(--radius-md); display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px; }
+  legend { font-size: var(--text-md); }
+  label { display: grid; gap: 2px; font-size: var(--text-sm); }
 </style>

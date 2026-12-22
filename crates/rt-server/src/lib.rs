@@ -32,6 +32,7 @@ pub mod settings;
 pub mod sources;
 pub mod summary;
 pub mod tags;
+pub mod themes;
 pub mod tls;
 pub mod tokens;
 pub mod trash;
@@ -181,6 +182,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/regex/import", post(scripts::import))
         .route("/api/regex/card/{id}", get(scripts::card))
         .route("/api/regex/card/{id}/allow", post(scripts::allow_card))
+        .route("/api/themes/import", post(themes::import))
         .route(
             "/api/quick-replies/import",
             post(settings::import_quick_replies),

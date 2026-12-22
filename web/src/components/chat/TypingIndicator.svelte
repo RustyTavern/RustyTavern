@@ -15,7 +15,7 @@
 {/if}
 
 <style>
-  .typing { display: flex; align-items: center; gap: 8px; padding: 6px 16px; font-size: 13px; color: var(--muted); }
+  .typing { display: flex; align-items: center; gap: 8px; padding: 6px 16px; font-size: var(--text-md); color: var(--muted); }
   .dots { display: inline-flex; gap: 3px; }
   .dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); animation: bounce 1.2s infinite; }
   .dots i:nth-child(2) { animation-delay: 0.15s; }

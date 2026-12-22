@@ -85,14 +85,14 @@
 </div>
 
 <style>
-  .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 30; padding: 12px; padding-bottom: calc(12px + var(--kb, 0px)); }
+  .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; padding: 12px; padding-bottom: calc(12px + var(--kb, 0px)); }
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(440px, 100%); max-height: 100%; overflow-y: auto; display: grid; gap: 10px; margin: 0; box-sizing: border-box; }
-  h2 { margin: 0; font-size: 18px; }
+  h2 { margin: 0; font-size: var(--text-2xl); }
   dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
-  dt { color: var(--muted); font-size: 12px; align-self: center; }
+  dt { color: var(--muted); font-size: var(--text-sm); align-self: center; }
   dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
   p { margin: 0; }
-  .small { font-size: 12px; }
+  .small { font-size: var(--text-sm); }
   .check { display: flex; gap: 6px; align-items: flex-start; }
   .field { display: grid; gap: 2px; }
   .field input, .field :global(.select) { width: 100%; box-sizing: border-box; }

@@ -270,17 +270,17 @@
 
 <style>
   .cn { padding: 16px; max-width: 720px; padding-bottom: calc(16px + var(--kb)); }
-  h1 { margin: 0 0 4px; font-size: 22px; }
+  h1 { margin: 0 0 4px; font-size: var(--text-4xl); }
   form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 12px 0; }
   form input { flex: 1; min-width: 220px; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .error { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   ul { list-style: none; padding: 0; display: grid; gap: 6px; margin-top: 14px; }
-  li { display: flex; gap: 10px; align-items: center; justify-content: space-between; background: var(--panel); border-radius: 8px; padding: 8px 10px; flex-wrap: wrap; }
+  li { display: flex; gap: 10px; align-items: center; justify-content: space-between; background: var(--panel); border-radius: var(--radius-md); padding: 8px 10px; flex-wrap: wrap; }
   .main { display: grid; gap: 2px; min-width: 0; }
-  .small { font-size: 12px; }
+  .small { font-size: var(--text-sm); }
   .key { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .inline { display: flex; gap: 6px; margin: 0; flex-wrap: wrap; }
-  .link { background: none; border: none; color: var(--accent); cursor: pointer; padding: 0 2px; font-size: 12px; }
-  .tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--accent); color: var(--bg); margin-left: 6px; }
+  .link { background: none; border: none; color: var(--accent); cursor: pointer; padding: 0 2px; font-size: var(--text-sm); }
+  .tag { font-size: var(--text-xs); padding: 1px 6px; border-radius: var(--radius-sm); background: var(--accent); color: var(--bg); margin-left: 6px; }
 </style>

@@ -251,7 +251,7 @@
 </article>
 
 <style>
-  .msg { display: flex; gap: 10px; padding: 10px 14px; font-size: var(--chat-font-size); border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent); }
+  .msg { display: flex; gap: 10px; padding: 10px 14px; font-family: var(--chat-font); font-size: var(--chat-font-size); border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent); }
   .msg.user { background: var(--user-bg); }
   .msg.sys { opacity: 0.85; font-style: italic; }
   .msg.hiddenmsg { opacity: 0.55; }
@@ -266,15 +266,15 @@
   .main { flex: 1; min-width: 0; }
   header { display: flex; align-items: center; gap: 6px; min-height: 26px; margin-bottom: 2px; flex-wrap: wrap; }
   .name { font-weight: 600; }
-  .tag { font-size: 11px; padding: 0 6px; border-radius: 6px; background: var(--panel-2); color: var(--muted); }
+  .tag { font-size: var(--text-xs); padding: 0 6px; border-radius: var(--radius-sm); background: var(--panel-2); color: var(--muted); }
   .tag.warn { color: var(--quote); }
   .tag.err { color: var(--danger); }
   .tag.lore, .tag.edited { border: none; cursor: pointer; font-style: normal; line-height: inherit; padding: 0 6px; min-height: 0; }
   .tag.lore:hover, .tag.lore[aria-expanded='true'], .tag.edited:hover, .tag.edited[aria-expanded='true'] { color: var(--text); }
-  .nav { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; }
+  .nav { font-size: var(--text-sm); color: var(--muted); display: inline-flex; align-items: center; }
   .spacer { flex: 1; }
-  .swipes { display: flex; align-items: center; gap: 4px; justify-content: flex-end; font-size: 13px; }
-  .swipes button { font-size: 18px; }
+  .swipes { display: flex; align-items: center; gap: 4px; justify-content: flex-end; font-size: var(--text-md); }
+  .swipes button { font-size: var(--text-2xl); }
   .edit { display: grid; gap: 6px; }
   .edit-actions { display: flex; gap: 6px; justify-content: flex-end; }
 </style>

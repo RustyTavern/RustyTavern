@@ -106,8 +106,8 @@
 <style>
   .live { position: relative; flex: 1; min-width: 0; }
   textarea, .mirror {
-    font: inherit; font-size: var(--chat-font-size); line-height: 1.45; letter-spacing: normal;
-    padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; margin: 0;
+    font: inherit; font-family: var(--chat-font); font-size: var(--chat-font-size); line-height: 1.45; letter-spacing: normal;
+    padding: 8px 10px; border: 1px solid transparent; border-radius: var(--radius-md); margin: 0;
     white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; tab-size: 4;
   }
   textarea {
@@ -117,6 +117,6 @@
     min-height: calc(1.45em + 18px);
   }
   textarea::placeholder { color: var(--muted); }
-  textarea::selection { color: transparent; background: rgb(122 162 247 / 0.35); }
+  textarea::selection { color: transparent; background: color-mix(in srgb, var(--accent) 35%, transparent); }
   .mirror { position: absolute; inset: 0; overflow: hidden; color: var(--text); pointer-events: none; background: var(--bg-2); }
 </style>

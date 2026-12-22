@@ -274,28 +274,28 @@
 </div>
 
 <style>
-  .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 30; padding: 12px; }
+  .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; padding: 12px; }
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(620px, 100%); max-height: 92%; overflow: hidden auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; box-sizing: border-box; align-content: start; }
   header { display: flex; align-items: center; }
-  h2 { margin: 0; font-size: 16px; flex: 1; }
-  h3 { margin: 0 0 4px; font-size: 13px; }
+  h2 { margin: 0; font-size: var(--text-xl); flex: 1; }
+  h3 { margin: 0 0 4px; font-size: var(--text-md); }
   section { display: grid; gap: 8px; min-width: 0; }
   textarea { width: 100%; box-sizing: border-box; resize: vertical; }
   p { margin: 0; }
-  .small { font-size: 12px; }
+  .small { font-size: var(--text-sm); }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .spacer { flex: 1; }
   .error { color: var(--danger); }
   .warn { color: var(--quote); }
-  .stream { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg-2); border-radius: 6px; padding: 8px; font: inherit; max-height: 40vh; overflow: auto; }
+  .stream { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg-2); border-radius: var(--radius-sm); padding: 8px; font: inherit; max-height: 40vh; overflow: auto; }
   progress { width: 100%; }
-  .conflict { border: 1px solid var(--accent); border-radius: 8px; padding: 8px; display: grid; gap: 6px; }
+  .conflict { border: 1px solid var(--accent); border-radius: var(--radius-md); padding: 8px; display: grid; gap: 6px; }
   .versions { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
   .versions li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; }
-  .versions .preview { grid-column: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+  .versions .preview { grid-column: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); }
   .versions button { grid-column: 2; grid-row: 1 / span 2; }
   details { display: grid; gap: 8px; }
-  summary { cursor: pointer; font-size: 13px; }
+  summary { cursor: pointer; font-size: var(--text-md); }
   .check { display: flex; gap: 8px; align-items: center; }
   .field { display: grid; gap: 4px; margin-top: 6px; }
   .field input[type='text'], .field input[type='number'] { width: 100%; box-sizing: border-box; }

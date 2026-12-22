@@ -25,9 +25,9 @@
 
 <style>
   /* 36 px keeps the touch target usable on a phone while the icon stays small. */
-  .ib { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 36px; min-height: 36px; padding: 0 8px; background: transparent; border: 0; border-radius: 8px; color: var(--muted); }
+  .ib { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 36px; min-height: 36px; padding: 0 8px; background: transparent; border: 0; border-radius: var(--radius-md); color: var(--muted); }
   .ib:hover:not(:disabled), .ib.on { color: var(--text); background: var(--panel-2); }
   .ib.danger { color: var(--danger); }
   .ib.danger:hover:not(:disabled) { color: var(--danger); }
-  .extra { font-size: 12px; }
+  .extra { font-size: var(--text-sm); }
 </style>
