@@ -9,7 +9,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 use anyhow::Context;
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use rt_core::net::NetKind;
 use rt_server::access_log::Peer;
 use rt_server::auth::{self, AuthMode, Transport};
@@ -125,7 +125,10 @@ enum UserCommand {
 
 fn main() -> anyhow::Result<()> {
     let has_terminal = console::attach_parent();
-    let args = Args::parse();
+    // Kept apart from the parsed values: only the matches know whether a
+    // value came from a flag or an environment variable.
+    let matches = Args::command().get_matches();
+    let args = Args::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     // A window launch has no console to read, so it also keeps a log file.
     logging::init(
         &args.data_dir,
@@ -156,6 +159,11 @@ fn main() -> anyhow::Result<()> {
         trust_proxy: args.trust_proxy,
     };
 
+    #[cfg(feature = "desktop")]
+    let window = args.window.start(&matches);
+    #[cfg(not(feature = "desktop"))]
+    let window = rt_server::window::Start::default();
+
     match args.command {
         Some(Command::User(cmd)) => rt.block_on(user_command(&store, cmd)),
         Some(Command::ImportSt { path, user }) => rt.block_on(import_st(&store, &path, &user)),
@@ -169,10 +177,18 @@ fn main() -> anyhow::Result<()> {
                  the https:// address in a browser, or keep the window and put Tailscale Serve \
                  or a reverse proxy in front (docs/https.md)."
             );
-            desktop::run(&rt, store, &listen, &args.data_dir, args.window, safe)
+            desktop::run(
+                &rt,
+                store,
+                &listen,
+                &args.data_dir,
+                args.window,
+                window,
+                safe,
+            )
         }
         None => rt.block_on(async {
-            let server = Server::bind(store, &listen, safe).await?;
+            let server = Server::bind(store, &listen, window, safe).await?;
             server
                 .serve(async {
                     let _ = tokio::signal::ctrl_c().await;
@@ -263,6 +279,7 @@ impl Server {
     async fn bind(
         store: Store,
         listen: &Listen,
+        window: rt_server::window::Start,
         safe: rt_server::safemode::SafeMode,
     ) -> anyhow::Result<Server> {
         let transport = Transport {
@@ -304,7 +321,9 @@ impl Server {
             "RustyTavern listening"
         );
         log_reach(addr, scheme, mode);
+        let window = window.with_setting(&store).await?;
         let mut state = AppState::new(store, mode);
+        state.window = window;
         state.transport = transport;
         state.safe = safe;
         state.listen = Some(addr);

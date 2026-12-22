@@ -37,6 +37,7 @@ pub mod tokens;
 pub mod trash;
 pub mod updates;
 pub mod web;
+pub mod window;
 
 use std::time::Duration;
 
@@ -74,6 +75,8 @@ pub struct AppState {
     /// The address the server is bound to, for telling a phone where to
     /// find it. `None` when the router runs without a socket (tests).
     pub listen: Option<std::net::SocketAddr>,
+    /// How this start chose the desktop window's engine.
+    pub window: window::Start,
 }
 
 impl AppState {
@@ -92,6 +95,7 @@ impl AppState {
             embedder: std::sync::Arc::new(embed::Embedder::from_env()),
             safe: Default::default(),
             listen: None,
+            window: Default::default(),
         }
     }
 }
@@ -412,6 +416,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/admin/backups/settings", post(admin::set_retention))
         .route("/api/admin/jobs", get(admin::jobs))
+        .route("/api/admin/window", get(window::get).post(window::set))
         .route("/api/trash", get(trash::list))
         .route("/api/trash/delete", post(trash::delete))
         .route("/api/trash/restore", post(trash::restore))

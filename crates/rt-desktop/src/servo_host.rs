@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::Options;
+use crate::{Engine, Options};
 
 /// The program's file name, next to `rustytavern` in every release.
 pub(crate) const PROGRAM: &str = "rustytavern-servo";
@@ -62,7 +62,7 @@ pub(crate) fn find() -> Option<PathBuf> {
 pub(crate) fn args(options: &Options, hidden: bool, hide_on_close: bool) -> Vec<OsString> {
     let mut a: Vec<OsString> = vec![
         "--url".into(),
-        options.url.as_str().into(),
+        options.page(Engine::Servo).as_str().into(),
         "--title".into(),
         options.title.as_str().into(),
         "--profile-dir".into(),
@@ -213,7 +213,7 @@ mod tests {
             a,
             [
                 "--url",
-                "http://127.0.0.1:8800/",
+                "http://127.0.0.1:8800/?window=servo",
                 "--title",
                 "RustyTavern",
                 "--profile-dir",

@@ -317,7 +317,7 @@ fn system_window(
     let app = options.url.clone();
     let popup_app = options.url.clone();
     let builder = WebViewBuilder::new_with_web_context(&mut context)
-        .with_url(options.url.as_str())
+        .with_url(options.page(Engine::System).as_str())
         .with_focused(!options.no_focus)
         .with_devtools(cfg!(debug_assertions))
         .with_navigation_handler(move |target| match url::Url::parse(&target) {
