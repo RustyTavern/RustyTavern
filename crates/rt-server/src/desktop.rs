@@ -176,16 +176,49 @@ mod tests {
 
     use super::*;
 
+    /// Set for the copy of this test program that
+    /// `flag_wins_over_variable` starts; holds the arguments to parse.
+    const CHILD_ARGS: &str = "RT_TEST_WINDOW_ARGS";
+
+    /// Prints what this process's environment and `CHILD_ARGS` choose.
     #[test]
-    fn a_flag_is_told_apart_from_the_setting() {
-        let start = |argv: &[&str]| {
-            let m = crate::Args::command().get_matches_from(argv);
-            let args = crate::Args::from_arg_matches(&m).unwrap();
-            args.window.start(&m)
+    #[ignore = "started by flag_wins_over_variable with its own environment"]
+    fn print_override() {
+        let args = std::env::var(CHILD_ARGS).unwrap_or_default();
+        let argv = std::iter::once("rustytavern").chain(args.split_whitespace());
+        let m = crate::Args::command().get_matches_from(argv);
+        let args = crate::Args::from_arg_matches(&m).unwrap();
+        println!("chose {:?}", args.window.start(&m).forced);
+    }
+
+    /// Changing this process's own environment would race other tests, so
+    /// each case runs in a child.
+    #[test]
+    fn flag_wins_over_variable() {
+        let chosen = |args: &str, variable: Option<&str>| {
+            let mut c = std::process::Command::new(std::env::current_exe().unwrap());
+            c.args(["--exact", "desktop::tests::print_override"])
+                .args(["--ignored", "--nocapture"])
+                .env(CHILD_ARGS, args)
+                .env_remove("RUSTYTAVERN_WEBVIEW");
+            if let Some(v) = variable {
+                c.env("RUSTYTAVERN_WEBVIEW", v);
+            }
+            let out = c.output().unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
         };
-        let o = start(&["rustytavern", "--webview=servo"]).forced.unwrap();
-        assert_eq!(o.engine, window::Engine::Servo);
-        assert_eq!(o.source, Source::Flag);
+        let expect = |out: String, engine, source| {
+            let want = format!("chose {:?}", Some(Override { engine, source }));
+            assert!(out.contains(&want), "wanted {want}, got: {out}");
+        };
+        use window::Engine::{Servo, System};
+        expect(
+            chosen("--webview=servo", Some("system")),
+            Servo,
+            Source::Flag,
+        );
+        expect(chosen("", Some("system")), System, Source::Variable);
+        assert!(chosen("", None).contains("chose None"));
     }
 
     #[test]
