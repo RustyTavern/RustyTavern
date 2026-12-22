@@ -25,7 +25,7 @@ npm --prefix web run build
 
 ## Update a checkout
 
-`scripts/update [branch]` fetches, checks out `main` (or the branch you pass), fast-forwards it to origin, then runs `npm ci`, the web build and `cargo build -p rt-server --release`. It stops before changing anything if tracked files are dirty, the branch is missing on origin, or the branch has local commits. `--server-only` skips the desktop window and its GUI libraries. On Windows run it from Git Bash. The binary lands in `target/release/`.
+`scripts/update [branch]` fetches, checks out `main` (or the branch you pass), fast-forwards it to origin, then runs `npm ci`, the web build and `cargo build -p rt-server --release`. It stops before changing anything if tracked files are dirty, the branch is missing on origin, or the branch has local commits. `--server-only` skips the desktop window and its GUI libraries. On Windows use `scripts\update.cmd` from cmd or `scripts\update.ps1` from PowerShell (`-ServerOnly` instead of `--server-only`); Git Bash can run the bash script. All three behave the same. The binary lands in `target/release/`.
 
 ## Checks before a PR
 
