@@ -506,8 +506,23 @@ pub struct Member {
     pub talk_weight: f64,
     /// Card text goes into the prompt even when this member is not speaking.
     pub include_card: bool,
+    /// What this member knows of the chat when they speak.
+    pub history: MemberHistory,
     pub joined_at_message_id: Option<i64>,
     pub left_at_message_id: Option<i64>,
+}
+
+/// What a group member knows of the chat (GRP-07).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum MemberHistory {
+    /// The whole chat, as before.
+    All,
+    /// Only the messages they were in the chat for.
+    Present,
+    /// Those messages, plus the chat summary of what came before they
+    /// joined.
+    Summary,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -718,6 +733,9 @@ pub struct MemberOp {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub position: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub history: Option<MemberHistory>,
 }
 
 /// `POST /api/chats/{id}/members/pin`: move a member to another card
@@ -1571,6 +1589,24 @@ pub struct PromptPreview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub regex_skipped: Option<Vec<RegexSkipped>>,
+    /// What the speaker's group setting kept out. Absent when they know
+    /// the whole chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub left_out: Option<LeftOut>,
+}
+
+/// What a group member's setting kept out of their prompt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct LeftOut {
+    /// The speaker.
+    pub name: String,
+    pub history: MemberHistory,
+    /// History messages they were not in the chat for.
+    pub messages: u32,
+    /// The chat summary was left out: it covers something they may not
+    /// know.
+    pub summary: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

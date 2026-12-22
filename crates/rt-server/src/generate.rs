@@ -17,13 +17,14 @@ use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use futures_util::StreamExt;
 use rt_core::card::CardJson;
+use rt_core::knowledge::History;
 use rt_core::settings::Scope;
 use rt_gen::{Kind, TextRequest};
 use rt_prompt::{Format, Injection, Input, Reply, Role, Turn};
 use rt_store::generations::{self as gens, End, Enqueue, GenKind, GenView};
 use rt_store::lore_uses::{LoreUse, LoreWhy};
 use rt_store::{Durability, connections, library, personas, settings, users};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, watch};
 
@@ -236,6 +237,22 @@ pub(crate) struct Job {
     pub(crate) regex_skipped: Vec<rt_prompt::scripts::Skipped>,
     /// Summary jobs: what the draft covers (see `summary::prepare`).
     pub(crate) summary: Option<SummaryRange>,
+    /// What the speaker's setting kept out of the prompt (GRP-07).
+    pub(crate) left_out: Option<LeftOut>,
+}
+
+/// What a group member's setting kept out of their prompt (GRP-07), for
+/// the inspector.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LeftOut {
+    /// The speaker.
+    pub name: String,
+    pub history: History,
+    /// History messages they were not there for.
+    pub messages: usize,
+    /// The chat summary was left out because it covers something they
+    /// may not know.
+    pub summary: bool,
 }
 
 /// What a summary job's prompt reaches.
@@ -291,6 +308,7 @@ impl Job {
             body: self.body(),
             lore: self.lore.clone().unwrap_or_default(),
             regex_skipped: self.regex_skipped.clone(),
+            left_out: self.left_out.clone(),
         }
         .redacted(self.target.key.as_deref())
     }
@@ -576,6 +594,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         (vars, globals),
         scripts,
         summary,
+        knows,
     ) = state
         .store
         .read(move |c| {
@@ -585,18 +604,35 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
             let end = gens::history_end(c, &gc)?;
             let history = gens::history(c, gc.chat_id, end)?;
             let summary = rt_store::memory::for_prompt(c, gc.chat_id, end)?;
-            // The speaker: the message's author, else the first member.
-            let speaker: Option<(i64, Option<i64>)> = c
+            // The speaker: the message's author, else the one a preview
+            // picked, else the first member.
+            let picked = gc.request.get("speaker").and_then(Value::as_i64);
+            let speaker: Option<(i64, Option<i64>, String)> = c
                 .query_row(
-                    "SELECT cm.character_id, cm.card_version_id FROM chat_members cm
+                    "SELECT cm.character_id, cm.card_version_id, cm.history FROM chat_members cm
                      WHERE cm.chat_id = ?1 AND cm.left_at_message_id IS NULL
-                     ORDER BY cm.character_id = (SELECT author_id FROM messages WHERE id = ?2) DESC,
+                     ORDER BY cm.character_id = coalesce(
+                                  (SELECT author_id FROM messages WHERE id = ?2), ?3) DESC,
                               cm.muted, cm.position
                      LIMIT 1",
-                    rt_store::rusqlite::params![gc.chat_id, gc.message_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    rt_store::rusqlite::params![gc.chat_id, gc.message_id, picked],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .ok();
+            // A member limited to what they were there for (GRP-07): the
+            // history messages they saw.
+            let knows = match &speaker {
+                Some((ch, _, h)) => match History::parse(h).unwrap_or_default() {
+                    History::All => None,
+                    limited => {
+                        let ids: Vec<i64> =
+                            history.iter().filter(|h| !h.hidden).map(|h| h.id).collect();
+                        Some((limited, rt_store::presence::seen_by(c, *ch, &ids)?))
+                    }
+                },
+                None => None,
+            };
+            let speaker = speaker.map(|(ch, v, _)| (ch, v));
             let version = match speaker {
                 Some((_, Some(v))) => library::version(c, v)?,
                 Some((ch, None)) => library::current_version(c, ch)?,
@@ -662,6 +698,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
                 vars,
                 scripts,
                 summary,
+                knows,
             ))
         })
         .await?;
@@ -699,9 +736,34 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
     let mut prompt_scripts =
         rt_prompt::scripts::Prepared::new(&scripts, rt_prompt::scripts::Stage::Prompt);
     let budget = rt_prompt::scripts::Budget::default();
-    let turns: Vec<Turn> = history
+    let mut visible: Vec<&gens::HistoryTurn> = history.iter().filter(|h| !h.hidden).collect();
+    let mut summary = summary;
+    let mut left_out = None;
+    if let Some((mode, seen)) = &knows {
+        let covered = summary.as_ref().map(|(_, c)| c);
+        let flags: Vec<rt_core::knowledge::Turn> = visible
+            .iter()
+            .map(|h| rt_core::knowledge::Turn {
+                present: seen.contains(&h.id),
+                covered: covered.is_some_and(|c| c.contains(&h.id)),
+            })
+            .collect();
+        let kept = rt_core::knowledge::limit(&flags, summary.is_some(), *mode);
+        let mut keep = kept.keep.iter();
+        visible.retain(|_| keep.next().copied().unwrap_or(true));
+        let summary_dropped = summary.is_some() && !kept.summary;
+        if summary_dropped {
+            summary = None;
+        }
+        left_out = Some(LeftOut {
+            name: char_name.clone(),
+            history: *mode,
+            messages: kept.left_out(),
+            summary: summary_dropped,
+        });
+    }
+    let turns: Vec<Turn> = visible
         .iter()
-        .filter(|h| !h.hidden)
         .map(|h| {
             let role = match h.author_kind.as_str() {
                 "user" => Role::User,
@@ -834,10 +896,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
     // The chat summary stands in for the messages it covers (SUM-01).
     // Hidden messages are not turns, so they are not counted as covered.
     let summary = summary.map(|(s, covered)| rt_prompt::summary::Summary {
-        covered: history
-            .iter()
-            .filter(|h| !h.hidden && covered.contains(&h.id))
-            .count(),
+        covered: visible.iter().filter(|h| covered.contains(&h.id)).count(),
         source: match s.source {
             rt_store::memory::Source::Manual => "summary (written by hand)",
             rt_store::memory::Source::Generated => "summary (generated)",
@@ -970,6 +1029,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         scripts,
         regex_skipped,
         summary: None,
+        left_out,
     })
 }
 
@@ -1357,6 +1417,10 @@ pub struct Preview {
     /// Regex scripts stopped by their bound (PRM-07).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub regex_skipped: Vec<rt_prompt::scripts::Skipped>,
+    /// What the speaker's setting kept out (GRP-07). Absent when they
+    /// know the whole chat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<LeftOut>,
 }
 
 impl Preview {
@@ -1383,6 +1447,7 @@ impl Preview {
             previous_generation_id,
             lore: sent.lore,
             regex_skipped: sent.regex_skipped,
+            left_out: sent.left_out,
         })
     }
 }
@@ -1405,8 +1470,12 @@ pub async fn preview(
                 GenKind::New => pick_speaker(c, uid, chat_id, b.target)?,
                 _ => None,
             };
-            let (connection_id, request) =
+            let (connection_id, mut request) =
                 snapshot(c, uid, chat_id, b.connection_id, speaker, &b.overrides)?;
+            // A new reply has no message yet to say who writes it.
+            if let Some(s) = speaker {
+                request["speaker"] = json!(s);
+            }
             let head = rt_store::conversation::chat(c, uid, chat_id, 1, None)?.head_message_id;
             let (message_id, prefix) = match b.kind {
                 GenKind::New | GenKind::Impersonate => (None, String::new()),

@@ -47,6 +47,7 @@ Sources: **ST** SillyTavern, **VB** ST's Vibely branch, **RA** RisuAI, **AG** Ag
 | GRP-04 | Convert a solo chat into a group, keeping history; members join and leave mid-chat | P0 | M1 | OWN request |
 | GRP-05 | Group greetings and group scenario override | P1 | M2 | EXT Group Greetings, ST |
 | GRP-06 | Narrator as a member | P2 | Later | RA, MemoryBooks narrator mode |
+| GRP-07 | Members know only what they were there for: per member, the whole chat, only their messages, or those plus the summary | P1 | 0.2 | OWN request, inspired by TavernAI Multichat |
 
 ## 3. Connections and generation
 

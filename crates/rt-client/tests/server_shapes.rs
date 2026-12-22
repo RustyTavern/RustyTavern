@@ -110,6 +110,7 @@ fn message_and_chat_views_parse() {
             muted: false,
             include_card: true,
             talk_weight: 1.0,
+            history: rt_core::knowledge::History::Summary,
             joined_at_message_id: None,
             left_at_message_id: None,
         }],
@@ -119,6 +120,7 @@ fn message_and_chat_views_parse() {
     let v: api::ChatView = round_trip(&view);
     assert!(v.has_more);
     assert_eq!(v.members[0].name, "Ava");
+    assert_eq!(v.members[0].history, api::MemberHistory::Summary);
     let s: api::ChatSummary = round_trip(&ChatSummary {
         id: 1,
         kind: "group".into(),

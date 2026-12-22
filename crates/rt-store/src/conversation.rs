@@ -79,6 +79,8 @@ pub struct MemberView {
     pub muted: bool,
     pub talk_weight: f64,
     pub include_card: bool,
+    /// What they know of the chat: `all`, `present` or `summary`.
+    pub history: rt_core::knowledge::History,
     pub joined_at_message_id: Option<i64>,
     pub left_at_message_id: Option<i64>,
 }
@@ -540,7 +542,7 @@ pub fn members(conn: &Connection, chat_id: i64) -> Result<Vec<MemberView>> {
         "SELECT cm.character_id, cm.card_version_id,
                 coalesce(v.name, cv.name, ''), cm.position, cm.muted, cm.talk_weight,
                 cm.joined_at_message_id, cm.left_at_message_id, cm.include_card,
-                ch.current_version_id
+                ch.current_version_id, cm.history
          FROM chat_members cm
          JOIN characters ch ON ch.id = cm.character_id
          LEFT JOIN card_versions v ON v.id = cm.card_version_id
@@ -559,6 +561,8 @@ pub fn members(conn: &Connection, chat_id: i64) -> Result<Vec<MemberView>> {
             left_at_message_id: r.get(7)?,
             include_card: r.get(8)?,
             current_version_id: r.get(9)?,
+            history: rt_core::knowledge::History::parse(&r.get::<_, String>(10)?)
+                .unwrap_or_default(),
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -791,6 +795,7 @@ pub fn insert_message(conn: &Connection, m: &Insert<'_>) -> Result<i64> {
             stmt.execute(params![id, s as i64, i as i64, part_str(p.kind), p.content])?;
         }
     }
+    crate::presence::record(conn, m.chat_id, id)?;
     Ok(id)
 }
 
@@ -950,8 +955,9 @@ pub fn duplicate(
     )?;
     conn.execute(
         "INSERT INTO chat_members (chat_id, character_id, card_version_id, position, muted,
-            talk_weight, include_card)
-         SELECT ?2, character_id, card_version_id, position, muted, talk_weight, include_card
+            talk_weight, include_card, history)
+         SELECT ?2, character_id, card_version_id, position, muted, talk_weight, include_card,
+            history
          FROM chat_members WHERE chat_id = ?1",
         params![chat_id, new_chat],
     )?;
@@ -982,6 +988,7 @@ pub fn duplicate(
         )?;
         crate::lore_uses::copy(conn, *id, new_id)?;
         crate::message_versions::copy(conn, *id, new_id)?;
+        crate::presence::copy(conn, *id, new_id)?;
         map.insert(*id, new_id);
         prev = Some(new_id);
     }

@@ -882,6 +882,8 @@ pub struct MemberBody {
     pub talk_weight: Option<f64>,
     pub include_card: Option<bool>,
     pub position: Option<i64>,
+    /// What the member knows of the chat (GRP-07).
+    pub history: Option<rt_core::knowledge::History>,
 }
 
 /// `POST /api/chats/{id}/members`: add a character. A solo chat becomes a
@@ -974,7 +976,7 @@ pub async fn pin_member(
 }
 
 /// `POST /api/chats/{id}/members/update`: mute, talk frequency, card in
-/// the prompt when not speaking, order.
+/// the prompt when not speaking, order, what they know of the chat.
 pub async fn update_member(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): User,
@@ -1001,6 +1003,7 @@ pub async fn update_member(
                     talk_weight: b.talk_weight,
                     include_card: b.include_card,
                     position: b.position,
+                    history: b.history,
                 },
             )?;
             Ok((Rev { rev }, Some(rev)))
