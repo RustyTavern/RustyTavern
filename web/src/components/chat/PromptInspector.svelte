@@ -182,6 +182,12 @@
           {#if preview.exact_tokens === null && which === 'next'}<button class="link" onclick={() => load(true)} disabled={loading}>{t('chat.prompt.countExactly')}</button>{/if}
         </div>
       </div>
+      {#if preview.left_out && (preview.left_out.messages || preview.left_out.summary)}
+        <p class="muted small left-out">
+          {#if preview.left_out.messages}{t('chat.prompt.leftOut', { name: preview.left_out.name, count: preview.left_out.messages })}{/if}
+          {#if preview.left_out.summary}{t('chat.prompt.summaryLeftOut', { name: preview.left_out.name })}{/if}
+        </p>
+      {/if}
 
       <div class="tabs" role="tablist">
         <button role="tab" aria-selected={view === 'parts'} class={{ on: view === 'parts' }} onclick={() => (view = 'parts')}>{t('chat.prompt.parts')}</button>
