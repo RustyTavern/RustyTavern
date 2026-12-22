@@ -5,10 +5,10 @@ description: Push a RustyTavern branch and get it merged - sync with main, prefl
 
 # Ship a PR
 
-1. **Commit** with a message that leads with the result and ends with the attribution lines your session gives. The repository-local identity is the owner's noreply address (`scripts/setup` sets it); never change global config.
+1. **Commit** with a Conventional Commit (`CLAUDE.md`) whose description leads with the result and ends with the attribution lines your session gives. The repository-local identity is the owner's noreply address (`scripts/setup` sets it); never change global config.
 2. **Sync**: `scripts/sync-main`. It merges `origin/main`, renumbers a migration this branch adds, resolves i18n baseline conflicts, and runs `scripts/preflight`. Fix anything it reports and rerun only that check.
 3. **Push** the branch. The pre-push hook runs `preflight --fast`; it should pass because step 2 just ran.
-4. **Open the PR** with the template in `.github/pull_request_template.md`: `Closes #n`, Why, What, the issue's acceptance criteria ticked with how each was checked, How to test with commands and results. Start the body with any attribution lines your session instructions require.
+4. **Open the PR** with a Conventional Commit title and the template in `.github/pull_request_template.md`: `Closes #n`, Why, What, the issue's acceptance criteria ticked with how each was checked, How to test with commands and results. Start the body with any attribution lines your session instructions require.
    - Cloud sessions (only `gh api` works): `gh api repos/RustyTavern/RustyTavern/pulls -f title=... -f head=<branch> -f base=main -F body=@body.md --jq .number`, then assign `Rihoj` with `gh api -X POST repos/RustyTavern/RustyTavern/issues/<n>/assignees -f 'assignees[]=Rihoj'`. A review request to Rihoj fails when he is the author; skip it.
 5. **Auto-merge** (merge commit, never squash): cloud `gh api -X PUT repos/RustyTavern/RustyTavern/pulls/<n>/ccr/auto_merge -f merge_method=merge`; locally `gh pr merge <n> --auto --merge`. The merge queue tests it against the latest main. Standing approval: never ask before merging.
 6. **Do not wait idle or poll CI.** Subscribe to the PR's activity if your tools allow it and end the turn; the merge queue and a failed run wake the thread. If the PR is green or queued, leave it.

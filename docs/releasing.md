@@ -1,23 +1,29 @@
 # Releasing
 
-Release builds come from `.github/workflows/release.yml`.
+Releases are cut by hand with one workflow. Never bump versions or push tags yourself.
 
-1. Set the version in the workspace `Cargo.toml` (`[workspace.package] version`) and in `crates/rt-servo-host/Cargo.toml`, and merge that to `main`.
-2. Tag the merge commit and push the tag: `git tag v0.1.0 && git push origin v0.1.0`.
-3. The workflow builds an archive per platform, each holding `rustytavern`, the `rustytavern-servo` window program, the license and the docs:
+1. Actions, **Cut release**, Run workflow on `main`. Tick *dry run* to only see the next version and its notes.
+2. [semantic-release](https://semantic-release.org/) reads the commits since the last tag: `feat` or a breaking change bumps the minor (before 1.0), `fix`, `perf` and `revert` the patch. Other types alone release nothing. Commits that are not Conventional Commits are ignored.
+3. It commits the version (`Cargo.toml`, the Servo crate, `web`, `e2e`, the lock files) and `CHANGELOG.md` on top of `main`, tags that commit `vX.Y.Z`, pushes `release/vX.Y.Z` and starts the **Release** workflow on the tag. Anything written under `Unreleased` in `CHANGELOG.md` goes first in the new section, followed by one line per merged pull request and per breaking change.
+4. Merge the pull request from `release/vX.Y.Z` into `main` with a **merge commit**, never squash. With a `RELEASE_TOKEN` secret it opens and merges itself; without one, the run summary links to it. The next release refuses to start until it is merged.
+5. **Release** (`.github/workflows/release.yml`) builds an archive per platform, each holding `rustytavern`, the `rustytavern-servo` window program, the license and the docs:
 
    | Archive | Built on |
    |---|---|
    | `x86_64-pc-windows-msvc.zip` | windows-latest |
    | `aarch64-apple-darwin.tar.gz` | macos-latest |
-   | `x86_64-apple-darwin.tar.gz` | macos-13 |
+   | `x86_64-apple-darwin.tar.gz` | macos-15-intel |
    | `x86_64-unknown-linux-gnu.tar.gz` | ubuntu-22.04 |
    | `aarch64-unknown-linux-gnu.tar.gz` | ubuntu-22.04-arm |
 
    It also pushes the server image to `ghcr.io/rustytavern/rustytavern` (`:vX.Y.Z` and `:latest`, amd64 and arm64), and creates a **draft** GitHub release with the archives and their SHA-256 files.
-4. Check each platform by hand (the desktop checklist below), then publish the draft.
+6. Check each platform by hand (the desktop checklist below), then publish the draft.
 
-A manual run of the workflow (Actions, Release, Run workflow) builds everything without pushing the image or making a release; the archives are workflow artifacts.
+If the build fails after the tag exists, run **Release** by hand and pick the tag as its ref. Tags cannot be moved or deleted. A run of **Release** on a branch builds everything without pushing the image or making a release.
+
+### Repository settings
+
+- `RELEASE_TOKEN` (optional): a fine-grained personal access token for this repository with Contents and Pull requests read and write, saved as an Actions secret. A pull request opened with the workflow's own token gets no CI run.
 
 ## Building an archive locally
 
@@ -40,7 +46,6 @@ Windows needs Git Bash. The first Servo build takes a long time.
 ## After publishing
 
 - Publishing the release runs `.github/workflows/announce.yml`, which opens an issue with a Reddit post and a Discord blurb to review and post by hand. Nothing is posted automatically.
-- Move the `Unreleased` section of `CHANGELOG.md` under the new version with its date.
 - On the first release, change "Supported versions" in `SECURITY.md` to the latest release.
 
 GitHub's generated notes group pull requests by label (`.github/release.yml`), so label PRs `enhancement`, `bug`, `security` or `documentation`.

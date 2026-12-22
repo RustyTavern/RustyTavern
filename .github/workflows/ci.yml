@@ -26,6 +26,9 @@ env:
 jobs:
   fmt:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       # actions/checkout cannot fetch SHA-256 repositories yet
       # (actions/checkout#1843), and this repository uses SHA-256.
@@ -37,7 +40,7 @@ jobs:
           REF: ${{ github.ref }}
         run: |
           git init -q --object-format=sha256 .
-          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
+          git fetch -q "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
           git checkout -q FETCH_HEAD
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
@@ -45,6 +48,29 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all --check
       - run: cargo fmt --manifest-path crates/rt-servo-host/Cargo.toml --check
+      - name: Script tests
+        run: node --test scripts/*.test.mjs scripts/release/*.test.mjs
+      # Here and not in a job of its own so that a required check enforces it
+      # without a ruleset change. The title is read from the API, so re-running
+      # this job after fixing it passes.
+      - name: Conventional commits and branch name
+        if: github.event_name == 'pull_request'
+        env:
+          TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          BRANCH: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          node scripts/conventions.mjs branch "$BRANCH"
+          node scripts/conventions.mjs title "$(gh api "repos/$REPO/pulls/$NUMBER" --jq .title)"
+          git fetch -q "https://x-access-token:${TOKEN}@github.com/${REPO}" \
+            "+refs/pull/${NUMBER}/head:refs/remotes/check/head" \
+            "+refs/heads/${BASE}:refs/remotes/check/base" \
+            "+refs/heads/main:refs/remotes/check/main"
+          node scripts/conventions.mjs commits "$HEAD_SHA" check/base check/main
 
   # The web client's type check and unit tests (formatting, sync, drafts).
   # Not a required check yet; see #356.

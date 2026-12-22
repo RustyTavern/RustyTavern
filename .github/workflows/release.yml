@@ -2,8 +2,9 @@ name: Release
 
 # Builds the desktop app (rustytavern + the rustytavern-servo window) for
 # Windows, macOS and Linux, and the server-only Docker image. A pushed tag
-# `v*` makes a draft GitHub release to review and publish by hand; a manual
-# run only uploads the archives as workflow artifacts.
+# `v*`, or a run started on a `v*` tag (what the Cut release workflow does),
+# makes a draft GitHub release to review and publish by hand; a run on a
+# branch only uploads the archives as workflow artifacts.
 
 on:
   push:
