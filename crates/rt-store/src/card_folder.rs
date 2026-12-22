@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Bookkeeping for the PNG folder mirror (LIB-14). Triggers log card
-//! changes into the outbox (migration 44); this says which files are behind
+//! changes into the outbox (migration `card_folder`); this says which files are behind
 //! and remembers which files the mirror wrote.
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
