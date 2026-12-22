@@ -145,7 +145,10 @@ async fn generate(
         let mut inner = f.inner.lock().unwrap();
         let n = inner.requests.len().min(f.replies.len().saturating_sub(1));
         inner.requests.push(b);
-        (f.replies.get(n).cloned().unwrap_or_default(), inner.aborted.len())
+        (
+            f.replies.get(n).cloned().unwrap_or_default(),
+            inner.aborted.len(),
+        )
     };
     // Like a real model, reaching the limit counts as cut off.
     let cut = tokens.len() >= limit;
