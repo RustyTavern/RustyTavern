@@ -122,6 +122,7 @@ The server embeds `web/dist`, so build the web client first. Required checks: `f
 |---|---|
 | Setup, scratch data, seeding, headless server | `docs/development.md` |
 | Design decisions and reasons | `ARCHITECTURE.md` (sections: 4 storage, 5 generation, 6 sync, 9 tags, 11 library, 12 perf, 16 layout, 18 decided) |
+| Shared shapes (jobs, prompt parts, tools, message row) and which issue owns which files | `docs/core-interfaces.md` |
 | Feature list and priorities | `FEATURES.md` |
 | UI strings and the i18n ratchet | `docs/i18n.md` |
 | What SillyTavern data carries over | `docs/interop.md` |
