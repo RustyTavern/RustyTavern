@@ -1,0 +1,80 @@
+name: Docker Hub
+
+# Copies a released image from GHCR to Docker Hub, both architectures and the
+# same digests. The Release workflow calls it; run it by hand on main to copy
+# an earlier release. Does nothing until a credential is set up
+# (docs/releasing.md).
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      latest:
+        type: boolean
+        default: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Released image tag to copy, for example v0.1.1
+        type: string
+        required: true
+      latest:
+        description: Also point latest at it
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    # Holds the token, limited to main and v* tags.
+    environment: dockerhub
+    permissions:
+      packages: read
+      id-token: write # Docker Hub OIDC, when a connection is set up
+    env:
+      TAG: ${{ inputs.tag }}
+      LATEST: ${{ inputs.latest }}
+      CONNECTION: ${{ vars.DOCKERHUB_OIDC_CONNECTIONID }}
+      USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+      HAS_TOKEN: ${{ secrets.DOCKER_HUB != '' }}
+    steps:
+      - name: Is Docker Hub set up?
+        id: setup
+        run: |
+          if [[ -n "$CONNECTION" ]]; then echo "mode=oidc" >> "$GITHUB_OUTPUT"
+          elif [[ "$HAS_TOKEN" == true && -n "$USERNAME" ]]; then echo "mode=token" >> "$GITHUB_OUTPUT"
+          else echo "::notice::Docker Hub is not set up; nothing copied."
+          fi
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.setup.outputs.mode
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.setup.outputs.mode
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      # Sign-in with no stored secret. Needs a Docker Team, Business or
+      # sponsored open source organization.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.setup.outputs.mode == 'oidc'
+        env:
+          DOCKERHUB_OIDC_CONNECTIONID: ${{ vars.DOCKERHUB_OIDC_CONNECTIONID }}
+        with:
+          username: rustytavern
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.setup.outputs.mode == 'token'
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB }}
+      - name: Copy the image
+        if: steps.setup.outputs.mode
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a release tag: $TAG"; exit 1; }
+          tags=(-t "docker.io/rustytavern/rustytavern:$TAG")
+          [[ "$LATEST" == true ]] && tags+=(-t docker.io/rustytavern/rustytavern:latest)
+          docker buildx imagetools create "${tags[@]}" "ghcr.io/${GITHUB_REPOSITORY,,}:$TAG"

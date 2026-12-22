@@ -26,6 +26,7 @@ jobs:
     permissions:
       contents: write # the tag and the release/vX.Y.Z branch
       actions: write # to start release.yml
+      id-token: write # to get the release app's token without a stored key
     steps:
       - name: Releases come from main
         if: github.ref != 'refs/heads/main'
@@ -50,13 +51,23 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: scripts/release/package-lock.json
-      - run: npm --prefix scripts/release ci
+      # No install scripts: this job can ask for the app's token.
+      - run: npm --prefix scripts/release ci --ignore-scripts
+      # Optional: with it the release pull request opens and merges by itself.
+      # The app has no private key; it trusts this workflow file on main.
+      - name: Release app token
+        id: app
+        if: vars.RELEASE_APP_CLIENT_ID != '' && !inputs.dry_run
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          permission-contents: write
+          permission-pull-requests: write
       - name: semantic-release
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
-          # Optional: with it the release pull request opens and merges by itself.
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          RELEASE_TOKEN: ${{ steps.app.outputs.token }}
           DRY_RUN: ${{ inputs.dry_run }}
           GIT_AUTHOR_NAME: github-actions[bot]
           GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com

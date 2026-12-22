@@ -53,7 +53,7 @@ export function publish(_config, { cwd, env, logger, nextRelease: { gitTag, vers
   const title = `chore(release): ${version}`;
   const body = `Brings the ${gitTag} version and changelog back to main. Merge with a merge commit, never squash: the tag must stay reachable.`;
   let next = `Open the pull request and merge it (merge commit): https://github.com/${repo}/compare/main...${branch}?expand=1`;
-  // A pull request opened with GITHUB_TOKEN gets no CI run, so it takes a token of the owner's.
+  // A pull request opened with GITHUB_TOKEN gets no CI run, so it takes the release app's token.
   if (env.RELEASE_TOKEN) {
     const gh = { ...env, GH_TOKEN: env.RELEASE_TOKEN };
     const url = run(cwd, "gh", ["pr", "create", "--base", "main", "--head", branch, "--title", title, "--body", body], gh);
