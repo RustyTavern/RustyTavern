@@ -4,6 +4,37 @@
 // regex scripts.
 
 export const settings = {
+  cardFolder: {
+    title: 'Card files',
+    toggle: 'Also keep my characters as PNG cards in a folder',
+    about:
+      "For browsing or backing up your cards as files. Each character is one PNG card, updated a few seconds after a change and removed when the character goes to the trash. The files are a copy: edit your characters in RustyTavern.",
+    writingTo: 'Writing to {folder}.',
+    progress: { one: '{written} of {count} card up to date.', other: '{written} of {count} cards up to date.' },
+    progressLast: {
+      one: '{written} of {count} card up to date, last file written {when}.',
+      other: '{written} of {count} cards up to date, last file written {when}.',
+    },
+    problem: {
+      folderMissing: 'The folder is not there. Connect its drive, or press Change folder to make it again or pick another.',
+      inDropFolder: 'The folder now leads into a drop folder, so nothing is written. Choose another folder.',
+      diskFull: 'The disk is full. Free some space; writing goes on by itself within a minute.',
+      someCards: 'Some cards could not be written. The server log says why; RustyTavern tries again every minute.',
+    },
+    changeFolder: 'Change folder…',
+    dialogTitle: 'Write card files',
+    folder: 'Folder',
+    folderPlaceholder: 'Full path of a folder',
+    folderHelp:
+      "Leave empty for the data folder's own characters folder. Files RustyTavern did not write are never overwritten or removed; a card whose name is taken gets another file name. Changing the folder leaves the files in the old one.",
+    willWrite: {
+      one: '{count} card will be written to {folder}, then kept up to date.',
+      other: '{count} cards will be written to {folder}, then kept up to date.',
+    },
+    space: 'They need {size} of disk space.',
+    noFolder: 'Your account name is not a plain folder name, so the files need a folder. Ask an admin to set this up.',
+    start: 'Start writing',
+  },
   jsonl: {
     title: 'Chat files for SillyTavern',
     toggle: 'Also save my chats as SillyTavern .jsonl files',

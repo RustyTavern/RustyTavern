@@ -52,4 +52,4 @@ How they run is in [regex-scripts.md](regex-scripts.md).
 
 ## The SillyTavern folder
 
-`rustytavern import-st` only reads. It never writes to the SillyTavern folder; the .jsonl copy above is the one feature that can, and only into the folder you set.
+`rustytavern import-st` only reads. It never writes to the SillyTavern folder; only the .jsonl copy above and the PNG folder mirror (Settings, "Card files") can, each only into the folder you set, and neither changes a file it did not write.

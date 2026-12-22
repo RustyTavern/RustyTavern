@@ -128,6 +128,7 @@ These checks run in CI on every pull request (`e2e` job, `npm --prefix e2e test`
 - Sending a message and getting a streamed reply (KoboldCpp and OpenAI-compatible), the message box stays usable, the chat list preview updates. `chat.spec.ts`
 - Drop folder: a known card is matched and moved, not duplicated; a new card is imported. `drop.spec.ts`
 - JSONL destination: ticking the box writes nothing until the folder is confirmed with Start writing, status counts equal files on disk, a new message reaches its file, a folder change and an off and on write every chat again. `jsonl.spec.ts`
+- PNG folder mirror: the space is shown before anything is written, every character gets a file, edits, renames and the trash are followed, a change made just before a crash is written after the restart, and other people's files stay. `card-folder.spec.ts`
 - Image archive: archive from the admin page, disk use drops by the reported size, history and thumbnails stay, put back restores the exact bytes with nothing damaged. `archive.spec.ts`
 - Search by meaning (with a stand-in embedder): turning it on prepares every message, Meaning finds what Words does not, with a percent, and a result opens its chat at the message. `search.spec.ts`
 - Safe mode: `--safe-mode`, turning it off from Settings, three crashed starts turn it on, one good start turns it off, data intact. `safemode.spec.ts`

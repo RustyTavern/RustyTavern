@@ -81,7 +81,11 @@ Export splices the JSON back into the PNG as a `tEXt` chunk: a byte copy plus on
 
 **Copy-paste into a folder still works.** Each user has a watched **drop folder** (`data/<user>/drop/`). Any PNG, JSON or CHARX copied there is imported automatically (same duplicate check and tag rules as any import), then moved to `drop/imported/` or deleted, per setting. Dropping a card that matches an existing character (same source id, or same name and creator) becomes a pending update for that character instead of a duplicate.
 
-Optional **PNG library folder** (off by default, since it doubles disk use): keeps a plain PNG of each character's current version in `data/<user>/characters/`, for people who want to browse or back up cards as files. Replacing a file there is picked up as a local edit and saved as a new version.
+Optional **PNG folder mirror** (LIB-14, off by default, since it doubles disk use): keeps a plain PNG of each character's current version in `data/<user>/characters/`, or in a folder an admin picks, for people who want to browse or back up cards as files. It is built like the JSONL destination (4.2): triggers log every change in the `outbox` in the same transaction, and a background writer brings the folder in line, then clears the log.
+
+- **Output only.** Nothing is read back, so the folder may not be a drop folder or lie inside one. To change a card from a file, drop it in the drop folder.
+- **Only its own files.** `card_files` holds the path and content hash of each file written, recorded before the disk is touched. A file is replaced or removed only while its contents still match; anything else is left alone and the card is written as `Name (2).png`.
+- **A missing folder is never made again by the writer**, only by pressing Start: on an unplugged drive, making it would fill the disk below.
 
 ### 4.2 Chats: SQLite, with an optional JSONL destination
 
@@ -118,7 +122,7 @@ data/
   archive/                archived old image versions (11.4)
   backups/                rotating VACUUM INTO snapshots
   <user>/drop/            watched drop folder
-  <user>/characters/      optional PNG library folder
+  <user>/characters/      optional PNG folder mirror (or a folder you choose)
   <user>/chats/           optional JSONL destination (or a folder you choose)
 config.toml
 ```
