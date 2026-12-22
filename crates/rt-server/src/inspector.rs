@@ -72,7 +72,7 @@ pub struct Sent {
     pub regex_skipped: Vec<rt_prompt::scripts::Skipped>,
     /// What the speaker's group setting kept out (GRP-07).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub left_out: Option<crate::generate::LeftOut>,
+    pub left_out: Option<crate::prompt::LeftOut>,
 }
 
 impl Sent {

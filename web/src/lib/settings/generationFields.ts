@@ -4,7 +4,7 @@
 
 /** Built-in values used when a field is empty. They mirror the server:
  *  `DEFAULT_MAX_TOKENS` and the `lore_scan_depth` fallback in
- *  crates/rt-server/src/generate.rs, and `DEFAULT_BUDGET` in
+ *  crates/rt-server/src/prompt/options.rs, and `DEFAULT_BUDGET` in
  *  crates/rt-prompt/src/finish.rs. defaults.test.ts fails if they drift. */
 export const BUILT_IN = { maxTokens: 300, scanDepth: 2, finishBudget: 40 } as const;
 

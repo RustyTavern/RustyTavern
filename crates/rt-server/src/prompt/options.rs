@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Reply settings, read from the snapshot a job was queued with.
+
+use rt_prompt::Format;
+use serde_json::Value;
+
+/// Reply length when no setting gives one, in tokens.
+const DEFAULT_MAX_TOKENS: u64 = 300;
+/// Context size when neither a setting nor the backend gives one.
+pub(crate) const DEFAULT_CONTEXT: u64 = 4096;
+
+pub(crate) fn setting<'a>(req: &'a Value, key: &str) -> Option<&'a Value> {
+    req.get("settings").and_then(|s| s.get(key))
+}
+
+/// The instruct format for a job (PRM-02): a built-in or custom format by
+/// name, a whole format object, or `auto` (the default), which picks by
+/// the model name and falls back to plain.
+pub fn format_from(req: &Value, model: Option<&str>) -> Format {
+    let custom = |name: &str| {
+        setting(req, "instruct_templates")
+            .and_then(|t| t.get(name))
+            .and_then(|f| serde_json::from_value::<Format>(f.clone()).ok())
+    };
+    match setting(req, "instruct_format") {
+        Some(Value::String(name)) if name != "auto" => custom(name)
+            .or_else(|| Format::by_name(name))
+            .unwrap_or_default(),
+        Some(obj @ Value::Object(_)) => serde_json::from_value(obj.clone()).unwrap_or_default(),
+        _ => model
+            .and_then(Format::detect)
+            .and_then(Format::by_name)
+            .unwrap_or_default(),
+    }
+}
+
+/// The model and sizes of one request.
+pub(crate) struct Limits {
+    pub(super) model: Option<String>,
+    pub(super) context_length: u64,
+    pub(super) max_tokens: u64,
+}
+
+impl Limits {
+    /// The job's settings, held to what the backend reported (`caps`).
+    pub(super) fn of(req: &Value, caps: &Value) -> Limits {
+        let backend_ctx = caps
+            .get("context_length")
+            .and_then(Value::as_u64)
+            .unwrap_or(DEFAULT_CONTEXT);
+        let ctx_limit = caps
+            .get("max_context_length")
+            .and_then(Value::as_u64)
+            .unwrap_or(backend_ctx);
+        let context_length = setting(req, "context_length")
+            .and_then(Value::as_u64)
+            .map_or(backend_ctx, |c| c.min(ctx_limit));
+        let model = setting(req, "model")
+            .and_then(Value::as_str)
+            .or_else(|| caps.get("model").and_then(Value::as_str))
+            .map(str::to_string);
+        let max_tokens = setting(req, "max_tokens")
+            .and_then(Value::as_u64)
+            .unwrap_or(DEFAULT_MAX_TOKENS)
+            .min(context_length / 2);
+        Limits {
+            model,
+            context_length,
+            max_tokens,
+        }
+    }
+}

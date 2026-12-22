@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The chat history: what the speaker knows of it (GRP-07), with
+//! prompt-only regex scripts applied (PRM-07) and images marked.
+
+use std::collections::HashSet;
+
+use rt_core::knowledge::{self, History};
+use rt_prompt::scripts::{Budget, Prepared, Skipped, Stage, Target};
+use rt_prompt::{Input, Role, Turn};
+use rt_store::generations::{self as gens, HistoryTurn};
+use rt_store::rusqlite::Connection;
+
+use super::job::LeftOut;
+use super::{JobContext, PromptContext, summary};
+
+pub(super) struct Loaded {
+    /// Hidden messages already left out.
+    turns: Vec<HistoryTurn>,
+    /// The messages a limited speaker was there for; `None` when they know
+    /// the whole chat.
+    seen: Option<HashSet<i64>>,
+}
+
+pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> {
+    let mut turns = gens::history(c, cx.g.chat_id, cx.history_end)?;
+    turns.retain(|h| !h.hidden);
+    let seen = match (cx.speaker.id, cx.speaker.knows) {
+        (None, _) | (_, History::All) => None,
+        (Some(id), _) => {
+            let ids: Vec<i64> = turns.iter().map(|h| h.id).collect();
+            Some(rt_store::presence::seen_by(c, id, &ids)?)
+        }
+    };
+    Ok(Loaded { turns, seen })
+}
+
+/// What the history left for the parts after it and for the inspector.
+pub(super) struct Added {
+    /// Ids of the messages in `Input::history`.
+    pub(super) shown: Vec<i64>,
+    pub(super) skipped: Vec<Skipped>,
+    pub(super) left_out: Option<LeftOut>,
+}
+
+/// Adds the history. Takes `summary` away when it covers something the
+/// speaker may not know.
+pub(super) fn add(
+    loaded: Loaded,
+    summary: &mut summary::Loaded,
+    cx: &PromptContext,
+    input: &mut Input,
+) -> Added {
+    let mut turns = loaded.turns;
+    let left_out = loaded
+        .seen
+        .map(|seen| limit(&mut turns, &seen, summary, cx));
+    // Scripts change the copy of the history sent to the model; stored
+    // messages stay as they are.
+    let mut scripts = Prepared::new(cx.scripts, Stage::Prompt);
+    let budget = Budget::default();
+    let mut shown = Vec::with_capacity(turns.len());
+    input.history = turns
+        .into_iter()
+        .map(|h| {
+            shown.push(h.id);
+            let role = role_of(&h.author_kind);
+            let target = match role {
+                Role::User => Some(Target::Input),
+                Role::Character => Some(Target::Output),
+                Role::System => None,
+            };
+            let mut text = match target {
+                Some(t) if !scripts.is_empty() => scripts.apply(t, Stage::Prompt, &h.text, &budget),
+                _ => h.text,
+            };
+            // On a model that sees images, each attachment sits after the
+            // text it came with; other models get the text alone.
+            if cx.vision {
+                for hash in &h.images {
+                    text.push_str(&rt_gen::image_marker(hash));
+                }
+            }
+            Turn {
+                role,
+                name: h.name,
+                text,
+            }
+        })
+        .collect();
+    let skipped = std::mem::take(&mut scripts.skipped);
+    crate::scripts::log_skipped(&skipped, "the prompt");
+    Added {
+        shown,
+        skipped,
+        left_out,
+    }
+}
+
+fn limit(
+    turns: &mut Vec<HistoryTurn>,
+    seen: &HashSet<i64>,
+    summary: &mut summary::Loaded,
+    cx: &PromptContext,
+) -> LeftOut {
+    let covered = summary.as_ref().map(|(_, c)| c);
+    let flags: Vec<knowledge::Turn> = turns
+        .iter()
+        .map(|h| knowledge::Turn {
+            present: seen.contains(&h.id),
+            covered: covered.is_some_and(|c| c.contains(&h.id)),
+        })
+        .collect();
+    let kept = knowledge::limit(&flags, summary.is_some(), cx.speaker.knows);
+    let mut keep = kept.keep.iter();
+    turns.retain(|_| keep.next().copied().unwrap_or(true));
+    let summary_dropped = summary.is_some() && !kept.summary;
+    if summary_dropped {
+        *summary = None;
+    }
+    LeftOut {
+        name: cx.speaker.name.clone(),
+        history: cx.speaker.knows,
+        messages: kept.left_out(),
+        summary: summary_dropped,
+    }
+}
+
+pub(super) fn role_of(author_kind: &str) -> Role {
+    match author_kind {
+        "user" => Role::User,
+        "character" => Role::Character,
+        _ => Role::System,
+    }
+}
