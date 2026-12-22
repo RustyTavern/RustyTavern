@@ -111,6 +111,7 @@ The server embeds `web/dist`, so build the web client first. Required checks: `f
 | Domain types, no I/O | `crates/rt-core` |
 | SQLite schema, migrations, writer, blobs | `crates/rt-store` |
 | Prompt building, no I/O | `crates/rt-prompt` |
+| Generation queue, running a job, prompt parts, no HTTP | `crates/rt-engine` |
 | Model backends, `FakeKobold` for tests | `crates/rt-gen` |
 | SillyTavern import and export | `crates/rt-interop` (test fixtures in `tests/`) |
 | Card sources (Chub, Botbooru) | `crates/rt-library` |

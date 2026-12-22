@@ -16,7 +16,7 @@ test('every field on the generation page has a help entry', () => {
 });
 
 test('shown built-in values match the server', () => {
-  const prompt = join(dirname(fileURLToPath(import.meta.url)), '../../../../crates/rt-server/src/prompt');
+  const prompt = join(dirname(fileURLToPath(import.meta.url)), '../../../../crates/rt-engine/src/prompt');
   expect(readFileSync(join(prompt, 'options.rs'), 'utf8')).toContain(`DEFAULT_MAX_TOKENS: u64 = ${BUILT_IN.maxTokens};`);
   expect(readFileSync(join(prompt, 'lore.rs'), 'utf8')).toMatch(new RegExp(`"lore_scan_depth"\\)\\s*\\.and_then\\(Value::as_u64\\)\\s*\\.unwrap_or\\(${BUILT_IN.scanDepth}\\)`));
 });

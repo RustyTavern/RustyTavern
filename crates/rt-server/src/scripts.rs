@@ -3,9 +3,9 @@
 //! Regex scripts (PRM-07). A script is one `regex_script.<id>` settings key
 //! in the `user` scope (global) or a `character:<id>` scope, saved through
 //! `POST /api/settings` like any other key, so it has its own revision and
-//! a stale save is a 409. This file checks scripts on save, loads them for
-//! a chat, and has the routes that are not plain settings: the test box,
-//! SillyTavern import and a card's embedded scripts.
+//! a stale save is a 409. This file checks scripts on save and has the
+//! routes that are not plain settings: the test box, SillyTavern import and
+//! a card's embedded scripts. `rt_engine::scripts` loads them for a chat.
 //!
 //! What each kind of script changes is described in
 //! `rt_prompt::scripts`; the matching itself lives there.
@@ -15,7 +15,7 @@ use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use rt_core::card::CardJson;
 use rt_core::settings::Scope;
-use rt_prompt::scripts::{self, Budget, Keyed, Script, Skipped};
+use rt_prompt::scripts::{self, Budget, Keyed, Script};
 use rt_store::rusqlite::Connection;
 use rt_store::{Durability, library, settings, sync};
 use serde::{Deserialize, Serialize};
@@ -57,36 +57,6 @@ pub fn refuse_setting(scope: Scope, key: &str, value: Option<&Value>) -> ApiResu
         ))
     })?;
     script.check().map_err(ApiError::bad_request)
-}
-
-/// The scripts for a chat with this character, global ones first. With no
-/// character, only the global ones.
-pub fn load(c: &Connection, user_id: i64, character: Option<i64>) -> rt_store::Result<Vec<Keyed>> {
-    let global = settings::scope(c, user_id, Scope::User)?;
-    let global = scripts::from_settings(global.iter().map(|(k, e)| (k, &e.value)));
-    let own = match character {
-        Some(id) => {
-            let entries = settings::scope(c, user_id, Scope::Character(id))?;
-            scripts::from_settings(entries.iter().map(|(k, e)| (k, &e.value)))
-        }
-        None => Vec::new(),
-    };
-    Ok(scripts::ordered(global, own))
-}
-
-/// The character whose scripts run on what the user sends in a chat: the
-/// one character of a solo chat. A group chat has no single character, so
-/// only global scripts run on input there.
-pub fn input_character(c: &Connection, chat_id: i64) -> rt_store::Result<Option<i64>> {
-    let members: Vec<i64> = rt_store::conversation::members(c, chat_id)?
-        .into_iter()
-        .filter(|m| m.left_at_message_id.is_none())
-        .map(|m| m.character_id)
-        .collect();
-    Ok(match members.as_slice() {
-        [one] => Some(*one),
-        _ => None,
-    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -312,12 +282,4 @@ pub async fn allow_card(
         state.events.notify(uid);
     }
     Ok(Json(outcome.value))
-}
-
-/// Logs scripts that were stopped, so a slow script shows in the server
-/// log as well as in the reply that reports it.
-pub fn log_skipped(skipped: &[Skipped], what: &str) {
-    for s in skipped {
-        tracing::warn!(key = %s.key, name = %s.name, reason = %s.reason, "regex script skipped on {what}");
-    }
 }

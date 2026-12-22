@@ -8,9 +8,9 @@ use serde_json::Value;
 /// Reply length when no setting gives one, in tokens.
 const DEFAULT_MAX_TOKENS: u64 = 300;
 /// Context size when neither a setting nor the backend gives one.
-pub(crate) const DEFAULT_CONTEXT: u64 = 4096;
+pub const DEFAULT_CONTEXT: u64 = 4096;
 
-pub(crate) fn setting<'a>(req: &'a Value, key: &str) -> Option<&'a Value> {
+pub fn setting<'a>(req: &'a Value, key: &str) -> Option<&'a Value> {
     req.get("settings").and_then(|s| s.get(key))
 }
 

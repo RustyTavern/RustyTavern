@@ -21,9 +21,9 @@ mod speaker;
 mod summary;
 
 pub use job::LeftOut;
-pub(crate) use job::{Job, SummaryRange};
+pub use job::{Job, SummaryRange};
 pub use options::format_from;
-pub(crate) use options::{DEFAULT_CONTEXT, setting};
+pub use options::{DEFAULT_CONTEXT, setting};
 
 use options::Limits;
 use rt_gen::{Kind, TextRequest};
@@ -32,8 +32,7 @@ use rt_store::generations::{self as gens, GenView};
 use rt_store::{connections, users};
 use serde_json::{Map, Value};
 
-use crate::AppState;
-use crate::error::ApiResult;
+use crate::{Engine, JobError};
 
 /// What a part can use while it reads.
 struct JobContext {
@@ -54,12 +53,12 @@ struct PromptContext<'a> {
     vision: bool,
 }
 
-pub(crate) async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
+pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobError> {
     let gc = g.clone();
     let (
         (conn_view, user, speaker, scripts),
         (history, mut summary, persona, books, members, vars, reply),
-    ) = state
+    ) = engine
         .store
         .read(move |c| {
             let conn_view = connections::get(c, gc.user_id, gc.connection_id)?;
@@ -83,8 +82,8 @@ pub(crate) async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
             Ok(((conn_view, user, cx.speaker, scripts), parts))
         })
         .await?;
-    let kind = crate::connections::kind_of(&conn_view)?;
-    let target = crate::connections::target_for(state, &user, &conn_view).await?;
+    let kind = crate::connection::kind_of(&conn_view)?;
+    let target = engine.host.target(&user, &conn_view).await?;
 
     let req = &g.request;
     let limits = Limits::of(req, &conn_view.caps);
@@ -131,7 +130,7 @@ pub(crate) async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         use_edited(&mut built, edited, kind);
     }
     let images = if cx.vision {
-        images::load(state, &built).await?
+        images::load(engine, &built).await?
     } else {
         Vec::new()
     };
@@ -197,7 +196,7 @@ fn use_edited(built: &mut Built, edited: &str, kind: Kind) {
 
 /// A number in `[0, 100)` for World Info probability rolls. Not for
 /// anything security related.
-pub(crate) fn rand_percent() -> f64 {
+pub fn rand_percent() -> f64 {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
     h.write_u128(

@@ -2,8 +2,7 @@
 
 //! Images in the prompt: what they cost and the files the backend gets.
 
-use crate::AppState;
-use crate::error::{ApiError, ApiResult};
+use crate::{Engine, JobError, Result};
 
 /// About what one image costs a vision model, in tokens. Models differ
 /// (Gemma 3 uses 256, LLaVA 576); this keeps the history fitting on most.
@@ -19,10 +18,7 @@ pub(super) fn count_with_images(text: &str) -> usize {
 }
 
 /// The images the built prompt shows, each once, ready for the backend.
-pub(super) async fn load(
-    state: &AppState,
-    built: &rt_prompt::Built,
-) -> ApiResult<Vec<rt_gen::Image>> {
+pub(super) async fn load(engine: &Engine, built: &rt_prompt::Built) -> Result<Vec<rt_gen::Image>> {
     let mut hashes: Vec<String> = Vec::new();
     let texts = std::iter::once(built.prompt.as_str())
         .chain(built.messages.iter().map(|m| m.content.as_str()));
@@ -36,8 +32,8 @@ pub(super) async fn load(
     if hashes.is_empty() {
         return Ok(Vec::new());
     }
-    let blobs = state.store.blobs();
-    tokio::task::spawn_blocking(move || -> ApiResult<Vec<rt_gen::Image>> {
+    let blobs = engine.store.blobs();
+    tokio::task::spawn_blocking(move || -> Result<Vec<rt_gen::Image>> {
         use base64::Engine as _;
         let mut out = Vec::with_capacity(hashes.len());
         for hash in hashes {
@@ -62,5 +58,5 @@ pub(super) async fn load(
         Ok(out)
     })
     .await
-    .map_err(ApiError::internal)?
+    .map_err(JobError::internal)?
 }
