@@ -36,7 +36,8 @@ use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::chats::op;
 use crate::error::{ApiError, ApiResult};
-use crate::generate::{DEFAULT_CONTEXT, Job, SummaryRange, format_from, setting, snapshot};
+use crate::generate::snapshot;
+use crate::prompt::{DEFAULT_CONTEXT, Job, SummaryRange, format_from, setting};
 
 /// This area's routes, for signed-in users.
 pub fn routes() -> axum::Router<AppState> {

@@ -88,6 +88,8 @@ pub fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded>;
 pub fn add(loaded: Loaded, cx: &PromptContext, input: &mut Input);
 ```
 
+A part leaves out what it does not need: the author's note only has `add`. `add` may return what the inspector records or a later part needs, such as the lore entries that fired. `prepare` calls the parts in the order they depend on each other; where each one lands in the prompt is up to `rt_prompt::build`.
+
 `rt_prompt::Input` gains fields; it never changes meaning of existing ones. Tests build it with `..Input::default()`, so a new field does not break other branches.
 
 **Order in the prompt**, top to bottom. A new part takes its place here:

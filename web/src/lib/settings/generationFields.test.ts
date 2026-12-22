@@ -16,9 +16,9 @@ test('every field on the generation page has a help entry', () => {
 });
 
 test('shown built-in values match the server', () => {
-  const rs = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../../../crates/rt-server/src/generate.rs'), 'utf8');
-  expect(rs).toContain(`DEFAULT_MAX_TOKENS: u64 = ${BUILT_IN.maxTokens};`);
-  expect(rs).toMatch(new RegExp(`"lore_scan_depth"\\)\\s*\\.and_then\\(Value::as_u64\\)\\s*\\.unwrap_or\\(${BUILT_IN.scanDepth}\\)`));
+  const prompt = join(dirname(fileURLToPath(import.meta.url)), '../../../../crates/rt-server/src/prompt');
+  expect(readFileSync(join(prompt, 'options.rs'), 'utf8')).toContain(`DEFAULT_MAX_TOKENS: u64 = ${BUILT_IN.maxTokens};`);
+  expect(readFileSync(join(prompt, 'lore.rs'), 'utf8')).toMatch(new RegExp(`"lore_scan_depth"\\)\\s*\\.and_then\\(Value::as_u64\\)\\s*\\.unwrap_or\\(${BUILT_IN.scanDepth}\\)`));
 });
 
 test('the finishing budget matches the server', () => {
