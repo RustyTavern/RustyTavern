@@ -21,6 +21,7 @@ pub fn attach_parent() -> bool {
 
     // SAFETY: plain Win32 calls with constant arguments, made once at start
     // before any other thread exists.
+    #[allow(unsafe_code)]
     unsafe {
         if AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
             return false;
