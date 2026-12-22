@@ -53,7 +53,7 @@ async function startOn(page: Page, text: string) {
   await row(page, text).getByRole('button', { name: 'Select messages' }).click();
 }
 
-test('select range deletes only the picked run, and undo brings it back', async ({ page }) => {
+test('select range deletes only the picked run, and undo brings it back', { tag: '@phone' }, async ({ page }) => {
   const title = 'range';
   const id = await chatWithMessages(title);
   await open(page, title);
@@ -91,7 +91,7 @@ test('select range deletes only the picked run, and undo brings it back', async 
   expect((await texts(id)).slice(1)).toEqual(WORDS.map((w) => `${w} ${title}`));
 });
 
-test('shift+click picks a run through the newest message; undo puts the end back', async ({ page, isMobile }) => {
+test('shift+click picks a run through the newest message; undo puts the end back', { tag: '@phone' }, async ({ page, isMobile }) => {
   test.skip(isMobile, 'Shift+click is a keyboard and mouse gesture');
   const title = 'shift';
   const id = await chatWithMessages(title);
@@ -110,7 +110,7 @@ test('shift+click picks a run through the newest message; undo puts the end back
   expect((await texts(id)).slice(1)).toEqual(WORDS.map((w) => `${w} ${title}`));
 });
 
-test('Escape leaves selection without deleting', async ({ page }) => {
+test('Escape leaves selection without deleting', { tag: '@phone' }, async ({ page }) => {
   const title = 'escape';
   const id = await chatWithMessages(title);
   await open(page, title);

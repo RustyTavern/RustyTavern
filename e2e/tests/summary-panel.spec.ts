@@ -60,7 +60,7 @@ async function openPanel(page: Page) {
 
 const marked = (page: Page) => page.locator('article.msg .tag[title="In the summary, so not sent to the model"]');
 
-test('summarize, accept, see the marker, and the next request leaves the messages out', async ({ page }) => {
+test('summarize, accept, see the marker, and the next request leaves the messages out', { tag: '@phone' }, async ({ page }) => {
   const title = 'accept';
   const id = await chatWithMessages(title);
   const count = (await messages(id)).length;
@@ -91,7 +91,7 @@ test('summarize, accept, see the marker, and the next request leaves the message
   for (const w of WORDS) expect(prompt).not.toContain(`${w} ${title}`);
 });
 
-test('Summarize up to here ends the summary at that message, and Discard drops the draft', async ({ page }) => {
+test('Summarize up to here ends the summary at that message, and Discard drops the draft', { tag: '@phone' }, async ({ page }) => {
   const title = 'upto';
   const id = await chatWithMessages(title);
   const all = await messages(id);
@@ -118,7 +118,7 @@ test('Summarize up to here ends the summary at that message, and Discard drops t
   await expect(marked(page)).toHaveCount(at + 1);
 });
 
-test('hand edits save; a save that lost to another tab keeps the typed text; old versions restore', async ({ page }) => {
+test('hand edits save; a save that lost to another tab keeps the typed text; old versions restore', { tag: '@phone' }, async ({ page }) => {
   const title = 'hand';
   const id = await chatWithMessages(title);
   await open(page, title);
@@ -150,7 +150,7 @@ test('hand edits save; a save that lost to another tab keeps the typed text; old
   expect((await env.api.get<any>(`/api/chats/${id}/summary`)).summary.content).toBe('First version by hand.');
 });
 
-test('stopping keeps the draft, and it is still there after closing and reopening the panel', async ({ page }) => {
+test('stopping keeps the draft, and it is still there after closing and reopening the panel', { tag: '@phone' }, async ({ page }) => {
   const title = 'stop';
   const id = await chatWithMessages(title);
   await open(page, title);
@@ -175,7 +175,7 @@ test('stopping keeps the draft, and it is still there after closing and reopenin
   await expect.poll(async () => (await env.api.get<any>(`/api/chats/${id}/summary/draft`)).generation).toBeNull();
 });
 
-test('settings: covered messages can be shown to the model again', async ({ page }) => {
+test('settings: covered messages can be shown to the model again', { tag: '@phone' }, async ({ page }) => {
   const title = 'hide';
   const id = await chatWithMessages(title);
   const all = await messages(id);
@@ -189,7 +189,7 @@ test('settings: covered messages can be shown to the model again', async ({ page
   await expect(marked(page)).toHaveCount(0);
 });
 
-test('the panel fits the screen width', async ({ page }) => {
+test('the panel fits the screen width', { tag: '@phone' }, async ({ page }) => {
   const title = 'fit';
   await chatWithMessages(title);
   await open(page, title);

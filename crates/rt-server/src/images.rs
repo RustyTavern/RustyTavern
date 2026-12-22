@@ -24,6 +24,22 @@ use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::error::{ApiError, ApiResult, ErrorCode};
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route(
+            "/api/attachments",
+            // A little over the limit, so the handler can answer with a
+            // message that names it.
+            routing::post(upload).layer(axum::extract::DefaultBodyLimit::max(
+                MAX_ATTACHMENT_BYTES + (64 << 10),
+            )),
+        )
+        .route("/api/images/{hash}", routing::get(original))
+        .route("/api/images/{hash}/{size}", routing::get(thumb))
+}
+
 const IMMUTABLE: &str = "private, max-age=31536000, immutable";
 
 /// Thumbnail sizes: the longest side in pixels.

@@ -19,6 +19,14 @@ use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::error::{ApiError, ApiResult, ErrorCode};
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/chats/{id}/requests", routing::get(list))
+        .route("/api/generations/{id}/request", routing::get(sent))
+}
+
 /// Stands in for a secret wherever one would have been shown or stored.
 pub const REDACTED: &str = "[redacted]";
 

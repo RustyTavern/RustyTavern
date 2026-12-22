@@ -27,6 +27,16 @@ use crate::error::{ApiError, ApiResult};
 use crate::interop::{self, DocKind, Document};
 use crate::settings::device;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/regex/test", routing::post(test))
+        .route("/api/regex/import", routing::post(import))
+        .route("/api/regex/card/{id}", routing::get(card))
+        .route("/api/regex/card/{id}/allow", routing::post(allow_card))
+}
+
 /// Refuses a script that would not run: a bad pattern or flag, a value
 /// that is not a script, or a scope other than global or a character.
 pub fn refuse_setting(scope: Scope, key: &str, value: Option<&Value>) -> ApiResult<()> {
