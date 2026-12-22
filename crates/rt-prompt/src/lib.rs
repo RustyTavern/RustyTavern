@@ -9,6 +9,7 @@
 //! same code runs in the server, in tests and in the prompt inspector.
 
 pub mod diff;
+pub mod finish;
 pub mod format;
 pub mod lore;
 pub mod macros;

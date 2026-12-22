@@ -46,12 +46,14 @@ impl SseReader {
 }
 
 /// The reply of a streamed request as tokens: each `data:` event is JSON,
-/// and `token` picks the text out of it (`None` skips the event). A
-/// `[DONE]` event ends nothing early; the stream ends with the body.
+/// `token` picks the text out of it (`None` skips the event) and `finish`
+/// the reason the backend stopped, when the event carries one. A `[DONE]`
+/// event ends nothing early; the stream ends with the body.
 pub(crate) async fn json_tokens(
     url: url::Url,
     res: reqwest::Response,
     token: fn(&serde_json::Value) -> Option<Result<String, crate::BackendError>>,
+    finish: fn(&serde_json::Value) -> Option<crate::Finish>,
 ) -> Result<crate::TokenStream, crate::BackendError> {
     use futures_util::StreamExt;
     if !res.status().is_success() {
@@ -59,21 +61,33 @@ pub(crate) async fn json_tokens(
     }
     let mut reader = SseReader::default();
     let tokens = res.bytes_stream().flat_map(move |chunk| {
-        let items: Vec<Result<String, crate::BackendError>> = match chunk {
+        let items: Vec<Result<crate::Chunk, crate::BackendError>> = match chunk {
             Err(e) => vec![Err(crate::BackendError::from_reqwest(&url, e))],
             Ok(chunk) => reader
                 .push(&chunk)
                 .into_iter()
-                .filter_map(|ev| {
-                    let v: serde_json::Value = serde_json::from_str(&ev.data).ok()?;
+                .flat_map(|ev| {
+                    let mut out = Vec::new();
+                    let Ok(v) = serde_json::from_str::<serde_json::Value>(&ev.data) else {
+                        return out;
+                    };
                     if let Some(msg) = v.get("error") {
                         let m = msg
                             .get("message")
                             .and_then(serde_json::Value::as_str)
                             .map_or_else(|| msg.to_string(), str::to_string);
-                        return Some(Err(crate::BackendError::BadResponse(m)));
+                        out.push(Err(crate::BackendError::BadResponse(m)));
+                        return out;
                     }
-                    token(&v).filter(|t| t.as_ref().map_or(true, |t| !t.is_empty()))
+                    match token(&v) {
+                        Some(Ok(t)) if !t.is_empty() => out.push(Ok(crate::Chunk::Text(t))),
+                        Some(Err(e)) => out.push(Err(e)),
+                        _ => {}
+                    }
+                    if let Some(f) = finish(&v) {
+                        out.push(Ok(crate::Chunk::Finish(f)));
+                    }
+                    out
                 })
                 .collect(),
         };

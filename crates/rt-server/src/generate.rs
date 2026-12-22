@@ -396,7 +396,7 @@ async fn run(state: &AppState, g: GenView, mut stop: watch::Receiver<Stop>) {
             return;
         }
     }
-    let mut stream = match rt_gen::stream(&job.target, job.kind, &job.request).await {
+    let stream = match rt_gen::stream(&job.target, job.kind, &job.request).await {
         Ok(s) => s,
         Err(e) => {
             let msg = failed(ApiError::from(e).message);
@@ -406,66 +406,48 @@ async fn run(state: &AppState, g: GenView, mut stop: watch::Receiver<Stop>) {
     };
     let mut output = String::new();
     let mut flushed = 0usize;
-    let mut tick = tokio::time::interval(FLUSH_EVERY);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let idle = tokio::time::sleep(IDLE_TIMEOUT);
-    tokio::pin!(idle);
-    let outcome: (End, Option<String>) = loop {
-        tokio::select! {
-            _ = stop.changed() => {
-                // KoboldCpp keeps generating after the client goes away, so
-                // tell it to stop; the partial text is kept.
-                let how = *stop.borrow();
-                let target = job.target.clone();
-                let key = job.request.key.clone();
-                let kind = job.kind;
-                tokio::spawn(async move {
-                    if let Err(e) = rt_gen::abort(&target, kind, &key).await {
-                        tracing::warn!(error = %e, "backend abort failed");
-                    }
-                });
-                if how == Stop::Yield {
-                    let requeued = state
-                        .store
-                        .write(Durability::Full, move |tx| gens::requeue(tx, id))
-                        .await;
-                    match requeued {
-                        Ok(true) => return,
-                        Ok(false) => {}
-                        Err(e) => tracing::warn!(error = %e, id, "could not put the job back in the queue"),
-                    }
-                }
-                break (End::Cancelled, None);
-            }
-            item = stream.next() => match item {
-                Some(Ok(t)) => {
-                    output.push_str(&t);
-                    idle.as_mut().reset(tokio::time::Instant::now() + IDLE_TIMEOUT);
-                    if output.len() >= MAX_OUTPUT_BYTES {
-                        break (End::Done, None);
-                    }
-                    if output.len() - flushed >= FLUSH_BYTES {
-                        flush(state, &g, &output).await;
-                        flushed = output.len();
-                    }
-                }
-                Some(Err(e)) => break (End::Error, Some(failed(ApiError::from(e).message))),
-                None => break (End::Done, None),
-            },
-            _ = tick.tick() => {
-                if output.len() > flushed {
-                    flush(state, &g, &output).await;
-                    flushed = output.len();
-                }
-            }
-            _ = &mut idle => {
-                break (End::Error, Some(format!(
-                    "The backend sent nothing for {} seconds, so the reply was stopped. Check that the backend is still running.",
-                    IDLE_TIMEOUT.as_secs()
-                )));
-            }
+    let (pumped, _) = pump(
+        state,
+        &g,
+        &job,
+        stream,
+        &mut stop,
+        &mut output,
+        &mut flushed,
+        None,
+    )
+    .await;
+    if matches!(pumped, Pumped::Stopped(Stop::Yield)) {
+        match state
+            .store
+            .write(Durability::Full, move |tx| gens::requeue(tx, id))
+            .await
+        {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(e) => tracing::warn!(error = %e, id, "could not put the job back in the queue"),
         }
+    }
+    let mut outcome: (End, Option<String>) = match pumped {
+        Pumped::Ended(_) | Pumped::Full | Pumped::Sentence => (End::Done, None),
+        Pumped::Stopped(_) => (End::Cancelled, None),
+        Pumped::Error(ref e) => (End::Error, Some(failed(e.clone()))),
     };
+    if let Pumped::Ended(Some(rt_gen::Finish::Length)) = pumped
+        && let Some(budget) = finish_budget(&g, &job, &output)
+    {
+        outcome = finish_sentence(
+            state,
+            &g,
+            &job,
+            budget,
+            &mut stop,
+            &mut output,
+            &mut flushed,
+        )
+        .await
+        .map_or(outcome, |(end, err)| (end, err.map(&failed)));
+    }
     let mut text = tidy(&g, &output);
     // Output scripts change the stored reply, so they run on the final
     // text before it is saved (PRM-07). An impersonated reply is the
@@ -511,6 +493,185 @@ async fn run(state: &AppState, g: GenView, mut stop: watch::Receiver<Stop>) {
         }
     }
     end(state, id, outcome.0, &text, outcome.1.as_deref()).await;
+}
+
+/// How a stream of tokens ended.
+enum Pumped {
+    /// The backend closed the stream, saying why when it does.
+    Ended(Option<rt_gen::Finish>),
+    /// The reply reached [`MAX_OUTPUT_BYTES`].
+    Full,
+    /// Stopped at the first sentence end (only when asked to look).
+    Sentence,
+    /// Cancelled, or asked to step aside for a reply.
+    Stopped(Stop),
+    Error(String),
+}
+
+/// Reads `stream` into `output`, saving it every [`FLUSH_EVERY`]. With
+/// `sentence_from`, stops at the first sentence end after that byte offset,
+/// drops what came after it and tells the backend to stop. Also returns how
+/// many text pieces arrived, about one token each.
+#[allow(clippy::too_many_arguments)]
+async fn pump(
+    state: &AppState,
+    g: &GenView,
+    job: &Job,
+    mut stream: rt_gen::TokenStream,
+    stop: &mut watch::Receiver<Stop>,
+    output: &mut String,
+    flushed: &mut usize,
+    sentence_from: Option<usize>,
+) -> (Pumped, u32) {
+    let abort = || {
+        // KoboldCpp keeps generating after the client goes away, so tell
+        // it to stop; the text so far is kept.
+        let target = job.target.clone();
+        let key = job.request.key.clone();
+        let kind = job.kind;
+        tokio::spawn(async move {
+            if let Err(e) = rt_gen::abort(&target, kind, &key).await {
+                tracing::warn!(error = %e, "backend abort failed");
+            }
+        });
+    };
+    let mut finish = None;
+    let mut pieces = 0u32;
+    let mut tick = tokio::time::interval(FLUSH_EVERY);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let idle = tokio::time::sleep(IDLE_TIMEOUT);
+    tokio::pin!(idle);
+    let pumped = loop {
+        tokio::select! {
+            _ = stop.changed() => {
+                abort();
+                break Pumped::Stopped(*stop.borrow());
+            }
+            item = stream.next() => match item {
+                Some(Ok(rt_gen::Chunk::Text(t))) => {
+                    output.push_str(&t);
+                    pieces += 1;
+                    idle.as_mut().reset(tokio::time::Instant::now() + IDLE_TIMEOUT);
+                    if let Some(from) = sentence_from
+                        && let Some(end) = output
+                            .get(from..)
+                            .and_then(rt_prompt::finish::first_end)
+                    {
+                        output.truncate(from + end);
+                        abort();
+                        break Pumped::Sentence;
+                    }
+                    if output.len() >= MAX_OUTPUT_BYTES {
+                        break Pumped::Full;
+                    }
+                    if output.len() - *flushed >= FLUSH_BYTES {
+                        flush(state, g, output).await;
+                        *flushed = output.len();
+                    }
+                }
+                Some(Ok(rt_gen::Chunk::Finish(f))) => finish = Some(f),
+                Some(Err(e)) => break Pumped::Error(ApiError::from(e).message),
+                None => break Pumped::Ended(finish),
+            },
+            _ = tick.tick() => {
+                if output.len() > *flushed {
+                    flush(state, g, output).await;
+                    *flushed = output.len();
+                }
+            }
+            _ = &mut idle => {
+                break Pumped::Error(format!(
+                    "The backend sent nothing for {} seconds, so the reply was stopped. Check that the backend is still running.",
+                    IDLE_TIMEOUT.as_secs()
+                ));
+            }
+        }
+    };
+    (pumped, pieces)
+}
+
+/// The token budget for finishing a cut-off reply, or `None` when it
+/// should not run: the setting is off, the job writes no chat reply, the
+/// backend takes messages (so it cannot continue from a partial reply in
+/// the same prompt), or the reply is empty or already ends a sentence.
+fn finish_budget(g: &GenView, job: &Job, output: &str) -> Option<u32> {
+    let on = setting(&g.request, "finish_sentences").and_then(Value::as_bool) == Some(true);
+    let kinds = matches!(g.kind, GenKind::New | GenKind::Swipe | GenKind::Continue);
+    let text = format!("{}{}", g.prefix, output);
+    (on && kinds
+        && !job.kind.is_chat()
+        && !output.trim().is_empty()
+        && !rt_prompt::finish::ends_sentence(&text)
+        && output.len() < MAX_OUTPUT_BYTES)
+        .then(|| {
+            rt_prompt::finish::budget(
+                setting(&g.request, "finish_sentences_tokens").and_then(Value::as_u64),
+            )
+        })
+}
+
+/// Finishes a reply the token limit cut off (#491): sends the same prompt
+/// with the partial reply after it, so the backend's prompt cache holds
+/// all but the new tokens, and streams into the same message until the
+/// first sentence ends or `budget` runs out. Returns the job's new end, or
+/// `None` to keep the first one.
+async fn finish_sentence(
+    state: &AppState,
+    g: &GenView,
+    job: &Job,
+    budget: u32,
+    stop: &mut watch::Receiver<Stop>,
+    output: &mut String,
+    flushed: &mut usize,
+) -> Option<(End, Option<String>)> {
+    let mut request = job.request.clone();
+    request.prompt = rt_prompt::finish::continuation_prompt(&job.request.prompt, output);
+    request.max_tokens = budget;
+    let record = |tokens: u32, finish: &str| gens::AutoFinish {
+        budget,
+        tokens,
+        finish: finish.to_string(),
+    };
+    // Recorded before it starts, so the inspector shows a continuation that
+    // a crash cut short.
+    save_auto_finish(state, g.id, record(0, "running")).await;
+    let stream = match rt_gen::stream(&job.target, job.kind, &request).await {
+        Ok(s) => s,
+        Err(e) => {
+            // The reply itself is fine; only the extra sentence failed.
+            tracing::warn!(error = %e, id = g.id, "could not finish the cut-off sentence");
+            save_auto_finish(state, g.id, record(0, "error")).await;
+            return None;
+        }
+    };
+    let from = output.len();
+    let (pumped, n) = pump(state, g, job, stream, stop, output, flushed, Some(from)).await;
+    let (finish, end) = match &pumped {
+        Pumped::Sentence => ("sentence", None),
+        Pumped::Ended(Some(rt_gen::Finish::Length)) => ("length", None),
+        Pumped::Ended(Some(rt_gen::Finish::Stop)) | Pumped::Ended(None) => ("stop", None),
+        Pumped::Ended(Some(rt_gen::Finish::Other)) => ("other", None),
+        Pumped::Full => ("length", None),
+        Pumped::Stopped(_) => ("cancelled", Some((End::Cancelled, None))),
+        Pumped::Error(e) => {
+            tracing::warn!(error = %e, id = g.id, "finishing the cut-off sentence failed");
+            ("error", None)
+        }
+    };
+    save_auto_finish(state, g.id, record(n, finish)).await;
+    end
+}
+
+async fn save_auto_finish(state: &AppState, id: i64, a: gens::AutoFinish) {
+    let saved = state
+        .store
+        .write(Durability::Normal, move |tx| {
+            gens::set_auto_finish(tx, id, &a)
+        })
+        .await;
+    if let Err(e) = saved {
+        tracing::warn!(error = %e, id, "could not record the sentence finish");
+    }
 }
 
 /// Removes what models often add around a reply: leading space, a repeated
@@ -1202,6 +1363,8 @@ const GEN_KEYS: &[&str] = &[
     "summary_position",
     "summary_depth",
     "summary_template",
+    "finish_sentences",
+    "finish_sentences_tokens",
 ];
 
 /// The chat's summary settings from a request's snapshot, defaults for
@@ -1531,6 +1694,7 @@ pub async fn preview(
                 summary_left: None,
                 summary_rev: None,
                 draft: None,
+                auto_finish: None,
                 catch_up: None,
                 user_id: uid,
             })

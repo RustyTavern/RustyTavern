@@ -37,7 +37,7 @@ fn render() -> String {
         Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration,
         MoveGeneration, BackendKind, Caps, Connection, LockSource, NamedRef, ConnectionChoice, PresetChoice, ChatConnection, ProbeConnection, Probed, CreateConnection, UpdateConnection, PreviewRequest, Segment, PromptMessage, PromptRole, PromptPreview, LeftOut, LoreWhy, LoreUse, MessageLore, MessageVersion, VersionKind, MessageVersions, RestoreMessageVersion, SegmentChange, SegmentDiff, SentSummary, SentRequest,
         SummarySource, StoredSummary, SummaryState, SummaryVersion, SaveSummary, ClearSummary, RestoreSummary, SummaryEvent, SummaryPosition,
-        GenerateSummary, SummaryDraft, EditSummaryDraft, AcceptSummaryDraft, DiscardSummaryDraft, DraftStatus, SummaryCatchUp,
+        GenerateSummary, SummaryDraft, EditSummaryDraft, AcceptSummaryDraft, DiscardSummaryDraft, DraftStatus, SummaryCatchUp, AutoFinish,
         Typing,
         TabTarget, Pane, TabSet,
     ];

@@ -478,16 +478,27 @@ async fn the_summary_jobs_migration_keeps_jobs_and_their_requests() {
         })
         .await
         .unwrap();
-    let sql = rt_store::migrate::MIGRATIONS
+    let all = rt_store::migrate::MIGRATIONS;
+    let at = all
         .iter()
-        .find(|m| m.name == "summary_jobs")
-        .expect("the summary_jobs migration")
-        .sql;
+        .position(|m| m.name == "summary_jobs")
+        .expect("the summary_jobs migration");
+    // The rebuild drops columns later migrations added, so those run again
+    // after it, as they did on the real database.
+    let later: Vec<&str> = all[at + 1..]
+        .iter()
+        .filter(|m| m.sql.contains("ALTER TABLE generations"))
+        .map(|m| m.sql)
+        .collect();
+    let sql = all[at].sql;
     w.store
         .write(Durability::Full, move |tx| {
             let fk: bool = tx.query_row("PRAGMA foreign_keys", [], |r| r.get(0))?;
             assert!(fk, "migrations run with foreign keys on");
             tx.execute_batch(sql)?;
+            for s in &later {
+                tx.execute_batch(s)?;
+            }
             Ok(())
         })
         .await

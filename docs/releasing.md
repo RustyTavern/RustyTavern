@@ -29,6 +29,7 @@ Lets the release pull request open and merge itself. A pull request opened with 
 2. Do not generate a private key. Install the app on `RustyTavern/RustyTavern` only.
 3. Add a workload federation policy to the app: repository `RustyTavern/RustyTavern`, workflow `.github/workflows/semantic-release.yml`, branch `main`, event `workflow_dispatch`.
 4. Save the app's Client ID as the Actions variable `RELEASE_APP_CLIENT_ID`.
+5. Run **Cut release** with *dry run* ticked. The *Release app token* step succeeds when the setup is right.
 
 ### Docker Hub (optional)
 

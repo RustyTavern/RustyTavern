@@ -7,7 +7,9 @@ use futures_util::StreamExt;
 use serde_json::{Map, Value, json};
 
 use crate::sse::SseReader;
-use crate::{BackendError, Caps, Kind, PROBE_TIMEOUT, Target, TextRequest, TokenStream};
+use crate::{
+    BackendError, Caps, Chunk, Finish, Kind, PROBE_TIMEOUT, Target, TextRequest, TokenStream,
+};
 
 async fn get_json(target: &Target, path: &str) -> Result<Option<Value>, BackendError> {
     let url = target.url(path);
@@ -143,23 +145,40 @@ pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, B
     let mut reader = SseReader::default();
     let bytes = res.bytes_stream();
     let tokens = bytes.flat_map(move |chunk| {
-        let items: Vec<Result<String, BackendError>> = match chunk {
+        let items: Vec<Result<Chunk, BackendError>> = match chunk {
             Err(e) => vec![Err(BackendError::from_reqwest(&url, e))],
             Ok(chunk) => reader
                 .push(&chunk)
                 .into_iter()
-                .filter_map(|ev| {
-                    let v: Value = serde_json::from_str(&ev.data).ok()?;
-                    v.get("token")
-                        .and_then(Value::as_str)
-                        .filter(|t| !t.is_empty())
-                        .map(|t| Ok(t.to_string()))
+                .flat_map(|ev| {
+                    let Ok(v) = serde_json::from_str::<Value>(&ev.data) else {
+                        return Vec::new();
+                    };
+                    chunks(&v)
                 })
+                .map(Ok)
                 .collect(),
         };
         futures_util::stream::iter(items)
     });
     Ok(Box::pin(tokens))
+}
+
+/// The text and finish reason in one streamed event. KoboldCpp sends
+/// `finish_reason` as null until the last event.
+fn chunks(v: &Value) -> Vec<Chunk> {
+    let mut out = Vec::new();
+    if let Some(t) = v
+        .get("token")
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty())
+    {
+        out.push(Chunk::Text(t.to_string()));
+    }
+    if let Some(f) = v.get("finish_reason").and_then(Value::as_str) {
+        out.push(Chunk::Finish(Finish::parse(f)));
+    }
+    out
 }
 
 pub async fn abort(target: &Target, key: &str) -> Result<(), BackendError> {
@@ -282,13 +301,17 @@ mod live_tests {
             key: "key-1".into(),
             ..TextRequest::default()
         };
-        let text: Vec<String> = super::stream(&t, &req)
+        let text: Vec<crate::Chunk> = super::stream(&t, &req)
             .await
             .unwrap()
             .map(|r| r.unwrap())
             .collect()
             .await;
-        assert_eq!(text.concat(), "Hello!");
+        assert_eq!(crate::text_of(&text), "Hello!");
+        assert_eq!(
+            text.last(),
+            Some(&crate::Chunk::Finish(crate::Finish::Stop))
+        );
         assert_eq!(f.requests()[0]["genkey"], "key-1");
 
         super::abort(&t, "key-2").await.unwrap();

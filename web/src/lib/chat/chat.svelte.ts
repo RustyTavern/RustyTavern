@@ -157,7 +157,10 @@ export class ChatState {
   /** A `chat` sync event for this chat. */
   applyEvent(p: ChatEventPayload, rev: number | undefined): void {
     if (rev !== undefined) {
-      if (rev <= this.rev && p.op !== 'message_changed') return;
+      // The answer to a member change sets `rev` and carries no members, so
+      // the event with that same revision is still needed.
+      const members = p.op === 'members_changed' && rev === this.rev;
+      if (rev <= this.rev && p.op !== 'message_changed' && !members) return;
       this.rev = Math.max(this.rev, rev);
     }
     switch (p.op) {

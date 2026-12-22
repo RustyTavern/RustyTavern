@@ -549,6 +549,11 @@ summary_rev: number | null,
  */
 draft: DraftStatus | null, 
 /**
+ * Set when a reply cut off by the token limit was finished to a
+ * sentence end.
+ */
+auto_finish: AutoFinish | null, 
+/**
  * Catch-up jobs: how far the chunked run has come.
  */
 catch_up: SummaryCatchUp | null, };
@@ -884,6 +889,20 @@ done: number,
  * Messages the run set out to cover.
  */
 total: number, };
+
+export type AutoFinish = { 
+/**
+ * The most tokens it could write.
+ */
+budget: number, 
+/**
+ * Pieces the backend streamed, about one token each.
+ */
+tokens: number, 
+/**
+ * `sentence`, `length`, `stop`, `other`, `cancelled` or `error`.
+ */
+finish: string, };
 
 export type Typing = { name: string, active: boolean, };
 

@@ -69,6 +69,11 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] With the server listening on the LAN (`--host 0.0.0.0`, every account with a password): Settings, Paired devices, Pair a phone shows a QR code whose address is this computer's LAN address.
 - [ ] Scanning it with the phone's camera opens RustyTavern signed in, with no password typed, and the desktop page says which device paired.
 
+## Windows console
+
+- [ ] Double-clicking `rustytavern.exe` in Explorer opens the desktop window and no console window, and `data\logs\rustytavern.log` gains lines.
+- [ ] In PowerShell, `rustytavern.exe --help`, `--headless` and `user add name` print and prompt in that terminal.
+
 ## Extension sandbox (0.3)
 
 The spike in `spikes/extension-sandbox/` ran Chromium, WebKitGTK and Servo on Linux. These engines need a real machine. Each run takes about 3 minutes and needs Node; it starts its own test servers on free ports and stops only the window it opened. Pass when `results/<label>.json` has no `LEAK` row in the `worker` or `worker-data` modes (compare with `RESULTS.md`).

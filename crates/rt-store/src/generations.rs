@@ -93,10 +93,25 @@ pub struct GenView {
     pub summary_rev: Option<i64>,
     /// Summary jobs: the draft left for review.
     pub draft: Option<Draft>,
+    /// Set when a cut-off reply was finished to a sentence end (#491).
+    pub auto_finish: Option<AutoFinish>,
     /// Catch-up jobs (MEM-05): where the chunked run stands.
     pub catch_up: Option<CatchUp>,
     #[serde(skip)]
     pub user_id: i64,
+}
+
+/// The continuation that finished a reply the token limit cut off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct AutoFinish {
+    /// The most tokens it could write.
+    pub budget: u32,
+    /// Pieces the backend streamed, about one token each.
+    pub tokens: u32,
+    /// How it ended: `sentence` (cut at the first sentence end), or the
+    /// backend's reason (`length`, `stop`, `other`), `cancelled` or
+    /// `error`.
+    pub finish: String,
 }
 
 /// Progress of a catch-up (MEM-05): a long chat summarized in ordered
@@ -170,7 +185,7 @@ impl GenView {
 
 const COLUMNS: &str = "id, chat_id, message_id, swipe_index, connection_id, kind, status, priority,
     position, request, prefix, output, error, prompt_tokens, rev, created_at, started_at,
-    finished_at, user_id, summary_to, summary_left, summary_rev, draft";
+    finished_at, user_id, summary_to, summary_left, summary_rev, draft, auto_finish";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
     let kind: String = r.get(5)?;
@@ -205,6 +220,9 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
             .get::<_, Option<String>>(22)?
             .as_deref()
             .and_then(Draft::parse),
+        auto_finish: r
+            .get::<_, Option<String>>(23)?
+            .and_then(|s| serde_json::from_str(&s).ok()),
         catch_up,
     })
 }
@@ -730,6 +748,16 @@ pub fn flush(conn: &Connection, id: i64, output: &str) -> Result<()> {
             "offset": g.prefix.len() + output.len() - delta.len(),
             "text": delta,
         }),
+    )?;
+    Ok(())
+}
+
+/// Records that a cut-off reply got a continuation. Written while the job
+/// still runs, so it survives a crash during the continuation.
+pub fn set_auto_finish(conn: &Connection, id: i64, a: &AutoFinish) -> Result<()> {
+    conn.execute(
+        "UPDATE generations SET auto_finish = ?2 WHERE id = ?1",
+        params![id, serde_json::to_string(a).unwrap_or_default()],
     )?;
     Ok(())
 }

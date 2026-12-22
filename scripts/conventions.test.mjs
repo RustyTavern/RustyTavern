@@ -16,7 +16,7 @@ test("git's own messages pass locally only", () => {
 });
 
 test("branch names", () => {
-  for (const ok of ["main", "feat/group-chat", "claude/project-thread-eeu60o", "release/v0.2.0", "0.2/polish", "dependabot/npm_and_yarn/web/x-1.0"]) assert.ok(isBranch(ok), ok);
+  for (const ok of ["main", "feat/group-chat", "claude/project-thread-eeu60o", "release/v0.2.0", "release/0.3-steering", "0.2/polish", "dependabot/npm_and_yarn/web/x-1.0"]) assert.ok(isBranch(ok), ok);
   for (const bad of ["group-chat", "feat/Group", "feat/a_b", "feat/a--b", "feat/-a", "feat/a/b", "0.3/memory", "wip/a"]) assert.ok(!isBranch(bad), bad);
 });
 

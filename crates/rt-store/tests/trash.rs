@@ -289,6 +289,11 @@ async fn rotating_snapshot_only_when_something_changed() {
     let snaps = w.store.snapshots().unwrap();
     assert_eq!(snaps.len(), 1);
     assert!(snaps.iter().all(|s| s.label == rt_store::AUTO_SNAPSHOT));
-    let snap = Connection::open(&snaps[0].path).unwrap();
+    // Auto snapshots are zstd compressed; unpack to open it.
+    let plain = snaps[0].path.with_extension("");
+    let mut out = std::fs::File::create(&plain).unwrap();
+    zstd::stream::copy_decode(std::fs::File::open(&snaps[0].path).unwrap(), &mut out).unwrap();
+    drop(out);
+    let snap = Connection::open(&plain).unwrap();
     assert_eq!(count(&snap, "SELECT count(*) FROM tags"), 2);
 }

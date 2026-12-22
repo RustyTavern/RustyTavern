@@ -1438,8 +1438,23 @@ pub struct Generation {
     pub summary_rev: Option<i64>,
     /// Summary jobs: the draft left for review.
     pub draft: Option<DraftStatus>,
+    /// Set when a reply cut off by the token limit was finished to a
+    /// sentence end.
+    #[serde(default)]
+    pub auto_finish: Option<AutoFinish>,
     /// Catch-up jobs: how far the chunked run has come.
     pub catch_up: Option<SummaryCatchUp>,
+}
+
+/// The short continuation that finished a cut-off reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AutoFinish {
+    /// The most tokens it could write.
+    pub budget: u32,
+    /// Pieces the backend streamed, about one token each.
+    pub tokens: u32,
+    /// `sentence`, `length`, `stop`, `other`, `cancelled` or `error`.
+    pub finish: String,
 }
 
 /// Progress of a summary catch-up, which covers a long chat in ordered

@@ -209,7 +209,12 @@ pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, B
         .send()
         .await
         .map_err(|e| BackendError::from_reqwest(&url, e))?;
-    crate::sse::json_tokens(url, res, chunk_text).await
+    crate::sse::json_tokens(url, res, chunk_text, |v| {
+        v.pointer("/candidates/0/finishReason")
+            .and_then(Value::as_str)
+            .map(crate::Finish::parse)
+    })
+    .await
 }
 
 #[cfg(test)]
