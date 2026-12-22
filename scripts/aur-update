@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Points packaging/aur/rustytavern-bin at a published release: sets pkgver,
+# resets pkgrel and fills in the SHA-256 of each Linux archive from the
+# release's .sha256 assets. Run `makepkg --printsrcinfo > .SRCINFO` after
+# (makepkg needs Arch or the Debian/Ubuntu pacman-package-manager package).
+#
+#   scripts/aur-update 0.2.0
+set -euo pipefail
+cd "$(dirname "$0")/../packaging/aur/rustytavern-bin"
+
+ver="${1:?usage: scripts/aur-update <version without v>}"
+base="https://github.com/RustyTavern/RustyTavern/releases/download/v$ver/rustytavern-v$ver"
+
+sha_of() {
+  local sum
+  sum="$(curl -fsSL "$base-$1-unknown-linux-gnu.tar.gz.sha256" | cut -d' ' -f1)"
+  [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || { echo "bad checksum for $1: $sum" >&2; exit 1; }
+  echo "$sum"
+}
+x86="$(sha_of x86_64)"
+arm="$(sha_of aarch64)"
+
+sed -i \
+  -e "s/^pkgver=.*/pkgver=$ver/" \
+  -e "s/^pkgrel=.*/pkgrel=1/" \
+  -e "s/^sha256sums_x86_64=.*/sha256sums_x86_64=('$x86')/" \
+  -e "s/^sha256sums_aarch64=.*/sha256sums_aarch64=('$arm')/" \
+  PKGBUILD
+echo "PKGBUILD now at $ver. Regenerate .SRCINFO, build in a clean chroot, then push to the AUR."

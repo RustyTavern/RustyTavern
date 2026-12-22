@@ -25,18 +25,26 @@ RustyTavern is a self-hosted chat frontend for LLM roleplay, written from scratc
 
 Rust stable, edition 2024: tokio, axum, rusqlite (bundled, WAL, one writer task, reads from a pool), reqwest, serde, tracing, thiserror in libraries and anyhow only in the binary, blake3, zstd, png/image, wasmtime, utoipa. Web client: Svelte 5, TypeScript, Vite in `web/`, embedded in the binary, PWA, mobile first. Desktop: `rt-desktop` (tray, system webview through `wry`); Servo runs as the separate `rustytavern-servo` program (`crates/rt-servo-host`, its own workspace). `--headless` runs the server only.
 
+## Commits and branches
+
+- Every commit and every PR title is a [Conventional Commit](https://www.conventionalcommits.org/): `type(scope): description`, type one of `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`; scope optional; `!` before the colon for a breaking change. The PR title becomes the merge commit and the release note, so write it for a user. `feat` releases a minor version, `fix` and `perf` a patch.
+- Every branch follows [Conventional Branch](https://conventionalbranch.org/): `<prefix>/<lowercase-words-with-hyphens>`, prefix `feat`, `fix`, `hotfix`, `release`, `chore`, or an agent prefix such as `claude`. A cloud session's assigned `claude/...` branch already complies. The `0.2/*` branches are the one exception; name a new integration branch `release/<version>-<theme>`.
+- The `commit-msg` and `pre-push` hooks and the `fmt` check enforce both (`scripts/conventions.mjs`). Commits made before a branch had the checker are left alone; do not rewrite them.
+- Releases are cut by the Cut release workflow (`docs/releasing.md`). Do not bump versions or tag by hand. Only the owner runs it.
+
 ## How a task runs
 
 1. **Start.** Fresh container: `scripts/setup` (skip if `web/node_modules` exists). Read the issue and its acceptance criteria. Read only the docs and `ARCHITECTURE.md` sections the index below points to for your area; do not read whole design docs to rediscover conventions. A structural change needs its `ARCHITECTURE.md` section read first.
 2. **Branch.** One issue per branch and PR. Parallel work in one checkout uses `git worktree`.
-3. **Build it** with tests: every storage, sync and generation rule gets one, especially conflict and crash paths (kill mid-stream, stale rev, retried `op_id`). Anything a person can click or call also gets an end-to-end test in `e2e/tests/`.
+3. **Build it** (commit as above) with tests: every storage, sync and generation rule gets one, especially conflict and crash paths (kill mid-stream, stale rev, retried `op_id`). Anything a person can click or call also gets an end-to-end test in `e2e/tests/`.
 4. **Before pushing:** `scripts/sync-main`. It merges main, renumbers your new migration and runs `scripts/preflight`. The pre-push hook runs `preflight --fast`.
 5. **Open the PR** from the template (Why, What, How to test, acceptance criteria ticked), `Closes #n`. Turn on auto-merge (merge commit): once the required checks pass the PR joins the merge queue, which runs them again on top of `main` and the PRs ahead of it. A PR that fails in the queue is taken out; fix it and it rejoins. Then end the turn: do not poll CI. A failed run wakes the thread; if the PR is red, fix it, otherwise leave it.
 6. **Merge** as soon as the required checks pass. The owner has given standing approval: do not ask.
 
-**Integration branches.** A release theme (for 0.2: `0.2/memory`, `0.2/group-chat`, `0.2/polish`) collects its issues on one branch, which reaches `main` in one PR. When a brief names one:
+**Integration branches.** A release theme (for 0.2: `0.2/memory`, `0.2/group-chat`, `0.2/polish`; later `release/<version>-<theme>`) collects its issues on one branch, which reaches `main` in one PR. When a brief names one:
 
 - Branch from it, run `scripts/sync-main --base <branch>`, and open the PR with that branch as its base. Never merge `main` into an issue branch.
+- The theme's PR to `main` is titled `feat: ...`, which is what makes the next release a minor.
 - `0.2/*` requires the same checks as `main` but has no merge queue. Turn on auto-merge (merge commit). If it is refused, merge once every check on the PR has passed: `gh api -X PUT repos/RustyTavern/RustyTavern/pulls/<n>/merge -f merge_method=merge`.
 - Write `Part of #n`, not `Closes #n`: GitHub closes issues only on merges to `main`, so the theme's PR to `main` lists `Closes #n` for each.
 - Pull requests test on Linux only, so platform code is first built on Windows and macOS in the theme PR's merge queue.

@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Installed by `git config core.hooksPath .githooks` (repository-local).
-# Skip once with `git push --no-verify` or RT_SKIP_PREFLIGHT=1.
+# Skip once with `git push --no-verify`; RT_SKIP_PREFLIGHT=1 skips the checks
+# but not the branch name.
+root=$(git rev-parse --show-toplevel)
+# stdin: <local ref> <local sha> <remote ref> <remote sha>
+while read -r _ local_sha remote_ref _; do
+  case $remote_ref in refs/heads/*) ;; *) continue ;; esac
+  [[ $local_sha =~ ^0+$ ]] && continue
+  node "$root/scripts/conventions.mjs" branch "${remote_ref#refs/heads/}" || exit 1
+done
 [ -n "${RT_SKIP_PREFLIGHT:-}" ] && exit 0
-exec "$(git rev-parse --show-toplevel)/scripts/preflight" --fast
+exec "$root/scripts/preflight" --fast
