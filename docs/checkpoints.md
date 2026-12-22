@@ -62,6 +62,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] Through Serve, a reply streams token by token on the phone and a message sent on the desktop appears on the phone within a second.
 - [ ] The same two checks through Caddy or nginx with a real certificate, if one is used.
 - [ ] The PWA installs from the HTTPS address.
+- [ ] `rustytavern --host 0.0.0.0 --tls-cert ... --tls-key ...` without `--headless`: the window opens and logs in, and after quitting from the tray and starting again it is still logged in with the same tabs open. The phone opens the `https://` address, and `http://<computer>:8801` does not answer from the phone.
 - [ ] A passwordless scratch data folder behind Serve without `--trust-proxy`: the phone gets the login screen with a note naming `--trust-proxy` and `user passwd`, never the app.
 
 ## Pairing a phone
