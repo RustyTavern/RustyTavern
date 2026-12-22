@@ -104,6 +104,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         models: usable.iter().map(|m| id(m)).collect(),
         // Gemini models read images.
         vision: true,
+        service: None,
     }))
 }
 

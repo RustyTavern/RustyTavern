@@ -572,7 +572,9 @@ export type MoveGeneration = { op_id: string,
  */
 before?: number, };
 
-export type BackendKind = "koboldcpp" | "ollama" | "llamacpp" | "openai" | "openai_chat" | "anthropic" | "gemini";
+export type BackendKind = "koboldcpp" | "ollama" | "llamacpp" | "openai" | "openai_chat" | "anthropic" | "gemini" | "novelai" | "horde";
+
+export type BackendService = "mistral" | "deepseek" | "xai" | "groq" | "vllm" | "tabbyapi";
 
 export type Caps = { kind: BackendKind, model: string | null, version: string | null, context_length: number | null, max_context_length?: number, can_stream: boolean, can_abort: boolean, can_count_tokens: boolean, parallel: number, 
 /**
@@ -584,7 +586,11 @@ models?: Array<string>,
  * Whether the model can see images. False for connections probed
  * before this was checked; refreshing the connection probes again.
  */
-vision?: boolean, };
+vision?: boolean, 
+/**
+ * The OpenAI-compatible service it is, for one with its own rules.
+ */
+service?: BackendService, };
 
 export type Connection = { id: number, name: string, kind: BackendKind, base_url: string, caps: Caps, probed_at: number, rev: number, created_at: number, updated_at: number, 
 /**
@@ -632,7 +638,11 @@ export type ProbeConnection = { url: string, model?: string, api_key?: string,
  * Use the backend as this kind, e.g. `openai_chat` for an
  * OpenAI-compatible service through chat completions.
  */
-kind?: BackendKind, };
+kind?: BackendKind, 
+/**
+ * The OpenAI-compatible service it is, for one with its own rules.
+ */
+service?: BackendService, };
 
 export type Probed = { base_url: string, caps: Caps, };
 
@@ -641,7 +651,11 @@ export type CreateConnection = { op_id: string, url: string, name?: string, mode
  * Use the backend as this kind, e.g. `openai_chat` for an
  * OpenAI-compatible service through chat completions.
  */
-kind?: BackendKind, };
+kind?: BackendKind, 
+/**
+ * The OpenAI-compatible service it is, for one with its own rules.
+ */
+service?: BackendService, };
 
 export type UpdateConnection = { op_id: string, base_rev: number, name?: string, url?: string, model?: string, 
 /**

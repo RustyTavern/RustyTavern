@@ -219,6 +219,7 @@ fn connection_view_parses() {
         max_context_length: Some(32768),
         models: vec!["a".into(), "b".into()],
         vision: true,
+        service: Some(rt_gen::Service::Vllm),
     };
     let v = rt_store::connections::ConnectionView {
         id: 1,

@@ -394,7 +394,7 @@ These go in CI as benchmarks. Following TauriTavern's method, CI counts work (al
 - Samplers shown are only the ones that backend accepts.
 - Connection profiles can be assigned per character, group or chat (character locks), and per background task.
 
-First backends: **KoboldCpp and Ollama**, then OpenAI-compatible, Anthropic, Gemini, OpenRouter, llama.cpp server.
+First backends: **KoboldCpp and Ollama**, then OpenAI-compatible, Anthropic, Gemini, OpenRouter, llama.cpp server. Mistral, DeepSeek, xAI, Groq, vLLM and TabbyAPI go through the OpenAI-compatible clients with a rule set each (`rt-gen/src/service.rs`: accepted settings, where the thinking is); NovelAI and the AI Horde have their own clients. The Horde cannot stream, so its client polls and cancels the job there when the reply is stopped.
 
 ### 13.1 Split view, and where Settings pages open (decided 2026-12-21)
 

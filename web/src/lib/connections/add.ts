@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // What the Connections page shows for a checked server and what it sends to
 // add it. Kept free of the DOM so the rules are unit tested.
-import { BACKEND_NAMES } from '../api/backends';
+import { backendName } from '../api/backends';
 import type { Caps, CreateConnection, Probed } from '../api/types';
 
 /** One line describing a server: kind, model, context size. */
 export function capsSummary(c: Caps): string {
-  const bits: string[] = [BACKEND_NAMES[c.kind] ?? c.kind];
+  const bits: string[] = [backendName(c)];
   if (c.model) bits.push(c.model);
   if (c.context_length) bits.push(`${c.context_length.toLocaleString()} tokens of context`);
   if (c.vision) bits.push('sees images');
@@ -34,5 +34,6 @@ export function createBody(opId: string, form: AddForm, probed: Probed | null): 
   if (form.model) body.model = form.model;
   if (form.apiKey.trim()) body.api_key = form.apiKey.trim();
   if (probed) body.kind = probed.caps.kind;
+  if (probed?.caps.service) body.service = probed.caps.service;
   return body;
 }

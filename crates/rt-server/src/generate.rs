@@ -277,20 +277,7 @@ impl Job {
                 i.data.len()
             );
         }
-        match self.kind {
-            Kind::Koboldcpp => rt_gen::kobold::request_body(&req),
-            Kind::Ollama => rt_gen::ollama::request_body(&req),
-            Kind::Llamacpp => {
-                rt_gen::llamacpp::request_body(&req, rt_gen::llamacpp::DEFAULT_MEDIA_MARKER)
-            }
-            Kind::Openai => rt_gen::openai::request_body(&req),
-            Kind::OpenaiChat => rt_gen::openai::chat_body(
-                &req,
-                self.target.api.host_str() == Some("api.openai.com"),
-            ),
-            Kind::Anthropic => rt_gen::anthropic::request_body(&req),
-            Kind::Gemini => rt_gen::gemini::request_body(&req),
-        }
+        rt_gen::request_body(&self.target, self.kind, &req)
     }
 
     /// The request for the inspector and for storage, secrets removed.
@@ -570,6 +557,10 @@ async fn pump(
                     }
                 }
                 Some(Ok(rt_gen::Chunk::Finish(f))) => finish = Some(f),
+                // Signs of life: the model thinks, or the job waits its turn.
+                Some(Ok(rt_gen::Chunk::Reasoning(_) | rt_gen::Chunk::Progress(_))) => {
+                    idle.as_mut().reset(tokio::time::Instant::now() + IDLE_TIMEOUT);
+                }
                 Some(Err(e)) => break Pumped::Error(ApiError::from(e).message),
                 None => break Pumped::Ended(finish),
             },
