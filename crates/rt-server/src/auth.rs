@@ -245,6 +245,43 @@ pub(crate) fn internal(e: impl std::fmt::Display) -> Response {
     ApiError::internal(e).into_response()
 }
 
+/// Middleware for every route in local mode: refuses a request whose `Host`
+/// is not this machine's own name before anything else sees it.
+///
+/// Local mode trusts any loopback peer as the `default` account. A website
+/// can use DNS rebinding to make its own name resolve to 127.0.0.1; its
+/// pages then reach this server from a loopback peer, same-origin with
+/// themselves, so they could read every response and add `x-rt-csrf`. Only
+/// the `Host` header still shows the website's name. A request without one
+/// (HTTP/1.0 tools) does not come from a browser and is let through.
+pub async fn local_host_guard(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    if state.auth == AuthMode::Local {
+        let host = req
+            .headers()
+            .get(header::HOST)
+            .map(|v| v.to_str().unwrap_or(""))
+            .or_else(|| req.uri().authority().map(|a| a.as_str()));
+        if let Some(host) = host
+            && !rt_core::net::is_loopback_host(host)
+        {
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            WARNED.call_once(|| {
+                tracing::warn!(
+                    "refused a request for a host name other than localhost; RustyTavern listens on \
+                     this machine only. Open it at 127.0.0.1, or start with --host to serve other names"
+                );
+            });
+            return api_error(
+                StatusCode::MISDIRECTED_REQUEST,
+                ErrorCode::HostNotAllowed,
+                "This address is not one RustyTavern answers to while it listens on this computer only. \
+                 Open it at http://127.0.0.1 or http://localhost with the same port.",
+            );
+        }
+    }
+    next.run(req).await
+}
+
 /// Middleware for every `/api` route except health: checks the CSRF header
 /// on state-changing requests, then resolves the user.
 pub async fn authenticate(State(state): State<AppState>, mut req: Request, next: Next) -> Response {

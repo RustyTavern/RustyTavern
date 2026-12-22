@@ -57,6 +57,9 @@ pub enum ErrorCode {
     /// A validation error. Its English message is specific to the check that
     /// failed, so the client shows the server's message for it.
     Invalid,
+    /// The request named a host this server does not answer to (DNS
+    /// rebinding guard in local mode).
+    HostNotAllowed,
     /// An interop module (such as SillyTavern support) is switched off for
     /// this account. `module`, `name`.
     ModuleOff,
@@ -102,6 +105,7 @@ impl ErrorCode {
         ErrorCode::EndpointInternal,
         ErrorCode::EndpointNotApproved,
         ErrorCode::EndpointUnresolved,
+        ErrorCode::HostNotAllowed,
         ErrorCode::InboxFull,
         ErrorCode::InboxTokenInvalid,
         ErrorCode::InboxTokenRequired,
@@ -142,6 +146,7 @@ impl ErrorCode {
             ErrorCode::EndpointInternal => "endpoint_internal",
             ErrorCode::EndpointNotApproved => "endpoint_not_approved",
             ErrorCode::EndpointUnresolved => "endpoint_unresolved",
+            ErrorCode::HostNotAllowed => "host_not_allowed",
             ErrorCode::InboxFull => "inbox_full",
             ErrorCode::InboxTokenInvalid => "inbox_token_invalid",
             ErrorCode::InboxTokenRequired => "inbox_token_required",
