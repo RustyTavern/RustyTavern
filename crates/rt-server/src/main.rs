@@ -331,6 +331,7 @@ impl Server {
         rt_server::inbox::spawn_importer(self.state.clone());
         rt_server::drop::spawn_watcher(self.state.clone());
         rt_server::jsonl::spawn_writer(self.state.clone());
+        rt_server::card_folder::spawn_writer(self.state.clone());
         rt_server::search::spawn_indexer(self.state.clone());
         rt_server::safemode::spawn_quiet_start(self.state.safe.clone());
         let safe = self.state.safe.clone();

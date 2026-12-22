@@ -1220,6 +1220,7 @@ async fn connections_probe_save_and_count() {
 mod admin;
 mod archive;
 mod backends;
+mod card_folder;
 mod cleanup;
 mod devices;
 mod drop;

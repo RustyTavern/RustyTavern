@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import CardFolderSection from './CardFolderSection.svelte';
   import JsonlSection from './JsonlSection.svelte';
   import SnapshotsSection from './SnapshotsSection.svelte';
   import { ST_KEY, app } from '../../lib/app.svelte';
@@ -158,6 +159,8 @@
     <div class="row"><button {...beside('cleanup')}>{t('settings.page.library.cleanup')}</button></div>
     <p class="muted">{t('settings.page.library.cleanupAbout')}</p>
   </section>
+
+  <CardFolderSection />
 
   <section>
     <h2>{t('settings.page.sillytavern.title')}</h2>

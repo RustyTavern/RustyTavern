@@ -11,6 +11,7 @@ pub mod archive;
 pub mod attachments;
 pub mod blobs;
 pub mod books;
+pub mod card_folder;
 pub mod chats;
 pub mod cleanup;
 pub mod connections;
