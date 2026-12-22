@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use rt_desktop::{Engine, Options, QuitHandle, Url};
+use rt_server::window::{self, Override, Source};
 use rt_store::Store;
 
 use crate::{Listen, Server};
@@ -14,7 +15,8 @@ use crate::{Listen, Server};
 #[derive(Debug, clap::Args)]
 pub struct WindowArgs {
     /// Engine for the desktop window: "servo" (the default when installed)
-    /// or "system" (the operating system's webview).
+    /// or "system" (the operating system's webview). Wins over the choice
+    /// in Settings.
     #[arg(long, env = "RUSTYTAVERN_WEBVIEW", value_parser = parse_engine)]
     webview: Option<Engine>,
 
@@ -32,6 +34,43 @@ pub struct WindowArgs {
     screenshot: Option<PathBuf>,
 }
 
+impl WindowArgs {
+    /// What the command line and environment say about the engine. The
+    /// setting is added once the database is open.
+    pub fn start(&self, matches: &clap::ArgMatches) -> window::Start {
+        let source = match matches.value_source("webview") {
+            Some(clap::parser::ValueSource::EnvVariable) => Source::Variable,
+            _ => Source::Flag,
+        };
+        window::Start {
+            forced: self.webview.map(|e| Override {
+                engine: match e {
+                    Engine::Servo => window::Engine::Servo,
+                    Engine::System => window::Engine::System,
+                },
+                source,
+            }),
+            servo_installed: Engine::Servo.is_installed(),
+            setting: None,
+        }
+    }
+}
+
+/// The engine to ask the shell for. `None` lets it pick Servo when
+/// installed and the system webview otherwise: a saved choice of Servo is a
+/// preference, so a copy without Servo still opens a window. Only a flag or
+/// variable insists.
+fn engine_for(start: &window::Start) -> Option<Engine> {
+    match (start.forced, start.setting) {
+        (Some(o), _) => Some(match o.engine {
+            window::Engine::Servo => Engine::Servo,
+            window::Engine::System => Engine::System,
+        }),
+        (None, Some(window::Engine::System)) => Some(Engine::System),
+        (None, Some(window::Engine::Servo) | None) => None,
+    }
+}
+
 fn parse_engine(s: &str) -> Result<Engine, String> {
     s.parse()
 }
@@ -42,9 +81,11 @@ pub fn run(
     listen: &Listen,
     data_dir: &Path,
     args: WindowArgs,
+    start: window::Start,
     safe: rt_server::safemode::SafeMode,
 ) -> anyhow::Result<()> {
-    let server = rt.block_on(Server::bind(store, listen, safe))?;
+    let server = rt.block_on(Server::bind(store, listen, start, safe))?;
+    let engine = engine_for(&server.state.window);
     let url = window_url(server.local_addr()?);
     let quit = QuitHandle::new();
 
@@ -73,7 +114,7 @@ pub fn run(
 
     let options = Options {
         url: url.clone(),
-        engine: args.webview,
+        engine,
         title: "RustyTavern".into(),
         profile_dir: data_dir.join("desktop"),
         start_hidden: args.start_hidden,
@@ -131,7 +172,42 @@ fn window_url(addr: SocketAddr) -> Url {
 
 #[cfg(test)]
 mod tests {
+    use clap::{CommandFactory, FromArgMatches};
+
     use super::*;
+
+    #[test]
+    fn a_flag_is_told_apart_from_the_setting() {
+        let start = |argv: &[&str]| {
+            let m = crate::Args::command().get_matches_from(argv);
+            let args = crate::Args::from_arg_matches(&m).unwrap();
+            args.window.start(&m)
+        };
+        let o = start(&["rustytavern", "--webview=servo"]).forced.unwrap();
+        assert_eq!(o.engine, window::Engine::Servo);
+        assert_eq!(o.source, Source::Flag);
+    }
+
+    #[test]
+    fn override_wins_then_setting_then_default() {
+        use window::Engine::{Servo, System};
+        let pick = |forced: Option<window::Engine>, setting| {
+            engine_for(&window::Start {
+                forced: forced.map(|engine| Override {
+                    engine,
+                    source: Source::Variable,
+                }),
+                servo_installed: false,
+                setting,
+            })
+        };
+        assert_eq!(pick(Some(Servo), Some(System)), Some(Engine::Servo));
+        assert_eq!(pick(Some(System), Some(Servo)), Some(Engine::System));
+        assert_eq!(pick(None, Some(System)), Some(Engine::System));
+        // A preference, not a demand: the shell may fall back.
+        assert_eq!(pick(None, Some(Servo)), None);
+        assert_eq!(pick(None, None), None);
+    }
 
     #[test]
     fn window_url_uses_loopback_for_wildcard_listeners() {

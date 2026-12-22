@@ -28,6 +28,20 @@ export const settings = {
     noFolder: 'Your account name is not a plain folder name, so the files need a folder. Ask an admin to set this up.',
     start: 'Start writing',
   },
+  window: {
+    title: 'Desktop window',
+    about: 'What draws this window on this computer.',
+    servo: 'Built-in engine (Servo)',
+    system: "System engine (this computer's web view)",
+    restart: 'Restart needed: quit RustyTavern from its tray icon and start it again to use this engine.',
+    flag: 'RustyTavern was started with --webview={engine}, which wins over this setting. Start it without that option to use your choice.',
+    variable: 'The RUSTYTAVERN_WEBVIEW variable is set to {engine}, which wins over this setting. Remove the variable to use your choice.',
+    notInstalled:
+      'The built-in engine is not installed with this copy, so the system engine draws the window. To use the built-in engine, put rustytavern-servo next to rustytavern.',
+    fellBack: 'The built-in engine could not start, so the system engine draws this window. RustyTavern tries the built-in engine again at the next start.',
+    saved: 'Window engine saved.',
+    conflict: 'The window engine was changed somewhere else. The current choice is shown now.',
+  },
   page: {
     title: 'Settings',
     tabs: {

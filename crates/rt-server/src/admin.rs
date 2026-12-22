@@ -22,7 +22,7 @@ use crate::settings::device;
 /// Shortest password an admin may set for someone.
 pub const MIN_PASSWORD: usize = 8;
 
-fn admin_only(user: &User) -> ApiResult<()> {
+pub(crate) fn admin_only(user: &User) -> ApiResult<()> {
     if user.role == Role::Admin {
         Ok(())
     } else {
