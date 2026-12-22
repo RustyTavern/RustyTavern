@@ -19,6 +19,17 @@ use crate::chats::op;
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::net::guard;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/connections", routing::get(list).post(create))
+        .route("/api/connections/probe", routing::post(probe))
+        .route("/api/connections/{id}/update", routing::post(update))
+        .route("/api/connections/{id}/refresh", routing::post(refresh))
+        .route("/api/connections/{id}/tokens", routing::post(count_tokens))
+}
+
 type UserExt = axum::Extension<CurrentUser>;
 
 impl From<BackendError> for ApiError {

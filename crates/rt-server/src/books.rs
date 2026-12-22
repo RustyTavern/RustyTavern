@@ -19,6 +19,48 @@ use crate::chats::op;
 use crate::error::{ApiError, ApiResult};
 use crate::interop::{self, DocKind, Document};
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/lorebooks", routing::get(list).post(create))
+        .route(
+            "/api/lorebooks/import",
+            routing::post(import).layer(axum::extract::DefaultBodyLimit::max(
+                rt_store::books::MAX_BOOK_BYTES,
+            )),
+        )
+        .route("/api/lorebooks/attachments", routing::get(attachments))
+        .route("/api/lorebooks/{id}/attach", routing::post(attach))
+        .route("/api/chats/{id}/lorebooks", routing::get(chat_books))
+        .route("/api/lorebooks/{id}", routing::get(get_one))
+        .route(
+            "/api/lorebooks/{id}/update",
+            routing::post(update).layer(axum::extract::DefaultBodyLimit::max(
+                rt_store::books::MAX_BOOK_BYTES,
+            )),
+        )
+        .route("/api/lorebooks/{id}/export", routing::get(export))
+        .route("/api/presets", routing::get(presets).post(create_preset))
+        .route("/api/presets/{id}/rename", routing::post(rename_preset))
+        .route("/api/presets/{id}/adopt", routing::post(adopt))
+        .route(
+            "/api/presets/import",
+            routing::post(import_preset).layer(axum::extract::DefaultBodyLimit::max(
+                rt_core::settings::MAX_VALUE_BYTES * 8,
+            )),
+        )
+        .route("/api/presets/{id}", routing::get(preset_one))
+        .route(
+            "/api/presets/{id}/edit",
+            routing::post(edit_preset).layer(axum::extract::DefaultBodyLimit::max(
+                rt_core::settings::MAX_VALUE_BYTES * 2,
+            )),
+        )
+        .route("/api/presets/{id}/section", routing::post(preset_section))
+        .route("/api/presets/{id}/export", routing::get(export_preset))
+}
+
 type User = axum::Extension<CurrentUser>;
 
 /// `GET /api/lorebooks`

@@ -30,6 +30,22 @@ use crate::auth::CurrentUser;
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::settings::device;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route(
+            "/api/settings/snapshots",
+            routing::get(list_snapshots).post(take_snapshot),
+        )
+        .route(
+            "/api/settings/snapshots/{id}/restore",
+            routing::post(restore_snapshot),
+        )
+        .route("/api/safe-mode", routing::get(status))
+        .route("/api/safe-mode/leave", routing::post(leave))
+}
+
 pub const FILE: &str = "start-state.json";
 /// Unfinished starts in a row before safe mode.
 pub const LIMIT: u32 = 3;

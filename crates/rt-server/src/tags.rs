@@ -13,6 +13,21 @@ use crate::auth::CurrentUser;
 use crate::chats::op;
 use crate::error::{ApiError, ApiResult, ErrorCode};
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/tags/merge", routing::post(merge))
+        .route("/api/tags/delete", routing::post(delete))
+        .route("/api/tags/rules", routing::get(rules))
+        .route("/api/tags/suggestions", routing::get(suggestions))
+        .route("/api/tags/review", routing::get(review))
+        .route("/api/tags/find", routing::get(find))
+        .route("/api/tags/review/approve", routing::post(approve))
+        .route("/api/tags/suggestions/reject", routing::post(reject))
+        .route("/api/tags/rules/{id}/remove", routing::post(remove_rule))
+}
+
 const MAX_TAGS: usize = 5_000;
 
 #[derive(Debug, Deserialize)]

@@ -20,6 +20,15 @@ use crate::auth::CurrentUser;
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::settings::device;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/archive", routing::get(status))
+        .route("/api/archive/run", routing::post(run))
+        .route("/api/archive/restore", routing::post(restore))
+}
+
 const DAY: i64 = 24 * 60 * 60;
 
 fn admin_only(user: &User) -> ApiResult<()> {

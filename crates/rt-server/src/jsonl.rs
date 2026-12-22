@@ -33,6 +33,14 @@ use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::interop::{self, Interop, MirrorDestination, SILLYTAVERN};
 use crate::settings::device;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/jsonl/status", routing::get(status))
+        .route("/api/jsonl/start", routing::post(start))
+}
+
 /// How often the log is drained.
 pub const TICK: Duration = Duration::from_secs(2);
 /// Chats written per tick for a user who just turned the destination on.

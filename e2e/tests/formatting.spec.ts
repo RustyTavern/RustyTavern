@@ -53,7 +53,7 @@ function colors(root: Locator): Promise<string[]> {
   });
 }
 
-test('nested emphasis keeps its color, and typing, streaming and posting agree', async ({ page }) => {
+test('nested emphasis keeps its color, and typing, streaming and posting agree', { tag: '@phone' }, async ({ page }) => {
   await page.goto(env.server.url);
   // Chat 2: the other tests type drafts into chats 0 and 1.
   await openChat(page, 2);

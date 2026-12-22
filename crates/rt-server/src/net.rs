@@ -31,6 +31,15 @@ use crate::auth::CurrentUser;
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::settings::device;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/endpoints", routing::get(list))
+        .route("/api/endpoints/approve", routing::post(approve))
+        .route("/api/endpoints/revoke", routing::post(revoke))
+}
+
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A URL that passed every check, and a client that can only reach the
