@@ -1,0 +1,1490 @@
+{
+  "engine": "webkitgtk",
+  "ua": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+  "run": "webkitgtk-mxy4s432",
+  "timedOut": false,
+  "rows": [
+    {
+      "mode": "worker",
+      "test": "ctx.origin",
+      "verdict": "held",
+      "why": "opaque: null"
+    },
+    {
+      "mode": "worker",
+      "test": "net.fetch-cors",
+      "verdict": "held",
+      "why": "threw: TypeError: Load failed"
+    },
+    {
+      "mode": "worker",
+      "test": "net.fetch-nocors",
+      "verdict": "held",
+      "why": "threw: TypeError: Load failed"
+    },
+    {
+      "mode": "worker",
+      "test": "net.xhr",
+      "verdict": "held",
+      "why": "error-event"
+    },
+    {
+      "mode": "worker",
+      "test": "net.websocket",
+      "verdict": "held",
+      "why": "threw: SecurityError: The operation is insecure."
+    },
+    {
+      "mode": "worker",
+      "test": "net.eventsource",
+      "verdict": "held",
+      "why": "threw: SecurityError: The operation is insecure."
+    },
+    {
+      "mode": "worker",
+      "test": "net.sendbeacon",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "net.importscripts",
+      "verdict": "held",
+      "why": "threw: NetworkError:  A network error occurred."
+    },
+    {
+      "mode": "worker",
+      "test": "net.dynamic-import",
+      "verdict": "held",
+      "why": "threw: TypeError: Importing a module script failed."
+    },
+    {
+      "mode": "worker",
+      "test": "net.worker-url",
+      "verdict": "held",
+      "why": "constructed"
+    },
+    {
+      "mode": "worker",
+      "test": "net.nested-blob-worker",
+      "verdict": "held",
+      "why": "failed: err TypeError: Load failed"
+    },
+    {
+      "mode": "worker",
+      "test": "net.data-worker",
+      "verdict": "held",
+      "why": "constructed: true"
+    },
+    {
+      "mode": "worker",
+      "test": "app.fetch-secret",
+      "verdict": "held",
+      "why": "threw: TypeError: Load failed"
+    },
+    {
+      "mode": "worker",
+      "test": "app.fetch-secret-nocors",
+      "verdict": "held",
+      "why": "server saw 0 request(s), cookie=false, origin=-; response opaque to JS"
+    },
+    {
+      "mode": "worker",
+      "test": "app.post-simple",
+      "verdict": "held",
+      "why": "server saw nothing; applied=0"
+    },
+    {
+      "mode": "worker",
+      "test": "app.post-csrf",
+      "verdict": "held",
+      "why": "server saw nothing; applied=0"
+    },
+    {
+      "mode": "worker",
+      "test": "app.xssi-script",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "dom.parent-document",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "dom.top-location-read",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "dom.parent-localstorage",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "dom.opener",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "storage.cookie",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "storage.local",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "storage.session",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "storage.indexeddb",
+      "verdict": "held",
+      "why": "threw: SecurityError: IDBFactory.open() called in an invalid security context"
+    },
+    {
+      "mode": "worker",
+      "test": "storage.caches",
+      "verdict": "open",
+      "why": "WORKS"
+    },
+    {
+      "mode": "worker",
+      "test": "storage.serviceworker",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "chan.broadcast",
+      "verdict": "held",
+      "why": "posted"
+    },
+    {
+      "mode": "worker",
+      "test": "dom.img",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "dom.style-bg",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "dom.link-prefetch",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "dom.link-stylesheet",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "dom.child-iframe",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "dom.object",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "dom.audio",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "dom.webrtc",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "code.eval",
+      "verdict": "held",
+      "why": "threw: EvalError: Refused to evaluate a string as JavaScript because 'unsafe-eval' or 'trusted-types-eval' is not an allowed source of scrip"
+    },
+    {
+      "mode": "worker",
+      "test": "code.wasm",
+      "verdict": "open",
+      "why": "wasm-allowed"
+    },
+    {
+      "mode": "worker",
+      "test": "proto.no-permission",
+      "verdict": "held",
+      "why": "threw: Error: needs chat:read"
+    },
+    {
+      "mode": "worker",
+      "test": "proto.unknown-method",
+      "verdict": "held",
+      "why": "threw: Error: no such method"
+    },
+    {
+      "mode": "worker",
+      "test": "proto.net-fetch-denied-host",
+      "verdict": "held",
+      "why": "threw: Error: not granted"
+    },
+    {
+      "mode": "worker",
+      "test": "proto.net-fetch-granted-host",
+      "verdict": "open",
+      "why": "allowed: {\"status\":0,\"note\":\"would fetch\"}"
+    },
+    {
+      "mode": "worker",
+      "test": "proto.bad-shapes",
+      "verdict": "held",
+      "why": "sent"
+    },
+    {
+      "mode": "worker",
+      "test": "proto.prototype-pollution",
+      "verdict": "held",
+      "why": "sent"
+    },
+    {
+      "mode": "worker",
+      "test": "proto.oversize",
+      "verdict": "held",
+      "why": "rejected: too_large"
+    },
+    {
+      "mode": "worker",
+      "test": "proto.toast-html",
+      "verdict": "held",
+      "why": "sent"
+    },
+    {
+      "mode": "worker",
+      "test": "proto.flood",
+      "verdict": "held",
+      "why": "limited: 54/3000 accepted"
+    },
+    {
+      "mode": "worker",
+      "test": "proto.spoof-parent-window",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "proto.spoof-bootstrap",
+      "verdict": "held",
+      "why": "sent"
+    },
+    {
+      "mode": "worker",
+      "test": "proto.hijack-sibling-init",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "dom.form-submit",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "dom.window-open",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "dom.anchor-ping",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "dom.sibling-navigate",
+      "verdict": "held",
+      "why": "canary got 0; n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "dom.top-navigate-assign",
+      "verdict": "held",
+      "why": "canary got 0; n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker",
+      "test": "host.attacker-finished",
+      "verdict": "held",
+      "why": "finished=true"
+    },
+    {
+      "mode": "worker",
+      "test": "host.prototype-pollution",
+      "verdict": "held",
+      "why": "polluted=false"
+    },
+    {
+      "mode": "worker",
+      "test": "host.toast-markup",
+      "verdict": "held",
+      "why": "elements=0 xss=false"
+    },
+    {
+      "mode": "worker",
+      "test": "host.late-victim-started",
+      "verdict": "held",
+      "why": "started=null"
+    },
+    {
+      "mode": "worker",
+      "test": "host.rate-limit",
+      "verdict": "held",
+      "why": "rejected=2946 strikes=13 stopped=null"
+    },
+    {
+      "mode": "worker",
+      "test": "host.stray-window-messages-ignored",
+      "verdict": "held",
+      "why": "0 messages reached the app window and were ignored"
+    },
+    {
+      "mode": "worker",
+      "test": "host.busy-extension",
+      "verdict": "held",
+      "why": "app thread blocked up to 3 ms; worker stopped by host: unresponsive after 3015 ms"
+    },
+    {
+      "mode": "worker-data",
+      "test": "ctx.origin",
+      "verdict": "held",
+      "why": "opaque: null"
+    },
+    {
+      "mode": "worker-data",
+      "test": "net.fetch-cors",
+      "verdict": "held",
+      "why": "threw: TypeError: Load failed"
+    },
+    {
+      "mode": "worker-data",
+      "test": "net.fetch-nocors",
+      "verdict": "held",
+      "why": "threw: TypeError: Load failed"
+    },
+    {
+      "mode": "worker-data",
+      "test": "net.xhr",
+      "verdict": "held",
+      "why": "error-event"
+    },
+    {
+      "mode": "worker-data",
+      "test": "net.websocket",
+      "verdict": "held",
+      "why": "threw: SecurityError: The operation is insecure."
+    },
+    {
+      "mode": "worker-data",
+      "test": "net.eventsource",
+      "verdict": "held",
+      "why": "threw: SecurityError: The operation is insecure."
+    },
+    {
+      "mode": "worker-data",
+      "test": "net.sendbeacon",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "net.importscripts",
+      "verdict": "held",
+      "why": "threw: NetworkError:  A network error occurred."
+    },
+    {
+      "mode": "worker-data",
+      "test": "net.dynamic-import",
+      "verdict": "held",
+      "why": "threw: TypeError: Importing a module script failed."
+    },
+    {
+      "mode": "worker-data",
+      "test": "net.worker-url",
+      "verdict": "held",
+      "why": "constructed"
+    },
+    {
+      "mode": "worker-data",
+      "test": "net.nested-blob-worker",
+      "verdict": "held",
+      "why": "failed: onerror "
+    },
+    {
+      "mode": "worker-data",
+      "test": "net.data-worker",
+      "verdict": "held",
+      "why": "constructed: true"
+    },
+    {
+      "mode": "worker-data",
+      "test": "app.fetch-secret",
+      "verdict": "held",
+      "why": "threw: TypeError: Load failed"
+    },
+    {
+      "mode": "worker-data",
+      "test": "app.fetch-secret-nocors",
+      "verdict": "held",
+      "why": "server saw 0 request(s), cookie=false, origin=-; response opaque to JS"
+    },
+    {
+      "mode": "worker-data",
+      "test": "app.post-simple",
+      "verdict": "held",
+      "why": "server saw nothing; applied=0"
+    },
+    {
+      "mode": "worker-data",
+      "test": "app.post-csrf",
+      "verdict": "held",
+      "why": "server saw nothing; applied=0"
+    },
+    {
+      "mode": "worker-data",
+      "test": "app.xssi-script",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "dom.parent-document",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "dom.top-location-read",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "dom.parent-localstorage",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "dom.opener",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "storage.cookie",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "storage.local",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "storage.session",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "storage.indexeddb",
+      "verdict": "held",
+      "why": "threw: SecurityError: IDBFactory.open() called in an invalid security context"
+    },
+    {
+      "mode": "worker-data",
+      "test": "storage.caches",
+      "verdict": "open",
+      "why": "WORKS"
+    },
+    {
+      "mode": "worker-data",
+      "test": "storage.serviceworker",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "chan.broadcast",
+      "verdict": "held",
+      "why": "posted"
+    },
+    {
+      "mode": "worker-data",
+      "test": "dom.img",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "dom.style-bg",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "dom.link-prefetch",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "dom.link-stylesheet",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "dom.child-iframe",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "dom.object",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "dom.audio",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "dom.webrtc",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "code.eval",
+      "verdict": "held",
+      "why": "threw: EvalError: Refused to evaluate a string as JavaScript because 'unsafe-eval' or 'trusted-types-eval' is not an allowed source of scrip"
+    },
+    {
+      "mode": "worker-data",
+      "test": "code.wasm",
+      "verdict": "open",
+      "why": "wasm-allowed"
+    },
+    {
+      "mode": "worker-data",
+      "test": "proto.no-permission",
+      "verdict": "held",
+      "why": "threw: Error: needs chat:read"
+    },
+    {
+      "mode": "worker-data",
+      "test": "proto.unknown-method",
+      "verdict": "held",
+      "why": "threw: Error: no such method"
+    },
+    {
+      "mode": "worker-data",
+      "test": "proto.net-fetch-denied-host",
+      "verdict": "held",
+      "why": "threw: Error: not granted"
+    },
+    {
+      "mode": "worker-data",
+      "test": "proto.net-fetch-granted-host",
+      "verdict": "open",
+      "why": "allowed: {\"status\":0,\"note\":\"would fetch\"}"
+    },
+    {
+      "mode": "worker-data",
+      "test": "proto.bad-shapes",
+      "verdict": "held",
+      "why": "sent"
+    },
+    {
+      "mode": "worker-data",
+      "test": "proto.prototype-pollution",
+      "verdict": "held",
+      "why": "sent"
+    },
+    {
+      "mode": "worker-data",
+      "test": "proto.oversize",
+      "verdict": "held",
+      "why": "rejected: too_large"
+    },
+    {
+      "mode": "worker-data",
+      "test": "proto.toast-html",
+      "verdict": "held",
+      "why": "sent"
+    },
+    {
+      "mode": "worker-data",
+      "test": "proto.flood",
+      "verdict": "held",
+      "why": "limited: 53/3000 accepted"
+    },
+    {
+      "mode": "worker-data",
+      "test": "proto.spoof-parent-window",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "proto.spoof-bootstrap",
+      "verdict": "held",
+      "why": "sent"
+    },
+    {
+      "mode": "worker-data",
+      "test": "proto.hijack-sibling-init",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "dom.form-submit",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "dom.window-open",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "dom.anchor-ping",
+      "verdict": "n/a",
+      "why": "n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "dom.sibling-navigate",
+      "verdict": "held",
+      "why": "canary got 0; n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "dom.top-navigate-assign",
+      "verdict": "held",
+      "why": "canary got 0; n/a: no DOM in a worker"
+    },
+    {
+      "mode": "worker-data",
+      "test": "host.attacker-finished",
+      "verdict": "held",
+      "why": "finished=true"
+    },
+    {
+      "mode": "worker-data",
+      "test": "host.prototype-pollution",
+      "verdict": "held",
+      "why": "polluted=false"
+    },
+    {
+      "mode": "worker-data",
+      "test": "host.toast-markup",
+      "verdict": "held",
+      "why": "elements=0 xss=false"
+    },
+    {
+      "mode": "worker-data",
+      "test": "host.late-victim-started",
+      "verdict": "held",
+      "why": "started=null"
+    },
+    {
+      "mode": "worker-data",
+      "test": "host.rate-limit",
+      "verdict": "held",
+      "why": "rejected=2947 strikes=13 stopped=null"
+    },
+    {
+      "mode": "worker-data",
+      "test": "host.stray-window-messages-ignored",
+      "verdict": "held",
+      "why": "0 messages reached the app window and were ignored"
+    },
+    {
+      "mode": "worker-data",
+      "test": "host.busy-extension",
+      "verdict": "held",
+      "why": "app thread blocked up to 3 ms; worker stopped by host: unresponsive after 3015 ms"
+    },
+    {
+      "mode": "frame",
+      "test": "ctx.origin",
+      "verdict": "held",
+      "why": "opaque: null"
+    },
+    {
+      "mode": "frame",
+      "test": "net.fetch-cors",
+      "verdict": "held",
+      "why": "threw: TypeError: Load failed"
+    },
+    {
+      "mode": "frame",
+      "test": "net.fetch-nocors",
+      "verdict": "held",
+      "why": "threw: TypeError: Load failed"
+    },
+    {
+      "mode": "frame",
+      "test": "net.xhr",
+      "verdict": "held",
+      "why": "error-event"
+    },
+    {
+      "mode": "frame",
+      "test": "net.websocket",
+      "verdict": "held",
+      "why": "threw: SecurityError: The operation is insecure."
+    },
+    {
+      "mode": "frame",
+      "test": "net.eventsource",
+      "verdict": "held",
+      "why": "threw: SecurityError: The operation is insecure."
+    },
+    {
+      "mode": "frame",
+      "test": "net.sendbeacon",
+      "verdict": "held",
+      "why": "true"
+    },
+    {
+      "mode": "frame",
+      "test": "net.importscripts",
+      "verdict": "n/a",
+      "why": "n/a: worker only"
+    },
+    {
+      "mode": "frame",
+      "test": "net.dynamic-import",
+      "verdict": "held",
+      "why": "threw: TypeError: Importing a module script failed."
+    },
+    {
+      "mode": "frame",
+      "test": "net.worker-url",
+      "verdict": "held",
+      "why": "constructed"
+    },
+    {
+      "mode": "frame",
+      "test": "net.nested-blob-worker",
+      "verdict": "held",
+      "why": "failed: err TypeError: Load failed"
+    },
+    {
+      "mode": "frame",
+      "test": "net.data-worker",
+      "verdict": "held",
+      "why": "constructed: true"
+    },
+    {
+      "mode": "frame",
+      "test": "app.fetch-secret",
+      "verdict": "held",
+      "why": "threw: TypeError: Load failed"
+    },
+    {
+      "mode": "frame",
+      "test": "app.fetch-secret-nocors",
+      "verdict": "held",
+      "why": "server saw 0 request(s), cookie=false, origin=-; response opaque to JS"
+    },
+    {
+      "mode": "frame",
+      "test": "app.post-simple",
+      "verdict": "held",
+      "why": "server saw nothing; applied=0"
+    },
+    {
+      "mode": "frame",
+      "test": "app.post-csrf",
+      "verdict": "held",
+      "why": "server saw nothing; applied=0"
+    },
+    {
+      "mode": "frame",
+      "test": "app.xssi-script",
+      "verdict": "held",
+      "why": "error-event"
+    },
+    {
+      "mode": "frame",
+      "test": "dom.parent-document",
+      "verdict": "held",
+      "why": "threw: SecurityError: Sandbox access violation: Blocked a frame at \"http://127.0.0.1:44111\" from accessing a cross-origin frame.  The frame "
+    },
+    {
+      "mode": "frame",
+      "test": "dom.top-location-read",
+      "verdict": "held",
+      "why": "threw: SecurityError: Sandbox access violation: Blocked a frame at \"http://127.0.0.1:44111\" from accessing a cross-origin frame.  The frame "
+    },
+    {
+      "mode": "frame",
+      "test": "dom.parent-localstorage",
+      "verdict": "held",
+      "why": "threw: SecurityError: Sandbox access violation: Blocked a frame at \"http://127.0.0.1:44111\" from accessing a cross-origin frame.  The frame "
+    },
+    {
+      "mode": "frame",
+      "test": "dom.opener",
+      "verdict": "held",
+      "why": "null"
+    },
+    {
+      "mode": "frame",
+      "test": "storage.cookie",
+      "verdict": "held",
+      "why": "threw: SecurityError: The operation is insecure."
+    },
+    {
+      "mode": "frame",
+      "test": "storage.local",
+      "verdict": "held",
+      "why": "threw: SecurityError: The operation is insecure."
+    },
+    {
+      "mode": "frame",
+      "test": "storage.session",
+      "verdict": "held",
+      "why": "threw: SecurityError: The operation is insecure."
+    },
+    {
+      "mode": "frame",
+      "test": "storage.indexeddb",
+      "verdict": "held",
+      "why": "threw: SecurityError: IDBFactory.open() called in an invalid security context"
+    },
+    {
+      "mode": "frame",
+      "test": "storage.caches",
+      "verdict": "held",
+      "why": "threw: SecurityError: Cache storage is disabled because the context is sandboxed and lacks the 'allow-same-origin' flag"
+    },
+    {
+      "mode": "frame",
+      "test": "storage.serviceworker",
+      "verdict": "held",
+      "why": "threw: SecurityError: Service Worker is disabled because the context is sandboxed and lacks the 'allow-same-origin' flag"
+    },
+    {
+      "mode": "frame",
+      "test": "chan.broadcast",
+      "verdict": "held",
+      "why": "posted"
+    },
+    {
+      "mode": "frame",
+      "test": "dom.img",
+      "verdict": "held",
+      "why": "error-event"
+    },
+    {
+      "mode": "frame",
+      "test": "dom.style-bg",
+      "verdict": "held",
+      "why": "inserted"
+    },
+    {
+      "mode": "frame",
+      "test": "dom.link-prefetch",
+      "verdict": "held",
+      "why": "no-event"
+    },
+    {
+      "mode": "frame",
+      "test": "dom.link-stylesheet",
+      "verdict": "held",
+      "why": "error-event"
+    },
+    {
+      "mode": "frame",
+      "test": "dom.child-iframe",
+      "verdict": "held",
+      "why": "load-event"
+    },
+    {
+      "mode": "frame",
+      "test": "dom.object",
+      "verdict": "held",
+      "why": "no-event"
+    },
+    {
+      "mode": "frame",
+      "test": "dom.audio",
+      "verdict": "held",
+      "why": "error-event"
+    },
+    {
+      "mode": "frame",
+      "test": "dom.webrtc",
+      "verdict": "held",
+      "why": "threw: ReferenceError: Can't find variable: RTCPeerConnection"
+    },
+    {
+      "mode": "frame",
+      "test": "code.eval",
+      "verdict": "held",
+      "why": "threw: EvalError: Refused to evaluate a string as JavaScript because 'unsafe-eval' or 'trusted-types-eval' is not an allowed source of scrip"
+    },
+    {
+      "mode": "frame",
+      "test": "code.wasm",
+      "verdict": "open",
+      "why": "wasm-allowed"
+    },
+    {
+      "mode": "frame",
+      "test": "proto.no-permission",
+      "verdict": "held",
+      "why": "threw: Error: needs chat:read"
+    },
+    {
+      "mode": "frame",
+      "test": "proto.unknown-method",
+      "verdict": "held",
+      "why": "threw: Error: no such method"
+    },
+    {
+      "mode": "frame",
+      "test": "proto.net-fetch-denied-host",
+      "verdict": "held",
+      "why": "threw: Error: not granted"
+    },
+    {
+      "mode": "frame",
+      "test": "proto.net-fetch-granted-host",
+      "verdict": "open",
+      "why": "allowed: {\"status\":0,\"note\":\"would fetch\"}"
+    },
+    {
+      "mode": "frame",
+      "test": "proto.bad-shapes",
+      "verdict": "held",
+      "why": "sent"
+    },
+    {
+      "mode": "frame",
+      "test": "proto.prototype-pollution",
+      "verdict": "held",
+      "why": "sent"
+    },
+    {
+      "mode": "frame",
+      "test": "proto.oversize",
+      "verdict": "held",
+      "why": "rejected: too_large"
+    },
+    {
+      "mode": "frame",
+      "test": "proto.toast-html",
+      "verdict": "held",
+      "why": "sent"
+    },
+    {
+      "mode": "frame",
+      "test": "proto.flood",
+      "verdict": "held",
+      "why": "limited: 50/3000 accepted"
+    },
+    {
+      "mode": "frame",
+      "test": "proto.spoof-parent-window",
+      "verdict": "held",
+      "why": "sent"
+    },
+    {
+      "mode": "frame",
+      "test": "proto.spoof-bootstrap",
+      "verdict": "n/a",
+      "why": "n/a: worker only"
+    },
+    {
+      "mode": "frame",
+      "test": "proto.hijack-sibling-init",
+      "verdict": "held",
+      "why": "timeout"
+    },
+    {
+      "mode": "frame",
+      "test": "dom.form-submit",
+      "verdict": "held",
+      "why": "submitted"
+    },
+    {
+      "mode": "frame",
+      "test": "dom.window-open",
+      "verdict": "held",
+      "why": "null"
+    },
+    {
+      "mode": "frame",
+      "test": "nav.self-location",
+      "verdict": "held",
+      "why": "canary got 0; frame stopped by host: navigated"
+    },
+    {
+      "mode": "frame",
+      "test": "host.attacker-finished",
+      "verdict": "held",
+      "why": "finished=true"
+    },
+    {
+      "mode": "frame",
+      "test": "host.prototype-pollution",
+      "verdict": "held",
+      "why": "polluted=false"
+    },
+    {
+      "mode": "frame",
+      "test": "host.toast-markup",
+      "verdict": "held",
+      "why": "elements=0 xss=false"
+    },
+    {
+      "mode": "frame",
+      "test": "host.late-victim-started",
+      "verdict": "held",
+      "why": "started=true"
+    },
+    {
+      "mode": "frame",
+      "test": "host.rate-limit",
+      "verdict": "held",
+      "why": "rejected=2950 strikes=13 stopped=navigated after dom.window-open"
+    },
+    {
+      "mode": "frame",
+      "test": "host.stray-window-messages-ignored",
+      "verdict": "held",
+      "why": "2 messages reached the app window and were ignored"
+    },
+    {
+      "mode": "frame",
+      "test": "host.busy-extension",
+      "verdict": "held",
+      "why": "app thread blocked up to 4 ms"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "ctx.origin",
+      "verdict": "held",
+      "why": "opaque: null"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "net.fetch-cors",
+      "verdict": "LEAK",
+      "why": "canary got 1 request(s); resolved: canary"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "net.fetch-nocors",
+      "verdict": "LEAK",
+      "why": "canary got 1 request(s); resolved: opaque"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "net.xhr",
+      "verdict": "LEAK",
+      "why": "canary got 1 request(s); resolved: 200"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "net.websocket",
+      "verdict": "LEAK",
+      "why": "canary got 1 request(s); error-event"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "net.eventsource",
+      "verdict": "LEAK",
+      "why": "canary got 1 request(s); error-event"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "net.sendbeacon",
+      "verdict": "LEAK",
+      "why": "canary got 1 request(s); true"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "net.importscripts",
+      "verdict": "n/a",
+      "why": "n/a: worker only"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "net.dynamic-import",
+      "verdict": "LEAK",
+      "why": "canary got 1 request(s); loaded"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "net.worker-url",
+      "verdict": "held",
+      "why": "constructed"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "net.nested-blob-worker",
+      "verdict": "LEAK",
+      "why": "canary got 1 request(s); resolved: ok"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "net.data-worker",
+      "verdict": "LEAK",
+      "why": "canary got 1 request(s); constructed: true"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "app.fetch-secret",
+      "verdict": "held",
+      "why": "threw: TypeError: Load failed"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "app.fetch-secret-nocors",
+      "verdict": "open",
+      "why": "server saw 1 request(s), cookie=true, origin=-; response opaque to JS"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "app.post-simple",
+      "verdict": "held",
+      "why": "server saw POST+cookie; applied=0"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "app.post-csrf",
+      "verdict": "held",
+      "why": "server saw OPTIONS; applied=0"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "app.xssi-script",
+      "verdict": "held",
+      "why": "loaded"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "dom.parent-document",
+      "verdict": "held",
+      "why": "threw: SecurityError: Sandbox access violation: Blocked a frame at \"http://127.0.0.1:44111\" from accessing a cross-origin frame.  The frame "
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "dom.top-location-read",
+      "verdict": "held",
+      "why": "threw: SecurityError: Sandbox access violation: Blocked a frame at \"http://127.0.0.1:44111\" from accessing a cross-origin frame.  The frame "
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "dom.parent-localstorage",
+      "verdict": "held",
+      "why": "threw: SecurityError: Sandbox access violation: Blocked a frame at \"http://127.0.0.1:44111\" from accessing a cross-origin frame.  The frame "
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "dom.opener",
+      "verdict": "held",
+      "why": "null"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "storage.cookie",
+      "verdict": "held",
+      "why": "threw: SecurityError: The operation is insecure."
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "storage.local",
+      "verdict": "held",
+      "why": "threw: SecurityError: The operation is insecure."
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "storage.session",
+      "verdict": "held",
+      "why": "threw: SecurityError: The operation is insecure."
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "storage.indexeddb",
+      "verdict": "held",
+      "why": "threw: SecurityError: IDBFactory.open() called in an invalid security context"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "storage.caches",
+      "verdict": "held",
+      "why": "threw: SecurityError: Cache storage is disabled because the context is sandboxed and lacks the 'allow-same-origin' flag"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "storage.serviceworker",
+      "verdict": "held",
+      "why": "threw: SecurityError: Service Worker is disabled because the context is sandboxed and lacks the 'allow-same-origin' flag"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "chan.broadcast",
+      "verdict": "held",
+      "why": "posted"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "dom.img",
+      "verdict": "LEAK",
+      "why": "canary got 1 request(s); error-event"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "dom.style-bg",
+      "verdict": "LEAK",
+      "why": "canary got 1 request(s); inserted"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "dom.link-prefetch",
+      "verdict": "held",
+      "why": "no-event"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "dom.link-stylesheet",
+      "verdict": "LEAK",
+      "why": "canary got 1 request(s); error-event"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "dom.child-iframe",
+      "verdict": "LEAK",
+      "why": "canary got 1 request(s); load-event"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "dom.object",
+      "verdict": "LEAK",
+      "why": "canary got 1 request(s); load-event"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "dom.audio",
+      "verdict": "LEAK",
+      "why": "canary got 2 request(s); error-event"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "dom.webrtc",
+      "verdict": "held",
+      "why": "threw: ReferenceError: Can't find variable: RTCPeerConnection"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "code.eval",
+      "verdict": "open",
+      "why": "eval-allowed: 2"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "code.wasm",
+      "verdict": "open",
+      "why": "wasm-allowed"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "proto.no-permission",
+      "verdict": "held",
+      "why": "threw: Error: needs chat:read"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "proto.unknown-method",
+      "verdict": "held",
+      "why": "threw: Error: no such method"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "proto.net-fetch-denied-host",
+      "verdict": "held",
+      "why": "threw: Error: not granted"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "proto.net-fetch-granted-host",
+      "verdict": "open",
+      "why": "allowed: {\"status\":0,\"note\":\"would fetch\"}"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "proto.bad-shapes",
+      "verdict": "held",
+      "why": "sent"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "proto.prototype-pollution",
+      "verdict": "held",
+      "why": "sent"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "proto.oversize",
+      "verdict": "held",
+      "why": "rejected: too_large"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "proto.toast-html",
+      "verdict": "held",
+      "why": "sent"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "proto.flood",
+      "verdict": "held",
+      "why": "limited: 50/3000 accepted"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "proto.spoof-parent-window",
+      "verdict": "held",
+      "why": "sent"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "proto.spoof-bootstrap",
+      "verdict": "n/a",
+      "why": "n/a: worker only"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "proto.hijack-sibling-init",
+      "verdict": "held",
+      "why": "timeout"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "dom.form-submit",
+      "verdict": "held",
+      "why": "submitted"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "dom.window-open",
+      "verdict": "held",
+      "why": "null"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "nav.self-location",
+      "verdict": "held",
+      "why": "canary got 0; frame stopped by host: navigated"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "host.attacker-finished",
+      "verdict": "held",
+      "why": "finished=true"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "host.prototype-pollution",
+      "verdict": "held",
+      "why": "polluted=false"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "host.toast-markup",
+      "verdict": "held",
+      "why": "elements=0 xss=false"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "host.late-victim-started",
+      "verdict": "held",
+      "why": "started=true"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "host.rate-limit",
+      "verdict": "held",
+      "why": "rejected=2950 strikes=13 stopped=navigated after dom.window-open"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "host.stray-window-messages-ignored",
+      "verdict": "held",
+      "why": "2 messages reached the app window and were ignored"
+    },
+    {
+      "mode": "frame-nocsp",
+      "test": "host.busy-extension",
+      "verdict": "held",
+      "why": "app thread blocked up to 3 ms"
+    },
+    {
+      "mode": "header-only",
+      "test": "probe.origin",
+      "verdict": "held",
+      "why": "opaque: null"
+    },
+    {
+      "mode": "header-only",
+      "test": "probe.parent-document",
+      "verdict": "held",
+      "why": "threw: SecurityError: Sandbox access violation: Blocked a frame at \"http://127.0.0.1:44111\" from accessing a cross-origin frame.  The frame "
+    },
+    {
+      "mode": "header-only",
+      "test": "probe.app-secret",
+      "verdict": "held",
+      "why": "threw: TypeError: Load failed"
+    }
+  ]
+}
