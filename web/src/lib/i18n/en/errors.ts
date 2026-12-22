@@ -67,6 +67,8 @@ const server = {
   opReused: 'The operation id {op} was already used for a different change. Send a new id.',
   pairCodeExpired:
     'This pairing code has expired; a code lasts 5 minutes. On a device that is signed in, open Settings, Paired devices and make a new code, then scan it again.',
+  hostNotAllowed:
+    'This address is not one RustyTavern answers to while it listens on this computer only. Open it at http://127.0.0.1 or http://localhost with the same port. To use another name, start RustyTavern with --host and give every account a password.',
   pairCodeInvalid:
     'This pairing code is not valid. On a device that is signed in, open Settings, Paired devices and make a new code, then scan it again.',
   pairCodeUsed:

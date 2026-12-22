@@ -4,7 +4,7 @@
 
 export type Scope = string;
 
-export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "unavailable";
+export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "unavailable";
 
 export type Outcome = "not_applied" | "may_have_run";
 

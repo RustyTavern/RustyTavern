@@ -256,12 +256,87 @@ pub fn reachable_origins(
     found.into_iter().map(|(o, ..)| o).collect()
 }
 
+/// Whether an HTTP `Host` value (or URI authority) names this machine:
+/// `localhost`, a `*.localhost` name, or a loopback address, with or without
+/// a port.
+///
+/// A server that trusts loopback peers must also check this. With DNS
+/// rebinding, a website's own name resolves to 127.0.0.1, so its pages
+/// reach the server from a loopback peer while the browser treats them as
+/// the website's origin. The `Host` header still carries the website's
+/// name, which is how the server tells the two apart.
+pub fn is_loopback_host(host: &str) -> bool {
+    let host = host.trim();
+    let name = if let Some(rest) = host.strip_prefix('[') {
+        // [v6] or [v6]:port
+        match rest.split_once(']') {
+            Some((inner, tail)) if tail.is_empty() || valid_port(tail) => inner,
+            _ => return false,
+        }
+    } else {
+        match host.rsplit_once(':') {
+            Some((name, port)) if valid_port(&format!(":{port}")) && !name.contains(':') => name,
+            Some(_) => return false,
+            None => host,
+        }
+    };
+    let name = name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase();
+    if name == "localhost" || name.ends_with(".localhost") {
+        return true;
+    }
+    name.parse::<IpAddr>()
+        .is_ok_and(|ip| classify(ip) == AddrClass::Loopback)
+}
+
+fn valid_port(tail: &str) -> bool {
+    tail.strip_prefix(':')
+        .is_some_and(|p| !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn c(s: &str) -> AddrClass {
         classify(s.parse().unwrap())
+    }
+
+    #[test]
+    fn loopback_hosts() {
+        for ok in [
+            "localhost",
+            "localhost:8800",
+            "LocalHost:8800",
+            "localhost.:8800",
+            "app.localhost:8800",
+            "127.0.0.1",
+            "127.0.0.1:8800",
+            "127.1.2.3:80",
+            "[::1]",
+            "[::1]:8800",
+            "[::ffff:127.0.0.1]:8800",
+        ] {
+            assert!(is_loopback_host(ok), "{ok} should be accepted");
+        }
+        for bad in [
+            "",
+            "evil.example",
+            "evil.example:8800",
+            "localhost.evil.example:8800",
+            "127.0.0.1.evil.example",
+            "127.0.0.1.nip.io:8800",
+            "192.168.1.5:8800",
+            "0.0.0.0:8800",
+            "[::]:8800",
+            "::1",
+            "[::1]x",
+            "localhost:",
+            "localhost:abc",
+            "localhost:123456",
+            "local host",
+        ] {
+            assert!(!is_loopback_host(bad), "{bad:?} should be refused");
+        }
     }
 
     #[test]

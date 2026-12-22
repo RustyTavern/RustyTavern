@@ -162,6 +162,83 @@ async fn local_account_with_a_password_must_log_in() {
     assert_eq!(status, StatusCode::OK);
 }
 
+fn with_host(mut req: Request<Body>, host: &str) -> Request<Body> {
+    req.headers_mut()
+        .insert(header::HOST, host.parse().unwrap());
+    req
+}
+
+#[tokio::test]
+async fn local_mode_refuses_foreign_host_names() {
+    // DNS rebinding: a website's name resolving to 127.0.0.1 must not get
+    // the passwordless default account.
+    let h = harness(AuthMode::Local).await;
+    for host in [
+        "evil.example:8800",
+        "evil.example",
+        "192.168.1.5:8800",
+        "localhost.evil.example",
+    ] {
+        let (status, _, json) = send(&h.app, with_host(get("/api/auth/me", None), host)).await;
+        assert_eq!(status, StatusCode::MISDIRECTED_REQUEST, "{host}");
+        assert_eq!(json["error"], "host_not_allowed", "{host}");
+        let (status, _, _) = send(
+            &h.app,
+            with_host(
+                post_json("/api/tags", serde_json::json!({}), true, None),
+                host,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::MISDIRECTED_REQUEST, "write via {host}");
+        // The page itself is the same public file for everyone, so it is
+        // served; only the API, which holds the data, refuses.
+        let res = h
+            .app
+            .clone()
+            .oneshot(with_host(get("/api/characters", None), host))
+            .await
+            .unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::MISDIRECTED_REQUEST,
+            "read via {host}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn local_mode_answers_its_own_names() {
+    let h = harness(AuthMode::Local).await;
+    for host in [
+        "127.0.0.1:8800",
+        "localhost:8800",
+        "LOCALHOST",
+        "[::1]:8800",
+    ] {
+        let (status, _, json) = send(&h.app, with_host(get("/api/auth/me", None), host)).await;
+        assert_eq!(status, StatusCode::OK, "{host}");
+        assert_eq!(json["handle"], LOCAL_USER);
+    }
+    // No Host header at all: not a browser.
+    let (status, _, _) = send(&h.app, get("/api/auth/me", None)).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn required_mode_serves_any_host_name() {
+    // Phones, LAN names and proxies use many names; sessions protect this
+    // mode, so the guard stays out of the way.
+    let h = harness(AuthMode::Required).await;
+    let (status, _, json) = send(
+        &h.app,
+        with_host(get("/api/auth/me", None), "rusty.lan:8800"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(json["error"], "auth_required");
+}
+
 #[tokio::test]
 async fn remote_mode_requires_a_session() {
     let h = harness(AuthMode::Required).await;
