@@ -31,7 +31,7 @@ export function subject(message) {
 // git writes these itself; the last two are squashed away before a push.
 export const isLocalMessage = (line) => isHeader(line) || /^(Merge |fixup! |squash! |amend! )/.test(line);
 
-const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
+const git = (...args) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 /**
  * Commits in `head` and in none of `bases` that break the rule. Merges are
