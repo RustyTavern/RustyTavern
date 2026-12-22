@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! A stand-in KoboldCpp for tests: answers the probe endpoints, streams a
-//! fixed reply token by token, and honours abort by key. Records each
-//! generate request so tests can check what was sent.
+//! fixed reply token by token, and honours abort by key and `max_length`
+//! (one listed token is one model token), ending with a `finish_reason`
+//! like the real one. Records each generate request so tests can check
+//! what was sent.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -25,7 +27,8 @@ struct Inner {
 #[derive(Clone)]
 pub struct FakeKobold {
     pub addr: SocketAddr,
-    tokens: Arc<Vec<String>>,
+    /// The reply to each generate request in turn; the last one repeats.
+    replies: Arc<Vec<Vec<String>>>,
     delay: Duration,
     /// Says it has a vision projector loaded.
     vision: bool,
@@ -43,11 +46,26 @@ impl FakeKobold {
         Self::start_with(tokens, delay, true).await
     }
 
+    /// A fake whose first generate request gets `replies[0]`, the second
+    /// `replies[1]` and so on; the last reply repeats.
+    pub async fn start_script(replies: &[&[&str]], delay: Duration) -> FakeKobold {
+        Self::start_replies(replies, delay, false).await
+    }
+
     async fn start_with(tokens: &[&str], delay: Duration, vision: bool) -> FakeKobold {
+        Self::start_replies(&[tokens], delay, vision).await
+    }
+
+    async fn start_replies(replies: &[&[&str]], delay: Duration, vision: bool) -> FakeKobold {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let fake = FakeKobold {
             addr: listener.local_addr().unwrap(),
-            tokens: Arc::new(tokens.iter().map(|t| t.to_string()).collect()),
+            replies: Arc::new(
+                replies
+                    .iter()
+                    .map(|r| r.iter().map(|t| t.to_string()).collect())
+                    .collect(),
+            ),
             delay,
             vision,
             inner: Arc::default(),
@@ -120,23 +138,34 @@ async fn generate(
     Json(b): Json<Value>,
 ) -> Sse<impl futures_util::Stream<Item = Result<Event, std::convert::Infallible>>> {
     let key = b["genkey"].as_str().unwrap_or("").to_string();
+    let limit = b["max_length"].as_u64().map_or(usize::MAX, |n| n as usize);
     // An abort stops the streams already running under the key, not a
     // later request that reuses it (a job put back in the queue).
-    let seen = {
+    let (tokens, seen) = {
         let mut inner = f.inner.lock().unwrap();
+        let n = inner.requests.len().min(f.replies.len().saturating_sub(1));
         inner.requests.push(b);
-        inner.aborted.len()
+        (
+            f.replies.get(n).cloned().unwrap_or_default(),
+            inner.aborted.len(),
+        )
     };
-    let state = (f, key, 0usize);
-    let events = stream::unfold(state, move |(f, key, i)| async move {
-        if i >= f.tokens.len() || f.inner.lock().unwrap().aborted[seen..].contains(&key) {
+    // Like a real model, reaching the limit counts as cut off.
+    let cut = tokens.len() >= limit;
+    let tokens: Vec<String> = tokens.into_iter().take(limit).collect();
+    let state = (f, key, tokens, 0usize);
+    let events = stream::unfold(state, move |(f, key, tokens, i)| async move {
+        if i > tokens.len() || f.inner.lock().unwrap().aborted[seen..].contains(&key) {
             return None;
         }
         tokio::time::sleep(f.delay).await;
-        let ev = Event::default()
-            .event("message")
-            .data(json!({"token": f.tokens[i]}).to_string());
-        Some((Ok(ev), (f, key, i + 1)))
+        let data = if i == tokens.len() {
+            json!({"token": "", "finish_reason": if cut { "length" } else { "stop" }})
+        } else {
+            json!({"token": tokens[i], "finish_reason": null})
+        };
+        let ev = Event::default().event("message").data(data.to_string());
+        Some((Ok(ev), (f, key, tokens, i + 1)))
     });
     Sse::new(events)
 }
@@ -231,7 +260,7 @@ async fn ollama_generate(State(f): State<FakeOllama>, Json(b): Json<Value>) -> a
         }
         tokio::time::sleep(f.delay).await;
         let line = if i == f.tokens.len() {
-            json!({"response": "", "done": true})
+            json!({"response": "", "done": true, "done_reason": "stop"})
         } else {
             json!({"response": f.tokens[i], "done": false})
         };

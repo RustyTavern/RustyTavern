@@ -112,6 +112,8 @@ pub struct SnapshotFile {
     pub label: String,
     pub at_ms: i64,
     pub bytes: u64,
+    /// Stored as `.db.zst`; pre-migration snapshots are always plain files.
+    pub compressed: bool,
 }
 
 /// Label of rotating snapshots; every other label is a snapshot taken before
@@ -309,6 +311,7 @@ impl Store {
     /// run hourly.
     pub async fn rotate_snapshots(&self) -> Result<Option<PathBuf>> {
         let dir = self.inner.data_dir.join(BACKUP_DIR);
+        migrate::clean_partial_snapshots(&dir);
         let seen = Arc::clone(&self.inner.snapshot_changes);
         let quiet = Arc::clone(&self.inner.housekeeping_changes);
         let (reply, result) = oneshot::channel();
@@ -317,7 +320,7 @@ impl Store {
             let out = if changes == seen.load(Ordering::Relaxed) {
                 Ok(None)
             } else {
-                migrate::snapshot(conn, &dir, AUTO_SNAPSHOT).map(|p| {
+                migrate::snapshot_to_temp(conn, &dir, AUTO_SNAPSHOT).map(|p| {
                     seen.store(changes, Ordering::Relaxed);
                     Some(p)
                 })
@@ -331,6 +334,15 @@ impl Store {
             .send(job)
             .map_err(|_| StoreError::WriterGone)?;
         let taken = result.await.map_err(|_| StoreError::WriterGone)??;
+        // Compress off the writer so chat writes are not held up.
+        let taken = match taken {
+            Some(plain) => Some(
+                tokio::task::spawn_blocking(move || migrate::compress_snapshot(&plain))
+                    .await
+                    .map_err(|e| StoreError::WritePanicked(e.to_string()))??,
+            ),
+            None => None,
+        };
         let policy = self.read(server_settings::backup_policy).await?;
         self.prune_snapshots(&policy)?;
         Ok(taken)
@@ -347,13 +359,15 @@ impl Store {
         let mut out = Vec::new();
         for entry in entries.flatten() {
             let path = entry.path();
-            let Some(stem) = path
-                .extension()
-                .filter(|e| *e == "db")
-                .and_then(|_| path.file_stem())
-                .and_then(|s| s.to_str())
-            else {
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
                 continue;
+            };
+            let (stem, compressed) = match name.strip_suffix(".db.zst") {
+                Some(s) => (s, true),
+                None => match name.strip_suffix(".db") {
+                    Some(s) => (s, false),
+                    None => continue,
+                },
             };
             let Some((label, ms)) = stem.rsplit_once('-') else {
                 continue;
@@ -363,6 +377,7 @@ impl Store {
                 label: label.to_string(),
                 at_ms,
                 bytes: entry.metadata().map_or(0, |m| m.len()),
+                compressed,
                 path,
             });
         }

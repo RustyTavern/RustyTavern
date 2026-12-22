@@ -315,8 +315,53 @@ pub fn strip_images(text: &str) -> String {
     number_images(text, &[], |_| String::new()).0
 }
 
+/// Why a backend stopped writing a reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Finish {
+    /// The reply reached its token limit, so it may end mid-sentence.
+    Length,
+    /// End of text or a stop sequence: the model chose to stop.
+    Stop,
+    /// Any other reason the backend gave (a filter, an unknown value).
+    Other,
+}
+
+impl Finish {
+    /// Reads the usual names backends give: `length`, `max_tokens`,
+    /// `MAX_TOKENS`, `limit` mean the token limit; `stop`, `eos`, `word`,
+    /// `end_turn`, `stop_sequence` mean the model stopped.
+    pub fn parse(s: &str) -> Finish {
+        match s.to_ascii_lowercase().as_str() {
+            "length" | "max_tokens" | "limit" | "max_length" => Finish::Length,
+            "stop" | "eos" | "word" | "end_turn" | "stop_sequence" => Finish::Stop,
+            _ => Finish::Other,
+        }
+    }
+}
+
+/// One item of a streamed reply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Chunk {
+    Text(String),
+    /// Sent once, near the end, by backends that say why they stopped.
+    Finish(Finish),
+}
+
+/// The text in a list of chunks, for tests.
+#[cfg(test)]
+pub(crate) fn text_of(chunks: &[Chunk]) -> String {
+    chunks
+        .iter()
+        .filter_map(|c| match c {
+            Chunk::Text(t) => Some(t.as_str()),
+            Chunk::Finish(_) => None,
+        })
+        .collect()
+}
+
 /// Streamed pieces of a reply.
-pub type TokenStream = Pin<Box<dyn Stream<Item = Result<String, BackendError>> + Send>>;
+pub type TokenStream = Pin<Box<dyn Stream<Item = Result<Chunk, BackendError>> + Send>>;
 
 /// Probes `target` as the given kind only, for when the user picked it
 /// (an OpenAI-compatible service used for chat rather than text).
@@ -443,6 +488,22 @@ mod tests {
         assert_eq!(used, [&images[0], &images[1]]);
         assert_eq!(strip_images(&text), "Lookand");
         assert_eq!(strip_images("plain"), "plain");
+    }
+
+    #[test]
+    fn finish_reasons_are_read() {
+        for (raw, want) in [
+            ("length", Finish::Length),
+            ("max_tokens", Finish::Length),
+            ("MAX_TOKENS", Finish::Length),
+            ("limit", Finish::Length),
+            ("stop", Finish::Stop),
+            ("eos", Finish::Stop),
+            ("end_turn", Finish::Stop),
+            ("SAFETY", Finish::Other),
+        ] {
+            assert_eq!(Finish::parse(raw), want, "{raw}");
+        }
     }
 
     #[test]

@@ -7,7 +7,9 @@
 use futures_util::StreamExt;
 use serde_json::{Map, Value, json};
 
-use crate::{BackendError, Caps, Kind, PROBE_TIMEOUT, Target, TextRequest, TokenStream};
+use crate::{
+    BackendError, Caps, Chunk, Finish, Kind, PROBE_TIMEOUT, Target, TextRequest, TokenStream,
+};
 
 /// The context size offered by default. Ollama allocates memory for the
 /// whole context, so the model's trained maximum (often 128k) would not fit
@@ -176,7 +178,7 @@ pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, B
     // Newline-delimited JSON; lines can split across chunks.
     let mut buf = String::new();
     let tokens = res.bytes_stream().flat_map(move |chunk| {
-        let mut items: Vec<Result<String, BackendError>> = Vec::new();
+        let mut items: Vec<Result<Chunk, BackendError>> = Vec::new();
         match chunk {
             Err(e) => items.push(Err(BackendError::from_reqwest(&url, e))),
             Ok(chunk) => {
@@ -188,10 +190,15 @@ pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, B
                     };
                     if let Some(err) = v.get("error").and_then(Value::as_str) {
                         items.push(Err(BackendError::BadResponse(err.to_string())));
-                    } else if let Some(t) = v.get("response").and_then(Value::as_str)
-                        && !t.is_empty()
-                    {
-                        items.push(Ok(t.to_string()));
+                    } else {
+                        if let Some(t) = v.get("response").and_then(Value::as_str)
+                            && !t.is_empty()
+                        {
+                            items.push(Ok(Chunk::Text(t.to_string())));
+                        }
+                        if let Some(r) = v.get("done_reason").and_then(Value::as_str) {
+                            items.push(Ok(Chunk::Finish(Finish::parse(r))));
+                        }
                     }
                 }
             }
@@ -290,13 +297,17 @@ mod live_tests {
             context_length: 4096,
             ..TextRequest::default()
         };
-        let text: Vec<String> = super::stream(&t, &req)
+        let text: Vec<crate::Chunk> = super::stream(&t, &req)
             .await
             .unwrap()
             .map(|r| r.unwrap())
             .collect()
             .await;
-        assert_eq!(text.concat(), "Hi there");
+        assert_eq!(crate::text_of(&text), "Hi there");
+        assert_eq!(
+            text.last(),
+            Some(&crate::Chunk::Finish(crate::Finish::Stop))
+        );
         assert_eq!(f.requests()[0]["raw"], true);
     }
 }

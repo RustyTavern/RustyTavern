@@ -49,6 +49,9 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_System_Console"] }
+
 [dev-dependencies]
 rt-gen = { workspace = true, features = ["fake"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
@@ -56,5 +59,12 @@ tempfile.workspace = true
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 
-[lints]
-workspace = true
+# The workspace forbids unsafe code. Attaching to the parent console on
+# Windows needs a few Win32 calls, so this crate denies it instead and allows
+# it only on that block, with a SAFETY note.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"

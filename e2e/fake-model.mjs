@@ -18,6 +18,11 @@
 //
 // GET /__requests returns every generate request it received, so a test
 // can check what the server sent.
+//
+// The KoboldCpp side honours `max_length` (one word is one token) and ends
+// with a `finish_reason` like the real one. A prompt that already ends with
+// the start of the reply gets the rest of it, the way a model continues a
+// partial reply.
 
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
@@ -82,18 +87,35 @@ export async function startFakeModel(options = {}) {
   const aborted = [];
   const vision = options.vision ?? false;
 
-  /** Streams the reply as server-sent events; `frame` shapes one token. */
-  async function stream(req, res, frame, done, stopped = () => false) {
+  /** Streams the reply as server-sent events; `frame` shapes one token.
+   *  `done` may be a function of the tokens sent, for a closing event. */
+  async function stream(req, res, frame, done, stopped = () => false, list = tokens(reply)) {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
     let gone = false;
     req.on('close', () => (gone = true));
-    for (const t of tokens(reply)) {
+    for (const t of list) {
       await sleep(delayMs);
       if (gone || stopped()) break;
       res.write(frame(t));
     }
-    if (done && !gone) res.write(done);
+    if (done && !gone) res.write(typeof done === 'function' ? done() : done);
     res.end();
+  }
+
+  /** The KoboldCpp reply to a prompt: the rest of the reply when the prompt
+   *  already ends with its start, cut to `limit` tokens. */
+  function koboldReply(prompt, limit) {
+    const all = tokens(reply);
+    let from = 0;
+    for (let k = all.length - 1; k > 0; k--) {
+      if (prompt.endsWith(all.slice(0, k).join(''))) {
+        from = k;
+        break;
+      }
+    }
+    const rest = all.slice(from);
+    const cut = Number.isFinite(limit) && rest.length >= limit;
+    return { list: cut ? rest.slice(0, limit) : rest, cut };
   }
 
   const kobold = {
@@ -113,12 +135,14 @@ export async function startFakeModel(options = {}) {
       const b = await readJson(req);
       requests.push(b);
       const key = String(b.genkey ?? '');
+      const { list, cut } = koboldReply(String(b.prompt ?? ''), Number(b.max_length ?? Infinity));
       await stream(
         req,
         res,
-        (t) => `event: message\ndata: ${JSON.stringify({ token: t })}\n\n`,
-        '',
+        (t) => `event: message\ndata: ${JSON.stringify({ token: t, finish_reason: null })}\n\n`,
+        () => `event: message\ndata: ${JSON.stringify({ token: '', finish_reason: cut ? 'length' : 'stop' })}\n\n`,
         () => aborted.includes(key),
+        list,
       );
     },
   };

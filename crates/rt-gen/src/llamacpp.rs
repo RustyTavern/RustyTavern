@@ -152,12 +152,35 @@ pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, B
         .send()
         .await
         .map_err(|e| BackendError::from_reqwest(&url, e))?;
-    crate::sse::json_tokens(url, res, |v| {
-        v.get("content")
-            .and_then(Value::as_str)
-            .map(|t| Ok(t.to_string()))
-    })
+    crate::sse::json_tokens(
+        url,
+        res,
+        |v| {
+            v.get("content")
+                .and_then(Value::as_str)
+                .map(|t| Ok(t.to_string()))
+        },
+        finish,
+    )
     .await
+}
+
+/// llama-server marks its last event `stop: true` with a `stop_type`
+/// (`limit`, `eos`, `word`); older builds set `stopped_limit` instead.
+fn finish(v: &Value) -> Option<crate::Finish> {
+    if v.get("stop").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    if let Some(t) = v.get("stop_type").and_then(Value::as_str) {
+        return Some(crate::Finish::parse(t));
+    }
+    Some(
+        if v.get("stopped_limit").and_then(Value::as_bool) == Some(true) {
+            crate::Finish::Length
+        } else {
+            crate::Finish::Stop
+        },
+    )
 }
 
 pub async fn count_tokens(target: &Target, text: &str) -> Result<u32, BackendError> {
@@ -185,6 +208,24 @@ pub async fn count_tokens(target: &Target, text: &str) -> Result<u32, BackendErr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finish_reason_from_the_last_event() {
+        use crate::Finish;
+        assert_eq!(finish(&json!({"content": "a", "stop": false})), None);
+        assert_eq!(
+            finish(&json!({"stop": true, "stop_type": "limit"})),
+            Some(Finish::Length)
+        );
+        assert_eq!(
+            finish(&json!({"stop": true, "stop_type": "eos"})),
+            Some(Finish::Stop)
+        );
+        assert_eq!(
+            finish(&json!({"stop": true, "stopped_limit": true})),
+            Some(Finish::Length)
+        );
+    }
 
     #[test]
     fn body_uses_llamacpp_names() {
@@ -289,12 +330,13 @@ mod live_tests {
                 .unwrap(),
             Some(3)
         );
-        let text: Vec<String> = crate::stream(&t, crate::Kind::Llamacpp, &TextRequest::default())
-            .await
-            .unwrap()
-            .map(|r| r.unwrap())
-            .collect()
-            .await;
-        assert_eq!(text.concat(), "Hi there");
+        let text: Vec<crate::Chunk> =
+            crate::stream(&t, crate::Kind::Llamacpp, &TextRequest::default())
+                .await
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+                .await;
+        assert_eq!(crate::text_of(&text), "Hi there");
     }
 }
