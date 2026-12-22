@@ -17,7 +17,7 @@ const HEADER = new RegExp(`^(${TYPES.join("|")})(\\([^()]+\\))?!?: \\S.*$`);
 
 const PREFIXES = ["feat", "feature", "fix", "bugfix", "hotfix", "release", "chore", "ai", "claude", "codex", "copilot", "cursor"];
 const BRANCH = new RegExp(`^(${PREFIXES.join("|")})/[a-z0-9]+([.-][a-z0-9]+)*$`);
-// The 0.2 integration branches predate the rule and have open pull requests.
+// The 0.2 release branches predate the rule and have open pull requests.
 const OLD_BRANCHES = ["main", "0.2/memory", "0.2/group-chat", "0.2/polish"];
 
 export const isHeader = (line) => HEADER.test(line);

@@ -41,7 +41,7 @@ npm --prefix e2e ci && npm --prefix e2e test
 
 A first `cargo test --workspace` takes about 8 minutes of CPU on a cold cache. After a failure, rerun only the failing tests.
 
-CI runs `cargo test` on Linux for a pull request; the Windows and macOS test jobs show as skipped there. The merge queue runs all three before anything reaches `main`, so a Windows or macOS failure shows up when the PR is queued and takes it out of the queue. Keep paths, line endings and process handling portable even when the PR's own checks are green.
+CI runs `cargo test` on Linux for a pull request; the Windows and macOS test jobs show as skipped there. The merge queue runs all three before anything reaches `main`, so a Windows or macOS failure shows up when the PR is queued and takes it out of the queue. A PR into a `release/<version>-<theme>` branch has no queue; pushes to that branch run Windows and macOS without failing the run, so check them before the release PR to `main` (`CLAUDE.md`, release branches). Keep paths, line endings and process handling portable even when the PR's own checks are green.
 
 Tests never call a real model or a real card site. Generation tests use the stand-in KoboldCpp in `crates/rt-gen/src/fake.rs` (`rt_gen::fake::FakeKobold`), and source tests serve cards from a local listener (`crates/rt-server/src/tests/sources.rs`). Use the same helpers in new tests.
 
