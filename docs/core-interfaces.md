@@ -75,7 +75,7 @@ Card review (#75), the card creator (#409), quiet prompts (#126) and SDK model c
 - Reading: `GET /api/generations/{id}` as today, for the owner's user only. `POST /api/generations/{id}/used` with an `op_id` marks it used.
 - Cleanup: a used result goes after one day, an unused one after 30 days.
 
-**What a request keeps.** The `request` JSON is written when the job is queued and never changes, so a job survives a restart and later edits. Its top-level keys: `settings`, `connection`, `prompt` (edited in the inspector), `speaker`, `instruction` (#97), `revise` (#187, `{ swipe_index, text }`), `text` (#566) and `summary_*`. Each issue adds its own key; none needs a migration.
+**What a request keeps.** The `request` JSON is written when the job is queued and never changes, so a job survives a restart and later edits. Its top-level keys: `settings`, `connection`, `prompt` (edited in the inspector), `speaker`, `instruction` (#97), `revise` (#187, `{ swipe_index, text }`), `shown_swipe` (#565), `text` (#566) and `summary_*`. Each issue adds its own key; none needs a migration.
 
 ## 3. Prompt parts
 
@@ -113,8 +113,11 @@ Every part is its own labeled segment, so the inspector shows it without extra w
 
 - `instruction`: optional text on the generate and preview bodies, at most 4,000 characters, for every kind including `swipe`. It applies once and is never a chat message.
 - The `Generation` view returns `instruction` (null when there was none), read from the job's request, so a retry from another device or after a reload asks for the same thing.
-- A revision is `kind: "swipe"` with an `instruction` and a required `base_rev`. In the queueing transaction the server checks `base_rev` (409 with the current message), then copies the shown swipe's text into `revise`.
-- Stopping a swipe before it wrote anything returns to the swipe shown before it (#565). The job records that index in `detail`.
+- A revision is `kind: "swipe"` with `revise: true`; `instruction` and `base_rev` are then required (400 without them). A swipe with an `instruction` and no `revise` is a guided regenerate. The preview takes `revise` too, without `base_rev`, because it writes nothing.
+- In the queueing transaction the server checks `base_rev` (409 with the current message), then copies the shown swipe's text into the request's `revise` key.
+- The original goes into the prompt as stored, without prompt-only regex scripts, so a revision does not lose text those scripts strip.
+- A revision's reply limit is the larger of the max tokens setting and 1.25 times the original's estimated tokens, capped at half the context, so a long reply is not cut off.
+- Stopping a swipe before it wrote anything returns to the swipe shown before it (#565). The index is stored in the request as `shown_swipe` when the job is queued, so this needs no migration and does not wait for #566.
 
 ## 5. Tools and questions (#122, #124, #185)
 
