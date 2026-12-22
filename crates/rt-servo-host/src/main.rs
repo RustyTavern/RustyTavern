@@ -15,6 +15,7 @@
 //! server. It is a separate program because Servo links its own SQLite,
 //! which cannot share a binary with the server's (see `Cargo.toml`).
 
+mod drop;
 #[path = "../../rt-desktop/src/icon.rs"]
 mod icon;
 mod input;
@@ -101,6 +102,8 @@ enum Wake {
     Servo,
     Show,
     Quit,
+    /// Dropped files are read: the script for the page, or why not.
+    Dropped(Result<String, String>),
 }
 
 #[derive(Clone)]
@@ -247,6 +250,7 @@ impl App {
             cursor: Cell::new(PhysicalPosition::new(0.0, 0.0)),
             modifiers: Cell::new(ModifiersState::empty()),
             screenshot: RefCell::new(a.screenshot.clone()),
+            dropped: RefCell::new(Vec::new()),
         });
         *shell.me.borrow_mut() = Rc::downgrade(&shell);
 
@@ -322,6 +326,17 @@ impl ApplicationHandler<Wake> for App {
                     }
                 }
             }
+            Wake::Dropped(result) => {
+                if let Some(shell) = &self.shell {
+                    shell.finish_drop(result);
+                }
+            }
+        }
+    }
+
+    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+        if let Some(shell) = &self.shell {
+            shell.read_dropped(&self.proxy);
         }
     }
 
@@ -360,6 +375,8 @@ struct Shell {
     cursor: Cell<PhysicalPosition<f64>>,
     modifiers: Cell<ModifiersState>,
     screenshot: RefCell<Option<PathBuf>>,
+    /// Files of the drop being received; winit sends them one by one.
+    dropped: RefCell<Vec<PathBuf>>,
 }
 
 impl Shell {
@@ -400,6 +417,10 @@ impl Shell {
                 self.modifiers.set(m.state());
                 return;
             }
+            WindowEvent::DroppedFile(path) => {
+                self.dropped.borrow_mut().push(path);
+                return;
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor.set(position);
                 InputEvent::MouseMove(MouseMoveEvent::new(self.point()))
@@ -431,6 +452,56 @@ impl Shell {
             _ => return,
         };
         webview.notify_input_event(input);
+    }
+
+    /// Reads the files of a drop on a thread, so a slow disk does not freeze
+    /// the window. All files of one drop have arrived by `about_to_wait`.
+    fn read_dropped(&self, proxy: &EventLoopProxy<Wake>) {
+        let paths = self.dropped.take();
+        if paths.is_empty() {
+            return;
+        }
+        let point = self.drop_point();
+        let proxy = proxy.clone();
+        std::thread::spawn(move || {
+            let _ = proxy.send_event(Wake::Dropped(drop::script(&paths, point)));
+        });
+    }
+
+    /// Where the pointer is, in CSS pixels. No system sends pointer moves
+    /// during a file drag, and only Windows is asked for the position; the
+    /// last known one would be stale.
+    fn drop_point(&self) -> Option<(f32, f32)> {
+        #[cfg(windows)]
+        if let Ok(h) = self.window.window_handle()
+            && let winit::raw_window_handle::RawWindowHandle::Win32(h) = h.as_raw()
+            && let Some((x, y)) = win::cursor_in_window(h.hwnd.get())
+        {
+            let scale = self.main()?.device_pixels_per_css_pixel().get();
+            return Some((x as f32 / scale, y as f32 / scale));
+        }
+        None
+    }
+
+    fn finish_drop(&self, result: Result<String, String>) {
+        let Some(webview) = self.main() else { return };
+        // Only RustyTavern's own page may receive the user's files.
+        if webview.url().map(|u| u.origin()) != Some(self.app_url.origin()) {
+            return;
+        }
+        match result {
+            Ok(script) => webview.evaluate_javascript(script, |result| match result {
+                Ok(taken) => tracing::debug!(?taken, "dropped files on the page"),
+                Err(e) => tracing::error!(error = ?e, "could not drop the files on the page"),
+            }),
+            Err(why) => {
+                rfd::MessageDialog::new()
+                    .set_parent(&self.window)
+                    .set_title("RustyTavern")
+                    .set_description(why)
+                    .show();
+            }
+        }
     }
 
     fn is_popup(&self, webview: &WebView) -> bool {
