@@ -164,7 +164,7 @@ export type CardRegexScripts = { scripts: Array<CardRegexScript>, skipped: Array
 
 export type AllowCardRegex = { op_id: string, };
 
-export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "persona" | "preset" | "connection";
+export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "lore_entry" | "persona" | "preset" | "connection";
 
 export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };
 

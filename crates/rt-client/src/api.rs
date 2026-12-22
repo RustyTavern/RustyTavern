@@ -327,6 +327,7 @@ pub enum TrashKind {
     Character,
     Tag,
     Lorebook,
+    LoreEntry,
     Persona,
     Preset,
     Connection,
