@@ -536,7 +536,12 @@ summary_rev: number | null,
 /**
  * Summary jobs: the draft left for review.
  */
-draft: DraftStatus | null, };
+draft: DraftStatus | null, 
+/**
+ * Set when a reply cut off by the token limit was finished to a
+ * sentence end.
+ */
+auto_finish: AutoFinish | null, };
 
 export type GenerationOp = "queued" | "started" | "finished" | "moved" | "interrupted" | "draft";
 
@@ -817,6 +822,20 @@ content?: string, };
 export type DiscardSummaryDraft = { op_id: string, generation_id: number, };
 
 export type DraftStatus = "open" | "accepted" | "discarded";
+
+export type AutoFinish = { 
+/**
+ * The most tokens it could write.
+ */
+budget: number, 
+/**
+ * Pieces the backend streamed, about one token each.
+ */
+tokens: number, 
+/**
+ * `sentence`, `length`, `stop`, `other`, `cancelled` or `error`.
+ */
+finish: string, };
 
 export type Typing = { name: string, active: boolean, };
 

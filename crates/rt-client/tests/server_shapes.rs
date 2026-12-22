@@ -149,11 +149,17 @@ fn generation_view_parses() {
         summary_left: None,
         summary_rev: None,
         draft: None,
+        auto_finish: Some(rt_store::generations::AutoFinish {
+            budget: 40,
+            tokens: 6,
+            finish: "sentence".into(),
+        }),
         user_id: 1,
     };
     let c: api::Generation = round_trip(&g);
     assert_eq!(c.status, api::GenerationStatus::Running);
     assert_eq!(c.kind, api::GenerateKind::Swipe);
+    assert_eq!(c.auto_finish.map(|a| a.finish), Some("sentence".into()));
     let s = GenView {
         kind: GenKind::Summary,
         message_id: None,

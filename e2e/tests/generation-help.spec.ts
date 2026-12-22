@@ -31,6 +31,7 @@ const FIELDS = [
   'Tail free sampling', 'Top A', 'Repetition penalty', 'Repetition penalty range', 'Presence penalty',
   'Frequency penalty', 'DRY multiplier', 'DRY base', 'DRY allowed length', 'XTC threshold', 'XTC probability',
   'Mirostat mode', 'Mirostat tau', 'Mirostat eta', 'Seed', 'Scan depth (messages)', 'Budget (tokens)', 'System prompt',
+  'Finish cut-off sentences', 'Finishing budget (tokens)',
 ];
 
 test('placeholders show real values, never the bare word default', async ({ page }) => {

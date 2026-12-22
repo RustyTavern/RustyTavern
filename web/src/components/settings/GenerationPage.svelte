@@ -12,7 +12,8 @@
   import { t } from '../../lib/i18n/index.svelte';
   import PresetPicker from '../ui/PresetPicker.svelte';
   import InfoPopover from '../ui/InfoPopover.svelte';
-  import { BUILT_IN, SAMPLERS } from '../../lib/settings/generationFields';
+  import Select from '../ui/Select.svelte';
+  import { BUILT_IN, FINISH_BUDGET, SAMPLERS } from '../../lib/settings/generationFields';
 
   interface Preset {
     id: number;
@@ -23,7 +24,14 @@
     data: unknown;
   }
 
+  interface Conn {
+    id: number;
+    name: string;
+  }
+
   let presets = $state<Preset[]>([]);
+  /** Connections have their own scope, between your defaults and a preset. */
+  let connections = $state<Conn[]>([]);
   let editing = $state('user');
   const scope = new ScopeSettings('user');
   let newName = $state('');
@@ -48,8 +56,28 @@
     }
   }
 
+  async function loadConnections() {
+    try {
+      connections = await http.get<Conn[]>('/api/connections');
+    } catch (e) {
+      error = errText(e);
+    }
+  }
+
+  /** `finish_sentences` as a pick: unset falls back to the wider scope. */
+  const finishPick = $derived.by(() => {
+    const v = scope.get<boolean | null>('finish_sentences', null);
+    return v === null ? '' : v ? 'on' : 'off';
+  });
+  const finishOptions = $derived([
+    { value: '', label: editing === 'user' ? t('settings.generation.finishBuiltIn') : t('settings.generation.finishUnset') },
+    { value: 'on', label: t('settings.generation.finishOn') },
+    { value: 'off', label: t('settings.generation.finishOff') },
+  ]);
+
   onMount(() => {
     loadPresets();
+    loadConnections();
     scope.load('user');
     const stopSettings = scope.follow();
     const stopPresets = app.onAnyEvent((e) => {
@@ -127,6 +155,10 @@
 
   function label(s: string): string {
     if (s === 'user') return t('settings.generation.yourDefaults');
+    if (s.startsWith('connection:')) {
+      const id = Number(s.split(':')[1]);
+      return connections.find((c) => c.id === id)?.name ?? s;
+    }
     const id = Number(s.split(':')[1]);
     return presets.find((p) => p.id === id)?.name ?? s;
   }
@@ -168,6 +200,17 @@
         </li>
       {/each}
     </ul>
+    {#if connections.length}
+      <h3>{t('settings.generation.connectionsTitle')}</h3>
+      <ul>
+        {#each connections as c (c.id)}
+          <li class={{ on: editing === `connection:${c.id}` }}>
+            <button class="link" onclick={() => edit(`connection:${c.id}`)}>{c.name}</button>
+            <span class="muted small">{t('settings.generation.connectionScope')}</span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
     <form class="row" onsubmit={(e) => { e.preventDefault(); create(); }}>
       <input placeholder={t('settings.generation.newName')} bind:value={newName} maxlength="200" />
       <button type="submit">{t('settings.generation.add')}</button>
@@ -187,6 +230,17 @@
         <div class="field">
           <span class="lab"><label for="gen-context_length">{t('settings.generation.contextSize')}</label><InfoPopover name={t('settings.generation.contextSize')} text={t('settings.generation.help.contextSize')} /></span>
           <input id="gen-context_length" type="number" min="256" max="1048576" value={scope.get<number | string>('context_length', '')} placeholder={t('settings.generation.fromBackend')} onchange={(e) => setNumber('context_length', e.currentTarget.value)} />
+        </div>
+      </div>
+      <h3>{t('settings.generation.cutOffTitle')}</h3>
+      <div class="grid">
+        <div class="field">
+          <span class="lab"><span>{t('settings.generation.finishSentences')}</span><InfoPopover name={t('settings.generation.finishSentences')} text={t('settings.generation.help.finishSentences')} /></span>
+          <Select options={finishOptions} value={finishPick} label={t('settings.generation.finishSentences')} testid="gen-finish_sentences" onchange={(v) => scope.set('finish_sentences', v === '' ? null : v === 'on')} />
+        </div>
+        <div class="field">
+          <span class="lab"><label for="gen-finish_sentences_tokens">{t('settings.generation.finishBudget')}</label><InfoPopover name={t('settings.generation.finishBudget')} text={t('settings.generation.help.finishBudget')} /></span>
+          <input id="gen-finish_sentences_tokens" type="number" min={FINISH_BUDGET.min} max={FINISH_BUDGET.max} value={scope.get<number | string>('finish_sentences_tokens', '')} placeholder={String(BUILT_IN.finishBudget)} onchange={(e) => setNumber('finish_sentences_tokens', e.currentTarget.value)} />
         </div>
       </div>
       <h3>{t('settings.generation.samplersTitle')}</h3>
