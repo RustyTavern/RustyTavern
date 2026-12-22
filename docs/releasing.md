@@ -70,7 +70,7 @@ The project has no budget, so only free signing and channels are planned. Each n
 
 | Platform | Plan | Cost | Status |
 |---|---|---|---|
-| Windows | [SignPath Foundation](https://signpath.org/) signs open source builds. It asks for an existing release, an OSI license with no commercial dual license, MFA on the GitHub account, and a code signing policy linked from the download page. Signing then runs from the release workflow. | Free | Apply after the first release |
+| Windows | [SignPath Foundation](https://signpath.org/) signs open source builds. It asks for an existing release, an OSI license with no commercial dual license, MFA on the GitHub account, and a code signing policy linked from the download page ([written](code-signing-policy.md)). Signing then runs from the release workflow. | Free | Apply after the first release |
 | Windows | winget manifest pointing at the release zip, opened as a PR to `microsoft/winget-pkgs` | Free | After the first release |
 | Linux | Flathub, app id `io.github.RustyTavern.RustyTavern` (verified through the GitHub organization) | Free | After the first release |
 | Linux, servers | Docker image on GHCR, already built by the release workflow | Free | Done |
