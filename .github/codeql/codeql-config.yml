@@ -1,0 +1,8 @@
+# CodeQL settings for .github/workflows/codeql.yml.
+name: RustyTavern CodeQL config
+
+# spikes/ holds throwaway experiments that never ship. The extension sandbox
+# spike includes a deliberately hostile extension (XSS, redirects, network
+# exfiltration attempts) that would otherwise be reported as real findings.
+paths-ignore:
+  - spikes
