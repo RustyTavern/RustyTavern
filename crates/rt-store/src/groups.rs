@@ -181,6 +181,7 @@ pub fn add_member(
     let chat = conv::chat_row(conn, user_id, chat_id)?;
     sync::check_rev(&format!("Chat {chat_id}"), base_rev, chat.rev, || None)?;
     let version = owned_version(conn, user_id, character_id)?;
+    crate::presence::freeze(conn, chat_id)?;
     let existing: Option<Option<i64>> = conn
         .query_row(
             "SELECT left_at_message_id FROM chat_members
@@ -319,6 +320,7 @@ pub struct MemberPatch {
     pub talk_weight: Option<f64>,
     pub include_card: Option<bool>,
     pub position: Option<i64>,
+    pub history: Option<rt_core::knowledge::History>,
 }
 
 pub fn update_member(
@@ -343,7 +345,8 @@ pub fn update_member(
             muted = coalesce(?3, muted),
             talk_weight = coalesce(?4, talk_weight),
             include_card = coalesce(?5, include_card),
-            position = coalesce(?6, position)
+            position = coalesce(?6, position),
+            history = coalesce(?7, history)
          WHERE chat_id = ?1 AND character_id = ?2",
         params![
             chat_id,
@@ -351,7 +354,8 @@ pub fn update_member(
             p.muted,
             p.talk_weight,
             p.include_card,
-            p.position
+            p.position,
+            p.history.map(rt_core::knowledge::History::as_str)
         ],
     )?;
     if n == 0 {

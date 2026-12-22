@@ -189,6 +189,16 @@ pub fn unedited_import_lines(conn: &Connection, chat_id: i64) -> Result<Vec<Opti
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// (id, source line) of the chat's live messages that were imported.
+pub fn imported_lines(conn: &Connection, chat_id: i64) -> Result<Vec<(i64, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, import_raw FROM messages
+         WHERE chat_id = ?1 AND deleted_at IS NULL AND import_raw IS NOT NULL ORDER BY id",
+    )?;
+    let rows = stmt.query_map(params![chat_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Text of the active swipe of every message, in order. For tests and tools.
 pub fn active_texts(conn: &Connection, chat_id: i64) -> Result<Vec<String>> {
     let mut stmt = conn.prepare(

@@ -139,18 +139,20 @@ async fn generate(
 ) -> Sse<impl futures_util::Stream<Item = Result<Event, std::convert::Infallible>>> {
     let key = b["genkey"].as_str().unwrap_or("").to_string();
     let limit = b["max_length"].as_u64().map_or(usize::MAX, |n| n as usize);
-    let tokens = {
+    // An abort stops the streams already running under the key, not a
+    // later request that reuses it (a job put back in the queue).
+    let (tokens, seen) = {
         let mut inner = f.inner.lock().unwrap();
         let n = inner.requests.len().min(f.replies.len().saturating_sub(1));
         inner.requests.push(b);
-        f.replies.get(n).cloned().unwrap_or_default()
+        (f.replies.get(n).cloned().unwrap_or_default(), inner.aborted.len())
     };
     // Like a real model, reaching the limit counts as cut off.
     let cut = tokens.len() >= limit;
     let tokens: Vec<String> = tokens.into_iter().take(limit).collect();
     let state = (f, key, tokens, 0usize);
     let events = stream::unfold(state, move |(f, key, tokens, i)| async move {
-        if i > tokens.len() || f.inner.lock().unwrap().aborted.contains(&key) {
+        if i > tokens.len() || f.inner.lock().unwrap().aborted[seen..].contains(&key) {
             return None;
         }
         tokio::time::sleep(f.delay).await;

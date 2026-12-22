@@ -46,7 +46,9 @@ How they run is in [regex-scripts.md](regex-scripts.md).
 - "Also save my chats as SillyTavern .jsonl files" (Settings) writes a copy of each chat for tools that read SillyTavern chat files. The database stays the source of truth: files you edit in that folder are not read back.
 - Files RustyTavern did not write are never overwritten. A chat whose file name is taken gets another name.
 - "Export for SillyTavern (.jsonl)" in a chat's menu exports the branch you are on, with every swipe.
+- A message's earlier versions from edits stay in RustyTavern. Both exports and the JSONL destination write what each message says now.
 - Images attached to messages stay out of SillyTavern exports and the JSONL destination: the message text is written without them. RustyTavern's own chat JSON keeps them as `image` parts holding the image's content hash.
+- The Summarize extension's text (`extra.memory` on a message) becomes the chat's summary, covering through the newest message that carries one. Earlier texts are kept as versions. It applies only on a branch through that message. Importing again gives a chat that has no summary row one, and never replaces a summary that was written, edited or cleared in RustyTavern. The original `extra` stays on the message, so export carries it unchanged.
 
 ## The SillyTavern folder
 

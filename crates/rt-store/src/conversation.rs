@@ -60,6 +60,10 @@ pub struct MessageView {
     /// when that was not recorded (older replies, hand-written messages).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lore_count: Option<i64>,
+    /// How many earlier versions the active swipe has from edits. Absent
+    /// when it was never edited.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version_count: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -75,6 +79,8 @@ pub struct MemberView {
     pub muted: bool,
     pub talk_weight: f64,
     pub include_card: bool,
+    /// What they know of the chat: `all`, `present` or `summary`.
+    pub history: rt_core::knowledge::History,
     pub joined_at_message_id: Option<i64>,
     pub left_at_message_id: Option<i64>,
 }
@@ -441,6 +447,8 @@ fn load_messages(
                 active_swipe, rev, created_at, extra,
                 (SELECT count(DISTINCT swipe_index) FROM message_parts WHERE message_id = m.id),
                 (SELECT json_array_length(entries) FROM message_lore
+                 WHERE message_id = m.id AND swipe_index = m.active_swipe),
+                (SELECT nullif(count(*), 0) FROM message_versions
                  WHERE message_id = m.id AND swipe_index = m.active_swipe)
          FROM messages m WHERE id = ?1",
     )?;
@@ -469,6 +477,7 @@ fn load_messages(
                 siblings: 1,
                 sibling_index: 0,
                 lore_count: r.get(13)?,
+                version_count: r.get(14)?,
             })
         })?;
         view.parts = parts
@@ -533,7 +542,7 @@ pub fn members(conn: &Connection, chat_id: i64) -> Result<Vec<MemberView>> {
         "SELECT cm.character_id, cm.card_version_id,
                 coalesce(v.name, cv.name, ''), cm.position, cm.muted, cm.talk_weight,
                 cm.joined_at_message_id, cm.left_at_message_id, cm.include_card,
-                ch.current_version_id
+                ch.current_version_id, cm.history
          FROM chat_members cm
          JOIN characters ch ON ch.id = cm.character_id
          LEFT JOIN card_versions v ON v.id = cm.card_version_id
@@ -552,6 +561,8 @@ pub fn members(conn: &Connection, chat_id: i64) -> Result<Vec<MemberView>> {
             left_at_message_id: r.get(7)?,
             include_card: r.get(8)?,
             current_version_id: r.get(9)?,
+            history: rt_core::knowledge::History::parse(&r.get::<_, String>(10)?)
+                .unwrap_or_default(),
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -784,6 +795,7 @@ pub fn insert_message(conn: &Connection, m: &Insert<'_>) -> Result<i64> {
             stmt.execute(params![id, s as i64, i as i64, part_str(p.kind), p.content])?;
         }
     }
+    crate::presence::record(conn, m.chat_id, id)?;
     Ok(id)
 }
 
@@ -943,8 +955,9 @@ pub fn duplicate(
     )?;
     conn.execute(
         "INSERT INTO chat_members (chat_id, character_id, card_version_id, position, muted,
-            talk_weight, include_card)
-         SELECT ?2, character_id, card_version_id, position, muted, talk_weight, include_card
+            talk_weight, include_card, history)
+         SELECT ?2, character_id, card_version_id, position, muted, talk_weight, include_card,
+            history
          FROM chat_members WHERE chat_id = ?1",
         params![chat_id, new_chat],
     )?;
@@ -974,9 +987,12 @@ pub fn duplicate(
             params![id, new_id],
         )?;
         crate::lore_uses::copy(conn, *id, new_id)?;
+        crate::message_versions::copy(conn, *id, new_id)?;
+        crate::presence::copy(conn, *id, new_id)?;
         map.insert(*id, new_id);
         prev = Some(new_id);
     }
+    copy_member_spans(conn, chat_id, new_chat, &map, prev)?;
     crate::memory::copy_summary(conn, user_id, chat_id, new_chat, &map)?;
     let head = match upto {
         Some(m) => map.get(&m).copied(),
@@ -993,6 +1009,53 @@ pub fn duplicate(
         chat_id: new_chat,
         rev,
     })
+}
+
+/// Carries each member's join and leave points into a copy. Both point at
+/// messages, so they are remapped to the copied ones. A path copy may not hold
+/// the message a member left at; they stay gone, marked as leaving at the last
+/// copied message, or dropped when the copy has no messages. An unmapped join
+/// point reads as a member from the start.
+fn copy_member_spans(
+    conn: &Connection,
+    from_chat: i64,
+    to_chat: i64,
+    map: &HashMap<i64, i64>,
+    last_copied: Option<i64>,
+) -> Result<()> {
+    let spans: Vec<(i64, Option<i64>, Option<i64>)> = {
+        let mut stmt = conn.prepare(
+            "SELECT character_id, joined_at_message_id, left_at_message_id
+             FROM chat_members WHERE chat_id = ?1",
+        )?;
+        stmt.query_map(params![from_chat], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
+        .collect::<std::result::Result<_, _>>()?
+    };
+    for (character_id, joined, left) in spans {
+        let joined = joined.and_then(|j| map.get(&j).copied());
+        if let Some(left) = left {
+            match map.get(&left).copied().or(last_copied) {
+                Some(l) => conn.execute(
+                    "UPDATE chat_members SET joined_at_message_id = ?3, left_at_message_id = ?4
+                     WHERE chat_id = ?1 AND character_id = ?2",
+                    params![to_chat, character_id, joined, l],
+                )?,
+                None => conn.execute(
+                    "DELETE FROM chat_members WHERE chat_id = ?1 AND character_id = ?2",
+                    params![to_chat, character_id],
+                )?,
+            };
+        } else if joined.is_some() {
+            conn.execute(
+                "UPDATE chat_members SET joined_at_message_id = ?3
+                 WHERE chat_id = ?1 AND character_id = ?2",
+                params![to_chat, character_id, joined],
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// A message written by the user (or a system or narrator note).
@@ -1144,6 +1207,8 @@ pub fn edit(
     for (kind, value) in [("reasoning", &e.reasoning), ("text", &e.text)] {
         let Some(value) = value else { continue };
         check_text(value)?;
+        let old = crate::message_versions::current(conn, message_id, swipe, kind)?;
+        crate::message_versions::keep(conn, message_id, swipe, kind, &old, value)?;
         conn.execute(
             "DELETE FROM message_parts WHERE message_id = ?1 AND swipe_index = ?2 AND kind = ?3",
             params![message_id, swipe, kind],
@@ -1296,6 +1361,7 @@ pub fn delete_swipe(
         params![message_id],
     )?;
     crate::lore_uses::remove_swipe(conn, message_id, index)?;
+    crate::message_versions::remove_swipe(conn, message_id, index)?;
     let active = if row.active_swipe > index {
         row.active_swipe - 1
     } else if row.active_swipe == index {

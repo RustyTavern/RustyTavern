@@ -506,8 +506,23 @@ pub struct Member {
     pub talk_weight: f64,
     /// Card text goes into the prompt even when this member is not speaking.
     pub include_card: bool,
+    /// What this member knows of the chat when they speak.
+    pub history: MemberHistory,
     pub joined_at_message_id: Option<i64>,
     pub left_at_message_id: Option<i64>,
+}
+
+/// What a group member knows of the chat (GRP-07).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum MemberHistory {
+    /// The whole chat, as before.
+    All,
+    /// Only the messages they were in the chat for.
+    Present,
+    /// Those messages, plus the chat summary of what came before they
+    /// joined.
+    Summary,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -574,6 +589,11 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub lore_count: Option<i64>,
+    /// Earlier versions of the active swipe kept by edits. Absent when it
+    /// was never edited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub version_count: Option<i64>,
 }
 
 /// `GET /api/chats/{id}?limit=N&before=<message id>`: the visible path,
@@ -713,6 +733,9 @@ pub struct MemberOp {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub position: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub history: Option<MemberHistory>,
 }
 
 /// `POST /api/chats/{id}/members/pin`: move a member to another card
@@ -937,13 +960,19 @@ pub struct GenerateSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub to_message_id: Option<i64>,
+    /// Keep going in chunks until every message up to the target is
+    /// covered; each chunk waits behind chat replies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub catch_up: Option<bool>,
 }
 
 /// `GET /api/chats/{id}/summary/draft`
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct SummaryDraft {
     /// The summary job that is running or waiting, or whose draft waits
-    /// for review; null when there is none.
+    /// for review; else the newest one if it failed (`status` `error`, no
+    /// draft), so the panel can show why; null when there is none.
     pub generation: Option<Generation>,
 }
 
@@ -1413,6 +1442,8 @@ pub struct Generation {
     /// sentence end.
     #[serde(default)]
     pub auto_finish: Option<AutoFinish>,
+    /// Catch-up jobs: how far the chunked run has come.
+    pub catch_up: Option<SummaryCatchUp>,
 }
 
 /// The short continuation that finished a cut-off reply.
@@ -1424,6 +1455,18 @@ pub struct AutoFinish {
     pub tokens: u32,
     /// `sentence`, `length`, `stop`, `other`, `cancelled` or `error`.
     pub finish: String,
+}
+
+/// Progress of a summary catch-up, which covers a long chat in ordered
+/// chunks, each building on the text of the one before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SummaryCatchUp {
+    /// Which chunk this job is, from 1.
+    pub chunk: i64,
+    /// Messages covered by finished chunks.
+    pub done: i64,
+    /// Messages the run set out to cover.
+    pub total: i64,
 }
 
 /// Where a summary job's draft stands.
@@ -1561,6 +1604,24 @@ pub struct PromptPreview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub regex_skipped: Option<Vec<RegexSkipped>>,
+    /// What the speaker's group setting kept out. Absent when they know
+    /// the whole chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub left_out: Option<LeftOut>,
+}
+
+/// What a group member's setting kept out of their prompt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct LeftOut {
+    /// The speaker.
+    pub name: String,
+    pub history: MemberHistory,
+    /// History messages they were not in the chat for.
+    pub messages: u32,
+    /// The chat summary was left out: it covers something they may not
+    /// know.
+    pub summary: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1660,6 +1721,39 @@ pub struct MessageLore {
     /// False for replies made before this was recorded.
     pub recorded: bool,
     pub entries: Vec<LoreUse>,
+}
+
+/// One earlier version of a swipe's text or reasoning.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct MessageVersion {
+    pub id: i64,
+    pub kind: VersionKind,
+    pub content: String,
+    /// When an edit replaced it.
+    pub replaced_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum VersionKind {
+    Text,
+    Reasoning,
+}
+
+/// `GET /api/messages/{id}/versions?swipe=N`: earlier versions of one swipe,
+/// newest first; the active swipe by default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct MessageVersions {
+    pub swipe: i64,
+    pub versions: Vec<MessageVersion>,
+}
+
+/// `POST /api/messages/{id}/versions/{version}/restore`. The version
+/// becomes the swipe's text again; the text it replaces is kept as a version.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct RestoreMessageVersion {
+    pub op_id: String,
+    pub base_rev: i64,
 }
 
 // ---- connections ------------------------------------------------------------

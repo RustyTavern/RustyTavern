@@ -17,13 +17,14 @@ use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use futures_util::StreamExt;
 use rt_core::card::CardJson;
+use rt_core::knowledge::History;
 use rt_core::settings::Scope;
 use rt_gen::{Kind, TextRequest};
 use rt_prompt::{Format, Injection, Input, Reply, Role, Turn};
 use rt_store::generations::{self as gens, End, Enqueue, GenKind, GenView};
 use rt_store::lore_uses::{LoreUse, LoreWhy};
 use rt_store::{Durability, connections, library, personas, settings, users};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, watch};
 
@@ -59,7 +60,22 @@ pub struct Engine {
 
 struct Running {
     connection_id: i64,
-    cancel: watch::Sender<bool>,
+    priority: i64,
+    /// Only summary jobs step aside: their text is a draft, so starting
+    /// over loses nothing the user sees.
+    yields: bool,
+    stop: watch::Sender<Stop>,
+}
+
+/// Why a running job is asked to stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    No,
+    /// The user stopped it.
+    Cancel,
+    /// A higher priority job needs its connection: it goes back in the
+    /// queue and starts over later.
+    Yield,
 }
 
 impl Engine {
@@ -71,7 +87,7 @@ impl Engine {
     fn cancel(&self, id: i64) -> bool {
         match self.running.lock().unwrap().get(&id) {
             Some(r) => {
-                let _ = r.cancel.send(true);
+                let _ = r.stop.send(Stop::Cancel);
                 true
             }
             None => false,
@@ -81,6 +97,28 @@ impl Engine {
     /// True while any generation runs here; background jobs wait for it.
     pub fn busy(&self) -> bool {
         !self.running.lock().unwrap().is_empty()
+    }
+
+    /// Asks one running job on the connection with a lower priority than
+    /// `priority` to make room. True if one was asked.
+    fn make_room(&self, connection_id: i64, priority: i64) -> bool {
+        let running = self.running.lock().unwrap();
+        let lowest = running
+            .values()
+            .filter(|r| {
+                r.yields
+                    && r.connection_id == connection_id
+                    && r.priority < priority
+                    && *r.stop.borrow() == Stop::No
+            })
+            .min_by_key(|r| r.priority);
+        match lowest {
+            Some(r) => {
+                let _ = r.stop.send(Stop::Yield);
+                true
+            }
+            None => false,
+        }
     }
 
     fn running_on(&self, connection_id: i64) -> usize {
@@ -146,25 +184,38 @@ async fn dispatch(state: &AppState) -> ApiResult<()> {
                 l
             }
         };
-        if state.engine.running_on(g.connection_id) >= limit {
+        // A job still starting is queued in the database but already ours.
+        if state.engine.running.lock().unwrap().contains_key(&g.id) {
             continue;
         }
-        let (tx, rx) = watch::channel(false);
+        if state.engine.running_on(g.connection_id) >= limit {
+            // A reply never waits behind background work (core rule 11):
+            // a lower priority job on this connection steps aside.
+            state.engine.make_room(g.connection_id, g.priority);
+            continue;
+        }
+        let (tx, rx) = watch::channel(Stop::No);
         state.engine.running.lock().unwrap().insert(
             g.id,
             Running {
                 connection_id: g.connection_id,
-                cancel: tx,
+                priority: g.priority,
+                yields: g.kind == GenKind::Summary,
+                stop: tx,
             },
         );
         let st = state.clone();
         tokio::spawn(async move {
-            let id = g.id;
-            let user = g.user_id;
+            let (id, user, chat) = (g.id, g.user_id, g.chat_id);
+            let reply = g.kind != GenKind::Summary;
             run(&st, g, rx).await;
             st.engine.running.lock().unwrap().remove(&id);
             st.events.notify(user);
             st.engine.wake();
+            // New messages may make the chat's summary due (MEM-03).
+            if reply {
+                crate::summary::auto_chat(&st, user, chat).await;
+            }
         });
     }
     Ok(())
@@ -186,6 +237,22 @@ pub(crate) struct Job {
     pub(crate) regex_skipped: Vec<rt_prompt::scripts::Skipped>,
     /// Summary jobs: what the draft covers (see `summary::prepare`).
     pub(crate) summary: Option<SummaryRange>,
+    /// What the speaker's setting kept out of the prompt (GRP-07).
+    pub(crate) left_out: Option<LeftOut>,
+}
+
+/// What a group member's setting kept out of their prompt (GRP-07), for
+/// the inspector.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LeftOut {
+    /// The speaker.
+    pub name: String,
+    pub history: History,
+    /// History messages they were not there for.
+    pub messages: usize,
+    /// The chat summary was left out because it covers something they
+    /// may not know.
+    pub summary: bool,
 }
 
 /// What a summary job's prompt reaches.
@@ -241,12 +308,13 @@ impl Job {
             body: self.body(),
             lore: self.lore.clone().unwrap_or_default(),
             regex_skipped: self.regex_skipped.clone(),
+            left_out: self.left_out.clone(),
         }
         .redacted(self.target.key.as_deref())
     }
 }
 
-async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
+async fn run(state: &AppState, g: GenView, mut stop: watch::Receiver<Stop>) {
     let id = g.id;
     // Jobs queued before GEN-07 have no record of their connection.
     let choice = crate::chat_connection::from_request(&g.request);
@@ -343,15 +411,26 @@ async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
         &g,
         &job,
         stream,
-        &mut cancel,
+        &mut stop,
         &mut output,
         &mut flushed,
         None,
     )
     .await;
+    if matches!(pumped, Pumped::Stopped(Stop::Yield)) {
+        match state
+            .store
+            .write(Durability::Full, move |tx| gens::requeue(tx, id))
+            .await
+        {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(e) => tracing::warn!(error = %e, id, "could not put the job back in the queue"),
+        }
+    }
     let mut outcome: (End, Option<String>) = match pumped {
         Pumped::Ended(_) | Pumped::Full | Pumped::Sentence => (End::Done, None),
-        Pumped::Cancelled => (End::Cancelled, None),
+        Pumped::Stopped(_) => (End::Cancelled, None),
         Pumped::Error(ref e) => (End::Error, Some(failed(e.clone()))),
     };
     if let Pumped::Ended(Some(rt_gen::Finish::Length)) = pumped
@@ -362,7 +441,7 @@ async fn run(state: &AppState, g: GenView, mut cancel: watch::Receiver<bool>) {
             &g,
             &job,
             budget,
-            &mut cancel,
+            &mut stop,
             &mut output,
             &mut flushed,
         )
@@ -424,7 +503,8 @@ enum Pumped {
     Full,
     /// Stopped at the first sentence end (only when asked to look).
     Sentence,
-    Cancelled,
+    /// Cancelled, or asked to step aside for a reply.
+    Stopped(Stop),
     Error(String),
 }
 
@@ -438,7 +518,7 @@ async fn pump(
     g: &GenView,
     job: &Job,
     mut stream: rt_gen::TokenStream,
-    cancel: &mut watch::Receiver<bool>,
+    stop: &mut watch::Receiver<Stop>,
     output: &mut String,
     flushed: &mut usize,
     sentence_from: Option<usize>,
@@ -463,9 +543,9 @@ async fn pump(
     tokio::pin!(idle);
     let pumped = loop {
         tokio::select! {
-            _ = cancel.changed() => {
+            _ = stop.changed() => {
                 abort();
-                break Pumped::Cancelled;
+                break Pumped::Stopped(*stop.borrow());
             }
             item = stream.next() => match item {
                 Some(Ok(rt_gen::Chunk::Text(t))) => {
@@ -540,7 +620,7 @@ async fn finish_sentence(
     g: &GenView,
     job: &Job,
     budget: u32,
-    cancel: &mut watch::Receiver<bool>,
+    stop: &mut watch::Receiver<Stop>,
     output: &mut String,
     flushed: &mut usize,
 ) -> Option<(End, Option<String>)> {
@@ -565,14 +645,14 @@ async fn finish_sentence(
         }
     };
     let from = output.len();
-    let (pumped, n) = pump(state, g, job, stream, cancel, output, flushed, Some(from)).await;
+    let (pumped, n) = pump(state, g, job, stream, stop, output, flushed, Some(from)).await;
     let (finish, end) = match &pumped {
         Pumped::Sentence => ("sentence", None),
         Pumped::Ended(Some(rt_gen::Finish::Length)) => ("length", None),
         Pumped::Ended(Some(rt_gen::Finish::Stop)) | Pumped::Ended(None) => ("stop", None),
         Pumped::Ended(Some(rt_gen::Finish::Other)) => ("other", None),
         Pumped::Full => ("length", None),
-        Pumped::Cancelled => ("cancelled", Some((End::Cancelled, None))),
+        Pumped::Stopped(_) => ("cancelled", Some((End::Cancelled, None))),
         Pumped::Error(e) => {
             tracing::warn!(error = %e, id = g.id, "finishing the cut-off sentence failed");
             ("error", None)
@@ -675,6 +755,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         (vars, globals),
         scripts,
         summary,
+        knows,
     ) = state
         .store
         .read(move |c| {
@@ -684,18 +765,35 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
             let end = gens::history_end(c, &gc)?;
             let history = gens::history(c, gc.chat_id, end)?;
             let summary = rt_store::memory::for_prompt(c, gc.chat_id, end)?;
-            // The speaker: the message's author, else the first member.
-            let speaker: Option<(i64, Option<i64>)> = c
+            // The speaker: the message's author, else the one a preview
+            // picked, else the first member.
+            let picked = gc.request.get("speaker").and_then(Value::as_i64);
+            let speaker: Option<(i64, Option<i64>, String)> = c
                 .query_row(
-                    "SELECT cm.character_id, cm.card_version_id FROM chat_members cm
+                    "SELECT cm.character_id, cm.card_version_id, cm.history FROM chat_members cm
                      WHERE cm.chat_id = ?1 AND cm.left_at_message_id IS NULL
-                     ORDER BY cm.character_id = (SELECT author_id FROM messages WHERE id = ?2) DESC,
+                     ORDER BY cm.character_id = coalesce(
+                                  (SELECT author_id FROM messages WHERE id = ?2), ?3) DESC,
                               cm.muted, cm.position
                      LIMIT 1",
-                    rt_store::rusqlite::params![gc.chat_id, gc.message_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    rt_store::rusqlite::params![gc.chat_id, gc.message_id, picked],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .ok();
+            // A member limited to what they were there for (GRP-07): the
+            // history messages they saw.
+            let knows = match &speaker {
+                Some((ch, _, h)) => match History::parse(h).unwrap_or_default() {
+                    History::All => None,
+                    limited => {
+                        let ids: Vec<i64> =
+                            history.iter().filter(|h| !h.hidden).map(|h| h.id).collect();
+                        Some((limited, rt_store::presence::seen_by(c, *ch, &ids)?))
+                    }
+                },
+                None => None,
+            };
+            let speaker = speaker.map(|(ch, v, _)| (ch, v));
             let version = match speaker {
                 Some((_, Some(v))) => library::version(c, v)?,
                 Some((ch, None)) => library::current_version(c, ch)?,
@@ -761,6 +859,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
                 vars,
                 scripts,
                 summary,
+                knows,
             ))
         })
         .await?;
@@ -798,9 +897,34 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
     let mut prompt_scripts =
         rt_prompt::scripts::Prepared::new(&scripts, rt_prompt::scripts::Stage::Prompt);
     let budget = rt_prompt::scripts::Budget::default();
-    let turns: Vec<Turn> = history
+    let mut visible: Vec<&gens::HistoryTurn> = history.iter().filter(|h| !h.hidden).collect();
+    let mut summary = summary;
+    let mut left_out = None;
+    if let Some((mode, seen)) = &knows {
+        let covered = summary.as_ref().map(|(_, c)| c);
+        let flags: Vec<rt_core::knowledge::Turn> = visible
+            .iter()
+            .map(|h| rt_core::knowledge::Turn {
+                present: seen.contains(&h.id),
+                covered: covered.is_some_and(|c| c.contains(&h.id)),
+            })
+            .collect();
+        let kept = rt_core::knowledge::limit(&flags, summary.is_some(), *mode);
+        let mut keep = kept.keep.iter();
+        visible.retain(|_| keep.next().copied().unwrap_or(true));
+        let summary_dropped = summary.is_some() && !kept.summary;
+        if summary_dropped {
+            summary = None;
+        }
+        left_out = Some(LeftOut {
+            name: char_name.clone(),
+            history: *mode,
+            messages: kept.left_out(),
+            summary: summary_dropped,
+        });
+    }
+    let turns: Vec<Turn> = visible
         .iter()
-        .filter(|h| !h.hidden)
         .map(|h| {
             let role = match h.author_kind.as_str() {
                 "user" => Role::User,
@@ -933,10 +1057,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
     // The chat summary stands in for the messages it covers (SUM-01).
     // Hidden messages are not turns, so they are not counted as covered.
     let summary = summary.map(|(s, covered)| rt_prompt::summary::Summary {
-        covered: history
-            .iter()
-            .filter(|h| !h.hidden && covered.contains(&h.id))
-            .count(),
+        covered: visible.iter().filter(|h| covered.contains(&h.id)).count(),
         source: match s.source {
             rt_store::memory::Source::Manual => "summary (written by hand)",
             rt_store::memory::Source::Generated => "summary (generated)",
@@ -1069,6 +1190,7 @@ async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
         scripts,
         regex_skipped,
         summary: None,
+        left_out,
     })
 }
 
@@ -1458,6 +1580,10 @@ pub struct Preview {
     /// Regex scripts stopped by their bound (PRM-07).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub regex_skipped: Vec<rt_prompt::scripts::Skipped>,
+    /// What the speaker's setting kept out (GRP-07). Absent when they
+    /// know the whole chat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<LeftOut>,
 }
 
 impl Preview {
@@ -1484,6 +1610,7 @@ impl Preview {
             previous_generation_id,
             lore: sent.lore,
             regex_skipped: sent.regex_skipped,
+            left_out: sent.left_out,
         })
     }
 }
@@ -1506,8 +1633,12 @@ pub async fn preview(
                 GenKind::New => pick_speaker(c, uid, chat_id, b.target)?,
                 _ => None,
             };
-            let (connection_id, request) =
+            let (connection_id, mut request) =
                 snapshot(c, uid, chat_id, b.connection_id, speaker, &b.overrides)?;
+            // A new reply has no message yet to say who writes it.
+            if let Some(s) = speaker {
+                request["speaker"] = json!(s);
+            }
             let head = rt_store::conversation::chat(c, uid, chat_id, 1, None)?.head_message_id;
             let (message_id, prefix) = match b.kind {
                 GenKind::New | GenKind::Impersonate => (None, String::new()),
@@ -1564,6 +1695,7 @@ pub async fn preview(
                 summary_rev: None,
                 draft: None,
                 auto_finish: None,
+                catch_up: None,
                 user_id: uid,
             })
         })
@@ -1727,6 +1859,13 @@ pub async fn cancel(
     Json(b): Json<CancelBody>,
 ) -> ApiResult<Json<Value>> {
     let uid = user.id;
+    // Stop on a catch-up chunk that just handed over stops the run: the
+    // tab may not have seen the next chunk yet.
+    let id = state
+        .store
+        .read(move |c| gens::catch_up_successor(c, uid, id))
+        .await?
+        .unwrap_or(id);
     // A running job is stopped by its task, which aborts the backend and
     // saves the partial text; a queued one is ended here.
     if state.engine.cancel(id) {

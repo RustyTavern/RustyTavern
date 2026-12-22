@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Automatic summaries (MEM-03, #88): turned on in the summary panel, an
+// update runs by itself after a reply once enough new messages arrived,
+// waits as a draft, or saves without review when that is on.
+
+import { expect, test, type Page } from '@playwright/test';
+import { type Env, seededServer } from '../lib/fixtures.ts';
+import { cleanScratch } from '../lib/server.ts';
+import { type FakeModel, startFakeModel } from '../fake-model.mjs';
+
+test.describe.configure({ mode: 'serial' });
+
+let env: Env;
+let model: FakeModel;
+
+test.beforeAll(async () => {
+  env = await seededServer('summary-auto', { cards: 1, chats: 0, quickReplies: false });
+  model = await startFakeModel({ kind: 'kobold', reply: 'A reply.', delayMs: 1 });
+  const conn = await env.api.addConnection(model.url);
+  await env.api.setUserSetting('connection', conn.id ?? conn.connection?.id);
+});
+
+test.afterAll(async () => {
+  await env?.server.stop();
+  await model?.close();
+  cleanScratch();
+});
+
+async function newChat(title: string): Promise<number> {
+  const character = (await env.api.get<any>('/api/characters')).characters[0].id;
+  const c = await env.api.post<any>('/api/chats', { character_id: character });
+  const id = c.chat_id as number;
+  await env.api.post(`/api/chats/${id}/messages`, { text: `start ${title}` });
+  return id;
+}
+
+async function reply(id: number) {
+  const gen = await env.api.post<any>(`/api/chats/${id}/generate`, { kind: 'new' });
+  await expect.poll(async () => (await env.api.get<any>(`/api/generations/${gen.id ?? gen.generation?.id}`)).status).toBe('done');
+}
+
+async function open(page: Page, title: string) {
+  await page.goto(env.server.url);
+  const chats = page.getByRole('button', { name: /^Chats/ });
+  if (await chats.isVisible()) await chats.click();
+  await page.locator('.list .row').first().click();
+  await expect(page.getByText(`start ${title}`, { exact: true })).toBeVisible();
+}
+
+function panel(page: Page) {
+  return page.getByRole('dialog', { name: 'Chat summary' });
+}
+
+async function openPanel(page: Page) {
+  await page.getByRole('button', { name: 'Chat menu' }).click();
+  await page.getByRole('menuitem', { name: 'Summary…' }).click();
+  await expect(panel(page)).toBeVisible();
+  await panel(page).getByText('Settings', { exact: true }).click();
+}
+
+test('every N messages: the update waits as a draft to accept', async ({ page }) => {
+  const title = 'draft';
+  const id = await newChat(title);
+  await open(page, title);
+  await openPanel(page);
+  const every = panel(page).getByRole('spinbutton', { name: 'Update after this many new messages' });
+  await every.fill('3');
+  await every.blur();
+  await expect
+    .poll(async () => (await env.api.get<any>(`/api/settings?scope=chat:${id}`)).entries.summary_auto_every?.value)
+    .toBe(3);
+
+  // The panel stays open; the update appears in it once the reply is done.
+  model.setReply('Rin set out at dawn.');
+  await env.api.post(`/api/chats/${id}/messages`, { text: `more ${title}` });
+  await reply(id);
+  const draft = panel(page).getByRole('textbox', { name: 'Draft summary' });
+  await expect(draft).toHaveValue('Rin set out at dawn.');
+  const job = (await env.api.get<any>(`/api/chats/${id}/summary/draft`)).generation;
+  expect(job.priority).toBeLessThan(0);
+  await panel(page).getByRole('button', { name: 'Accept' }).click();
+  await expect(panel(page).getByRole('textbox', { name: 'Summary text' })).toHaveValue('Rin set out at dawn.');
+});
+
+test('save without review: the summary updates by itself', async ({ page }) => {
+  const title = 'autosave';
+  const id = await newChat(title);
+  await open(page, title);
+  await openPanel(page);
+  const every = panel(page).getByRole('spinbutton', { name: 'Update after this many new messages' });
+  await every.fill('3');
+  await every.blur();
+  const save = panel(page).getByRole('checkbox', { name: 'Save updates without review' });
+  await save.check();
+  await expect
+    .poll(async () => (await env.api.get<any>(`/api/settings?scope=chat:${id}`)).entries.summary_auto_save?.value)
+    .toBe(true);
+
+  model.setReply('They crossed the river.');
+  await env.api.post(`/api/chats/${id}/messages`, { text: `more ${title}` });
+  await reply(id);
+  await expect(panel(page).getByRole('textbox', { name: 'Summary text' })).toHaveValue('They crossed the river.');
+  const s = (await env.api.get<any>(`/api/chats/${id}/summary`)).summary;
+  expect(s.source).toBe('generated');
+  await expect(panel(page).getByRole('textbox', { name: 'Draft summary' })).toHaveCount(0);
+});

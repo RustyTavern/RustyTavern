@@ -243,6 +243,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/messages/{id}", get(chats::get_message))
         .route("/api/messages/{id}/lore", get(generate::message_lore))
         .route("/api/messages/{id}/edit", post(chats::edit))
+        .route("/api/messages/{id}/versions", get(chats::versions))
+        .route(
+            "/api/messages/{id}/versions/{version}/restore",
+            post(chats::restore_version),
+        )
         .route("/api/messages/{id}/swipe", post(chats::select_swipe))
         .route("/api/messages/{id}/swipes", post(chats::add_swipe))
         .route(
