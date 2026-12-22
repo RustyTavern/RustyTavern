@@ -14,6 +14,13 @@ GitHub release notes list every merged pull request, grouped by label (`.github/
 - Group chats: choose per member whether they know only what happened while they were there. The request inspector shows what was left out.
 - Keep and restore earlier versions of edited messages.
 - Add a message without asking for a reply.
+- Finish cut-off sentences after a token-limit stop (optional).
+- Generation settings show their built-in values and explain each one.
+
+### Changed
+
+- Rotating database snapshots are compressed with zstd.
+- On Windows, starting from Explorer opens no console window.
 
 ### Fixed
 
