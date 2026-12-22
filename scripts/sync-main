@@ -48,7 +48,7 @@ for f in $ours; do
   fi
   next=$((next + 1))
 done
-$renamed && git commit -q -m "Renumber migration to follow $base"
+$renamed && git commit -q -m "chore: renumber migration to follow $base"
 
 if ! git merge --no-edit -q "origin/$base"; then
   echo "sync-main: merge stopped on conflicts; resolve them, commit, then rerun:" >&2

@@ -11,6 +11,7 @@ Say what you did, what you expected and what happened, and include the version o
 - **Developer Certificate of Origin.** Every commit carries a `Signed-off-by:` line certifying the [DCO 1.1](https://developercertificate.org/) (`git commit -s`). There is no CLA.
 - **License.** By opening a pull request you agree that your contribution is licensed under AGPL-3.0-or-later (MIT OR Apache-2.0 under `sdk/`), the same terms as the rest of the project. Each new source file starts with an SPDX header.
 - **Written from scratch.** Do not copy code, prompts or presets from SillyTavern or other frontends. Reading and writing their formats is fine.
+- **Commits and branches.** Commit messages and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/), branches follow [Conventional Branch](https://conventionalbranch.org/) (`feat/group-chat`, `fix/scroll-jump`). The hooks `scripts/setup` installs and CI check both.
 - **Before a PR:** read `ARCHITECTURE.md` (the core rules at the top of `CLAUDE.md` are the short version), then run:
 
   ```

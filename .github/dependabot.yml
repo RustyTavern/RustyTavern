@@ -1,6 +1,9 @@
 version: 2
 updates:
   - package-ecosystem: cargo
+    commit-message:
+      prefix: build
+      include: scope
     directory: /
     schedule:
       interval: weekly
@@ -10,6 +13,9 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
   - package-ecosystem: npm
+    commit-message:
+      prefix: build
+      include: scope
     directory: /web
     schedule:
       interval: weekly
@@ -26,9 +32,22 @@ updates:
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
+    commit-message:
+      prefix: ci
+      include: scope
     directory: /
     schedule:
       interval: monthly
     groups:
       actions:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /scripts/release
+    commit-message:
+      prefix: build
+      include: scope
+    schedule:
+      interval: monthly
+    groups:
+      release:
         patterns: ["*"]
