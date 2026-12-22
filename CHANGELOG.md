@@ -6,6 +6,12 @@ GitHub release notes list every merged pull request, grouped by label (`.github/
 
 ## [Unreleased]
 
+### Added
+
+- Import SillyTavern chat summaries.
+- Update the chat summary automatically every N messages or when idle.
+- Catch up a long chat's summary in ordered chunks.
+
 ## [0.1.1] - 2026-12-21
 
 ### Added

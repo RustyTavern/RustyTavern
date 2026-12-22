@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Conventional Commits, checked before the commit exists.
+exec node "$(git rev-parse --show-toplevel)/scripts/conventions.mjs" message "$1"

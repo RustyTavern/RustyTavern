@@ -32,6 +32,10 @@ has '^(crates/|Cargo\.(toml|lock)$|rust-toolchain)' && rust=true
 has '^web/' && web=true
 has '^e2e/' && e2e=true
 
+if [ "$mode" = full ] || has '^scripts/(conventions|release/)'; then
+  step node --test scripts/*.test.mjs scripts/release/*.test.mjs
+fi
+
 if $web && [ ! -d web/node_modules ]; then step npm --prefix web ci --no-audit --no-fund; fi
 
 if $rust; then

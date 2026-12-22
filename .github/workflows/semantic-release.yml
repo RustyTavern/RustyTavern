@@ -1,0 +1,79 @@
+name: Cut release
+
+# Run by hand. semantic-release picks the next version from the commits since
+# the last tag, tags a version bump on top of main, starts the Release
+# workflow on that tag and hands the bump back to main as a pull request.
+# See docs/releasing.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only print the next version and its notes
+        type: boolean
+        default: false
+
+concurrency:
+  group: cut-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  cut:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the tag and the release/vX.Y.Z branch
+      actions: write # to start release.yml
+      id-token: write # to get the release app's token without a stored key
+    steps:
+      - name: Releases come from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Run this workflow on main."
+          exit 1
+      # actions/checkout cannot fetch SHA-256 repositories yet
+      # (actions/checkout#1843), and this repository uses SHA-256.
+      # The whole history and the tags are needed to find the last release.
+      - name: Checkout
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${REPO}"
+          git fetch -q --tags origin main
+          git checkout -q -B main FETCH_HEAD
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: scripts/release/package-lock.json
+      # No install scripts: this job can ask for the app's token.
+      - run: npm --prefix scripts/release ci --ignore-scripts
+      # Optional: with it the release pull request opens and merges by itself.
+      # The app has no private key; it trusts this workflow file on main.
+      - name: Release app token
+        id: app
+        if: vars.RELEASE_APP_CLIENT_ID != '' && !inputs.dry_run
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: semantic-release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TOKEN: ${{ steps.app.outputs.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          args=(--extends ./scripts/release/config.mjs)
+          [[ "$DRY_RUN" == true ]] && args+=(--dry-run)
+          scripts/release/node_modules/.bin/semantic-release "${args[@]}"

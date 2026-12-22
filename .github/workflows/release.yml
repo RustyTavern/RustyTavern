@@ -2,8 +2,9 @@ name: Release
 
 # Builds the desktop app (rustytavern + the rustytavern-servo window) for
 # Windows, macOS and Linux, and the server-only Docker image. A pushed tag
-# `v*` makes a draft GitHub release to review and publish by hand; a manual
-# run only uploads the archives as workflow artifacts.
+# `v*`, or a run started on a `v*` tag (what the Cut release workflow does),
+# makes a draft GitHub release to review and publish by hand; a run on a
+# branch only uploads the archives as workflow artifacts.
 
 on:
   push:
@@ -180,6 +181,19 @@ jobs:
           for d in /tmp/digests/*; do refs+=("${image}@sha256:$(basename "$d")"); done
           docker buildx imagetools create \
             -t "${image}:${GITHUB_REF_NAME}" -t "${image}:latest" "${refs[@]}"
+
+  # Not needed by the release job: a Docker Hub failure does not hold the draft.
+  dockerhub:
+    if: github.ref_type == 'tag'
+    needs: docker-manifest
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    uses: ./.github/workflows/dockerhub.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets: inherit
 
   release:
     if: github.ref_type == 'tag'
