@@ -1,0 +1,28 @@
+# Maintainer: Rihoj <1520296+Rihoj at users dot noreply dot github dot com>
+pkgname=rustytavern-bin
+_name=rustytavern
+pkgver=0.1.1
+pkgrel=1
+pkgdesc='Self-hosted chat frontend for LLM roleplay, with a desktop window and a web UI (prebuilt release)'
+arch=('x86_64' 'aarch64')
+url='https://github.com/RustyTavern/RustyTavern'
+license=('AGPL-3.0-or-later')
+depends=('gtk3' 'webkit2gtk-4.1' 'glibc' 'gcc-libs')
+provides=("$_name")
+conflicts=("$_name")
+options=('!strip' '!debug')
+_base="$url/releases/download/v$pkgver/$_name-v$pkgver"
+source_x86_64=("$_base-x86_64-unknown-linux-gnu.tar.gz")
+source_aarch64=("$_base-aarch64-unknown-linux-gnu.tar.gz")
+sha256sums_x86_64=('6a108c0f33faf1c1bd2ddbfe69665040f409fb3ab178aa24367d8d165f6f2605')
+sha256sums_aarch64=('039db3ce6f9e5ce5bbb0f9202aea5c9494c525faa91d891f9ab66b31392d0b0c')
+
+package() {
+  cd "$_name-v$pkgver-$CARCH-unknown-linux-gnu"
+  # rustytavern looks for rustytavern-servo next to itself, so both go in /usr/bin.
+  install -Dm755 rustytavern -t "$pkgdir/usr/bin"
+  install -Dm755 rustytavern-servo -t "$pkgdir/usr/bin"
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+  install -Dm644 README.md -t "$pkgdir/usr/share/doc/$pkgname"
+  install -Dm644 docs/*.md -t "$pkgdir/usr/share/doc/$pkgname/docs"
+}
