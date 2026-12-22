@@ -1,6 +1,6 @@
 # Could our own Rust engine beat llama.cpp?
 
-**Status: Proposed** (spike, 2026-12-22). Follows [local-model-engine.md](local-model-engine.md), whose recommendation stands.
+**Status: Decided** (spike and owner approval, 2026-12-22): we do not write our own engine. Follows [local-model-engine.md](local-model-engine.md), whose recommendation stands.
 
 ## Verdict
 
@@ -97,7 +97,7 @@ It would also need `unsafe` code and per-processor kernels, which the workspace 
 
 ## Recommendation
 
-1. Keep the sidecar plan (#577, #578). Start it with `--cache-reuse`, after checking reply quality on a real roleplay model, and set `--cache-ram` to fit the machine.
+1. Keep the sidecar plan (#577, #578). Start it with `--cache-reuse` (now in #577; check reply quality on a real roleplay model before release), and set `--cache-ram` to fit the machine.
 2. When history no longer fits, drop a batch of old messages at once instead of a few each turn. The prompt then stays the same for many turns, which should help every backend, including KoboldCpp and hosted ones with prompt caching. Not built or measured.
 3. Keep changing lore late in the prompt where the user's settings allow it.
 4. Try `ngram-simple` for the revise feature.
