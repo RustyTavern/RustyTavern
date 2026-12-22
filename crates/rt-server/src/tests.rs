@@ -191,16 +191,18 @@ async fn local_mode_refuses_foreign_host_names() {
         )
         .await;
         assert_eq!(status, StatusCode::MISDIRECTED_REQUEST, "write via {host}");
+        // The page itself is the same public file for everyone, so it is
+        // served; only the API, which holds the data, refuses.
         let res = h
             .app
             .clone()
-            .oneshot(with_host(get("/", None), host))
+            .oneshot(with_host(get("/api/characters", None), host))
             .await
             .unwrap();
         assert_eq!(
             res.status(),
             StatusCode::MISDIRECTED_REQUEST,
-            "page via {host}"
+            "read via {host}"
         );
     }
 }

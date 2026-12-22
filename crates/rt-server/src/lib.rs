@@ -442,10 +442,6 @@ pub fn router(state: AppState) -> Router {
         .merge(api)
         .merge(inbox_api)
         .fallback(web::serve)
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            auth::local_host_guard,
-        ))
         .layer(middleware::from_fn(security_headers))
         .layer(middleware::from_fn(access_log::log))
         .with_state(state)
