@@ -9,7 +9,7 @@ use anyhow::Context;
 use rt_desktop::{Engine, Options, QuitHandle, Url};
 use rt_store::Store;
 
-use crate::{Listen, Server};
+use rt_server::serve::{Listen, Server};
 
 #[derive(Debug, clap::Args)]
 pub struct WindowArgs {

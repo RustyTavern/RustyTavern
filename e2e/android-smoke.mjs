@@ -16,6 +16,7 @@ import https from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startFakeModel } from './fake-model.mjs';
+import { adb, check, deviceLine, quietly, shell } from './lib/android.mjs';
 import { Api } from './lib/api.ts';
 import { seedStFolder } from './lib/seed.ts';
 import { freePort, until } from './lib/server.ts';
@@ -27,14 +28,6 @@ const binary = process.argv[2];
 if (!binary) {
   console.error('usage: node e2e/android-smoke.mjs <rustytavern binary built for the device>');
   process.exit(2);
-}
-
-const adb = (...args) => execFileSync('adb', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-const shell = (command) => adb('shell', command);
-
-function check(ok, what) {
-  if (!ok) throw new Error(`Failed: ${what}`);
-  console.log(`ok: ${what}`);
 }
 
 const dir = `/data/local/tmp/rt-smoke-${process.pid}`;
@@ -95,7 +88,7 @@ const tls = await untrustedHttps();
 const reversed = [fake.port, tls.port];
 let failed = false;
 try {
-  console.log(`Android ${shell('getprop ro.build.version.release')}, ${shell('getprop ro.product.cpu.abi')}, page size ${shell('getconf PAGE_SIZE')}`);
+  console.log(deviceLine());
 
   const st = join(local, 'default-user');
   seedStFolder(st, { cards: 3, chats: 2, quickReplies: false });
@@ -142,23 +135,10 @@ try {
   console.error(e);
   console.error(`--- server log ---\n${logs}`);
 } finally {
-  try {
-    kill('TERM');
-  } catch {
-    // Already gone.
-  }
-  for (const undo of [['forward', '--remove', `tcp:${port}`], ...reversed.map((p) => ['reverse', '--remove', `tcp:${p}`])]) {
-    try {
-      adb(...undo);
-    } catch {
-      // Never set up.
-    }
-  }
-  try {
-    shell(`rm -rf ${dir}`);
-  } catch {
-    // The device went away.
-  }
+  quietly(() => kill('TERM'));
+  quietly(() => adb('forward', '--remove', `tcp:${port}`));
+  for (const p of reversed) quietly(() => adb('reverse', '--remove', `tcp:${p}`));
+  quietly(() => shell(`rm -rf ${dir}`));
   rmSync(local, { recursive: true, force: true });
   tls.server.close();
   await fake.close();
