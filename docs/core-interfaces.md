@@ -112,6 +112,7 @@ Every part is its own labeled segment, so the inspector shows it without extra w
 ## 4. Guided replies and revisions (#97, #187)
 
 - `instruction`: optional text on the generate and preview bodies, at most 4,000 characters, for every kind including `swipe`. It applies once and is never a chat message.
+- The `Generation` view returns `instruction` (null when there was none), read from the job's request, so a retry from another device or after a reload asks for the same thing.
 - A revision is `kind: "swipe"` with an `instruction` and a required `base_rev`. In the queueing transaction the server checks `base_rev` (409 with the current message), then copies the shown swipe's text into `revise`.
 - Stopping a swipe before it wrote anything returns to the swipe shown before it (#565). The job records that index in `detail`.
 
@@ -175,7 +176,7 @@ One open pull request at a time per row. Rows can run side by side.
 | Chat reading | `rt-store/src/conversation/read.rs` | #181 |
 | Chat list | `rt-store/src/conversation/list.rs` | #11 |
 | Message row | the lists in section 7 | #10, #187, #192, #122 |
-| Message box | `Composer.svelte`, `chat.svelte.ts` | #555, #97, #55, #120 |
+| Message box | `Composer.svelte`, `ChatView.svelte`, `chat.svelte.ts`, `lib/chat/commands.ts` | #555, #97, #55, #120 |
 | Extensions | `rt-ext` | #190, #120, #121, #123, #125 |
 | Backends | one file per backend in `rt-gen` | #33, then #122 |
 
