@@ -72,6 +72,15 @@ The `issue-to-pr` and `ship-pr` skills in `.claude/skills/` walk through these s
 - Schema changes only through a new file in `crates/rt-store/migrations/` (the list is built from the folder). Never edit or renumber a migration that has shipped.
 - Checks that need the owner's real library, a real phone, Tailscale or a real model go in `docs/checkpoints.md`; they never block a task.
 
+## Rust skills
+
+Use them at these points only, so the cost stays worth it. The rust-cli-skills pack is written for CLI tools; apply what fits a server and ignore the rest.
+
+- `rust-hazard-audit` (anthropic-skills): PRs touching storage, sync, generation, concurrency or auth, and once on each release branch before its PR to `main`.
+- rust-cli-skills `rust-performance` and `rust-memory`: only for a measured problem.
+- rust-cli-skills `rust-filesystem`: changes to backups or the data folder.
+- Docs, UI and routine fixes: none.
+
 ## Licensing care
 
 - RustyTavern is written from scratch. Do not copy code, prompts or presets from SillyTavern, MemoryBooks, extensions or other frontends (TauriTavern, RisuAI, Agnai and others). Use their features and documented formats as inspiration only.
