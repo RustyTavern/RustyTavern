@@ -92,6 +92,7 @@ Use them at these points only, so the cost stays worth it. The rust-cli-skills p
 
 ```
 scripts/setup [--warm]                    # fresh checkout: git config, Linux libs, npm, web build (--warm: compile too)
+scripts/update [--server-only] [branch]   # fetch, checkout (fail closed), fast-forward, build web and release binary (Windows: update.ps1, update.cmd)
 scripts/preflight [--fast|--full]         # CI checks for what this branch changed
 scripts/sync-main [--base <branch>]       # merge main (or the base), renumber migration, preflight
 cargo test -p <crate>                     # one crate; the workspace takes ~8 min CPU cold
