@@ -1,0 +1,18 @@
+[package]
+name = "local-model-prototype"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-or-later"
+
+[dependencies]
+anyhow = "1"
+futures-util = "0.3"
+rt-embed = { path = "../../../crates/rt-embed" }
+rt-gen = { path = "../../../crates/rt-gen" }
+serde_json = "1"
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "process", "rt-multi-thread", "time"] }
+url = "2"
+
+# Built on its own, not as part of the RustyTavern workspace.
+[workspace]
