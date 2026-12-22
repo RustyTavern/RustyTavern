@@ -14,6 +14,12 @@ use crate::auth::CurrentUser;
 use crate::error::{ApiError, ApiResult};
 use crate::{AppState, interop};
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new().route("/api/chats/{id}/export", routing::get(chat_export))
+}
+
 #[derive(Debug, Deserialize)]
 pub struct ExportQuery {
     /// `st-jsonl` (default) or `json`.

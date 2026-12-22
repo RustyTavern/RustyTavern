@@ -1,0 +1,410 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Wire types: generation.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use ts_rs::TS;
+
+use super::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum GenerateKind {
+    New,
+    Swipe,
+    Continue,
+    Impersonate,
+    /// The chat's summary, queued with `POST /api/chats/{id}/summary/generate`
+    /// (never through `generate`). Its text is a draft for review.
+    Summary,
+}
+
+/// `POST /api/chats/{id}/generate`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct GenerateRequest {
+    pub op_id: String,
+    pub kind: GenerateKind,
+    /// The message to regenerate or continue (the head by default), or for a
+    /// new reply the character who should speak.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub target: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub connection_id: Option<i64>,
+    /// Send this prompt instead of building one (edited in the inspector).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub prompt: Option<String>,
+    /// This tab's own overrides of reply settings (`sampler.temperature`,
+    /// `max_tokens`, ...). Used for this request only, never saved.
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    #[ts(optional, type = "Record<string, unknown>")]
+    pub overrides: serde_json::Map<String, Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum GenerationStatus {
+    Queued,
+    Running,
+    Done,
+    Error,
+    Cancelled,
+    Interrupted,
+}
+
+/// A job in the generation queue.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Generation {
+    pub id: i64,
+    pub chat_id: i64,
+    pub message_id: Option<i64>,
+    pub swipe_index: Option<i64>,
+    pub connection_id: i64,
+    pub kind: GenerateKind,
+    pub status: GenerationStatus,
+    pub priority: i64,
+    pub position: f64,
+    /// The text so far. For an impersonation this is what goes into the
+    /// input box.
+    pub output: String,
+    pub error: Option<String>,
+    pub prompt_tokens: Option<i64>,
+    pub rev: i64,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
+    /// Summary jobs: the last message the draft covers, known once the job
+    /// starts. Short of the target when not every message fit the context.
+    pub summary_to: Option<i64>,
+    /// Summary jobs: messages up to the target that did not fit. Accept,
+    /// then generate again to cover them.
+    pub summary_left: Option<i64>,
+    /// Summary jobs: the summary revision the draft was written from.
+    pub summary_rev: Option<i64>,
+    /// Summary jobs: the draft left for review.
+    pub draft: Option<DraftStatus>,
+    /// Set when a reply cut off by the token limit was finished to a
+    /// sentence end.
+    #[serde(default)]
+    pub auto_finish: Option<AutoFinish>,
+    /// Catch-up jobs: how far the chunked run has come.
+    pub catch_up: Option<SummaryCatchUp>,
+}
+
+/// The short continuation that finished a cut-off reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AutoFinish {
+    /// The most tokens it could write.
+    pub budget: u32,
+    /// Pieces the backend streamed, about one token each.
+    pub tokens: u32,
+    /// `sentence`, `length`, `stop`, `other`, `cancelled` or `error`.
+    pub finish: String,
+}
+
+/// Progress of a summary catch-up, which covers a long chat in ordered
+/// chunks, each building on the text of the one before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SummaryCatchUp {
+    /// Which chunk this job is, from 1.
+    pub chunk: i64,
+    /// Messages covered by finished chunks.
+    pub done: i64,
+    /// Messages the run set out to cover.
+    pub total: i64,
+}
+
+/// Where a summary job's draft stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DraftStatus {
+    Open,
+    Accepted,
+    Discarded,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum GenerationOp {
+    Queued,
+    Started,
+    Finished,
+    Moved,
+    Interrupted,
+    /// A summary draft was edited, accepted or discarded.
+    Draft,
+}
+
+/// Payload of a `generation` sync event.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct GenerationEvent {
+    pub op: GenerationOp,
+    pub generation: Generation,
+}
+
+/// Payload of a `generation_text` sync event: text appended to the swipe
+/// being written. `offset` is the swipe's length in UTF-8 bytes before this
+/// text, so a client that missed a piece notices and refetches.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct GenerationText {
+    pub id: i64,
+    pub chat_id: i64,
+    pub message_id: Option<i64>,
+    pub swipe_index: Option<i64>,
+    pub offset: i64,
+    pub text: String,
+}
+
+/// `POST /api/generations/{id}/cancel`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CancelGeneration {
+    pub op_id: String,
+}
+
+/// `POST /api/generations/{id}/move`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct MoveGeneration {
+    pub op_id: String,
+    /// Run just before this job; leave out to move to the front.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub before: Option<i64>,
+}
+
+/// `POST /api/chats/{id}/prompt`: what a reply would send, without queuing it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PreviewRequest {
+    pub kind: GenerateKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub target: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub connection_id: Option<i64>,
+    /// Ask the backend's tokenizer for the exact count (one extra request).
+    #[serde(default)]
+    pub exact: bool,
+    /// This tab's own overrides, as for a generation.
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    #[ts(optional, type = "Record<string, unknown>")]
+    pub overrides: serde_json::Map<String, Value>,
+}
+
+/// One message of a chat backend's prompt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PromptMessage {
+    pub role: PromptRole,
+    pub content: String,
+}
+
+/// `character` is the assistant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptRole {
+    System,
+    User,
+    Character,
+}
+
+/// One labeled piece of the prompt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Segment {
+    pub source: String,
+    pub text: String,
+    pub tokens: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PromptPreview {
+    pub connection_id: i64,
+    pub backend: BackendKind,
+    pub prompt: String,
+    pub segments: Vec<Segment>,
+    /// Estimated tokens in the prompt.
+    pub tokens: u32,
+    pub exact_tokens: Option<u32>,
+    /// History messages left out to fit the context.
+    pub dropped: u32,
+    pub context_length: u32,
+    pub max_tokens: u32,
+    pub stop: Vec<String>,
+    /// The prompt as messages, for chat backends. Left out otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<PromptMessage>>", optional)]
+    pub messages: Vec<PromptMessage>,
+    /// The JSON body the backend would receive, or did. Never holds the
+    /// connection's key.
+    #[ts(type = "unknown")]
+    pub body: serde_json::Value,
+    /// Each segment against the request before this one in the chat, in
+    /// send order with removed segments where they were. Null when no
+    /// earlier request is stored.
+    pub diff: Option<Vec<SegmentDiff>>,
+    /// The generation whose request `diff` compares against.
+    pub previous_generation_id: Option<i64>,
+    /// The lore entries in this prompt and why each one fired.
+    #[serde(default)]
+    pub lore: Vec<LoreUse>,
+    /// Regex scripts stopped by their bound, on the prompt or the reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub regex_skipped: Option<Vec<RegexSkipped>>,
+    /// What the speaker's group setting kept out. Absent when they know
+    /// the whole chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub left_out: Option<LeftOut>,
+}
+
+/// What a group member's setting kept out of their prompt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct LeftOut {
+    /// The speaker.
+    pub name: String,
+    pub history: MemberHistory,
+    /// History messages they were not in the chat for.
+    pub messages: u32,
+    /// The chat summary was left out: it covers something they may not
+    /// know.
+    pub summary: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SegmentChange {
+    Same,
+    Added,
+    Removed,
+    Changed,
+}
+
+/// One segment compared with the previous request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SegmentDiff {
+    pub change: SegmentChange,
+    pub source: String,
+    /// Index into `segments`. Null for a removed segment.
+    pub index: Option<u32>,
+    /// The text before, for removed and changed segments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub previous: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub previous_tokens: Option<u32>,
+}
+
+/// `GET /api/chats/{id}/requests`: one stored request, newest first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SentSummary {
+    pub generation_id: i64,
+    pub message_id: Option<i64>,
+    pub swipe_index: Option<i64>,
+    pub kind: GenerateKind,
+    pub status: GenerationStatus,
+    pub prompt_tokens: Option<i64>,
+    /// Unix seconds.
+    pub sent_at: i64,
+}
+
+/// `GET /api/generations/{id}/request`: the request a reply sent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SentRequest {
+    pub generation_id: i64,
+    pub chat_id: i64,
+    pub message_id: Option<i64>,
+    pub swipe_index: Option<i64>,
+    pub kind: GenerateKind,
+    pub status: GenerationStatus,
+    /// Unix seconds.
+    pub sent_at: i64,
+    pub request: PromptPreview,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum LoreWhy {
+    /// A key of the entry was in the scanned messages.
+    Keyword,
+    /// The entry is always on.
+    Constant,
+    /// A key of the entry was in the text of another entry.
+    Recursion,
+}
+
+/// One lore entry that was in a prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LoreUse {
+    /// The book's name when the reply was made.
+    pub book: String,
+    /// The lorebook, for books in World Info.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub book_id: Option<i64>,
+    /// The character, for a book embedded in a card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub character_id: Option<i64>,
+    pub entry: String,
+    /// The entry's key in a lorebook, or its index in a card's book.
+    pub entry_id: String,
+    pub why: LoreWhy,
+    /// The key that matched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub key: Option<String>,
+    /// For recursion: the entry whose text held the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub via: Option<String>,
+}
+
+/// `GET /api/messages/{id}/lore?swipe=N`: the lore entries used for one
+/// swipe of a reply; the active swipe by default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct MessageLore {
+    /// False for replies made before this was recorded.
+    pub recorded: bool,
+    pub entries: Vec<LoreUse>,
+}
+
+/// One earlier version of a swipe's text or reasoning.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct MessageVersion {
+    pub id: i64,
+    pub kind: VersionKind,
+    pub content: String,
+    /// When an edit replaced it.
+    pub replaced_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum VersionKind {
+    Text,
+    Reasoning,
+}
+
+/// `GET /api/messages/{id}/versions?swipe=N`: earlier versions of one swipe,
+/// newest first; the active swipe by default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct MessageVersions {
+    pub swipe: i64,
+    pub versions: Vec<MessageVersion>,
+}
+
+/// `POST /api/messages/{id}/versions/{version}/restore`. The version
+/// becomes the swipe's text again; the text it replaces is kept as a version.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct RestoreMessageVersion {
+    pub op_id: String,
+    pub base_rev: i64,
+}
+
+#[cfg(test)]
+pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
+    crate::typescript::decls![cfg; GenerateKind, GenerateRequest, GenerationStatus, Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration, MoveGeneration, PreviewRequest, Segment, PromptMessage, PromptRole, PromptPreview, LeftOut, LoreWhy, LoreUse, MessageLore, MessageVersion, VersionKind, MessageVersions, RestoreMessageVersion, SegmentChange, SegmentDiff, SentSummary, SentRequest, DraftStatus, SummaryCatchUp, AutoFinish]
+}

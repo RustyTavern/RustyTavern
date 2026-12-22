@@ -16,6 +16,17 @@ use crate::characters::{ImportSource, import_card};
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::net;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/characters/import-url", routing::post(import_url))
+        .route("/api/sources/lookup", routing::get(lookup))
+        .route("/api/sources/suggest", routing::get(suggest))
+        .route("/api/sources/link", routing::post(link))
+        .route("/api/characters/{id}/source-matches", routing::get(matches))
+}
+
 pub(crate) fn parse(raw: &str) -> ApiResult<SourceRef> {
     SourceRef::from_url(raw).ok_or_else(|| {
         ApiError::bad_request(format!(

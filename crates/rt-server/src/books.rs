@@ -8,9 +8,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
 use rt_core::settings::Scope;
-use rt_prompt::lore::{self, BookLink, BookScope, BookSource};
+use rt_engine::books::{ChatBook, for_chat};
 use rt_store::books::{self, BookPatch, BookSummary, BookView, LinkMode, LinkView, PresetView};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
@@ -18,6 +18,48 @@ use crate::auth::CurrentUser;
 use crate::chats::op;
 use crate::error::{ApiError, ApiResult};
 use crate::interop::{self, DocKind, Document};
+
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/lorebooks", routing::get(list).post(create))
+        .route(
+            "/api/lorebooks/import",
+            routing::post(import).layer(axum::extract::DefaultBodyLimit::max(
+                rt_store::books::MAX_BOOK_BYTES,
+            )),
+        )
+        .route("/api/lorebooks/attachments", routing::get(attachments))
+        .route("/api/lorebooks/{id}/attach", routing::post(attach))
+        .route("/api/chats/{id}/lorebooks", routing::get(chat_books))
+        .route("/api/lorebooks/{id}", routing::get(get_one))
+        .route(
+            "/api/lorebooks/{id}/update",
+            routing::post(update).layer(axum::extract::DefaultBodyLimit::max(
+                rt_store::books::MAX_BOOK_BYTES,
+            )),
+        )
+        .route("/api/lorebooks/{id}/export", routing::get(export))
+        .route("/api/presets", routing::get(presets).post(create_preset))
+        .route("/api/presets/{id}/rename", routing::post(rename_preset))
+        .route("/api/presets/{id}/adopt", routing::post(adopt))
+        .route(
+            "/api/presets/import",
+            routing::post(import_preset).layer(axum::extract::DefaultBodyLimit::max(
+                rt_core::settings::MAX_VALUE_BYTES * 8,
+            )),
+        )
+        .route("/api/presets/{id}", routing::get(preset_one))
+        .route(
+            "/api/presets/{id}/edit",
+            routing::post(edit_preset).layer(axum::extract::DefaultBodyLimit::max(
+                rt_core::settings::MAX_VALUE_BYTES * 2,
+            )),
+        )
+        .route("/api/presets/{id}/section", routing::post(preset_section))
+        .route("/api/presets/{id}/export", routing::get(export_preset))
+}
 
 type User = axum::Extension<CurrentUser>;
 
@@ -128,91 +170,6 @@ pub async fn update(
         },
     )
     .await
-}
-
-/// A book as one chat sees it (PRM-09).
-#[derive(Debug, Clone, Serialize)]
-pub struct ChatBook {
-    pub id: i64,
-    pub name: String,
-    /// The priority in this chat: the narrowest attachment that sets one,
-    /// else the book's own.
-    pub priority: i64,
-    /// What brings the book in: `global`, `character:<id>`, `group:<id>`
-    /// or `chat`.
-    pub source: String,
-    /// `false` when this chat turned the book off.
-    pub active: bool,
-    #[serde(skip)]
-    pub data: String,
-}
-
-/// The books that apply to a chat, highest priority first: `globals` (the
-/// `lorebooks` setting) and the books attached to its characters, its
-/// group or the chat, with the ones the chat turned off marked inactive.
-pub fn for_chat(
-    c: &rt_store::rusqlite::Connection,
-    user_id: i64,
-    chat_id: i64,
-    globals: &[i64],
-) -> rt_store::Result<Vec<ChatBook>> {
-    let scopes = books::chat_scopes(c, user_id, chat_id)?;
-    let links: Vec<BookLink> = books::links_for_chat(c, user_id, &scopes)?
-        .iter()
-        .filter_map(|l| {
-            Some(BookLink {
-                book: l.lorebook_id,
-                scope: match l.scope {
-                    Scope::Character(id) => BookScope::Character(id),
-                    Scope::Group(id) => BookScope::Group(id),
-                    Scope::Chat(id) => BookScope::Chat(id),
-                    _ => return None,
-                },
-                on: l.mode == LinkMode::On,
-                priority: l.priority,
-            })
-        })
-        .collect();
-    let mut ids: Vec<i64> = globals.to_vec();
-    ids.extend(links.iter().map(|l| l.book));
-    ids.sort_unstable();
-    ids.dedup();
-    // Trashed and missing books drop out here.
-    let rows = books::book_rows(c, user_id, &ids)?;
-    let globals: Vec<i64> = globals
-        .iter()
-        .copied()
-        .filter(|g| rows.iter().any(|r| r.0 == *g))
-        .collect();
-    let resolved = lore::resolve_books(
-        &globals,
-        &links,
-        &|id| rows.iter().find(|r| r.0 == id).map_or(0, |r| r.2),
-        &lore::ChatScopes {
-            chat: scopes.chat_id,
-            group: scopes.group_id,
-            characters: scopes.characters,
-        },
-    );
-    Ok(resolved
-        .into_iter()
-        .filter_map(|b| {
-            let (_, name, _, data) = rows.iter().find(|r| r.0 == b.book)?;
-            Some(ChatBook {
-                id: b.book,
-                name: name.clone(),
-                priority: b.priority,
-                source: match b.source {
-                    BookSource::Global => "global".into(),
-                    BookSource::Character(id) => format!("character:{id}"),
-                    BookSource::Group(id) => format!("group:{id}"),
-                    BookSource::Chat => "chat".into(),
-                },
-                active: b.active,
-                data: data.clone(),
-            })
-        })
-        .collect())
 }
 
 /// `GET /api/chats/{id}/lorebooks`: the books this chat uses and the ones
