@@ -90,6 +90,17 @@ async fn log_len(h: &Harness) -> i64 {
         .unwrap()
 }
 
+/// A second account, not an admin. It never signs in, so it has no password.
+async fn guest(h: &Harness) -> users::User {
+    h.store
+        .write(Durability::Full, |tx| {
+            users::create(tx, "guest", None, users::Role::User)
+        })
+        .await
+        .unwrap()
+        .unwrap()
+}
+
 fn names(dir: &Path) -> BTreeSet<String> {
     std::fs::read_dir(dir)
         .unwrap()
@@ -366,7 +377,7 @@ async fn an_animated_card_keeps_every_frame() {
 #[tokio::test]
 async fn the_drop_folder_is_refused() {
     let h = harness(AuthMode::Local).await;
-    add_user(&h.store, "guest", "a long enough password").await;
+    guest(&h).await;
     let data = h.store.data_dir().to_path_buf();
     let drop = crate::drop::folder(&data, LOCAL_USER).unwrap();
     std::fs::create_dir_all(&drop).unwrap();
@@ -516,26 +527,26 @@ async fn off_and_on_and_a_new_folder_catch_up() {
 #[tokio::test]
 async fn only_an_admin_chooses_the_folder() {
     let h = harness(AuthMode::Local).await;
-    add_user(&h.store, "guest", "a long enough password").await;
-    let (_, cookie) = login(&h.app, "guest", "a long enough password").await;
-    let elsewhere = h.store.data_dir().join("elsewhere");
+    let guest = guest(&h).await;
     let go = |op: &str, folder: String| {
-        post_json(
-            "/api/card-folder/start",
-            json!({"op_id": op, "folder": folder}),
-            true,
-            cookie.as_deref(),
+        crate::card_folder::start(
+            axum::extract::State(h.state.clone()),
+            axum::Extension(crate::auth::CurrentUser(guest.clone())),
+            axum::http::HeaderMap::new(),
+            axum::Json(crate::card_folder::StartBody {
+                op_id: op.into(),
+                folder,
+            }),
         )
     };
-    let (s, _, j) = send(
-        &h.app,
-        go("op-cf-gst1", elsewhere.to_string_lossy().into_owned()),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN, "{j}");
-    assert_eq!(j["details"]["variant"], "card_folder");
-    let (s, _, st) = send(&h.app, go("op-cf-gst2", String::new())).await;
-    assert_eq!(s, StatusCode::OK, "{st}");
+    let elsewhere = h.store.data_dir().join("elsewhere");
+    let refused = go("op-cf-gst1", elsewhere.to_string_lossy().into_owned())
+        .await
+        .unwrap_err();
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert_eq!(refused.details.unwrap()["variant"], "card_folder");
+    assert!(!elsewhere.exists());
+    let st = go("op-cf-gst2", String::new()).await.unwrap().0;
     let own = h.store.data_dir().join("guest").join("characters");
     assert_eq!(st["folder"], json!(own.to_string_lossy()));
     // Nobody else's cards are in it.
