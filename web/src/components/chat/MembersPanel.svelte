@@ -7,11 +7,12 @@
   import { modal } from '../../lib/ui/modal.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
-  import type { Member } from '../../lib/api/types';
+  import type { Member, MemberHistory } from '../../lib/api/types';
   import type { ChatState } from '../../lib/chat/chat.svelte';
   import type { CharacterPick } from '../../lib/chat/characters';
   import { t } from '../../lib/i18n/index.svelte';
   import CharacterPicker from '../CharacterPicker.svelte';
+  import Select from '../ui/Select.svelte';
 
   let { chat, onclose }: { chat: ChatState; onclose: () => void } = $props();
 
@@ -22,6 +23,11 @@
     { value: 'manual', label: 'chat.members.order.manual', hint: 'chat.members.order.manualHint' },
   ] as const;
   const orderHint = $derived(ORDERS.find((o) => o.value === order)?.hint);
+  const HISTORIES = [
+    { value: 'all', label: 'chat.members.history.all' },
+    { value: 'present', label: 'chat.members.history.present' },
+    { value: 'summary', label: 'chat.members.history.summary' },
+  ] as const satisfies readonly { value: MemberHistory; label: string }[];
 
   let adding = $state(false);
   let busy = $state(false);
@@ -115,6 +121,14 @@
                     if (Number.isFinite(v) && v >= 0 && v <= 100) void run(() => chat.member('update', m.character_id, { talk_weight: v }));
                   }} />
               </label>
+              {#if chat.kind === 'group'}
+                <span class="knows" title={t('chat.members.knowsHint')}>
+                  {t('chat.members.knows')}
+                  <Select value={m.history} disabled={busy} label={t('chat.members.knowsLabel', { name: m.name })} testid="knows-{m.character_id}"
+                    options={HISTORIES.map((h) => ({ value: h.value, label: t(h.label) }))}
+                    onchange={(v) => run(() => chat.member('update', m.character_id, { history: v as MemberHistory }))} />
+                </span>
+              {/if}
             </div>
           {/if}
         </li>
@@ -165,7 +179,7 @@
   .top, .opts, .orders { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .spacer { flex: 1; }
   .opts { font-size: 13px; }
-  .opts label, .orders label { display: flex; gap: 4px; align-items: center; }
+  .opts label, .orders label, .knows { display: flex; gap: 4px; align-items: center; }
   .weight input { width: 64px; }
   .tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--bg); }
   .small { font-size: 12px; margin: 0; }

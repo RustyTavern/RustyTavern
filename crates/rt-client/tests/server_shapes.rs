@@ -42,6 +42,7 @@ fn message() -> MessageView {
         siblings: 2,
         sibling_index: 0,
         lore_count: Some(1),
+        version_count: Some(2),
     }
 }
 
@@ -66,6 +67,24 @@ fn lore_use_parses() {
     assert_eq!(client.entries[0].book_id, Some(4));
     let m: api::Message = round_trip(&message());
     assert_eq!(m.lore_count, Some(1));
+    assert_eq!(m.version_count, Some(2));
+}
+
+#[test]
+fn message_versions_parse() {
+    use rt_store::message_versions::{SwipeVersions, Version};
+    let server = SwipeVersions {
+        swipe: 1,
+        versions: vec![Version {
+            id: 3,
+            kind: "reasoning".into(),
+            content: "old".into(),
+            replaced_at: 50,
+        }],
+    };
+    let client: api::MessageVersions = round_trip(&server);
+    assert_eq!(client.versions[0].kind, api::VersionKind::Reasoning);
+    assert_eq!(client.swipe, 1);
 }
 
 #[test]
@@ -91,6 +110,7 @@ fn message_and_chat_views_parse() {
             muted: false,
             include_card: true,
             talk_weight: 1.0,
+            history: rt_core::knowledge::History::Summary,
             joined_at_message_id: None,
             left_at_message_id: None,
         }],
@@ -100,6 +120,7 @@ fn message_and_chat_views_parse() {
     let v: api::ChatView = round_trip(&view);
     assert!(v.has_more);
     assert_eq!(v.members[0].name, "Ava");
+    assert_eq!(v.members[0].history, api::MemberHistory::Summary);
     let s: api::ChatSummary = round_trip(&ChatSummary {
         id: 1,
         kind: "group".into(),

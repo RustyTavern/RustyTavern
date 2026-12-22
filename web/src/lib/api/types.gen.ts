@@ -248,7 +248,13 @@ current_version_id: number | null, name: string, position: number, muted: boolea
 /**
  * Card text goes into the prompt even when this member is not speaking.
  */
-include_card: boolean, joined_at_message_id: number | null, left_at_message_id: number | null, };
+include_card: boolean, 
+/**
+ * What this member knows of the chat when they speak.
+ */
+history: MemberHistory, joined_at_message_id: number | null, left_at_message_id: number | null, };
+
+export type MemberHistory = "all" | "present" | "summary";
 
 export type AuthorKind = "user" | "character" | "system" | "narrator";
 
@@ -267,7 +273,12 @@ siblings: number, sibling_index: number,
  * Lore entries in the prompt of the active swipe. Absent when that was
  * not recorded (older replies, hand-written messages).
  */
-lore_count?: number, };
+lore_count?: number, 
+/**
+ * Earlier versions of the active swipe kept by edits. Absent when it
+ * was never edited.
+ */
+version_count?: number, };
 
 export type ChatView = { id: number, kind: ChatKind, group_id: number | null, title: string, rev: number, head_message_id: number | null, created_at: number, updated_at: number, members: Array<Member>, messages: Array<Message>, 
 /**
@@ -331,7 +342,7 @@ export type MemberOp = { op_id: string,
 /**
  * The chat's revision.
  */
-base_rev: number, character_id: number, muted?: boolean, talk_weight?: number, include_card?: boolean, position?: number, };
+base_rev: number, character_id: number, muted?: boolean, talk_weight?: number, include_card?: boolean, position?: number, history?: MemberHistory, };
 
 export type Rev = { rev: number, };
 
@@ -689,7 +700,27 @@ lore: Array<LoreUse>,
 /**
  * Regex scripts stopped by their bound, on the prompt or the reply.
  */
-regex_skipped?: Array<RegexSkipped>, };
+regex_skipped?: Array<RegexSkipped>, 
+/**
+ * What the speaker's group setting kept out. Absent when they know
+ * the whole chat.
+ */
+left_out?: LeftOut, };
+
+export type LeftOut = { 
+/**
+ * The speaker.
+ */
+name: string, history: MemberHistory, 
+/**
+ * History messages they were not in the chat for.
+ */
+messages: number, 
+/**
+ * The chat summary was left out: it covers something they may not
+ * know.
+ */
+summary: boolean, };
 
 export type LoreWhy = "keyword" | "constant" | "recursion";
 
@@ -724,6 +755,18 @@ export type MessageLore = {
  * False for replies made before this was recorded.
  */
 recorded: boolean, entries: Array<LoreUse>, };
+
+export type MessageVersion = { id: number, kind: VersionKind, content: string, 
+/**
+ * When an edit replaced it.
+ */
+replaced_at: number, };
+
+export type VersionKind = "text" | "reasoning";
+
+export type MessageVersions = { swipe: number, versions: Array<MessageVersion>, };
+
+export type RestoreMessageVersion = { op_id: string, base_rev: number, };
 
 export type SegmentChange = "same" | "added" | "removed" | "changed";
 

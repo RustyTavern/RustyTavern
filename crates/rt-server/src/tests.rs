@@ -1151,6 +1151,7 @@ mod inbox;
 mod interop;
 mod jsonl;
 mod library;
+mod message_versions;
 mod presets;
 mod quick_replies;
 mod regex_scripts;

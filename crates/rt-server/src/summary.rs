@@ -626,6 +626,7 @@ pub(crate) async fn prepare(state: &AppState, g: &GenView) -> ApiResult<Job> {
             left: left as i64,
             rev: pending.base_rev,
         }),
+        left_out: None,
     })
 }
 

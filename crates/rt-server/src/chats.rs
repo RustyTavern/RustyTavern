@@ -540,6 +540,58 @@ pub async fn edit(
 }
 
 #[derive(Debug, Deserialize)]
+pub struct VersionsQuery {
+    /// The swipe to look at; the active one by default.
+    pub swipe: Option<i64>,
+}
+
+/// `GET /api/messages/{id}/versions?swipe=`: earlier versions of a swipe's
+/// text and reasoning, newest first.
+pub async fn versions(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    Query(q): Query<VersionsQuery>,
+) -> ApiResult<Json<rt_store::message_versions::SwipeVersions>> {
+    Ok(Json(
+        state
+            .store
+            .read(move |c| rt_store::message_versions::for_swipe(c, user.id, id, q.swipe))
+            .await?,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RestoreVersionBody {
+    pub op_id: String,
+    pub base_rev: i64,
+}
+
+/// `POST /api/messages/{id}/versions/{version}/restore`
+pub async fn restore_version(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path((id, version)): Path<(i64, i64)>,
+    headers: HeaderMap,
+    Json(b): Json<RestoreVersionBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("message/{id}/restore-version"),
+        move |tx| {
+            let changed = rt_store::message_versions::restore(tx, uid, id, version, b.base_rev)?;
+            let rev = changed.message.rev;
+            Ok((changed, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
 pub struct SwipeBody {
     pub op_id: String,
     pub base_rev: i64,
@@ -830,6 +882,8 @@ pub struct MemberBody {
     pub talk_weight: Option<f64>,
     pub include_card: Option<bool>,
     pub position: Option<i64>,
+    /// What the member knows of the chat (GRP-07).
+    pub history: Option<rt_core::knowledge::History>,
 }
 
 /// `POST /api/chats/{id}/members`: add a character. A solo chat becomes a
@@ -922,7 +976,7 @@ pub async fn pin_member(
 }
 
 /// `POST /api/chats/{id}/members/update`: mute, talk frequency, card in
-/// the prompt when not speaking, order.
+/// the prompt when not speaking, order, what they know of the chat.
 pub async fn update_member(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): User,
@@ -949,6 +1003,7 @@ pub async fn update_member(
                     talk_weight: b.talk_weight,
                     include_card: b.include_card,
                     position: b.position,
+                    history: b.history,
                 },
             )?;
             Ok((Rev { rev }, Some(rev)))

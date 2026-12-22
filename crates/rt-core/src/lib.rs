@@ -10,6 +10,7 @@ pub mod card;
 pub mod card_diff;
 pub mod error_code;
 pub mod group;
+pub mod knowledge;
 pub mod net;
 pub mod png;
 pub mod preset;
