@@ -13,10 +13,10 @@
 
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import http from 'node:http';
-import https from 'node:https';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import tls from 'node:tls';
 import { startFakeModel } from './fake-model.mjs';
 import { adb, check, deviceLine, quietly, shell } from './lib/android.mjs';
 import { Api } from './lib/api.ts';
@@ -52,14 +52,13 @@ async function httpsFront(target) {
   openssl('req', '-newkey', 'rsa:2048', '-nodes', '-keyout', at('leaf.key'), '-out', at('leaf.csr'), '-subj', '/CN=model');
   writeFileSync(at('leaf.ext'), `subjectAltName=IP:${HOST}\nbasicConstraints=CA:FALSE\n`);
   openssl('x509', '-req', '-in', at('leaf.csr'), '-CA', at('ca.pem'), '-CAkey', at('ca.key'), '-CAcreateserial', '-days', '2', '-extfile', at('leaf.ext'), '-out', at('leaf.pem'));
-  const server = https.createServer({ key: readFileSync(at('leaf.key')), cert: readFileSync(at('leaf.pem')) }, (req, res) => {
-    const out = http.request(`${target}${req.url}`, { method: req.method, headers: req.headers }, (back) => {
-      res.writeHead(back.statusCode, back.headers);
-      back.pipe(res);
-    });
-    out.on('error', () => res.destroy());
-    res.on('close', () => out.destroy());
-    req.pipe(out);
+  // Passes bytes through to one fixed port, so no request can choose where it goes.
+  const { port: modelPort } = new URL(target);
+  const server = tls.createServer({ key: readFileSync(at('leaf.key')), cert: readFileSync(at('leaf.pem')) }, (phone) => {
+    const model = net.connect(Number(modelPort), '127.0.0.1');
+    phone.on('error', () => model.destroy()).on('close', () => model.destroy());
+    model.on('error', () => phone.destroy()).on('close', () => phone.end());
+    phone.pipe(model).pipe(phone);
   });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   // Android names these files after OpenSSL's old subject hash.
