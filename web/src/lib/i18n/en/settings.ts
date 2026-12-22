@@ -168,6 +168,8 @@ export const settings = {
       contextValue: '{count} tokens',
       address: 'Address',
       noStreaming: 'This server does not stream: replies appear when they are complete.',
+      novelaiSummaries:
+        'Automatic summaries stay off for NovelAI, which asks that a person starts each request. Press Summarize to update a summary, or pick another connection for summaries in the summary settings.',
       notSaved: 'It is not saved yet. Add it to use it for replies.',
       chatStyle:
         'Use chat completions. Most hosted models (OpenRouter, OpenAI) are made for chat; text completion gives full control of the prompt format.',

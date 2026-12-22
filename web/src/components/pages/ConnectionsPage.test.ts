@@ -80,6 +80,16 @@ describe('adding a connection', () => {
     expect(posts.map((p) => p.path)).toEqual(['/api/connections/probe']);
   });
 
+  it('warns that automatic summaries stay off for NovelAI, and only for NovelAI', async () => {
+    await check();
+    expect(dialog()!.textContent).not.toContain('Automatic summaries');
+    button('Cancel')!.click();
+    await tick();
+    probeAnswer = async () => ({ base_url: 'https://text.novelai.net', caps: { ...found.caps, kind: 'novelai', model: 'glm-4-6' } });
+    await check('https://text.novelai.net');
+    expect(dialog()!.textContent).toContain('Automatic summaries stay off for NovelAI');
+  });
+
   it('adds with the optional name, uses it for replies and closes', async () => {
     await check();
     const name = dialog()!.querySelector<HTMLInputElement>('input:not([type])')!;

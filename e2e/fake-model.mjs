@@ -11,6 +11,7 @@
 //                   /v1/chat/completions (SSE)
 //   --kind horde    AI Horde: models, workers, submit, status and cancel;
 //                   the reply is done after three status requests
+//   --kind novelai  NovelAI: /oa/v1/models and /oa/v1/chat/completions
 //
 // Run it by hand:
 //
@@ -33,7 +34,7 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
 
 /**
  * @typedef {object} FakeModelOptions
- * @property {'kobold' | 'openai' | 'horde'} [kind]
+ * @property {'kobold' | 'openai' | 'horde' | 'novelai'} [kind]
  * @property {number} [port] 0 picks a free port.
  * @property {string} [reply] Text streamed back, one word at a time.
  * @property {number} [delayMs] Wait before each token.
@@ -206,7 +207,12 @@ export async function startFakeModel(options = {}) {
     return json(res, { done: !left, faulted: false, is_possible: true, queue_position: left, wait_time: left * 2, generations });
   }
 
-  const routes = { kobold, openai, horde }[kind];
+  const novelai = {
+    'GET /oa/v1/models': (_req, res) => json(res, { object: 'list', data: [{ id: 'glm-4-6', object: 'model', owned_by: 'novelai' }] }),
+    'POST /oa/v1/chat/completions': openai['POST /v1/chat/completions'],
+  };
+
+  const routes = { kobold, openai, horde, novelai }[kind];
 
   const server = http.createServer((req, res) => {
     const path = (req.url ?? '/').split('?')[0];
@@ -246,8 +252,8 @@ function arg(name, fallback) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const kind = arg('kind', 'kobold');
-  if (kind !== 'kobold' && kind !== 'openai' && kind !== 'horde') {
-    console.error(`Unknown --kind ${kind}. Use kobold, openai or horde.`);
+  if (kind !== 'kobold' && kind !== 'openai' && kind !== 'horde' && kind !== 'novelai') {
+    console.error(`Unknown --kind ${kind}. Use kobold, openai, horde or novelai.`);
     process.exit(2);
   }
   const fake = await startFakeModel({
