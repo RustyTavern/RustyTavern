@@ -1,6 +1,6 @@
 # Core interfaces and code ownership
 
-**Status: Proposed.** Not final until the owner approves it. It fixes the shapes that several 0.3 issues share, so each issue can be built without waiting for the others. The order of work is in [#568](https://github.com/RustyTavern/RustyTavern/issues/568).
+**Status: approved by the owner (2026-12-22).** It fixes the shapes that several 0.3 issues share, so each issue can be built without waiting for the others. The order of work is in [#568](https://github.com/RustyTavern/RustyTavern/issues/568).
 
 ## Why
 
