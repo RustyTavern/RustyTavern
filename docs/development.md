@@ -8,7 +8,7 @@ Checks that only make sense on a real library (2,000+ cards, years of chats) are
 
 `scripts/setup` does everything in this section on Linux and is safe to rerun (`--warm` also compiles the workspace so the first check is incremental). By hand:
 
-You need Rust stable (`rust-toolchain.toml`), Node.js 22 and, on Linux, the desktop window libraries:
+You need Rust stable (`rust-toolchain.toml`), Node.js 24 (`.nvmrc`) and, on Linux, the desktop window libraries:
 
 ```
 sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev

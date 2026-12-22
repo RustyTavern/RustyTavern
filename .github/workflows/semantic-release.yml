@@ -48,7 +48,7 @@ jobs:
           git checkout -q -B main FETCH_HEAD
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: scripts/release/package-lock.json
       # No install scripts: this job can ask for the app's token.
