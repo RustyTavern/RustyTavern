@@ -57,7 +57,8 @@ jobs:
       # The app has no private key; it trusts this workflow file on main.
       - name: Release app token
         id: app
-        if: vars.RELEASE_APP_CLIENT_ID != '' && !inputs.dry_run
+        # A dry run asks too, so the setup can be checked without releasing.
+        if: vars.RELEASE_APP_CLIENT_ID != ''
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
