@@ -2,7 +2,7 @@
 
 Releases are cut by hand with one workflow. Never bump versions or push tags yourself.
 
-1. Actions, **Cut release**, Run workflow on `main`. Tick *dry run* to only see the next version and its notes.
+1. Check that the latest CI run on `main` passed, `test (macos-latest)` included: macOS is tested only after a merge, so nothing else stops a macOS break. Then Actions, **Cut release**, Run workflow on `main`. Tick *dry run* to only see the next version and its notes.
 2. [semantic-release](https://semantic-release.org/) reads the commits since the last tag: `feat` or a breaking change bumps the minor (before 1.0), `fix`, `perf` and `revert` the patch. Other types alone release nothing. Commits that are not Conventional Commits are ignored.
 3. It commits the version (`Cargo.toml`, the Servo crate, `web`, `e2e`, the lock files) and `CHANGELOG.md` on top of `main`, tags that commit `vX.Y.Z`, pushes `release/vX.Y.Z` and starts the **Release** workflow on the tag. Anything written under `Unreleased` in `CHANGELOG.md` goes first in the new section, followed by one line per merged pull request and per breaking change.
 4. Merge the pull request from `release/vX.Y.Z` into `main` with a **merge commit**, never squash. With the release app set up it opens and merges itself; without it, the run summary links to it. The next release refuses to start until it is merged.
