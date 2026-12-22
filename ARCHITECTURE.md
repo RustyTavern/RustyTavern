@@ -512,11 +512,13 @@ crates/
   rt-memory/     memory books, jobs, catch-up, consolidation, trackers
   rt-tags/       vocabulary, rules, suggestion pipeline
   rt-embed/      built-in embedding model, vector cache
+  rt-android/    the server as a library inside the Android app
   rt-http/       the HTTP client builder every outgoing request starts from
   rt-library/    sources, watchers, inbox, drop folder, versions, archive, thumbnails
   rt-ext/        WASM extension host, capability checks, MCP client
   rt-interop/    SillyTavern import/export, JSONL destination, st-compat layer
 web/             Svelte app (PWA)
+android/         the Android app around rt-android
 sdk/             @rustytavern/sdk (TS types), wit/ interfaces
 docs/
 ```

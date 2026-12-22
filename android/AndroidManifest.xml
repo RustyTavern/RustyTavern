@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Versions and the application id are set by scripts/build-apk. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.rustytavern">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!-- allowBackup: Android's cloud backup takes 25 MB per app, so it would
+         keep a broken part of the data. hasFragileUserData: uninstalling asks
+         whether to keep the chats. -->
+    <application
+        android:allowBackup="false"
+        android:hasFragileUserData="true"
+        android:extractNativeLibs="false"
+        android:icon="@mipmap/icon"
+        android:label="@string/app_name"
+        android:theme="@style/App">
+
+        <activity
+            android:name="io.github.rustytavern.MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name="io.github.rustytavern.ServerService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Runs the user's own chat server on the phone, started and stopped by the user, so replies finish while the screen is off." />
+        </service>
+    </application>
+</manifest>

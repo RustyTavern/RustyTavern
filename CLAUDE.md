@@ -127,7 +127,7 @@ The server embeds `web/dist`, so build the web client first. Required checks: `f
 | What SillyTavern data carries over | `docs/interop.md` |
 | Owner's milestone checks | `docs/checkpoints.md` |
 | Desktop window, Servo | `docs/desktop.md` |
-| Server on Android | `docs/android.md` |
+| Android app, server on Android | `docs/android.md` |
 | Docker, HTTPS, releasing | `docs/docker.md`, `docs/https.md`, `docs/releasing.md` |
 
 ## Reference material on the owner's machine

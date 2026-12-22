@@ -4175,6 +4175,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rt-android"
+version = "0.1.1"
+dependencies = [
+ "anyhow",
+ "jni 0.22.5",
+ "reqwest",
+ "rt-gen",
+ "rt-http",
+ "rt-server",
+ "rt-store",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "rt-client"
 version = "0.1.1"
 dependencies = [
@@ -4258,6 +4275,7 @@ name = "rt-http"
 version = "0.1.1"
 dependencies = [
  "reqwest",
+ "rustls",
  "webpki-root-certs",
 ]
 

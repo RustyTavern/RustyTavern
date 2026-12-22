@@ -12,6 +12,7 @@ publish.workspace = true
 reqwest.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
+rustls.workspace = true
 webpki-root-certs = "1"
 
 [lints]

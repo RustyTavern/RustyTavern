@@ -56,6 +56,8 @@ const DEFAULT_NOTE_DEPTH: u64 = 4;
 pub struct Engine {
     wake: Notify,
     running: Mutex<HashMap<i64, Running>>,
+    /// Follows whether `running` is empty.
+    busy: watch::Sender<bool>,
 }
 
 struct Running {
@@ -97,6 +99,24 @@ impl Engine {
     /// True while any generation runs here; background jobs wait for it.
     pub fn busy(&self) -> bool {
         !self.running.lock().unwrap().is_empty()
+    }
+
+    /// Follows [`Engine::busy`].
+    pub fn watch_busy(&self) -> watch::Receiver<bool> {
+        self.busy.subscribe()
+    }
+
+    // Both publish under the lock, so the last value sent is the true one.
+    fn began(&self, id: i64, job: Running) {
+        let mut running = self.running.lock().unwrap();
+        running.insert(id, job);
+        self.busy.send_replace(true);
+    }
+
+    fn ended(&self, id: i64) {
+        let mut running = self.running.lock().unwrap();
+        running.remove(&id);
+        self.busy.send_replace(!running.is_empty());
     }
 
     /// Asks one running job on the connection with a lower priority than
@@ -195,7 +215,7 @@ async fn dispatch(state: &AppState) -> ApiResult<()> {
             continue;
         }
         let (tx, rx) = watch::channel(Stop::No);
-        state.engine.running.lock().unwrap().insert(
+        state.engine.began(
             g.id,
             Running {
                 connection_id: g.connection_id,
@@ -209,7 +229,7 @@ async fn dispatch(state: &AppState) -> ApiResult<()> {
             let (id, user, chat) = (g.id, g.user_id, g.chat_id);
             let reply = g.kind != GenKind::Summary;
             run(&st, g, rx).await;
-            st.engine.running.lock().unwrap().remove(&id);
+            st.engine.ended(id);
             st.events.notify(user);
             st.engine.wake();
             // New messages may make the chat's summary due (MEM-03).

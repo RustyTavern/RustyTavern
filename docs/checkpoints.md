@@ -71,9 +71,10 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 
 ## Server on Android
 
-Setup is in [android.md](android.md), "Try it on a phone with Termux". Use a scratch data folder and a KoboldCpp or Ollama connection.
+Install the app as in [android.md](android.md), "Install a test build", and add a KoboldCpp or Ollama connection.
 
-- [ ] The server starts on the phone and Chrome opens `http://127.0.0.1:8800`.
+- [ ] The app installs and opens, and **Open RustyTavern** shows the web client in Chrome.
+- [ ] After **Allow running with the screen off**, the button is gone.
 - [ ] Send a message, lock the screen at once, wait until the model has finished, unlock: the whole reply is there. Do it unplugged.
 - [ ] The same with the phone left locked and still for an hour before unlocking: the server still answers.
 - [ ] A Chub card imports by link (HTTPS works on the phone).
