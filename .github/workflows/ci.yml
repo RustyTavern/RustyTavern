@@ -397,7 +397,11 @@ jobs:
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           image="system-images;android-34;default;x86_64"
           (yes || true) | "$tools/sdkmanager" --install emulator platform-tools "$image" > /dev/null
+          # avdmanager and the emulator can disagree on the default folder.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$tools/avdmanager" create avd -n rt -k "$image"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -qx rt
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           nohup "$ANDROID_HOME/emulator/emulator" -avd rt -no-window -no-audio -no-boot-anim -no-snapshot \
             -gpu swiftshader_indirect > /tmp/emulator.log 2>&1 &
