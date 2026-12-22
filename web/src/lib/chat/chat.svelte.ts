@@ -145,6 +145,11 @@ export class ChatState {
     this.kind = v.kind === 'group' ? 'group' : 'solo';
     this.groupId = v.group_id ?? null;
     if (mode === 'replace') {
+      // A reload can return the stored copy of a sent message before the stream
+      // event does, and the event is then dropped as stale (its rev is already
+      // known). Settle pending sends here too, or the message shows twice.
+      const had = new Set(this.messages.map((m) => m.id));
+      for (const m of v.messages) if (!had.has(m.id)) this.settlePending(m);
       this.messages = v.messages;
       this.hasMore = v.has_more;
     } else {
