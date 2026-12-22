@@ -25,7 +25,7 @@ INFO also listening on: http://172.28.80.1:8800 (vEthernet (WSL), inside this co
 To log every request, set `RUST_LOG` before starting:
 
 ```powershell
-$env:RUST_LOG = "info,rt_server=debug"
+$env:RUST_LOG = "info,rt_server=debug,rt_engine=debug"
 ```
 
 Each request is then logged with its address, path, status and time. Query strings are left out, and the pairing code never reaches the server (it is in the part of the link browsers do not send).

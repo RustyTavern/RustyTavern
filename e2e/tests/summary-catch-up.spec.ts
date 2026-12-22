@@ -16,7 +16,7 @@ let model: FakeModel;
 
 test.beforeAll(async () => {
   env = await seededServer('summary-catch-up', { cards: 1, chats: 0, quickReplies: false });
-  model = await startFakeModel({ kind: 'kobold', reply: 'The road went on and on for them.', delayMs: 40 });
+  model = await startFakeModel({ kind: 'kobold', reply: 'The road went on and on for them.', delayMs: 150 });
   const conn = await env.api.addConnection(model.url);
   await env.api.setUserSetting('connection', conn.id ?? conn.connection?.id);
   // A small context, so the chat takes several requests.

@@ -27,6 +27,7 @@ use std::cell::{Cell, RefCell};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 
 use euclid::Scale;
 use servo::{
@@ -120,8 +121,10 @@ fn main() {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                // Servo warns about its own memory profiler on every clean exit.
+                tracing_subscriber::EnvFilter::new("warn,profile_traits::mem=error")
+            }),
         )
         .init();
 
@@ -156,9 +159,7 @@ fn main() {
         send(&format!("failed the window event loop stopped: {e}"));
         app.failed = true;
     }
-    // Servo's worker threads hold references to the shell; exiting here is
-    // quicker than tearing them down one by one, and nothing is left to save
-    // (the server owns all data).
+    // `App::exiting` has already stopped Servo's threads.
     std::process::exit(if app.failed { 1 } else { 0 });
 }
 
@@ -290,6 +291,20 @@ fn theme_of(theme: winit::window::Theme) -> Theme {
     }
 }
 
+/// How long Servo gets to stop. Less than the three seconds the desktop shell
+/// waits before it kills this program.
+const SHUTDOWN_LIMIT: Duration = Duration::from_millis(2500);
+
+/// Ends the process if Servo's shutdown hangs, so a stuck page cannot leave
+/// an invisible program behind.
+fn exit_if_shutdown_hangs(code: i32) {
+    std::thread::spawn(move || {
+        std::thread::sleep(SHUTDOWN_LIMIT);
+        tracing::warn!("Servo did not stop in time; exiting anyway");
+        std::process::exit(code);
+    });
+}
+
 impl ApplicationHandler<Wake> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.shell.is_some() || self.failed {
@@ -325,6 +340,24 @@ impl ApplicationHandler<Wake> for App {
         }
     }
 
+    /// Stops Servo while the window and its display connection still exist.
+    /// Servo writes its cookies (the sign-in) only when it shuts down, and
+    /// exiting with its script threads running crashes in the JavaScript
+    /// engine's cleanup on Linux.
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        let Some(shell) = self.shell.take() else {
+            return;
+        };
+        exit_if_shutdown_hangs(if self.failed { 1 } else { 0 });
+        shell.window.set_visible(false);
+        // Webviews and the shell hold each other; letting go of the webviews
+        // breaks the cycle, so dropping the shell drops Servo, which waits
+        // for its threads.
+        let webviews = (shell.main.take(), shell.popups.take());
+        drop(webviews);
+        drop(shell);
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(shell) = self.shell.clone() else {
             return;
@@ -346,10 +379,12 @@ impl ApplicationHandler<Wake> for App {
     }
 }
 
+// Fields drop in this order: Servo draws through `ctx` until it has stopped,
+// and `ctx` draws into `window`.
 struct Shell {
-    window: Window,
     servo: Servo,
     ctx: Rc<WindowRenderingContext>,
+    window: Window,
     app_url: Url,
     title: String,
     main: RefCell<Option<WebView>>,
