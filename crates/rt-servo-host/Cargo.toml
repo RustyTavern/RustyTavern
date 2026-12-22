@@ -21,6 +21,8 @@ path = "src/main.rs"
 # are deliberate (ARCHITECTURE.md section 14, risks).
 servo = "=0.9.0"
 euclid = "0.22"
+# For rt-desktop's icon.rs, which src/main.rs includes by path.
+image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = "0.18"
 open = "5"
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws-lc-rs"] }
