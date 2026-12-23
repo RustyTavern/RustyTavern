@@ -38,7 +38,7 @@ export function problems(git, root, branch) {
     const version = currentVersion(root);
     if (`v${version}` !== tag) {
       found.push(
-        `${branch} is already at ${version} but the last tag is ${tag}. If v${version} was cut and merged, finish it: re-run the failed jobs of its Cut release run.`,
+        `${branch} is already at ${version} but the last tag is ${tag}. If v${version} was cut and merged, finish it: re-run the failed jobs of the Cut release run that published it.`,
       );
     }
   }
