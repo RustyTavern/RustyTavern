@@ -393,6 +393,7 @@ These go in CI as benchmarks. Following TauriTavern's method, CI counts work (al
 - Settings saves send only changed keys.
 - Generation tokens reach disk within 250 ms.
 - Opening a chat with 5,000 messages loads only the last page; older messages page in on scroll.
+- Extension message renderers only work on messages in view: scrolling a 2,000 message chat keeps at most 60 mounted, never mounts rows that only fly by, and moves what the user reads by at most 2 px (`e2e/tests/message-renderer.spec.ts`).
 - Server idle memory under 100 MB with the full library indexed. Desktop window with 10 chat tabs open: under 300 MB for the whole app (to be measured against Firefox with 10 ST tabs as the baseline).
 
 ## 13. Frontend and connections

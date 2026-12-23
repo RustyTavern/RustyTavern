@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// What running extensions added to the app: panels, message actions and
-// slash commands. Small on purpose, because the chat reads it on every
+// What running extensions added to the app: panels, message renderers and
+// actions, slash commands. Small on purpose, because the chat reads it on every
 // start; the host that fills it loads only when an extension is on.
 
 import type { IconName } from '../../components/ui/Icon.svelte';
@@ -28,6 +28,11 @@ export interface Action extends Owner {
   icon: IconName;
 }
 
+/** Draws something under messages; `rows.svelte.ts` has what is in view. */
+export interface Renderer extends Owner {
+  id: string;
+}
+
 export interface Command extends Owner, CommandSpec {}
 
 /** `reload`: a full access extension that was turned off or updated still runs until the page is loaded again. */
@@ -37,6 +42,7 @@ type Run = (extension: string, target: string, data: Record<string, unknown>) =>
 
 class Registry {
   panels = $state.raw<Panel[]>([]);
+  renderers = $state.raw<Renderer[]>([]);
   actions = $state.raw<Action[]>([]);
   commands = $state.raw<Command[]>([]);
   status = $state.raw<Record<string, Status>>({});
@@ -58,6 +64,7 @@ class Registry {
   clear(extension: string): void {
     const others = (x: Owner) => x.extension !== extension;
     this.panels = this.panels.filter(others);
+    this.renderers = this.renderers.filter(others);
     this.actions = this.actions.filter(others);
     this.commands = this.commands.filter(others);
   }
