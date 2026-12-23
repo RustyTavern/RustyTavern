@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The extension catalog and installing from an address, against a site on
+//! this machine: only what was reviewed or shown gets installed, checks
+//! only notify, and an update that needs more waits for each user.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use rt_ext::catalog::sha256;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::ext_catalog::{Catalog, watch_once};
+
+/// A site whose files a test can change; also counts what was asked for.
+#[derive(Clone, Default)]
+struct Site {
+    files: Arc<Mutex<BTreeMap<String, String>>>,
+    asked: Arc<Mutex<Vec<String>>>,
+    url: String,
+}
+
+impl Site {
+    async fn start() -> Site {
+        let mut site = Site::default();
+        let (files, asked) = (site.files.clone(), site.asked.clone());
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+            let path = uri.path().to_string();
+            asked.lock().unwrap().push(path.clone());
+            let file = files.lock().unwrap().get(&path).cloned();
+            async move { file.ok_or(StatusCode::NOT_FOUND) }
+        });
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        site.url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        site
+    }
+
+    fn put(&self, path: &str, text: impl ToString) {
+        let text = text.to_string();
+        self.files.lock().unwrap().insert(path.into(), text);
+    }
+
+    fn remove(&self, path: &str) {
+        self.files.lock().unwrap().remove(path);
+    }
+
+    fn asked(&self, path: &str) -> usize {
+        let asked = self.asked.lock().unwrap();
+        asked.iter().filter(|p| *p == path).count()
+    }
+
+    /// Lists `notes` at this version in the catalog, with its module.
+    fn list(&self, version: &str, code: &str, permissions: &[&str]) {
+        self.put("/notes.js", code);
+        let entry = json!({"manifest": manifest("notes", version, permissions),
+                           "module": "notes.js", "sha256": sha256(code.as_bytes())});
+        self.put("/index.json", json!({"format": 1, "extensions": [entry]}));
+    }
+
+    async fn harness(&self, mode: AuthMode) -> Harness {
+        let catalog = Catalog::at(&format!("{}/index.json", self.url));
+        harness_with(mode, |s| s.catalog = Arc::new(catalog)).await
+    }
+}
+
+fn manifest(id: &str, version: &str, permissions: &[&str]) -> Value {
+    json!({"id": id, "name": "Notes", "version": version, "sdk": "^0.1", "main": "main.js",
+           "permissions": permissions})
+}
+
+async fn post(h: &Harness, path: &str, body: Value) -> (StatusCode, Value) {
+    let (s, _, j) = send(&h.app, post_local(path, body)).await;
+    (s, j)
+}
+
+async fn ok(h: &Harness, path: &str, body: Value) -> Value {
+    let (s, j) = post(h, path, body).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    j
+}
+
+/// The offer as the catalog page has it.
+async fn offered(h: &Harness) -> Value {
+    let (s, _, j) = send(&h.app, get("/api/extension-catalog?fresh=true", None)).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    j["offers"][0].clone()
+}
+
+fn install_body(op: &str, from: Value, pin: &Value, base_rev: i64) -> Value {
+    json!({"op_id": op, "from": from, "pin": pin, "base_rev": base_rev})
+}
+
+async fn installed(h: &Harness) -> Value {
+    let (_, _, j) = send(&h.app, get("/api/extensions", None)).await;
+    j[0].clone()
+}
+
+const INSTALL: &str = "/api/extension-offers/install";
+const LOOK: &str = "/api/extension-offers";
+const CHECK: &str = "/api/extension-updates/check";
+
+#[tokio::test]
+async fn a_catalog_extension_is_installed_as_shown() {
+    let site = Site::start().await;
+    site.list("1.0.0", "export default 1;", &["storage", "generate"]);
+    let h = site.harness(AuthMode::Local).await;
+    let offer = offered(&h).await;
+    assert_eq!(offer["needs"], json!(["storage", "generate"]));
+    assert_eq!(site.asked("/notes.js"), 0, "browsing downloads no module");
+
+    let from = json!({"catalog": "notes"});
+    let body = install_body("op-cat-0001", from.clone(), &offer["pin"], 0);
+    let e = ok(&h, INSTALL, body.clone()).await;
+    assert_eq!(e["version"], "1.0.0");
+    assert_eq!(e["enabled"], false, "nobody has turned it on yet");
+    assert_eq!(e["source"]["url"], Value::Null);
+
+    // A retry gets the same answer, also when the site is gone by then.
+    site.remove("/notes.js");
+    site.remove("/index.json");
+    assert_eq!(ok(&h, INSTALL, body).await, e);
+
+    // Installing from files over it forgets the catalog.
+    let files = json!({"op_id": "op-cat-0002", "manifest": manifest("notes", "1.0.0", &[]),
+                       "code": "export default 2;", "base_rev": e["rev"]});
+    let e = ok(&h, "/api/extensions", files).await;
+    assert_eq!(e["source"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_file_that_is_not_the_reviewed_one_is_refused() {
+    let site = Site::start().await;
+    site.list("1.0.0", "export default 1;", &[]);
+    let h = site.harness(AuthMode::Local).await;
+    let offer = offered(&h).await;
+    site.put("/notes.js", "export default 'other';");
+    let from = json!({"catalog": "notes"});
+    let body = install_body("op-cat-0001", from.clone(), &offer["pin"], 0);
+    let (s, j) = post(&h, INSTALL, body).await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY);
+    assert_eq!(j["error"], "extension_download");
+    assert_eq!(j["details"]["variant"], "hash");
+    assert_eq!(installed(&h).await, Value::Null);
+
+    // The catalog now lists something else than what was on screen.
+    site.list("1.0.0", "export default 'other';", &["chat:read"]);
+    let body = install_body("op-cat-0002", from, &offer["pin"], 0);
+    let (s, j) = post(&h, INSTALL, body).await;
+    assert_eq!((s, &j["error"]), (StatusCode::CONFLICT, &json!("conflict")));
+    assert_eq!(installed(&h).await, Value::Null);
+}
+
+#[tokio::test]
+async fn updates_only_notify_and_more_access_needs_a_new_grant() {
+    let site = Site::start().await;
+    site.list("1.0.0", "export default 1;", &["storage"]);
+    let h = site.harness(AuthMode::Local).await;
+    let from = json!({"catalog": "notes"});
+    let pin = offered(&h).await["pin"].clone();
+    let e = ok(
+        &h,
+        INSTALL,
+        install_body("op-cat-0001", from.clone(), &pin, 0),
+    )
+    .await;
+    let on =
+        json!({"op_id": "op-cat-0002", "enabled": true, "granted": ["storage"], "base_rev": 0});
+    ok(&h, "/api/extensions/notes/enabled", on).await;
+    assert_eq!(
+        ok(&h, CHECK, json!({})).await[0]["source"]["update"],
+        Value::Null
+    );
+
+    site.list("1.1.0", "export default 2;", &["storage", "chat:write"]);
+    // The weekly check has nothing to do yet.
+    let asked = site.asked("/index.json");
+    watch_once(&h.state).await;
+    assert_eq!(site.asked("/index.json"), asked);
+    h.store
+        .write(Durability::Full, |c| {
+            c.execute("UPDATE extension_sources SET checked_at = 0", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut told = h.events.subscribe();
+    watch_once(&h.state).await;
+    assert!(told.try_recv().is_ok(), "open pages hear of it");
+    let now = installed(&h).await;
+    assert_eq!(now["version"], "1.0.0", "a check installs nothing");
+    assert_eq!(now["allowed"], true);
+    let update = json!({"version": "1.1.0", "adds": ["chat:write"]});
+    assert_eq!(now["source"]["update"], update);
+
+    // Finding the same again tells nobody; a site that is down keeps it.
+    ok(&h, CHECK, json!({})).await;
+    assert!(told.try_recv().is_err());
+    site.put("/index.json", "<html>");
+    let j = ok(&h, CHECK, json!({})).await;
+    assert_eq!(j[0]["source"]["update"], update);
+    assert!(
+        j[0]["source"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("not a catalog")
+    );
+
+    site.list("1.1.0", "export default 2;", &["storage", "chat:write"]);
+    let pin = offered(&h).await["pin"].clone();
+    let stale = install_body("op-cat-0003", from.clone(), &pin, 1);
+    assert_eq!(post(&h, INSTALL, stale).await.0, StatusCode::CONFLICT);
+    let rev = e["rev"].as_i64().unwrap();
+    let e = ok(&h, INSTALL, install_body("op-cat-0004", from, &pin, rev)).await;
+    assert_eq!(e["source"]["update"], Value::Null);
+    assert_eq!(
+        (&e["enabled"], &e["allowed"]),
+        (&json!(true), &json!(false))
+    );
+    assert_eq!(e["missing"], json!(["chat:write"]));
+    let (s, _, _) = send(&h.app, get("/api/extensions/notes/code", None)).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+
+    site.put("/index.json", json!({"format": 1, "extensions": []}));
+    let j = ok(&h, CHECK, json!({})).await;
+    assert_eq!(j[0]["source"]["gone"], true);
+}
+
+#[tokio::test]
+async fn an_address_works_like_the_catalog_once_it_may_be_contacted() {
+    let site = Site::start().await;
+    // No catalog, and so nothing the operator vouches for.
+    let h = harness_with(AuthMode::Local, |s| {
+        s.catalog = Arc::new(Catalog::at("off"))
+    })
+    .await;
+    let (_, _, j) = send(&h.app, get("/api/extension-catalog", None)).await;
+    assert_eq!(j, json!({"off": true, "offers": [], "unusable": []}));
+
+    site.put("/x/manifest.json", manifest("notes", "1.0.0", &["storage"]));
+    site.put("/x/main.js", "export default 1;");
+    let from = json!({"url": format!("{}/x/", site.url)});
+    let look = json!({"from": from});
+    let (s, j) = post(&h, LOOK, look.clone()).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(j["error"], "endpoint_not_approved");
+    assert_eq!(site.asked("/x/manifest.json"), 0);
+    let approve = json!({"op_id": "op-cat-0000", "url": site.url});
+    ok(&h, "/api/endpoints/approve", approve).await;
+
+    let offer = ok(&h, LOOK, look).await;
+    assert_eq!(offer["version"], "1.0.0");
+    // The module changed after the admin looked.
+    site.put("/x/main.js", "export default 'other';");
+    let body = install_body("op-cat-0001", from.clone(), &offer["pin"], 0);
+    assert_eq!(post(&h, INSTALL, body).await.0, StatusCode::CONFLICT);
+    site.put("/x/main.js", "export default 1;");
+    let body = install_body("op-cat-0002", from, &offer["pin"], 0);
+    let e = ok(&h, INSTALL, body).await;
+    assert_eq!(e["source"]["url"], format!("{}/x/manifest.json", site.url));
+
+    site.put("/x/main.js", "export default 3;");
+    let j = ok(&h, CHECK, json!({})).await;
+    assert_eq!(
+        j[0]["source"]["update"],
+        json!({"version": "1.0.0", "adds": []})
+    );
+    // Another extension at that address is not an update of this one.
+    site.put("/x/manifest.json", manifest("other", "9.0.0", &[]));
+    let j = ok(&h, CHECK, json!({})).await;
+    assert_eq!(j[0]["source"]["gone"], true);
+    assert_eq!(j[0]["source"]["update"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_catalog_entry_cannot_lead_the_server_into_the_local_network() {
+    let (site, inside) = (Site::start().await, Site::start().await);
+    inside.put("/secret.js", "export default 1;");
+    let entry = json!({"manifest": manifest("notes", "1.0.0", &[]),
+                       "module": format!("{}/secret.js", inside.url),
+                       "sha256": sha256(b"export default 1;")});
+    site.put("/index.json", json!({"format": 1, "extensions": [entry]}));
+    let h = site.harness(AuthMode::Local).await;
+    let pin = offered(&h).await["pin"].clone();
+    let body = install_body("op-cat-0001", json!({"catalog": "notes"}), &pin, 0);
+    let (s, j) = post(&h, INSTALL, body).await;
+    assert_eq!(
+        (s, &j["error"]),
+        (StatusCode::FORBIDDEN, &json!("endpoint_internal"))
+    );
+    assert_eq!(inside.asked("/secret.js"), 0);
+}
+
+#[tokio::test]
+async fn only_an_admin_browses_and_installs() {
+    let site = Site::start().await;
+    site.list("1.0.0", "export default 1;", &[]);
+    let h = site.harness(AuthMode::Required).await;
+    add_user(&h.store, "rin", "rin password").await;
+    let (_, rin) = login(&h.app, "rin", "rin password").await;
+    let rin = rin.as_deref();
+    let from = json!({"catalog": "notes"});
+    let install = install_body("op-cat-0001", from.clone(), &json!("x"), 0);
+    for req in [
+        get("/api/extension-catalog", rin),
+        post_json(LOOK, json!({"from": from}), true, rin),
+        post_json(INSTALL, install, true, rin),
+        post_json(CHECK, json!({}), true, rin),
+    ] {
+        let (s, _, j) = send(&h.app, req).await;
+        assert_eq!(
+            (s, &j["error"]),
+            (StatusCode::FORBIDDEN, &json!("admin_only"))
+        );
+    }
+    assert_eq!(site.asked("/index.json"), 0);
+
+    // Others see what an admin installed, but not where it came from.
+    set_password(&h.store, LOCAL_USER, "admin password").await;
+    let (_, admin) = login(&h.app, LOCAL_USER, "admin password").await;
+    let admin = admin.as_deref();
+    let (_, _, j) = send(&h.app, get("/api/extension-catalog", admin)).await;
+    let install = install_body(
+        "op-cat-0002",
+        json!({"catalog": "notes"}),
+        &j["offers"][0]["pin"],
+        0,
+    );
+    let (s, _, e) = send(&h.app, post_json(INSTALL, install, true, admin)).await;
+    assert_eq!(s, StatusCode::OK, "{e}");
+    assert!(e["source"].is_object());
+    let (_, _, j) = send(&h.app, get("/api/extensions", rin)).await;
+    assert_eq!(j[0]["id"], "notes");
+    assert_eq!(j[0]["source"], Value::Null);
+}

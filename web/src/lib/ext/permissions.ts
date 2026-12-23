@@ -24,3 +24,6 @@ const TEXT = {
 export function permissionText(name: string): string {
   return Object.hasOwn(TEXT, name) ? t(TEXT[name as keyof typeof TEXT]) : t('extensions.permission.unknown', { name });
 }
+
+/** Every permission this page has a text for. */
+export const KNOWN = Object.keys(TEXT);

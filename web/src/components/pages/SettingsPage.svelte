@@ -9,7 +9,22 @@
   import { unread } from '../../lib/chat/unread.svelte';
   import { around, t } from '../../lib/i18n/index.svelte';
 
-  import type { TabTarget } from '../../lib/api/types';
+  import { onMount } from 'svelte';
+  import { http } from '../../lib/api/http';
+  import type { Extension, TabTarget } from '../../lib/api/types';
+
+  /** Updates waiting for an admin; checks only record them, so this is where they are noticed. */
+  let extensionUpdates = $state(0);
+  async function countUpdates() {
+    if (!app.me?.admin) return;
+    // Only a hint: the Extensions page says what went wrong.
+    const all = await http.get<Extension[]>('/api/extensions').catch(() => []);
+    extensionUpdates = all.filter((e) => e.source?.update).length;
+  }
+  onMount(() => {
+    void countUpdates();
+    return app.onAnyEvent((e) => e.kind === 'extension' && void countUpdates());
+  });
 
   /** Settings pages open beside this one; Ctrl+click or middle-click opens a tab. */
   function beside(kind: TabTarget['kind']) {
@@ -160,7 +175,7 @@
   <section>
     <h2>{t('extensions.title')}</h2>
     <p class="muted">{t('extensions.about')}</p>
-    <div class="row"><button {...beside('extensions')}>{t('extensions.open')}</button></div>
+    <div class="row"><button {...beside('extensions')}>{t('extensions.open')}</button>{#if extensionUpdates}<span>{t('extensions.source.waiting', { count: extensionUpdates })}</span>{/if}</div>
   </section>
 
   <CardFolderSection />

@@ -5,6 +5,7 @@
 //! or in the server, and the MCP client and skills. Knows nothing about the
 //! server's own HTTP API.
 
+pub mod catalog;
 pub mod manifest;
 pub mod mcp;
 pub mod skills;

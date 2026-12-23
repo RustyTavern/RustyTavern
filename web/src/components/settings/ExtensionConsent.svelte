@@ -6,6 +6,7 @@
   import { t } from '../../lib/i18n/index.svelte';
   import { trapFocus } from '../../lib/ui/focusTrap';
   import { modal } from '../../lib/ui/modal.svelte';
+  import ExtensionEffects from './ExtensionEffects.svelte';
 
   interface Props {
     extension: Extension;
@@ -28,6 +29,7 @@
   >
     <h2 id="ec-title">{t('extensions.consent.title', { name: e.name })}</h2>
     <p class="muted small">{e.author ? t('extensions.versionBy', { version: e.version, author: e.author }) : t('extensions.version', { version: e.version })}</p>
+    <ExtensionEffects needs={e.needs} island={e.st_key !== null} />
     <div id="ec-what">
       {#if e.full_access}
         <p class="error">{t('extensions.consent.full')}</p>
