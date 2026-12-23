@@ -103,3 +103,46 @@ async fn edit_history_restore_and_export() {
         assert!(!text.contains("second draft"), "{format}: {text}");
     }
 }
+
+/// A phone lost the answer to a send, changed the text and tried again. The
+/// message is stored once, and the answer says the first text is the one kept.
+#[tokio::test]
+async fn retried_send_stores_once_and_says_so() {
+    let h = harness(AuthMode::Local).await;
+    let me = local_user_id(&h.store).await;
+    let character = add_character(&h.store, me).await;
+    let (_, j) = post(
+        &h,
+        "/api/chats",
+        json!({"op_id": "op-chat-r0001", "character_id": character}),
+    )
+    .await;
+    let chat = j["chat_id"].as_i64().unwrap();
+    let path = format!("/api/chats/{chat}/messages");
+    let (s, first) = post(&h, &path, json!({"op_id": "op-say-r00001", "text": "one"})).await;
+    assert_eq!(s, StatusCode::OK, "{first}");
+    assert!(first.get("replayed").is_none(), "{first}");
+
+    // Upkeep days later must still know the op.
+    h.store
+        .write(rt_store::Durability::Normal, |tx| {
+            tx.execute("UPDATE ops SET applied_at = applied_at - 7 * 86400", [])?;
+            rt_store::sync::prune_ops(tx, crate::OP_RETENTION_SECS)
+        })
+        .await
+        .unwrap();
+
+    let (s, again) = post(&h, &path, json!({"op_id": "op-say-r00001", "text": "two"})).await;
+    assert_eq!(s, StatusCode::OK, "{again}");
+    assert_eq!(again["replayed"], true);
+    assert_eq!(again["message"], first["message"]);
+
+    let (_, _, v) = send(&h.app, get(&format!("/api/chats/{chat}"), None)).await;
+    let said: Vec<_> = v["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["author_kind"] == "user")
+        .collect();
+    assert_eq!(said.len(), 1, "{v}");
+}

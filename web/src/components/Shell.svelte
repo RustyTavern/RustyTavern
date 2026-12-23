@@ -16,6 +16,7 @@
   import NavLinks from './NavLinks.svelte';
   import TabBar from './TabBar.svelte';
   import TabContent from './TabContent.svelte';
+  import UnsentDialog from './chat/UnsentDialog.svelte';
   import Toasts from './Toasts.svelte';
   import Lightbox from './ui/Lightbox.svelte';
 
@@ -218,7 +219,7 @@
   {#if !app.soloTarget}
     <aside class={['side', { shown: !narrow || phoneView === 'chats' }]}>
       <ChatList onopen={openChat} />
-      <NavLinks queued={queue.items.length} unsent={app.pendingOps} onpage={openPage} onsearch={() => ((phoneView = 'tabs'), search.open())} />
+      <NavLinks queued={queue.items.length} unsent={app.pendingOps} onunsent={() => (app.unsentOpen = true)} onpage={openPage} onsearch={() => ((phoneView = 'tabs'), search.open())} />
     </aside>
   {/if}
 
@@ -297,6 +298,7 @@
       <button aria-label={t('shell.phone.settings')} title={t('shell.phone.settings')} onclick={() => openPage('settings')}><Icon name="settings" size={22} /></button>
     </nav>
   {/if}
+  {#if app.unsentOpen}<UnsentDialog onclose={() => (app.unsentOpen = false)} />{/if}
   <Toasts />
   <Lightbox />
   <LeaveDialog />

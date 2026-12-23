@@ -195,7 +195,7 @@ The server is the only copy that matters. Clients hold a cache.
 - Each op has an `op_id`, so retries are safe.
 - On reconnect, `visibilitychange` (phone wakes) and network change, the client sends its last `rev` and gets the missing events.
 - Unsent input is kept per tab in IndexedDB (and optionally on the server per device), so a half-typed message survives the browser being killed.
-- Offline: user messages queue locally with their `op_id` and apply when the server is reachable.
+- Offline (SYS-07): user messages queue in IndexedDB with their `op_id`, over a reload, and apply in the order typed when the server is reachable. While one waits it can be edited or removed; its lane is held during the edit. Every tab loads the same queue, so the stored entry decides: a tab reads it before sending, and the tab that removes it after the answer asks for the reply. Messages that waited together get one reply, after the last. The server remembers an `op_id` for 30 days and marks the answer to a retried send `replayed`; if the text was edited after the try that got through, the client then edits the stored message. A refused message stays on the device with the reason until it is sent again or removed.
 
 ### 6.3 Tabs never unload
 

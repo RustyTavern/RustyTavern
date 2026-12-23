@@ -13,7 +13,7 @@ export const shell = {
     queue: 'Queue ({count})',
     queueHint: 'Replies being written or waiting',
     unsent: '{count} unsent',
-    unsentHint: 'Changes waiting to be sent',
+    unsentHint: 'Show what is waiting to be sent',
   },
   page: {
     character: 'Character',

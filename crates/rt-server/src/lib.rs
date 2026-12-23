@@ -117,8 +117,9 @@ impl AppState {
 /// How long events stay in the sync log. A device offline longer than this
 /// reloads in full when it comes back.
 pub const EVENT_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
-/// How long an `op_id` is remembered. Retries happen within minutes.
-pub const OP_RETENTION_SECS: i64 = 24 * 60 * 60;
+/// How long an `op_id` is remembered. A phone can lose the answer to a send,
+/// lie in a drawer for days and then retry, and must not store it twice.
+pub const OP_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
 
 /// Hourly upkeep: a rotating snapshot if user data changed, then cleanup of
 /// the sync log, op records, expired job state and expired trash. The first
