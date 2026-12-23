@@ -102,9 +102,9 @@ export function start(port, info, load) {
     };
   }
 
-  function panel({ id, title }) {
+  function panel({ id, title, library }) {
     const draw = surface(`panel:${id}`);
-    return { render: async (view) => call('ui.panel', { id, title, ...draw(view) }) };
+    return { render: async (view) => call('ui.panel', { id, title, ...(library === undefined ? {} : { library }), ...draw(view) }) };
   }
 
   // ---- message renderers ----
@@ -312,11 +312,21 @@ export function start(port, info, load) {
     call: (name, input = null, options = {}) => call('server.call', { name, input, ...options }),
   };
 
+  // ---- characters ----
+
+  const characters = {
+    save: (card) => call('characters.save', { card }),
+  };
+
   // ---- the model ----
 
   const ended = (job) => !['queued', 'running', 'waiting'].includes(job.status);
 
+  const bytes = new TextEncoder();
+
   const model = {
+    // The same guess as `rt_prompt::estimate_tokens`, so numbers match the app's.
+    estimateTokens: (said) => Math.ceil((bytes.encode(String(said)).length * 2) / 7),
     ask: (request) => call('model.ask', request),
     async wait(id) {
       let off;
@@ -334,7 +344,7 @@ export function start(port, info, load) {
     used: (id) => call('model.used', { id }),
   };
 
-  const rt = { extension: { id: info.id, version: info.version }, sdk: info.sdk, ui, storage, chat, server, model };
+  const rt = { extension: { id: info.id, version: info.version }, sdk: info.sdk, ui, storage, chat, server, characters, model };
 
   (async () => {
     try {

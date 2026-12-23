@@ -32,12 +32,17 @@
   let folderInput: HTMLInputElement | undefined = $state();
   let filesInput: HTMLInputElement | undefined = $state();
 
+  /** The ones that come with RustyTavern. */
+  let included = $state.raw<ExtensionOffer[]>([]);
+
   const installed = $derived(host.installed);
   const admin = $derived(app.me?.admin === true);
+  const missing = $derived(installed ? included.filter((o) => !installed.some((e) => e.id === o.id)) : []);
   const safe = $derived(app.safeMode?.active === true);
 
   onMount(() => {
     void load();
+    if (admin) void http.get<ExtensionOffer[]>('/api/extension-offers').then((all) => (included = all), (e: unknown) => (error = errText(e)));
     // The host listens on its own when it runs; in safe mode it does not.
     return app.onAnyEvent((e) => e.kind === 'extension' && void load());
   });
@@ -174,6 +179,15 @@
   <section>
     <h2>{t('extensions.install.title')}</h2>
     {#if admin}
+      {#if missing.length}
+        <h3>{t('extensions.included.title')}</h3>
+        {#each missing as o (o.id)}
+          <div class="included">
+            <p><b>{o.name}</b> <span class="muted">{o.description}</span></p>
+            <button aria-label={t('extensions.included.installHint', { name: o.name })} onclick={() => (looking = { from: { catalog: o.id }, known: o })}>{t('extensions.included.install')}</button>
+          </div>
+        {/each}
+      {/if}
       <div class="row">
         <button disabled={browsing} onclick={() => (browsing = true)}>{t('extensions.install.browse')}</button>
         {#if installed?.some((e) => e.source)}
@@ -261,7 +275,7 @@
 
     {#if admin && e.source}
       <p class="muted small">
-        {e.source.url ? t('extensions.source.url', { url: e.source.url }) : t('extensions.source.catalog')},
+        {e.source.url ? t('extensions.source.url', { url: e.source.url }) : included.some((o) => o.id === e.id) ? t('extensions.included.title') : t('extensions.source.catalog')},
         {t('extensions.source.checked', { when: fmt.relative(e.source.checked_at * 1000) })}
       </p>
       {#if e.source.update}
@@ -345,6 +359,8 @@
   .address { display: grid; gap: 4px; margin: 6px 0 0; }
   .address input { flex: 1; min-width: 0; }
   section { display: grid; gap: 6px; }
+  .included { display: flex; gap: 8px; align-items: start; justify-content: space-between; }
+  .included button { flex: none; }
   article { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); }
   header { display: flex; gap: 8px; align-items: start; justify-content: space-between; }
   .name { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }

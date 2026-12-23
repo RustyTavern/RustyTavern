@@ -101,6 +101,11 @@ export class Connection<C> {
     });
   }
 
+  /** Whether the user pressed something it has not finished yet. */
+  get pressed(): boolean {
+    return this.runs.size > 0;
+  }
+
   /** Answer to `run`, from the `ext.done` method. */
   finished(run: number, error: string | null, value?: unknown): void {
     const w = this.runs.get(run);

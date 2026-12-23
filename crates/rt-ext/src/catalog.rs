@@ -4,6 +4,8 @@
 //! docs/extensions.md): reading the index, checking a download against its
 //! pinned hash, and telling whether a version is newer. No network here.
 
+use std::sync::LazyLock;
+
 use rt_store::extension_sources::{Checked, Newer, Watched};
 use rt_store::extensions::NewExtension;
 use rt_store::{Result, StoreError};
@@ -34,6 +36,44 @@ pub struct Package {
     pub module: Url,
     /// The SHA-256 its module must have, in lowercase hex.
     pub sha256: String,
+}
+
+/// An extension that comes with RustyTavern, and its module. An update of
+/// the program brings a newer version, which waits for an admin like any
+/// other update.
+struct Included {
+    manifest: &'static str,
+    code: &'static str,
+}
+
+const INCLUDED: [Included; 1] = [Included {
+    manifest: include_str!("../../../extensions/card-creator/manifest.json"),
+    code: include_str!("../../../extensions/card-creator/main.js"),
+}];
+
+/// The extensions in this program, each with its module. Their module has an
+/// address without a host, because nothing is downloaded.
+pub fn included() -> &'static [(Package, Vec<u8>)] {
+    static READ: LazyLock<Vec<(Package, Vec<u8>)>> =
+        LazyLock::new(|| INCLUDED.iter().filter_map(Included::read).collect());
+    &READ
+}
+
+impl Included {
+    /// `None` for a manifest with a mistake, which a test rules out.
+    fn read(&self) -> Option<(Package, Vec<u8>)> {
+        let about = manifest::about(serde_json::from_str(self.manifest).ok()?).ok()?;
+        // Git for Windows may have changed the line ends.
+        let code = self.code.replace("\r\n", "\n").into_bytes();
+        let module = Url::parse(&format!("included:{}", about.id)).ok()?;
+        let sha256 = sha256(&code);
+        let package = Package {
+            about,
+            module,
+            sha256,
+        };
+        Some((package, code))
+    }
 }
 
 /// One extension of the catalog.
@@ -334,6 +374,23 @@ mod tests {
                     serde_json::from_slice(&std::fs::read(beside).unwrap()).unwrap();
                 assert_eq!(manifest::about(manifest).unwrap(), p.about, "{}", e.id);
             }
+        }
+    }
+
+    #[test]
+    fn every_included_extension_can_be_installed() {
+        let all = included();
+        assert_eq!(all.len(), INCLUDED.len(), "a manifest is not valid");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let bytes = std::fs::read(root.join("catalog/extensions.json")).unwrap();
+        let listed = read_index(&base(), &bytes).unwrap();
+        for (p, code) in all {
+            let id = p.about.id.clone();
+            assert!(p.is_module(code), "{id}");
+            // The one in the program would hide the one in the catalog.
+            assert!(!listed.iter().any(|e| e.id == id), "{id} is in the catalog");
+            assert!(!p.about.needs.iter().any(|n| n == "full"), "{id}");
+            p.clone().open(code.clone()).unwrap();
         }
     }
 

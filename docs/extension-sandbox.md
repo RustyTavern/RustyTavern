@@ -117,7 +117,7 @@ All messages are structured-clone data on the extension's port. JSON-compatible 
 | host to ext | `{ ev: 'run', d: { run, target, ... } }` | The user pressed something the extension added; the SDK answers with the method `ext.done` |
 | host to ext | `{ ev: 'rt-ping', d: n }` | Watchdog; the SDK answers `{ pong: n }` |
 
-Error codes: `bad_request` (unknown field), `unknown_method`, `bad_params`, `too_large`, `not_granted`, `rate_limited`, `failed`, `no_chat`, `name_taken`, `offline`, and the codes of the server's API.
+Error codes: `bad_request` (unknown field), `unknown_method`, `bad_params`, `too_large`, `not_granted`, `rate_limited`, `failed`, `no_chat`, `name_taken`, `not_pressed`, `offline`, and the codes of the server's API.
 
 Host rules, every one tested in the spike:
 
@@ -143,6 +143,7 @@ Host rules, every one tested in the spike:
 | `storage` | Its own storage (EXT-10) | Per user and extension |
 | `chat:read` | Messages of a chat on screen | Copies |
 | `chat:write` | Append, edit with base revision | Through the normal op path, `op_id` and revisions |
+| `characters:create` (0.4) | Show a card in a dialog of the app | The user adds or downloads it there; only during a press (`not_pressed`), text fields only |
 | `server`, `hook:...`, `characters:read`, `net:<host>` | The part on the server (0.4, below) | `server` is added for every extension that has one |
 | `generate` | Model requests, behind chat replies | At most 4 waiting; with the chat's prompt it needs `chat:read` too |
 

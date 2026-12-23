@@ -125,6 +125,13 @@ The spike in `spikes/extension-sandbox/` ran Chromium, WebKitGTK and Servo on Li
 
 - [ ] On Windows, macOS and the Android app: install the folder `sdk/server/examples/story-clock` from Settings, Extensions, turn it on, and send a message. Pass when the prompt inspector shows "It is 08:00 in the story." and the panel "Story clock" in the chat menu shows 08:10 after the reply.
 
+## Card creator (0.4)
+
+The tests use a fake model.
+
+- [ ] With your usual model: install Card creator from Settings, Extensions, turn it on, open it from the character library and make a card from one sentence. Pass when the questions, the card, a test chat reply and the check are readable and no step says that the answer could not be read. Try a small local model too.
+- [ ] In the Windows app window (WebView2), the Servo window and on a phone: **Download PNG card** saves a file, and importing it gives the same character.
+
 ## Tool calling (0.3)
 
 Settings, Tools: set Roll dice to **Ask first**. In a chat, write "Roll 2d6 for me with your tool."

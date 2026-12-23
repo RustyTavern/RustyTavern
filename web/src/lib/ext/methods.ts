@@ -5,7 +5,7 @@
 
 import { app } from '../app.svelte';
 import { ApiError, NetworkError, http, newOpId, qs } from '../api/http';
-import type { Entry, ExtDoc, ExtDocPage, ExtHit, Extension, Generation, HistoryPage, Message } from '../api/types';
+import type { CardFields, Entry, ExtDoc, ExtDocPage, ExtHit, Extension, Generation, HistoryPage, Message } from '../api/types';
 import { knownChat, textOf } from '../chat/chat.svelte';
 import { findCommand } from '../chat/commands';
 import { t } from '../i18n/index.svelte';
@@ -13,7 +13,7 @@ import { type Connection, type Method, method } from './connection';
 import { chatsInReach, currentChat } from './current';
 import { type Action, type Command, type Panel, registry } from './registry.svelte';
 import { rows } from './rows.svelte';
-import { Refused, bool, icon, int, json, list, messageView, num, obj, oneOf, orNull, str, unchecked, view } from './validate';
+import { type Check, Refused, bool, icon, int, json, list, messageView, num, obj, oneOf, orNull, str, unchecked, view } from './validate';
 
 export interface Context {
   readonly extension: Extension;
@@ -42,6 +42,18 @@ const label = str(80, /\S/);
 const name = str(200);
 
 const none = obj({});
+
+const cardText = str(MAX_TEXT);
+const cardFields: Check<CardFields> = (v, at) => {
+  const lists = { alternate_greetings: list(cardText, 100), tags: list(name, 200) };
+  const texts = { description: cardText, personality: cardText, scenario: cardText, first_mes: cardText, mes_example: cardText, creator_notes: cardText, system_prompt: cardText, post_history_instructions: cardText, creator: name, character_version: name };
+  const card = obj({ name: str(200, /\S/) }, { ...texts, ...lists })(v, at);
+  return {
+    description: '', personality: '', scenario: '', first_mes: '', mes_example: '', creator_notes: '', system_prompt: '', post_history_instructions: '', creator: '', character_version: '',
+    alternate_greetings: [], tags: [],
+    ...card,
+  };
+};
 
 /** The error an extension gets for something that failed outside it. */
 export function explain(e: unknown): { code: string; message: string; currentRev?: number } {
@@ -139,7 +151,7 @@ export const METHODS = new Map<string, Method<Context>>([
   ],
   [
     'ui.panel',
-    method('ui:panel', obj({ id, title: label, view: int(1), nodes: view }), (c: Context, p) => {
+    method('ui:panel', obj({ id, title: label, view: int(1), nodes: view }, { library: bool }), (c: Context, p) => {
       const panel: Panel = { ...p, extension: c.extension.id, by: c.extension.name };
       registry.panels = put(registry.panels, panel, MAX_PANELS, 'panels');
     }),
@@ -277,6 +289,19 @@ export const METHODS = new Map<string, Method<Context>>([
       const reads = c.extension.needs.includes('chat:read');
       const chat = p.chatId === undefined && (!reads || currentChat() === null) ? {} : { chat_id: chatFor(p.chatId) };
       return change<unknown>(`${base(c)}/server/${p.name}`, { input: p.input, ...chat });
+    }),
+  ],
+
+  // ---- characters ----
+  [
+    'characters.save',
+    method('characters:create', obj({ card: cardFields }), (c: Context, p) => {
+      // The dialog covers the app, so it only answers something the user did.
+      if (!c.connection.pressed) throw new Refused('not_pressed', 'a card can only be handed over when the user pressed something of the extension');
+      if (registry.handover) throw new Refused('rate_limited', 'another card is waiting for the user');
+      return new Promise<'added' | 'downloaded' | null>((done) => {
+        registry.handover = { extension: c.extension.id, by: c.extension.name, card: p.card, done };
+      });
     }),
   ],
 

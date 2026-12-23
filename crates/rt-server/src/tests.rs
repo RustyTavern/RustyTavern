@@ -1210,6 +1210,7 @@ mod cleanup;
 mod copy;
 mod devices;
 mod drop;
+mod ext_cards;
 mod ext_catalog;
 mod extensions;
 mod generation;

@@ -14,9 +14,13 @@ Installing a newer version over an old one keeps what it stored.
 
 **Updates only notify.** Once a week, and when you press "Check for updates", the server asks where each downloaded extension came from whether there is a newer version. Settings then says how many are waiting, and nothing changes until an admin presses "Update". A version that asks for more access is off for each user until they agree to it. Extensions installed from files are never checked, and without downloaded extensions the server contacts nobody.
 
+**Comes with RustyTavern.** Settings, Extensions also lists the extensions that are part of the program. Installing one downloads nothing. A new RustyTavern version can bring a newer one, and an admin updates it the same way.
+
 **Turn on (each user).** An installed extension runs for nobody until they turn it on. The switch shows what it asks for, and nothing runs before you agree. An update that needs more stays off for you until you agree again.
 
 **From SillyTavern.** Three SillyTavern extensions can run too: [st-extensions.md](st-extensions.md).
+
+**Card creator.** It comes with RustyTavern and writes a character card with you: [card-creator.md](card-creator.md).
 
 **Two kinds:**
 
@@ -69,7 +73,7 @@ export default async function activate(rt) {
 | `kind` | `sandboxed` (default) or `trusted` for full access. |
 | `permissions` | What it needs, for a sandboxed one. Users agree to all or none. |
 
-Permissions: `ui:panel`, `ui:message-action`, `ui:message-renderer`, `ui:slash-command`, `storage`, `chat:read`, `chat:write`, `generate`, and the ones for the server part below. `rt.ui.toast` needs none.
+Permissions: `ui:panel`, `ui:message-action`, `ui:message-renderer`, `ui:slash-command`, `storage`, `chat:read`, `chat:write`, `generate`, `characters:create`, and the ones for the server part below. `rt.ui.toast` needs none.
 
 The types in `sdk/ui/index.d.ts` describe every call. For completion in an editor, add `/** @type {import('<path>/sdk/ui').Activate} */` above the function.
 
@@ -79,9 +83,21 @@ The types in `sdk/ui/index.d.ts` describe every call. For completion in an edito
 - **Panels are described, not drawn.** `render` takes the whole view each time; the app draws it in the user's theme. Give a control a `key` if things around it come and go. There is no HTML.
 - **A write can conflict.** `rt.storage.set` rejects with the code `conflict` when another tab or device changed the value since it was read. Read it again and decide.
 - **Model requests are jobs on the server.** They run behind chat replies and go on when the tab closes. Call `rt.model.list()` at the start to pick up results, and `rt.model.used(id)` when a result was dealt with. At most 4 can wait at a time.
+- **Text fields:** an `input` reports its value when the user leaves it. With `live` it also does while they pause typing, so a closed tab loses nothing. `rows` sets the height of a `multiline` one (SDK 0.1.2).
+- **`rt.model.estimateTokens(text)`** is a quick estimate made in the browser, not the count of the user's model (SDK 0.1.2).
 - **Chats:** an extension works on chats that are on screen, or on the one used last while its panel covers it.
 - **Limits:** 50 calls at once, then 100 per second; three toasts in five seconds; 2000 nodes in a panel. Storage limits are in [extension-storage.md](extension-storage.md). An extension that does not answer for 3 seconds is stopped, so split long work up.
 - **Full access** extensions get the same `rt` and the page as well. The page's own code is not an API and changes without notice.
+
+### Handing over a card
+
+`rt.characters.save(card)` (SDK 0.1.2, needs `characters:create`) opens a dialog of the app with the card's text. The user picks a picture and then adds the character to the library or downloads a V3 PNG card. It resolves to `'added'`, `'downloaded'` or `null`.
+
+- It works only while a press on something of the extension is being handled; otherwise it rejects with `not_pressed`.
+- A card has text fields only. A lorebook, regex scripts or other data is refused, because the dialog could not show what they do.
+- It cannot read, change or replace a character that exists.
+
+A panel with `library: true` also gets a button in the character library.
 
 ### Drawing under messages
 
@@ -191,13 +207,15 @@ An address that people install from needs only `manifest.json` with the module n
 | Catalog index, hashes, versions | `crates/rt-ext/src/catalog.rs` |
 | Catalog, install by address and update check | `crates/rt-server/src/ext_catalog.rs`, `crates/rt-store/src/extension_sources.rs` |
 | Chat and model calls of extensions | `crates/rt-server/src/ext_calls.rs` |
+| Extensions that come with RustyTavern | `extensions/`, listed in `INCLUDED` in `catalog.rs`. Raise the version in the manifest with every change, or servers do not see the update |
+| Cards from extensions | `crates/rt-server/src/ext_cards.rs`, `web/src/components/ext/SaveCard.svelte` |
 | SDK types and runtime | `sdk/ui/index.d.ts`, `sdk/ui/runtime.js` |
 | Server parts: running them, and what they can call | `crates/rt-ext/src/wasm/` |
 | Their hooks, failures and pauses | `crates/rt-store/src/server_extensions.rs` |
 | Their routes, prompt text and background work | `crates/rt-server/src/ext_server.rs` |
 | Host in the web client | `web/src/lib/ext/` (`methods.ts` lists every call) |
 | Message renderers | `web/src/lib/ext/rows.svelte.ts` (what is in view), `web/src/components/ext/MessageView.svelte` |
-| Tests | `e2e/tests/extensions.spec.ts`, `extensions-sandbox.spec.ts`, `extension-catalog.spec.ts`, `extensions-server.spec.ts`, `message-renderer.spec.ts` (2,000 messages); `crates/rt-ext/tests/wasm.rs` |
+| Tests | `e2e/tests/extensions.spec.ts`, `extensions-sandbox.spec.ts`, `extension-catalog.spec.ts`, `extensions-server.spec.ts`, `message-renderer.spec.ts` (2,000 messages), `card-creator.spec.ts`; `crates/rt-ext/tests/wasm.rs` |
 
 To add a permission: `manifest.rs`, its text in `permissions.ts`, and `effects.ts`, which says whether it contacts servers, costs money or changes chats.
 

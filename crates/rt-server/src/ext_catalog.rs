@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Extensions from the catalog or from an address (EXT-06,
-//! docs/extensions.md). An admin looks at an offer first; installing it
+//! Extensions that come with RustyTavern, from the catalog or from an
+//! address (EXT-06, docs/extensions.md). An admin looks at an offer first; installing it
 //! names the pin of what was on screen, and anything else is refused.
 //! Update checks only record what they find.
 
@@ -31,7 +31,7 @@ pub fn routes() -> axum::Router<AppState> {
     use axum::routing::{get, post};
     axum::Router::new()
         .route("/api/extension-catalog", get(list))
-        .route("/api/extension-offers", post(look))
+        .route("/api/extension-offers", get(included).post(look))
         .route("/api/extension-offers/install", post(install))
         .route("/api/extension-updates/check", post(check))
 }
@@ -157,7 +157,7 @@ async fn fetch(
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Wanted {
-    /// The id of a catalog entry.
+    /// The id of one that comes with RustyTavern, or of a catalog entry.
     Catalog(String),
     /// An address someone pasted.
     Url(String),
@@ -173,9 +173,23 @@ struct Found {
     code: Option<Vec<u8>>,
 }
 
+/// The extension with this id that comes with RustyTavern, and its module.
+fn included_one(id: &str) -> Option<&'static (Package, Vec<u8>)> {
+    cat::included().iter().find(|(p, _)| p.about.id == id)
+}
+
 async fn find(state: &AppState, user_id: Option<i64>, from: &Wanted) -> ApiResult<Found> {
     match from {
         Wanted::Catalog(id) => {
+            if let Some((package, code)) = included_one(id) {
+                return Ok(Found {
+                    package: package.clone(),
+                    origin: Origin::Catalog,
+                    vouch: Vouch::Nobody,
+                    page: None,
+                    code: Some(code.clone()),
+                });
+            }
             let entries = state.catalog.entries(state, false).await?;
             let entry = entries.iter().flat_map(|e| e.iter()).find(|e| e.id == *id);
             let Some(entry) = entry else {
@@ -233,7 +247,8 @@ pub struct Offer {
     pub needs: Vec<String>,
     /// Goes back with the install request.
     pub pin: String,
-    /// The site its module comes from.
+    /// The site its module comes from; empty for one that comes with
+    /// RustyTavern.
     pub site: String,
     pub page: Option<String>,
 }
@@ -291,6 +306,10 @@ pub async fn list(
         unusable: Vec::new(),
     };
     for e in entries.iter().flat_map(|e| e.iter()) {
+        // The one that comes with RustyTavern has its own place.
+        if included_one(&e.id).is_some() {
+            continue;
+        }
         match &e.package {
             Ok(p) => view.offers.push(offer(p, e.page.as_ref())),
             Err(why) => view.unusable.push(Unusable {
@@ -301,6 +320,14 @@ pub async fn list(
         }
     }
     Ok(Json(view))
+}
+
+/// `GET /api/extension-offers`: the extensions that come with RustyTavern.
+/// Contacts nobody.
+pub async fn included(axum::Extension(user): CurrentUserExt) -> ApiResult<Json<Vec<Offer>>> {
+    admin_only(&user.0)?;
+    let all = cat::included();
+    Ok(Json(all.iter().map(|(p, _)| offer(p, None)).collect()))
 }
 
 #[derive(Debug, Deserialize)]
@@ -429,14 +456,23 @@ fn failed(e: &ApiError) -> Checked {
 /// Checks every downloaded extension last checked at least `age_secs` ago.
 async fn check_due(state: &AppState, age_secs: i64) -> ApiResult<()> {
     let due = state.store.read(move |c| sources::due(c, age_secs)).await?;
+    check_these(state, due).await
+}
+
+/// From the catalog's site, and not from this program.
+fn is_listed(w: &Watched) -> bool {
+    w.origin == Origin::Catalog && included_one(&w.id).is_none()
+}
+
+async fn check_these(state: &AppState, due: Vec<Watched>) -> ApiResult<()> {
     // One download for all of them, and one failure when it is down.
-    let catalog = match due.iter().any(|w| w.origin == Origin::Catalog) {
+    let catalog = match due.iter().any(is_listed) {
         true => state.catalog.entries(state, true).await.err(),
         false => None,
     };
     for w in due {
         let found = match &catalog {
-            Some(e) if w.origin == Origin::Catalog => failed(e),
+            Some(e) if is_listed(&w) => failed(e),
             _ => check_one(state, &w).await,
         };
         tracing::debug!(extension = %w.id, ?found, "extension source checked");
@@ -472,10 +508,24 @@ pub async fn watch_once(state: &AppState) {
     }
 }
 
+/// Compares the included extensions with the ones installed, which are older
+/// after an update of RustyTavern. Contacts nobody.
+pub async fn check_included(state: &AppState) {
+    let done = async {
+        let mut all = state.store.read(|c| sources::due(c, 0)).await?;
+        all.retain(|w| w.origin == Origin::Catalog && included_one(&w.id).is_some());
+        check_these(state, all).await
+    };
+    if let Err(e) = done.await {
+        tracing::warn!(error = %e.message, "could not check the included extensions for updates");
+    }
+}
+
 /// Looks for updates once a week per extension. The first pass is an hour
 /// after the start, and nothing is contacted unless something was downloaded.
 pub fn spawn_watcher(state: AppState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
+        check_included(&state).await;
         let mut tick =
             tokio::time::interval_at(tokio::time::Instant::now() + WATCH_TICK, WATCH_TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

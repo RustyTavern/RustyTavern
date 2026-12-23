@@ -206,7 +206,8 @@ pub struct ExtensionOffer {
     pub needs: Vec<String>,
     /// Stands for all of this and the module; goes back when installing.
     pub pin: String,
-    /// The site its module comes from.
+    /// The site its module comes from; empty for one that comes with
+    /// RustyTavern.
     pub site: String,
     /// A web page about it.
     pub page: Option<String>,
@@ -241,6 +242,53 @@ pub enum ExtensionFrom {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct LookAtExtension {
     pub from: ExtensionFrom,
+}
+
+/// The fields of a card an extension wrote, named as in the card format.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct CardFields {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub personality: String,
+    #[serde(default)]
+    pub scenario: String,
+    #[serde(default)]
+    pub first_mes: String,
+    #[serde(default)]
+    pub mes_example: String,
+    #[serde(default)]
+    pub alternate_greetings: Vec<String>,
+    #[serde(default)]
+    pub creator_notes: String,
+    #[serde(default)]
+    pub system_prompt: String,
+    #[serde(default)]
+    pub post_history_instructions: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub creator: String,
+    #[serde(default)]
+    pub character_version: String,
+}
+
+/// `POST /api/ext/{id}/cards/png`, answered with the PNG card.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CardFile {
+    pub card: CardFields,
+    /// Its picture as base64, in any format the library takes.
+    pub image: Option<String>,
+}
+
+/// `POST /api/ext/{id}/cards/add`: a new character in the library.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct AddCard {
+    pub op_id: String,
+    pub card: CardFields,
+    pub image: Option<String>,
 }
 
 /// `POST /api/extension-offers/install`
@@ -440,5 +488,5 @@ pub struct ExtDocsEvent {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; Extension, ExtensionProblem, ExtensionProblemKind, CallExtension, ExtensionSource, ExtensionUpdate, ExtensionOffer, UnusableExtension, ExtensionCatalog, ExtensionFrom, LookAtExtension, InstallExtensionOffer, StExtension, StExtensions, StStored, StChatData, StRole, StPlace, StPrompt, StPiece, StConnection, StToolCallEvent, InstallExtension, EnableExtension, TrustExtension, ExtensionCode, ExtUsage, SetExtValue, ExtDocContent, ExtDocChange, SetExtDocs, ExtDoc, ExtDocPage, ExtSearch, ExtHit, ExtStateEvent, ExtDocRef, ExtDocsEvent]
+    crate::typescript::decls![cfg; Extension, ExtensionProblem, ExtensionProblemKind, CallExtension, ExtensionSource, ExtensionUpdate, ExtensionOffer, UnusableExtension, ExtensionCatalog, ExtensionFrom, LookAtExtension, InstallExtensionOffer, CardFields, CardFile, AddCard, StExtension, StExtensions, StStored, StChatData, StRole, StPlace, StPrompt, StPiece, StConnection, StToolCallEvent, InstallExtension, EnableExtension, TrustExtension, ExtensionCode, ExtUsage, SetExtValue, ExtDocContent, ExtDocChange, SetExtDocs, ExtDoc, ExtDocPage, ExtSearch, ExtHit, ExtStateEvent, ExtDocRef, ExtDocsEvent]
 }

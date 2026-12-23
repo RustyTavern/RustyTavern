@@ -290,7 +290,7 @@ TauriTavern keeps SillyTavern's frontend on a Rust backend. These ideas came fro
 | EXT-12 | Message renderer lifecycle contract so a virtualized chat list never breaks extensions | P2 | M4 | TT, TT issues #235, #341 |
 | EXT-13 | Agent runs: sub-agents, run timeline, per-swipe workspace state, sandboxed script runtime for skills | P3 | Later | TT |
 | EXT-14 | Skills carried by cards and presets, scoped global, preset or character | P3 | Later | TT |
-| EXT-15 | Interactive card creator, built as a first-party extension (see section 17, #409) | P2 | Later | OWN request, EXT Character Creator, EXT CharCardStudio |
+| EXT-15 | Interactive card creator, built as a first-party extension (see section 17, #409; built, `docs/card-creator.md`) | P2 | 0.4 | OWN request, EXT Character Creator, EXT CharCardStudio |
 | UI-12 | Mobile keyboard and viewport handling: apply keyboard height once, hide the input bar while editing, exact values for sliders | P0 | M1 | TT, TT issue #277 |
 | UI-13 | Staged startup: shell first, heavy panels and extensions after ready | P1 | M1 | TT |
 | UI-14 | Thumbnails keep transparency | P1 | M1 | TT issue #404 |

@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 /// The SDK this server runs extensions with. The same number is in
 /// `sdk/ui/package.json`.
-pub const SDK_VERSION: &str = "0.1.1";
+pub const SDK_VERSION: &str = "0.1.2";
 
 pub const UI_PANEL: &str = "ui:panel";
 pub const UI_MESSAGE_ACTION: &str = "ui:message-action";
@@ -25,6 +25,9 @@ pub const CHAT_READ: &str = "chat:read";
 pub const CHAT_WRITE: &str = "chat:write";
 /// Ask the model for text.
 pub const GENERATE: &str = "generate";
+/// Hand over a finished character card. The app asks the user each time
+/// what to do with it.
+pub const CHARACTERS_CREATE: &str = "characters:create";
 
 // Only SillyTavern extensions ask for these (EXT-07, `st.rs`).
 
@@ -47,7 +50,7 @@ pub const CHARACTERS_READ: &str = "characters:read";
 pub const NET: &str = "net:";
 
 /// Every permission a sandboxed extension can ask for, besides [`NET`].
-pub const PERMISSIONS: [&str; 13] = [
+pub const PERMISSIONS: [&str; 14] = [
     UI_PANEL,
     UI_MESSAGE_ACTION,
     UI_MESSAGE_RENDERER,
@@ -56,6 +59,7 @@ pub const PERMISSIONS: [&str; 13] = [
     CHAT_READ,
     CHAT_WRITE,
     GENERATE,
+    CHARACTERS_CREATE,
     CHARACTERS_READ,
     BEFORE_PROMPT,
     AFTER_REPLY,

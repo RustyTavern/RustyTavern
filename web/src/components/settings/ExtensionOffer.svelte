@@ -102,7 +102,7 @@
       </h2>
       <p class="muted small">
         {offer.author ? t('extensions.versionBy', { version: offer.version, author: offer.author }) : t('extensions.version', { version: offer.version })}
-        · {t('extensions.offer.from', { site: offer.site })}
+        · {offer.site ? t('extensions.offer.from', { site: offer.site }) : t('extensions.offer.included')}
         {#if offer.page}· <a href={offer.page} target="_blank" rel="noopener noreferrer">{t('extensions.offer.page')}</a>{/if}
       </p>
       {#if offer.description}<p class="about">{offer.description}</p>{/if}

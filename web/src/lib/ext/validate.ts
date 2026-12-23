@@ -115,7 +115,7 @@ export type Node =
   | ({ type: 'button'; tone?: Tone } & Control)
   | ({ type: 'toggle'; value: boolean } & Control)
   | ({ type: 'slider'; value: number; min: number; max: number; step?: number } & Control)
-  | ({ type: 'input'; value: string; placeholder?: string; multiline?: boolean } & Control)
+  | ({ type: 'input'; value: string; placeholder?: string; multiline?: boolean; rows?: number; live?: boolean } & Control)
   | ({ type: 'select'; value: string; options: { value: string; label: string }[] } & Control);
 
 const MAX_NODES = 2000;
@@ -123,6 +123,8 @@ const MAX_NODES = 2000;
 const MAX_MESSAGE_NODES = 200;
 const MAX_DEPTH = 8;
 const LONG = 20_000;
+/** What a person typed goes back into its box whole. */
+const TYPED = 200_000;
 const SHORT = 200;
 
 /** A whole view of at most `max` nodes, so drawing it cannot hang the page. */
@@ -168,7 +170,7 @@ const viewOf = (max: number): Check<Node[]> => (v, at) => {
       case 'slider':
         return obj({ ...as('slider'), ...control, value: num, min: num, max: num }, { ...off, step: num })(x, path);
       case 'input':
-        return obj({ ...as('input'), ...control, value: text }, { ...off, placeholder: label, multiline: bool })(x, path);
+        return obj({ ...as('input'), ...control, value: str(TYPED) }, { ...off, placeholder: label, multiline: bool, rows: int(2, 30), live: bool })(x, path);
       case 'select':
         return obj({ ...as('select'), ...control, value: label, options: list(obj({ value: label, label }), 500) }, off)(x, path);
       default:

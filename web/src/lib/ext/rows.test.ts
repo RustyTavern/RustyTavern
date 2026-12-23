@@ -127,7 +127,7 @@ async function extension(renderer: MessageRenderer) {
     const r = d.m === 'ui.messageViews' ? d.p.views.filter((v: any) => v.nodes[0]?.text === 'refuse').map((v: any) => ({ slot: v.slot, code: 'too_large', message: 'no' })) : null;
     port1.postMessage({ id: d.id, ok: true, r });
   };
-  start(port2, { id: 'a', version: '1.0.0', sdk: '0.1.1' }, () => Promise.resolve({ default: (rt: RustyTavern) => rt.ui.messageRenderer(renderer) }));
+  start(port2, { id: 'a', version: '1.0.0', sdk: '0.1.2' }, () => Promise.resolve({ default: (rt: RustyTavern) => rt.ui.messageRenderer(renderer) }));
   await vi.waitFor(() => expect(calls.map((c) => c.m)).toContain('ext.started'));
   const emit = (d: object) => port1.postMessage({ ev: 'messages', d: { mount: [], update: [], unmount: [], ...d } });
   const mount = (slot: number, t = '') => ({ slot, renderer: 'r', chatId: 1, message: { id: slot * 10, text: t } });

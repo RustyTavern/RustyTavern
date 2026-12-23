@@ -334,3 +334,44 @@ async fn only_an_admin_browses_and_installs() {
     assert_eq!(j[0]["id"], "notes");
     assert_eq!(j[0]["source"], Value::Null);
 }
+
+#[tokio::test]
+async fn an_included_extension_needs_no_site_and_waits_for_an_update() {
+    let site = Site::start().await;
+    let h = site.harness(AuthMode::Local).await;
+    let (s, _, offers) = send(&h.app, get(LOOK, None)).await;
+    assert_eq!(s, StatusCode::OK, "{offers}");
+    let offer = &offers[0];
+    assert_eq!(
+        (&offer["id"], &offer["site"]),
+        (&json!("card-creator"), &json!(""))
+    );
+    let from = json!({"catalog": "card-creator"});
+    let body = install_body("op-inc-0001", from.clone(), &offer["pin"], 0);
+    let e = ok(&h, INSTALL, body).await;
+    assert_eq!(e["enabled"], false, "nobody has turned it on yet");
+    ok(&h, CHECK, json!({})).await;
+    crate::ext_catalog::check_included(&h.state).await;
+    assert_eq!(installed(&h).await["source"]["update"], Value::Null);
+
+    // As an older version of the program installed it.
+    h.store
+        .write(Durability::Full, |c| {
+            c.execute_batch(
+                "UPDATE extensions SET version = '0.0.1';
+                 UPDATE extension_sources SET sha256 = 'old';",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    crate::ext_catalog::check_included(&h.state).await;
+    let now = installed(&h).await;
+    assert_eq!(now["version"], "0.0.1", "a check installs nothing");
+    assert_eq!(now["source"]["update"]["version"], offer["version"]);
+    assert_eq!(
+        site.asked("/index.json"),
+        0,
+        "nothing of this asks the catalog"
+    );
+}
