@@ -157,9 +157,8 @@ pub(super) fn load_messages(
         })?;
         view.parts = parts
             .query_map(params![id, view.active_swipe], |r| {
-                let kind: String = r.get(0)?;
                 Ok(PartView {
-                    kind: part_kind(&kind),
+                    kind: part_kind(r.get_ref(0)?.as_str()?),
                     content: r.get(1)?,
                 })
             })?
