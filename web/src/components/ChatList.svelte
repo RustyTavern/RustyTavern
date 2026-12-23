@@ -1,26 +1,94 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- The chat list. Every chat is in memory and only the rows near the screen
+     are drawn, so hundreds of chats stay quick (CHAT-11). -->
 <script lang="ts">
+  import { SvelteSet } from 'svelte/reactivity';
   import { app } from '../lib/app.svelte';
-  import { t } from '../lib/i18n/index.svelte';
+  import { chatName, type ChatRow, type GroupBy, groupRows, searchChats } from '../lib/chat/chatList';
+  import { trashChat } from '../lib/chat/trashChat';
   import { unread } from '../lib/chat/unread.svelte';
+  import { t } from '../lib/i18n/index.svelte';
+  import ChatBulkBar from './ChatBulkBar.svelte';
+  import ChatShelves from './ChatShelves.svelte';
   import NewGroup from './NewGroup.svelte';
   import Avatar from './ui/Avatar.svelte';
+  import Icon from './ui/Icon.svelte';
   import IconButton from './ui/IconButton.svelte';
-  import { trashChat } from '../lib/chat/trashChat';
+  import Select from './ui/Select.svelte';
+  import VirtualList from './ui/VirtualList.svelte';
 
   let { onopen }: { onopen: (id: number) => void } = $props();
+
+  const GROUPS = [
+    { value: 'none', label: 'shell.chats.group.none' },
+    { value: 'character', label: 'shell.chats.group.character' },
+    { value: 'folder', label: 'shell.chats.group.folder' },
+  ] as const satisfies readonly { value: GroupBy; label: string }[];
+  // How this device looks at the list; where chats are kept is on the server.
+  const VIEW = 'rt.chats.view';
+  function savedView(): { by: GroupBy; closed: string[] } {
+    try {
+      const v = JSON.parse(localStorage.getItem(VIEW) ?? '{}') as { by?: GroupBy; closed?: unknown };
+      return {
+        by: GROUPS.find((g) => g.value === v.by)?.value ?? 'none',
+        closed: Array.isArray(v.closed) ? v.closed.filter((k): k is string => typeof k === 'string') : [],
+      };
+    } catch {
+      return { by: 'none', closed: [] };
+    }
+  }
+  const view = savedView();
+  let by = $state<GroupBy>(view.by);
+  const closed = new SvelteSet<string>(view.closed);
+  $effect(() => localStorage.setItem(VIEW, JSON.stringify({ by, closed: [...closed] })));
+
   let q = $state('');
   let newGroup = $state(false);
+  let shelves = $state(false);
+  let collectionId = $state<number | null>(null);
+  // It can be deleted, here or elsewhere, while it is shown.
+  const collection = $derived(app.chatCollections.find((c) => c.id === collectionId));
+
   // The command is shown as code, so the sentence is split around it.
   const none = $derived(t('shell.chats.none', { command: '\u0000' }).split('\u0000'));
 
   const shown = $derived.by(() => {
-    const needle = q.trim().toLowerCase();
-    if (!needle) return app.chats;
-    return app.chats.filter(
-      (c) => c.title.toLowerCase().includes(needle) || c.members.some((m) => m.toLowerCase().includes(needle)),
-    );
+    const id = collection?.id;
+    return searchChats(id === undefined ? app.chats : app.chats.filter((c) => c.collection_ids.includes(id)), q);
   });
+  const rows = $derived(
+    groupRows(shown, {
+      by,
+      folders: app.chatFolders,
+      // A search result must not hide in a closed group.
+      closed: q.trim() ? new Set() : closed,
+      emptyFolders: !q.trim() && !collection,
+      labels: { groupChats: t('shell.chats.group.groupChats'), noCharacter: t('shell.chats.group.noCharacter'), noFolder: t('shell.organize.noFolder') },
+    }),
+  );
+
+  let selecting = $state(false);
+  const picked = new SvelteSet<number>();
+  // Only chats on show count, so nothing happens to one the user cannot see.
+  const pickedChats = $derived(shown.filter((c) => picked.has(c.id)));
+  const allPicked = $derived(shown.length > 0 && pickedChats.length === shown.length);
+
+  function toggle<T>(set: SvelteSet<T>, k: T) {
+    if (!set.delete(k)) set.add(k);
+  }
+
+  function stopSelecting() {
+    selecting = false;
+    picked.clear();
+  }
+
+  function pickAll() {
+    const all = allPicked;
+    picked.clear();
+    if (!all) for (const c of shown) picked.add(c.id);
+  }
+
+  const name = (c: ChatRow) => chatName(c) || t('shell.chats.untitled', { id: c.id });
 
   function when(secs: number): string {
     const d = new Date(secs * 1000);
@@ -35,35 +103,81 @@
   <input type="search" placeholder={t('shell.chats.search')} bind:value={q} aria-label={t('shell.chats.search')} />
   <button class="icon" title={t('shell.chats.newGroup')} aria-label={t('shell.chats.newGroup')} onclick={() => (newGroup = true)}>+</button>
 </div>
+<div class="head views">
+  <Select value={by} label={t('shell.chats.groupBy')} options={GROUPS.map((g) => ({ value: g.value, label: t(g.label) }))} onchange={(v) => (by = v as GroupBy)} />
+  {#if app.chatCollections.length}
+    <Select
+      value={collection ? String(collection.id) : ''}
+      label={t('shell.chats.show')}
+      options={[{ value: '', label: t('shell.chats.all') }, ...app.chatCollections.map((c) => ({ value: String(c.id), label: c.name }))]}
+      onchange={(v) => (collectionId = v ? Number(v) : null)}
+    />
+  {/if}
+  <IconButton icon="folder" label={t('shell.organize.title')} onclick={() => (shelves = true)} />
+  <IconButton icon="select" label={t('shell.chats.select')} pressed={selecting} onclick={() => (selecting ? stopSelecting() : (selecting = true))} />
+</div>
+{#if selecting}
+  <ChatBulkBar chats={pickedChats} {collection} all={allPicked} onall={pickAll} ondone={stopSelecting} />
+{/if}
 {#if newGroup}
   <NewGroup onclose={() => (newGroup = false)} oncreated={(id) => ((newGroup = false), onopen(id))} />
 {/if}
-<ul class="list">
-  {#each shown as c (c.id)}
-    <li class="item">
-      <div class="pic"><Avatar id={c.member_ids[0] ?? null} name={c.members[0] ?? c.title} size={40} /></div>
-      <button class={['row', { unread: unread.has(c.id) }]} onclick={() => onopen(c.id)}>
-        <span class="title">{#if unread.has(c.id)}<span class="new" aria-label={t('shell.chats.newReply')}></span>{/if}{c.title || c.members.join(', ') || t('shell.chats.untitled', { id: c.id })}</span>
-        <span class="when muted">{when(c.updated_at)}</span>
-        <span class="preview muted">{c.members.join(', ')}{c.last_preview ? `: ${c.last_preview}` : ''}</span>
-      </button>
-      <IconButton icon="trash" danger label={t('shell.chats.trash', { title: c.title || c.members.join(', ') })} onclick={() => trashChat(c.id, c.rev, c.title || c.members.join(', '))} />
-    </li>
+{#if shelves}
+  <ChatShelves onclose={() => (shelves = false)} />
+{/if}
+
+<div class="list" role="list">
+  {#if rows.length}
+    <VirtualList items={rows} key={(r) => r.key} estimate={61} overscan={600} bottom={false}>
+      {#snippet row(r)}
+        {#if r.kind === 'group'}
+          <div role="listitem">
+            <button class="group" aria-expanded={r.open} onclick={() => toggle(closed, r.key)}>
+              <span class={['chev', { open: r.open }]}><Icon name="chevron" size={14} /></span>
+              <span class="label">{r.label}</span>
+              <span class="muted">{r.count}</span>
+            </button>
+          </div>
+        {:else}
+          {const c = $derived(r.chat)}
+          <div class="item" role="listitem">
+            {#if selecting}
+              <input type="checkbox" checked={picked.has(c.id)} aria-label={t('shell.chats.pick', { title: name(c) })} onchange={() => toggle(picked, c.id)} />
+            {/if}
+            <div class="pic"><Avatar id={c.member_ids[0] ?? null} name={c.members[0] ?? c.title} size={40} /></div>
+            <button class={['row', { unread: unread.has(c.id) }]} onclick={() => (selecting ? toggle(picked, c.id) : onopen(c.id))}>
+              <span class="title">{#if unread.has(c.id)}<span class="new" aria-label={t('shell.chats.newReply')}></span>{/if}{name(c)}</span>
+              <span class="when muted">{when(c.updated_at)}</span>
+              <span class="preview muted">{c.members.join(', ')}{c.last_preview ? `: ${c.last_preview}` : ''}</span>
+            </button>
+            {#if !selecting}
+              <IconButton icon="trash" danger label={t('shell.chats.trash', { title: chatName(c) })} onclick={() => trashChat(c.id, c.rev, chatName(c))} />
+            {/if}
+          </div>
+        {/if}
+      {/snippet}
+    </VirtualList>
   {:else}
-    <li class="none muted">
-      {#if !app.chatsLoaded}{t('shell.chats.loading')}{:else if q}{t('shell.chats.noMatch', { query: q })}{:else if app.stEnabled}{none[0]}<code
+    <div class="none muted" role="listitem">
+      {#if !app.chatsLoaded}{t('shell.chats.loading')}{:else if q}{t('shell.chats.noMatch', { query: q })}{:else if collection}{t('shell.chats.emptyCollection', { name: collection.name })}{:else if app.stEnabled}{none[0]}<code
           >rustytavern import-st</code
         >{none[1]}{:else}{t('shell.chats.noneCore')}{/if}
-    </li>
-  {/each}
-</ul>
+    </div>
+  {/if}
+</div>
 
 <style>
   .head { padding: 8px; border-bottom: 1px solid var(--border); display: flex; gap: 6px; }
   .head input { flex: 1; min-width: 0; }
-  .list { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 0; }
+  .views { padding: 4px 8px; align-items: center; }
+  .views :global(.select) { flex: 1; min-width: 0; font-size: 13px; }
+  .list { flex: 1; min-height: 0; }
   .item { display: flex; align-items: center; gap: 8px; padding-left: 10px; border-bottom: 1px solid var(--border); }
   .pic { flex: none; }
+  .group { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 36px; padding: 4px 12px 4px 10px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: var(--panel); text-align: left; font-size: 13px; }
+  .label { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chev { flex: none; }
+  .chev.open { transform: rotate(90deg); }
   .row {
     flex: 1; min-width: 0; text-align: left; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px;
     border: 0; border-radius: 0; background: transparent; padding: 10px 12px;

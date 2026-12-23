@@ -106,6 +106,8 @@ export const admin = {
       persona: 'persona',
       preset: 'preset',
       connection: 'connection',
+      chatFolder: 'chat folder',
+      chatCollection: 'chat collection',
     },
   },
   cleanup: {
