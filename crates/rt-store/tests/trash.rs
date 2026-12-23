@@ -534,9 +534,13 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
         "card_versions.parent_version_id",
         "character_tags.character_id",
         "character_tags.tag_id",
+        "chat_collection_items.chat_id",
+        "chat_collection_items.collection_id",
         "chat_members.card_version_id",
         "chat_members.character_id",
         "chat_members.chat_id",
+        "chat_places.chat_id",
+        "chat_places.folder_id",
         "chats.group_id",
         "connection_keys.connection_id",
         "generation_requests.chat_id",
@@ -573,7 +577,8 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
                  FROM sqlite_schema m JOIN pragma_foreign_key_list(m.name) f
                  WHERE m.type = 'table' AND f.on_delete = 'NO ACTION' AND f.\"table\" IN
                     ('chats', 'chat_groups', 'characters', 'tags', 'lorebooks', 'personas',
-                     'presets', 'connections', 'messages', 'card_versions', 'generations')
+                     'presets', 'connections', 'messages', 'card_versions', 'generations',
+                      'chat_folders', 'chat_collections')
                  ORDER BY 1",
             )?;
             let rows = st.query_map([], |r| r.get::<_, String>(0))?;

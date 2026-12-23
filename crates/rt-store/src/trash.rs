@@ -9,6 +9,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::chat_shelves::ShelfKind;
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
 use crate::sync;
@@ -29,10 +30,12 @@ pub enum Kind {
     Persona,
     Preset,
     Connection,
+    ChatFolder,
+    ChatCollection,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 9] = [
+    pub const ALL: [Kind; 11] = [
         Kind::Chat,
         Kind::Group,
         Kind::Character,
@@ -42,6 +45,8 @@ impl Kind {
         Kind::Persona,
         Kind::Preset,
         Kind::Connection,
+        Kind::ChatFolder,
+        Kind::ChatCollection,
     ];
 
     fn table(self) -> &'static str {
@@ -55,6 +60,8 @@ impl Kind {
             Kind::Persona => "personas",
             Kind::Preset => "presets",
             Kind::Connection => "connections",
+            Kind::ChatFolder => "chat_folders",
+            Kind::ChatCollection => "chat_collections",
         }
     }
 
@@ -84,6 +91,8 @@ impl Kind {
             Kind::Persona => "persona",
             Kind::Preset => "preset",
             Kind::Connection => "connection",
+            Kind::ChatFolder => "chat_folder",
+            Kind::ChatCollection => "chat_collection",
         }
     }
 
@@ -98,6 +107,8 @@ impl Kind {
             Kind::Persona => "Persona",
             Kind::Preset => "Preset",
             Kind::Connection => "Connection",
+            Kind::ChatFolder => "Chat folder",
+            Kind::ChatCollection => "Chat collection",
         }
     }
 }
@@ -256,6 +267,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
         Kind::Chat => {
             crate::memory::purge_chat(conn, id)?;
             crate::presence::purge_chat(conn, id)?;
+            crate::chat_shelves::purge_chat(conn, id)?;
             conn.execute(
                 "DELETE FROM generation_requests WHERE chat_id = ?1",
                 params![id],
@@ -327,6 +339,12 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
                 "DELETE FROM lorebook_links WHERE lorebook_id = ?1",
                 params![id],
             )?;
+        }
+        Kind::ChatFolder => {
+            crate::chat_shelves::purge_shelf(conn, ShelfKind::Folder, id)?;
+        }
+        Kind::ChatCollection => {
+            crate::chat_shelves::purge_shelf(conn, ShelfKind::Collection, id)?;
         }
         Kind::Group | Kind::LoreEntry | Kind::Persona | Kind::Connection => {}
     }

@@ -135,6 +135,7 @@ config.toml
 - `sources` (character_id, kind botbooru|chub|url|file, remote_id, url, last_checked, check_interval, remote_hash, update_mode)
 - `chats` (id, user_id, kind solo|group, card_version pins, title, rev, head_message_id, updated_at)
 - `chat_members` (chat_id, character_id, card_version_id, joined_at_message_id, left_at_message_id, muted, talk_weight)
+- `chat_folders`, `chat_collections` (id, user_id, name, rev, deleted_at), `chat_places` (chat_id, folder_id, rev) and `chat_collection_items` (chat_id, collection_id). A chat's place has its own revision, so filing it never conflicts with a reply being written and does not count as activity
 - `messages` (id, chat_id, parent_id, author kind user|character|system|narrator, author_id, rev, status draft|queued|streaming|complete|interrupted|error, active_swipe, extra JSON)
 - `message_parts` (message_id, swipe_index, idx, kind text|reasoning|tool_call|tool_result|image, content)
 - `generations` (id, chat_id, message_id, idempotency_key, connection_id, queue_position, priority, request JSON, status, timings, error)

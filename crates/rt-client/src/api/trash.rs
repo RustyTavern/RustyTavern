@@ -17,6 +17,8 @@ pub enum TrashKind {
     Persona,
     Preset,
     Connection,
+    ChatFolder,
+    ChatCollection,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
