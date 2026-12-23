@@ -12,7 +12,7 @@ use serde_json::json;
 
 use crate::error::{Refusal, Result, StoreError};
 use crate::migrate::now_secs;
-use crate::{ext_storage, extension_sources, sync, users};
+use crate::{ext_storage, extension_sources, server_settings, sync, users};
 
 /// The only entry in the needs of an extension that runs in the app page.
 /// Agreeing to it covers every other permission, so an update that turns a
@@ -29,8 +29,44 @@ pub struct NewExtension {
     pub author: String,
     /// What it needs, or just [`FULL_ACCESS`].
     pub needs: Vec<String>,
+    /// The module; empty for a SillyTavern extension, which has files.
     pub code: String,
+    pub st: Option<StFiles>,
 }
+
+/// What makes an extension a SillyTavern one (EXT-07). Its id starts with
+/// [`ST_PREFIX`].
+#[derive(Debug, Clone)]
+pub struct StFiles {
+    /// Its own key in SillyTavern's settings, chat metadata and
+    /// `message.extra`.
+    pub key: String,
+    /// Relative path and content.
+    pub files: Vec<(String, Vec<u8>)>,
+}
+
+impl StFiles {
+    /// Covers every path and every byte, whatever order the files come in.
+    pub fn hash(&self) -> String {
+        let hashes = self.files.iter().map(|(path, content)| {
+            let hash = blake3::hash(content).to_hex().to_string();
+            (path.as_str(), hash)
+        });
+        files_hash(hashes)
+    }
+}
+
+/// The hash of a set of files, from the path and the BLAKE3 of each.
+pub fn files_hash<'a, H: AsRef<str>>(files: impl Iterator<Item = (&'a str, H)>) -> String {
+    let mut lines: Vec<String> = files
+        .map(|(p, h)| format!("{} {p}\n", h.as_ref()))
+        .collect();
+    lines.sort();
+    blake3::hash(lines.concat().as_bytes()).to_hex().to_string()
+}
+
+/// Ids of SillyTavern extensions start with this, and no others do.
+pub const ST_PREFIX: &str = "st-";
 
 /// An installed extension as one user sees it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -56,6 +92,9 @@ pub struct ExtensionView {
     pub user_rev: i64,
     /// Whether it may run for this user. Safe mode is not known here.
     pub allowed: bool,
+    /// Its own key, for a SillyTavern extension. It runs in an island, never
+    /// in the sandbox for our own extensions.
+    pub st_key: Option<String>,
     /// Where it was downloaded from; `None` for one installed from files.
     pub source: Option<extension_sources::SourceView>,
 }
@@ -63,7 +102,8 @@ pub struct ExtensionView {
 const VIEW: &str = "SELECT e.id, e.name, e.version, e.description, e.author, e.full_access,
         e.trusted, e.needs, e.hash, e.rev, e.installed_at, e.updated_at,
         coalesce(u.enabled, 0), coalesce(u.granted, '[]'), coalesce(u.rev, 0),
-        s.kind, s.url, s.checked_at, s.gone, s.error, s.update_version, s.update_needs
+        s.kind, s.url, s.checked_at, s.gone, s.error, s.update_version, s.update_needs,
+        e.st_key, (SELECT value FROM server_settings WHERE key = 'st_compat.enabled')
      FROM extensions e
      LEFT JOIN extension_sources s ON s.extension = e.id
      LEFT JOIN extension_users u ON u.extension = e.id AND u.user_id = ?1";
@@ -83,6 +123,8 @@ fn view(r: &Row<'_>) -> rusqlite::Result<ExtensionView> {
     let full_access = r.get(5)?;
     let trusted = r.get(6)?;
     let enabled = r.get(12)?;
+    let st_key: Option<String> = r.get(22)?;
+    let st_on = r.get::<_, Option<String>>(23)?.as_deref() == Some("true");
     Ok(ExtensionView {
         id: r.get(0)?,
         name: r.get(1)?,
@@ -95,12 +137,16 @@ fn view(r: &Row<'_>) -> rusqlite::Result<ExtensionView> {
         rev: r.get(9)?,
         installed_at: r.get(10)?,
         updated_at: r.get(11)?,
-        allowed: enabled && missing.is_empty() && (!full_access || trusted),
+        allowed: enabled
+            && missing.is_empty()
+            && (!full_access || trusted)
+            && (st_key.is_none() || st_on),
         enabled,
         source: extension_sources::view(r, 15, &needs)?,
         needs,
         missing,
         user_rev: r.get(14)?,
+        st_key,
     })
 }
 
@@ -153,12 +199,50 @@ pub fn require(
 /// The extension's module, for running it.
 pub fn code(conn: &Connection, user_id: i64, id: &str) -> Result<(ExtensionView, String)> {
     let e = require(conn, user_id, id, None)?;
+    if e.st_key.is_some() {
+        return Err(StoreError::Invalid(format!(
+            "{} is a SillyTavern extension, so it has no module",
+            e.name
+        )));
+    }
     let code = conn.query_row(
         "SELECT code FROM extensions WHERE id = ?1",
         params![id],
         |r| r.get(0),
     )?;
     Ok((e, code))
+}
+
+/// One file of a SillyTavern extension, for its island. Needs no user: the
+/// files are public and hold nothing of anyone. `None` when it is not
+/// installed, `hash` is not the installed version, or an admin turned these
+/// extensions off.
+pub fn st_file(conn: &Connection, id: &str, hash: &str, path: &str) -> Result<Option<Vec<u8>>> {
+    if !st_enabled(conn)? {
+        return Ok(None);
+    }
+    Ok(conn
+        .prepare_cached(
+            "SELECT f.content FROM ext_files f JOIN extensions e ON e.id = f.extension
+             WHERE e.id = ?1 AND e.hash = ?2 AND f.path = ?3",
+        )?
+        .query_row(params![id, hash, path], |r| r.get(0))
+        .optional()?)
+}
+
+/// Whether an admin turned SillyTavern extensions on.
+pub fn st_enabled(conn: &Connection) -> Result<bool> {
+    let set = server_settings::get(conn, server_settings::ST_COMPAT)?;
+    Ok(set.is_some_and(|e| e.value == json!(true)))
+}
+
+/// Turns SillyTavern extensions on or off for the server. Returns the new
+/// revision and the users to notify.
+pub fn set_st_enabled(conn: &Connection, on: bool, base_rev: i64) -> Result<(i64, Vec<i64>)> {
+    let rev = server_settings::set(conn, server_settings::ST_COMPAT, Some(&json!(on)), base_rev)?;
+    // Which extensions may run changed, so clients read the list again.
+    let users = announce(conn, "", rev)?;
+    Ok((rev, users))
 }
 
 /// The revision after `current`. Starting from the clock keeps a revision
@@ -202,11 +286,23 @@ pub fn install(
         None => {}
     }
     let full_access = new.needs.iter().any(|n| n == FULL_ACCESS);
+    // The prefix decides what a chat's data is kept under and what a purge
+    // takes with it.
+    if new.st.is_some() != new.id.starts_with(ST_PREFIX) || (new.st.is_some() && full_access) {
+        return Err(StoreError::Invalid(format!(
+            "{:?} cannot be the id of this extension",
+            new.id
+        )));
+    }
+    let hash = match &new.st {
+        Some(st) => st.hash(),
+        None => blake3::hash(new.code.as_bytes()).to_hex().to_string(),
+    };
     let rev = next_rev(old.map_or(0, |e| e.rev));
     conn.execute(
         "INSERT INTO extensions (id, name, version, description, author, full_access, needs,
-             code, hash, rev, installed_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)
+             code, hash, rev, installed_at, updated_at, st_key)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12)
          ON CONFLICT (id) DO UPDATE SET
              name = excluded.name, version = excluded.version,
              description = excluded.description, author = excluded.author,
@@ -215,7 +311,7 @@ pub fn install(
              trusted = trusted AND full_access AND excluded.full_access,
              full_access = excluded.full_access, needs = excluded.needs,
              code = excluded.code, hash = excluded.hash, rev = excluded.rev,
-             updated_at = excluded.updated_at",
+             updated_at = excluded.updated_at, st_key = excluded.st_key",
         params![
             new.id,
             new.name,
@@ -225,11 +321,24 @@ pub fn install(
             full_access,
             json!(new.needs).to_string(),
             new.code,
-            blake3::hash(new.code.as_bytes()).to_hex().as_str(),
+            hash,
             rev,
-            now_secs()
+            now_secs(),
+            new.st.as_ref().map(|s| &s.key)
         ],
     )?;
+    if let Some(st) = &new.st {
+        conn.execute(
+            "DELETE FROM ext_files WHERE extension = ?1",
+            params![new.id],
+        )?;
+        for (path, content) in &st.files {
+            conn.execute(
+                "INSERT INTO ext_files (extension, path, content) VALUES (?1, ?2, ?3)",
+                params![new.id, path, content],
+            )?;
+        }
+    }
     extension_sources::forget(conn, &new.id)?;
     let users = announce(conn, &new.id, rev)?;
     Ok((get(conn, user_id, &new.id)?, users))

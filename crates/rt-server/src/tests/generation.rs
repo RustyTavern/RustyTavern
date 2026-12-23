@@ -2447,6 +2447,7 @@ mod locks;
 mod mcp;
 mod preset_tools;
 mod revise;
+mod st_extensions;
 mod summary;
 mod summary_auto;
 mod summary_catch_up;

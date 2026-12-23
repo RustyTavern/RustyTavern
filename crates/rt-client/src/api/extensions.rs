@@ -33,9 +33,111 @@ pub struct Extension {
     pub user_rev: i64,
     /// Whether it may run for this user, outside safe mode.
     pub allowed: bool,
+    /// For a SillyTavern extension: its own key in SillyTavern's data. It
+    /// runs in an island.
+    pub st_key: Option<String>,
     /// Where it was downloaded from, for admins; `None` for one installed
     /// from files.
     pub source: Option<ExtensionSource>,
+}
+
+/// One of the SillyTavern extensions this server can install (EXT-07).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct StExtension {
+    pub id: String,
+    pub key: String,
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub description: String,
+    /// `owner/name` on GitHub.
+    pub repo: String,
+    /// The one commit that is installed.
+    pub commit: String,
+    pub needs: Vec<String>,
+    pub script: String,
+    pub style: String,
+    /// The global function that adds to the prompt before a reply.
+    pub interceptor: Option<String>,
+    /// The folder SillyTavern keeps it in.
+    pub folder: String,
+    pub installed: bool,
+    /// Installed, but from another commit.
+    pub outdated: bool,
+}
+
+/// `GET /api/st-extensions`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct StExtensions {
+    pub enabled: bool,
+    pub rev: i64,
+    pub extensions: Vec<StExtension>,
+}
+
+/// A saved value; `rev` is 0 when nothing was saved yet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct StStored {
+    #[ts(type = "unknown")]
+    pub value: Value,
+    pub rev: i64,
+}
+
+/// `GET /api/ext/{id}/chats/{chat}/st`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct StChatData {
+    pub metadata: StStored,
+    pub prompts: StStored,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum StRole {
+    System,
+    User,
+    Assistant,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum StPlace {
+    /// This many messages from the end.
+    Depth(u32),
+    /// Right after this message.
+    After(i64),
+}
+
+/// Text an extension adds to a chat's prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct StPrompt {
+    pub text: String,
+    pub role: StRole,
+    pub place: StPlace,
+}
+
+/// One piece of a chat's prompt, from `POST /api/ext/{id}/chats/{chat}/prompt`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct StPiece {
+    /// `system`, `user` or `character`.
+    pub role: String,
+    pub content: String,
+    /// The message it is, for the history.
+    pub message_id: Option<i64>,
+}
+
+/// `GET /api/ext/{id}/connections`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct StConnection {
+    pub id: i64,
+    pub name: String,
+    pub kind: String,
+}
+
+/// Payload of an `st_tool_call` event: the first window to claim the call
+/// runs it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct StToolCallEvent {
+    pub extension: String,
+    pub call: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -287,5 +389,5 @@ pub struct ExtDocsEvent {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; Extension, ExtensionSource, ExtensionUpdate, ExtensionOffer, UnusableExtension, ExtensionCatalog, ExtensionFrom, LookAtExtension, InstallExtensionOffer, InstallExtension, EnableExtension, TrustExtension, ExtensionCode, ExtUsage, SetExtValue, ExtDocContent, ExtDocChange, SetExtDocs, ExtDoc, ExtDocPage, ExtSearch, ExtHit, ExtStateEvent, ExtDocRef, ExtDocsEvent]
+    crate::typescript::decls![cfg; Extension, ExtensionSource, ExtensionUpdate, ExtensionOffer, UnusableExtension, ExtensionCatalog, ExtensionFrom, LookAtExtension, InstallExtensionOffer, StExtension, StExtensions, StStored, StChatData, StRole, StPlace, StPrompt, StPiece, StConnection, StToolCallEvent, InstallExtension, EnableExtension, TrustExtension, ExtensionCode, ExtUsage, SetExtValue, ExtDocContent, ExtDocChange, SetExtDocs, ExtDoc, ExtDocPage, ExtSearch, ExtHit, ExtStateEvent, ExtDocRef, ExtDocsEvent]
 }

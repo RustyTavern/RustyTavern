@@ -192,6 +192,7 @@ pub fn duplicate(
     copy_member_spans(conn, chat_id, new_chat, &map, prev)?;
     crate::memory::copy_summary(conn, user_id, chat_id, new_chat, &map)?;
     crate::chat_shelves::copy(conn, chat_id, new_chat)?;
+    crate::st_data::copy_chat(conn, user_id, chat_id, new_chat)?;
     let head = match upto {
         Some(m) => map.get(&m).copied(),
         None => row.head.and_then(|h| map.get(&h).copied()),

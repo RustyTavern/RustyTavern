@@ -33,6 +33,7 @@ pub use messages::{
     Changed, Edit, Insert, NewTurn, append, delete_messages, edit, insert_message, switch_head,
     undelete_messages,
 };
+pub(crate) use messages::{changed, ensure_idle};
 pub(crate) use read::view_one;
 pub use read::{
     ChatView, MemberView, MessageView, PartView, TreeNode, chat, members, message, tree,

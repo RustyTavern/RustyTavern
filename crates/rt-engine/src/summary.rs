@@ -378,6 +378,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         kind,
         target,
         prompt_tokens: built.tokens,
+        shown: Vec::new(),
         request: TextRequest {
             prompt: built.prompt.clone(),
             model,

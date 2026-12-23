@@ -208,6 +208,51 @@ pub struct AutoFinish {
 }
 
 impl GenView {
+    /// A job that is never stored, for building the prompt it would send.
+    pub fn unqueued(
+        user_id: i64,
+        chat_id: i64,
+        connection_id: i64,
+        kind: GenKind,
+        request: Value,
+    ) -> GenView {
+        GenView {
+            id: 0,
+            chat_id: Some(chat_id),
+            message_id: None,
+            swipe_index: None,
+            connection_id,
+            kind,
+            status: "preview".into(),
+            priority: 0,
+            position: 0.0,
+            request,
+            prefix: String::new(),
+            output: String::new(),
+            error: None,
+            prompt_tokens: None,
+            rev: 0,
+            created_at: 0,
+            started_at: None,
+            finished_at: None,
+            summary_to: None,
+            summary_left: None,
+            summary_rev: None,
+            draft: None,
+            auto_finish: None,
+            instruction: None,
+            revised_swipe: None,
+            catch_up: None,
+            owner: OWNER_CHAT.into(),
+            label: String::new(),
+            used_at: None,
+            progress: None,
+            character_id: None,
+            detail: Value::Null,
+            user_id,
+        }
+    }
+
     pub fn is_active(&self) -> bool {
         matches!(self.status.as_str(), "queued" | "running" | "waiting")
     }
