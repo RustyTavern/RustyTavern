@@ -6,7 +6,8 @@
 export const commands = {
   continue: { help: 'Continue the last reply.' },
   reply: { help: 'Ask for a new reply without sending a message.' },
-  impersonate: { help: 'Write my reply for me, into the message box.' },
+  guide: { usage: '/guide text', help: 'Ask for a new reply that follows this instruction. It is used once and is not added to the chat.' },
+  impersonate: { usage: '/impersonate [instruction]', help: 'Write my reply for me, into the message box, following the instruction if there is one.' },
   stop: { help: 'Stop the reply being written.' },
   persona: {
     usage: '/persona [name]',

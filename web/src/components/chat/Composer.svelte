@@ -22,6 +22,8 @@
     ongenerate: (kind: 'new' | 'continue' | 'impersonate') => void;
     onstop: () => void;
     oninspect: () => void;
+    /** Opens the bar for an instruction for the next reply. */
+    onguide: () => void;
     /** Runs a slash command line. Resolves what to tell the user when it did not run, or null. */
     oncommand: (text: string) => Promise<string | null>;
     /** Opens the quick reply editor. */
@@ -33,7 +35,7 @@
     /** The connection that will reply, when its model cannot see images. */
     blindModel?: string | null;
   }
-  let { chatId, draftKey, onsend, onadd, ongenerate, onstop, oninspect, oncommand, onquickreplies, busy = false, onarrow, blindModel = null }: Props = $props();
+  let { chatId, draftKey, onsend, onadd, ongenerate, onstop, onguide, oninspect, oncommand, onquickreplies, busy = false, onarrow, blindModel = null }: Props = $props();
 
   let text = $state('');
   let restored = $state(false);
@@ -52,7 +54,10 @@
   onMount(() =>
     queue.onFinished((g) => {
       if (g.chat_id !== chatId || g.kind !== 'impersonate' || !g.output.trim()) return;
-      text = text.trim() ? `${text.trimEnd()} ${g.output.trim()}` : g.output.trim();
+      // A fast model finishes before the `/impersonate` that asked for it is
+      // answered: the command is still in the box and must not join the draft.
+      const kept = running && isCommand(text) ? '' : text.trimEnd();
+      text = kept.trim() ? `${kept} ${g.output.trim()}` : g.output.trim();
       saveDraft(draftKey, text);
     }),
   );
@@ -169,6 +174,11 @@
     clearDraft(draftKey);
   }
 
+  /** Does what the Send button does (Enter in the instruction bar). */
+  export function submit() {
+    if (!running) send();
+  }
+
   function send() {
     const line = text.trim();
     if (uploading) return;
@@ -277,6 +287,7 @@
         <button role="menuitem" disabled={!addable} onclick={() => ((menu = false), add())}>{t('chat.composer.addOnly')}</button>
         <button role="menuitem" onclick={() => ((menu = false), ongenerate('continue'))}>{t('chat.composer.continue')}</button>
         <button role="menuitem" onclick={() => ((menu = false), ongenerate('impersonate'))}>{t('chat.composer.impersonate')}</button>
+        <button role="menuitem" onclick={() => ((menu = false), onguide())}>{t('chat.composer.guide')}</button>
         <button role="menuitem" onclick={() => ((menu = false), oninspect())}>{t('chat.composer.inspect')}</button>
         <button role="menuitem" onclick={() => ((menu = false), onquickreplies())}>{t('chat.composer.quickReplies')}</button>
         <button role="menuitem" onclick={() => ((menu = false), void run('/help'))}>{t('chat.composer.slashCommands')}</button>

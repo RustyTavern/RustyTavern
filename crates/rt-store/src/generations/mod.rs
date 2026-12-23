@@ -109,6 +109,9 @@ pub struct GenView {
     pub draft: Option<Draft>,
     /// Set when a cut-off reply was finished to a sentence end (#491).
     pub auto_finish: Option<AutoFinish>,
+    /// What the user asked of this one reply (AST-01), read from the job's
+    /// request, so trying a failed reply again can ask for the same thing.
+    pub instruction: Option<String>,
     /// Catch-up jobs (MEM-05): where the chunked run stands.
     pub catch_up: Option<CatchUp>,
     #[serde(skip)]
@@ -141,6 +144,10 @@ const COLUMNS: &str = "id, chat_id, message_id, swipe_index, connection_id, kind
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
     let kind: String = r.get(5)?;
     let request: Value = serde_json::from_str(&r.get::<_, String>(9)?).unwrap_or(Value::Null);
+    let instruction = request
+        .get("instruction")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let status: String = r.get(6)?;
     let summary_left: Option<i64> = r.get(20)?;
     let catch_up = CatchUp::of(&request, &status, summary_left);
@@ -174,6 +181,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
         auto_finish: r
             .get::<_, Option<String>>(23)?
             .and_then(|s| serde_json::from_str(&s).ok()),
+        instruction,
         catch_up,
     })
 }
