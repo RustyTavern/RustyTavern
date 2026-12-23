@@ -226,8 +226,9 @@ export async function startFakeModel(options = {}) {
     if (req.method === 'GET' && path === '/__requests') return json(res, { requests, aborted });
     const status = kind === 'horde' && path.match(/^\/api\/v2\/generate\/text\/status\/([\w-]+)$/);
     if (status) return hordeStatus(req, res, status[1]);
-    const handler = routes[`${req.method} ${path}`];
-    if (!handler) return json(res, { error: 'not found' }, 404);
+    const route = `${req.method} ${path}`;
+    const handler = Object.hasOwn(routes, route) ? routes[route] : undefined;
+    if (typeof handler !== 'function') return json(res, { error: 'not found' }, 404);
     Promise.resolve(handler(req, res)).catch(() => res.destroy());
   });
 

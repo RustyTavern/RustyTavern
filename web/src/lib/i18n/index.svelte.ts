@@ -36,7 +36,9 @@ export async function setLocale(tag: string): Promise<void> {
     state.locale = tag;
     return;
   }
-  const load = loaders[tag];
+  // The tag can come from the page address, where `__proto__` is a name too.
+  const own = Object.hasOwn(loaders, tag) ? loaders[tag] : undefined;
+  const load = typeof own === 'function' ? own : undefined;
   state.messages = load ? ((await load()) as Tree) : undefined;
   state.locale = load ? tag : SOURCE_LOCALE;
 }
