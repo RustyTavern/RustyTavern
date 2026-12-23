@@ -128,6 +128,24 @@ export type SwipeOp = { op_id: string, base_rev: number, index: number, };
 
 export type AddSwipe = { op_id: string, text: string, };
 
+export type SwipesRemoved = { chat_rev: number, message: Message, removed: Array<number>, };
+
+export type RestoreSwipes = { op_id: string, base_rev: number, ids: Array<number>, };
+
+export type SwipeItem = { index: number, 
+/**
+ * The start of its text.
+ */
+preview: string, 
+/**
+ * The text goes on after the preview.
+ */
+truncated: boolean, images: number, };
+
+export type RemovedSwipe = { id: number, preview: string, removed_at: number, };
+
+export type SwipeList = { rev: number, active: number, swipes: Array<SwipeItem>, removed: Array<RemovedSwipe>, };
+
 export type ChatChange = { "op": "created", from_chat?: number, } | { "op": "renamed", title: string, } | { "op": "message_added", message: Message, } | { "op": "message_changed", message: Message, } | { "op": "messages_deleted", ids: Array<number>, } | { "op": "messages_restored", ids: Array<number>, } | { "op": "head_moved" } | { "op": "members_changed", members: Array<Member>, };
 
 export type ChatEventPayload = { chat_id: number, head: number | null, } & ({ "op": "created", from_chat?: number, } | { "op": "renamed", title: string, } | { "op": "message_added", message: Message, } | { "op": "message_changed", message: Message, } | { "op": "messages_deleted", ids: Array<number>, } | { "op": "messages_restored", ids: Array<number>, } | { "op": "head_moved" } | { "op": "members_changed", members: Array<Member>, });

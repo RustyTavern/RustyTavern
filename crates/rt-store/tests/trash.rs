@@ -494,6 +494,7 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
         "messages.chat_id",
         "messages.parent_id",
         "preset_keys.preset_id",
+        "removed_swipes.message_id",
         "sources.character_id",
         "tag_rules.target_tag_id",
     ];

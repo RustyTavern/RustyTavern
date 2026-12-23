@@ -24,6 +24,8 @@ export interface RowContext {
   startEdit(): void;
   /** Asks for this reply again with a change; false if it was refused. */
   revise(instruction: string): Promise<boolean>;
+  /** Asks for another alternate reply to this message. */
+  newSwipe(): void;
   /** Starts picking several messages, with this one picked. */
   startSelect(): void;
   /** Whether a tag's panel is open under the header, and opening it. */

@@ -235,6 +235,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
         Kind::Chat => {
             crate::memory::purge_chat(conn, id)?;
             crate::presence::purge_chat(conn, id)?;
+            crate::conversation::removed_swipes::purge_chat(conn, id)?;
             conn.execute(
                 "DELETE FROM generation_requests WHERE chat_id = ?1",
                 params![id],
@@ -345,6 +346,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
 /// users whose trash changed and how many records went.
 pub fn purge_expired(conn: &Connection, retention_secs: i64) -> Result<(Vec<i64>, usize)> {
     let cutoff = now_secs() - retention_secs;
+    crate::conversation::removed_swipes::purge_expired(conn, cutoff)?;
     let mut users = Vec::new();
     let mut purged = 0;
     for kind in Kind::ALL {

@@ -2431,6 +2431,7 @@ mod summary;
 mod summary_auto;
 mod summary_catch_up;
 mod summary_job;
+mod swipes;
 
 fn png_bytes(w: u32, h: u32) -> Vec<u8> {
     let img = image::RgbImage::from_pixel(w, h, image::Rgb([10, 120, 200]));

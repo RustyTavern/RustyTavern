@@ -88,6 +88,35 @@ fn message_versions_parse() {
 }
 
 #[test]
+fn swipe_overview_and_removal_parse() {
+    use rt_store::conversation::{Changed, Removed, RemovedSwipe, SwipeItem, SwipeList};
+    let list: api::SwipeList = round_trip(&SwipeList {
+        rev: 4,
+        active: 0,
+        swipes: vec![SwipeItem {
+            index: 0,
+            preview: "one".into(),
+            truncated: true,
+            images: 1,
+        }],
+        removed: vec![RemovedSwipe {
+            id: 9,
+            preview: "two".into(),
+            removed_at: 50,
+        }],
+    });
+    assert_eq!(list.removed[0].id, 9);
+    let gone: api::SwipesRemoved = round_trip(&Removed {
+        changed: Changed {
+            chat_rev: 7,
+            message: message(),
+        },
+        removed: vec![9],
+    });
+    assert_eq!((gone.chat_rev, gone.removed), (7, vec![9]));
+}
+
+#[test]
 fn message_and_chat_views_parse() {
     let m: api::Message = round_trip(&message());
     assert_eq!(m.author_kind, api::AuthorKind::Character);

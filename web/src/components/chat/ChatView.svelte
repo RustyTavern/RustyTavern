@@ -4,7 +4,7 @@
   import { onMount, tick } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http } from '../../lib/api/http';
-  import type { GenerateKind, Message } from '../../lib/api/types';
+  import type { GenerateKind, Generation, Message } from '../../lib/api/types';
   import { chatState, textOf } from '../../lib/chat/chat.svelte';
   import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
   import { execute, matchPersona, type CommandHost } from '../../lib/chat/commands';
@@ -136,10 +136,12 @@
     chat.genError = null;
     chat.failedGen = null;
     lastAsk = { kind, target, prompt, instruction, reviseRev };
+    // Writing an earlier reply again happens where the user is reading.
+    const earlier = kind === 'swipe' && target !== undefined && target !== lastId;
     await queue.generate(chat.id, kind, target, prompt, connectionId, instruction, reviseRev);
     // Used up only once the server has it, and only if it was not rewritten meanwhile.
     if (instruction && guide.trim() === instruction) stopGuiding();
-    if (kind !== 'impersonate') list?.scrollToBottom();
+    if (kind !== 'impersonate' && !earlier) list?.scrollToBottom();
   }
 
   /** Asks for the shown reply again with a change (AST-07). */
@@ -168,12 +170,18 @@
   }
 
   /** Revises the original again: the failed attempt left its own swipe on top. */
-  async function retryRevision(id: number, swipe: number, instruction: string, connectionId: number) {
-    const find = () => chat.messages.find((m) => m.id === id);
-    const shown = find();
-    if (shown && shown.active_swipe !== swipe) await chat.selectSwipe(shown, swipe);
-    const m = find();
-    if (m?.active_swipe === swipe) await tryRevise(m, instruction, connectionId);
+  async function retryRevision(g: Generation, connectionId: number) {
+    const find = () => chat.messages.find((m) => m.id === g.message_id);
+    let m = find();
+    // Removing a swipe renumbers the rest, so the original's number may be
+    // another's by now. Then the one shown is revised.
+    const original = m && m.swipe_count === (g.swipe_index ?? -1) + 1 ? g.revised_swipe : null;
+    if (m && original !== null && m.active_swipe !== original) {
+      await chat.selectSwipe(m, original);
+      m = find();
+      if (m?.active_swipe !== original) return;
+    }
+    if (m) await tryRevise(m, g.instruction ?? '', connectionId);
   }
 
   async function ask(kind: Kind, target?: number, prompt?: string, connectionId?: number, instruction?: string, reviseRev?: number) {
@@ -193,7 +201,7 @@
     if (!fallback) return;
     const g = chat.failedGen;
     if (g && g.message_id !== null && g.revised_swipe !== null) {
-      void retryRevision(g.message_id, g.revised_swipe, g.instruction ?? '', fallback.id);
+      void retryRevision(g, fallback.id);
     } else if (g && g.message_id !== null) {
       void ask(g.kind === 'continue' ? 'continue' : 'swipe', g.message_id, undefined, fallback.id, g.instruction ?? '');
     } else if (g && g.kind !== 'summary') {

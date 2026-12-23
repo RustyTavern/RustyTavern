@@ -6,6 +6,7 @@
 
 import { expect, test, type Page } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
+import { choose } from '../lib/select.ts';
 import { cleanScratch } from '../lib/server.ts';
 import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 
@@ -106,7 +107,7 @@ test('a reply changed elsewhere is shown before it is revised', async ({ page })
   // device's edit gets there first.
   await page.route('**/generate', async (route) => {
     const m = await lastMessage(id);
-    await env.api.post(`/api/messages/${m.id}/edit`, { op_id: `other-device-${m.id}`, base_rev: m.rev, text: EDITED });
+    await env.api.post(`/api/messages/${m.id}/edit`, { base_rev: m.rev, text: EDITED });
     await route.continue();
   }, { times: 1 });
   await panel(page).getByRole('button', { name: 'Revise', exact: true }).click();
@@ -121,4 +122,46 @@ test('a reply changed elsewhere is shown before it is revised', async ({ page })
   await expect(count(page)).toHaveText('2/2');
   expect(prompts()[0]).toContain(EDITED);
   expect(prompts()[0]).toContain('Add rain.');
+});
+
+/** Locks the open chat to a connection whose backend is gone, then revises:
+ *  the attempt fails and leaves its own swipe on top. */
+async function failRevision(page: Page, name: string) {
+  const dead = await startFakeModel({ reply: 'never' });
+  await env.api.addConnection(dead.url, { name });
+  await page.reload();
+  await page.getByTestId('chat-connection').click();
+  const dialog = page.getByRole('dialog', { name: 'Connection and preset' });
+  await choose(dialog.getByRole('combobox', { name: 'Connection for This chat' }), name);
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByTestId('chat-connection')).toContainText(name);
+  await dead.close();
+  await box(page).fill('/revise Add snow.');
+  await box(page).press('Enter');
+  await expect(page.locator('.gen-error')).toContainText(name);
+  await expect(count(page)).toHaveText('2/2');
+}
+
+test('trying a failed revision on the default connection starts from the original', async ({ page }) => {
+  await open(page);
+  await failRevision(page, 'Gone');
+  await page.locator('.gen-error').getByRole('button', { name: /^Reply with/ }).click();
+  await expect(count(page)).toHaveText('3/3');
+  await expect(last(page)).toContainText(REPLY);
+  expect(prompts()).toHaveLength(1);
+  expect(prompts()[0]).toContain(REPLY);
+  expect(prompts()[0]).toContain('Add snow.');
+});
+
+test('after swipes were removed, trying again revises the one shown', async ({ page }) => {
+  const id = await open(page);
+  await failRevision(page, 'Gone too');
+  // Another device removes the failed swipe.
+  const m = await lastMessage(id);
+  await env.api.post(`/api/messages/${m.id}/swipes/delete`, { base_rev: m.rev, index: 1 });
+  await expect(count(page)).toHaveText('1/1');
+  await page.locator('.gen-error').getByRole('button', { name: /^Reply with/ }).click();
+  await expect(count(page)).toHaveText('2/2');
+  expect(prompts()).toHaveLength(1);
+  expect(prompts()[0]).toContain(REPLY);
 });

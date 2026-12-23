@@ -59,10 +59,18 @@ pub fn routes() -> axum::Router<AppState> {
             routing::post(restore_version),
         )
         .route("/api/messages/{id}/swipe", routing::post(select_swipe))
-        .route("/api/messages/{id}/swipes", routing::post(add_swipe))
+        .route(
+            "/api/messages/{id}/swipes",
+            routing::get(list_swipes).post(add_swipe),
+        )
         .route(
             "/api/messages/{id}/swipes/delete",
             routing::post(delete_swipe),
+        )
+        .route("/api/messages/{id}/swipes/keep", routing::post(keep_swipe))
+        .route(
+            "/api/messages/{id}/swipes/restore",
+            routing::post(restore_swipes),
         )
         .route("/api/messages/{id}/swipes/{index}", routing::get(get_swipe))
         .route(
@@ -679,7 +687,80 @@ pub async fn select_swipe(
     .await
 }
 
-/// `POST /api/messages/{id}/swipes/delete`
+/// `GET /api/messages/{id}/swipes`: every swipe with a preview, and the
+/// removed ones that can be restored.
+pub async fn list_swipes(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<conv::SwipeList>> {
+    Ok(Json(
+        state
+            .store
+            .read(move |c| conv::swipes(c, user.id, id))
+            .await?,
+    ))
+}
+
+/// `POST /api/messages/{id}/swipes/keep`: keep only this swipe. The others
+/// go to the message's trash.
+pub async fn keep_swipe(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<SwipeBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("message/{id}/swipe-keep"),
+        move |tx| {
+            let done = conv::keep_swipe(tx, uid, id, b.index, b.base_rev)?;
+            let rev = done.changed.message.rev;
+            Ok((done, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RestoreSwipesBody {
+    pub op_id: String,
+    pub base_rev: i64,
+    /// Ids of removed swipes, from the overview or a removal's answer.
+    pub ids: Vec<i64>,
+}
+
+/// `POST /api/messages/{id}/swipes/restore`: put removed swipes back.
+pub async fn restore_swipes(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<RestoreSwipesBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("message/{id}/swipe-restore"),
+        move |tx| {
+            let changed = conv::restore_swipes(tx, uid, id, &b.ids, b.base_rev)?;
+            let rev = changed.message.rev;
+            Ok((changed, Some(rev)))
+        },
+    )
+    .await
+}
+
+/// `POST /api/messages/{id}/swipes/delete`: move one swipe to the message's
+/// trash.
 pub async fn delete_swipe(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): User,
@@ -695,9 +776,9 @@ pub async fn delete_swipe(
         b.op_id,
         format!("message/{id}/swipe-delete"),
         move |tx| {
-            let changed = conv::delete_swipe(tx, uid, id, b.index, b.base_rev)?;
-            let rev = changed.message.rev;
-            Ok((changed, Some(rev)))
+            let done = conv::delete_swipe(tx, uid, id, b.index, b.base_rev)?;
+            let rev = done.changed.message.rev;
+            Ok((done, Some(rev)))
         },
     )
     .await
