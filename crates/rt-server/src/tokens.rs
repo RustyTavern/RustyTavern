@@ -18,6 +18,12 @@ use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::error::ApiResult;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new().route("/api/chats/{id}/tokens", routing::get(chat_tokens))
+}
+
 /// Entries kept before the oldest half is dropped.
 const MAX_CHATS: usize = 512;
 const MAX_EXACT: usize = 1024;

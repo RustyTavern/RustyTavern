@@ -36,4 +36,15 @@ describe('pending sent messages', () => {
     c.applyEvent(added(stored(11, 'Hi')), 2);
     expect(c.pending).toHaveLength(1);
   });
+
+  it('give way when a reload returns the stored copy and the stream event is then stale (#555)', () => {
+    const c = new ChatState(1);
+    c.pending.push({ op_id: 'a', text: 'Knock.' });
+    const view = { title: 't', rev: 5, head_message_id: 10, members: [], kind: 'solo', has_more: false, messages: [stored(10, 'Knock.')] };
+    (c as unknown as { applyView: (v: unknown, m: string) => void }).applyView(view, 'replace');
+    expect(c.pending).toHaveLength(0);
+    c.applyEvent(added(stored(10, 'Knock.')), 5);
+    expect(c.messages.map((m) => m.id)).toEqual([10]);
+    expect(c.pending).toHaveLength(0);
+  });
 });
