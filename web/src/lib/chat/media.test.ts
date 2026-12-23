@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { highlightLive, renderBlock } from './markdown';
 import { mediaLink, siteName } from './media';
 
 const all = () => true;
 const dom = (html: string) => html.replace(/ rel="[^"]*"/g, '');
-const strip = (html: string) =>
-  html.replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+/** The text a reader sees, read by the DOM. */
+const strip = (html: string) => {
+  const d = document.createElement('div');
+  d.innerHTML = html;
+  return d.textContent ?? '';
+};
 
 describe('mediaLink', () => {
   it('names the site the way the server does', () => {
