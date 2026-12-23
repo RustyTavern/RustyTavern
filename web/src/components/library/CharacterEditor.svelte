@@ -16,6 +16,7 @@
   import { loreFocus } from '../../lib/library/loreFocus.svelte';
   import LorebookEditor from './LorebookEditor.svelte';
   import LorebookLinks from './LorebookLinks.svelte';
+  import ReviewPanel from './ReviewPanel.svelte';
   import TagPicker from './TagPicker.svelte';
   import UpdatesPanel from './UpdatesPanel.svelte';
 
@@ -320,6 +321,17 @@
     if (c.length) conflicts = c;
   }
 
+  /** A review's suggestion was saved; unsaved edits stay on top. */
+  async function accepted(field: string, before: Fields) {
+    await catchUp_();
+    void library.refresh(id);
+    app.toast(t('library.editor.saved'), 'info', { label: t('common.action.undo'), run: () => void undoSave(before, { [field]: true }) });
+  }
+
+  function isEmpty(k: string): boolean {
+    return !text(draft, k).trim();
+  }
+
   async function trash() {
     const name = text(base, 'name') || t('library.editor.trashThis');
     if (!await askConfirm(t('library.editor.trashConfirm', { name }))) return;
@@ -437,6 +449,8 @@
     </div>
 
     {#if view.source || library.updates.has(id)}<UpdatesPanel {id} {view} onchanged={catchUp_} />{/if}
+
+    <ReviewPanel {id} {view} {changes} saving={saving || !!extError} {label} empty={isEmpty} onsave={() => save()} onaccepted={accepted} onstale={catchUp_} />
 
     {@render area('description', 8)}
     {@render area('personality', 3)}

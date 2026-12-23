@@ -362,6 +362,10 @@ Your library: 2,380 PNGs, about 5.2 GB. 63 cards over 10 MB make up 854 MB; the 
 - Binary deltas between image versions were rejected: PNG data is already compressed, so deltas save little and make every read expensive.
 - Thumbnails are generated at import, keyed by image hash; APNGs get a static first-frame thumbnail (your PR #6276 approach, not relying on `acTL` being in the first 200 bytes).
 
+### 11.5 Card review
+
+A review (LIB-17) is a text job about one character, with the editor's unsaved changes read but not saved. The model answers with findings; a suggestion is a quote from one field and its replacement, never a whole rewritten field, so accepting one cannot change text the user was not shown. The server places the quote itself and refuses when it is gone or appears twice. Accepting saves a new version with the reason `review`. What was accepted or dismissed is kept on the job, so every device shows the same review.
+
 ## 12. Performance targets
 
 These go in CI as benchmarks. Following TauriTavern's method, CI counts work (allocations, instructions, layouts, bytes over the wire and to disk) on heavy fixtures, since timings on CI machines are noisy.

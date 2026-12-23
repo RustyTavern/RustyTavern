@@ -78,6 +78,7 @@ pub fn queue_job(
             revise: None,
             owner: gens::OWNER_SUMMARY.into(),
             label: String::new(),
+            detail: serde_json::Value::Null,
         },
     )
 }
