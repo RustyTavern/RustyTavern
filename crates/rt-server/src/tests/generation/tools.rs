@@ -625,7 +625,7 @@ const QUESTION: &str = r#"<tool_call>{"name":"ask_user","arguments":{"question":
 async fn asking(first: &[&str]) -> Gen {
     let fake = FakeKobold::start_script(&[first, &["Creak."]], Duration::from_millis(1)).await;
     let url = fake.url();
-    let g = setup_tools(fake, &url, json!({}), Toolbox::default()).await;
+    let g = setup_tools(fake, &url, json!({}), Some(Toolbox::default())).await;
     g.user_setting("tool.ask_user", json!("always")).await;
     g
 }
