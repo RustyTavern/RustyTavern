@@ -16,6 +16,8 @@ Installing a newer version over an old one keeps what it stored.
 
 **Turn on (each user).** An installed extension runs for nobody until they turn it on. The switch shows what it asks for, and nothing runs before you agree. An update that needs more stays off for you until you agree again.
 
+**From SillyTavern.** Three SillyTavern extensions can run too: [st-extensions.md](st-extensions.md).
+
 **Two kinds:**
 
 | Kind | Can reach | Who turns it on |

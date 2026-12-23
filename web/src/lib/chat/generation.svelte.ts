@@ -7,6 +7,7 @@
 import { http, newOpId } from '../api/http';
 import type { GenerateRequest, Generation, GenerationEvent, ServiceProgress } from '../api/types';
 import { t } from '../i18n/index.svelte';
+import { registry } from '../ext/registry.svelte';
 import { tabOverrides } from '../settings/tabOverrides.svelte';
 
 /** The kinds that write a reply. Summary and text jobs run beside replies and
@@ -90,6 +91,7 @@ export class GenQueue {
    *  `instruction` says what this one reply should do (AST-01).
    *  `reviseRev` makes it a revision of the swipe shown at that message revision (AST-07). */
   async generate(chatId: number, kind: ReplyKind, target?: number, prompt?: string, connectionId?: number, instruction?: string, reviseRev?: number): Promise<Generation> {
+    await registry.beforeReply?.({ chatId, kind, target });
     const body: GenerateRequest = { op_id: newOpId(), kind };
     if (target !== undefined) body.target = target;
     if (prompt !== undefined) body.prompt = prompt;

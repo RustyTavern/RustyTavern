@@ -651,6 +651,7 @@ fn extensions_parse() {
         missing: vec!["storage".into()],
         user_rev: 4,
         allowed: false,
+        st_key: Some("dice".into()),
         source: Some(rt_store::extension_sources::SourceView {
             url: None,
             checked_at: 5,

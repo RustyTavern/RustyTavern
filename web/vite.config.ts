@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { defineConfig } from 'vitest/config';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { stHost } from './src/st-host/build';
 import { svelteTesting } from '@testing-library/svelte/vite';
 
 // The dev server proxies the API to a running `rustytavern` (default port).
 const server = process.env.RT_SERVER ?? 'http://127.0.0.1:8800';
 
+// The oldest engines the desktop shell and phones run: WebKit on macOS
+// and Linux (ARCHITECTURE.md 14). Chrome-only features are not used.
+const target = ['safari15', 'chrome100', 'firefox100'];
+
 export default defineConfig({
   // svelteTesting only acts under vitest: it resolves Svelte's browser build
   // for component tests and cleans up the DOM after each one.
-  plugins: [svelte(), svelteTesting()],
+  plugins: [svelte(), svelteTesting(), stHost(target)],
   build: {
-    // The oldest engines the desktop shell and phones run: WebKit on macOS
-    // and Linux (ARCHITECTURE.md 14). Chrome-only features are not used.
-    target: ['safari15', 'chrome100', 'firefox100'],
+    target,
     // Mobile WebViews do badly with modulepreload (ARCHITECTURE.md 2.1).
     modulePreload: false,
     sourcemap: false,
@@ -22,7 +25,7 @@ export default defineConfig({
   server: {
     // The extension runtime is in sdk/ui, beside this folder.
     fs: { allow: ['..'] },
-    proxy: { '/api': { target: server, changeOrigin: false } },
+    proxy: { '/api': { target: server, changeOrigin: false }, '^/st/': { target: server, changeOrigin: false } },
   },
   test: {
     environment: 'node',

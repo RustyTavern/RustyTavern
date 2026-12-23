@@ -29,7 +29,7 @@
   >
     <h2 id="ec-title">{t('extensions.consent.title', { name: e.name })}</h2>
     <p class="muted small">{e.author ? t('extensions.versionBy', { version: e.version, author: e.author }) : t('extensions.version', { version: e.version })}</p>
-    <ExtensionEffects needs={e.needs} />
+    <ExtensionEffects needs={e.needs} island={e.st_key !== null} />
     <div id="ec-what">
       {#if e.full_access}
         <p class="error">{t('extensions.consent.full')}</p>
@@ -42,7 +42,7 @@
         {:else}
           <p>{t('extensions.consent.nothing')}</p>
         {/if}
-        <p class="muted small">{t('extensions.consent.offline')}</p>
+        <p class="muted small">{t(e.st_key === null ? 'extensions.consent.offline' : 'extensions.consent.island')}</p>
       {/if}
     </div>
     {#if error}<p class="error small" role="alert">{error}</p>{/if}

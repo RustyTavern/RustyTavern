@@ -36,6 +36,10 @@ pub trait Host: Send + Sync + 'static {
     /// checks. The engine has no other way to reach an address.
     fn target<'a>(&'a self, user: &'a User, c: &'a ConnectionView)
     -> BoxFuture<'a, Result<Target>>;
+    /// Whether extensions may add to prompts; not in safe mode.
+    fn extensions_on(&self) -> bool {
+        true
+    }
     /// Wakes the user's event streams after a committed write.
     fn notify(&self, user_id: i64);
 }

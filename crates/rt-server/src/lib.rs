@@ -45,6 +45,9 @@ pub mod serve;
 pub mod settings;
 pub mod skills;
 pub mod sources;
+pub mod st_compat;
+pub mod st_files;
+pub mod st_tools;
 pub mod summary;
 pub mod tags;
 pub mod themes;
@@ -80,6 +83,10 @@ pub struct AppState {
     pub tokens: std::sync::Arc<tokens::TokenCache>,
     /// The tools a model can call (EXT-03).
     pub tools: std::sync::Arc<rt_ext::tools::Toolbox>,
+    /// Tool calls that wait for a SillyTavern extension (EXT-07).
+    pub st_calls: st_tools::Calls,
+    /// Where SillyTavern extensions are downloaded from.
+    pub st_source: std::sync::Arc<str>,
     /// Connections to MCP servers (EXT-04).
     pub mcp: std::sync::Arc<rt_ext::mcp::Hub>,
     /// The extension catalog (EXT-06).
@@ -111,17 +118,26 @@ pub struct AppState {
 impl AppState {
     pub fn new(store: Store, auth: AuthMode) -> Self {
         let mcp = mcp::hub(&store);
+        let events = EventHub::default();
+        let st_calls = st_tools::Calls::default();
         let tools = rt_ext::tools::Toolbox::default()
             .with(std::sync::Arc::new(rt_ext::mcp::McpTools(mcp.clone())))
-            .with(std::sync::Arc::new(rt_ext::skills::Skills));
+            .with(std::sync::Arc::new(rt_ext::skills::Skills))
+            .with(std::sync::Arc::new(st_tools::StTools {
+                store: store.clone(),
+                events: events.clone(),
+                calls: st_calls.clone(),
+            }));
         AppState {
             store,
             auth,
             transport: Transport::default(),
-            events: EventHub::default(),
+            events,
             engine: Default::default(),
             tokens: Default::default(),
             tools: std::sync::Arc::new(tools),
+            st_calls,
+            st_source: st_compat::source_from_env(),
             mcp,
             catalog: std::sync::Arc::new(ext_catalog::Catalog::from_env()),
             fetcher: Default::default(),
@@ -245,6 +261,7 @@ pub fn router(state: AppState) -> Router {
         .merge(settings::routes())
         .merge(skills::routes())
         .merge(sources::routes())
+        .merge(st_compat::routes())
         .merge(summary::routes())
         .merge(tags::routes())
         .merge(themes::routes())
@@ -264,6 +281,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(health))
         .merge(ext_install::frame_route())
+        .merge(st_files::routes())
         .merge(api)
         .merge(inbox_api)
         .merge(copy::code_routes())

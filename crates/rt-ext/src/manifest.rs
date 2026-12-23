@@ -3,7 +3,7 @@
 //! The manifest of a UI extension (EXT-01, docs/extensions.md): what
 //! `manifest.json` in its folder says, checked before it is installed.
 
-use rt_store::extensions::{FULL_ACCESS, NewExtension};
+use rt_store::extensions::{FULL_ACCESS, NewExtension, ST_PREFIX};
 use rt_store::{Result, StoreError};
 use semver::{Version, VersionReq};
 use serde::Deserialize;
@@ -24,6 +24,21 @@ pub const CHAT_READ: &str = "chat:read";
 pub const CHAT_WRITE: &str = "chat:write";
 /// Ask the model for text.
 pub const GENERATE: &str = "generate";
+
+// Only SillyTavern extensions ask for these (EXT-07, `st.rs`).
+
+/// Ask the model about the open chat. The answer can repeat what is in it.
+pub const GENERATE_CHAT: &str = "generate:chat";
+/// Add text to the prompt of the open chat.
+pub const PROMPT: &str = "prompt";
+/// Read the prompt of the open chat: messages, character, persona and lore.
+pub const PROMPT_READ: &str = "prompt:read";
+/// Keep data of its own on the open chat's messages.
+pub const MESSAGE_DATA: &str = "message:data";
+/// See the names and services of the user's connections.
+pub const CONNECTIONS_READ: &str = "connections:read";
+/// Offer the model tools to call.
+pub const TOOLS: &str = "tools";
 
 /// Every permission a sandboxed extension can ask for.
 pub const PERMISSIONS: [&str; 8] = [
@@ -146,6 +161,7 @@ pub fn with_code(m: About, code: String) -> Result<NewExtension> {
         author: m.author,
         needs: m.needs,
         code,
+        st: None,
     })
 }
 
@@ -155,6 +171,11 @@ pub fn about(manifest: serde_json::Value) -> Result<About> {
         Ok(m) => m,
         Err(e) => return invalid(e.to_string()),
     };
+    if m.id.starts_with(ST_PREFIX) {
+        return invalid(format!(
+            "ids that start with {ST_PREFIX:?} are for SillyTavern extensions"
+        ));
+    }
     if !valid_id(&m.id) {
         return invalid(format!(
             "id {:?} must be 1 to 64 lowercase letters, digits and '-', and not start with '-'",
@@ -264,6 +285,8 @@ mod tests {
             json!({ "id": "Word" }),
             json!({ "id": "a/b" }),
             json!({ "id": "" }),
+            json!({ "id": "st-dice" }),
+            json!({ "permissions": ["prompt"] }),
             json!({ "name": " " }),
             json!({ "name": "two\nlines" }),
             json!({ "name": "abc\u{202e}def" }),

@@ -17,6 +17,12 @@ test('full access and unknown permissions count as everything', () => {
 
 test('every permission has been given its effects', () => {
   // A new one that is missing in effects.ts would scare people for nothing.
-  const missing = KNOWN.filter((p) => p !== 'full' && effects([p]).servers !== 'no');
+  const missing = KNOWN.filter((p) => p !== 'full' && effects([p], true).money === 'could');
   expect(missing).toEqual([]);
+});
+
+test('a SillyTavern extension could always contact servers, and nobody else gets its permissions', () => {
+  expect(effects(['storage', 'tools'], true)).toEqual({ servers: 'could', money: 'no', chats: 'no' });
+  expect(effects(['generate:chat', 'message:data'], true)).toEqual({ servers: 'could', money: 'yes', chats: 'yes' });
+  expect(effects(['prompt:read']).servers).toBe('could');
 });

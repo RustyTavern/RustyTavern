@@ -2448,6 +2448,7 @@ mod mcp;
 mod names;
 mod preset_tools;
 mod revise;
+mod st_extensions;
 mod summary;
 mod summary_auto;
 mod summary_catch_up;

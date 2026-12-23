@@ -549,6 +549,11 @@ user_rev: number,
  */
 allowed: boolean, 
 /**
+ * For a SillyTavern extension: its own key in SillyTavern's data. It
+ * runs in an island.
+ */
+st_key: string | null, 
+/**
  * Where it was downloaded from, for admins; `None` for one installed
  * from files.
  */
@@ -613,6 +618,54 @@ pin: string,
  * The installed revision this replaces; 0 for a new extension.
  */
 base_rev: number, };
+
+export type StExtension = { id: string, key: string, name: string, version: string, author: string, description: string, 
+/**
+ * `owner/name` on GitHub.
+ */
+repo: string, 
+/**
+ * The one commit that is installed.
+ */
+commit: string, needs: Array<string>, script: string, style: string, 
+/**
+ * The global function that adds to the prompt before a reply.
+ */
+interceptor: string | null, 
+/**
+ * The folder SillyTavern keeps it in.
+ */
+folder: string, installed: boolean, 
+/**
+ * Installed, but from another commit.
+ */
+outdated: boolean, };
+
+export type StExtensions = { enabled: boolean, rev: number, extensions: Array<StExtension>, };
+
+export type StStored = { value: unknown, rev: number, };
+
+export type StChatData = { metadata: StStored, prompts: StStored, };
+
+export type StRole = "system" | "user" | "assistant";
+
+export type StPlace = { "depth": number } | { "after": number };
+
+export type StPrompt = { text: string, role: StRole, place: StPlace, };
+
+export type StPiece = { 
+/**
+ * `system`, `user` or `character`.
+ */
+role: string, content: string, 
+/**
+ * The message it is, for the history.
+ */
+message_id: number | null, };
+
+export type StConnection = { id: number, name: string, kind: string, };
+
+export type StToolCallEvent = { extension: string, call: string, };
 
 export type InstallExtension = { op_id: string, manifest: unknown, code: string, 
 /**

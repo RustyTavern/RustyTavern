@@ -202,7 +202,7 @@ Memory features are inspired by **MemoryBooks by Aiko Hanasaki**, and by Message
 | EXT-04 | MCP servers and skills | P2 | M4 | VB |
 | EXT-05 | Model asks the user questions mid-reply | P2 | M4 | VB |
 | EXT-06 | Extension catalog with capability disclosure and updates | P2 | M4 | VB |
-| EXT-07 | Versioned ST interop layer (`getContext()` subset, events, quiet prompts) with a tested list | P2 | M4 | OWN request |
+| EXT-07 | SillyTavern extensions Dice, Objective and WTracker run unmodified in sandboxed islands, with a tested list of what is supported (`docs/st-extensions.md`) | P2 | M4 | OWN request |
 | EXT-08 | Scripting: variables, events, interactive HTML in messages | P3 | Later | EXT JS-Slash-Runner (Tavern Helper), EXT Script Events, RA triggers |
 | EXT-09 | Web search tool | P3 | Later | EXT Web Search |
 
@@ -319,4 +319,4 @@ Features planned as first-party extensions on the SDK (EXT-01, EXT-02) rather th
 | ID | Extension | What it does | Why an extension |
 |---|---|---|---|
 | EXT-15 | Card creator | Interactive card building: a short interview (concept, tone, setting, POV), LLM drafts per field with accept, edit or regenerate, a live card preview with token counts, a test chat against the draft that is never saved to the library, and a review pass (contradictions, missing fields, LIB-17). Exports a normal V3 PNG card. Competitive in both senses (decided 2026-12-21): aims to match or beat the best existing creators, and has an optional head-to-head mode where two drafts compete and you pick the winner each round | Uses only public pieces (quiet prompts, card write, declarative panels), so it is a good first real test of the SDK |
-| EXT-07 | SillyTavern extension compatibility (`st-compat`) | Runs ST UI extensions that stay inside a tested subset | It is JavaScript against an emulated ST surface; off by default (ARCHITECTURE.md section 10.3) |
+| EXT-07 | SillyTavern extension compatibility (`st-compat`) | Runs ST UI extensions that stay inside a tested subset | It is JavaScript against an emulated ST surface; off by default (ARCHITECTURE.md section 10.4, `docs/st-extensions.md`) |

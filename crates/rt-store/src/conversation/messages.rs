@@ -142,7 +142,7 @@ pub struct Edit {
     pub hidden: Option<bool>,
 }
 
-pub(super) fn changed(
+pub(crate) fn changed(
     conn: &Connection,
     user_id: i64,
     chat_id: i64,
@@ -161,7 +161,7 @@ pub(super) fn changed(
 
 /// Changes to a message a reply is still being written into would be
 /// overwritten by the next flush, so they wait until it ends.
-pub(super) fn ensure_idle(conn: &Connection, message_id: i64) -> Result<()> {
+pub(crate) fn ensure_idle(conn: &Connection, message_id: i64) -> Result<()> {
     let status: String = conn.query_row(
         "SELECT status FROM messages WHERE id = ?1",
         params![message_id],

@@ -4,6 +4,7 @@
 // start; the host that fills it loads only when an extension is on.
 
 import type { IconName } from '../../components/ui/Icon.svelte';
+import type { Message } from '../api/types';
 import type { CommandSpec } from '../chat/commands';
 import type { Node } from './validate';
 
@@ -20,6 +21,8 @@ export interface Panel extends Owner {
   /** Which render this is; goes back with every press. */
   view: number;
   nodes: Node[];
+  /** Drawn by the extension's own island instead of from `nodes`. */
+  island?: boolean;
 }
 
 export interface Action extends Owner {
@@ -35,10 +38,18 @@ export interface Renderer extends Owner {
 
 export interface Command extends Owner, CommandSpec {}
 
+/** A reply this device asks for. */
+export interface Ask {
+  chatId: number;
+  kind: 'new' | 'swipe' | 'continue' | 'impersonate';
+  /** The message it writes again or continues. */
+  target: number | undefined;
+}
+
 /** `reload`: a full access extension that was turned off or updated still runs until the page is loaded again. */
 export type Status = { state: 'starting' | 'running' | 'reload' } | { state: 'stopped'; why: string };
 
-type Run = (extension: string, target: string, data: Record<string, unknown>) => Promise<void>;
+type Run = (extension: string, target: string, data: Record<string, unknown>) => Promise<unknown>;
 
 class Registry {
   panels = $state.raw<Panel[]>([]);
@@ -50,6 +61,11 @@ class Registry {
   run: Run = () => Promise.resolve();
   /** Starts an extension that stopped. Set by the host. */
   restart: (id: string) => void = () => undefined;
+
+  /** Lets extensions add to the prompt before a reply is asked for. Set while an island runs. */
+  beforeReply: ((ask: Ask) => Promise<void>) | null = null;
+  /** A message the user wrote on this device is stored. Set while an island runs. */
+  sent: ((m: Message) => void) | null = null;
 
   panel(extension: string, id: string): Panel | undefined {
     return this.panels.find((p) => p.extension === extension && p.id === id);

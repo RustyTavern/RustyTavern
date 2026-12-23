@@ -19,6 +19,8 @@ export interface CommandSpec {
   readonly usage: string;
   /** One line shown in the command list. */
   readonly help: string;
+  /** Names it takes as `name=value` before its argument. */
+  named?: string[];
 }
 
 /** A command whose help (and usage, when it takes text) reads the catalog each time, so it follows the locale. */
@@ -75,7 +77,7 @@ export function allCommands(): CommandSpec[] {
 /** A built-in command wins over an extension's with the same name. */
 export function findCommand(name: string): CommandSpec | undefined {
   const n = name.toLowerCase();
-  return BY_NAME.get(n) ?? extra().find((c) => c.name === n);
+  return BY_NAME.get(n) ?? extra().find((c) => c.name === n || c.aliases.includes(n));
 }
 
 export interface Call {
@@ -134,10 +136,11 @@ function split(text: string): string[] {
 }
 
 /** Script syntax that the built-in commands do not cover, by what gives it away. */
-function scriptSyntax(segment: string, arg: string): string | null {
+function scriptSyntax(segment: string, arg: string, named: string[] = []): string | null {
   if (segment.includes('{{')) return t('commands.error.why.macro', { macro: '{{macro}}' });
   if (segment.includes('{:') || segment.includes(':}')) return t('commands.error.why.block');
-  if (/^[A-Za-z_][\w-]*=\S/.test(arg)) return t('commands.error.why.named', { name: arg.split(/[=\s]/, 1)[0]! });
+  const name = /^([A-Za-z_][\w-]*)=\S/.exec(arg)?.[1];
+  if (name !== undefined && !named.includes(name)) return t('commands.error.why.named', { name });
   return null;
 }
 
@@ -158,7 +161,7 @@ export function parseCommands(text: string): ParseResult {
       };
     }
     // A message sent as written may hold anything; only commands are checked.
-    const why = spec.name === 'send' ? null : scriptSyntax(segment, arg);
+    const why = spec.name === 'send' ? null : scriptSyntax(segment, arg, spec.named);
     if (why) return fail('unsupported', t('commands.error.unsupported', { word, why }));
     if (spec.arg === 'none' && arg !== '') return fail('usage', t('commands.error.noArg', { name: spec.name, usage: spec.usage }));
     if (spec.arg === 'required' && arg === '') return fail('usage', t('commands.error.needsArg', { name: spec.name, usage: spec.usage }));

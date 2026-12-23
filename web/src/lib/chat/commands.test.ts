@@ -261,3 +261,14 @@ test('commands of extensions are listed and run, and never replace a built-in on
   }
   expect(await execute('/wordcount', {} as CommandHost)).toContain('wordcount');
 });
+
+test('an extension command is found by its aliases and takes the names it lists', () => {
+  setExtraCommands(() => [{ name: 'dice', aliases: ['d'], arg: 'optional', usage: '/dice', help: 'x', named: ['quiet'] }]);
+  try {
+    expect(findCommand('D')?.name).toBe('dice');
+    expect(calls('/d quiet=true 2d6')).toMatchObject([{ arg: 'quiet=true 2d6' }]);
+    expect(error('/d loud=true 2d6').error).toContain('loud');
+  } finally {
+    setExtraCommands(() => []);
+  }
+});

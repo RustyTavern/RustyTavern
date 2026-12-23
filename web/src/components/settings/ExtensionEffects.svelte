@@ -4,8 +4,8 @@
   import { effects } from '../../lib/ext/effects';
   import { t } from '../../lib/i18n/index.svelte';
 
-  let { needs }: { needs: string[] } = $props();
-  const e = $derived(effects(needs));
+  let { needs, island = false }: { needs: string[]; island?: boolean } = $props();
+  const e = $derived(effects(needs, island));
   const TEXT = { no: 'extensions.effects.no', yes: 'extensions.effects.yes', could: 'extensions.effects.can' } as const;
   const rows = $derived([
     { what: t('extensions.effects.servers'), is: e.servers },
