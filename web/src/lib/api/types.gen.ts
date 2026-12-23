@@ -4,7 +4,7 @@
 
 export type Scope = string;
 
-export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "unavailable";
+export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "storage_full" | "unavailable";
 
 export type Outcome = "not_applied" | "may_have_run";
 
@@ -346,6 +346,74 @@ export type DeviceEvent = {
 op: string, id: number, name?: string, };
 
 export type Approval = { origin: string, all_users: boolean, by_admin: boolean, created_at: number, };
+
+export type ExtUsage = { 
+/**
+ * For moving the data to the trash; null when nothing was stored.
+ */
+id: number | null, rev: number, bytes: number, limit_bytes: number, values: number, docs: number, };
+
+export type SetExtValue = { op_id: string, key: string, 
+/**
+ * `null` removes the key.
+ */
+value: unknown, 
+/**
+ * The revision the client saw; 0 for a key it believes is unset.
+ */
+base_rev: number, 
+/**
+ * Seconds until the key expires.
+ */
+ttl_secs?: number, };
+
+export type ExtDocContent = { text?: string, vector?: Array<number>, meta?: unknown, };
+
+export type ExtDocChange = { collection: string, key: string, base_rev: number, 
+/**
+ * The whole new document; `null` removes it.
+ */
+doc: ExtDocContent | null, };
+
+export type SetExtDocs = { op_id: string, changes: Array<ExtDocChange>, };
+
+export type ExtDoc = { key: string, text: string | null, meta: unknown, 
+/**
+ * Length of its vector, if it has one.
+ */
+dims: number | null, rev: number, updated_at: number, 
+/**
+ * Only when one document is read by its key.
+ */
+vector?: Array<number> | null, };
+
+export type ExtDocPage = { docs: Array<ExtDoc>, 
+/**
+ * Pass as `after` for the next page; null on the last one.
+ */
+next: string | null, };
+
+export type ExtSearch = { text?: string, vector?: Array<number>, limit?: number, };
+
+export type ExtHit = { key: string, rev: number, meta: unknown, snippet: string, 
+/**
+ * Cosine similarity; null for a search by words.
+ */
+score: number | null, };
+
+export type ExtStateEvent = { extension: string, key: string, 
+/**
+ * 0 when the key was removed.
+ */
+rev: number, };
+
+export type ExtDocRef = { collection: string, key: string, 
+/**
+ * 0 when the document was removed.
+ */
+rev: number, };
+
+export type ExtDocsEvent = { extension: string, changed: Array<ExtDocRef>, };
 
 export type GenerateKind = "new" | "swipe" | "continue" | "impersonate" | "summary";
 
@@ -939,7 +1007,7 @@ export type Since = { events: Array<Event>,
  */
 resync: boolean, latest: number, more: boolean, };
 
-export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "persona" | "preset" | "connection";
+export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "persona" | "preset" | "connection" | "extension_data";
 
 export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };
 

@@ -412,3 +412,58 @@ fn summary_parses() {
     let p: api::SummaryPosition = round_trip(&rt_prompt::summary::Position::Depth);
     assert_eq!(p, api::SummaryPosition::Depth);
 }
+
+#[test]
+fn extension_storage_parses() {
+    use rt_ext::storage::{DocChange, DocView, FullDoc, Hit, Page, Query, Revs, Usage};
+    let doc = DocView {
+        key: "n1".into(),
+        text: Some("hi".into()),
+        meta: Some(serde_json::json!({"a": 1})),
+        dims: Some(2),
+        rev: 3,
+        updated_at: 4,
+    };
+    let page: api::ExtDocPage = round_trip(&Page {
+        docs: vec![doc.clone()],
+        next: Some("n1".into()),
+    });
+    assert_eq!(page.docs[0].vector, None);
+    let full: api::ExtDoc = round_trip(&FullDoc {
+        doc,
+        vector: Some(vec![0.5, 1.0]),
+    });
+    assert_eq!(full.vector, Some(vec![0.5, 1.0]));
+    let _: api::ExtHit = round_trip(&Hit {
+        key: "n1".into(),
+        rev: 3,
+        meta: None,
+        snippet: "hi".into(),
+        score: Some(0.5),
+    });
+    let _: api::ExtUsage = round_trip(&Usage {
+        id: None,
+        rev: 0,
+        bytes: 0,
+        limit_bytes: 1,
+        values: 0,
+        docs: 0,
+    });
+    let _: api::SetResult = round_trip(&Revs { revs: vec![1] });
+
+    // And the server reads what a client sends.
+    let sent: DocChange = round_trip(&api::ExtDocChange {
+        collection: "notes".into(),
+        key: "n1".into(),
+        base_rev: 0,
+        doc: Some(api::ExtDocContent {
+            vector: Some(vec![0.5]),
+            ..Default::default()
+        }),
+    });
+    assert_eq!(sent.doc.unwrap().vector, Some(vec![0.5]));
+    let _: Query = round_trip(&api::ExtSearch {
+        text: Some("hi".into()),
+        ..Default::default()
+    });
+}

@@ -1223,6 +1223,7 @@ mod backends;
 mod cleanup;
 mod devices;
 mod drop;
+mod extensions;
 mod generation;
 mod inbox;
 mod interop;

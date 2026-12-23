@@ -16,6 +16,7 @@
     persona: 'admin.trash.kind.persona',
     preset: 'admin.trash.kind.preset',
     connection: 'admin.trash.kind.connection',
+    extension_data: 'admin.trash.kind.extensionData',
   } as const satisfies Record<TrashKind, string>;
 
   let items = $state<TrashItem[]>([]);

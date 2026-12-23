@@ -18,6 +18,7 @@ ts-rs = "12"
 workspace = true
 
 [dev-dependencies]
+rt-ext.workspace = true
 rt-store.workspace = true
 rt-gen.workspace = true
 rt-prompt.workspace = true

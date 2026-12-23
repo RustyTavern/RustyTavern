@@ -25,6 +25,7 @@ zstd.workspace = true
 openapi = ["dep:utoipa"]
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["time"] }
 tempfile.workspace = true
 
 [lints]

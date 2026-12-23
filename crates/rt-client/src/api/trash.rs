@@ -16,6 +16,8 @@ pub enum TrashKind {
     Persona,
     Preset,
     Connection,
+    /// Everything one extension stored for the user.
+    ExtensionData,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
