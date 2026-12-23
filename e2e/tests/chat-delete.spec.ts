@@ -26,7 +26,7 @@ async function showList(page: Page) {
   if (await chats.isVisible()) await chats.click();
 }
 
-test('delete from the chat list asks first, trashes the chat and restore brings it back', async ({ page }) => {
+test('delete from the chat list asks first, trashes the chat and restore brings it back', { tag: '@phone' }, async ({ page }) => {
   let native = 0;
   page.on('dialog', (d) => {
     native++;
@@ -62,7 +62,7 @@ test('delete from the chat list asks first, trashes the chat and restore brings 
   expect(native).toBe(0);
 });
 
-test('delete from the chat menu closes the open chat', async ({ page }) => {
+test('delete from the chat menu closes the open chat', { tag: '@phone' }, async ({ page }) => {
   await page.goto(env.server.url);
   await showList(page);
   await page.locator('.list .row').first().click();
@@ -76,7 +76,7 @@ test('delete from the chat menu closes the open chat', async ({ page }) => {
   await env.api.post('/api/trash/restore', { op_id: `r2-${Date.now()}`, kind: 'chat', id });
 });
 
-test('a group chat can be trashed and restored', async ({ page }) => {
+test('a group chat can be trashed and restored', { tag: '@phone' }, async ({ page }) => {
   const chars = (await env.api.get<any>('/api/characters')).characters.slice(0, 2);
   const g = await env.api.post<any>('/api/chats/group', {
     op_id: `g-${Date.now()}`,

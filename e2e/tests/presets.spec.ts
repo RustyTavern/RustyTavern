@@ -75,7 +75,7 @@ async function exported(id: number): Promise<any> {
 
 const entries = (page: Page) => page.getByTestId('prompt-entry').filter({ visible: true }).locator('button.link');
 
-test('preset files import, go into a section, show grouped in the picker and export back', async ({ page }) => {
+test('preset files import, go into a section, show grouped in the picker and export back', { tag: '@phone' }, async ({ page }) => {
   await openPresets(page);
   const input = page.getByTestId('preset-file');
   await input.setInputFiles(file('Story.json', story));
@@ -109,7 +109,7 @@ test('preset files import, go into a section, show grouped in the picker and exp
   expect(href).toBe(`/api/presets/${storyId}/export`);
 });
 
-test('prompt entries group into a collapsible section with one switch and reorder', async ({ page }, info) => {
+test('prompt entries group into a collapsible section with one switch and reorder', { tag: '@phone' }, async ({ page }, info) => {
   await openPresets(page);
   await pick(page, 'Story');
   await expect(entries(page)).toHaveText(['Main', 'Style note', 'Chat History']);
@@ -182,7 +182,7 @@ async function staleTab(browser: Browser, url: string): Promise<Page> {
   return page;
 }
 
-test('two tabs keep edits to different keys; a stale edit to the same key offers a choice', async ({ page, browser }) => {
+test('two tabs keep edits to different keys; a stale edit to the same key offers a choice', { tag: '@phone' }, async ({ page, browser }) => {
   await openPresets(page);
   await pick(page, 'Story');
   const b = await staleTab(browser, env.server.url);

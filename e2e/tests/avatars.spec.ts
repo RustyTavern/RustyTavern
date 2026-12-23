@@ -31,7 +31,7 @@ async function showChats(page: Page): Promise<void> {
   if (await chats.isVisible()) await chats.click();
 }
 
-test('each chat in the list shows a loaded picture', async ({ page }) => {
+test('each chat in the list shows a loaded picture', { tag: '@phone' }, async ({ page }) => {
   await page.goto(env.server.url);
   await showChats(page);
   const imgs = page.locator('.list .item img');
@@ -42,7 +42,7 @@ test('each chat in the list shows a loaded picture', async ({ page }) => {
   }
 });
 
-test('a picture opens large and a tap outside closes it', async ({ page }) => {
+test('a picture opens large and a tap outside closes it', { tag: '@phone' }, async ({ page }) => {
   await page.goto(env.server.url);
   await showChats(page);
   await page.locator('.list .item .avatar').first().click();
@@ -55,7 +55,7 @@ test('a picture opens large and a tap outside closes it', async ({ page }) => {
   await expect(big).toHaveCount(0);
 });
 
-test('message pictures load and the name opens the character card', async ({ page }) => {
+test('message pictures load and the name opens the character card', { tag: '@phone' }, async ({ page }) => {
   await page.goto(env.server.url);
   await showChats(page);
   await page.locator('.list .row').first().click();
