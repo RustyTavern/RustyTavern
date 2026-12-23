@@ -299,51 +299,56 @@ async fn finds_chinese_japanese_and_korean_text() {
 
 #[tokio::test]
 async fn reading_is_limited_to_your_own_chats() {
-    let h = harness(AuthMode::Required).await;
-    add_user(&h.store, "ann", "password-ann").await;
-    add_user(&h.store, "ben", "password-ben").await;
-    let (_, ann) = login(&h.app, "ann", "password-ann").await;
-    let (_, ben) = login(&h.app, "ben", "password-ben").await;
-    let chat = h
+    let h = harness(AuthMode::Local).await;
+    let me = local_user_id(&h.store).await;
+    // The same chat twice: once mine, once another user's.
+    let (mine, theirs) = h
         .store
-        .write(rt_store::Durability::Full, |tx| {
-            let id = rt_store::users::by_handle(tx, "ann")?.unwrap().id;
-            tx.execute(
-                "INSERT INTO chats (user_id, kind, title, created_at, updated_at)
-                 VALUES (?1, 'solo', 't', 0, 0)",
-                [id],
-            )?;
-            let chat = tx.last_insert_rowid();
-            tx.execute(
-                "INSERT INTO messages (chat_id, author_kind, author_name, created_at)
-                 VALUES (?1, 'user', 'Ann', 0)",
-                [chat],
-            )?;
-            let m = tx.last_insert_rowid();
-            tx.execute(
-                "INSERT INTO message_parts VALUES (?1, 0, 0, 'text', '秘密 secret')",
-                [m],
-            )?;
-            tx.execute(
-                "UPDATE chats SET head_message_id = ?1 WHERE id = ?2",
-                [m, chat],
-            )?;
-            Ok(chat)
+        .write(rt_store::Durability::Full, move |tx| {
+            let other = rt_store::users::create(tx, "ben", None, rt_store::users::Role::User)?
+                .unwrap()
+                .id;
+            let mut chats = Vec::new();
+            for user in [me, other] {
+                tx.execute(
+                    "INSERT INTO chats (user_id, kind, title, created_at, updated_at)
+                     VALUES (?1, 'solo', 't', 0, 0)",
+                    [user],
+                )?;
+                let chat = tx.last_insert_rowid();
+                tx.execute(
+                    "INSERT INTO messages (chat_id, author_kind, author_name, created_at)
+                     VALUES (?1, 'user', 'Ann', 0)",
+                    [chat],
+                )?;
+                let m = tx.last_insert_rowid();
+                tx.execute(
+                    "INSERT INTO message_parts VALUES (?1, 0, 0, 'text', '秘密 lantern')",
+                    [m],
+                )?;
+                tx.execute(
+                    "UPDATE chats SET head_message_id = ?1 WHERE id = ?2",
+                    [m, chat],
+                )?;
+                chats.push(chat);
+            }
+            Ok((chats[0], chats[1]))
         })
         .await
         .unwrap();
-    let path = format!("/api/chats/{chat}/history?trashed=true");
-    let (s, _, j) = send(&h.app, get(&path, ann.as_deref())).await;
+    let history = |chat: i64| get(&format!("/api/chats/{chat}/history?trashed=true"), None);
+    let (s, _, j) = send(&h.app, history(mine)).await;
     assert_eq!(s, StatusCode::OK, "{j}");
-    assert_eq!(j["messages"][0]["parts"][0]["content"], "秘密 secret");
-    let (s, _, _) = send(&h.app, get(&path, ben.as_deref())).await;
+    assert_eq!(j["messages"][0]["parts"][0]["content"], "秘密 lantern");
+    let (s, _, _) = send(&h.app, history(theirs)).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
-    for (who, n) in [(&ann, 1), (&ben, 0)] {
-        for q in ["secret", "%E5%AF%86"] {
-            let path = format!("/api/search/messages?q={q}&trashed=true");
-            let (_, _, j) = send(&h.app, get(&path, who.as_deref())).await;
-            assert_eq!(j["results"].as_array().unwrap().len(), n, "{q}: {j}");
-        }
+    for q in ["lantern", "%E5%AF%86"] {
+        let j = search(&h, &format!("q={q}&trashed=true")).await;
+        let results = j["results"].as_array().unwrap();
+        assert_eq!(results.len(), 1, "{q}: {j}");
+        assert_eq!(results[0]["chat_id"], mine);
+        let j = search(&h, &format!("q={q}&chat_id={theirs}&trashed=true")).await;
+        assert_eq!(j["results"], json!([]), "{q}");
     }
 }
 
