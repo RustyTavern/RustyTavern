@@ -247,6 +247,43 @@ async fn stopping_before_any_text_removes_the_empty_reply() {
 }
 
 #[tokio::test]
+async fn stopping_an_empty_swipe_goes_back_to_the_one_shown_before() {
+    let g = setup(&["More"], 300).await;
+    let mut m = 0;
+    for op in ["op-gen-00010", "op-gen-00011"] {
+        let (_, j) = g.generate(op, json!({"kind": "swipe"})).await;
+        m = j["message_id"].as_i64().unwrap();
+        g.finished(j["id"].as_i64().unwrap()).await;
+    }
+    let view = g.message(m).await;
+    assert_eq!(view["swipe_count"], 3, "{view}");
+    let (status, _, body) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/messages/{m}/swipe"),
+            json!({"op_id": "op-select-0001", "base_rev": view["rev"], "index": 0}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, j) = g.generate("op-gen-00012", json!({"kind": "swipe"})).await;
+    let id = j["id"].as_i64().unwrap();
+    g.wait(id, |j| j["status"] == "running").await;
+    send(
+        &g.h.app,
+        post_local(
+            &format!("/api/generations/{id}/cancel"),
+            json!({"op_id": "op-cancel-010"}),
+        ),
+    )
+    .await;
+    g.finished(id).await;
+    let view = g.message(m).await;
+    assert_eq!(view["swipe_count"], 3, "{view}");
+    assert_eq!(view["active_swipe"], 0, "{view}");
+}
+
+#[tokio::test]
 async fn regenerate_continue_and_impersonate() {
     let g = setup(&["More", " words"], 1).await;
     let (_, j) = g.generate("op-gen-00004", json!({"kind": "swipe"})).await;
