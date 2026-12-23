@@ -513,9 +513,8 @@ crates/
   rt-core/       domain types: cards (V1/V2/V3, CHARX), chats, groups, messages, World Info, macros
   rt-store/      SQLite schema, migrations, writer task, outbox, blob store, backups
   rt-prompt/     prompt builder, presets, instruct templates, tokenizers, World Info activation
-  rt-gen/        connections and backends, capability probing, generation queue, streaming
-  rt-memory/     memory books, jobs, catch-up, consolidation, trackers
-  rt-tags/       vocabulary, rules, suggestion pipeline
+  rt-gen/        model backends, capability probing, streaming
+  rt-engine/     generation queue, running a job, gathering prompt parts
   rt-embed/      built-in embedding model, vector cache
   rt-library/    sources, watchers, inbox, drop folder, versions, archive, thumbnails
   rt-ext/        WASM extension host, capability checks, MCP client
@@ -524,6 +523,8 @@ web/             Svelte app (PWA)
 sdk/             @rustytavern/sdk (TS types), wit/ interfaces
 docs/
 ```
+
+**Decided (2026-12-22):** the interfaces between these crates, the shape of a job and who owns which files are in `docs/core-interfaces.md`.
 
 Separate repositories later, when they need their own releases: the extension catalog, the docs site, the userscript.
 

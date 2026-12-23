@@ -56,7 +56,7 @@ use std::thread::JoinHandle;
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use tokio::sync::{Semaphore, oneshot};
 
-pub use error::{Result, StoreError};
+pub use error::{INTERNAL_MESSAGE, Result, StoreError};
 pub use rusqlite;
 
 pub const DB_FILE: &str = "rustytavern.db";

@@ -31,7 +31,7 @@ async function finger(page: Page, from: [number, number], to: [number, number]):
   await cdp.detach();
 }
 
-test('swiping the last reply right goes back and left goes forward', async ({ page }, info) => {
+test('swiping the last reply right goes back and left goes forward', { tag: '@phone' }, async ({ page }, info) => {
   test.skip(info.project.name !== 'phone', 'touch screens only');
   await page.goto(env.server.url);
   const chats = page.getByRole('button', { name: /^Chats/ });

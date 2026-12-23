@@ -18,6 +18,30 @@ use crate::auth::CurrentUser;
 use crate::chats::op;
 use crate::error::{ApiError, ApiResult};
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/characters", routing::get(list).post(create))
+        .route(
+            "/api/characters/import",
+            routing::post(import).layer(axum::extract::DefaultBodyLimit::max(MAX_CARD_BYTES)),
+        )
+        .route("/api/characters/{id}", routing::get(get_one))
+        .route("/api/characters/{id}/update", routing::post(update))
+        .route("/api/characters/{id}/restore", routing::post(restore))
+        .route(
+            "/api/characters/{id}/image",
+            routing::post(set_image).layer(axum::extract::DefaultBodyLimit::max(MAX_CARD_BYTES)),
+        )
+        .route("/api/characters/{id}/export", routing::get(export))
+        .route("/api/characters/{id}/favorite", routing::post(favorite))
+        .route("/api/characters/{id}/follow", routing::post(follow))
+        .route("/api/tags", routing::post(create_tag))
+        .route("/api/tags/assign", routing::post(assign))
+        .route("/api/tags/{id}/update", routing::post(update_tag))
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub struct ListQuery {
     /// Words that must all appear in the name or creator, any case.

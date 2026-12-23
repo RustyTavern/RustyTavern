@@ -172,6 +172,16 @@ pub enum BackendError {
 }
 
 impl BackendError {
+    /// The error as a sentence for the user.
+    pub fn user_message(&self) -> String {
+        let s = self.to_string();
+        let mut c = s.chars();
+        match c.next() {
+            Some(f) => f.to_uppercase().chain(c).collect(),
+            None => String::new(),
+        }
+    }
+
     pub(crate) fn from_reqwest(url: &Url, e: reqwest::Error) -> Self {
         let reason = if e.is_timeout() {
             "it did not answer in time".to_string()

@@ -17,6 +17,14 @@ use crate::auth::CurrentUser;
 use crate::error::{ApiError, ApiResult};
 use crate::settings::device;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/cleanup", routing::get(find))
+        .route("/api/cleanup/trash", routing::post(trash_many))
+}
+
 /// Chats with this many messages or fewer count as tiny unless asked
 /// otherwise.
 pub const DEFAULT_TINY: usize = 4;
