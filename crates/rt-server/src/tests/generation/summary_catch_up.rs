@@ -399,6 +399,7 @@ async fn a_restart_resumes_after_the_last_finished_chunk() {
                         "summary_catch_up_total": 3, "summary_catch_up_rev": 0,
                         "summary_chunk": 1, "summary_done": 0}),
                     priority: 0,
+                    revise: None,
                 },
             )?;
             gens::start(tx, g.id, None, None)?;

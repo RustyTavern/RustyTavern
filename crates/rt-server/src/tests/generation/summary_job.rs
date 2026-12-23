@@ -374,6 +374,7 @@ async fn restart_marks_a_running_summary_interrupted_with_its_partial_draft() {
                     connection_id: conn.id,
                     request: json!({}),
                     priority: 0,
+                    revise: None,
                 },
             )?;
             gens::start(tx, g.id, None, None)?;

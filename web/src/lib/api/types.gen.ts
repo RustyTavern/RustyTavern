@@ -344,6 +344,16 @@ prompt?: string,
  */
 instruction?: string, 
 /**
+ * For a swipe: write the shown swipe again as `instruction` asks,
+ * instead of a new take. Needs `base_rev`.
+ */
+revise?: boolean, 
+/**
+ * The revision of the message shown, for `revise`; an older one is a
+ * conflict.
+ */
+base_rev?: number, 
+/**
  * This tab's own overrides of reply settings (`sampler.temperature`,
  * `max_tokens`, ...). Used for this request only, never saved.
  */
@@ -385,6 +395,10 @@ auto_finish: AutoFinish | null,
  */
 instruction: string | null, 
 /**
+ * For a revision, the swipe it started from.
+ */
+revised_swipe: number | null, 
+/**
  * Catch-up jobs: how far the chunked run has come.
  */
 catch_up: SummaryCatchUp | null, };
@@ -412,6 +426,10 @@ exact: boolean,
  * The instruction the reply would be given, as for a generation.
  */
 instruction?: string, 
+/**
+ * Preview a revision of the shown swipe.
+ */
+revise?: boolean, 
 /**
  * This tab's own overrides, as for a generation.
  */

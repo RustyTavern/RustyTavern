@@ -50,6 +50,12 @@ pub struct GenerateBody {
     /// a message or a setting. An edited `prompt` is sent as written, so
     /// the instruction is not added to it again.
     pub instruction: Option<String>,
+    /// For a swipe: write the shown swipe again as `instruction` asks
+    /// (AST-07), instead of a new take. Needs `base_rev`.
+    #[serde(default)]
+    pub revise: bool,
+    /// The message revision the user saw, for `revise`.
+    pub base_rev: Option<i64>,
     /// This tab's own overrides (the tab scope, ARCHITECTURE.md 6.4).
     #[serde(default)]
     pub overrides: Map<String, Value>,
@@ -75,6 +81,21 @@ fn clean_instruction(text: Option<&str>) -> ApiResult<Option<String>> {
     Ok(Some(text.to_string()))
 }
 
+/// Refuses a revision that says nothing to change or has nothing to change.
+fn check_revise(kind: GenKind, instruction: Option<&str>) -> ApiResult<()> {
+    if kind != GenKind::Swipe {
+        return Err(ApiError::bad_request(
+            "Only a swipe can be a revision. Send kind \"swipe\" with revise.",
+        ));
+    }
+    if instruction.is_none() {
+        return Err(ApiError::bad_request(
+            "Say what to change: a revision needs an instruction.",
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Deserialize)]
 pub struct PreviewBody {
     pub kind: GenKind,
@@ -85,6 +106,10 @@ pub struct PreviewBody {
     pub exact: bool,
     /// The instruction the reply would be given, as for a generation.
     pub instruction: Option<String>,
+    /// Preview a revision, as for a generation. It writes nothing, so it
+    /// takes no `base_rev`.
+    #[serde(default)]
+    pub revise: bool,
     /// This tab's own overrides, as for a generation.
     #[serde(default)]
     pub overrides: Map<String, Value>,
@@ -168,6 +193,9 @@ pub async fn preview(
 ) -> ApiResult<Json<Preview>> {
     let uid = user.id;
     let instruction = clean_instruction(b.instruction.as_deref())?;
+    if b.revise {
+        check_revise(b.kind, instruction.as_deref())?;
+    }
     let g = state
         .store
         .read(move |c| {
@@ -196,6 +224,10 @@ pub async fn preview(
                         return Err(rt_store::StoreError::NotFound(format!(
                             "Message {id} in chat {chat_id}"
                         )));
+                    }
+                    if b.revise {
+                        let shown = gens::Revise::shown(c, id, m.active_swipe)?;
+                        request[gens::Revise::KEY] = json!(shown);
                     }
                     let text: String = m
                         .parts
@@ -238,6 +270,7 @@ pub async fn preview(
                 draft: None,
                 auto_finish: None,
                 instruction,
+                revised_swipe: None,
                 catch_up: None,
                 user_id: uid,
             })
@@ -322,6 +355,16 @@ pub async fn generate(
         return Err(ApiError::bad_request(SUMMARY_ELSEWHERE));
     }
     let instruction = clean_instruction(b.instruction.as_deref())?;
+    let revise = if b.revise {
+        check_revise(b.kind, instruction.as_deref())?;
+        Some(b.base_rev.ok_or_else(|| {
+            ApiError::bad_request(
+                "A revision needs base_rev, the revision of the message it starts from.",
+            )
+        })?)
+    } else {
+        None
+    };
     let uid = user.id;
     let result = op(
         &state,
@@ -358,6 +401,7 @@ pub async fn generate(
                     connection_id,
                     request,
                     priority: 0,
+                    revise,
                 },
             )?;
             let rev = g.rev;

@@ -22,6 +22,8 @@ export interface RowContext {
   /** Text is on its way: the message is queued or streaming. */
   readonly streaming: boolean;
   startEdit(): void;
+  /** Asks for this reply again with a change; false if it was refused. */
+  revise(instruction: string): Promise<boolean>;
   /** Asks for another alternate reply to this message. */
   newSwipe(): void;
   /** Starts picking several messages, with this one picked. */

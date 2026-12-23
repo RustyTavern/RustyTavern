@@ -134,6 +134,7 @@ pub(super) fn next_chunk(conn: &Connection, g: GenView) -> Result<GenView> {
             connection_id: g.connection_id,
             request,
             priority: BACKGROUND_PRIORITY,
+            revise: None,
         },
     );
     match queued {

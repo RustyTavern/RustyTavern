@@ -37,6 +37,8 @@ export const terms = {
       other: 'The last reply has {count} alternates; pick a number from 1 to {count}.',
     },
     regenerateHelp: 'Write the last reply again as a new alternate reply.',
+    reviseHelp: 'Write the last reply again with this change, as a new alternate reply. The one you see stays.',
+    reviseHint: 'Written as a new alternate reply. This one stays.',
     commandUsage: '/swipe [left|right|new|number]',
     searchBadge: 'another alternate reply',
     searchBadgeHint: 'This text is in an alternate reply that is not the one shown',

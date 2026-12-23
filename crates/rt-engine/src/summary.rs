@@ -74,6 +74,7 @@ pub fn queue_job(
             connection_id,
             request,
             priority,
+            revise: None,
         },
     )
 }

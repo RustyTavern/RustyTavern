@@ -188,6 +188,13 @@ export const chat = {
     hint: 'Goes with the next reply you ask for, once. It is not added to the chat.',
     remove: 'Remove the instruction',
   },
+  revise: {
+    open: 'Revise with an instruction',
+    label: 'What to change in this reply',
+    placeholder: 'For example: shorter, and she stays suspicious',
+    run: 'Revise',
+    changed: 'This reply was changed on another device or tab. It now shows the latest version. Check it, then revise again.',
+  },
   attach: {
     button: 'Attach images',
     hint: 'Attach images (or paste, or drop them on the chat)',

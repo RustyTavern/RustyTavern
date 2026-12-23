@@ -22,6 +22,8 @@
     editing: boolean;
     onedit: (on: boolean) => void;
     onnewswipe: () => void;
+    /** Asks for the shown reply again with a change; false if it was refused. */
+    onrevise: (instruction: string) => Promise<boolean>;
     /** Picking messages to delete: the row shows a checkbox and a click toggles it. */
     selecting?: boolean;
     selected?: boolean;
@@ -32,7 +34,7 @@
     /** The chat summary stands in for this message, so the model does not get it. */
     covered?: boolean;
   }
-  let { m, chat, isLast, editing, onedit, onnewswipe, selecting = false, selected = false, onselect, onstartselect, covered = false }: Props = $props();
+  let { m, chat, isLast, editing, onedit, onnewswipe, onrevise, selecting = false, selected = false, onselect, onstartselect, covered = false }: Props = $props();
 
   const streaming = $derived(m.status === 'streaming' || m.status === 'queued');
   let showActions = $state(false);
@@ -46,6 +48,7 @@
     get editing() { return editing; },
     get streaming() { return streaming; },
     startEdit: () => onedit(true),
+    revise: (instruction) => onrevise(instruction),
     newSwipe: () => onnewswipe(),
     startSelect: () => onstartselect?.(),
     isOpen: (tag) => open[tag] ?? false,

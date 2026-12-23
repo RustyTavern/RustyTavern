@@ -42,6 +42,7 @@ export const COMMANDS: CommandSpec[] = [
   spec('swipe', [], 'optional', () => t('terms.swipe.commandHelp'), () => t('terms.swipe.commandUsage')),
   spec('reply', ['trigger'], 'none', () => t('commands.reply.help')),
   spec('guide', [], 'required', () => t('commands.guide.help'), () => t('commands.guide.usage')),
+  spec('revise', [], 'required', () => t('terms.swipe.reviseHelp'), () => t('commands.revise.usage')),
   spec('impersonate', [], 'optional', () => t('commands.impersonate.help'), () => t('commands.impersonate.usage')),
   spec('stop', [], 'none', () => t('commands.stop.help')),
   spec('persona', [], 'optional', () => t('commands.persona.help'), () => t('commands.persona.usage')),
@@ -207,6 +208,8 @@ export interface CommandHost {
   /** `instruction` says what this one reply should do. */
   generate(kind: 'new' | 'continue' | 'impersonate', instruction?: string): Promise<void>;
   regenerate(): Promise<void>;
+  /** Writes the last reply again with this change, as a new swipe. */
+  revise(instruction: string): Promise<void>;
   /** `next` writes a new swipe when the last one is showing. `index` counts from 0. */
   swipe(to: 'left' | 'next' | 'new' | { index: number }): Promise<void>;
   stop(): Promise<void>;
@@ -234,6 +237,9 @@ export async function runCommands(calls: Call[], host: CommandHost): Promise<voi
         break;
       case 'guide':
         await host.generate('new', c.arg);
+        break;
+      case 'revise':
+        await host.revise(c.arg);
         break;
       case 'regenerate':
         await host.regenerate();

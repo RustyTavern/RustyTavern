@@ -81,6 +81,9 @@ pub struct Input {
     /// What the user asked of this one reply (AST-01), as they typed it.
     /// Always kept, last before the reply. Blank for none.
     pub instruction: String,
+    /// The message to rewrite as `instruction` asks (AST-07), always kept,
+    /// right before it. Blank when the reply is a new one.
+    pub revise: String,
     /// World Info placed before and after the card, as `(source, text)`.
     /// Entries placed at a depth go in `injections`.
     pub lore_before: Vec<(String, String)>,
@@ -167,6 +170,21 @@ fn messages(segments: &[Segment], input: &Input) -> Vec<Message> {
 /// The inspector's label for [`Input::instruction`].
 pub const INSTRUCTION_SOURCE: &str = "instruction for this reply";
 
+/// The inspector's label for [`Input::revise`].
+pub const REVISE_SOURCE: &str = "reply being revised";
+
+/// The message to rewrite, marked as a draft: as a turn of its own the
+/// model would answer it instead.
+fn revised(input: &Input) -> Option<String> {
+    let text = input.revise.trim();
+    (!text.is_empty()).then(|| {
+        format!(
+            "[Current draft of {}'s next message]\n{text}\n[End of the draft]",
+            input.char_name
+        )
+    })
+}
+
 /// Words the user's instruction for whoever writes the reply. `None` when
 /// there is none. The brackets and the name keep a model from reading it as
 /// part of the story or as something a character said.
@@ -174,6 +192,14 @@ fn instruction(input: &Input) -> Option<String> {
     let text = input.instruction.trim();
     if text.is_empty() {
         return None;
+    }
+    if !input.revise.trim().is_empty() {
+        return Some(format!(
+            "[Write {}'s next message as a revision of the draft above. Change what this asks \
+             for, keep everything else as it is, and write the whole message without mentioning \
+             the draft: {text}]",
+            input.char_name
+        ));
     }
     let what = match &input.reply {
         Reply::Character => format!("{}'s next message", input.char_name),
@@ -389,6 +415,10 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
     if !input.post_history.trim().is_empty() {
         let text = f.wrap(Role::System, "", &m(&input.post_history), false);
         tail.push(seg("post-history instructions", Role::System, text, count));
+    }
+    if let Some(text) = revised(input) {
+        let text = f.wrap(Role::System, "", &m(&text), false);
+        tail.push(seg(REVISE_SOURCE, Role::System, text, count));
     }
     if let Some(text) = instruction(input) {
         let text = f.wrap(Role::System, "", &m(&text), false);
@@ -693,6 +723,42 @@ mod tests {
     }
 
     #[test]
+    fn a_revision_ends_with_the_draft_and_what_to_change() {
+        let mut i = input(200);
+        i.context_length = 700;
+        i.post_history = "Stay in character.".into();
+        i.revise = "  She opens the gate.\n\n\"Come in.\" ".into();
+        i.instruction = "Make her wary.".into();
+        let b = build(&i, &estimate_tokens);
+        let sources: Vec<&str> = b.segments.iter().map(|s| s.source.as_str()).collect();
+        assert_eq!(
+            sources[sources.len() - 4..],
+            [
+                "post-history instructions",
+                REVISE_SOURCE,
+                INSTRUCTION_SOURCE,
+                "reply start"
+            ]
+        );
+        assert!(b.dropped > 0 && b.tokens <= 700 - 256);
+        assert!(
+            b.prompt
+                .contains("message]\nShe opens the gate.\n\n\"Come in.\"\n[End"),
+            "{}",
+            b.prompt
+        );
+        assert!(b.prompt.contains("as a revision of the draft above."));
+        assert!(b.prompt.contains(": Make her wary.]"));
+
+        i.format = Format::chat(false);
+        i.chat = true;
+        let b = build(&i, &estimate_tokens);
+        let last = b.messages.last().unwrap();
+        assert_eq!(last.role, Role::System);
+        assert!(last.content.contains("She opens the gate.") && last.content.contains("wary"));
+    }
+
+    #[test]
     fn an_instruction_names_who_writes() {
         let mut i = input(2);
         i.format = Format::chat(false);
@@ -798,6 +864,7 @@ mod story_tests {
             examples: String::new(),
             post_history: String::new(),
             instruction: String::new(),
+            revise: String::new(),
             lore_before: vec![],
             lore_after: vec![],
             members: vec![],
@@ -842,6 +909,7 @@ mod macro_tests {
             examples: String::new(),
             post_history: String::new(),
             instruction: String::new(),
+            revise: String::new(),
             lore_before: vec![],
             lore_after: vec![],
             members: vec![],

@@ -233,7 +233,7 @@ export class ChatState {
     }
   }
 
-  private replaceMessage(m: Message): void {
+  replaceMessage(m: Message): void {
     const i = this.messages.findIndex((x) => x.id === m.id);
     const cur = this.messages[i];
     if (cur && m.rev >= cur.rev) this.messages[i] = m;
