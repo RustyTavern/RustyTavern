@@ -102,6 +102,13 @@
     e.preventDefault();
   }
 
+  // A scroll anywhere (also the one a shrinking page fires a frame after the
+  // list opened) moves the button, so the list follows it instead of closing.
+  function moved(e: Event) {
+    if (!open || list?.contains(e.target as Node)) return;
+    place();
+  }
+
   function outside(e: Event) {
     if (!open) return;
     const n = e.target as Node;
@@ -110,7 +117,7 @@
   }
 </script>
 
-<svelte:window onpointerdown={outside} onresize={() => open && place()} onscrollcapture={outside} />
+<svelte:window onpointerdown={outside} onresize={() => open && place()} onscrollcapture={moved} />
 
 <button
   bind:this={btn}

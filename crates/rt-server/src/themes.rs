@@ -22,6 +22,12 @@ use crate::error::{ApiError, ApiResult};
 use crate::interop::{self, DocKind, Document};
 use crate::settings::device;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new().route("/api/themes/import", routing::post(import))
+}
+
 pub const KEY_PREFIX: &str = "theme.";
 const MAX_NAME_CHARS: usize = 100;
 

@@ -9,7 +9,7 @@
   import { modal } from '../../lib/ui/modal.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
-  import type { Connection } from '../../lib/api/types';
+  import type { Connection, StoredSummary } from '../../lib/api/types';
   import type { ChatState } from '../../lib/chat/chat.svelte';
   import { fmt, t } from '../../lib/i18n/index.svelte';
 
@@ -46,18 +46,30 @@
   const connection = $derived(typeof chat.settings.summary_connection?.value === 'number' ? String(chat.settings.summary_connection.value) : '');
 
   // Take the stored text when it changes, unless there is unsaved typing to keep.
-  $effect(() => {
+  function showStored() {
     const rev = stored?.rev ?? 0;
-    const content = stored?.content ?? '';
-    untrack(() => {
-      if (rev === shownRev) return;
-      // Typing in progress stays, and keeps the revision it started from.
-      if (shownRev >= 0 && text !== shownContent) return;
-      text = content;
-      shownRev = rev;
-      shownContent = content;
-    });
+    if (rev === shownRev) return;
+    // Typing in progress stays, and keeps the revision it started from.
+    if (shownRev >= 0 && text !== shownContent) return;
+    text = stored?.content ?? '';
+    shownRev = rev;
+    shownContent = text;
+  }
+  $effect(() => {
+    void stored;
+    untrack(showStored);
   });
+
+  /**
+   * The box now stands on `s`. `stored` may already be a newer one that came
+   * in meanwhile (#622): show it, or, over typed text, leave it to be a
+   * conflict on the next save.
+   */
+  function basedOn(s: StoredSummary) {
+    shownRev = s.rev;
+    shownContent = s.content;
+    showStored();
+  }
 
   // Start the draft editor from the job's text once, when it is ready.
   $effect(() => {
@@ -92,9 +104,12 @@
 
   async function save(force = false) {
     await run(async () => {
-      if (await sum.save(text, shownRev, force)) {
-        shownRev = sum.summary?.rev ?? shownRev;
-        shownContent = text;
+      const sent = text;
+      const saved = await sum.save(sent, shownRev, force);
+      if (saved) {
+        // Text typed while the save was on its way stays.
+        if (text === sent) text = saved.content;
+        basedOn(saved);
         app.toast(t('summary.saved'), 'info');
       }
     });
@@ -173,10 +188,11 @@
             <button
               disabled={busy}
               onclick={() => {
-                text = sum.conflict?.theirs.content ?? '';
-                shownRev = sum.conflict?.theirs.rev ?? shownRev;
-                shownContent = text;
+                const theirs = sum.conflict?.theirs;
                 sum.conflict = null;
+                if (!theirs) return;
+                text = theirs.content;
+                basedOn(theirs);
               }}>{t('summary.useTheirs')}</button>
           </div>
         </div>

@@ -2,13 +2,39 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
+import type { RowContext } from '../../lib/chat/row';
 import { t } from '../../lib/i18n/index.svelte';
 import MessageActions from './MessageActions.svelte';
 
+vi.mock('../../lib/ui/dialog.svelte', async (original) => ({ ...(await original<object>()), askConfirm: async () => true }));
+
+/** The menu for one message, with a spy on what each action does. */
 function setup(over: Partial<{ hasLore: boolean; loreShown: boolean; isLast: boolean; hidden: boolean }> = {}) {
-  const on = { onedit: vi.fn(), oncopy: vi.fn(), onlore: vi.fn(), onhide: vi.fn(), onbranch: vi.fn(), oncopychat: vi.fn(), ondelete: vi.fn(), onselect: vi.fn(), onsummarize: vi.fn() };
-  render(MessageActions, { hasLore: true, loreShown: false, isLast: false, hidden: false, ...over, ...on });
-  return on;
+  const { hasLore = true, loreShown = false, isLast = false, hidden = false } = over;
+  const on = {
+    startEdit: vi.fn(),
+    writeText: vi.fn(async () => undefined),
+    toggle: vi.fn(),
+    setHidden: vi.fn(async () => undefined),
+    branchFrom: vi.fn(async () => undefined),
+    duplicate: vi.fn(async () => Promise.reject(new Error('stop here'))),
+    startSelect: vi.fn(),
+    summarize: vi.fn(async () => undefined),
+    deleteFrom: vi.fn(async () => []),
+  };
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: on.writeText } });
+  const row = {
+    m: { id: 1, hidden, author_kind: hasLore ? 'character' : 'user', parts: [{ kind: 'text', content: 'Hello' }] },
+    chat: { setHidden: on.setHidden, branchFrom: on.branchFrom, duplicate: on.duplicate, deleteFrom: on.deleteFrom, summary: { open: false, summarize: on.summarize } },
+    isLast,
+    startEdit: on.startEdit,
+    startSelect: on.startSelect,
+    isOpen: () => loreShown,
+    toggle: on.toggle,
+  } as unknown as RowContext;
+  const onclose = vi.fn();
+  render(MessageActions, { row, onclose });
+  return { on, onclose };
 }
 
 describe('message actions', () => {
@@ -34,7 +60,7 @@ describe('message actions', () => {
   });
 
   it('runs the matching action', async () => {
-    const on = setup();
+    const { on, onclose } = setup();
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.edit') }));
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.copyText') }));
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.loreShow') }));
@@ -44,7 +70,8 @@ describe('message actions', () => {
     await fireEvent.click(screen.getByRole('button', { name: t('chat.select.start') }));
     await fireEvent.click(screen.getByRole('button', { name: t('summary.upToHere') }));
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.delFrom') }));
-    for (const f of Object.values(on)) expect(f).toHaveBeenCalledTimes(1);
+    for (const f of Object.values(on)) await vi.waitFor(() => expect(f).toHaveBeenCalledTimes(1));
+    expect(onclose).toHaveBeenCalledTimes(9);
   });
 
   it('names delete by what it removes', () => {

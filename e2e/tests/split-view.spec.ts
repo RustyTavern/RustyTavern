@@ -40,7 +40,7 @@ async function openChat(page: Page, n: number): Promise<void> {
 test.describe('desktop', () => {
   test.skip(({ isMobile }) => isMobile, 'two panes need a wide window');
 
-  test('a tab docks beside, keeps its draft through swap and undock', async ({ page }) => {
+  test('a tab docks beside, keeps its draft through swap and undock', { tag: '@phone' }, async ({ page }) => {
     await start(page);
     await openChat(page, 0);
     await openChat(page, 1);
@@ -79,7 +79,7 @@ test.describe('desktop', () => {
     await expect(main(page).locator('textarea[aria-label="Message"]')).toHaveValue(draft);
   });
 
-  test('dragging a tab to the right edge docks it; the divider resizes and is kept', async ({ page }) => {
+  test('dragging a tab to the right edge docks it; the divider resizes and is kept', { tag: '@phone' }, async ({ page }) => {
     await start(page);
     await openChat(page, 0);
     await openChat(page, 1);
@@ -109,7 +109,7 @@ test.describe('desktop', () => {
     expect(Math.abs((await side(page).boundingBox())!.width - after)).toBeLessThan(4);
   });
 
-  test('settings pages open beside and reuse the side pane', async ({ page }) => {
+  test('settings pages open beside and reuse the side pane', { tag: '@phone' }, async ({ page }) => {
     await start(page);
     await openChat(page, 0);
     await page.getByRole('button', { name: 'Settings' }).first().click();
@@ -132,7 +132,7 @@ test.describe('desktop', () => {
     await expect(tabs(page)).toHaveCount(count + 1);
   });
 
-  test('in browser-tab mode a settings button opens beside, not a browser tab', async ({ page, context }) => {
+  test('in browser-tab mode a settings button opens beside, not a browser tab', { tag: '@phone' }, async ({ page, context }) => {
     await start(page);
     await page.getByRole('button', { name: 'Settings' }).first().click();
     await main(page).getByRole('radio').nth(1).check();
@@ -152,7 +152,7 @@ test.describe('desktop', () => {
 test.describe('phone', () => {
   test.skip(({ isMobile }) => !isMobile, 'one pane on a phone');
 
-  test('a settings page opens over Settings and back returns', async ({ page }) => {
+  test('a settings page opens over Settings and back returns', { tag: '@phone' }, async ({ page }) => {
     await start(page);
     await page.getByRole('button', { name: 'Settings', exact: true }).last().click();
     const pane = page.locator('.pane:not(.hidden)');
