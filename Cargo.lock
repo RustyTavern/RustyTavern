@@ -4416,6 +4416,7 @@ dependencies = [
  "url",
  "utoipa",
  "windows-sys 0.101.0",
+ "zip",
 ]
 
 [[package]]

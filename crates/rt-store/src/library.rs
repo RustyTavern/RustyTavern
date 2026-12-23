@@ -654,6 +654,18 @@ pub fn edit(
     base_rev: i64,
     patch: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<i64> {
+    edit_because(conn, user_id, id, base_rev, patch, "edit")
+}
+
+/// [`edit`], with the reason the version list shows.
+pub fn edit_because(
+    conn: &Connection,
+    user_id: i64,
+    id: i64,
+    base_rev: i64,
+    patch: &serde_json::Map<String, serde_json::Value>,
+    reason: &str,
+) -> Result<i64> {
     let rev = character_rev(conn, user_id, id)?;
     crate::sync::check_rev(&format!("Character {id}"), base_rev, rev, || None)?;
     let (animated,): (bool,) = conn.query_row(
@@ -696,7 +708,7 @@ pub fn edit(
         v.image_hash.as_deref(),
         animated,
         None,
-        "edit",
+        reason,
     )?;
     emit_character(conn, user_id, id, "edited")
 }

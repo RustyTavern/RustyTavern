@@ -7,6 +7,8 @@
   import { applyCustomCss, applyLook, customCssOff } from './lib/theme/look.svelte';
   import { CSS_KEY, lookOf } from './lib/theme/themes';
   import Login from './components/Login.svelte';
+  import UnsentList from './components/chat/UnsentList.svelte';
+  import { unsent } from './lib/chat/unsent.svelte';
   import Shell from './components/Shell.svelte';
 
   onMount(() => {
@@ -34,6 +36,12 @@
   <div class="center">
     <p>{t('shell.start.offline')}</p>
     <p class="muted">{t('shell.start.offlineHint')}</p>
+    {#if unsent.messages.length}
+      <section class="unsent" aria-labelledby="start-unsent">
+        <h2 id="start-unsent">{t('chat.unsent.title')}</h2>
+        <UnsentList />
+      </section>
+    {/if}
   </div>
 {:else if app.phase === 'starting'}
   <div class="center muted">{t('common.state.loading')}</div>
@@ -41,4 +49,6 @@
 
 <style>
   .center { height: 100%; display: grid; place-content: center; text-align: center; padding: 20px; }
+  .unsent { width: min(560px, 100%); margin: 16px auto 0; max-height: 60vh; overflow-y: auto; }
+  .unsent h2 { font-size: var(--text-xl); }
 </style>

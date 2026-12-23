@@ -568,6 +568,10 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
         "card_updates.version_id",
         "card_versions.character_id",
         "card_versions.parent_version_id",
+        "character_collection_items.character_id",
+        "character_collection_items.collection_id",
+        "character_notes.character_id",
+        "character_places.character_id",
         "character_tags.character_id",
         "character_tags.tag_id",
         "chat_collection_items.chat_id",
@@ -618,7 +622,8 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
                  WHERE m.type = 'table' AND f.on_delete = 'NO ACTION' AND f.\"table\" IN
                     ('chats', 'chat_groups', 'characters', 'tags', 'lorebooks', 'personas',
                      'presets', 'connections', 'messages', 'card_versions', 'generations',
-                     'ext_spaces', 'chat_folders', 'chat_collections')
+                     'ext_spaces', 'chat_folders', 'chat_collections',
+                     'character_collections')
                  ORDER BY 1",
             )?;
             let rows = st.query_map([], |r| r.get::<_, String>(0))?;

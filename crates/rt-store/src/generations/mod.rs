@@ -9,6 +9,7 @@
 mod history;
 mod queue;
 mod requests;
+mod review;
 mod run;
 mod steps;
 mod summary;
@@ -27,6 +28,8 @@ pub use queue::{Enqueue, enqueue, recover, reorder, requeue, start};
 pub use requests::{
     KEPT_REQUESTS, SentRequest, SentSummary, request, request_before, requests, save_request,
 };
+pub(crate) use review::purge_character;
+pub use review::{Review, finished_review, review, save_review, supersede_review};
 pub use run::{
     End, cancel_queued, finish, flush, flush_thinking, report_progress, set_auto_finish,
     stored_thinking,
@@ -48,6 +51,8 @@ pub const TEXT_PRIORITY: i64 = -1;
 pub const OWNER_CHAT: &str = "core:chat";
 /// Owner of summary jobs.
 pub const OWNER_SUMMARY: &str = "core:summary";
+/// Owner of card reviews.
+pub const OWNER_REVIEW: &str = "core:card-review";
 
 /// SQL for a job that has not ended.
 pub(crate) const ACTIVE: &str = "status IN ('queued', 'running', 'waiting')";
@@ -170,6 +175,11 @@ pub struct GenView {
     /// stored: the engine knows it while the job runs, and a restart ends
     /// the job.
     pub progress: Option<Progress>,
+    /// The character a card review is about (LIB-17).
+    pub character_id: Option<i64>,
+    /// State only one kind of job needs; null for most.
+    #[serde(skip)]
+    pub detail: Value,
     #[serde(skip)]
     pub user_id: i64,
 }
@@ -242,7 +252,7 @@ impl Revise {
 
 const COLUMNS: &str = "id, chat_id, message_id, swipe_index, connection_id, kind, status, priority,
     position, request, prefix, output, error, prompt_tokens, rev, created_at, started_at,
-    finished_at, user_id, summary_to, summary_left, summary_rev, draft, auto_finish, owner, label, used_at";
+    finished_at, user_id, summary_to, summary_left, summary_rev, draft, auto_finish, owner, label, used_at, detail";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
     let kind: String = r.get(5)?;
@@ -252,6 +262,10 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
         .and_then(Value::as_str)
         .map(str::to_string);
     let revised_swipe = Revise::of(&request).map(|v| v.swipe_index);
+    let detail: Value = r
+        .get::<_, Option<String>>(27)?
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(Value::Null);
     let status: String = r.get(6)?;
     let summary_left: Option<i64> = r.get(20)?;
     let catch_up = CatchUp::of(&request, &status, summary_left);
@@ -292,6 +306,8 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
         label: r.get(25)?,
         used_at: r.get(26)?,
         progress: None,
+        character_id: detail.get(review::CHARACTER).and_then(Value::as_i64),
+        detail,
     })
 }
 

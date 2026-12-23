@@ -127,6 +127,8 @@ pub struct Generation {
     pub label: String,
     /// Text jobs: when the result was used, in unix seconds.
     pub used_at: Option<i64>,
+    /// The character a card review is about.
+    pub character_id: Option<i64>,
     /// Where a running job stands at a service that queues it (the AI
     /// Horde), once the service has said so.
     #[serde(default)]

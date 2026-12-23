@@ -42,6 +42,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] Imported chats open at the last page with swipes and branches intact; a 5,000-message chat opens without loading it all.
 - [ ] With KoboldCpp or Ollama: a reply streams, and it still completes and is saved when the phone drops off the network mid-reply.
 - [ ] Three chats queued on one backend run in order; cancel stops the backend itself.
+- [ ] On the phone, in airplane mode: send two messages, close the browser, open it again and turn the network back on. Both arrive once, in order, with one reply. Repeat on a weak connection (lift, train).
 - [ ] An edit from a stale phone or tab gets the conflict choice and never overwrites newer text.
 - [ ] Image attachments (#114): KoboldCpp with Gemma 3 4B and its mmproj, Check again on the connection (it then says "sees images"), attach a photo, and the reply describes it. The same with no mmproj says the model cannot see images.
 - [ ] For each hosted service you have a key for (Mistral, DeepSeek, xAI, Groq, NovelAI): pick it under Connections, Check, Add, and send a message. The reply streams, Stop stops it, and nothing in the error or the prompt inspector says a setting was refused.
@@ -86,6 +87,11 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] With the server listening on the LAN (`--host 0.0.0.0`, every account with a password): Settings, Paired devices, Pair a phone shows a QR code whose address is this computer's LAN address.
 - [ ] Scanning it with the phone's camera opens RustyTavern signed in, with no password typed, and the desktop page says which device paired.
 
+## Copying to a phone
+
+- [ ] With RustyTavern running on the phone (Android app) and the desktop server listening on the LAN: Settings, Copy characters and chats, make a copy link for a few real characters on the desktop, enter it on the phone, and allow the address. The chats, images and the persona look the same on both.
+- [ ] Write on in one of those chats on the desktop and copy again: the phone's chat gains the new messages.
+
 ## Server on Android
 
 Install the app as in [android.md](android.md), "Install a test build", and add a KoboldCpp or Ollama connection.
@@ -100,6 +106,10 @@ Install the app as in [android.md](android.md), "Install a test build", and add 
 
 - [ ] Double-clicking `rustytavern.exe` in Explorer opens the desktop window and no console window, and `data\logs\rustytavern.log` gains lines.
 - [ ] In PowerShell, `rustytavern.exe --help`, `--headless` and `user add name` print and prompt in that terminal.
+
+## Card review (0.3)
+
+- [ ] With your usual model, review three cards you know well (Characters, Edit, Review this card). The findings read as suggestions, not as "cannot be read", and at least one Accept button works.
 
 ## Extension sandbox (0.3)
 

@@ -133,6 +133,7 @@ The server embeds `web/dist`, so build the web client first. Required checks: `f
 | Theme variables, fonts, custom CSS (no literal colors or sizes in components) | `docs/themes.md` |
 | What SillyTavern data carries over | `docs/interop.md` |
 | Owner's milestone checks | `docs/checkpoints.md` |
+| Copying chats to another server, `copied_records` | `docs/copy.md` |
 | Desktop window, Servo | `docs/desktop.md` |
 | Android app, server on Android | `docs/android.md` |
 | Docker, HTTPS, releasing | `docs/docker.md`, `docs/https.md`, `docs/releasing.md` |

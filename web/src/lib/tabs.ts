@@ -8,6 +8,8 @@
 import type { Pane, TabSet, TabTarget } from './api/types';
 
 export function tabKey(t: TabTarget): string {
+  // The same creator however the card spells it.
+  if (t.kind === 'creator') return `creator:${t.name.trim().toLowerCase()}`;
   return t.kind === 'chat' || t.kind === 'character' ? `${t.kind}:${t.id}` : t.kind;
 }
 
@@ -25,6 +27,7 @@ const SETTINGS_PAGES = new Set<TabTarget['kind']>([
   'cleanup',
   'admin',
   'devices',
+  'copy',
   'appearance',
 ]);
 

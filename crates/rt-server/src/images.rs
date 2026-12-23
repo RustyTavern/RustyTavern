@@ -50,6 +50,8 @@ pub fn size_px(name: &str) -> Option<u32> {
         "medium" => Some(384),
         // Card grids: about 2x the 170 px column, tuned to roughly 10 KB.
         "list" => Some(320),
+        // The larger gallery tiles: sharp on a phone, still tens of KB.
+        "gallery" => Some(720),
         _ => None,
     }
 }
@@ -176,7 +178,8 @@ pub async fn original(
     Ok(respond(&headers, &hash, bytes))
 }
 
-/// `GET /api/images/{hash}/{size}`: a thumbnail (`small`, `list` or `medium`),
+/// `GET /api/images/{hash}/{size}`: a thumbnail (`small`, `list`,
+/// `medium` or `gallery`),
 /// made on first request and stored.
 pub async fn thumb(
     State(state): State<AppState>,
@@ -189,13 +192,13 @@ pub async fn thumb(
         ApiError::new(
             StatusCode::NOT_FOUND,
             ErrorCode::NotFound,
-            "Thumbnail sizes are small, list and medium.",
+            "Thumbnail sizes are small, list, medium and gallery.",
         )
         .with_variant("thumbnail_size")
     })?;
     let hex = h.to_hex();
     let size2 = size.clone();
-    let list = size == "list";
+    let list = matches!(size.as_str(), "list" | "gallery");
     let (ok, stored) = state
         .store
         .read(move |c| Ok((visible(c, user.id, &hex)?, blobs::thumbnail(c, &h, &size2)?)))
@@ -379,10 +382,17 @@ mod tests {
             assert_eq!((w, h), (213, 320));
             assert!(t.len() < BUDGET, "alpha {alpha}: {} bytes", t.len());
         }
+        // The gallery size, on a picture larger than it.
+        let px = size_px("gallery").unwrap();
+        let (t, w, h) = list_thumbnail(&art(1200, 1800, 255), px).unwrap();
+        assert_eq!((w, h), (480, 720));
+        assert!(t.len() < 64 * 1024, "gallery: {} bytes", t.len());
         let medium = thumbnail(&art(1200, 1800, 255), size_px("medium").unwrap())
             .unwrap()
             .0;
-        let list = list_thumbnail(&art(1200, 1800, 255), px).unwrap().0;
+        let list = list_thumbnail(&art(1200, 1800, 255), size_px("list").unwrap())
+            .unwrap()
+            .0;
         assert!(
             list.len() * 2 < medium.len(),
             "list {} medium {}",

@@ -170,6 +170,12 @@
 
   {#if app.stEnabled}<JsonlSection />{/if}
 
+  <section>
+    <h2>{t('settings.page.copy.title')}</h2>
+    <p class="muted">{t('settings.page.copy.about')}</p>
+    <div class="row"><button {...beside('copy')}>{t('settings.page.copy.open')}</button></div>
+  </section>
+
   <SnapshotsSection />
 
   {#if app.me?.admin}

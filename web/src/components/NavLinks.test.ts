@@ -7,7 +7,7 @@ import NavLinks from './NavLinks.svelte';
 
 describe('page links', () => {
   it('are icons named for screen readers and tooltips', () => {
-    render(NavLinks, { queued: 0, unsent: 0, onpage: vi.fn(), onsearch: vi.fn() });
+    render(NavLinks, { queued: 0, unsent: 0, onunsent: vi.fn(), onpage: vi.fn(), onsearch: vi.fn() });
     const buttons = screen.getAllByRole('button');
     expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual([t('shell.nav.characters'), t('shell.nav.tags'), t('shell.nav.search'), t('shell.nav.settings'), t('shell.nav.trash')]);
     for (const b of buttons) {
@@ -21,7 +21,7 @@ describe('page links', () => {
   it('open their pages', async () => {
     const onpage = vi.fn();
     const onsearch = vi.fn();
-    render(NavLinks, { queued: 0, unsent: 0, onpage, onsearch });
+    render(NavLinks, { queued: 0, unsent: 0, onunsent: vi.fn(), onpage, onsearch });
     await fireEvent.click(screen.getByRole('button', { name: t('shell.nav.characters') }));
     await fireEvent.click(screen.getByRole('button', { name: t('shell.nav.tags') }));
     await fireEvent.click(screen.getByRole('button', { name: t('shell.nav.settings') }));
@@ -33,7 +33,7 @@ describe('page links', () => {
 
   it('show the queue with its count and the unsent count only when there is something', async () => {
     const onpage = vi.fn();
-    render(NavLinks, { queued: 3, unsent: 2, onpage, onsearch: vi.fn() });
+    render(NavLinks, { queued: 3, unsent: 2, onunsent: vi.fn(), onpage, onsearch: vi.fn() });
     const q = screen.getByRole('button', { name: t('shell.nav.queue', { count: 3 }) });
     expect(q.textContent?.trim()).toBe('3');
     await fireEvent.click(q);

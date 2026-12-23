@@ -109,6 +109,7 @@ export const admin = {
       extensionData: 'extension data',
       chatFolder: 'chat folder',
       chatCollection: 'chat collection',
+      characterCollection: 'character collection',
     },
   },
   cleanup: {

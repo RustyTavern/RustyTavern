@@ -121,6 +121,7 @@ data/
   thumbs/<blake3>.webp    thumbnails, keyed by image hash
   archive/                archived old image versions (11.4)
   backups/                rotating VACUUM INTO snapshots
+  incoming/               copies from another server while they download
   <user>/drop/            watched drop folder
   <user>/characters/      optional PNG folder mirror (or a folder you choose)
   <user>/chats/           optional JSONL destination (or a folder you choose)
@@ -136,6 +137,7 @@ config.toml
 - `chats` (id, user_id, kind solo|group, card_version pins, title, rev, head_message_id, updated_at)
 - `chat_members` (chat_id, character_id, card_version_id, joined_at_message_id, left_at_message_id, muted, talk_weight)
 - `chat_folders`, `chat_collections` (id, user_id, name, rev, deleted_at), `chat_places` (chat_id, folder_id, rev) and `chat_collection_items` (chat_id, collection_id). A chat's place has its own revision, so filing it never conflicts with a reply being written and does not count as activity
+- `character_collections`, `character_places` (character_id, rev), `character_collection_items` and `character_notes` (character_id, text, rev). Collections and the private note are the user's, not the card's: they have their own revisions, and no export reads them
 - `messages` (id, chat_id, parent_id, author kind user|character|system|narrator, author_id, rev, status draft|queued|streaming|complete|interrupted|error, active_swipe, extra JSON)
 - `message_parts` (message_id, swipe_index, idx, kind text|reasoning|tool_call|tool_result|image, content)
 - `generations` (id, chat_id or null, message_id, connection_id, kind, owner, label, position, priority, request JSON, status, output, timings, error, detail JSON, used_at). `kind` and `status` have no `CHECK`: a new kind of job is a change in the engine, not a table rebuild
@@ -195,7 +197,7 @@ The server is the only copy that matters. Clients hold a cache.
 - Each op has an `op_id`, so retries are safe.
 - On reconnect, `visibilitychange` (phone wakes) and network change, the client sends its last `rev` and gets the missing events.
 - Unsent input is kept per tab in IndexedDB (and optionally on the server per device), so a half-typed message survives the browser being killed.
-- Offline: user messages queue locally with their `op_id` and apply when the server is reachable.
+- Offline (SYS-07): user messages queue in IndexedDB with their `op_id`, over a reload, and apply in the order typed when the server is reachable. While one waits it can be edited or removed; its lane is held during the edit. Every tab loads the same queue, so the stored entry decides: a tab reads it before sending, and the tab that removes it after the answer asks for the reply. Messages that waited together get one reply, after the last. The server remembers an `op_id` for 30 days and marks the answer to a retried send `replayed`; if the text was edited after the try that got through, the client then edits the stored message. A refused message stays on the device with the reason until it is sent again or removed.
 
 ### 6.3 Tabs never unload
 
@@ -369,6 +371,10 @@ Your library: 2,380 PNGs, about 5.2 GB. 63 cards over 10 MB make up 854 MB; the 
 - Binary deltas between image versions were rejected: PNG data is already compressed, so deltas save little and make every read expensive.
 - Thumbnails are generated at import, keyed by image hash; APNGs get a static first-frame thumbnail (your PR #6276 approach, not relying on `acTL` being in the first 200 bytes).
 
+### 11.5 Card review
+
+A review (LIB-17) is a text job about one character, with the editor's unsaved changes read but not saved. The model answers with findings; a suggestion is a quote from one field and its replacement, never a whole rewritten field, so accepting one cannot change text the user was not shown. The server places the quote itself and refuses when it is gone or appears twice. Accepting saves a new version with the reason `review`. What was accepted or dismissed is kept on the job, so every device shows the same review.
+
 ## 12. Performance targets
 
 These go in CI as benchmarks. Following TauriTavern's method, CI counts work (allocations, instructions, layouts, bytes over the wire and to disk) on heavy fixtures, since timings on CI machines are noisy.
@@ -484,6 +490,7 @@ What this means for RustyTavern:
 
 **Other targets:**
 - Phone: the same UI over LAN or Tailscale, installable as a PWA. Connect a phone by scanning a QR code shown on the desktop (OPS-12): the code holds the server address and a single-use pairing code that lasts five minutes, the phone trades it for a device token (stored hashed, like sessions), and paired devices are listed and can be unpaired. A device token ends when it is unpaired, the password changes or it goes unused for 90 days. Native mobile apps are an idea for later (OPS-11).
+- Another server: chosen characters and chats can be copied to a second RustyTavern, such as one on a phone (OPS-14, `docs/copy.md`). The receiver downloads them with a code, or reads a file. Copied records share a uid and remember the revision they were copied at, so changes can be pushed back later.
 - Docker image (static musl build, distroless base), `data/` as a volume.
 - **Security**: `Referrer-Policy: no-referrer`; user-entered endpoints (custom URLs, proxies, MCP) need per-origin approval, and an admin can restrict which hosts users may reach.
 - **Multi-user with passwords** from the start: argon2 password hashes, session cookies, CSRF protection, per-user data. Auth is required when listening beyond localhost. HTTPS via a supplied certificate (`--tls-cert`, `--tls-key`) or behind Caddy, nginx or Tailscale Serve; forwarded headers count only with `--trust-proxy`, which also requires passwords on localhost (`docs/https.md`).

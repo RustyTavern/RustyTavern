@@ -31,7 +31,7 @@ describe('pending sent messages', () => {
 
   it('ignores replies and failed sends', () => {
     const c = new ChatState(1);
-    c.pending.push({ op_id: 'a', text: 'Hi', failed: 'Not sent.' });
+    c.pending.push({ op_id: 'a', text: 'Hi', refused: 'Gone.' });
     c.applyEvent(added(stored(10, 'Hi', 'character')), 1);
     c.applyEvent(added(stored(11, 'Hi')), 2);
     expect(c.pending).toHaveLength(1);

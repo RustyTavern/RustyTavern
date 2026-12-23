@@ -9,7 +9,7 @@ use ts_rs::TS;
 
 use super::ChatKind;
 
-/// A chat folder or collection.
+/// A chat folder, chat collection or character collection.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Shelf {
     pub id: i64,
@@ -45,14 +45,16 @@ pub struct ChatIndex {
     pub collections: Vec<Shelf>,
 }
 
-/// `POST /api/chat-folders` and `POST /api/chat-collections`
+/// `POST /api/chat-folders`, `/api/chat-collections` and
+/// `/api/character-collections`
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct CreateShelf {
     pub op_id: String,
     pub name: String,
 }
 
-/// `POST /api/chat-folders/{id}/rename` and `/api/chat-collections/{id}/rename`
+/// `POST /api/chat-folders/{id}/rename`, and the same for the two kinds of
+/// collection
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct RenameShelf {
     pub op_id: String,
@@ -120,7 +122,8 @@ pub enum ShelfOp {
     Renamed,
 }
 
-/// Payload of a `chat_folder` or `chat_collection` sync event. Deleting and
+/// Payload of a `chat_folder`, `chat_collection` or `character_collection`
+/// sync event. Deleting and
 /// restoring one is a `trash` event.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct ShelfEvent {

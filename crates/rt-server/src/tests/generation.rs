@@ -464,6 +464,7 @@ async fn restart_marks_running_replies_interrupted_and_requeues_waiting_ones() {
                 revise: None,
                 owner: "core:chat".into(),
                 label: String::new(),
+                detail: serde_json::Value::Null,
             };
             let running = gens::enqueue(tx, me, &job(a))?;
             gens::start(tx, running.id, None, None)?;
@@ -2429,6 +2430,7 @@ async fn a_regex_script_past_its_bound_is_skipped_and_recorded() {
     );
 }
 
+mod card_review;
 mod finish;
 mod group_opening;
 mod instruction;

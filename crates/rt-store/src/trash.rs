@@ -35,10 +35,11 @@ pub enum Kind {
     ExtensionData,
     ChatFolder,
     ChatCollection,
+    CharacterCollection,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 12] = [
+    pub const ALL: [Kind; 13] = [
         Kind::Chat,
         Kind::Group,
         Kind::Character,
@@ -51,6 +52,7 @@ impl Kind {
         Kind::ExtensionData,
         Kind::ChatFolder,
         Kind::ChatCollection,
+        Kind::CharacterCollection,
     ];
 
     fn table(self) -> &'static str {
@@ -67,6 +69,7 @@ impl Kind {
             Kind::ExtensionData => "ext_spaces",
             Kind::ChatFolder => "chat_folders",
             Kind::ChatCollection => "chat_collections",
+            Kind::CharacterCollection => "character_collections",
         }
     }
 
@@ -100,6 +103,7 @@ impl Kind {
             Kind::ExtensionData => "extension_data",
             Kind::ChatFolder => "chat_folder",
             Kind::ChatCollection => "chat_collection",
+            Kind::CharacterCollection => "character_collection",
         }
     }
 
@@ -117,6 +121,7 @@ impl Kind {
             Kind::ExtensionData => "Extension data",
             Kind::ChatFolder => "Chat folder",
             Kind::ChatCollection => "Chat collection",
+            Kind::CharacterCollection => "Character collection",
         }
     }
 }
@@ -241,7 +246,10 @@ fn in_use(conn: &Connection, kind: Kind, id: i64) -> Result<bool> {
         // characters and group. An author is a member too, but a message
         // must never lose its author, so that is checked on its own.
         Kind::Character => {
-            "SELECT EXISTS (SELECT 1 FROM chat_members WHERE character_id = ?1)
+            "SELECT EXISTS (SELECT 1 FROM generations
+                            WHERE kind = 'text' AND status IN ('queued', 'running', 'waiting')
+                              AND json_extract(detail, '$.character_id') = ?1)
+                 OR EXISTS (SELECT 1 FROM chat_members WHERE character_id = ?1)
                  OR EXISTS (SELECT 1 FROM messages WHERE author_id = ?1)
                  OR EXISTS (SELECT 1 FROM message_presence WHERE character_id = ?1)"
         }
@@ -315,6 +323,8 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
             conn.execute("DELETE FROM chat_members WHERE chat_id = ?1", params![id])?;
         }
         Kind::Character => {
+            crate::generations::purge_character(conn, id)?;
+            crate::character_shelves::purge_character(conn, id)?;
             conn.execute(
                 "DELETE FROM character_tags WHERE character_id = ?1",
                 params![id],
@@ -363,6 +373,9 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
         }
         Kind::ChatCollection => {
             crate::chat_shelves::purge_shelf(conn, ShelfKind::Collection, id)?;
+        }
+        Kind::CharacterCollection => {
+            crate::chat_shelves::purge_shelf(conn, ShelfKind::CharacterCollection, id)?;
         }
         Kind::Group | Kind::LoreEntry | Kind::Persona | Kind::Connection => {}
     }

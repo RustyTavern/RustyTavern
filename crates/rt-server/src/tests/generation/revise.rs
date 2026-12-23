@@ -240,6 +240,7 @@ async fn a_waiting_revision_keeps_its_original_over_a_restart() {
                     revise: Some(view.messages[0].rev),
                     owner: "core:chat".into(),
                     label: String::new(),
+                    detail: serde_json::Value::Null,
                 },
             )?;
             Ok(g.id)

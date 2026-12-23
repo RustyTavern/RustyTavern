@@ -31,6 +31,10 @@ pub enum TabTarget {
     Character {
         id: i64,
     },
+    /// Every card by one creator.
+    Creator {
+        name: String,
+    },
     /// Rename, color and delete library tags.
     Tags,
     /// Every waiting and running reply, across chats.
@@ -57,6 +61,8 @@ pub enum TabTarget {
     Admin,
     /// Pair a phone by QR code and unpair devices.
     Devices,
+    /// Copy characters and chats to another server.
+    Copy,
     /// Theme, fonts and custom CSS.
     Appearance,
 }
@@ -81,6 +87,7 @@ impl TabTarget {
                 | TabTarget::Appearance
                 | TabTarget::Admin
                 | TabTarget::Devices
+                | TabTarget::Copy
         )
     }
 
@@ -93,6 +100,8 @@ impl TabTarget {
             TabTarget::Endpoints => "endpoints".into(),
             TabTarget::Connections => "connections".into(),
             TabTarget::Character { id } => format!("character:{id}"),
+            // The same creator however the card spells it.
+            TabTarget::Creator { name } => format!("creator:{}", name.trim().to_lowercase()),
             TabTarget::Tags => "tags".into(),
             TabTarget::Queue => "queue".into(),
             TabTarget::LinkLibrary => "link_library".into(),
@@ -108,6 +117,7 @@ impl TabTarget {
             TabTarget::Cleanup => "cleanup".into(),
             TabTarget::Admin => "admin".into(),
             TabTarget::Devices => "devices".into(),
+            TabTarget::Copy => "copy".into(),
             TabTarget::Appearance => "appearance".into(),
         }
     }
@@ -630,6 +640,16 @@ mod tests {
         .unwrap();
         assert_eq!(t.side, None);
         assert_eq!(t.focused, Pane::Main);
+    }
+
+    #[test]
+    fn a_creator_has_one_tab_however_it_is_spelled() {
+        let creator = |n: &str| TabTarget::Creator { name: n.into() };
+        let mut t = TabSet::default();
+        t.open(creator("Mira"));
+        t.open(creator(" MIRA "));
+        t.open(creator("Bo"));
+        assert_eq!(t.tabs, [creator("Mira"), creator("Bo")]);
     }
 
     #[test]

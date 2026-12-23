@@ -19,6 +19,7 @@
   import GuideBar from './GuideBar.svelte';
   import MessageImages from './MessageImages.svelte';
   import MessageBody from './MessageBody.svelte';
+  import UnsentMessage from './UnsentMessage.svelte';
   import MessageRow from './MessageRow.svelte';
   import ChatMenu from './ChatMenu.svelte';
   import ChatConnection from './ChatConnection.svelte';
@@ -45,7 +46,7 @@
   $effect(() => {
     if (active) {
       void chat.ensureLoaded();
-      chat.restorePending();
+      chat.syncPending();
     }
   });
 
@@ -192,6 +193,17 @@
     }
   }
 
+  // A message can be delivered long after it was typed, so the outbox says when
+  // to ask for its reply; this view adds its instruction bar and errors.
+  $effect(() => {
+    const c = chat;
+    const askReply = () => ask('new');
+    c.askReply = askReply;
+    return () => {
+      if (c.askReply === askReply) c.askReply = null;
+    };
+  });
+
   /** The user default, offered when this chat's own connection failed. */
   const fallback = $derived(chat.genError ? connectionInfo.fallbackFor(chat.id) : null);
 
@@ -282,10 +294,10 @@
       await sent;
       return;
     }
-    const sent = chat.send(text, images);
+    const sent = chat.send(text, images, true);
     list?.scrollToBottom();
     // Sending asks for a reply, as people expect; a failed send asks for nothing.
-    if (await sent) await ask('new');
+    if (await sent) await chat.replyAsked;
   }
 
   /** Stores a message as yourself and asks for no reply, so several can be written before one answer. */
@@ -486,15 +498,9 @@
         {#snippet footer()}
           {#each chat.pending as p (p.op_id)}
             <div class="pending">
-              <div class="md-wrap"><MessageBody text={p.text} /><MessageImages hashes={p.images ?? []} /></div>
-              {#if p.failed}
-                <div class="error small">
-                  {p.failed}
-                  <button class="icon" onclick={() => chat.dropPending(p.op_id)}>{t('chat.view.discard')}</button>
-                </div>
-              {:else}
-                <div class="muted small">{app.conn !== 'open' ? t('chat.view.sendingOffline') : t('chat.view.sending')}</div>
-              {/if}
+              <UnsentMessage m={p}>
+                <div class="md-wrap"><MessageBody text={p.text} /><MessageImages hashes={p.images ?? []} /></div>
+              </UnsentMessage>
             </div>
           {/each}
           {#if gen?.progress}
@@ -629,8 +635,8 @@
   .list { position: relative; flex: 1; min-height: 0; }
   .pad { padding: 16px; }
   .banner { padding: 6px 12px; font-size: var(--text-md); background: var(--danger-bg); }
-  .pending { padding: 10px 14px 10px 60px; background: var(--user-bg); opacity: 0.75; font-family: var(--chat-font); font-size: var(--chat-font-size); }
-  .small { font-size: var(--text-sm); margin-top: 4px; }
+  .pending { padding: 10px 14px 10px 60px; background: var(--user-bg); font-family: var(--chat-font); font-size: var(--chat-font-size); }
+  .pending .md-wrap { opacity: 0.75; }
   .queued { display: flex; gap: 8px; align-items: center; padding: 6px 16px; font-size: var(--text-md); }
   .gen-error { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 14px; font-size: var(--text-md); }
   .interrupted { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 14px; color: var(--quote); font-size: var(--text-md); }

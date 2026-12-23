@@ -20,6 +20,7 @@
     extension_data: 'admin.trash.kind.extensionData',
     chat_folder: 'admin.trash.kind.chatFolder',
     chat_collection: 'admin.trash.kind.chatCollection',
+    character_collection: 'admin.trash.kind.characterCollection',
   } as const satisfies Record<TrashKind, string>;
 
   let items = $state<TrashItem[]>([]);

@@ -182,6 +182,7 @@ async fn a_waiting_job_keeps_its_instruction_over_a_restart() {
                     revise: None,
                     owner: "core:chat".into(),
                     label: String::new(),
+                    detail: serde_json::Value::Null,
                 },
             )?
             .id)

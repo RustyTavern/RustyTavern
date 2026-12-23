@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { expect, test } from 'vitest';
+import type { CopySize } from '../api/types';
+import { contents, copyLink, isOrigin } from './copyLink';
+
+test('the link is the address and the code, whatever else was typed', () => {
+  expect(copyLink(' http://192.168.1.20:8800/ ', 'ABCD-EFGH-JKMN')).toBe('http://192.168.1.20:8800/#/copy/ABCD-EFGH-JKMN');
+  expect(copyLink('https://rt.example/#/settings', 'ABCD-EFGH-JKMN')).toBe('https://rt.example/#/copy/ABCD-EFGH-JKMN');
+});
+
+test('addresses', () => {
+  expect(isOrigin('http://localhost:8800')).toBe(true);
+  expect(isOrigin('192.168.1.20:8800')).toBe(false);
+  expect(isOrigin('')).toBe(false);
+});
+
+test('only what is there is listed', () => {
+  const size: CopySize = { characters: 1, chats: 2, messages: 0, images: 0, lorebooks: 0, personas: 0, presets: 0, bytes: 9 };
+  expect(contents(size)).toBe('1 character, 2 chats');
+  expect(contents({ ...size, characters: 0, chats: 0 })).toBe('');
+});
