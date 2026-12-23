@@ -179,6 +179,7 @@ async fn a_waiting_job_keeps_its_instruction_over_a_restart() {
                     connection_id: conn.id,
                     request: json!({"instruction": "Mention rain."}),
                     priority: 0,
+                    revise: None,
                 },
             )?
             .id)

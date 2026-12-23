@@ -18,6 +18,7 @@ mod note;
 mod options;
 mod persona;
 mod reply;
+mod revise;
 mod speaker;
 mod summary;
 
@@ -87,7 +88,10 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     let target = engine.host.target(&user, &conn_view).await?;
 
     let req = &g.request;
-    let limits = Limits::of(req, &conn_view.caps);
+    let mut limits = Limits::of(req, &conn_view.caps);
+    if let Some(r) = g.revise() {
+        limits.fit_revision(rt_prompt::estimate_tokens(&r.text) as u64);
+    }
     let cx = PromptContext {
         g,
         speaker: &speaker,
@@ -122,6 +126,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     reply::add(reply, &cx, &mut input);
     let history = history::add(history, &mut summary, &cx, &mut input);
     note::add(&cx, &mut input);
+    revise::add(&cx, &mut input);
     instruction::add(&cx, &mut input);
     let mut lore = Some(lore::add(books, &cx, &mut input));
     summary::add(summary, &history.shown, &cx, &mut input);

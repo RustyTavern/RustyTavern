@@ -42,6 +42,16 @@ pub struct GenerateRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub instruction: Option<String>,
+    /// For a swipe: write the shown swipe again as `instruction` asks,
+    /// instead of a new take. Needs `base_rev`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub revise: bool,
+    /// The revision of the message shown, for `revise`; an older one is a
+    /// conflict.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub base_rev: Option<i64>,
     /// This tab's own overrides of reply settings (`sampler.temperature`,
     /// `max_tokens`, ...). Used for this request only, never saved.
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
@@ -98,6 +108,9 @@ pub struct Generation {
     /// What the user asked of this one reply.
     #[serde(default)]
     pub instruction: Option<String>,
+    /// For a revision, the swipe it started from.
+    #[serde(default)]
+    pub revised_swipe: Option<i64>,
     /// Catch-up jobs: how far the chunked run has come.
     pub catch_up: Option<SummaryCatchUp>,
 }
@@ -199,6 +212,10 @@ pub struct PreviewRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub instruction: Option<String>,
+    /// Preview a revision of the shown swipe.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub revise: bool,
     /// This tab's own overrides, as for a generation.
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
     #[ts(optional, type = "Record<string, unknown>")]

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::summary::summary_job;
 use super::{
-    GenKind, GenView, active_in_chat, active_text, emit, get, load, message_changed,
+    GenKind, GenView, Revise, active_in_chat, active_text, emit, get, load, message_changed,
     set_message_status,
 };
 use crate::chats::{AuthorKind, Part, PartKind};
@@ -15,6 +15,7 @@ use crate::conversation::{self as conv, Insert};
 use crate::error::{Result, StoreError};
 use crate::lore_uses::{self, LoreUse};
 use crate::migrate::now_secs;
+use crate::sync;
 
 /// The request key holding the swipe that was shown when a new one was
 /// queued.
@@ -29,6 +30,9 @@ pub struct Enqueue {
     pub connection_id: i64,
     pub request: Value,
     pub priority: i64,
+    /// For a swipe that revises the one shown (AST-07): the message
+    /// revision the user saw. A newer one is a conflict.
+    pub revise: Option<i64>,
 }
 
 /// Queues a job. For a new reply the empty message appears right away
@@ -139,6 +143,15 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
                     return Err(StoreError::Invalid(
                         "only a character's reply can be regenerated".into(),
                     ));
+                }
+                if let Some(base_rev) = e.revise {
+                    sync::check_rev(&format!("Message {id}"), base_rev, m.rev, || {
+                        conv::view_one(conn, e.chat_id, id)
+                            .ok()
+                            .and_then(|v| serde_json::to_value(v).ok())
+                    })?;
+                    let shown = Revise::shown(conn, id, m.active_swipe)?;
+                    request[Revise::KEY] = json!(shown);
                 }
                 let index: i64 = conn.query_row(
                     "SELECT coalesce(max(swipe_index), -1) + 1 FROM message_parts

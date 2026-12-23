@@ -112,6 +112,9 @@ pub struct GenView {
     /// What the user asked of this one reply (AST-01), read from the job's
     /// request, so trying a failed reply again can ask for the same thing.
     pub instruction: Option<String>,
+    /// For a revision (AST-07), the swipe it started from. The text it
+    /// started from stays in the job's request, see [`GenView::revise`].
+    pub revised_swipe: Option<i64>,
     /// Catch-up jobs (MEM-05): where the chunked run stands.
     pub catch_up: Option<CatchUp>,
     #[serde(skip)]
@@ -135,6 +138,38 @@ impl GenView {
     pub fn is_active(&self) -> bool {
         self.status == "queued" || self.status == "running"
     }
+
+    /// What a revision starts from, as copied when it was queued.
+    pub fn revise(&self) -> Option<Revise> {
+        Revise::of(&self.request)
+    }
+}
+
+/// The reply a revision starts from (AST-07), kept in the job's request
+/// under [`Revise::KEY`] so later edits do not change a waiting job.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct Revise {
+    pub swipe_index: i64,
+    pub text: String,
+}
+
+impl Revise {
+    pub const KEY: &str = "revise";
+
+    fn of(request: &Value) -> Option<Revise> {
+        serde_json::from_value(request.get(Self::KEY)?.clone()).ok()
+    }
+
+    /// Copies the swipe a message shows, manual edits included.
+    pub fn shown(conn: &Connection, message_id: i64, swipe_index: i64) -> Result<Revise> {
+        let text = active_text(conn, message_id, swipe_index)?;
+        if text.trim().is_empty() {
+            return Err(StoreError::Invalid(
+                "this reply has no text to revise; ask for a new one instead".into(),
+            ));
+        }
+        Ok(Revise { swipe_index, text })
+    }
 }
 
 const COLUMNS: &str = "id, chat_id, message_id, swipe_index, connection_id, kind, status, priority,
@@ -148,6 +183,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
         .get("instruction")
         .and_then(Value::as_str)
         .map(str::to_string);
+    let revised_swipe = Revise::of(&request).map(|v| v.swipe_index);
     let status: String = r.get(6)?;
     let summary_left: Option<i64> = r.get(20)?;
     let catch_up = CatchUp::of(&request, &status, summary_left);
@@ -182,6 +218,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
             .get::<_, Option<String>>(23)?
             .and_then(|s| serde_json::from_str(&s).ok()),
         instruction,
+        revised_swipe,
         catch_up,
     })
 }

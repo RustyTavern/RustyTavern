@@ -66,6 +66,9 @@ pub(super) fn add(books: Loaded, cx: &PromptContext, input: &mut Input) -> Vec<L
     if !cx.g.prefix.is_empty() {
         scanned.push(cx.g.prefix.clone());
     }
+    if !input.revise.is_empty() {
+        scanned.push(input.revise.clone());
+    }
     let settings = rt_prompt::lore::Settings {
         scan_depth: setting(req, "lore_scan_depth")
             .and_then(Value::as_u64)

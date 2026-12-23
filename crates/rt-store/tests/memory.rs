@@ -469,6 +469,7 @@ async fn the_summary_jobs_migration_keeps_jobs_and_their_requests() {
                     connection_id: conn.id,
                     request: serde_json::json!({}),
                     priority: 0,
+                    revise: None,
                 },
             )?;
             gens::start(tx, g.id, Some(5), None)?;

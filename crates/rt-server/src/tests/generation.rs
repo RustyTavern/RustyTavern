@@ -456,6 +456,7 @@ async fn restart_marks_running_replies_interrupted_and_requeues_waiting_ones() {
                 connection_id: conn.id,
                 request: json!({}),
                 priority: 0,
+                revise: None,
             };
             let running = gens::enqueue(tx, me, &job(a))?;
             gens::start(tx, running.id, None, None)?;
@@ -2425,6 +2426,7 @@ mod finish;
 mod instruction;
 mod knowledge;
 mod locks;
+mod revise;
 mod summary;
 mod summary_auto;
 mod summary_catch_up;
