@@ -149,7 +149,7 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps --only-shell chromium
-          npx playwright test --project desktop shell.spec.ts chat.spec.ts
+          npx playwright test shell.spec.ts chat.spec.ts --project=desktop
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rustytavern-${{ matrix.target }}
