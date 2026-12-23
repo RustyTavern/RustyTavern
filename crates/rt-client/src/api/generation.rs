@@ -127,6 +127,8 @@ pub struct Generation {
     pub label: String,
     /// Text jobs: when the result was used, in unix seconds.
     pub used_at: Option<i64>,
+    /// The character a card review is about.
+    pub character_id: Option<i64>,
 }
 
 /// The short continuation that finished a cut-off reply.

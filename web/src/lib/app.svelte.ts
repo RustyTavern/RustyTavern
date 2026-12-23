@@ -407,6 +407,7 @@ class App {
         const g = p.generation;
         const chat = g.chat_id === null ? undefined : knownChat(g.chat_id);
         if (g.kind === 'summary') chat?.summary.applyJob(g);
+        if (g.character_id !== null) library.reviews[g.character_id] = (library.reviews[g.character_id] ?? 0) + 1;
         if (p.op === 'finished') {
           chat?.applyFinished(g);
           this.replyFinished(g);

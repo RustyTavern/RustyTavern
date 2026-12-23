@@ -472,6 +472,7 @@ async fn the_summary_jobs_migration_keeps_jobs_and_their_requests() {
                     revise: None,
                     owner: "core:chat".into(),
                     label: String::new(),
+                    detail: serde_json::Value::Null,
                 },
             )?;
             gens::start(tx, g.id, Some(5), None)?;

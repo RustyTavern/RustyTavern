@@ -210,6 +210,8 @@ fn generation_view_parses() {
         owner: "core:chat".into(),
         label: String::new(),
         used_at: None,
+        character_id: None,
+        detail: serde_json::Value::Null,
         user_id: 1,
     };
     let c: api::Generation = round_trip(&g);

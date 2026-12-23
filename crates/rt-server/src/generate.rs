@@ -285,6 +285,8 @@ pub async fn preview(
                 owner: gens::OWNER_CHAT.into(),
                 label: String::new(),
                 used_at: None,
+                character_id: None,
+                detail: Value::Null,
                 user_id: uid,
             })
         })
@@ -421,6 +423,7 @@ pub async fn generate(
                     revise,
                     owner: gens::OWNER_CHAT.into(),
                     label: String::new(),
+                    detail: serde_json::Value::Null,
                 },
             )?;
             let rev = g.rev;

@@ -429,7 +429,11 @@ label: string,
 /**
  * Text jobs: when the result was used, in unix seconds.
  */
-used_at: number | null, };
+used_at: number | null, 
+/**
+ * The character a card review is about.
+ */
+character_id: number | null, };
 
 export type GenerationOp = "queued" | "started" | "finished" | "moved" | "requeued" | "interrupted" | "draft" | "used";
 
@@ -760,6 +764,54 @@ export type NewTag = { op_id: string, name: string, folder: boolean, color: stri
 export type UpdateTag = { op_id: string, base_rev: number, name?: string, folder?: boolean, color?: string | null, color2?: string | null, };
 
 export type AssignTag = { op_id: string, tag_id: number, character_ids: Array<number>, add: boolean, };
+
+export type StartCardReview = { op_id: string, base_rev: number, fields: Record<string, unknown>, };
+
+export type FindingKind = "contradiction" | "missing" | "problem";
+
+export type FindingState = "open" | "accepted" | "dismissed";
+
+export type CardFinding = { index: number, kind: FindingKind, problem: string, 
+/**
+ * The field the suggestion changes.
+ */
+field: string | null, 
+/**
+ * The words to replace; empty to fill an empty field.
+ */
+find: string, 
+/**
+ * What to put there; empty removes the words, null is advice only.
+ */
+replace: string | null, state: FindingState, 
+/**
+ * Accepting it would change the card as saved now.
+ */
+applies: boolean, };
+
+export type CardReview = { generation: Generation, 
+/**
+ * Empty until the job has ended.
+ */
+findings: Array<CardFinding>, 
+/**
+ * Expected fields that were empty in the text reviewed.
+ */
+missing: Array<string>, 
+/**
+ * The model's answer could be read. True while it is being written.
+ */
+readable: boolean, };
+
+export type CardReviewState = { 
+/**
+ * Null when there is none, or the user is done with it.
+ */
+review: CardReview | null, };
+
+export type AcceptFinding = { op_id: string, base_rev: number, generation_id: number, index: number, };
+
+export type DismissFinding = { op_id: string, generation_id: number, index: number, };
 
 export type Entry = { value: unknown, rev: number, };
 
