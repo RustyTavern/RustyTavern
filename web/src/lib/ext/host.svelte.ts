@@ -6,11 +6,12 @@
 import { app, errText } from '../app.svelte';
 import { http } from '../api/http';
 import type { ChatEventPayload, ExtDocsEvent, ExtStateEvent, Extension, ExtensionCode, Generation, GenerationEvent } from '../api/types';
+import { knownChat } from '../chat/chat.svelte';
 import { setExtraCommands } from '../chat/commands';
 import { t } from '../i18n/index.svelte';
 import { Connection } from './connection';
 import { chatsInReach, currentChat } from './current';
-import { type Context, METHODS, explain, modelJob } from './methods';
+import { type Context, METHODS, explain, message, modelJob } from './methods';
 import { registry } from './registry.svelte';
 import { startInPage, startSandboxed } from './sandbox';
 import sdk from '../../../../sdk/ui/package.json';
@@ -28,6 +29,8 @@ interface Running {
   end: () => void;
 }
 
+const may = (e: Extension, permission: string) => e.full_access || e.needs.includes(permission);
+
 class Host {
   /** Every installed extension; null until the first load. */
   installed = $state.raw<Extension[] | null>(null);
@@ -42,7 +45,10 @@ class Host {
   start(): void {
     if (this.on) return;
     this.on = true;
-    registry.run = (extension, target, data) => this.running.get(extension)?.context.connection.run(target, data) ?? Promise.resolve();
+    registry.run = async (extension, target, data) => {
+      const context = this.running.get(extension)?.context;
+      await context?.connection.run(target, { ...data, ...(typeof data.messageId === 'number' ? { message: this.pressed(context, data.messageId) } : {}) });
+    };
     registry.restart = (id) => {
       this.stop(id);
       registry.setStatus(id, null);
@@ -151,7 +157,7 @@ class Host {
         return context;
       },
       methods: METHODS,
-      granted: (p) => e.full_access || e.needs.includes(p),
+      granted: (p) => may(e, p),
       explain,
       onstop: (why) => stopped(t(WHY[why])),
     });
@@ -191,9 +197,17 @@ class Host {
     registry.clear(id);
   }
 
+  /** The message whose button was pressed, for an extension that may read the chat. */
+  private pressed(c: Context, id: number) {
+    const m = chatsInReach().flatMap((chat) => knownChat(chat)?.messages ?? []).find((x) => x.id === id);
+    if (!m) return null;
+    c.seen.set(m.id, m.chat_id);
+    return may(c.extension, 'chat:read') ? message(c, m) : null;
+  }
+
   private tell(permission: string, event: string, data: unknown): void {
     for (const r of this.running.values()) {
-      if (r.extension.full_access || r.extension.needs.includes(permission)) r.context.connection.emit(event, data);
+      if (may(r.extension, permission)) r.context.connection.emit(event, data);
     }
   }
 
@@ -204,7 +218,7 @@ class Host {
 
   /** The events of these may be lost, and something could still wait for them. */
   private async missedJobs(r: Running): Promise<void> {
-    if (!r.extension.needs.includes('generate') && !r.extension.full_access) return;
+    if (!may(r.extension, 'generate')) return;
     try {
       const jobs = await http.get<Generation[]>(`/api/ext/${r.extension.id}/generations`);
       for (const g of jobs) if (g.finished_at !== null) this.jobEnded(g);

@@ -117,7 +117,7 @@ export function start(port, info, load) {
     toast: (message) => call('ui.toast', { text: String(message) }),
     panel,
     messageAction({ run, ...options }) {
-      handlers.set(`action:${options.id}`, (d) => run({ chatId: d.chatId, messageId: d.messageId }));
+      handlers.set(`action:${options.id}`, (d) => run({ chatId: d.chatId, messageId: d.messageId, message: d.message }));
       return call('ui.messageAction', options);
     },
     slashCommand({ run, ...options }) {

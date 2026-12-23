@@ -58,7 +58,8 @@ export interface MessageAction {
   id: string;
   label: string;
   icon?: Icon;
-  run(message: { chatId: number; messageId: number }): void | Promise<void>;
+  /** `message` is `null` without the permission `chat:read`. */
+  run(pressed: { chatId: number; messageId: number; message: ChatMessage | null }): void | Promise<void>;
 }
 
 export interface SlashCommand {

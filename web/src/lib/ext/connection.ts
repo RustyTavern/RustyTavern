@@ -22,7 +22,7 @@ export const LIMITS = {
    */
   missedPings: 6,
   /** The same before its first answer, while a slow phone still starts it. */
-  bootPings: 40,
+  bootPings: 20,
 };
 
 export interface Method<C> {

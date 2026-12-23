@@ -1,13 +1,13 @@
 # UI extension sandbox
 
-**Status: Proposed** (EXT-01, #120). Not final until the owner approves it; see `ARCHITECTURE.md` section 10.4. The evidence is the spike in `spikes/extension-sandbox/` (results in its `RESULTS.md`).
+**Status: Decided** (owner, 2026-12-22; EXT-01, #120), built in 0.3. Using and writing extensions is in [extensions.md](extensions.md). The evidence is the spike in `spikes/extension-sandbox/` (results in its `RESULTS.md`).
 
 This page covers sandboxed UI extensions only: TypeScript that an admin installs and a user turns on. Trusted UI extensions (run in the app page, admin switch) and WASM server extensions have their own rules.
 
 ## Verdict
 
 - **The proposed sandbox held in every test, in every engine that could run it.** No leak in about 40 applicable attacks per engine in Chromium 159, WebView2 (Edge 159, Windows), WebKitGTK 2.52 and Servo 0.9.0: no network request reached the attacker's server, no app data was read, no write was applied, the host protocol refused every forged or out-of-grant call, and a looping extension never blocked the app.
-- **A sandboxed frame that owns a DOM (the "raw HTML" escape hatch) cannot be kept off the network.** Chromium sends WebRTC STUN packets to any host despite the CSP; Servo lets `<link rel=prefetch>` through and lets the frame navigate itself to any site. Decided (owner, 2026-12-22): sandboxed extensions get no DOM escape hatch. Extensions that need their own DOM run as trusted extensions. The rest of this page is still Proposed.
+- **A sandboxed frame that owns a DOM (the "raw HTML" escape hatch) cannot be kept off the network.** Chromium sends WebRTC STUN packets to any host despite the CSP; Servo lets `<link rel=prefetch>` through and lets the frame navigate itself to any site. Decided (owner, 2026-12-22): sandboxed extensions get no DOM escape hatch. Extensions that need their own DOM run as trusted extensions.
 - **Not tested here:** WKWebView and Safari (macOS, iOS), Firefox, Android Chrome. Android Chrome shares Chromium's engine and WKWebView shares WebCore with WebKitGTK, so the results are likely to carry over, but not proven. `docs/checkpoints.md` has the remaining runs.
 
 ## Threat model
@@ -17,7 +17,7 @@ This page covers sandboxed UI extensions only: TypeScript that an admin installs
 | Asset | Where it lives |
 |---|---|
 | Chats, characters, personas, lorebooks, settings | Server; the app page holds what is on screen |
-| Session cookie | Browser, `HttpOnly`, `SameSite=Lax` |
+| Session cookie | Browser, `HttpOnly`, `SameSite=Strict`, and `Secure` whenever the browser uses HTTPS |
 | Connection API keys | Server only |
 | Other accounts' data (multi-user) | Server, per-user checks |
 | Actions that cost or destroy: generation, delete, import, settings | Server API |
@@ -58,12 +58,12 @@ Out of scope: trusted extensions (they have the user's full power by definition)
 | Frame CSP: `default-src 'none'`, `connect-src 'none'` and every other fetch directive `'none'` | All network from the frame and its workers | `frame-nocsp` leaks everything this layer blocks |
 | Code runs in a dedicated worker, not the frame document | No DOM, so no navigation, no WebRTC, no prefetch, no DOM-only exits; runs off the app's thread | `worker` vs `frame` modes |
 | Host on a private `MessagePort` per extension | Forged messages from other frames, sibling hijacks | `proto.*` tests |
-| Server re-checks grants on `/api/ext/{id}/...` | Host bugs | Spike server; to build in 0.3 |
+| Server re-checks grants on `/api/ext/{id}/...` | Host bugs | `crates/rt-server/src/tests/extensions.rs` |
 | App CSP `frame-src 'self'` (already `default-src 'self'`) | A frame navigating itself to another site, in Chromium and WebKit | `nav.self-location` |
 
 ### The frame
 
-- Served by the server at `/ext/{id}/frame` (spike: `/ext-frame`), never `srcdoc` (a `srcdoc` document inherits the app's policy, not its own).
+- Served by the server at `/api/ext-frame?app=<origin>` (spike: `/ext-frame`), one document for every extension, never `srcdoc` (a `srcdoc` document inherits the app's policy, not its own).
 - Response headers:
 
   ```
@@ -75,17 +75,22 @@ Out of scope: trusted extensions (they have the user's full power by definition)
   ```
 
   No `'unsafe-eval'`, no `'wasm-unsafe-eval'`. An extension that needs either asks for it as a permission later; it does not weaken the network boundary, but it is off until a real extension needs it.
-- `frame-ancestors` names the origin (scheme, host, port from the request) instead of `'self'`: Servo 0.9 compares `'self'` with the frame's opaque origin and refuses every parent.
+- `frame-ancestors` names the origin (scheme, host, port from `app`, refused unless it is exactly an origin) instead of `'self'`: Servo 0.9 compares `'self'` with the frame's opaque origin and refuses every parent.
 - The iframe gets `sandbox="allow-scripts"` and nothing else: never `allow-same-origin`, `allow-popups`, `allow-popups-to-escape-sandbox`, `allow-top-navigation*`, `allow-forms`, `allow-modals`, `allow-downloads`, `allow-storage-access-by-user-activation`. It is `hidden`; the host draws all UI.
 - The only script in the frame is the bootstrap, inlined with the nonce. It accepts exactly one `rt-init` message, and only when `event.source === window.parent` (every opaque origin serializes to `"null"`, so the origin proves nothing). It starts the extension in a worker from a `blob:` URL, or a `data:` URL where `blob:` fails (Servo 0.9 refuses `blob:` in opaque-origin documents). Both inherit the frame's CSP, which the spike checked in all three engines. The port moves to the worker only after the worker's first message, so a failed loader cannot strand it.
-- The host, not the frame, fetches the extension's bundle from the server and checks it against the installed hash before sending it in `rt-init`.
+- The host, not the frame, fetches the extension's bundle and sends it in `rt-init`. It does not hash the bundle itself: the code and the hash come from the same server, and `crypto.subtle` is missing on plain HTTP.
+- The address is under `/api/` because the service worker leaves that path alone; elsewhere it would answer the frame with the app's own page.
+
+### Why a frame
+
+The owner asked for an option without one (2026-12-22). None isolates as well: a worker made by the page shares the app's origin and with it its browser storage; removing dangerous functions from a shared page fails with the first one missed; a JavaScript engine compiled to WebAssembly isolates, but is large, slow and one more engine to patch. The frame stays hidden and empty, and nothing the user sees is inside it.
 
 ### The host
 
 - One `MessageChannel` per extension. `postMessage(init, '*', [port])` is the only window message the host sends; `'*'` is unavoidable for an opaque origin and safe because the message carries only the extension's own public code. The host never listens for window messages.
 - If the frame fires `load` a second time, the document the host started is gone (it navigated). The host stops the extension.
 - Stopping removes the iframe, which ends the frame and all its workers.
-- Watchdog: `rt-ping` every 500 ms; no `pong` for 3 s stops the extension. A `for(;;){}` in the worker was stopped in 3.0 s in every engine, with at most 4 ms of delay on the app's thread.
+- Watchdog: `rt-ping` every 500 ms; six in a row without a `pong` (3 s) stop the extension. Pings are counted, not time, so a page that slept does not blame the extension; before the first answer it gets 20. A `for(;;){}` in the worker was stopped in 3.0 s in every engine, with at most 4 ms of delay on the app's thread.
 
 ## Message protocol (v0)
 
@@ -96,10 +101,11 @@ All messages are structured-clone data on the extension's port. JSON-compatible 
 | ext to host | `{ id, m, p }` | Call method `m` with params `p`. `id` is an integer from 1 to 2^31, unique among the extension's open calls. |
 | host to ext | `{ id, ok: true, r }` | Result |
 | host to ext | `{ id, ok: false, e: { code, message } }` | Error |
-| host to ext | `{ ev, d }` | Event (`chat.message`, `settings.changed` and so on) |
+| host to ext | `{ ev, d }` | Event (`chat.change`, `storage.change`, `model.end` and so on) |
+| host to ext | `{ ev: 'run', d: { run, target, ... } }` | The user pressed something the extension added; the SDK answers with the method `ext.done` |
 | host to ext | `{ ev: 'rt-ping', d: n }` | Watchdog; the SDK answers `{ pong: n }` |
 
-Error codes: `bad_request` (unknown field), `unknown_method`, `bad_params`, `too_large`, `not_granted`, `rate_limited`, `failed`.
+Error codes: `bad_request` (unknown field), `unknown_method`, `bad_params`, `too_large`, `not_granted`, `rate_limited`, `failed`, `no_chat`, `name_taken`, `offline`, and the codes of the server's API.
 
 Host rules, every one tested in the spike:
 
@@ -115,27 +121,26 @@ Host rules, every one tested in the spike:
 
 - Declared in the manifest; an admin installs, each user turns the extension on and grants what it asks. An update that asks for more stays off for that user until they grant it, with the difference shown.
 - The host checks the grant before it forwards a call. The server checks it again: calls go to `/api/ext/{id}/...` routes that look up the user's grants for that extension (G7).
-- Proposed for 0.3:
+- In 0.3 (`crates/rt-ext/src/manifest.rs`), agreed to together or not at all:
 
 | Permission | Allows | Notes |
 |---|---|---|
-| (none) | `ping`, `ui.toast`, its own settings, declarative UI | Always |
+| (none) | `ui.toast` | With the extension's name, three in five seconds |
 | `ui:panel`, `ui:message-action`, `ui:slash-command` | Declarative UI pieces the host draws | Labelled with the extension's name |
-| `storage` | Its own key-value namespace (EXT-10) | Per user and extension |
-| `chat:read` | Messages of the open chat | Copies, current chat only |
+| `storage` | Its own storage (EXT-10) | Per user and extension |
+| `chat:read` | Messages of a chat on screen | Copies |
 | `chat:write` | Append, edit with base revision | Through the normal op path, `op_id` and revisions |
-| `characters:read` | Card fields | |
-| `generate:quiet` | Quiet prompts | Costs tokens; per-call "ask" option |
-| `net:<host>` | HTTPS to that host through the server | See below |
+| `generate` | Model requests, behind chat replies | At most 4 waiting; with the chat's prompt it needs `chat:read` too |
 
-- Grants that combine into an exfiltration path are shown together in plain words: "can read your open chat and send data to example.com".
-- `net:<host>` goes through the server: HTTPS only, exact host match, the server resolves the name and refuses loopback, private and link-local addresses unless an admin approved the endpoint (the same rules as connections, `rt_core::net`), checks again on every redirect, caps size and time, and never forwards cookies or the app's credentials.
+- Not in 0.3: `characters:read` (it comes with the first extension that needs it, the card creator) and `net:<host>`. The rules for `net:<host>` when it comes:
+  - Grants that combine into an exfiltration path are shown together in plain words: "can read your open chat and send data to example.com".
+  - It goes through the server: HTTPS only, exact host match, the server resolves the name and refuses loopback, private and link-local addresses unless an admin approved the endpoint (the same rules as connections, `rt_core::net`), checks again on every redirect, caps size and time, and never forwards cookies or the app's credentials.
 
 ## Server requirements found by the spike
 
 - The server must never add CORS headers to `/api`. Today it adds none; the sandbox's protection of app data depends on that.
 - In local mode the server must refuse `Host` names other than its own; otherwise DNS rebinding gives any website the passwordless account (fixed in its own PR).
-- Recommended, defense in depth: refuse `/api` requests carrying `Origin: null`. No legitimate client sends it; every request from an opaque-origin frame does.
+- Not built: refusing `/api` requests that carry `Origin: null`. The missing CORS headers, the `x-rt-csrf` header and the strict cookie already refuse them.
 - GET routes must never change state. A sandboxed frame without the CSP (or a website) can send blind GETs.
 
 ## Residual risks

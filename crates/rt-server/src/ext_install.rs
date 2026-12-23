@@ -93,9 +93,7 @@ pub async fn list(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): CurrentUserExt,
 ) -> ApiResult<Json<Vec<ext::ExtensionView>>> {
-    Ok(Json(
-        state.store.read(move |c| ext::all(c, user.id)).await?,
-    ))
+    Ok(Json(state.store.read(move |c| ext::all(c, user.id)).await?))
 }
 
 #[derive(Debug, Deserialize)]

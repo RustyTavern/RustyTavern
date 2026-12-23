@@ -112,8 +112,7 @@ export default async function activate(rt) {
     id: 'count',
     label: 'Count words',
     icon: 'info',
-    async run({ chatId, messageId }) {
-      const message = (await rt.chat.history({ chatId, from: messageId, dir: 'before', limit: 1 })).messages[0];
+    async run({ message }) {
       if (message) await rt.ui.toast(`${count(message.text)} words`);
     },
   });

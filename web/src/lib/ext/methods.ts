@@ -81,7 +81,8 @@ function chatFor(chatId: number | undefined): number {
   return chat;
 }
 
-function message(c: Context, m: Message) {
+/** A message in the SDK's words. */
+export function message(c: Context, m: Message) {
   c.seen.set(m.id, m.chat_id);
   return {
     id: m.id,
