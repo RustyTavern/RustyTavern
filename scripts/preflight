@@ -59,6 +59,11 @@ if [ "$mode" = default ] && $rust; then
   fi
 fi
 
+# The catalog names the hash of modules in sdk/; a test compares them.
+if [ "$mode" != full ] && has '^(catalog|sdk)/'; then
+  step cargo test --locked -p rt-ext --lib catalog
+fi
+
 if $e2e && [ "$mode" != fast ]; then
   if [ ! -d e2e/node_modules ]; then step npm --prefix e2e ci --no-audit --no-fund; fi
   step npm --prefix e2e run check
