@@ -9,8 +9,9 @@
   import QuestionCard from './QuestionCard.svelte';
   import { t } from '../../lib/i18n/index.svelte';
 
-  let { row }: { row: RowContext } = $props();
-  const calls = $derived(callsOf(row.m));
+  /** `waiting` draws only the calls that wait for the user; without it, the rest. */
+  let { row, waiting = false }: { row: RowContext; waiting?: boolean } = $props();
+  const calls = $derived(callsOf(row.m).filter((c) => (c.call.state === 'asking') === waiting));
   let answering = $state<number | null>(null);
 
   const STATE: Record<ToolCallState, () => string> = {
