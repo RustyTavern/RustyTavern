@@ -7,6 +7,7 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
+use rt_core::group::GroupGreeting;
 use rt_store::chats::{AuthorKind, Part, PartKind};
 use rt_store::conversation::{self as conv, ChatSummary, ChatView, Edit, ListQuery, NewTurn};
 use rt_store::personas::{self, Patch, PersonaView};
@@ -37,6 +38,7 @@ pub fn routes() -> axum::Router<AppState> {
             routing::post(update_member),
         )
         .route("/api/chats/{id}/members/pin", routing::post(pin_member))
+        .route("/api/chats/{id}/greeting", routing::post(set_greeting))
         .route("/api/chats/{id}/tree", routing::get(tree))
         .route("/api/chats/{id}/rename", routing::post(rename))
         .route("/api/chats/{id}/duplicate", routing::post(duplicate))
@@ -985,6 +987,9 @@ pub struct GroupBody {
     pub op_id: String,
     pub character_ids: Vec<i64>,
     pub title: Option<String>,
+    /// How the chat opens; every member greets by default.
+    #[serde(default)]
+    pub greeting: GroupGreeting,
 }
 
 /// `POST /api/chats/group`: start a group chat.
@@ -1002,10 +1007,46 @@ pub async fn create_group(
         b.op_id,
         "chats/new-group".into(),
         move |tx| {
-            let created =
-                rt_store::groups::create_group_chat(tx, uid, &b.character_ids, b.title.as_deref())?;
+            let created = rt_store::groups::create_group_chat(
+                tx,
+                uid,
+                &b.character_ids,
+                b.title.as_deref(),
+                &b.greeting,
+            )?;
             let rev = created.rev;
             Ok((created, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GreetingBody {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub greeting: GroupGreeting,
+}
+
+/// `POST /api/chats/{id}/greeting`: open a group chat another way, while
+/// nothing but its greetings has been written (GRP-05).
+pub async fn set_greeting(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<GreetingBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("chat/{id}/greeting"),
+        move |tx| {
+            let rev = rt_store::groups::set_greeting(tx, uid, id, b.base_rev, &b.greeting)?;
+            Ok((Rev { rev }, Some(rev)))
         },
     )
     .await

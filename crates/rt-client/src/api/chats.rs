@@ -2,6 +2,7 @@
 
 //! Wire types: chats.
 
+pub use rt_core::group::GroupGreeting;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
@@ -249,6 +250,20 @@ pub struct CreateGroup {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub title: Option<String>,
+    /// How the chat opens; every member greets by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub greeting: Option<GroupGreeting>,
+}
+
+/// `POST /api/chats/{id}/greeting`. Works while the chat holds nothing but
+/// its greetings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SetGroupGreeting {
+    pub op_id: String,
+    /// The chat's revision.
+    pub base_rev: i64,
+    pub greeting: GroupGreeting,
 }
 
 /// `POST /api/chats/{id}/members`, `/members/remove` and `/members/update`.
@@ -446,5 +461,5 @@ pub struct ChatEventPayload {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; ChatKind, ChatSummary, Member, MemberHistory, AuthorKind, MessageStatus, PartKind, Part, Message, ChatView, TreeNode, Created, Changed, CreateChat, RenameChat, SendAs, SendMessage, Attachment, DeleteItem, DeleteMessages, RestoreMessages, MoveHead, EditMessage, SwipeOp, AddSwipe, SwipesRemoved, RestoreSwipes, SwipeItem, RemovedSwipe, SwipeList, ChatChange, ChatEventPayload, CreateGroup, MemberOp, Rev, PinMember]
+    crate::typescript::decls![cfg; ChatKind, ChatSummary, Member, MemberHistory, AuthorKind, MessageStatus, PartKind, Part, Message, ChatView, TreeNode, Created, Changed, CreateChat, RenameChat, SendAs, SendMessage, Attachment, DeleteItem, DeleteMessages, RestoreMessages, MoveHead, EditMessage, SwipeOp, AddSwipe, SwipesRemoved, RestoreSwipes, SwipeItem, RemovedSwipe, SwipeList, ChatChange, ChatEventPayload, GroupGreeting, CreateGroup, SetGroupGreeting, MemberOp, Rev, PinMember]
 }

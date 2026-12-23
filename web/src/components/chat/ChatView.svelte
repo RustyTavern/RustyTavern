@@ -239,6 +239,11 @@
     }, 2500);
   }
 
+  /** A finished reply, or a greeting with alternates the narrator tells. */
+  function hasSwipes(m: Message): boolean {
+    return (m.author_kind === 'character' || m.swipe_count > 1) && m.status !== 'streaming' && m.status !== 'queued';
+  }
+
   /** Arrow keys in the empty message box (UI-08), as in SillyTavern. */
   function arrow(k: 'up' | 'left' | 'right'): boolean {
     const msgs = chat.messages;
@@ -249,11 +254,12 @@
       return true;
     }
     const last = msgs[msgs.length - 1];
-    if (!last || last.author_kind !== 'character' || last.status === 'streaming' || last.status === 'queued') return false;
+    if (!last || !hasSwipes(last)) return false;
     if (k === 'left') {
       if (last.active_swipe === 0) return false;
       void chat.selectSwipe(last, last.active_swipe - 1);
     } else if (last.active_swipe + 1 >= last.swipe_count) {
+      if (last.author_kind !== 'character') return false;
       void ask('swipe', last.id);
     } else {
       void chat.selectSwipe(last, last.active_swipe + 1);
@@ -356,10 +362,10 @@
     regenerate: () => request('swipe', lastReply().id),
     revise: (instruction) => revise(lastReply(), instruction),
     async swipe(to) {
-      const last = lastReply();
-      if (to === 'new') return request('swipe', last.id);
+      const last = chat.messages[chat.messages.length - 1];
+      if (to === 'new' || !last || !hasSwipes(last)) return request('swipe', lastReply().id);
       if (to === 'next') {
-        if (last.active_swipe + 1 >= last.swipe_count) return request('swipe', last.id);
+        if (last.active_swipe + 1 >= last.swipe_count) return request('swipe', lastReply().id);
         return chat.selectSwipe(last, last.active_swipe + 1);
       }
       const index = to === 'left' ? last.active_swipe - 1 : to.index;

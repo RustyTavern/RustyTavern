@@ -150,7 +150,19 @@ export type ChatChange = { "op": "created", from_chat?: number, } | { "op": "ren
 
 export type ChatEventPayload = { chat_id: number, head: number | null, } & ({ "op": "created", from_chat?: number, } | { "op": "renamed", title: string, } | { "op": "message_added", message: Message, } | { "op": "message_changed", message: Message, } | { "op": "messages_deleted", ids: Array<number>, } | { "op": "messages_restored", ids: Array<number>, } | { "op": "head_moved" } | { "op": "members_changed", members: Array<Member>, });
 
-export type CreateGroup = { op_id: string, character_ids: Array<number>, title?: string, };
+export type GroupGreeting = { "mode": "every" } | { "mode": "member", character_id: number, } | { "mode": "written", texts: Array<string>, };
+
+export type CreateGroup = { op_id: string, character_ids: Array<number>, title?: string, 
+/**
+ * How the chat opens; every member greets by default.
+ */
+greeting?: GroupGreeting, };
+
+export type SetGroupGreeting = { op_id: string, 
+/**
+ * The chat's revision.
+ */
+base_rev: number, greeting: GroupGreeting, };
 
 export type MemberOp = { op_id: string, 
 /**
