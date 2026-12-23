@@ -382,3 +382,29 @@ mod users_and_sessions {
         assert_eq!(open, vec!["default"]);
     }
 }
+
+/// A client that disconnects drops its request while the read still runs.
+/// The next reads must wait for a free connection, not fail.
+#[tokio::test]
+async fn abandoned_and_panicking_reads_give_their_connection_back() {
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    for _ in 0..4 {
+        let slow = store.read(|_| {
+            std::thread::sleep(Duration::from_millis(200));
+            Ok(())
+        });
+        let gone = tokio::time::timeout(Duration::from_millis(10), slow).await;
+        assert!(gone.is_err(), "the read was abandoned");
+    }
+    let one = |c: &rt_store::rusqlite::Connection| Ok(count(c, "SELECT 1"));
+    assert_eq!(store.read(one).await.unwrap(), 1);
+
+    for _ in 0..8 {
+        let r: rt_store::Result<()> = store.read(|_| panic!("a bug in a query")).await;
+        assert!(r.is_err());
+    }
+    assert_eq!(store.read(one).await.unwrap(), 1);
+}
