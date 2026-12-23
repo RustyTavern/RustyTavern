@@ -20,10 +20,12 @@ export default defineConfig({
   },
   projects: [
     { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } } },
-    // Layout checks also run at a phone's width (390 px).
+    // Tests tagged `@phone` also run at a phone's width (390 px):
+    // test('name', { tag: '@phone' }, ...). Tests in one file share a server
+    // and run in order, so tag every test in the file.
     {
       name: 'phone',
-      testMatch: [/shell\.spec\.ts/, /split-view\.spec\.ts/, /avatars\.spec\.ts/, /formatting\.spec\.ts/, /presets\.spec\.ts/, /expand-box\.spec\.ts/, /swipe\.spec\.ts/, /phone-layout\.spec\.ts/, /chat-delete\.spec\.ts/, /resume\.spec\.ts/, /dialog-click-outside\.spec\.ts/, /select\.spec\.ts/, /generation-help\.spec\.ts/, /summary-panel\.spec\.ts/],
+      grep: /@phone/,
       use: { ...devices['iPhone 13'], browserName: 'chromium', defaultBrowserType: 'chromium' },
     },
   ],

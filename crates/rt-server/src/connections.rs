@@ -19,6 +19,17 @@ use crate::chats::op;
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::net::guard;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/connections", routing::get(list).post(create))
+        .route("/api/connections/probe", routing::post(probe))
+        .route("/api/connections/{id}/update", routing::post(update))
+        .route("/api/connections/{id}/refresh", routing::post(refresh))
+        .route("/api/connections/{id}/tokens", routing::post(count_tokens))
+}
+
 type UserExt = axum::Extension<CurrentUser>;
 
 impl From<BackendError> for ApiError {
@@ -37,16 +48,7 @@ impl From<BackendError> for ApiError {
             }
             BackendError::Unknown(url) => (ErrorCode::BackendUnknown, json!({ "url": url })),
         };
-        ApiError::new(StatusCode::BAD_GATEWAY, code, capitalize(&e.to_string()))
-            .with_details(details)
-    }
-}
-
-fn capitalize(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(f) => f.to_uppercase().chain(c).collect(),
-        None => String::new(),
+        ApiError::new(StatusCode::BAD_GATEWAY, code, e.user_message()).with_details(details)
     }
 }
 
@@ -88,15 +90,6 @@ pub async fn target_for(state: &AppState, user: &User, c: &ConnectionView) -> Ap
         None
     };
     target(state, user, &c.base_url, key).await
-}
-
-pub fn kind_of(c: &ConnectionView) -> ApiResult<Kind> {
-    serde_json::from_value(Value::String(c.kind.clone())).map_err(|_| {
-        ApiError::bad_request(format!(
-            "Connection {} uses a backend this version does not support ({}).",
-            c.name, c.kind
-        ))
-    })
 }
 
 fn kind_str(k: Kind) -> String {
@@ -276,7 +269,7 @@ pub async fn update(
         // services answer as text and chat alike.
         let kind = b.kind.or_else(|| match &b.url {
             Some(_) => None,
-            None => kind_of(&current).ok(),
+            None => rt_engine::connection::kind_of(&current).ok(),
         });
         Some(probe_url(&state, &user, &url, model.as_deref(), key, kind).await?)
     } else {
@@ -318,7 +311,7 @@ pub async fn refresh(
         .and_then(Value::as_str)
         .map(str::to_string);
     let t = target_for(&state, &user, &current).await?;
-    let kind = kind_of(&current).ok();
+    let kind = rt_engine::connection::kind_of(&current).ok();
     let probed = probe_url(
         &state,
         &user,
@@ -412,7 +405,7 @@ pub async fn count_tokens(
         .store
         .read(move |conn| store::get(conn, uid, id))
         .await?;
-    let kind = kind_of(&c)?;
+    let kind = rt_engine::connection::kind_of(&c)?;
     let t = target_for(&state, &user, &c).await?;
     Ok(Json(Count {
         tokens: rt_gen::count_tokens(&t, kind, &b.text).await?,

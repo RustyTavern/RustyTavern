@@ -21,6 +21,12 @@ use crate::auth::CurrentUser;
 use crate::error::ApiResult;
 use crate::settings::device;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new().route("/api/admin/window", routing::get(get).post(set))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Engine {

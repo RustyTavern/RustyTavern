@@ -24,6 +24,24 @@ use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::net;
 use crate::sources::fetch_error;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/characters/{id}/check", routing::post(check))
+        .route("/api/characters/{id}/remote-update", routing::get(get_one))
+        .route(
+            "/api/characters/{id}/remote-update/accept",
+            routing::post(accept),
+        )
+        .route(
+            "/api/characters/{id}/remote-update/dismiss",
+            routing::post(dismiss),
+        )
+        .route("/api/remote-updates", routing::get(list))
+        .route("/api/characters/{id}/watch", routing::post(set_watch))
+}
+
 /// What a check found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {

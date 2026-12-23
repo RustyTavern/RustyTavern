@@ -89,7 +89,7 @@ async fn the_rules_are_off_until_set() {
         g.say(&format!("op-sa-off-{i}"), "hello").await;
     }
     assert_eq!(
-        crate::summary::auto_once_at(&g.h.state, now() + 3600).await,
+        rt_engine::summary::auto_once_at(&crate::engine::of(&g.h.state), now() + 3600).await,
         0
     );
     assert!(draft(&g).await.is_null());
@@ -102,9 +102,15 @@ async fn every_n_new_messages_queues_a_low_priority_draft() {
     // The greeting and two messages: three, one short.
     g.say("op-sa-n-1", "one").await;
     g.say("op-sa-n-2", "two").await;
-    assert_eq!(crate::summary::auto_once(&g.h.state).await, 0);
+    assert_eq!(
+        rt_engine::summary::auto_once(&crate::engine::of(&g.h.state)).await,
+        0
+    );
     g.say("op-sa-n-3", "three").await;
-    assert_eq!(crate::summary::auto_once(&g.h.state).await, 1);
+    assert_eq!(
+        rt_engine::summary::auto_once(&crate::engine::of(&g.h.state)).await,
+        1
+    );
 
     let job = draft(&g).await;
     assert_eq!(job["kind"], "summary");
@@ -117,7 +123,10 @@ async fn every_n_new_messages_queues_a_low_priority_draft() {
     assert!(summary(&g).await.is_null());
     // One job or draft at a time.
     g.say("op-sa-n-4", "four").await;
-    assert_eq!(crate::summary::auto_once(&g.h.state).await, 0);
+    assert_eq!(
+        rt_engine::summary::auto_once(&crate::engine::of(&g.h.state)).await,
+        0
+    );
 
     // A discarded draft is not tried again until N more messages arrive.
     let (s, j) = post(
@@ -127,11 +136,17 @@ async fn every_n_new_messages_queues_a_low_priority_draft() {
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{j}");
-    assert_eq!(crate::summary::auto_once(&g.h.state).await, 0);
+    assert_eq!(
+        rt_engine::summary::auto_once(&crate::engine::of(&g.h.state)).await,
+        0
+    );
     for i in 5..8 {
         g.say(&format!("op-sa-n-{i}"), "more").await;
     }
-    assert_eq!(crate::summary::auto_once(&g.h.state).await, 1);
+    assert_eq!(
+        rt_engine::summary::auto_once(&crate::engine::of(&g.h.state)).await,
+        1
+    );
 }
 
 #[tokio::test]
@@ -140,13 +155,19 @@ async fn idle_rule_waits_for_a_quiet_chat_and_skips_old_ones() {
     set_chat_setting(&g, "op-sa-i-set", "summary_auto_idle", json!(10)).await;
     g.say("op-sa-i-1", "one").await;
     let t = now();
-    assert_eq!(crate::summary::auto_once_at(&g.h.state, t + 60).await, 0);
-    // Long after the window, nothing happens: old chats are left alone.
     assert_eq!(
-        crate::summary::auto_once_at(&g.h.state, t + 3 * 24 * 3600).await,
+        rt_engine::summary::auto_once_at(&crate::engine::of(&g.h.state), t + 60).await,
         0
     );
-    assert_eq!(crate::summary::auto_once_at(&g.h.state, t + 601).await, 1);
+    // Long after the window, nothing happens: old chats are left alone.
+    assert_eq!(
+        rt_engine::summary::auto_once_at(&crate::engine::of(&g.h.state), t + 3 * 24 * 3600).await,
+        0
+    );
+    assert_eq!(
+        rt_engine::summary::auto_once_at(&crate::engine::of(&g.h.state), t + 601).await,
+        1
+    );
     let id = draft(&g).await["id"].as_i64().unwrap();
     g.finished(id).await;
     // Once is enough for one quiet spell.
@@ -156,7 +177,10 @@ async fn idle_rule_waits_for_a_quiet_chat_and_skips_old_ones() {
         json!({"op_id": "op-sa-i-disc", "generation_id": id}),
     )
     .await;
-    assert_eq!(crate::summary::auto_once_at(&g.h.state, t + 1200).await, 0);
+    assert_eq!(
+        rt_engine::summary::auto_once_at(&crate::engine::of(&g.h.state), t + 1200).await,
+        0
+    );
 }
 
 #[tokio::test]
@@ -165,7 +189,10 @@ async fn auto_save_saves_the_draft_unless_the_summary_changed() {
     set_chat_setting(&g, "op-sa-s-set1", "summary_auto_every", json!(2)).await;
     set_chat_setting(&g, "op-sa-s-set2", "summary_auto_save", json!(true)).await;
     let first = g.say("op-sa-s-1", "one").await;
-    assert_eq!(crate::summary::auto_once(&g.h.state).await, 1);
+    assert_eq!(
+        rt_engine::summary::auto_once(&crate::engine::of(&g.h.state)).await,
+        1
+    );
     let id = summary_jobs(&g).await.last().unwrap().id;
     let done = g.finished(id).await;
     let saved = g.wait(id, |j| j["draft"] == "accepted").await;
@@ -191,7 +218,10 @@ async fn auto_save_never_overwrites_a_summary_edited_meanwhile() {
     set_chat_setting(&g, "op-sa-e-set1", "summary_auto_every", json!(2)).await;
     set_chat_setting(&g, "op-sa-e-set2", "summary_auto_save", json!(true)).await;
     let m = g.say("op-sa-e-1", "one").await;
-    assert_eq!(crate::summary::auto_once(&g.h.state).await, 1);
+    assert_eq!(
+        rt_engine::summary::auto_once(&crate::engine::of(&g.h.state)).await,
+        1
+    );
     let id = summary_jobs(&g).await.last().unwrap().id;
     g.wait(id, |j| j["status"] == "running").await;
     // The user writes the summary by hand while the job runs.
@@ -219,7 +249,10 @@ async fn a_reply_queued_while_an_auto_summary_runs_goes_first() {
     let g = setup(&tokens, 40).await;
     set_chat_setting(&g, "op-sa-p-set", "summary_auto_every", json!(2)).await;
     g.say("op-sa-p-1", "one").await;
-    assert_eq!(crate::summary::auto_once(&g.h.state).await, 1);
+    assert_eq!(
+        rt_engine::summary::auto_once(&crate::engine::of(&g.h.state)).await,
+        1
+    );
     let sid = summary_jobs(&g).await.last().unwrap().id;
     g.wait(sid, |j| j["status"] == "running").await;
 
@@ -256,7 +289,10 @@ async fn a_failed_auto_job_shows_its_error_and_is_not_retried() {
     // A context too small for even one message makes the job fail.
     set_chat_setting(&g, "op-sa-f-set3", "context_length", json!(64)).await;
     g.say("op-sa-f-1", &"long words ".repeat(200)).await;
-    assert_eq!(crate::summary::auto_once(&g.h.state).await, 1);
+    assert_eq!(
+        rt_engine::summary::auto_once(&crate::engine::of(&g.h.state)).await,
+        1
+    );
     let id = summary_jobs(&g).await.last().unwrap().id;
     let done = g.finished(id).await;
     assert_eq!(done["status"], "error", "{done}");
@@ -266,7 +302,10 @@ async fn a_failed_auto_job_shows_its_error_and_is_not_retried() {
     assert!(shown["error"].as_str().is_some_and(|e| !e.is_empty()));
     // No loop: the same messages do not start another job.
     for _ in 0..3 {
-        assert_eq!(crate::summary::auto_once(&g.h.state).await, 0);
+        assert_eq!(
+            rt_engine::summary::auto_once(&crate::engine::of(&g.h.state)).await,
+            0
+        );
     }
     assert_eq!(summary_jobs(&g).await.len(), 1);
     // A hand-started job is still allowed.
@@ -293,10 +332,10 @@ async fn a_restart_never_runs_an_auto_job_twice() {
     let queued =
         g.h.store
             .write(Durability::Full, move |tx| {
-                let g = crate::summary::auto_one(tx, me, chat, t)?.expect("due");
+                let g = rt_engine::summary::auto_one(tx, me, chat, t)?.expect("due");
                 gens::recover(tx)?;
                 assert_eq!(gens::get(tx, me, g.id)?.status, "queued");
-                assert!(crate::summary::auto_one(tx, me, chat, t)?.is_none());
+                assert!(rt_engine::summary::auto_one(tx, me, chat, t)?.is_none());
                 Ok(g.id)
             })
             .await
@@ -312,7 +351,10 @@ async fn a_restart_never_runs_an_auto_job_twice() {
         .unwrap();
     let j = g.job(queued).await;
     assert_eq!(j["status"], "interrupted", "{j}");
-    assert_eq!(crate::summary::auto_once(&g.h.state).await, 0);
+    assert_eq!(
+        rt_engine::summary::auto_once(&crate::engine::of(&g.h.state)).await,
+        0
+    );
     let (s, j) = post(
         &g,
         "/draft/discard",
@@ -321,7 +363,10 @@ async fn a_restart_never_runs_an_auto_job_twice() {
     .await;
     // Discarding needs text; an interruption before the first token leaves none.
     assert!(s == StatusCode::OK || s == StatusCode::BAD_REQUEST, "{j}");
-    assert_eq!(crate::summary::auto_once(&g.h.state).await, 0);
+    assert_eq!(
+        rt_engine::summary::auto_once(&crate::engine::of(&g.h.state)).await,
+        0
+    );
     assert_eq!(summary_jobs(&g).await.len(), 1);
     assert_eq!(summary_requests(&g), 1);
 }
