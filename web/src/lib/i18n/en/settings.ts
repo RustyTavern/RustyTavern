@@ -59,6 +59,12 @@ export const settings = {
     noFolder: 'Your account name is not a plain folder name, so the files need a folder. Ask an admin to set this up.',
     start: 'Start writing',
   },
+  server: {
+    title: 'Server',
+    local: "This window shows this computer's own server.",
+    remote: 'This window is connected to {host}.',
+    change: 'Change server…',
+  },
   window: {
     title: 'Desktop window',
     about: 'What draws this window on this computer.',

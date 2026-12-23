@@ -3,8 +3,9 @@
   import CardFolderSection from './CardFolderSection.svelte';
   import JsonlSection from './JsonlSection.svelte';
   import SnapshotsSection from './SnapshotsSection.svelte';
+  import ServerSection from './ServerSection.svelte';
   import WindowSection from './WindowSection.svelte';
-  import { windowEngine } from '../../lib/settings/window';
+  import { showsRemote, windowEngine } from '../../lib/settings/window';
   import { ST_KEY, app } from '../../lib/app.svelte';
   import { unread } from '../../lib/chat/unread.svelte';
   import { around, t } from '../../lib/i18n/index.svelte';
@@ -80,6 +81,7 @@
     </fieldset>
   </section>
 
+  {#if windowEngine || showsRemote}<ServerSection />{/if}
   {#if windowEngine && app.me?.admin}<WindowSection drawn={windowEngine} />{/if}
 
   <section>

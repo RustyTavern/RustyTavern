@@ -178,6 +178,14 @@ Settings, Tools: set Ask you questions to **On**. In a chat, write "Ask me with 
 
 - [ ] In the Servo window, Settings, Desktop window: pick the system engine, quit from the tray and start again. The window opens with the system webview, the setting shows it as picked, and the restart note is gone. Pick the built-in engine and restart to go back.
 
+## Window on another server (0.4)
+
+On Windows, with a server on another machine:
+
+- [ ] **Change server...** in the tray menu asks for an address. Connecting to the other machine shows its login, and links in Settings lead back to the same page. Try both engines.
+- [ ] Quit and start again: the window opens on the other server, and `http://127.0.0.1:8800` answers nothing on this computer.
+- [ ] Turn the other server off and start again: the page says nothing answered, and **Use this computer** opens your own library.
+
 ## Each release
 
 - [ ] The desktop window opens with Servo, falls back to the system webview when Servo is missing, and the tray keeps the server running after the window closes.

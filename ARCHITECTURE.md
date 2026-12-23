@@ -492,6 +492,7 @@ What this means for RustyTavern:
 
 **Other targets:**
 - Phone: the same UI over LAN or Tailscale, installable as a PWA. Connect a phone by scanning a QR code shown on the desktop (OPS-12): the code holds the server address and a single-use pairing code that lasts five minutes, the phone trades it for a device token (stored hashed, like sessions), and paired devices are listed and can be unpaired. A device token ends when it is unpaired, the password changes or it goes unused for 90 days. Native mobile apps are an idea for later (OPS-11).
+- The desktop window on another server (OPS-15, `docs/desktop.md`): the window can show a RustyTavern elsewhere, and then nothing is served or opened on this computer. The choice is a file under `data/desktop/`, since the database stays closed. The page that asks for the address is a small loopback server of its own with a token, and each server gets its own browser profile, because the other server's pages are not trusted.
 - Another server: chosen characters and chats can be copied to a second RustyTavern, such as one on a phone (OPS-14, `docs/copy.md`). The receiver downloads them with a code, or reads a file. Copied records share a uid and remember the revision they were copied at, so changes can be pushed back later.
 - Docker image (static musl build, distroless base), `data/` as a volume.
 - **Security**: `Referrer-Policy: no-referrer`; user-entered endpoints (custom URLs, proxies, MCP) need per-origin approval, and an admin can restrict which hosts users may reach.
