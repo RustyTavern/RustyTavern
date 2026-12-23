@@ -106,8 +106,51 @@ fn line(what: &str, text: &str, max: usize) -> Result<String> {
     Ok(text.to_string())
 }
 
+/// What a checked manifest says about its extension.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct About {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub author: String,
+    /// What it needs, or just [`FULL_ACCESS`].
+    pub needs: Vec<String>,
+    /// The file with its module.
+    pub main: String,
+}
+
 /// Checks a manifest and its module.
 pub fn check(manifest: serde_json::Value, code: String) -> Result<NewExtension> {
+    with_code(about(manifest)?, code)
+}
+
+/// Checks the module that goes with a checked manifest.
+pub fn with_code(m: About, code: String) -> Result<NewExtension> {
+    if code.trim().is_empty() {
+        return Err(StoreError::Invalid(format!("{} is empty", m.main)));
+    }
+    if code.len() > MAX_CODE_BYTES {
+        return Err(StoreError::Invalid(format!(
+            "{} is {} KB; a module can be at most {} KB",
+            m.main,
+            code.len().div_ceil(1024),
+            MAX_CODE_BYTES / 1024
+        )));
+    }
+    Ok(NewExtension {
+        id: m.id,
+        name: m.name,
+        version: m.version,
+        description: m.description,
+        author: m.author,
+        needs: m.needs,
+        code,
+    })
+}
+
+/// Checks a manifest on its own, before its module is downloaded.
+pub fn about(manifest: serde_json::Value) -> Result<About> {
     let m: Manifest = match serde_json::from_value(manifest) {
         Ok(m) => m,
         Err(e) => return invalid(e.to_string()),
@@ -145,17 +188,6 @@ pub fn check(manifest: serde_json::Value, code: String) -> Result<NewExtension> 
     if m.main.trim().is_empty() {
         return invalid("main must name the module, such as main.js".into());
     }
-    if code.trim().is_empty() {
-        return Err(StoreError::Invalid(format!("{} is empty", m.main)));
-    }
-    if code.len() > MAX_CODE_BYTES {
-        return Err(StoreError::Invalid(format!(
-            "{} is {} KB; a module can be at most {} KB",
-            m.main,
-            code.len().div_ceil(1024),
-            MAX_CODE_BYTES / 1024
-        )));
-    }
     let needs = match m.kind {
         Kind::Trusted if m.permissions.is_empty() => vec![FULL_ACCESS.to_string()],
         Kind::Trusted => {
@@ -182,14 +214,14 @@ pub fn check(manifest: serde_json::Value, code: String) -> Result<NewExtension> 
                 .collect()
         }
     };
-    Ok(NewExtension {
+    Ok(About {
         id: m.id,
         name,
         version: m.version,
         description: line("description", &m.description, MAX_DESCRIPTION_CHARS)?,
         author: line("author", &m.author, MAX_NAME_CHARS)?,
         needs,
-        code,
+        main: m.main,
     })
 }
 

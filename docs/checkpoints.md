@@ -160,3 +160,10 @@ Settings, Tools: set Ask you questions to **On**. In a chat, write "Ask me with 
 
 - [ ] The desktop window opens with Servo, falls back to the system webview when Servo is missing, and the tray keeps the server running after the window closes.
 - [ ] The phone PWA installs and reconnects after sleep without losing typed text.
+
+## Extension catalog (0.4)
+
+Needs `catalog/extensions.json` on `main`. The tests use a site on the same machine, not GitHub.
+
+- [ ] Settings, Extensions, **Browse the catalog…** lists Word count. **Look…**, **Install** and **Turn on** work, and **Check for updates** finds none.
+- [ ] Paste `https://github.com/RustyTavern/RustyTavern/tree/main/sdk/ui/examples/word-count` as the address of an extension: it shows the same extension.

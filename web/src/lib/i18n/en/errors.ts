@@ -57,6 +57,11 @@ const server = {
     default: 'Could not find {name}: {reason}. Check the address and your network.',
     noAddress: '{name} did not resolve to any IP address. Check the address.',
   },
+  extensionDownload: {
+    default: 'Could not get the extension from {site}: {reason}.',
+    catalog: 'Could not load the extension catalog from {site}: {reason}. Try again later.',
+    hash: '{name} was not installed: the file at {site} is not the one that was reviewed for the catalog. Try again later.',
+  },
   extensionRefused: {
     default: '{extension} is not turned on for your account. Turn it on in Settings, Extensions.',
     notGranted: '{extension} does not have the permission {permission}, so this was refused.',

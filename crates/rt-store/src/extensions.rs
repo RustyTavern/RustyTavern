@@ -12,7 +12,7 @@ use serde_json::json;
 
 use crate::error::{Refusal, Result, StoreError};
 use crate::migrate::now_secs;
-use crate::{ext_storage, sync, users};
+use crate::{ext_storage, extension_sources, sync, users};
 
 /// The only entry in the needs of an extension that runs in the app page.
 /// Agreeing to it covers every other permission, so an update that turns a
@@ -56,15 +56,19 @@ pub struct ExtensionView {
     pub user_rev: i64,
     /// Whether it may run for this user. Safe mode is not known here.
     pub allowed: bool,
+    /// Where it was downloaded from; `None` for one installed from files.
+    pub source: Option<extension_sources::SourceView>,
 }
 
 const VIEW: &str = "SELECT e.id, e.name, e.version, e.description, e.author, e.full_access,
         e.trusted, e.needs, e.hash, e.rev, e.installed_at, e.updated_at,
-        coalesce(u.enabled, 0), coalesce(u.granted, '[]'), coalesce(u.rev, 0)
+        coalesce(u.enabled, 0), coalesce(u.granted, '[]'), coalesce(u.rev, 0),
+        s.kind, s.url, s.checked_at, s.gone, s.error, s.update_version, s.update_needs
      FROM extensions e
+     LEFT JOIN extension_sources s ON s.extension = e.id
      LEFT JOIN extension_users u ON u.extension = e.id AND u.user_id = ?1";
 
-fn list(text: &str) -> Vec<String> {
+pub(crate) fn list(text: &str) -> Vec<String> {
     serde_json::from_str(text).unwrap_or_default()
 }
 
@@ -93,6 +97,7 @@ fn view(r: &Row<'_>) -> rusqlite::Result<ExtensionView> {
         updated_at: r.get(11)?,
         allowed: enabled && missing.is_empty() && (!full_access || trusted),
         enabled,
+        source: extension_sources::view(r, 15, &needs)?,
         needs,
         missing,
         user_rev: r.get(14)?,
@@ -163,7 +168,7 @@ fn next_rev(current: i64) -> i64 {
 }
 
 /// Extensions belong to the server, so every user's clients hear of it.
-fn announce(conn: &Connection, id: &str, rev: i64) -> Result<Vec<i64>> {
+pub(crate) fn announce(conn: &Connection, id: &str, rev: i64) -> Result<Vec<i64>> {
     let users: Vec<i64> = users::handles(conn)?.into_iter().map(|u| u.0).collect();
     for &user in &users {
         sync::emit(conn, user, "extension", id, Some(rev), &json!({ "id": id }))?;
@@ -179,8 +184,9 @@ fn check_rev(e: &ExtensionView, base_rev: i64) -> Result<()> {
 
 /// Installs an extension, or updates it when `base_rev` is its revision (0
 /// when it is not installed). An update keeps what users allowed; whoever
-/// did not agree to something new has it off until they do. Returns the
-/// users to notify.
+/// did not agree to something new has it off until they do. Where it came
+/// from is forgotten; [`extension_sources::install`] is for a download.
+/// Returns the users to notify.
 pub fn install(
     conn: &Connection,
     user_id: i64,
@@ -224,6 +230,7 @@ pub fn install(
             now_secs()
         ],
     )?;
+    extension_sources::forget(conn, &new.id)?;
     let users = announce(conn, &new.id, rev)?;
     Ok((get(conn, user_id, &new.id)?, users))
 }

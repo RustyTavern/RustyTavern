@@ -4,7 +4,15 @@ Extensions add panels, message buttons, things under messages and slash commands
 
 ## Using extensions
 
-**Install (admin).** Settings, Extensions, "Install from a folder…". Pick the extension's folder, or its files where the browser cannot pick a folder. Picking a newer version updates it and keeps what it stored.
+**Install (admin).** Settings, Extensions. Before anything is installed you see what it can do, and whether it contacts other servers, costs money or changes chats. There are three ways:
+
+- **Browse the catalog…** lists extensions that were reviewed. What you download has to match the reviewed file exactly, or it is not installed.
+- **Address of an extension** takes the address of a `manifest.json`, or a folder or repository on GitHub. Nobody reviewed these, so look at who made it. An address on your own network has to be allowed first.
+- **Install from a folder…** takes the extension's folder, or its files where the browser cannot pick a folder.
+
+Installing a newer version over an old one keeps what it stored.
+
+**Updates only notify.** Once a week, and when you press "Check for updates", the server asks where each downloaded extension came from whether there is a newer version. Settings then says how many are waiting, and nothing changes until an admin presses "Update". A version that asks for more access is off for each user until they agree to it. Extensions installed from files are never checked, and without downloaded extensions the server contacts nobody.
 
 **Turn on (each user).** An installed extension runs for nobody until they turn it on. The switch shows what it asks for, and nothing runs before you agree. An update that needs more stays off for you until you agree again.
 
@@ -107,6 +115,32 @@ What a renderer must do:
 
 The SDK is 0.x: a minor version may break extensions until 1.0.
 
+### Getting into the catalog
+
+The catalog is [`catalog/extensions.json`](../catalog/extensions.json) in this repository. Open a pull request that adds an entry, or changes yours for a new version:
+
+```json
+{
+  "manifest": { "id": "word-count", "name": "Word count", "version": "1.0.0", "sdk": "^0.1", "main": "main.js", "permissions": ["ui:panel"] },
+  "module": "https://raw.githubusercontent.com/you/word-count/v1.0.0/main.js",
+  "sha256": "ece52f0e…",
+  "page": "https://github.com/you/word-count"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `manifest` | Your whole `manifest.json`. |
+| `module` | An `https` address of the module that never changes, so a tag or commit and not a branch. It has to answer with the file itself, not a redirect. |
+| `sha256` | From `sha256sum main.js`. |
+| `page` | Optional: where people can read about it. |
+
+A reviewer reads the module and checks that it does what its description says and asks for no more than it needs. `cargo test -p rt-ext catalog` checks the file. Whether an extension contacts servers, costs money or changes chats is worked out from its permissions, so it is not a field.
+
+A server reads the catalog from the `main` branch. `RT_EXTENSION_CATALOG` names another index file by its address, or turns the catalog off with `off`.
+
+An address that people install from needs only `manifest.json` with the module next to it, on the same site.
+
 ## For developers of RustyTavern
 
 | Part | Where |
@@ -114,10 +148,14 @@ The SDK is 0.x: a minor version may break extensions until 1.0.
 | Manifest check | `crates/rt-ext/src/manifest.rs` |
 | Installed extensions and grants | `crates/rt-store/src/extensions.rs`; `require` is the one check |
 | Install, enable and frame routes | `crates/rt-server/src/ext_install.rs` |
+| Catalog index, hashes, versions | `crates/rt-ext/src/catalog.rs` |
+| Catalog, install by address and update check | `crates/rt-server/src/ext_catalog.rs`, `crates/rt-store/src/extension_sources.rs` |
 | Chat and model calls of extensions | `crates/rt-server/src/ext_calls.rs` |
 | SDK types and runtime | `sdk/ui/index.d.ts`, `sdk/ui/runtime.js` |
 | Host in the web client | `web/src/lib/ext/` (`methods.ts` lists every call) |
 | Message renderers | `web/src/lib/ext/rows.svelte.ts` (what is in view), `web/src/components/ext/MessageView.svelte` |
-| Tests | `e2e/tests/extensions.spec.ts`, `extensions-sandbox.spec.ts`, `message-renderer.spec.ts` (2,000 messages) |
+| Tests | `e2e/tests/extensions.spec.ts`, `extensions-sandbox.spec.ts`, `extension-catalog.spec.ts`, `message-renderer.spec.ts` (2,000 messages) |
+
+To add a permission: `manifest.rs`, its text in `permissions.ts`, and `effects.ts`, which says whether it contacts servers, costs money or changes chats.
 
 To add a call: a method in `methods.ts` with its permission and parameters, a route that calls `require` in the same transaction as its work, the runtime and the types, and a line in the hostile test.
