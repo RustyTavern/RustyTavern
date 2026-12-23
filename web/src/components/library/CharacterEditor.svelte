@@ -14,6 +14,7 @@
   import { patch, reasonKey, rebase, revert, strings, text, type Fields } from '../../lib/library/editor';
   import { avatarUrl, library } from '../../lib/library/library.svelte';
   import { loreFocus } from '../../lib/library/loreFocus.svelte';
+  import DialogueColor from './DialogueColor.svelte';
   import LorebookEditor from './LorebookEditor.svelte';
   import LorebookLinks from './LorebookLinks.svelte';
   import TagPicker from './TagPicker.svelte';
@@ -424,6 +425,7 @@
             onchange={setFollow}
           />
         </label>
+        <DialogueColor {id} />
         <div class="actions">
           <button onclick={startChat} disabled={!entry}>{t('library.editor.startChat')}</button>
           <button aria-pressed={entry?.favorite} onclick={() => entry && library.setFavorite(entry, !entry.favorite).catch((e) => app.toast(errText(e), 'error'))}>

@@ -16,6 +16,17 @@ Dark and light are built in. A theme is a name, a base (dark or light) and color
 
 `POST /api/themes/import {op_id, theme, name?}` answers `{key, name, used, ignored}`, the last two being fields of the file.
 
+## Dialogue colors
+
+Off by default (UI-05). Settings, Theme and fonts turns them on for your account. Each character's spoken lines then take the main color of their picture. The character's editor can set another color or keep the theme's. Your own messages always use the theme's.
+
+A color below WCAG AA contrast on the current theme is shown lighter or darker, with the same hue. The saved color does not change.
+
+| Settings key (user scope) | Value |
+| --- | --- |
+| `ui.dialogue_colors` | `true` when on |
+| `dialogue.color.<character id>` | `#rrggbb`, or `theme`; from the picture when not set |
+
 ## Fonts and sizes
 
 Chat text, the interface and code each have a font and a size. They are saved on the device, because a phone and a desktop want different sizes and have different fonts installed. Fonts are not downloaded: name one the device has.
@@ -32,4 +43,4 @@ It cannot load anything from another site; the page's content security policy bl
 
 ## For developers
 
-Every color, font, text size and radius in a component comes from a variable in `web/src/app.css`. `web/src/lib/theme/tokens.test.ts` fails on a literal one, on a variable that does not exist, and on a built-in theme whose text falls below WCAG AA (4.5 to 1) on any surface. A new color variable is set in both built-in themes and added to `COLORS` in `web/src/lib/theme/themes.ts`. A literal that must stay (a QR code) gets `theme-ignore: reason` in a comment on its line.
+Every color, font, text size and radius in a component comes from a variable in `web/src/app.css`. `web/src/lib/theme/tokens.test.ts` fails on a literal one, on a variable that does not exist, and on a built-in theme whose text falls below WCAG AA (4.5 to 1) on any surface. A new color variable is set in both built-in themes and added to `COLORS` in `web/src/lib/theme/themes.ts`. A message row sets `--dialogue` to its speaker's color; quoted speech falls back to `--quote`. A literal that must stay (a QR code) gets `theme-ignore: reason` in a comment on its line.
