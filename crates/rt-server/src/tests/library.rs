@@ -16,7 +16,12 @@ fn png(w: u32, h: u32) -> Vec<u8> {
     out.into_inner()
 }
 
-async fn character(store: &Store, user: i64, name: &'static str, image: Option<Vec<u8>>) -> i64 {
+pub(super) async fn character(
+    store: &Store,
+    user: i64,
+    name: &'static str,
+    image: Option<Vec<u8>>,
+) -> i64 {
     let hash = image.map(|bytes| {
         let put = store.blobs().put(&bytes).unwrap();
         (put.hash.to_hex(), put)

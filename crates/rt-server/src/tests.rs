@@ -1221,6 +1221,7 @@ mod admin;
 mod archive;
 mod backends;
 mod card_folder;
+mod character_shelves;
 mod chat_shelves;
 mod cleanup;
 mod devices;

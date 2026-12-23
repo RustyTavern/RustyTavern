@@ -3,6 +3,7 @@
 // `tag` events. Edits go to the server as operations; the index follows the
 // events, so every tab and device ends up the same.
 
+import { SvelteMap } from 'svelte/reactivity';
 import { ApiError, http, newOpId, qs } from '../api/http';
 import type {
   PendingUpdate,
@@ -11,19 +12,35 @@ import type {
   CharacterEntry,
   CharacterEvent,
   CharacterList,
+  CharacterNoteEvent,
+  CharacterPlace,
+  CharacterPlaces,
+  CharacterShelves,
   CharacterView,
   Created,
+  Event,
   NewTag,
   Rev,
   SetFavorite,
+  Shelf,
+  ShelfEvent,
   TagEvent,
   TagInfo,
   UpdateTag,
 } from '../api/types';
+import { applyShelf } from '../chat/chatList';
+import { mergePlaces, type Places } from './shelves';
 
 export class Library {
   characters = $state<CharacterEntry[]>([]);
   tags = $state<TagInfo[]>([]);
+  collections = $state.raw<Shelf[]>([]);
+  /** The collections each character is in; one without an entry is in none. */
+  places = $state.raw<Places>(new Map());
+  /** The newest revision of each private note this page has heard of. */
+  readonly noteRevs = new SvelteMap<number, number>();
+  /** Counts full loads, so a page can fetch again what it missed while offline. */
+  loads = $state(0);
   loaded = $state(false);
   /** Characters whose source has a newer card waiting to be looked at. */
   updates = $state<Set<number>>(new Set());
@@ -41,15 +58,69 @@ export class Library {
 
   async load(): Promise<void> {
     try {
-      const r = await http.get<CharacterList>('/api/characters');
+      const [r] = await Promise.all([http.get<CharacterList>('/api/characters'), this.loadShelves()]);
       this.characters = r.characters;
       this.tags = r.tags;
       this.loaded = true;
+      this.loads++;
       this.error = null;
       void this.loadUpdates();
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
       throw e;
+    }
+  }
+
+  private shelvesLoading: Promise<void> | undefined;
+  private shelvesStale = false;
+  /** Changes that arrive while the collections are being fetched. */
+  private shelvesMissed: (() => void)[] = [];
+
+  /** Fetches the collections and who is in them. A call during a fetch gets an answer from after the call. */
+  loadShelves(): Promise<void> {
+    this.shelvesStale = true;
+    this.shelvesLoading ??= this.fetchShelves();
+    return this.shelvesLoading;
+  }
+
+  private async fetchShelves(): Promise<void> {
+    try {
+      while (this.shelvesStale) {
+        this.shelvesStale = false;
+        this.shelvesMissed = [];
+        const r = await http.get<CharacterShelves>('/api/characters/shelves');
+        if (this.shelvesStale) continue;
+        this.collections = r.collections;
+        this.places = new Map(r.places.map((p) => [p.character_id, p]));
+        // The answer may be older than these; their revisions decide.
+        for (const again of this.shelvesMissed) again();
+      }
+    } finally {
+      this.shelvesLoading = undefined;
+    }
+  }
+
+  private changeShelves(apply: () => void): void {
+    if (this.shelvesLoading) this.shelvesMissed.push(apply);
+    apply();
+  }
+
+  /** Characters were put in or taken out of collections, here or elsewhere. */
+  placesChanged(places: CharacterPlace[]): void {
+    this.changeShelves(() => (this.places = mergePlaces(this.places, places)));
+  }
+
+  /** A collection was made or renamed. */
+  collectionChanged(s: Shelf): void {
+    this.changeShelves(() => (this.collections = applyShelf(this.collections, s)));
+  }
+
+  shelvesEvent(e: Event): void {
+    if (e.kind === 'character_places') this.placesChanged((e.payload as CharacterPlaces).places);
+    if (e.kind === 'character_collection') this.collectionChanged((e.payload as ShelfEvent).shelf);
+    if (e.kind === 'character_note') {
+      const p = e.payload as CharacterNoteEvent;
+      this.noteRevs.set(p.character_id, p.rev);
     }
   }
 
@@ -265,6 +336,6 @@ export type TagRuleEvent =
 
 export const library = new Library();
 
-export function avatarUrl(hash: string | null, size: 'small' | 'list' | 'medium' = 'small'): string | null {
+export function avatarUrl(hash: string | null, size: 'small' | 'list' | 'medium' | 'gallery' = 'small'): string | null {
   return hash ? `/api/images/${hash}/${size}` : null;
 }

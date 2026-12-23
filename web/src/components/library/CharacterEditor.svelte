@@ -15,6 +15,8 @@
   import { avatarUrl, library } from '../../lib/library/library.svelte';
   import { loreFocus } from '../../lib/library/loreFocus.svelte';
   import DialogueColor from './DialogueColor.svelte';
+  import CharacterNote from './CharacterNote.svelte';
+  import CollectionPicker from './CollectionPicker.svelte';
   import LorebookEditor from './LorebookEditor.svelte';
   import LorebookLinks from './LorebookLinks.svelte';
   import ReviewPanel from './ReviewPanel.svelte';
@@ -28,6 +30,9 @@
   let draft = $state<Fields>({});
   let error = $state('');
   let saving = $state(false);
+  // The private note is saved with the card's Save button but on its own.
+  let note = $state<ReturnType<typeof CharacterNote>>();
+  let noteDirty = $state(false);
   let conflicts = $state<string[]>([]);
   let extText = $state('');
   let extError = $state('');
@@ -84,10 +89,10 @@
     void load();
     // Closing this tab with unsaved changes asks first; switching tabs keeps them.
     return app.guards.add(`character:${id}`, {
-      dirty: () => dirty || !!extError,
+      dirty: () => dirty || noteDirty || !!extError,
       save: async () => {
-        await save();
-        return !dirty && !conflicts.length;
+        const noted = await saveAll();
+        return noted && !dirty && !conflicts.length;
       },
       discard,
       what: () => text(draft, 'name') || t('library.editor.thisCharacter'),
@@ -138,6 +143,16 @@
       .catch(() => undefined)
       .finally(() => (catchingUp = false));
   });
+
+  /** Saves the card and the note; false when the note is not saved. */
+  async function saveAll(): Promise<boolean> {
+    const wasNoted = noteDirty;
+    const cardToo = dirty;
+    const noted = (await note?.save()) ?? true;
+    if (cardToo) await save();
+    else if (wasNoted && noted) app.toast(t('library.editor.saved'));
+    return noted;
+  }
 
   async function save(again = true) {
     if (!view || !dirty || saving) return;
@@ -202,6 +217,7 @@
   }
 
   function discard() {
+    note?.discard();
     if (!view) return;
     take(view, $state.snapshot(view.fields) as Fields);
     conflicts = [];
@@ -353,7 +369,7 @@
     // Hidden editor tabs stay mounted; only the one on screen saves.
     if (active && (e.ctrlKey || e.metaKey) && e.key === 's') {
       e.preventDefault();
-      void save();
+      void saveAll();
     }
   }
 </script>
@@ -383,10 +399,10 @@
   <div class="editor">
     <div class="bar">
       <strong class="title">{text(draft, 'name') || t('library.editor.unnamed')}</strong>
-      {#if dirty}<span class="muted small">{t('library.editor.unsaved', { count: Object.keys(changes).length })}</span>{/if}
+      {#if dirty || noteDirty}<span class="muted small">{t('library.editor.unsaved', { count: Object.keys(changes).length + Number(noteDirty) })}</span>{/if}
       <span class="grow"></span>
-      {#if dirty}<button onclick={discard} disabled={saving}>{t('library.editor.discard')}</button>{/if}
-      <button class="primary" onclick={() => save()} disabled={!dirty || saving || !!extError} title={t('library.editor.saveShortcut')}>{saving ? t('common.state.saving') : t('common.action.save')}</button>
+      {#if dirty || noteDirty}<button onclick={discard} disabled={saving}>{t('library.editor.discard')}</button>{/if}
+      <button class="primary" onclick={() => void saveAll()} disabled={!(dirty || noteDirty) || saving || !!extError} title={t('library.editor.saveShortcut')}>{saving ? t('common.state.saving') : t('common.action.save')}</button>
     </div>
 
     {#if conflicts.length}
@@ -414,9 +430,17 @@
           {@render line('creator')}
           {@render line('character_version')}
         </div>
+        {#if entry?.creator}
+          {const creator = $derived(entry.creator)}
+          <button class="by" onclick={() => app.open({ kind: 'creator', name: creator })}>{t('collections.creator.open', { creator })}</button>
+        {/if}
         <div class="field">
           <span>{t('library.editor.libraryTags')}</span>
           <TagPicker characterId={id} />
+        </div>
+        <div class="field">
+          <span>{t('collections.title')}</span>
+          <CollectionPicker characterId={id} />
         </div>
         {#if view?.source}
           <p class="source">
@@ -452,6 +476,7 @@
 
     {#if view.source || library.updates.has(id)}<UpdatesPanel {id} {view} onchanged={catchUp_} />{/if}
 
+    <CharacterNote bind:this={note} bind:dirty={noteDirty} {id} />
     <ReviewPanel {id} {view} {changes} saving={saving || !!extError} {label} empty={isEmpty} onsave={() => save()} onaccepted={accepted} onstale={catchUp_} />
 
     {@render area('description', 8)}
@@ -538,6 +563,7 @@
 <style>
   .source { margin: 0; font-size: var(--text-md); }
   .broken { color: var(--danger); margin-left: 6px; font-size: var(--text-sm); }
+  .by { justify-self: start; }
   .pad { padding: 16px; }
   .editor { display: grid; gap: 12px; padding: 0 12px 24px; max-width: 900px; margin: 0 auto; }
   .bar { position: sticky; top: 0; z-index: 2; display: flex; gap: 8px; align-items: center; padding: 8px 0; background: var(--bg); border-bottom: 1px solid var(--border); flex-wrap: wrap; }

@@ -241,6 +241,29 @@ fn chat_index_parses() {
 }
 
 #[test]
+fn character_shelves_parse() {
+    use rt_store::character_shelves::{CharacterPlace, CharacterShelves, Note};
+    let shelves: api::CharacterShelves = round_trip(&CharacterShelves {
+        collections: vec![rt_store::chat_shelves::Shelf {
+            id: 7,
+            name: "Sea".into(),
+            rev: 2,
+        }],
+        places: vec![CharacterPlace {
+            character_id: 3,
+            place_rev: 4,
+            collection_ids: vec![7],
+        }],
+    });
+    assert_eq!(shelves.places[0].collection_ids, [7]);
+    let note: api::CharacterNote = round_trip(&Note {
+        text: "hi".into(),
+        rev: 1,
+    });
+    assert_eq!(note.text, "hi");
+}
+
+#[test]
 fn trash_kinds_match() {
     for kind in rt_store::trash::Kind::ALL {
         let _: api::TrashKind = round_trip(&kind);

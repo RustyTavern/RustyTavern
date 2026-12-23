@@ -8,6 +8,7 @@ pub mod archive;
 pub mod auth;
 pub mod books;
 pub mod card_folder;
+pub mod character_shelves;
 pub mod characters;
 pub mod chat_connection;
 pub mod chat_shelves;
@@ -191,6 +192,7 @@ pub fn router(state: AppState) -> Router {
         .merge(card_folder::routes())
         .merge(characters::routes())
         .merge(chat_connection::routes())
+        .merge(character_shelves::routes())
         .merge(chat_shelves::routes())
         .merge(chats::routes())
         .merge(cleanup::routes())

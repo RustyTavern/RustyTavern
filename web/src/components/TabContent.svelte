@@ -11,6 +11,7 @@
   const chatView = $derived(target.kind === 'chat' ? import('./chat/ChatView.svelte') : null);
   const editor = $derived(target.kind === 'character' ? import('./library/CharacterEditor.svelte') : null);
   const libraryPage = $derived(target.kind === 'library' ? import('./pages/LibraryPage.svelte') : null);
+  const creatorPage = $derived(target.kind === 'creator' ? import('./pages/CreatorPage.svelte') : null);
   const searchPage = $derived(target.kind === 'search' ? import('./pages/SearchPage.svelte') : target.kind === 'cleanup' ? import('./pages/CleanupPage.svelte') : target.kind === 'admin' ? import('./pages/AdminPage.svelte') : null);
   const page = $derived.by(() => {
     switch (target.kind) {
@@ -81,6 +82,14 @@
     <p class="muted pad">{t('shell.tabs.loading')}</p>
   {:then m}
     <div class="page full"><m.default {active} /></div>
+  {:catch}
+    <p class="error pad">{t('shell.tabs.pageFailed')}</p>
+  {/await}
+{:else if creatorPage && target.kind === 'creator'}
+  {#await creatorPage}
+    <p class="muted pad">{t('shell.tabs.loading')}</p>
+  {:then m}
+    <div class="page full"><m.default name={target.name} {active} /></div>
   {:catch}
     <p class="error pad">{t('shell.tabs.pageFailed')}</p>
   {/await}
