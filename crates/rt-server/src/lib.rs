@@ -19,6 +19,7 @@ pub mod engine;
 pub mod error;
 pub mod events;
 pub mod export;
+pub mod extensions;
 pub mod generate;
 pub mod images;
 pub mod inbox;
@@ -132,7 +133,7 @@ pub async fn maintain(state: &AppState) {
         .write_housekeeping(rt_store::Durability::Normal, |tx| {
             let events = rt_store::sync::prune(tx, EVENT_RETENTION_SECS)?;
             let ops = rt_store::sync::prune_ops(tx, OP_RETENTION_SECS)?;
-            let jobs = rt_store::settings::prune_ext_state(tx)?
+            let jobs = rt_store::ext_storage::prune(tx)?
                 + rt_store::inbox::prune(tx)?
                 + rt_store::devices::prune(tx, devices::IDLE_SECS)?;
             let (users, trashed) =
@@ -177,6 +178,7 @@ pub fn router(state: AppState) -> Router {
         .merge(devices::routes())
         .merge(events::routes())
         .merge(export::routes())
+        .merge(extensions::routes())
         .merge(generate::routes())
         .merge(images::routes())
         .merge(inbox::routes())

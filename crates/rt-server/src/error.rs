@@ -119,6 +119,12 @@ impl From<StoreError> for ApiError {
                 ApiError::new(StatusCode::CONFLICT, ErrorCode::OpReused, message)
                     .with_details(json!({ "op": op }))
             }
+            StoreError::StorageFull { extension, limit } => ApiError::new(
+                StatusCode::INSUFFICIENT_STORAGE,
+                ErrorCode::StorageFull,
+                message,
+            )
+            .with_details(json!({ "extension": extension, "max_mb": limit / (1 << 20) })),
             StoreError::WriterGone => ApiError {
                 outcome: Outcome::MayHaveRun,
                 ..ApiError::new(

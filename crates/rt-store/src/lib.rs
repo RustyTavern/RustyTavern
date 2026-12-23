@@ -20,6 +20,7 @@ pub mod documents;
 pub mod embeddings;
 pub mod endpoints;
 mod error;
+pub mod ext_storage;
 pub mod generations;
 pub mod groups;
 pub mod inbox;

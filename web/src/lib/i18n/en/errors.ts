@@ -80,6 +80,8 @@ const server = {
   sourceNotFound: 'Could not get the card from {site}: the site has no such card.',
   sourceRateLimited: 'Could not get the card from {site}: the site asked us to slow down. Try again in a few minutes.',
   sourceTooLarge: 'Could not get the card from {site}: {reason}.',
+  storageFull:
+    '{extension} has used its {max_mb} MB of storage, so this was not saved. Delete some of its data and try again.',
   unavailable: 'The server is shutting down. Try again once it is back; your change may already be saved.',
 } as const satisfies Record<ErrorKey, Entry>;
 

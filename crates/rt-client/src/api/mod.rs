@@ -13,6 +13,7 @@ mod chats;
 mod connections;
 mod devices;
 mod endpoints;
+mod extensions;
 mod generation;
 mod library;
 mod settings;
@@ -29,6 +30,7 @@ pub use chats::*;
 pub use connections::*;
 pub use devices::*;
 pub use endpoints::*;
+pub use extensions::*;
 pub use generation::*;
 pub use library::*;
 pub use rt_core::error_code::ErrorCode;
@@ -80,6 +82,7 @@ pub(crate) fn all_decls(cfg: &ts_rs::Config) -> Vec<String> {
         connections::decls(cfg),
         devices::decls(cfg),
         endpoints::decls(cfg),
+        extensions::decls(cfg),
         generation::decls(cfg),
         library::decls(cfg),
         settings::decls(cfg),

@@ -49,6 +49,10 @@ pub enum StoreError {
     #[error("{0}")]
     Invalid(String),
 
+    /// An extension's write would take it over its storage limit, in bytes.
+    #[error("extension {extension} is over its storage limit of {limit} bytes")]
+    StorageFull { extension: String, limit: i64 },
+
     #[error("the op_id {0} was already used for a different request")]
     OpReused(String),
 }
@@ -73,6 +77,11 @@ impl StoreError {
             StoreError::Invalid(message) => message.clone(),
             StoreError::OpReused(op) => format!(
                 "The operation id {op} was already used for a different change. Send a new id."
+            ),
+            StoreError::StorageFull { extension, limit } => format!(
+                "{extension} has used its {} MB of storage, so this was not saved. Delete some \
+                 of its data and try again.",
+                limit / (1 << 20)
             ),
             StoreError::WriterGone => "The server is shutting down. Try again once it is back; \
                  your change may already be saved."
