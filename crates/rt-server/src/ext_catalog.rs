@@ -12,7 +12,7 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use rt_ext::catalog::{self as cat, Entry, Package};
-use rt_ext::manifest::{self, MAX_CODE_BYTES};
+use rt_ext::manifest::MAX_CODE_BYTES;
 use rt_store::extension_sources::{self as sources, Checked, Origin, Watched};
 use rt_store::extensions::{self as ext, FULL_ACCESS};
 use rt_store::{Durability, StoreError, sync};
@@ -201,7 +201,7 @@ async fn find(state: &AppState, user_id: Option<i64>, from: &Wanted) -> ApiResul
             let manifest: Value = serde_json::from_slice(&bytes).map_err(|e| {
                 ApiError::bad_request(format!("{url} is not a manifest.json ({e})."))
             })?;
-            let about = manifest::about(manifest)?;
+            let about = cat::about_download(manifest)?;
             let module = cat::module_url(&url, &about)?;
             let code = fetch(state, vouch, &module, MAX_CODE_BYTES)
                 .await?

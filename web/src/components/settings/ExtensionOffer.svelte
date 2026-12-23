@@ -112,7 +112,7 @@
       {:else if offer.needs.length}
         <div>
           <p>{t('extensions.consent.intro')}</p>
-          <ul>{#each offer.needs as p (p)}<li>{permissionText(p)}</li>{/each}</ul>
+          <ul>{#each offer.needs as p (p)}<li>{permissionText(p, offer.needs)}</li>{/each}</ul>
         </div>
       {:else}
         <p>{t('extensions.needsNothing')}</p>
@@ -123,7 +123,7 @@
         {#if adds.length}
           <div class="note" data-testid="offer-adds">
             <p>{t('extensions.offer.adds')}</p>
-            <ul>{#each adds as p (p)}<li>{permissionText(p)}</li>{/each}</ul>
+            <ul>{#each adds as p (p)}<li>{permissionText(p, offer.needs)}</li>{/each}</ul>
           </div>
         {:else}
           <p class="muted small">{t('extensions.offer.noAdds')}</p>

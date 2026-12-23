@@ -12,6 +12,7 @@ use serde_json::json;
 
 use crate::error::{Refusal, Result, StoreError};
 use crate::migrate::now_secs;
+use crate::server_extensions::Problem;
 use crate::{ext_storage, extension_sources, server_settings, sync, users};
 
 /// The only entry in the needs of an extension that runs in the app page.
@@ -29,8 +30,13 @@ pub struct NewExtension {
     pub author: String,
     /// What it needs, or just [`FULL_ACCESS`].
     pub needs: Vec<String>,
-    /// The module; empty for a SillyTavern extension, which has files.
+    /// The module for the browser; empty when it only runs in the
+    /// server, and for a SillyTavern extension, which has files.
     pub code: String,
+    /// The WASM component that runs in the server (EXT-02).
+    pub server: Option<Vec<u8>>,
+    /// How often its schedule hook runs.
+    pub every_minutes: Option<i64>,
     pub st: Option<StFiles>,
 }
 
@@ -92,6 +98,18 @@ pub struct ExtensionView {
     pub user_rev: i64,
     /// Whether it may run for this user. Safe mode is not known here.
     pub allowed: bool,
+    /// It has a part that runs in the browser.
+    pub ui: bool,
+    /// It has a part that runs in the server (EXT-02).
+    pub server: bool,
+    /// Which version of that part.
+    #[serde(skip)]
+    pub server_hash: Option<String>,
+    pub every_minutes: Option<i64>,
+    /// The server part failed too often and waits for the user.
+    pub paused: bool,
+    /// What went wrong last in the server part, for this user.
+    pub problem: Option<Problem>,
     /// Its own key, for a SillyTavern extension. It runs in an island, never
     /// in the sandbox for our own extensions.
     pub st_key: Option<String>,
@@ -102,6 +120,7 @@ pub struct ExtensionView {
 const VIEW: &str = "SELECT e.id, e.name, e.version, e.description, e.author, e.full_access,
         e.trusted, e.needs, e.hash, e.rev, e.installed_at, e.updated_at,
         coalesce(u.enabled, 0), coalesce(u.granted, '[]'), coalesce(u.rev, 0),
+        e.server_hash, e.every_minutes, coalesce(u.paused, 0), u.problem,
         s.kind, s.url, s.checked_at, s.gone, s.error, s.update_version, s.update_needs,
         e.st_key, (SELECT value FROM server_settings WHERE key = 'st_compat.enabled')
      FROM extensions e
@@ -123,8 +142,10 @@ fn view(r: &Row<'_>) -> rusqlite::Result<ExtensionView> {
     let full_access = r.get(5)?;
     let trusted = r.get(6)?;
     let enabled = r.get(12)?;
-    let st_key: Option<String> = r.get(22)?;
-    let st_on = r.get::<_, Option<String>>(23)?.as_deref() == Some("true");
+    let hash: String = r.get(8)?;
+    let server_hash: Option<String> = r.get(15)?;
+    let st_key: Option<String> = r.get(26)?;
+    let st_on = r.get::<_, Option<String>>(27)?.as_deref() == Some("true");
     Ok(ExtensionView {
         id: r.get(0)?,
         name: r.get(1)?,
@@ -133,7 +154,8 @@ fn view(r: &Row<'_>) -> rusqlite::Result<ExtensionView> {
         author: r.get(4)?,
         full_access,
         trusted,
-        hash: r.get(8)?,
+        ui: !hash.is_empty(),
+        hash,
         rev: r.get(9)?,
         installed_at: r.get(10)?,
         updated_at: r.get(11)?,
@@ -142,10 +164,17 @@ fn view(r: &Row<'_>) -> rusqlite::Result<ExtensionView> {
             && (!full_access || trusted)
             && (st_key.is_none() || st_on),
         enabled,
-        source: extension_sources::view(r, 15, &needs)?,
+        source: extension_sources::view(r, 19, &needs)?,
         needs,
         missing,
         user_rev: r.get(14)?,
+        server: server_hash.is_some(),
+        server_hash,
+        every_minutes: r.get(16)?,
+        paused: r.get(17)?,
+        problem: r
+            .get::<_, Option<String>>(18)?
+            .and_then(|p| serde_json::from_str(&p).ok()),
         st_key,
     })
 }
@@ -204,6 +233,9 @@ pub fn code(conn: &Connection, user_id: i64, id: &str) -> Result<(ExtensionView,
             "{} is a SillyTavern extension, so it has no module",
             e.name
         )));
+    }
+    if !e.ui {
+        return Err(StoreError::NotFound(format!("A module of {}", e.name)));
     }
     let code = conn.query_row(
         "SELECT code FROM extensions WHERE id = ?1",
@@ -294,15 +326,18 @@ pub fn install(
             new.id
         )));
     }
-    let hash = match &new.st {
-        Some(st) => st.hash(),
-        None => blake3::hash(new.code.as_bytes()).to_hex().to_string(),
-    };
     let rev = next_rev(old.map_or(0, |e| e.rev));
+    let hash = |bytes: &[u8]| blake3::hash(bytes).to_hex().to_string();
+    let ui_hash = match (&new.st, new.code.as_str()) {
+        (Some(st), _) => st.hash(),
+        (None, "") => String::new(),
+        (None, code) => hash(code.as_bytes()),
+    };
     conn.execute(
         "INSERT INTO extensions (id, name, version, description, author, full_access, needs,
-             code, hash, rev, installed_at, updated_at, st_key)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12)
+             code, hash, rev, installed_at, updated_at, server_hash, every_minutes, server_code,
+             st_key)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14, ?15)
          ON CONFLICT (id) DO UPDATE SET
              name = excluded.name, version = excluded.version,
              description = excluded.description, author = excluded.author,
@@ -311,7 +346,9 @@ pub fn install(
              trusted = trusted AND full_access AND excluded.full_access,
              full_access = excluded.full_access, needs = excluded.needs,
              code = excluded.code, hash = excluded.hash, rev = excluded.rev,
-             updated_at = excluded.updated_at, st_key = excluded.st_key",
+             updated_at = excluded.updated_at, server_hash = excluded.server_hash,
+             every_minutes = excluded.every_minutes, server_code = excluded.server_code,
+             st_key = excluded.st_key",
         params![
             new.id,
             new.name,
@@ -321,11 +358,21 @@ pub fn install(
             full_access,
             json!(new.needs).to_string(),
             new.code,
-            hash,
+            ui_hash,
             rev,
             now_secs(),
+            new.server.as_deref().map(hash),
+            new.every_minutes,
+            new.server,
             new.st.as_ref().map(|s| &s.key)
         ],
+    )?;
+    // A new version starts without the failures of the old one.
+    conn.execute(
+        "UPDATE extension_users SET failures = 0, problem = NULL, paused = 0,
+             next_run_at = ?2 + ?3 * 60
+         WHERE extension = ?1",
+        params![new.id, now_secs(), new.every_minutes],
     )?;
     if let Some(st) = &new.st {
         conn.execute(
@@ -414,18 +461,21 @@ pub fn set_enabled(
     };
     let rev = next_rev(e.user_rev);
     conn.execute(
-        "INSERT INTO extension_users (extension, user_id, enabled, granted, rev, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        "INSERT INTO extension_users (extension, user_id, enabled, granted, rev, updated_at,
+             next_run_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6 + ?7 * 60)
          ON CONFLICT (extension, user_id) DO UPDATE SET
              enabled = excluded.enabled, granted = excluded.granted, rev = excluded.rev,
-             updated_at = excluded.updated_at",
+             updated_at = excluded.updated_at, next_run_at = excluded.next_run_at,
+             failures = 0, problem = NULL, paused = 0",
         params![
             id,
             user_id,
             enabled,
             json!(granted).to_string(),
             rev,
-            now_secs()
+            now_secs(),
+            e.every_minutes
         ],
     )?;
     sync::emit(conn, user_id, "extension", id, None, &json!({ "id": id }))?;

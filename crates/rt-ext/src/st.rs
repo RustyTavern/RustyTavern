@@ -198,6 +198,8 @@ impl StExtension {
             author: self.author.into(),
             needs: self.needs.iter().map(|n| n.to_string()).collect(),
             code: String::new(),
+            server: None,
+            every_minutes: None,
             st: Some(StFiles {
                 key: self.key.into(),
                 files,

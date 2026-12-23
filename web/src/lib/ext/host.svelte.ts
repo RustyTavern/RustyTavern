@@ -134,7 +134,8 @@ class Host {
   private sync(): void {
     if (!this.on) return;
     const all = this.installed ?? [];
-    const may = new Map(all.filter((e) => e.allowed && e.st_key === null).map((e) => [e.id, e]));
+    // One with only a server part has nothing to run here.
+    const may = new Map(all.filter((e) => e.allowed && e.ui && e.st_key === null).map((e) => [e.id, e]));
     const st = all.filter((e) => e.allowed && e.st_key !== null);
     islands.sync(st);
     for (const [id, r] of [...this.running]) {

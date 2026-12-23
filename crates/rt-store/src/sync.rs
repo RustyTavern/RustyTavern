@@ -200,6 +200,16 @@ where
     })
 }
 
+/// Replaces the stored result of an op that was claimed with [`once`] before
+/// its work, which happens outside a transaction, was done.
+pub fn set_result(conn: &Connection, user_id: i64, op_id: &str, result: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE ops SET result = ?2 WHERE op_id = ?1",
+        params![format!("u{user_id}:{op_id}"), result],
+    )?;
+    Ok(())
+}
+
 /// The stored result of an op already applied, for work that has to
 /// happen outside the write transaction (such as a snapshot) and must not
 /// run twice on a retry.

@@ -29,7 +29,7 @@ Separate repositories were considered and rejected: a feature that crosses crate
 
 ## 1. Engine and server
 
-The engine asks the server for two things, through one trait:
+The engine asks the server for four things, through one trait:
 
 ```rust
 pub trait Host: Send + Sync + 'static {
@@ -37,6 +37,10 @@ pub trait Host: Send + Sync + 'static {
     fn target<'a>(&'a self, user: &'a User, c: &'a ConnectionView) -> BoxFuture<'a, Result<Target, JobError>>;
     /// Wakes the user's event streams after a committed write.
     fn notify(&self, user_id: i64);
+    /// Text that server extensions add to a prompt; one that fails is left out.
+    fn before_prompt(&self, ask: PromptAsk) -> BoxFuture<'_, Vec<ExtensionText>>;
+    /// A reply ended, and hooks may wait for that.
+    fn replied(&self);
 }
 ```
 

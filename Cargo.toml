@@ -8,7 +8,7 @@ exclude = ["crates/rt-servo-host"]
 [workspace.package]
 version = "0.2.1"
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.95"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/RustyTavern/RustyTavern"
 publish = false
@@ -55,6 +55,9 @@ tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync"] }
 tracing = "0.1"
 url = "2"
+# The long-term support line: security fixes for two years.
+wasmtime = { version = "48", default-features = false, features = ["async", "component-model", "cranelift", "parallel-compilation", "runtime", "std"] }
+wasmtime-wasi = { version = "48", default-features = false, features = ["p2"] }
 utoipa = "6"
 if-addrs = "0.16"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -69,3 +72,11 @@ todo = "warn"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# The WASM compiler. Without this, loading an extension in a debug build
+# takes seconds, and so does every test that runs one.
+[profile.dev.package.cranelift-codegen]
+opt-level = 2
+
+[profile.dev.package.regalloc2]
+opt-level = 2

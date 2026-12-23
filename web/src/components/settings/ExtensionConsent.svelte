@@ -2,7 +2,7 @@
 <!-- What an extension will be able to do, before it is turned on. -->
 <script lang="ts">
   import type { Extension } from '../../lib/api/types';
-  import { permissionText } from '../../lib/ext/permissions';
+  import { hostsOf, permissionText, readsContent } from '../../lib/ext/permissions';
   import { t } from '../../lib/i18n/index.svelte';
   import { trapFocus } from '../../lib/ui/focusTrap';
   import { modal } from '../../lib/ui/modal.svelte';
@@ -16,6 +16,7 @@
     onclose: () => void;
   }
   let { extension: e, busy, error, onagree, onclose }: Props = $props();
+  const hosts = $derived(hostsOf(e));
 </script>
 
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="ec-title" aria-describedby="ec-what" {@attach modal(onclose)}>
@@ -37,12 +38,13 @@
         {#if e.needs.length}
           <p>{t('extensions.consent.intro')}</p>
           <ul>
-            {#each e.needs as p (p)}<li>{permissionText(p)}</li>{/each}
+            {#each e.needs as p (p)}<li>{permissionText(p, e.needs)}</li>{/each}
           </ul>
         {:else}
           <p>{t('extensions.consent.nothing')}</p>
         {/if}
-        <p class="muted small">{t(e.st_key === null ? 'extensions.consent.offline' : 'extensions.consent.island')}</p>
+        {#if hosts.length && readsContent(e)}<p>{t('extensions.consent.sends', { hosts: hosts.join(', ') })}</p>{/if}
+        <p class="muted small">{e.st_key !== null ? t('extensions.consent.island') : hosts.length ? t('extensions.consent.hosts') : t('extensions.consent.offline')}</p>
       {/if}
     </div>
     {#if error}<p class="error small" role="alert">{error}</p>{/if}

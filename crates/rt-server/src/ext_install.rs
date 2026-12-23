@@ -9,6 +9,8 @@ use axum::Json;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use rt_store::users::{Role, User};
 use rt_store::{Durability, extensions as ext, sync};
 use serde::{Deserialize, Serialize};
@@ -22,7 +24,9 @@ use crate::ext_calls::not_in_safe_mode;
 use crate::settings::device;
 
 /// A module of the largest size, with room for JSON escapes.
-const MAX_INSTALL_BODY: usize = 3 * rt_ext::manifest::MAX_CODE_BYTES;
+/// The file for the server comes as base64.
+const MAX_INSTALL_BODY: usize =
+    3 * rt_ext::manifest::MAX_CODE_BYTES + rt_ext::manifest::MAX_SERVER_BYTES / 3 * 4 + 1024;
 
 /// This area's routes, for signed-in users.
 pub fn routes() -> axum::Router<AppState> {
@@ -112,8 +116,11 @@ pub struct InstallBody {
     pub op_id: String,
     /// `manifest.json`, parsed.
     pub manifest: Value,
-    /// The text of the file `main` names.
+    /// The text of the file `main` names; empty when it names none.
+    #[serde(default)]
     pub code: String,
+    /// The file `server` names, as base64.
+    pub server: Option<String>,
     /// The installed revision this replaces; 0 for a new extension.
     pub base_rev: i64,
 }
@@ -127,7 +134,15 @@ pub async fn install(
     Json(b): Json<InstallBody>,
 ) -> ApiResult<Json<Value>> {
     admin_only(&user)?;
-    let new = rt_ext::manifest::check(b.manifest, b.code)?;
+    let server = b
+        .server
+        .map(|text| STANDARD.decode(text))
+        .transpose()
+        .map_err(|e| ApiError::bad_request(format!("server is not base64: {e}")))?;
+    let new = rt_ext::manifest::check(b.manifest, b.code, server)?;
+    if let Some(wasm) = &new.server {
+        crate::ext_server::check(&state, wasm.clone()).await?;
+    }
     let uid = user.id;
     let target = format!("extension/{}/install", new.id);
     change(&state, uid, &headers, b.op_id, target, move |tx| {

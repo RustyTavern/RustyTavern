@@ -33,6 +33,17 @@ pub struct Extension {
     pub user_rev: i64,
     /// Whether it may run for this user, outside safe mode.
     pub allowed: bool,
+    /// Whether it has a part for the browser.
+    pub ui: bool,
+    /// Whether it has a part that runs in the server (EXT-02).
+    pub server: bool,
+    /// How often its scheduled work runs.
+    pub every_minutes: Option<i64>,
+    /// Its server part failed several times in a row and is not called for
+    /// this user until they start it again.
+    pub paused: bool,
+    /// The last thing that went wrong in its server part for this user.
+    pub problem: Option<ExtensionProblem>,
     /// For a SillyTavern extension: its own key in SillyTavern's data. It
     /// runs in an island.
     pub st_key: Option<String>,
@@ -141,6 +152,29 @@ pub struct StToolCallEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ExtensionProblem {
+    pub kind: ExtensionProblemKind,
+    /// `before-prompt`, `after-reply`, `import`, `schedule`, `route` or
+    /// `load`.
+    pub event: String,
+    /// The extension's own words or the runtime's; may be empty.
+    pub detail: String,
+    pub at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtensionProblemKind {
+    Timeout,
+    Memory,
+    Crashed,
+    Unusable,
+    BadAnswer,
+    Said,
+    Interrupted,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct ExtensionSource {
     /// The address of its manifest; `None` for one from the catalog.
     pub url: Option<String>,
@@ -226,9 +260,26 @@ pub struct InstallExtension {
     pub op_id: String,
     #[ts(type = "unknown")]
     pub manifest: Value,
+    /// The text of the file `main` names; empty when it names none.
     pub code: String,
+    /// The WASM component `server` names, as base64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub server: Option<String>,
     /// The installed revision this replaces; 0 for a new extension.
     pub base_rev: i64,
+}
+
+/// `POST /api/ext/{id}/server/{name}`; answers with what the extension says.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CallExtension {
+    pub op_id: String,
+    #[ts(type = "unknown")]
+    pub input: Value,
+    /// The chat the call is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub chat_id: Option<i64>,
 }
 
 /// `POST /api/extensions/{id}/enabled`
@@ -389,5 +440,5 @@ pub struct ExtDocsEvent {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; Extension, ExtensionSource, ExtensionUpdate, ExtensionOffer, UnusableExtension, ExtensionCatalog, ExtensionFrom, LookAtExtension, InstallExtensionOffer, StExtension, StExtensions, StStored, StChatData, StRole, StPlace, StPrompt, StPiece, StConnection, StToolCallEvent, InstallExtension, EnableExtension, TrustExtension, ExtensionCode, ExtUsage, SetExtValue, ExtDocContent, ExtDocChange, SetExtDocs, ExtDoc, ExtDocPage, ExtSearch, ExtHit, ExtStateEvent, ExtDocRef, ExtDocsEvent]
+    crate::typescript::decls![cfg; Extension, ExtensionProblem, ExtensionProblemKind, CallExtension, ExtensionSource, ExtensionUpdate, ExtensionOffer, UnusableExtension, ExtensionCatalog, ExtensionFrom, LookAtExtension, InstallExtensionOffer, StExtension, StExtensions, StStored, StChatData, StRole, StPlace, StPrompt, StPiece, StConnection, StToolCallEvent, InstallExtension, EnableExtension, TrustExtension, ExtensionCode, ExtUsage, SetExtValue, ExtDocContent, ExtDocChange, SetExtDocs, ExtDoc, ExtDocPage, ExtSearch, ExtHit, ExtStateEvent, ExtDocRef, ExtDocsEvent]
 }

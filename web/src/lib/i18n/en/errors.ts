@@ -57,6 +57,14 @@ const server = {
     default: 'Could not find {name}: {reason}. Check the address and your network.',
     noAddress: '{name} did not resolve to any IP address. Check the address.',
   },
+  extensionFailed: {
+    default: '{extension} stopped working on this request. Settings, Extensions says why.',
+    said: '{extension}: {reason}',
+    timeout: '{extension} did not answer in time ({reason}), so it was stopped.',
+    memory: '{extension} was stopped because it used more than {reason} of memory.',
+    busy: '{extension} is waiting for other extensions. Try again in a moment.',
+    sentTwice: '{extension} already got this request, and its answer is not known. Reload to see whether it worked.',
+  },
   extensionDownload: {
     default: 'Could not get the extension from {site}: {reason}.',
     catalog: 'Could not load the extension catalog from {site}: {reason}. Try again later.',
@@ -67,6 +75,7 @@ const server = {
     notGranted: '{extension} does not have the permission {permission}, so this was refused.',
     tooManyJobs: '{extension} already has {max} model requests waiting. Try again when one is done, or stop one in the queue.',
     safeMode: 'Extensions are off in safe mode. An admin can turn safe mode off in Settings.',
+    paused: '{extension} is paused because it kept failing. Start it again in Settings, Extensions.',
   },
   inboxFull: 'Your inbox already has {max} cards waiting. Try again when some are imported.',
   inboxTokenInvalid: 'This inbox token is not valid. Copy the current one from Library, Inbox.',

@@ -26,6 +26,7 @@ pub mod export;
 pub mod ext_calls;
 pub mod ext_catalog;
 pub mod ext_install;
+pub mod ext_server;
 pub mod extensions;
 pub mod generate;
 pub mod images;
@@ -72,6 +73,21 @@ pub use events::EventHub;
 /// Header a client sets to name its device, recorded with each op.
 pub const DEVICE_HEADER: &str = "x-rt-device";
 
+/// Starts background work early, before its timer does.
+#[derive(Debug, Default)]
+pub struct Wakes {
+    /// The inbox importer, when a card is queued.
+    pub inbox: tokio::sync::Notify,
+    /// The search-by-meaning indexer, when someone turns it on.
+    pub search: tokio::sync::Notify,
+    /// The PNG folder writer, when someone starts it.
+    pub card_folder: tokio::sync::Notify,
+    /// The workers that run waiting hooks of extensions.
+    pub wasm: tokio::sync::Notify,
+}
+
+/// Copied many times for each request, so every field here adds to what a
+/// request allocates (`rt-perf`). Keep a new one behind an `Arc` it shares.
 #[derive(Clone)]
 pub struct AppState {
     pub store: Store,
@@ -89,21 +105,19 @@ pub struct AppState {
     pub st_source: std::sync::Arc<str>,
     /// Connections to MCP servers (EXT-04).
     pub mcp: std::sync::Arc<rt_ext::mcp::Hub>,
+    /// Runs the server parts of extensions (EXT-02); `None` when this
+    /// computer cannot.
+    pub wasm: Option<std::sync::Arc<rt_ext::wasm::Runner>>,
     /// The extension catalog (EXT-06).
     pub catalog: std::sync::Arc<ext_catalog::Catalog>,
     /// Card sites (Botbooru, Chub, RisuRealm), shared so pacing is global.
     pub fetcher: std::sync::Arc<rt_library::Fetcher>,
     pub sites: std::sync::Arc<rt_library::sites::Sites>,
-    /// Wakes the inbox importer when a card is queued.
-    pub inbox_wake: std::sync::Arc<tokio::sync::Notify>,
-    /// Starts the search-by-meaning indexer early, when someone turns it on.
-    pub search_wake: std::sync::Arc<tokio::sync::Notify>,
+    pub wake: std::sync::Arc<Wakes>,
     /// The embedding model, loaded (and downloaded) on first use.
     pub embedder: std::sync::Arc<embed::Embedder>,
     /// Why each account's PNG folder is behind, if something is wrong.
     pub card_folder: std::sync::Arc<card_folder::Problems>,
-    /// Wakes the PNG folder writer when someone starts it.
-    pub card_folder_wake: std::sync::Arc<tokio::sync::Notify>,
     /// Copies offered to other servers, and the ones coming in.
     pub copies: std::sync::Arc<copy::Copies>,
     /// Whether this start is in safe mode (SYS-11).
@@ -129,6 +143,7 @@ impl AppState {
                 calls: st_calls.clone(),
             }));
         AppState {
+            wasm: ext_server::runner(&store, &events),
             store,
             auth,
             transport: Transport::default(),
@@ -142,11 +157,9 @@ impl AppState {
             catalog: std::sync::Arc::new(ext_catalog::Catalog::from_env()),
             fetcher: Default::default(),
             sites: Default::default(),
-            inbox_wake: Default::default(),
-            search_wake: Default::default(),
+            wake: Default::default(),
             embedder: std::sync::Arc::new(embed::Embedder::from_env()),
             card_folder: Default::default(),
-            card_folder_wake: Default::default(),
             copies: Default::default(),
             safe: Default::default(),
             listen: None,
@@ -245,6 +258,7 @@ pub fn router(state: AppState) -> Router {
         .merge(ext_calls::routes())
         .merge(ext_catalog::routes())
         .merge(ext_install::routes())
+        .merge(ext_server::routes())
         .merge(extensions::routes())
         .merge(generate::routes())
         .merge(images::routes())

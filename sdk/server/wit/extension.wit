@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+/// What a RustyTavern server extension can call and has to export. Before
+/// 1.0 a minor version may break extensions. The guide is docs/extensions.md.
+package rustytavern:extension@0.1.0;
+
+interface host {
+  /// Why a call was refused or did not work. `code` is for programs, such as
+  /// `not-granted`, `conflict`, `not-found` or `network`; `message` is for
+  /// people.
+  record failure {
+    code: string,
+    message: string,
+  }
+
+  /// Writes a line to the server's log, with the extension's name.
+  log: func(text: string);
+
+  // ---- storage: needs `storage` ----
+
+  /// A stored value, as JSON text. The UI part of the extension shares it.
+  record entry {
+    key: string,
+    value: string,
+    rev: s64,
+  }
+
+  /// Every value whose key starts with `prefix`; all of them when empty.
+  values: func(prefix: string) -> result<list<entry>, failure>;
+
+  /// Saves JSON text under a key, or removes the key with none. `base-rev`
+  /// is the revision that was read, 0 for a new key; the call fails with
+  /// `conflict` when the value changed since. Returns the new revision.
+  set-value: func(key: string, value: option<string>, base-rev: s64, expires-in-seconds: option<s64>) -> result<s64, failure>;
+
+  // ---- the chat this call is about ----
+
+  record message {
+    id: s64,
+    rev: s64,
+    /// `user`, `character`, `narrator` or `system`.
+    author: string,
+    name: string,
+    text: string,
+    /// Left out of prompts.
+    hidden: bool,
+  }
+
+  record history-page {
+    /// Oldest first.
+    messages: list<message>,
+    /// Pass as `before` for older messages.
+    older: option<s64>,
+  }
+
+  /// The messages of the branch shown, at most 200 at a time. Needs
+  /// `chat:read`. Fails with `no-chat` when the call is about no chat.
+  history: func(before: option<s64>, limit: u32) -> result<history-page, failure>;
+
+  /// Replaces a message's text; the old text stays in its versions. Needs
+  /// `chat:write`. Refused while a prompt is being built.
+  edit-message: func(id: s64, base-rev: s64, text: string) -> result<_, failure>;
+
+  // ---- characters: needs `characters:read` ----
+
+  /// The character's card, as the JSON of the card format.
+  character: func(id: s64) -> result<string, failure>;
+
+  // ---- the network: needs `net:<host>` for the address ----
+
+  record request {
+    method: string,
+    /// `https://`, or `http://` for an address on the local network that an
+    /// admin approved.
+    url: string,
+    headers: list<tuple<string, string>>,
+    body: option<list<u8>>,
+  }
+
+  record response {
+    status: u16,
+    headers: list<tuple<string, string>>,
+    body: list<u8>,
+  }
+
+  /// Sends one request. Redirects are not followed. The request and the
+  /// answer can be at most 4 MB each.
+  fetch: func(request: request) -> result<response, failure>;
+}
+
+world extension {
+  import host;
+  use host.{failure};
+
+  /// Called for every hook and route, each time in a new instance: nothing
+  /// in memory stays between two calls. `event` is `before-prompt`,
+  /// `after-reply`, `import`, `schedule` or `route`; `input` and the answer
+  /// are JSON text, described in docs/extensions.md. Ignore fields you do
+  /// not know: later versions add some.
+  export handle: func(event: string, input: string) -> result<string, failure>;
+}

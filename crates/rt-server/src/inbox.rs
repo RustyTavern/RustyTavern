@@ -189,7 +189,7 @@ pub async fn add(
             .with_details(json!({ "max": inbox::MAX_QUEUED }))
         })?;
     if item.status == "queued" {
-        state.inbox_wake.notify_one();
+        state.wake.inbox.notify_one();
     }
     Ok(Json(
         serde_json::to_value(item).map_err(ApiError::internal)?,
@@ -313,7 +313,7 @@ pub fn spawn_importer(state: AppState) -> tokio::task::JoinHandle<()> {
             drain(&state).await;
             let _ = tokio::time::timeout(
                 std::time::Duration::from_secs(60),
-                state.inbox_wake.notified(),
+                state.wake.inbox.notified(),
             )
             .await;
         }

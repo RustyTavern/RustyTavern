@@ -651,6 +651,17 @@ fn extensions_parse() {
         missing: vec!["storage".into()],
         user_rev: 4,
         allowed: false,
+        ui: false,
+        server: true,
+        server_hash: Some("cd".into()),
+        every_minutes: Some(60),
+        paused: true,
+        problem: Some(rt_store::server_extensions::Problem {
+            kind: rt_store::server_extensions::ProblemKind::BadAnswer,
+            event: "route".into(),
+            detail: "x".into(),
+            at: 5,
+        }),
         st_key: Some("dice".into()),
         source: Some(rt_store::extension_sources::SourceView {
             url: None,
@@ -668,4 +679,6 @@ fn extensions_parse() {
     let update = client.source.unwrap().update.unwrap();
     assert_eq!(update.adds, ["chat:read"]);
     assert_eq!((client.rev, client.user_rev), (3, 4));
+    let problem = client.problem.unwrap();
+    assert_eq!(problem.kind, api::ExtensionProblemKind::BadAnswer);
 }

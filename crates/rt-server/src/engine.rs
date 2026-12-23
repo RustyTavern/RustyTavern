@@ -8,7 +8,7 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use futures_util::future::BoxFuture;
 use rt_engine::tools::{Asks, Offer, ToolOutcome, ToolUse, Tools};
-use rt_engine::{Engine, Host, JobError};
+use rt_engine::{Engine, ExtensionText, Host, JobError, PromptAsk};
 use rt_ext::tools::{Caller, Outcome, Permission};
 use rt_gen::Target;
 use rt_store::connections::ConnectionView;
@@ -43,6 +43,14 @@ impl Host for ServerHost {
 
     fn notify(&self, user_id: i64) {
         self.0.events.notify(user_id);
+    }
+
+    fn before_prompt(&self, ask: PromptAsk) -> BoxFuture<'_, Vec<ExtensionText>> {
+        Box::pin(crate::ext_server::before_prompt(&self.0, ask))
+    }
+
+    fn replied(&self) {
+        self.0.wake.wasm.notify_one();
     }
 }
 

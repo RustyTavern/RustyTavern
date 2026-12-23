@@ -28,6 +28,8 @@ async fn island(g: &Gen, id: &'static str) -> String {
                 author: String::new(),
                 needs: pinned.needs.iter().map(|n| n.to_string()).collect(),
                 code: String::new(),
+                server: None,
+                every_minutes: None,
                 st: Some(StFiles {
                     key: pinned.key.into(),
                     files: vec![

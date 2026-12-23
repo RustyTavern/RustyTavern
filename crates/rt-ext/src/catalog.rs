@@ -85,7 +85,7 @@ impl Package {
                 self.about.main
             )));
         };
-        manifest::with_code(self.about, code)
+        manifest::with_code(self.about, code, None)
     }
 
     /// What this offers someone who has `installed`. The same version with
@@ -169,9 +169,23 @@ pub fn read_index(base: &Url, bytes: &[u8]) -> std::result::Result<Vec<Entry>, S
     Ok(entries)
 }
 
+/// Checks a manifest whose files are downloaded. Only the module is: one with
+/// a part for the server comes from its folder.
+pub fn about_download(manifest: Value) -> Result<About> {
+    let about = manifest::about(manifest)?;
+    if about.server.is_some() {
+        return Err(StoreError::Invalid(format!(
+            "{} has a part that runs on the server, so download its folder and choose Install \
+             from a folder",
+            about.name
+        )));
+    }
+    Ok(about)
+}
+
 fn read_entry(base: &Url, raw: Value) -> std::result::Result<(Package, Option<Url>), String> {
     let raw: RawEntry = serde_json::from_value(raw).map_err(|e| e.to_string())?;
-    let about = manifest::about(raw.manifest).map_err(|e| e.user_message())?;
+    let about = about_download(raw.manifest).map_err(|e| e.user_message())?;
     let module = base
         .join(&raw.module)
         .map_err(|e| format!("its module address is not valid ({e})"))?;
@@ -321,6 +335,15 @@ mod tests {
                 assert_eq!(manifest::about(manifest).unwrap(), p.about, "{}", e.id);
             }
         }
+    }
+
+    #[test]
+    fn one_with_a_server_part_says_how_to_install_it() {
+        let mut clock = entry("clock", json!({}));
+        clock["manifest"]["sdk"] = json!("^0.1.1");
+        clock["manifest"]["server"] = json!({"file": "server.wasm"});
+        let why = index(json!([clock])).remove(0).package.unwrap_err();
+        assert!(why.contains("Install from a folder"), "{why}");
     }
 
     #[test]

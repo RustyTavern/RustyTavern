@@ -148,6 +148,8 @@ async fn accounts_never_see_each_others_data() {
                 author: String::new(),
                 needs: vec!["storage".into()],
                 code: "export default () => {};".into(),
+                server: None,
+                every_minutes: None,
                 st: None,
             };
             rt_store::extensions::install(c, 1, &new, 0)

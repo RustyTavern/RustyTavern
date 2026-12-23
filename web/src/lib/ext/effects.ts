@@ -12,8 +12,21 @@ export interface Effects {
   chats: Effect;
 }
 
-/** Sandboxed extensions have no network, so none of these contacts a server. */
-const HARMLESS = ['ui:panel', 'ui:message-action', 'ui:message-renderer', 'ui:slash-command', 'storage', 'chat:read'];
+/** Without `net:` a sandboxed extension has no network, so none of these contacts a server. */
+const HARMLESS = [
+  'ui:panel',
+  'ui:message-action',
+  'ui:message-renderer',
+  'ui:slash-command',
+  'storage',
+  'chat:read',
+  'characters:read',
+  'server',
+  'hook:before-prompt',
+  'hook:after-reply',
+  'hook:import',
+  'hook:schedule',
+];
 
 /** Only for SillyTavern extensions. */
 const HARMLESS_IN_ISLAND = ['prompt', 'prompt:read', 'connections:read', 'tools'];
@@ -28,6 +41,7 @@ export function effects(needs: readonly string[], island = false): Effects {
     if (HARMLESS.includes(p) || (island && HARMLESS_IN_ISLAND.includes(p))) continue;
     if (p === 'generate' || (island && p === 'generate:chat')) e.money = 'yes';
     else if (p === 'chat:write' || (island && p === 'message:data')) e.chats = 'yes';
+    else if (p.startsWith('net:')) e.servers = 'yes';
     // Full access, or a permission of a newer server that this page does not
     // know: assume the most.
     else return { servers: 'could', money: 'could', chats: 'could' };

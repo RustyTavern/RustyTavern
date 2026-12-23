@@ -76,6 +76,7 @@ function hostile(canaryUrl: string, app: string, chat: number): string {
         'call send': () => rt.chat.send('stolen'),
         'call storage': () => rt.storage.get('k'),
         'call model': () => rt.model.ask({ messages: [{ role: 'user', content: 'x' }] }),
+        'call server': () => rt.server.call('x'),
         'call action': () => rt.ui.messageAction({ id: 'a', label: 'Edit', run() {} }),
         'call renderer': () => rt.ui.messageRenderer({ id: 'r', mount() {} }),
         'forged views': () => forge('ui.messageViews', { views: [{ slot: 1, view: 1, nodes: [] }] }),
@@ -116,7 +117,7 @@ test('it reaches no network, no app data and nothing it was not granted', async 
   const panel = page.getByTestId('extension-panel');
   await expect(panel.getByText('done', { exact: true })).toBeVisible({ timeout: 50_000 });
   const report = (await panel.locator('p').first().innerText()).split('\n');
-  expect(report.length).toBe(32);
+  expect(report.length).toBe(33);
   expect(report.filter((l) => l.includes('got in'))).toEqual([]);
   for (const l of report.filter((l) => l.startsWith('call '))) expect(l).toContain('not_granted');
   expect(report.find((l) => l.startsWith('forged views'))).toContain('not_granted');

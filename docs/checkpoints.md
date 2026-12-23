@@ -121,6 +121,10 @@ The spike in `spikes/extension-sandbox/` ran Chromium, WebKitGTK and Servo on Li
 - [ ] Message renderers in the same places (0.4): install `sdk/ui/examples/message-marks`, open a long chat and flick through it with a finger. Pass when every message on screen gets its word count and the chat neither jumps nor stops mid-flick.
 - [ ] Safari or WKWebView (macOS or iPhone): `node spikes/extension-sandbox/run.mjs url`, open the printed address in Safari on the same machine; the run ends by itself.
 
+## Server extensions (0.4)
+
+- [ ] On Windows, macOS and the Android app: install the folder `sdk/server/examples/story-clock` from Settings, Extensions, turn it on, and send a message. Pass when the prompt inspector shows "It is 08:00 in the story." and the panel "Story clock" in the chat menu shows 08:10 after the reply.
+
 ## Tool calling (0.3)
 
 Settings, Tools: set Roll dice to **Ask first**. In a chat, write "Roll 2d6 for me with your tool."

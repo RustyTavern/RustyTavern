@@ -16,12 +16,14 @@ export type Activate = (rt: RustyTavern) => void | Promise<void>;
 
 export interface RustyTavern {
   readonly extension: { readonly id: string; readonly version: string };
-  /** The SDK version of this RustyTavern, such as `0.1.0`. */
+  /** The SDK version of this RustyTavern, such as `0.1.1`. */
   readonly sdk: string;
   readonly ui: Ui;
   /** Needs `storage`. */
   readonly storage: Storage;
   readonly chat: ChatApi;
+  /** For an extension with a part that runs in the server. */
+  readonly server: ServerPart;
   /** Needs `generate`. */
   readonly model: ModelApi;
 }
@@ -240,6 +242,20 @@ export interface ChatMessage {
   hidden: boolean;
   /** Still being written. */
   writing: boolean;
+}
+
+// ---- its server part -------------------------------------------------------
+
+export interface ServerPart {
+  /**
+   * Calls the extension's own server part with the event `route` and returns
+   * its answer. Rejects with `extension_failed`, and the message the server
+   * part gave when it refused. With `chat:read` the open chat goes along
+   * unless `chatId` names another one on screen. It gets 30 seconds.
+   *
+   * `name` is lowercase letters, digits and `-`.
+   */
+  call(name: string, input?: Json, options?: { chatId?: number }): Promise<any>;
 }
 
 // ---- the model -------------------------------------------------------------

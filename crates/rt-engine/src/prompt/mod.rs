@@ -7,6 +7,7 @@
 //! of [`prepare`].
 
 mod card;
+mod extension;
 mod history;
 mod images;
 mod instruction;
@@ -71,7 +72,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     let part = crate::text::Asked::of(&g.request).and_then(|a| a.read);
     let chat_id = g.chat()?;
     let (
-        (conn_view, user, speaker, scripts),
+        (conn_view, user, speaker, scripts, ask),
         (mut history, mut summary, persona, books, members, vars, reply, st),
     ) = engine
         .store
@@ -103,7 +104,8 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
                 },
             );
             let scripts = crate::scripts::load(c, cx.g.user_id, cx.speaker.id)?;
-            Ok(((conn_view, user, cx.speaker, scripts), parts))
+            let ask = extension::ask(&cx);
+            Ok(((conn_view, user, cx.speaker, scripts, ask), parts))
         })
         .await?;
     if let Some(from) = part.and_then(|p| p.from) {
@@ -120,6 +122,12 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         engine.tools.offered(g.user_id, chat_id).await?
     } else {
         Vec::new()
+    };
+
+    // Outside the read above: they can take seconds.
+    let added = match ask {
+        Some(ask) => engine.host.before_prompt(ask).await,
+        None => Vec::new(),
     };
 
     let req = &g.request;
@@ -163,6 +171,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     reply::add(reply, &cx, &mut input);
     let history = history::add(history, &mut summary, &cx, &mut input);
     note::add(&cx, &mut input);
+    extension::add(added, &mut input);
     revise::add(&cx, &mut input);
     instruction::add(&cx, &mut input);
     text::add(&cx, &mut input)?;

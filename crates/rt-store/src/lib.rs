@@ -44,6 +44,7 @@ pub mod outbox;
 pub mod personas;
 pub mod presence;
 pub mod search;
+pub mod server_extensions;
 pub mod server_settings;
 pub mod settings;
 pub mod settings_snapshots;
@@ -67,6 +68,7 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use tokio::sync::{Semaphore, oneshot};
 
 pub use error::{INTERNAL_MESSAGE, Refusal, Result, StoreError};
+pub use migrate::now_secs;
 pub use rusqlite;
 
 pub const DB_FILE: &str = "rustytavern.db";

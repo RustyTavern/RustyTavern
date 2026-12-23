@@ -296,7 +296,7 @@ pub fn spawn_indexer(state: AppState) -> tokio::task::JoinHandle<()> {
         loop {
             tokio::select! {
                 _ = tokio::time::sleep(std::time::Duration::from_secs(wait)) => {}
-                _ = state.search_wake.notified() => {}
+                _ = state.wake.search.notified() => {}
             }
             let n = index_once(&state, 256).await;
             wait = if n > 0 { 2 } else { 60 };

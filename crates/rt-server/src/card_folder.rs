@@ -660,7 +660,7 @@ pub fn spawn_writer(state: AppState) -> tokio::task::JoinHandle<()> {
             let wait = if pass.failed { RETRY } else { TICK };
             tokio::select! {
                 () = tokio::time::sleep(wait) => {}
-                () = state.card_folder_wake.notified() => {}
+                () = state.wake.card_folder.notified() => {}
             }
         }
     })
@@ -847,7 +847,7 @@ pub async fn start(
         .await?;
     if !outcome.replayed {
         state.card_folder.set(uid, None);
-        state.card_folder_wake.notify_one();
+        state.wake.card_folder.notify_one();
         state.events.notify(uid);
     }
     read_status(state, user).await

@@ -67,7 +67,7 @@
           {#if o.needs.length}
             <div class="small">
               <span class="muted">{t('extensions.needs')}</span>
-              <ul>{#each o.needs as p (p)}<li>{permissionText(p)}</li>{/each}</ul>
+              <ul>{#each o.needs as p (p)}<li>{permissionText(p, o.needs)}</li>{/each}</ul>
             </div>
           {/if}
         </li>

@@ -4,7 +4,7 @@
 
 export type Scope = string;
 
-export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "copy_code_invalid" | "copy_unreachable" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "extension_download" | "extension_refused" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "mcp_failed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "storage_full" | "unavailable";
+export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "copy_code_invalid" | "copy_unreachable" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "extension_download" | "extension_refused" | "extension_failed" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "mcp_failed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "storage_full" | "unavailable";
 
 export type Outcome = "not_applied" | "may_have_run";
 
@@ -549,6 +549,27 @@ user_rev: number,
  */
 allowed: boolean, 
 /**
+ * Whether it has a part for the browser.
+ */
+ui: boolean, 
+/**
+ * Whether it has a part that runs in the server (EXT-02).
+ */
+server: boolean, 
+/**
+ * How often its scheduled work runs.
+ */
+every_minutes: number | null, 
+/**
+ * Its server part failed several times in a row and is not called for
+ * this user until they start it again.
+ */
+paused: boolean, 
+/**
+ * The last thing that went wrong in its server part for this user.
+ */
+problem: ExtensionProblem | null, 
+/**
  * For a SillyTavern extension: its own key in SillyTavern's data. It
  * runs in an island.
  */
@@ -558,6 +579,25 @@ st_key: string | null,
  * from files.
  */
 source: ExtensionSource | null, };
+
+export type ExtensionProblem = { kind: ExtensionProblemKind, 
+/**
+ * `before-prompt`, `after-reply`, `import`, `schedule`, `route` or
+ * `load`.
+ */
+event: string, 
+/**
+ * The extension's own words or the runtime's; may be empty.
+ */
+detail: string, at: number, };
+
+export type ExtensionProblemKind = "timeout" | "memory" | "crashed" | "unusable" | "bad_answer" | "said" | "interrupted";
+
+export type CallExtension = { op_id: string, input: unknown, 
+/**
+ * The chat the call is about.
+ */
+chat_id?: number, };
 
 export type ExtensionSource = { 
 /**
@@ -667,7 +707,15 @@ export type StConnection = { id: number, name: string, kind: string, };
 
 export type StToolCallEvent = { extension: string, call: string, };
 
-export type InstallExtension = { op_id: string, manifest: unknown, code: string, 
+export type InstallExtension = { op_id: string, manifest: unknown, 
+/**
+ * The text of the file `main` names; empty when it names none.
+ */
+code: string, 
+/**
+ * The WASM component `server` names, as base64.
+ */
+server?: string, 
 /**
  * The installed revision this replaces; 0 for a new extension.
  */
