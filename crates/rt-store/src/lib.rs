@@ -43,6 +43,7 @@ pub mod ops;
 pub mod outbox;
 pub mod personas;
 pub mod presence;
+pub mod remote_media;
 pub mod search;
 pub mod server_extensions;
 pub mod server_settings;

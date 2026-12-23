@@ -127,6 +127,8 @@ a { color: var(--accent); }
 .md pre code { background: none; padding: 0; }
 .md blockquote { margin: 0 0 0.6em; padding-left: 10px; border-left: 3px solid var(--border); color: var(--muted); }
 .md ul, .md ol { margin: 0 0 0.6em; padding-left: 1.4em; }
+.md .media img, .md .media video { display: block; max-width: 100%; max-height: 70vh; border-radius: var(--radius-md); }
+.md .media:not(.ask, .failed) .media-link, .md .media.failed :is(img, video) { display: none; }
 .md table { border-collapse: collapse; margin-bottom: 0.6em; }
 .md th, .md td { border: 1px solid var(--border); padding: 3px 8px; }
 

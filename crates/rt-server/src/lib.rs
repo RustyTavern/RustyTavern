@@ -37,6 +37,7 @@ pub mod interop;
 pub mod jsonl;
 pub mod logging;
 pub mod mcp;
+pub mod media;
 pub mod net;
 pub mod openapi;
 pub mod review;
@@ -268,6 +269,7 @@ pub fn router(state: AppState) -> Router {
         .merge(inspector::routes())
         .merge(jsonl::routes())
         .merge(mcp::routes())
+        .merge(media::routes())
         .merge(net::routes())
         .merge(openapi::routes())
         .merge(review::routes())

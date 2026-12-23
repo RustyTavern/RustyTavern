@@ -13,14 +13,14 @@
 // block renders on its own. While a reply streams, only its last block
 // changes, so only that block is parsed and redrawn again; everything above
 // it stays as it was. Raw HTML in messages is shown as text, never run.
+// The exceptions are <img> and <video>: their address, description and
+// width are read out of the text and a tag of our own is built from them.
 
-import MarkdownIt, { type StateCore, type Token } from 'markdown-it';
+import MarkdownIt, { type StateCore, type StateInline, type Token } from 'markdown-it';
+import { t as msg } from '../i18n/index.svelte';
+import { inlinePicture, mediaKind, mediaLink, type MediaTag, parseTag } from './media';
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true, typographer: false });
-// Remote images in a message would load from any server the text names,
-// which tells that server you read it. Shown as links instead.
-md.disable('image');
-
 const defaultLink =
   md.renderer.rules.link_open ?? ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
 md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
@@ -29,6 +29,80 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   t.attrSet('rel', 'noopener noreferrer nofollow');
   return defaultLink(tokens, idx, options, env, self);
 };
+
+// ---- images and videos ------------------------------------------------------
+
+/** `<img ...>` and `<video ...>...</video>`, as one token each. */
+function mediaTag(state: StateInline, silent: boolean): boolean {
+  if (state.src[state.pos] !== '<') return false;
+  const tag = parseTag(state.src.slice(state.pos, state.posMax), md.utils.unescapeAll);
+  if (!tag) return false;
+  if (!silent) {
+    const t = state.push('media', tag.kind, 0);
+    t.content = tag.raw;
+    t.meta = { ...tag };
+  }
+  state.pos += tag.raw.length;
+  return true;
+}
+md.inline.ruler.before('autolink', 'media_tag', mediaTag);
+
+md.renderer.rules.media = (tokens, idx, _options, env) => {
+  const { kind, src, alt, width } = tokens[idx]!.meta as unknown as MediaTag;
+  return showMedia(kind, src, alt, width, inLink(tokens, idx), env as Env);
+};
+md.renderer.rules.image = (tokens, idx, options, env, self) => {
+  const t = tokens[idx]!;
+  const src = String(t.attrGet('src') ?? '');
+  const alt = self.renderInlineAsText(t.children ?? [], options, env);
+  return showMedia(mediaKind(src), src, alt, '', inLink(tokens, idx), env as Env);
+};
+
+/** Whether a token sits in a link, which must not hold another one. */
+function inLink(tokens: Token[], idx: number): boolean {
+  for (let i = idx - 1; i >= 0; i--) {
+    if (tokens[i]!.type === 'link_open') return true;
+    if (tokens[i]!.type === 'link_close') return false;
+  }
+  return false;
+}
+
+/**
+ * The picture or player, once the user allowed its site; a button that
+ * allows it until then. A remote file is never loaded from its own
+ * address: that would tell the site about every device someone reads on.
+ * The server fetches and keeps it (`/api/media`).
+ */
+function showMedia(kind: 'img' | 'video', src: string, alt: string, width: string, nested: boolean, env: Env): string {
+  const e = md.utils.escapeHtml;
+  const size = width ? ` width="${e(width)}"` : '';
+  if (kind === 'img' && inlinePicture(src)) return `<span class="media"><img src="${e(src)}" alt="${e(alt)}"${size}></span>`;
+  const link = (text: string, href = src) =>
+    nested || !href || !md.validateLink(href)
+      ? `<span class="media-link">${e(text)}</span>`
+      : `<a class="media-link" href="${e(href)}" target="_blank" rel="noopener noreferrer nofollow">${e(text)}</a>`;
+  const at = mediaLink(src);
+  if (!at) return link(alt || src);
+  if (!env.allowed?.(at.key)) {
+    const name = alt || decodeName(at.url);
+    return `<span class="media ask"><button type="button" data-media-site="${e(at.key)}" title="${e(msg('chat.media.how'))}">${e(msg('chat.media.show', { site: at.site }))}</button> ${link(name, at.url)}</span>`;
+  }
+  const from = e(`/api/media?url=${encodeURIComponent(at.url)}`);
+  const failed = link(msg('chat.media.failed', { site: at.site }), at.url);
+  return kind === 'video'
+    ? `<span class="media"><video src="${from}" controls playsinline preload="metadata" aria-label="${e(alt || msg('chat.media.video'))}"${size}></video>${failed}</span>`
+    : `<span class="media"><img src="${from}" alt="${e(alt)}" loading="lazy"${size}>${failed}</span>`;
+}
+
+/** The file name in an address, to tell links apart. */
+function decodeName(url: string): string {
+  const last = new URL(url).pathname.split('/').pop() ?? '';
+  try {
+    return decodeURIComponent(last) || url;
+  } catch {
+    return last;
+  }
+}
 
 // ---- dialogue ---------------------------------------------------------------
 
@@ -154,6 +228,8 @@ function keepPieces(state: StateCore): void {
 
 interface Env {
   source?: boolean;
+  /** Whether the user allowed a site, by its setting key. */
+  allowed?: (key: string) => boolean;
 }
 
 md.core.ruler.before('text_join', 'dialogue_quotes', dialogue);
@@ -161,9 +237,12 @@ md.core.ruler.after('dialogue_quotes', 'keep_pieces', keepPieces);
 
 // ---- posted messages --------------------------------------------------------
 
-/** Renders one block, or a whole message: the posted look. */
-export function renderBlock(src: string): string {
-  return md.render(src);
+/**
+ * Renders one block, or a whole message: the posted look. `allowed` says
+ * which sites' images and videos show (`media.ts`); without it, none do.
+ */
+export function renderBlock(src: string, allowed?: (key: string) => boolean): string {
+  return md.render(src, { allowed } satisfies Env);
 }
 
 export function renderInline(src: string): string {
@@ -377,6 +456,23 @@ function inlineSource(src: string, content: string, pos: number[], pieces: Piece
         html += '</code>';
         break;
       }
+      case 'image': {
+        // `![label](address)`: the label reads as a link, the rest as markers.
+        if (!(ok = expect(`![${p.content}]`))) break;
+        const label = c + 2 + p.content.length;
+        const end = linkTail(content, label);
+        if (!(ok = end >= 0)) break;
+        html += '<a>';
+        take(c + 2, true);
+        take(label);
+        take(end, true);
+        html += '</a>';
+        break;
+      }
+      case 'media':
+        if (!(ok = expect(p.content))) break;
+        take(c + p.content.length, true);
+        break;
       case 'dq_open':
         html += openTag(p);
         stack.push('q');

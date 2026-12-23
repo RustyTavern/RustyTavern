@@ -91,7 +91,8 @@ pub enum ErrorCode {
     PairCodeInvalid,
     PairCodeUsed,
     ProxyUntrusted,
-    /// A card download failed. `site`, `reason`.
+    /// A card download failed. `site`, `reason`; `variant` `media` when it
+    /// was an image or video in a message.
     SourceFailed,
     /// The source sends something that is not a card. `reason`.
     SourceNotACard,

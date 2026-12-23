@@ -169,6 +169,11 @@ Settings, Tools: set Ask you questions to **On**. In a chat, write "Ask me with 
 - [ ] Lock the phone while it waits, then answer from the desktop. The reply goes on and uses the answer.
 - [ ] Over a few normal messages the model does not ask more than you like.
 
+## Images and videos in messages (0.4)
+
+- [ ] Open a card whose greeting has images and one with a video. Allow the site: both show, in the browser, the Servo window and on the phone.
+- [ ] On the phone, the video plays and can be moved to a later point.
+
 ## File drop in the Servo window
 
 - [ ] In the Servo window, dragging two PNGs from Explorer onto an open chat attaches both. With two chats side by side, they land in the one under the pointer.

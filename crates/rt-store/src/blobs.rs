@@ -8,7 +8,7 @@
 
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -142,6 +142,27 @@ impl BlobStore {
         match fs::read(&path) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(e) if e.kind() == ErrorKind::NotFound => self.get_archived(hash),
+            Err(source) => Err(io(&path, source)),
+        }
+    }
+
+    /// Up to `len` bytes of a blob from `start` on, without reading the rest
+    /// of the file. `Ok(None)` when it is not stored.
+    pub fn get_range(&self, hash: &BlobHash, start: u64, len: usize) -> Result<Option<Vec<u8>>> {
+        let path = self.path(hash);
+        let read = || -> std::io::Result<Vec<u8>> {
+            let mut f = File::open(&path)?;
+            f.seek(SeekFrom::Start(start))?;
+            let mut out = Vec::new();
+            f.take(len as u64).read_to_end(&mut out)?;
+            Ok(out)
+        };
+        match read() {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(self.get_archived(hash)?.map(|b| {
+                let from = usize::try_from(start).unwrap_or(usize::MAX).min(b.len());
+                b[from..b.len().min(from.saturating_add(len))].to_vec()
+            })),
             Err(source) => Err(io(&path, source)),
         }
     }
@@ -376,6 +397,23 @@ mod tests {
         let put = store.put(b"original").unwrap();
         fs::write(store.path(&put.hash), b"tampered").unwrap();
         assert_eq!(store.get_verified(&put.hash).unwrap(), None);
+    }
+
+    #[test]
+    fn ranges_read_the_same_bytes_from_a_blob_and_its_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = BlobStore::new(dir.path().join("blobs"));
+        let hash = store.put(b"0123456789").unwrap().hash;
+        let check = || {
+            assert_eq!(store.get_range(&hash, 2, 3).unwrap().unwrap(), b"234");
+            assert_eq!(store.get_range(&hash, 8, 9).unwrap().unwrap(), b"89");
+            assert_eq!(store.get_range(&hash, 20, 9).unwrap().unwrap(), b"");
+        };
+        check();
+        store.archive(&hash).unwrap();
+        store.drop_original(&hash).unwrap();
+        check();
+        assert_eq!(store.get_range(&BlobHash::of(b"x"), 0, 1).unwrap(), None);
     }
 
     #[test]
