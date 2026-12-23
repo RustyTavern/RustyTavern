@@ -50,7 +50,7 @@ impl Host for ServerHost {
     }
 
     fn replied(&self) {
-        self.0.wasm_wake.notify_one();
+        self.0.wake.wasm.notify_one();
     }
 }
 

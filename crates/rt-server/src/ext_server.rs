@@ -243,7 +243,7 @@ async fn work(state: AppState) {
             Err(e) => tracing::warn!(error = %e, "could not run the waiting hooks; will retry"),
         }
         tokio::select! {
-            () = state.wasm_wake.notified() => {}
+            () = state.wake.wasm.notified() => {}
             () = tokio::time::sleep(POLL) => {}
         }
     }
@@ -269,7 +269,7 @@ pub async fn next(state: &AppState) -> rt_store::Result<bool> {
         return Ok(false);
     };
     // Others may be able to run beside this one.
-    state.wasm_wake.notify_one();
+    state.wake.wasm.notify_one();
     let permission = [rows::AFTER_REPLY, rows::IMPORT, rows::SCHEDULE]
         .into_iter()
         .find(|h| *h == task.hook);

@@ -172,7 +172,7 @@ pub async fn set(
     if !outcome.replayed {
         state.events.notify(user_id);
         if meaning_on {
-            state.search_wake.notify_one();
+            state.wake.search.notify_one();
         }
     }
     Ok(Json(outcome.value))

@@ -478,7 +478,7 @@ pub async fn import_card(
         ))
     })
     .await
-    .inspect(|_| state.wasm_wake.notify_one())
+    .inspect(|_| state.wake.wasm.notify_one())
 }
 
 #[derive(Debug, Deserialize)]
