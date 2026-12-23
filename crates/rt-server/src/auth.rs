@@ -15,10 +15,12 @@
 //!   on localhost.
 //!
 //! The session cookie is `Secure` whenever the browser reached us over
-//! HTTPS: always when the server holds the certificate itself, and behind a
+//! HTTPS: always on a port that holds the certificate itself, and behind a
 //! trusted proxy when it reports `X-Forwarded-Proto: https`. Forwarded
 //! headers are ignored unless `--trust-proxy` is set, because any client can
-//! send them.
+//! send them. With a certificate, the desktop window has its own plain HTTP
+//! listener on loopback (`window::listen`); its cookies are not `Secure`,
+//! because a web view may drop a `Secure` cookie set over HTTP.
 //!
 //! A paired device (OPS-12, `devices.rs`) carries a device token in the same
 //! cookie instead of a session token. It stays valid until the device is
@@ -100,12 +102,17 @@ pub struct Transport {
     /// (`--trust-proxy`). Off by default: without a proxy that overwrites
     /// them, these headers are whatever the client chose to send.
     pub trust_proxy: bool,
+    /// This router answers the desktop window's own loopback listener, which
+    /// is plain HTTP whatever the public port speaks. `tls` still describes
+    /// the public port, so a pairing code made in the window is right.
+    pub window: bool,
 }
 
 impl Transport {
     /// Whether the browser's side of this request is HTTPS.
     pub fn is_https(self, headers: &HeaderMap) -> bool {
-        self.tls || (self.trust_proxy && forwarded_proto(headers) == Some("https"))
+        !self.window
+            && (self.tls || (self.trust_proxy && forwarded_proto(headers) == Some("https")))
     }
 }
 
@@ -238,10 +245,13 @@ pub(crate) fn session_token(headers: &HeaderMap) -> Option<&str> {
         .filter(|v| !v.is_empty())
 }
 
+/// `Strict`: no request another site starts carries the session, a followed
+/// link included. The page itself loads without a login and its own requests
+/// count as same-site, so a link to RustyTavern still opens signed in.
 pub(crate) fn session_cookie(token: &str, max_age: i64, secure: bool) -> HeaderValue {
     let secure = if secure { "; Secure" } else { "" };
     HeaderValue::from_str(&format!(
-        "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
+        "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}"
     ))
     .expect("tokens are hex with an ASCII prefix")
 }
@@ -254,7 +264,8 @@ pub(crate) fn internal(e: impl std::fmt::Display) -> Response {
     ApiError::internal(e).into_response()
 }
 
-/// In local mode, whether a request names a host other than this machine.
+/// In local mode or on the window's own listener, whether a request names a
+/// host other than this machine.
 ///
 /// Local mode trusts any loopback peer as the `default` account. A website
 /// can use DNS rebinding to make its own name resolve to 127.0.0.1; its
@@ -263,7 +274,7 @@ pub(crate) fn internal(e: impl std::fmt::Display) -> Response {
 /// the `Host` header still shows the website's name. A request without one
 /// (HTTP/1.0 tools) does not come from a browser and is let through.
 fn foreign_host(state: &AppState, req: &Request) -> bool {
-    if state.auth != AuthMode::Local {
+    if state.auth != AuthMode::Local && !state.transport.window {
         return false;
     }
     let host = req

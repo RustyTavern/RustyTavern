@@ -6,7 +6,7 @@ RustyTavern reads and writes SillyTavern's data formats; it does not run SillyTa
 
 SillyTavern support is a bundled module, on by default. Settings, SillyTavern, "SillyTavern support" turns it off for your account. While it is off:
 
-- Every SillyTavern control is hidden: preset, World Info, Quick Reply and regex imports, "Export for SillyTavern" on chats, presets and lorebooks, and the JSONL destination.
+- Every SillyTavern control is hidden: preset, World Info, Quick Reply, regex and theme imports, "Export for SillyTavern" on chats, presets and lorebooks, and the JSONL destination.
 - The server answers its routes with `module_off` (HTTP 403), which says where to turn it back on, and `rustytavern import-st` refuses that account.
 - The JSONL destination pauses without changing its own setting. Turning the module back on writes every chat changed in the meantime.
 - Everything already imported stays and keeps working. PNG card import and export (`chara`/`ccv3`), card-embedded lorebooks and regex scripts, and RustyTavern's own chat JSON are core and work either way.
@@ -34,6 +34,15 @@ How they run is in [regex-scripts.md](regex-scripts.md).
 - SillyTavern's list of characters whose card scripts were allowed is not read; allow them again on the character's page.
 - Preset-scoped scripts are not imported.
 
+## Themes
+
+What a theme is and how to import one is in [themes.md](themes.md).
+
+- Seven colors carry over: `main_text_color`, `italics_text_color`, `quote_text_color`, `chat_tint_color` (the page), `blur_tint_color` (panels), `user_mes_blur_tint_color` and `border_color`. Colors with no field there (muted text, links, errors) come from the built-in dark or light theme and are moved toward the text color when they would be hard to read.
+- See-through colors are made solid over the built-in theme.
+- Everything else is ignored: underline, shadow and model message colors, blur, font scale, chat width, layout switches and `custom_css`, whose selectors are SillyTavern's own. The import lists each ignored field, and the file is stored whole with the theme.
+- `import-st` does not read the `themes` folder; import the files you want one at a time.
+
 ## Presets
 
 - Settings, Presets imports a preset file (sampler, instruct, context, system prompt, reasoning or chat completion); `import-st` brings in the preset folders. The kind is found from the file's fields, or picked by hand.
@@ -47,9 +56,10 @@ How they run is in [regex-scripts.md](regex-scripts.md).
 - Files RustyTavern did not write are never overwritten. A chat whose file name is taken gets another name.
 - "Export for SillyTavern (.jsonl)" in a chat's menu exports the branch you are on, with every swipe.
 - A message's earlier versions from edits stay in RustyTavern. Both exports and the JSONL destination write what each message says now.
+- Tool calls: the SillyTavern export and the JSONL destination write them to `extra.rustytavern_tools` of the message and of each swipe, and an import reads them back. SillyTavern ignores that field. Its own `tool_invocations` is not used, because SillyTavern leaves the text of a message that has it out of the prompt.
 - Images attached to messages stay out of SillyTavern exports and the JSONL destination: the message text is written without them. RustyTavern's own chat JSON keeps them as `image` parts holding the image's content hash.
 - The Summarize extension's text (`extra.memory` on a message) becomes the chat's summary, covering through the newest message that carries one. Earlier texts are kept as versions. It applies only on a branch through that message. Importing again gives a chat that has no summary row one, and never replaces a summary that was written, edited or cleared in RustyTavern. The original `extra` stays on the message, so export carries it unchanged.
 
 ## The SillyTavern folder
 
-`rustytavern import-st` only reads. It never writes to the SillyTavern folder; the .jsonl copy above is the one feature that can, and only into the folder you set.
+`rustytavern import-st` only reads. It never writes to the SillyTavern folder; only the .jsonl copy above and the PNG folder mirror (Settings, "Card files") can, each only into the folder you set, and neither changes a file it did not write.

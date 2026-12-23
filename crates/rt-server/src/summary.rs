@@ -29,7 +29,7 @@ use serde_json::Value;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
-use crate::chats::op;
+use crate::chats::{op, queue_op};
 use crate::error::ApiResult;
 use rt_engine::summary::{CatchUpStart, queue_job};
 
@@ -226,7 +226,7 @@ pub async fn generate(
     Json(b): Json<GenerateBody>,
 ) -> ApiResult<Json<Value>> {
     let uid = user.id;
-    let result = op(
+    queue_op(
         &state,
         uid,
         &headers,
@@ -261,9 +261,7 @@ pub async fn generate(
             Ok((g, Some(rev)))
         },
     )
-    .await;
-    state.engine.wake();
-    result
+    .await
 }
 
 #[derive(Debug, Serialize)]

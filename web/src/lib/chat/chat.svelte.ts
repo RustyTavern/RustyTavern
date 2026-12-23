@@ -26,6 +26,8 @@ import type {
   MoveHead,
   Part,
   SendMessage,
+  GroupGreeting,
+  SetGroupGreeting,
   GenerationText,
   Generation,
   SwipeOp,
@@ -33,18 +35,27 @@ import type {
 } from '../api/types';
 import { outbox } from '../sync/outbox';
 import { SummaryState } from './summary.svelte';
-import { queue } from './generation.svelte';
+import { isReply, queue, type ReplyJob } from './generation.svelte';
+import { fillNames } from './names';
 import { utf8Length } from './utf8';
 
 /** Messages per page. The chat opens with the newest page only. */
 export const PAGE = 40;
 
+/** A message shown before the server has it: just sent, waiting for the connection, or refused. */
 export interface PendingMessage {
   op_id: string;
   text: string;
   /** Hashes of attached images. */
   images?: string[];
-  failed?: string;
+  /** Who it is written as; the user when absent. */
+  send_as?: string;
+  /** A try failed, so it waits until the server can be reached. */
+  waiting?: boolean;
+  /** Why the server refused it. */
+  refused?: string;
+  /** In the outbox, so it goes when the outbox no longer has it. */
+  queued?: boolean;
 }
 
 export interface Conflict {
@@ -73,6 +84,8 @@ export class ChatState {
   rev = $state(0);
   head = $state<number | null>(null);
   members = $state<Member[]>([]);
+  /** What `{{user}}` stands for: the persona's name. */
+  userName = $state('');
   messages = $state<Message[]>([]);
   hasMore = $state(false);
   loading = $state(false);
@@ -87,10 +100,17 @@ export class ChatState {
   /** Why the last reply failed, until dismissed. */
   genError = $state<string | null>(null);
   /** The job that failed, so it can be tried again on another connection. */
-  failedGen = $state<Generation | null>(null);
+  failedGen = $state<ReplyJob | null>(null);
   /** This chat's summary and its panel (SUM-03). */
   readonly summary = new SummaryState(this);
+  /** Asks for a reply the way the open chat does, with its instruction bar. Null while no view shows this chat. */
+  askReply: (() => Promise<void>) | null = null;
+  /** The reply request the last delivered message led to. */
+  replyAsked: Promise<void> = Promise.resolve();
+  /** Pending messages whose stored copy is already on screen. */
+  private shown = new Set<string>();
   private loaded = false;
+  private nameAsked = 0;
   private reloadTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(id: number) {
@@ -161,6 +181,7 @@ export class ChatState {
     this.rev = v.rev;
     this.head = v.head_message_id;
     this.members = v.members;
+    this.userName = v.user_name;
     this.kind = v.kind === 'group' ? 'group' : 'solo';
     this.groupId = v.group_id ?? null;
     // A reload can return the stored copy of a sent message before the stream
@@ -212,10 +233,18 @@ export class ChatState {
    * the same text gives way; the POST answer then finds nothing left to remove.
    */
   private settlePending(m: Message): void {
-    if (m.author_kind !== 'user') return;
     const text = textOf(m);
-    const i = this.pending.findIndex((p) => !p.failed && p.text === text);
-    if (i >= 0) this.pending.splice(i, 1);
+    const i = this.pending.findIndex(
+      (p) => p.refused === undefined && p.text === text && (p.send_as ?? 'user') === m.author_kind && !this.untried(p.op_id),
+    );
+    if (i < 0) return;
+    this.shown.add(this.pending[i]!.op_id);
+    this.pending.splice(i, 1);
+  }
+
+  /** Never sent, so a stored message with the same text came from another device. */
+  private untried(op_id: string): boolean {
+    return outbox.queue.items.find((x) => x.op_id === op_id)?.tries === 0;
   }
 
   private scheduleReload(): void {
@@ -233,10 +262,33 @@ export class ChatState {
     }
   }
 
-  private replaceMessage(m: Message): void {
+  replaceMessage(m: Message): void {
     const i = this.messages.findIndex((x) => x.id === m.id);
     const cur = this.messages[i];
     if (cur && m.rev >= cur.rev) this.messages[i] = m;
+  }
+
+  /** A message's text as people read it, names filled in. Editors use `textOf`. */
+  shownText(m: Message): string {
+    return this.fillNames(textOf(m), m);
+  }
+
+  fillNames(text: string, by: { author_kind: string; author_name?: string }): string {
+    const own = by.author_kind === 'character' ? by.author_name : undefined;
+    const char = own ?? this.activeMembers[0]?.name ?? '';
+    return fillNames(text, char, this.userName);
+  }
+
+  /** The persona of this chat may have changed. */
+  async refreshUserName(): Promise<void> {
+    if (!this.loaded) return;
+    const asked = ++this.nameAsked;
+    try {
+      const p = await http.get<{ name: string } | null>(`/api/chats/${this.id}/persona`);
+      if (asked === this.nameAsked) this.userName = p?.name ?? 'You';
+    } catch {
+      // The next load of the chat brings it.
+    }
   }
 
   private applyChanged(c: Changed): void {
@@ -261,7 +313,7 @@ export class ChatState {
     return [m?.author_name ?? this.members[0]?.name ?? 'Someone'];
   }
 
-  /** Text the server just wrote into a reply. */
+  /** Text the server just wrote into a reply, or the thinking before it. */
   applyText(t: GenerationText): void {
     if (t.message_id === null) {
       this.summary.applyText(t);
@@ -269,9 +321,11 @@ export class ChatState {
     }
     const m = this.messages.find((x) => x.id === t.message_id);
     if (!m || t.swipe_index !== m.active_swipe) return;
-    let part = m.parts.find((p) => p.kind === 'text');
+    // Pieces stored by a version before thinking was kept have no kind.
+    const kind = t.kind ?? 'text';
+    let part = m.parts.find((p) => p.kind === kind);
     if (!part) {
-      m.parts.push({ kind: 'text', content: '' } as Part);
+      m.parts.push({ kind, content: '' } as Part);
       part = m.parts[m.parts.length - 1]!;
     }
     if (utf8Length(part.content) !== t.offset) {
@@ -282,11 +336,11 @@ export class ChatState {
     part.content += t.text;
   }
 
-  /** A job for this chat ended. A summary job's error stays on the job,
-   *  for the summary panel; it is not a failed reply. */
+  /** A job for this chat ended. The error of a summary or text job stays on
+   *  the job, for whoever asked; it is not a failed reply. */
   applyFinished(g: Generation): void {
     if (g.kind === 'summary') this.summary.applyJob(g);
-    if (g.status === 'error' && g.error && g.kind !== 'summary') {
+    if (isReply(g) && g.status === 'error' && g.error) {
       this.genError = g.error;
       this.failedGen = g;
     }
@@ -315,11 +369,15 @@ export class ChatState {
   applySetting(key: string, value: unknown, rev: number): void {
     if (value === null) delete this.settings[key];
     else this.settings[key] = { value, rev };
+    if (key === 'persona') void this.refreshUserName();
   }
 
-  /** Saves one chat setting; `null` clears it back to the inherited value. */
-  async setSetting(key: string, value: unknown): Promise<void> {
-    const base_rev = this.settings[key]?.rev ?? 0;
+  /**
+   * Saves one chat setting; `null` clears it back to the inherited value.
+   * `base_rev` is the revision an edit started from, when that may be older
+   * than the one known now.
+   */
+  async setSetting(key: string, value: unknown, base_rev = this.settings[key]?.rev ?? 0): Promise<void> {
     const body: SetSettings = { op_id: newOpId(), changes: [{ scope: this.scope, key, value, base_rev }] };
     try {
       const r = await outbox.send<SetResult>('settings', { path: '/api/settings', body: { ...body }, label: 'Save chat setting' });
@@ -347,6 +405,34 @@ export class ChatState {
     }
   }
 
+  /** How this group chat opens (GRP-05). */
+  get greeting(): GroupGreeting {
+    return (this.settings['group_greeting']?.value as GroupGreeting | undefined) ?? { mode: 'every' };
+  }
+
+  /** A group chat that holds nothing but its greetings, so it can still open another way. */
+  get onlyGreetings(): boolean {
+    return (
+      this.loaded &&
+      this.kind === 'group' &&
+      !this.hasMore &&
+      !this.gen &&
+      this.messages.every((m) => (m.extra as { group_greeting?: boolean } | undefined)?.group_greeting === true)
+    );
+  }
+
+  /** Opens the chat another way: the server replaces the greetings. */
+  async setGreeting(greeting: GroupGreeting): Promise<void> {
+    const body: SetGroupGreeting = { op_id: newOpId(), base_rev: this.rev, greeting };
+    try {
+      await http.post<Rev>(`/api/chats/${this.id}/greeting`, body);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict') await this.reload();
+      throw e;
+    }
+    await Promise.all([this.reload(), this.loadSettings()]);
+  }
+
   /** Pins a member to a card version; `null` follows the character's newest version. */
   async pin(character_id: number, version_id: number | null): Promise<void> {
     try {
@@ -367,44 +453,49 @@ export class ChatState {
     const body: SendMessage = typeof who === 'number' ? { op_id: newOpId(), text, send_as: 'character', character_id: who } : { op_id: newOpId(), text, send_as: who };
     if (images.length) body.images = images;
     return outbox
-      .send<Changed>(this.lane, { path: `/api/chats/${this.id}/messages`, body: { ...body }, label: 'Send message' })
+      .send<Changed>(this.lane, { path: `/api/chats/${this.id}/messages`, body: { ...body }, label: 'Send message', chat_title: this.title })
       .then((c) => this.applyChanged(c));
   }
 
   // ---- operations ---------------------------------------------------------
 
-  /** Sends a message. It shows at once as pending and survives a reload. Resolves true once stored. */
-  send(text: string, images: string[] = []): Promise<boolean> {
+  /**
+   * Sends a message. It shows at once as pending and is kept on this device
+   * until the server has it (SYS-07). With `reply`, a reply is asked for once
+   * it and everything typed after it is stored. Resolves true once stored,
+   * false when it was refused or removed.
+   */
+  send(text: string, images: string[] = [], reply = false): Promise<boolean> {
     const op_id = newOpId();
     const body: SendMessage = images.length ? { op_id, text, images } : { op_id, text };
     this.pending.push({ op_id, text, images });
     return outbox
-      .send<Changed>(this.lane, { path: `/api/chats/${this.id}/messages`, body: { ...body }, label: 'Send message' })
+      .send<Changed>(this.lane, { path: `/api/chats/${this.id}/messages`, body: { ...body }, label: 'Send message', reply, chat_title: this.title })
       .then((c) => {
         this.pending = this.pending.filter((p) => p.op_id !== op_id);
         this.applyChanged(c);
         return true;
       })
-      .catch((e: unknown) => {
-        const p = this.pending.find((x) => x.op_id === op_id);
-        if (p) p.failed = e instanceof Error ? e.message : 'Not sent.';
+      .catch(() => {
+        this.syncPending();
         return false;
       });
   }
 
-  dropPending(op_id: string): void {
-    outbox.discard(op_id);
-    this.pending = this.pending.filter((p) => p.op_id !== op_id);
+  /** Makes the pending messages match the outbox, which also has those from before a reload. */
+  syncPending(): void {
+    const queued = outbox
+      .messages()
+      .filter((m) => m.chat_id === this.id && (m.refused !== undefined || !this.shown.has(m.op_id)))
+      .map((m) => ({ ...m, queued: true }));
+    const have = new Set(queued.map((m) => m.op_id));
+    if (!queued.length && !this.pending.length) return;
+    this.pending = [...queued, ...this.pending.filter((p) => !p.queued && !have.has(p.op_id))];
   }
 
-  /** Puts pending ops that were queued before a reload back on screen. */
-  restorePending(): void {
-    for (const p of outbox.queue.items) {
-      if (p.lane !== this.lane || !p.body.path.endsWith('/messages')) continue;
-      if (this.pending.some((x) => x.op_id === p.op_id)) continue;
-      const images = p.body.body.images;
-      this.pending.push({ op_id: p.op_id, text: String(p.body.body.text ?? ''), images: Array.isArray(images) ? images.map(String) : [] });
-    }
+  /** The server stored a message that was queued before this page loaded. */
+  delivered(c: Changed): void {
+    if (this.loaded) this.applyChanged(c);
   }
 
   async edit(m: Message, text: string): Promise<boolean> {
@@ -615,6 +706,11 @@ const open = new Map<number, ChatState>();
 export function chatsWithCharacter(characterId: number): ChatState[] {
   return [...open.values()].filter((c) => c.members.some((m) => m.character_id === characterId));
 }
+
+// Queued messages show in every open chat they belong to, whichever page typed them.
+outbox.onChange(() => {
+  for (const c of open.values()) c.syncPending();
+});
 
 /** The one state object per chat in this page, shared by every view of it. */
 export function chatState(id: number): ChatState {

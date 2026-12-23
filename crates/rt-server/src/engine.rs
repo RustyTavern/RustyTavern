@@ -6,7 +6,10 @@
 use std::sync::Arc;
 
 use axum::http::StatusCode;
+use futures_util::future::BoxFuture;
+use rt_engine::tools::{Asks, Offer, ToolOutcome, ToolUse, Tools};
 use rt_engine::{Engine, Host, JobError};
+use rt_ext::tools::{Caller, Outcome, Permission};
 use rt_gen::Target;
 use rt_store::connections::ConnectionView;
 use rt_store::users::User;
@@ -21,7 +24,7 @@ impl Host for ServerHost {
         &'a self,
         user: &'a User,
         c: &'a ConnectionView,
-    ) -> futures_util::future::BoxFuture<'a, rt_engine::Result<Target>> {
+    ) -> BoxFuture<'a, rt_engine::Result<Target>> {
         Box::pin(async move {
             crate::connections::target_for(&self.0, user, c)
                 .await
@@ -38,12 +41,52 @@ impl Host for ServerHost {
     }
 }
 
+struct ServerTools(AppState);
+
+impl Tools for ServerTools {
+    fn offered(&self, user_id: i64, _: i64) -> BoxFuture<'_, rt_engine::Result<Vec<Offer>>> {
+        Box::pin(async move {
+            let offered = self.0.tools.offered(&self.0.store, user_id).await?;
+            Ok(offered
+                .into_iter()
+                .map(|(tool, permission)| Offer {
+                    spec: tool.spec(),
+                    label: tool.label(),
+                    asks: if tool.is_question() {
+                        Asks::Question
+                    } else if permission == Permission::Always {
+                        Asks::Nothing
+                    } else {
+                        Asks::Permission
+                    },
+                })
+                .collect())
+        })
+    }
+
+    fn call(&self, call: ToolUse) -> BoxFuture<'_, ToolOutcome> {
+        let caller = Caller {
+            user_id: call.user_id,
+            chat_id: call.chat_id,
+        };
+        Box::pin(async move {
+            let (tools, store) = (&self.0.tools, &self.0.store);
+            match tools.call(store, caller, &call.name, call.arguments).await {
+                Outcome::Done(t) => ToolOutcome::Done(t),
+                Outcome::Failed(t) => ToolOutcome::Failed(t),
+                Outcome::Unknown(t) => ToolOutcome::Unknown(t),
+            }
+        })
+    }
+}
+
 /// The engine over this server's store and queue.
 pub fn of(state: &AppState) -> Engine {
     Engine::new(
         state.store.clone(),
         state.engine.clone(),
         Arc::new(ServerHost(state.clone())),
+        Arc::new(ServerTools(state.clone())),
     )
 }
 

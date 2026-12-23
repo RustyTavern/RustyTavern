@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- What /help shows: every slash command with its line of help (UI-07). -->
 <script lang="ts">
-  import { COMMANDS } from '../../lib/chat/commands';
+  import { allCommands } from '../../lib/chat/commands';
   import { t } from '../../lib/i18n/index.svelte';
   import { modal } from '../../lib/ui/modal.svelte';
 
@@ -16,7 +16,7 @@
     </header>
     <p class="muted">{t('chat.help.intro')}</p>
     <dl>
-      {#each COMMANDS as c (c.name)}
+      {#each allCommands() as c (c.name)}
         <dt>
           <code>{c.usage}</code>
           {#each c.aliases as a (a)}{' '}<span class="alias"><span class="muted">{t('chat.help.or')}</span> <code>/{a}</code></span>{/each}
@@ -28,14 +28,14 @@
 </div>
 
 <style>
-  .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 30; padding: 12px; }
+  .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; padding: 12px; }
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(560px, 100%); max-height: 90%; overflow-y: auto; }
   header { display: flex; align-items: center; }
-  h2 { margin: 0; font-size: 18px; flex: 1; }
-  p { font-size: 13px; margin: 8px 0; }
+  h2 { margin: 0; font-size: var(--text-2xl); flex: 1; }
+  p { font-size: var(--text-md); margin: 8px 0; }
   dl { margin: 0; display: grid; gap: 2px; }
-  dt { margin-top: 8px; font-size: 13px; }
+  dt { margin-top: 8px; font-size: var(--text-md); }
   /* The gap is a margin so it does not depend on whitespace in the markup. */
   .alias { margin-left: 0.25em; white-space: nowrap; }
-  dd { margin: 0; font-size: 13px; }
+  dd { margin: 0; font-size: var(--text-md); }
 </style>

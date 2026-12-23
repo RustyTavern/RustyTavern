@@ -27,6 +27,7 @@ use axum::response::{IntoResponse, Response};
 use rt_core::settings::Scope;
 use rt_interop::st::export::ExportChat;
 use rt_interop::st::quick_replies::ParsedSet;
+use rt_interop::st::themes::ParsedTheme;
 use rt_prompt::scripts::Keyed;
 use rt_store::Store;
 use rt_store::rusqlite::Connection;
@@ -79,6 +80,10 @@ pub enum Document {
         scripts: Vec<Keyed>,
         skipped: Vec<String>,
     },
+    Theme {
+        name: Option<String>,
+        theme: ParsedTheme,
+    },
 }
 
 /// The kinds of single file an import source can read.
@@ -88,6 +93,7 @@ pub enum DocKind {
     Lorebook,
     QuickReplies,
     RegexScripts,
+    Theme,
 }
 
 /// A downloadable file.

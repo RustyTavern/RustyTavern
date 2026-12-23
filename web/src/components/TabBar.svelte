@@ -7,6 +7,7 @@
   import { closable } from '../lib/ui/back.svelte';
   import type { TabTarget } from '../lib/api/types';
   import { knownChat } from '../lib/chat/chat.svelte';
+  import { registry } from '../lib/ext/registry.svelte';
   import { library } from '../lib/library/library.svelte';
 
   import type { shell } from '../lib/i18n/en/shell';
@@ -23,6 +24,7 @@
     inbox: 'shell.page.inbox',
     world_info: 'shell.page.worldInfo',
     generation: 'shell.page.generation',
+    tools: 'shell.page.tools',
     prompt_format: 'shell.page.promptFormat',
     personas: 'shell.page.personas',
     regex: 'shell.page.regex',
@@ -31,11 +33,16 @@
     cleanup: 'shell.page.cleanup',
     admin: 'shell.page.admin',
     devices: 'shell.page.devices',
+    copy: 'shell.page.copy',
+    appearance: 'shell.page.appearance',
+    extensions: 'shell.page.extensions',
   };
 
   function title(tab: TabTarget): string {
     if (tab.kind === 'chat') return app.chatTitle(tab.id);
     if (tab.kind === 'character') return library.byId(tab.id)?.name ?? t('shell.page.character');
+    if (tab.kind === 'extension') return registry.panel(tab.extension, tab.panel)?.title ?? tab.extension;
+    if (tab.kind === 'creator') return tab.name;
     const key = PAGE_TITLES[tab.kind];
     return key ? t(key) : tab.kind;
   }
@@ -119,13 +126,13 @@
   .tab.beside { border-left: 3px solid var(--accent); }
   .menu {
     position: fixed; z-index: 50; display: grid; min-width: 180px; padding: 4px;
-    background: var(--bg-2); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.4);
+    background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: 0 6px 20px var(--shadow);
   }
-  .menu button { text-align: left; background: none; border: 0; padding: 8px 10px; border-radius: 4px; }
+  .menu button { text-align: left; background: none; border: 0; padding: 8px 10px; border-radius: var(--radius-xs); }
   .menu button:hover, .menu button:focus-visible { background: var(--bg); }
   .scrim { position: fixed; inset: 0; z-index: 49; }
   .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-  .x { font-size: 16px; }
+  .x { font-size: var(--text-xl); }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; animation: pulse 1.2s infinite; }
   .dot.new { background: var(--accent); animation: none; }
   @keyframes pulse { 50% { opacity: 0.3; } }

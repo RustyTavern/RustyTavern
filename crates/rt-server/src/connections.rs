@@ -7,7 +7,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use rt_gen::{BackendError, Caps, Kind, Target};
+use rt_gen::{BackendError, Caps, Kind, Service, Target};
 use rt_store::connections::{self as store, ConnectionView, NewConnection};
 use rt_store::users::User;
 use serde::{Deserialize, Serialize};
@@ -61,12 +61,20 @@ pub async fn target(
     key: Option<String>,
 ) -> ApiResult<Target> {
     let g = guard(state, user, raw).await?;
-    if key.is_some() && g.url.scheme() == "http" && !is_local(&g.url) {
+    if key.is_some() {
+        check_key_is_safe(&g.url)?;
+    }
+    Ok(Target::new(g.client, &g.url, key))
+}
+
+/// Refuses to send a key where others on the way could read it.
+pub(crate) fn check_key_is_safe(url: &url::Url) -> ApiResult<()> {
+    if url.scheme() == "http" && !is_local(url) {
         return Err(ApiError::bad_request(
             "An API key would be sent unencrypted over http to another machine. Use an https address.",
         ));
     }
-    Ok(Target::new(g.client, &g.url, key))
+    Ok(())
 }
 
 fn is_local(u: &url::Url) -> bool {
@@ -89,7 +97,14 @@ pub async fn target_for(state: &AppState, user: &User, c: &ConnectionView) -> Ap
     } else {
         None
     };
-    target(state, user, &c.base_url, key).await
+    Ok(target(state, user, &c.base_url, key)
+        .await?
+        .with_service(service_of(c)))
+}
+
+/// The service an earlier probe found, for one whose address does not say.
+fn service_of(c: &ConnectionView) -> Option<Service> {
+    serde_json::from_value(c.caps.get("service")?.clone()).ok()
 }
 
 fn kind_str(k: Kind) -> String {
@@ -119,6 +134,8 @@ pub struct ProbeBody {
     /// Probe as this backend only, e.g. `openai_chat` for an
     /// OpenAI-compatible service used through chat completions.
     pub kind: Option<Kind>,
+    /// The OpenAI-compatible service it is, when the user picked it.
+    pub service: Option<Service>,
 }
 
 #[derive(Debug, Serialize)]
@@ -134,8 +151,9 @@ async fn probe_url(
     model: Option<&str>,
     key: Option<String>,
     kind: Option<Kind>,
+    service: Option<Service>,
 ) -> ApiResult<Probed> {
-    let t = target(state, user, url, key).await?;
+    let t = target(state, user, url, key).await?.with_service(service);
     let caps = match kind {
         Some(k) => rt_gen::detect_as(&t, k, model).await?,
         None => rt_gen::detect(&t, model).await?,
@@ -159,7 +177,16 @@ pub async fn probe(
     Json(b): Json<ProbeBody>,
 ) -> ApiResult<Json<Probed>> {
     Ok(Json(
-        probe_url(&state, &user, &b.url, b.model.as_deref(), b.api_key, b.kind).await?,
+        probe_url(
+            &state,
+            &user,
+            &b.url,
+            b.model.as_deref(),
+            b.api_key,
+            b.kind,
+            b.service,
+        )
+        .await?,
     ))
 }
 
@@ -171,9 +198,10 @@ pub struct CreateBody {
     pub model: Option<String>,
     pub api_key: Option<String>,
     pub kind: Option<Kind>,
+    pub service: Option<Service>,
 }
 
-/// `POST /api/connections {op_id, url, name?, model?, api_key?, kind?}`. The key
+/// `POST /api/connections {op_id, url, name?, model?, api_key?, kind?, service?}`. The key
 /// is stored apart and never sent back; views say `has_key`.
 pub async fn create(
     State(state): State<AppState>,
@@ -189,6 +217,7 @@ pub async fn create(
         b.model.as_deref(),
         key.clone(),
         b.kind,
+        b.service,
     )
     .await?;
     let caps = serde_json::to_value(&p.caps).map_err(ApiError::internal)?;
@@ -271,7 +300,11 @@ pub async fn update(
             Some(_) => None,
             None => rt_engine::connection::kind_of(&current).ok(),
         });
-        Some(probe_url(&state, &user, &url, model.as_deref(), key, kind).await?)
+        let service = match &b.url {
+            Some(_) => None,
+            None => service_of(&current),
+        };
+        Some(probe_url(&state, &user, &url, model.as_deref(), key, kind, service).await?)
     } else {
         None
     };
@@ -319,6 +352,7 @@ pub async fn refresh(
         model.as_deref(),
         t.key,
         kind,
+        service_of(&current),
     )
     .await?;
     save(

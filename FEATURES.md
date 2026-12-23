@@ -278,6 +278,7 @@ TauriTavern keeps SillyTavern's frontend on a Rust backend. These ideas came fro
 | CHAT-20 | Paged, read-only history API and message search (with CJK fallback) for memory and extensions | P1 | M3 | TT |
 | CHAT-21 | Confirm or undo for edits in card and lore editors | P1 | M2 | TT issue #163 |
 | GEN-12 | Explicit backend abort on cancel (KoboldCpp keeps generating after a disconnect) | P0 | M1 | TT issue #265 |
+| GEN-13 | Model jobs that are not chat replies: with or without a chat, owned by a feature or an extension, kept until used (#566) | P1 | M4 | OWN |
 | PRM-15 | Request inspector: each prompt segment labeled with its source and token count, diff against the last request, secrets redacted | P1 | M2 | TT |
 | PRM-16 | Preset tool entries: declare tools, prefill a tool call, inject state as a tool result | P2 | M4 | TT |
 | PRM-17 | Fast token estimation cached per chat | P0 | M1 | TT |
@@ -309,6 +310,7 @@ TauriTavern keeps SillyTavern's frontend on a Rust backend. These ideas came fro
 | UI-16 | Shared `rt-client` crate (API types, op queue, events, settings, view models) used by every UI shell | P1 | M1 | OWN spike |
 | UI-17 | Split view: two panes on wide screens, any tab docked beside another; Settings pages open beside the current tab (#412) | P1 | M2 | OWN request |
 | OPS-13 | SillyTavern support as a bundled module behind one `Interop` interface, on by default, switchable off; RisuAI and Agnai use the same interface (#413) | P1 | M2 | OWN request |
+| OPS-14 | Copy chosen characters and chats to another RustyTavern server, such as a phone, as a file or straight over the network (#545); pushing changes back and staying in sync come later | P1 | v0.3.0 | OWN request |
 
 ## 17. Extension candidates
 

@@ -86,6 +86,13 @@ fn st_requests(chat: i64, book: i64, preset: i64) -> Vec<(&'static str, Request<
                 json!({"op_id": "op-st-off0004", "scope": "user", "scripts": []}),
             ),
         ),
+        (
+            "theme",
+            post_local(
+                "/api/themes/import",
+                json!({"op_id": "op-st-off0006", "theme": {"main_text_color": "#fff"}}),
+            ),
+        ),
         ("jsonl status", get("/api/jsonl/status", None)),
         (
             "jsonl start",

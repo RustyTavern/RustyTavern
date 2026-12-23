@@ -35,6 +35,13 @@ describe('library filter', () => {
     expect(apply(all, { ...emptyFilter(), q: 'ava mira' })).toEqual([]);
   });
 
+  it('shows one collection when given its members', () => {
+    const f = { ...emptyFilter(), collection: 7 };
+    expect(apply(all, f, new Set([4, 1])).map((x) => x.id)).toEqual([1, 4]);
+    expect(apply(all, f, new Set())).toEqual([]);
+    expect(apply(all, f)).toHaveLength(4);
+  });
+
   it('needs every chosen tag', () => {
     expect(apply(all, { ...emptyFilter(), tags: [1, 2] }).map((x) => x.id)).toEqual([1]);
     expect(apply(all, { ...emptyFilter(), tags: [2] }).map((x) => x.id)).toEqual([2, 1]);

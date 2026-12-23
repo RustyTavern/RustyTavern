@@ -117,18 +117,18 @@
 {/if}
 
 <style>
-  .small { font-size: 12px; }
-  .row { display: grid; grid-template-columns: 90px 1fr; gap: 8px; align-items: center; font-size: 13px; }
-  .entry { border: 1px solid var(--border); border-radius: 8px; padding: 8px; display: grid; gap: 6px; }
+  .small { font-size: var(--text-sm); }
+  .row { display: grid; grid-template-columns: 90px 1fr; gap: 8px; align-items: center; font-size: var(--text-md); }
+  .entry { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 8px; display: grid; gap: 6px; }
   .book { display: contents; }
   .entry.lit { outline: 2px solid var(--accent); }
   .entry.off { opacity: 0.6; }
-  .head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+  .head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: var(--text-md); }
   .title { flex: 1; min-width: 140px; font-weight: 600; }
-  .opts { display: flex; gap: 12px; flex-wrap: wrap; font-size: 13px; align-items: center; }
+  .opts { display: flex; gap: 12px; flex-wrap: wrap; font-size: var(--text-md); align-items: center; }
   .opts input[type='number'] { width: 70px; }
   textarea { width: 100%; resize: vertical; font: inherit; }
   .foot { display: flex; gap: 8px; }
   .grow { flex: 1; }
-  .danger { color: var(--danger, #e06c6c); }
+  .danger { color: var(--danger); }
 </style>

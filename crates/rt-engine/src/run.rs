@@ -13,6 +13,7 @@ use rt_store::{Durability, StoreError, settings};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
+use crate::connection::Choice;
 use crate::prompt::{Job, prepare, setting};
 use crate::queue::Stop;
 use crate::{Engine, JobError};
@@ -23,23 +24,47 @@ pub const FLUSH_EVERY: Duration = Duration::from_millis(250);
 pub const FLUSH_BYTES: usize = 2048;
 /// A job that has not produced a token for this long is ended with an error.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
-/// A reply longer than this is cut off.
+/// A reply longer than this is cut off. Thinking past it is not kept.
 pub const MAX_OUTPUT_BYTES: usize = 512 * 1024;
 
 pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<Stop>) {
     let id = g.id;
+    let user_id = g.user_id;
+    // A reply that waited for the user's answer goes on where it stopped,
+    // so its text is read together with its calls.
+    let stored = engine
+        .store
+        .read(move |c| Ok((gens::get(c, user_id, id)?, gens::steps(c, id)?)))
+        .await;
+    let (g, mut steps) = match stored {
+        Ok(s) => s,
+        Err(e) => {
+            let e = JobError::from(e);
+            end(engine, id, End::Error, &g.output, "", Some(&e.message())).await;
+            return;
+        }
+    };
+    let resumed = !steps.is_empty();
     // Jobs queued before GEN-07 have no record of their connection.
     let choice = crate::connection::from_request(&g.request);
+    let explain = |c: &Choice, what_happened: &str| match g.kind {
+        // Not a reply, and perhaps in no chat, so no advice about either.
+        GenKind::Text => format!("Connection {} {what_happened}", c.label()),
+        _ => c.explain(what_happened),
+    };
     let failed = |msg: String| match &choice {
-        Some(c) => c.explain(&format!("failed: {msg}")),
+        Some(c) => explain(c, &format!("failed: {msg}")),
         None => msg,
     };
-    let prepared = if g.kind == GenKind::Summary {
-        crate::summary::prepare(engine, &g).await
-    } else {
-        prepare(engine, &g).await
+    let prepared = match g.kind {
+        GenKind::Summary => crate::summary::prepare(engine, &g).await,
+        GenKind::Text => crate::text::prepare(engine, &g).await,
+        GenKind::Unknown => Err(JobError::invalid(
+            "This version of RustyTavern does not know this kind of job. Update RustyTavern, then ask for it again.",
+        )),
+        _ => prepare(engine, &g).await,
     };
-    let job = match prepared {
+    let mut job = match prepared {
         Ok(j) => j,
         Err(e) => {
             tracing::warn!(error = %e, id, "could not prepare generation");
@@ -47,25 +72,25 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
                 (Some(c), JobError::Store(StoreError::NotFound(what)))
                     if what.starts_with("Connection") =>
                 {
-                    c.explain("was deleted while this reply waited.")
+                    explain(c, "was deleted while this job waited.")
                 }
                 _ => e.message(),
             };
-            end(engine, id, End::Error, "", Some(&msg)).await;
+            end(engine, id, End::Error, &g.output, "", Some(&msg)).await;
             return;
         }
     };
     let tokens = job.prompt_tokens as i64;
     let lore = job.lore.clone();
     // Variables that macros changed are kept for the next prompt. The
-    // inspector builds prompts too but never saves these.
-    if job.built.vars.is_some() || job.built.globals.is_some() {
-        let (vars, globals, uid, chat) = (
-            job.built.vars.clone(),
-            job.built.globals.clone(),
-            g.user_id,
-            g.chat_id,
-        );
+    // inspector builds prompts too but never saves these, and neither does
+    // a text job, which never changes a chat.
+    if let Some(chat) = g.chat_id
+        && g.kind.is_reply()
+        && !resumed
+        && (job.built.vars.is_some() || job.built.globals.is_some())
+    {
+        let (vars, globals, uid) = (job.built.vars.clone(), job.built.globals.clone(), g.user_id);
         let saved = engine
             .store
             .write(Durability::Normal, move |tx| {
@@ -84,7 +109,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
     }
     // The request is stored in the write that marks the job running, so
     // the inspector can show what was sent even after a crash mid-reply.
-    let sent_view = job.sent(g.connection_id);
+    let mut sent_view = job.sent(g.connection_id);
     let sent = serde_json::to_vec(&sent_view).unwrap_or_default();
     let range = job.summary;
     match engine
@@ -108,59 +133,96 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
             return;
         }
     }
-    let stream = match rt_gen::stream(&job.target, job.kind, &job.request).await {
-        Ok(s) => s,
-        Err(e) => {
-            let msg = failed(JobError::from(e).message());
-            end(engine, id, End::Error, "", Some(&msg)).await;
-            return;
+    let mut written = Written::new(engine, &g, resumed).await;
+    let limit = crate::tools::round_limit(&g);
+    let mut outcome: (End, Option<String>) = loop {
+        let round = steps.last().map_or(0, |s| s.round as usize + 1);
+        if round > 0 {
+            match crate::tools::run_allowed(engine, &g, steps, &mut stop).await {
+                Ok(true) => {}
+                Ok(false) => break (End::Cancelled, None),
+                Err(e) => break (End::Error, Some(e.message())),
+            }
+            steps = match crate::tools::stored(engine, id).await {
+                Ok(s) => s,
+                Err(e) => break (End::Error, Some(e.message())),
+            };
+            job.follow_up(&steps, round >= limit);
+            sent_view = job.sent(g.connection_id);
+            save_sent(engine, id, &sent_view).await;
         }
-    };
-    let mut output = String::new();
-    let mut flushed = 0usize;
-    let (pumped, _) = pump(
-        engine,
-        &g,
-        &job,
-        stream,
-        &mut stop,
-        &mut output,
-        &mut flushed,
-        None,
-    )
-    .await;
-    if matches!(pumped, Pumped::Stopped(Stop::Yield)) {
-        match engine
-            .store
-            .write(Durability::Full, move |tx| gens::requeue(tx, id))
-            .await
+        written.begin_round();
+        let started = tokio::select! {
+            // A stop while the tools ran, or before the backend answered.
+            _ = stop.changed() => None,
+            s = rt_gen::stream(&job.target, job.kind, &job.request) => Some(s),
+        };
+        let pumped = match started {
+            None => {
+                abort(&job).await;
+                Pumped::Stopped(*stop.borrow())
+            }
+            Some(Ok(s)) => {
+                pump(engine, &g, &job, s, &mut stop, &mut written, None)
+                    .await
+                    .0
+            }
+            Some(Err(e)) => break (End::Error, Some(failed(JobError::from(e).message()))),
+        };
+        if matches!(pumped, Pumped::Stopped(Stop::Yield)) {
+            match engine
+                .store
+                .write(Durability::Full, move |tx| gens::requeue(tx, id))
+                .await
+            {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(e) => tracing::warn!(error = %e, id, "could not put the job back in the queue"),
+            }
+        }
+        // Calls after the last round were not asked for and are dropped.
+        if matches!(pumped, Pumped::Ended(_)) && !written.calls.is_empty() && round < limit {
+            if !job.kind.native_tools() {
+                // The backend may still be writing past the call.
+                abort(&job).await;
+            }
+            written.flush(engine, &g).await;
+            let calls = written.calls.take();
+            let (said, thinking) = written.this_round();
+            match crate::tools::record(engine, &g, said, thinking, calls, round).await {
+                Ok(Some(now)) if now.status == "running" => {}
+                // Waiting for the user, or ended meanwhile.
+                Ok(_) => return,
+                Err(e) => break (End::Error, Some(e.message())),
+            }
+            steps = match crate::tools::stored(engine, id).await {
+                Ok(s) => s,
+                Err(e) => break (End::Error, Some(e.message())),
+            };
+            continue;
+        }
+        let outcome: (End, Option<String>) = match pumped {
+            Pumped::Ended(_) | Pumped::Full | Pumped::Sentence => (End::Done, None),
+            Pumped::Stopped(_) => (End::Cancelled, None),
+            Pumped::Error(ref e) => (End::Error, Some(failed(e.clone()))),
+        };
+        if let Pumped::Ended(Some(rt_gen::Finish::Length)) = pumped
+            && let Some(budget) = finish_budget(&g, &job, written.this_round().0)
         {
-            Ok(true) => return,
-            Ok(false) => {}
-            Err(e) => tracing::warn!(error = %e, id, "could not put the job back in the queue"),
+            break finish_sentence(engine, &g, &job, budget, &mut stop, &mut written)
+                .await
+                .map_or(outcome, |(end, err)| (end, err.map(&failed)));
         }
-    }
-    let mut outcome: (End, Option<String>) = match pumped {
-        Pumped::Ended(_) | Pumped::Full | Pumped::Sentence => (End::Done, None),
-        Pumped::Stopped(_) => (End::Cancelled, None),
-        Pumped::Error(ref e) => (End::Error, Some(failed(e.clone()))),
+        break outcome;
     };
-    if let Pumped::Ended(Some(rt_gen::Finish::Length)) = pumped
-        && let Some(budget) = finish_budget(&g, &job, &output)
-    {
-        outcome = finish_sentence(
-            engine,
-            &g,
-            &job,
-            budget,
-            &mut stop,
-            &mut output,
-            &mut flushed,
-        )
-        .await
-        .map_or(outcome, |(end, err)| (end, err.map(&failed)));
+    let mut text = tidy(&g, &written.output);
+    // An empty reply is removed when its job ends well, and the thinking
+    // the user just watched would go with it.
+    if outcome.0 == End::Done && text.is_empty() && written.thought {
+        outcome = (End::Error, Some(ONLY_THOUGHT.into()));
+    } else if outcome.0 == End::Done && text.is_empty() && !job.request.rounds.is_empty() {
+        outcome = (End::Error, Some(ONLY_CALLED.into()));
     }
-    let mut text = tidy(&g, &output);
     // Output scripts change the stored reply, so they run on the final
     // text before it is saved (PRM-07). An impersonated reply is the
     // user's words, so input scripts run on it instead.
@@ -188,23 +250,192 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
             if !out.skipped.is_empty() {
                 crate::scripts::log_skipped(&out.skipped, "output");
                 // The inspector shows which scripts were stopped.
-                let mut s = sent_view;
-                s.regex_skipped.extend(out.skipped);
-                if let Ok(bytes) = serde_json::to_vec(&s) {
-                    let saved = engine
-                        .store
-                        .write(Durability::Normal, move |tx| {
-                            gens::save_request(tx, id, &bytes)
-                        })
-                        .await;
-                    if let Err(e) = saved {
-                        tracing::warn!(error = %e, id, "could not record skipped regex scripts");
-                    }
-                }
+                sent_view.regex_skipped.extend(out.skipped);
+                save_sent(engine, id, &sent_view).await;
             }
         }
     }
-    end(engine, id, outcome.0, &text, outcome.1.as_deref()).await;
+    end(
+        engine,
+        id,
+        outcome.0,
+        &text,
+        written.thinking.trim_end(),
+        outcome.1.as_deref(),
+    )
+    .await;
+}
+
+const ONLY_THOUGHT: &str = "The model wrote its thinking but no reply. Regenerate to try again, or raise the reply length if this keeps happening.";
+
+const TOO_MANY_CALLS: &str = "The model asked for more tool calls at once than RustyTavern runs, so the reply was stopped. Regenerate to try again.";
+
+const ONLY_CALLED: &str = "The model called tools but wrote no reply. Regenerate to try again, or raise the number of tool rounds under Settings, Tools if this keeps happening.";
+
+/// Keeps the newest request of a job for the inspector.
+async fn save_sent(engine: &Engine, id: i64, sent: &crate::sent::Sent) {
+    let Ok(bytes) = serde_json::to_vec(sent) else {
+        return;
+    };
+    let saved = engine
+        .store
+        .write(Durability::Normal, move |tx| {
+            gens::save_request(tx, id, &bytes)
+        })
+        .await;
+    if let Err(e) = saved {
+        tracing::warn!(error = %e, id, "could not save the request for the inspector");
+    }
+}
+
+/// Tells the backend to stop writing. KoboldCpp goes on after the client
+/// goes away.
+async fn abort(job: &Job) {
+    if let Err(e) = rt_gen::abort(&job.target, job.kind, &job.request.key).await {
+        tracing::warn!(error = %e, "backend abort failed");
+    }
+}
+
+/// What a job has written so far, and how much of it is saved.
+#[derive(Default)]
+struct Written {
+    output: String,
+    output_saved: usize,
+    /// All of the swipe's thinking: what a continued reply had before, then
+    /// this job's. Saved without the space at its end.
+    thinking: String,
+    thinking_saved: usize,
+    /// This job wrote thinking that is kept.
+    thought: bool,
+    /// Whether thinking has a message to be kept with.
+    keep: bool,
+    /// The tool calls of this round (EXT-03).
+    calls: rt_gen::tools::Calls,
+    /// Where this round's text and thinking start.
+    round_at: (usize, usize),
+    /// An earlier round wrote something, so the next text starts a new
+    /// paragraph.
+    apart: bool,
+    /// This round wrote thinking.
+    thought_now: bool,
+}
+
+impl Written {
+    async fn new(engine: &Engine, g: &GenView, resumed: bool) -> Written {
+        let mut w = Written {
+            keep: g.message_id.is_some(),
+            ..Written::default()
+        };
+        if resumed {
+            w.output.clone_from(&g.output);
+            w.output_saved = g.output.len();
+        }
+        // A reply that waited for an answer has thinking from before too.
+        if g.kind == GenKind::Continue || resumed {
+            let job = g.clone();
+            match engine
+                .store
+                .read(move |c| gens::stored_thinking(c, &job))
+                .await
+            {
+                Ok(t) => {
+                    w.thinking_saved = t.len();
+                    w.thinking = t;
+                }
+                // Without the old thinking, saving would replace it.
+                Err(e) => {
+                    tracing::warn!(error = %e, id = g.id, "could not read the earlier thinking");
+                    w.keep = false;
+                }
+            }
+        }
+        w
+    }
+
+    fn begin_round(&mut self) {
+        self.round_at = (self.output.len(), self.thinking.len());
+        self.apart = !self.output.trim().is_empty();
+        self.thought_now = false;
+    }
+
+    /// What this round wrote: its text and its thinking.
+    fn this_round(&self) -> (&str, &str) {
+        let (text, thinking) = self.round_at;
+        (
+            self.output.get(text..).unwrap_or_default(),
+            self.thinking.get(thinking..).unwrap_or_default().trim(),
+        )
+    }
+
+    fn say(&mut self, t: &str) {
+        if !self.apart {
+            self.output.push_str(t);
+            return;
+        }
+        let t = t.trim_start();
+        if !t.is_empty() {
+            self.output.push_str("\n\n");
+            self.round_at.0 = self.output.len();
+            self.output.push_str(t);
+            self.apart = false;
+        }
+    }
+
+    fn think(&mut self, t: &str) {
+        if !self.keep {
+            return;
+        }
+        if self.thinking.len() + t.len() > MAX_OUTPUT_BYTES {
+            // For good, so a smaller piece later leaves no gap.
+            self.keep = false;
+            return;
+        }
+        if self.thought_now {
+            self.thinking.push_str(t);
+            return;
+        }
+        let t = t.trim_start();
+        if !t.is_empty() {
+            if !self.thinking.is_empty() {
+                self.thinking.push_str("\n\n");
+            }
+            self.thinking.push_str(t);
+            self.thought = true;
+            self.thought_now = true;
+        }
+    }
+
+    /// Saves what is new since the last time.
+    async fn flush(&mut self, engine: &Engine, g: &GenView) {
+        let id = g.id;
+        let thinking = self.thinking.trim_end();
+        let thinking = (thinking.len() > self.thinking_saved).then(|| thinking.to_string());
+        let output = (self.output.len() > self.output_saved).then(|| self.output.clone());
+        if thinking.is_none() && output.is_none() {
+            return;
+        }
+        self.output_saved = self.output.len();
+        if let Some(t) = &thinking {
+            self.thinking_saved = t.len();
+        }
+        let saved = engine
+            .store
+            .write(Durability::Normal, move |tx| {
+                if let Some(t) = &thinking {
+                    gens::flush_thinking(tx, id, t)?;
+                }
+                if let Some(o) = &output {
+                    gens::flush(tx, id, o)?;
+                }
+                Ok(())
+            })
+            .await;
+        match saved {
+            Ok(()) => engine.host.notify(g.user_id),
+            // The next one, or the end of the job, saves the whole text.
+            Err(e) => tracing::warn!(error = %e, id, "could not save streamed text"),
+        }
+    }
 }
 
 /// How a stream of tokens ended.
@@ -220,19 +451,17 @@ enum Pumped {
     Error(String),
 }
 
-/// Reads `stream` into `output`, saving it every [`FLUSH_EVERY`]. With
+/// Reads `stream` into `written`, saving it every [`FLUSH_EVERY`]. With
 /// `sentence_from`, stops at the first sentence end after that byte offset,
 /// drops what came after it and tells the backend to stop. Also returns how
 /// many text pieces arrived, about one token each.
-#[allow(clippy::too_many_arguments)]
 async fn pump(
     engine: &Engine,
     g: &GenView,
     job: &Job,
     mut stream: rt_gen::TokenStream,
     stop: &mut watch::Receiver<Stop>,
-    output: &mut String,
-    flushed: &mut usize,
+    written: &mut Written,
     sentence_from: Option<usize>,
 ) -> (Pumped, u32) {
     let abort = || {
@@ -261,7 +490,8 @@ async fn pump(
             }
             item = stream.next() => match item {
                 Some(Ok(rt_gen::Chunk::Text(t))) => {
-                    output.push_str(&t);
+                    written.say(&t);
+                    let output = &mut written.output;
                     pieces += 1;
                     idle.as_mut().reset(tokio::time::Instant::now() + IDLE_TIMEOUT);
                     if let Some(from) = sentence_from
@@ -276,21 +506,33 @@ async fn pump(
                     if output.len() >= MAX_OUTPUT_BYTES {
                         break Pumped::Full;
                     }
-                    if output.len() - *flushed >= FLUSH_BYTES {
-                        flush(engine, g, output).await;
-                        *flushed = output.len();
+                    if output.len() - written.output_saved >= FLUSH_BYTES {
+                        written.flush(engine, g).await;
                     }
+                }
+                Some(Ok(rt_gen::Chunk::Reasoning(t))) => {
+                    idle.as_mut().reset(tokio::time::Instant::now() + IDLE_TIMEOUT);
+                    written.think(&t);
+                    if written.thinking.len() - written.thinking_saved >= FLUSH_BYTES {
+                        written.flush(engine, g).await;
+                    }
+                }
+                Some(Ok(rt_gen::Chunk::ToolCall(p))) => {
+                    idle.as_mut().reset(tokio::time::Instant::now() + IDLE_TIMEOUT);
+                    if !written.calls.push(p) {
+                        abort();
+                        break Pumped::Error(TOO_MANY_CALLS.into());
+                    }
+                }
+                Some(Ok(rt_gen::Chunk::Progress(p))) => {
+                    idle.as_mut().reset(tokio::time::Instant::now() + IDLE_TIMEOUT);
+                    report(engine, g, p).await;
                 }
                 Some(Ok(rt_gen::Chunk::Finish(f))) => finish = Some(f),
                 Some(Err(e)) => break Pumped::Error(JobError::from(e).message()),
                 None => break Pumped::Ended(finish),
             },
-            _ = tick.tick() => {
-                if output.len() > *flushed {
-                    flush(engine, g, output).await;
-                    *flushed = output.len();
-                }
-            }
+            _ = tick.tick() => written.flush(engine, g).await,
             _ = &mut idle => {
                 break Pumped::Error(format!(
                     "The backend sent nothing for {} seconds, so the reply was stopped. Check that the backend is still running.",
@@ -333,12 +575,13 @@ async fn finish_sentence(
     job: &Job,
     budget: u32,
     stop: &mut watch::Receiver<Stop>,
-    output: &mut String,
-    flushed: &mut usize,
+    written: &mut Written,
 ) -> Option<(End, Option<String>)> {
     let mut request = job.request.clone();
-    request.prompt = rt_prompt::finish::continuation_prompt(&job.request.prompt, output);
+    request.prompt =
+        rt_prompt::finish::continuation_prompt(&job.request.prompt, written.this_round().0);
     request.max_tokens = budget;
+    request.tools.clear();
     let record = |tokens: u32, finish: &str| gens::AutoFinish {
         budget,
         tokens,
@@ -356,8 +599,8 @@ async fn finish_sentence(
             return None;
         }
     };
-    let from = output.len();
-    let (pumped, n) = pump(engine, g, job, stream, stop, output, flushed, Some(from)).await;
+    let from = written.output.len();
+    let (pumped, n) = pump(engine, g, job, stream, stop, written, Some(from)).await;
     let (finish, end) = match &pumped {
         Pumped::Sentence => ("sentence", None),
         Pumped::Ended(Some(rt_gen::Finish::Length)) => ("length", None),
@@ -396,23 +639,53 @@ fn tidy(g: &GenView, output: &str) -> String {
     text
 }
 
-async fn flush(engine: &Engine, g: &GenView, output: &str) {
-    let (id, out) = (g.id, output.to_string());
+/// Tells readers where a job waits at the service that will write it.
+async fn report(engine: &Engine, g: &GenView, p: rt_gen::Progress) {
+    let id = g.id;
+    let p = gens::Progress {
+        queue_position: p.queue_position,
+        wait_seconds: p.wait_seconds,
+    };
+    if !engine.queue.set_progress(id, p) {
+        return;
+    }
     match engine
         .store
-        .write(Durability::Normal, move |tx| gens::flush(tx, id, &out))
+        .write(Durability::Normal, move |tx| {
+            gens::report_progress(tx, id, p)
+        })
         .await
     {
         Ok(()) => engine.host.notify(g.user_id),
-        Err(e) => tracing::warn!(error = %e, id, "could not save streamed text"),
+        Err(e) => tracing::warn!(error = %e, id, "could not report the queue position"),
     }
 }
 
-async fn end(engine: &Engine, id: i64, how: End, output: &str, error: Option<&str>) {
+/// Ends a job as cancelled if it is waiting in the queue.
+pub(crate) async fn cancel_queued(engine: &Engine, id: i64) {
+    if let Err(e) = engine
+        .store
+        .write(Durability::Full, move |tx| gens::cancel_queued(tx, id))
+        .await
+    {
+        tracing::error!(error = %e, id, "could not cancel the job");
+    }
+}
+
+async fn end(
+    engine: &Engine,
+    id: i64,
+    how: End,
+    output: &str,
+    thinking: &str,
+    error: Option<&str>,
+) {
     let (out, err) = (output.to_string(), error.map(str::to_string));
+    let thinking = thinking.to_string();
     if let Err(e) = engine
         .store
         .write(Durability::Full, move |tx| {
+            gens::flush_thinking(tx, id, &thinking)?;
             gens::finish(tx, id, how, &out, err.as_deref())
         })
         .await

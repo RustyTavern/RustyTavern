@@ -207,7 +207,7 @@
 <div class="vl" bind:this={el} onscroll={remember} {@attach watchView}>
   <div class="space" style:height="{total}px">
     {#each items.slice(range[0], range[1]) as it, j (key(it))}
-      <div class="row" style:transform="translateY({offsets[range[0] + j]}px)" {@attach measure(key(it))}>
+      <div class="vrow" style:transform="translateY({offsets[range[0] + j]}px)" {@attach measure(key(it))}>
         {@render row(it, range[0] + j)}
       </div>
     {/each}
@@ -222,5 +222,5 @@
 <style>
   .vl { height: 100%; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain; contain: strict; }
   .space { position: relative; width: 100%; }
-  .row, .foot { position: absolute; top: 0; left: 0; right: 0; contain: layout style; }
+  .vrow, .foot { position: absolute; top: 0; left: 0; right: 0; contain: layout style; }
 </style>

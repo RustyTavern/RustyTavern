@@ -13,9 +13,17 @@ pub enum TrashKind {
     Character,
     Tag,
     Lorebook,
+    LoreEntry,
     Persona,
     Preset,
     Connection,
+    /// Everything one extension stored for the user.
+    ExtensionData,
+    ChatFolder,
+    ChatCollection,
+    CharacterCollection,
+    McpServer,
+    Skill,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

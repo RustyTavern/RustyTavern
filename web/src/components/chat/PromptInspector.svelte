@@ -12,6 +12,7 @@
   import { errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
   import type { GenerateKind, PreviewRequest, PromptPreview, SegmentChange, SegmentDiff, SentRequest, SentSummary } from '../../lib/api/types';
+  import type { ReplyKind } from '../../lib/chat/generation.svelte';
   import { tabOverrides } from '../../lib/settings/tabOverrides.svelte';
   import { BACKEND_NAMES } from '../../lib/api/backends';
   import { fmt, t } from '../../lib/i18n/index.svelte';
@@ -19,13 +20,13 @@
 
   interface Props {
     chatId: number;
+    /** What the next reply was asked to do; '' for nothing. */
+    instruction: string;
     onclose: () => void;
     onsend: (kind: ReplyKind, prompt: string | undefined) => void;
   }
-  /** The kinds a reply can be; a summary job has its own panel. */
-  type ReplyKind = Exclude<GenerateKind, 'summary'>;
 
-  let { chatId, onclose, onsend }: Props = $props();
+  let { chatId, instruction, onclose, onsend }: Props = $props();
 
   const KINDS = [
     { kind: 'new', label: 'chat.prompt.kinds.new' },
@@ -84,6 +85,7 @@
     try {
       if (which === 'next') {
         const body: PreviewRequest = { kind, exact };
+        if (instruction) body.instruction = instruction;
         const overrides = tabOverrides.forRequest(chatId);
         if (overrides) body.overrides = overrides;
         preview = await http.post<PromptPreview>(`/api/chats/${chatId}/prompt`, body);
@@ -268,42 +270,42 @@
 </div>
 
 <style>
-  .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 30; padding: 12px; }
+  .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; padding: 12px; }
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(860px, 100%); height: min(90%, 900px); display: flex; flex-direction: column; gap: 10px; min-height: 0; }
   header, footer { display: flex; align-items: center; gap: 8px; }
-  header h2 { margin: 0; font-size: 18px; flex: 1; }
+  header h2 { margin: 0; font-size: var(--text-2xl); flex: 1; }
   footer span { flex: 1; }
   .kinds, .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
   .kinds button.on, .tabs button.on { background: var(--accent); color: var(--bg); }
   .meter { display: grid; gap: 4px; }
-  .bar { height: 6px; border-radius: 3px; background: var(--bg-2); overflow: hidden; }
+  .bar { height: 6px; border-radius: var(--radius-xs); background: var(--bg-2); overflow: hidden; }
   .fill { height: 100%; background: var(--accent); }
-  .fill.over { background: var(--danger, #d66); }
-  .small { font-size: 12px; }
-  .link { background: none; border: none; color: var(--accent); padding: 0 4px; cursor: pointer; font-size: 12px; }
+  .fill.over { background: var(--danger); }
+  .small { font-size: var(--text-sm); }
+  .link { background: none; border: none; color: var(--accent); padding: 0 4px; cursor: pointer; font-size: var(--text-sm); }
   .body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
-  .msg { background: var(--bg-2); border-radius: 6px; padding: 4px 8px; border-left: 3px solid var(--border); }
-  .msg.system { border-left-color: var(--muted, var(--border)); }
+  .msg { background: var(--bg-2); border-radius: var(--radius-sm); padding: 4px 8px; border-left: 3px solid var(--border); }
+  .msg.system { border-left-color: var(--muted); }
   .msg.user { border-left-color: var(--accent); }
   .msg .role { font-weight: 600; }
   :global(.select.which) { width: 100%; min-width: 0; }
   .sentline { margin: 0; }
   .partsbar { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 2px 0 4px; }
   .only { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
-  details { background: var(--bg-2); border-radius: 6px; padding: 4px 8px; border-left: 3px solid transparent; }
-  details.added { border-left-color: var(--ok, #5a5); }
-  details.removed { border-left-color: var(--danger, #d66); }
+  details { background: var(--bg-2); border-radius: var(--radius-sm); padding: 4px 8px; border-left: 3px solid transparent; }
+  details.added { border-left-color: var(--ok); }
+  details.removed { border-left-color: var(--danger); }
   details.changed { border-left-color: var(--accent); }
   summary { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; cursor: pointer; }
   .src { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
   /* The word carries the meaning; the color only helps scanning. */
-  .badge { font-size: 11px; font-weight: 600; border-radius: 4px; padding: 0 6px; border: 1px solid currentColor; }
-  .badge.added { color: var(--ok, #5a5); }
-  .badge.removed { color: var(--danger, #d66); }
+  .badge { font-size: var(--text-xs); font-weight: 600; border-radius: var(--radius-xs); padding: 0 6px; border: 1px solid currentColor; }
+  .badge.added { color: var(--ok); }
+  .badge.removed { color: var(--danger); }
   .badge.changed { color: var(--accent); }
   details.removed .src { text-decoration: line-through; }
   pre.before { opacity: 0.7; border-left: 2px solid var(--border); padding-left: 6px; }
   .lore-list { margin: 6px 0; }
-  pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; margin: 6px 0; }
-  textarea { flex: 1; min-height: 240px; width: 100%; resize: none; font-family: ui-monospace, monospace; font-size: 12px; }
+  pre { white-space: pre-wrap; word-break: break-word; font-size: var(--text-sm); margin: 6px 0; }
+  textarea { flex: 1; min-height: 240px; width: 100%; resize: none; font-family: var(--mono); font-size: var(--code-box-size); }
 </style>

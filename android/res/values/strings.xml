@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<resources>
+    <string name="app_name">RustyTavern</string>
+    <string name="start">Start</string>
+    <string name="stop">Stop</string>
+    <string name="open">Open RustyTavern</string>
+    <string name="status_stopped">Stopped</string>
+    <string name="status_starting">Starting…</string>
+    <string name="status_stopping">Stopping…</string>
+    <string name="status_running">Running at %1$s</string>
+    <string name="status_busy">Writing a reply</string>
+    <string name="battery">Allow running with the screen off</string>
+    <string name="battery_why">Android pauses the network of apps in the background. Allow RustyTavern so that replies finish while the phone is locked.</string>
+    <string name="no_browser">No browser is installed. Install one, then open %1$s in it.</string>
+    <string name="channel">Server</string>
+</resources>

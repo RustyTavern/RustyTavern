@@ -49,6 +49,8 @@ export interface Pending<T> {
   tries: number;
   retry_at: number;
   in_flight: boolean;
+  /** Being edited: it and what follows in its lane wait. */
+  held?: boolean;
 }
 
 export class OpQueue<T> {
@@ -70,7 +72,7 @@ export class OpQueue<T> {
     for (const p of this.items) {
       if (seen.has(p.lane)) continue;
       seen.add(p.lane);
-      if (!p.in_flight && p.retry_at <= now) out.push(p);
+      if (!p.in_flight && !p.held && p.retry_at <= now) out.push(p);
     }
     return out;
   }
@@ -109,6 +111,11 @@ export class OpQueue<T> {
     return this.items.splice(idx, 1)[0]?.body;
   }
 
+  /** Takes an op out whatever its state: it was settled elsewhere. */
+  remove(op_id: string): void {
+    this.items = this.items.filter((x) => x.op_id !== op_id);
+  }
+
   /** Soonest time anything becomes ready, for scheduling the next pump. */
   nextWake(): number | undefined {
     let min: number | undefined;
@@ -116,7 +123,7 @@ export class OpQueue<T> {
     for (const p of this.items) {
       if (seen.has(p.lane)) continue;
       seen.add(p.lane);
-      if (p.in_flight || p.retry_at === Number.MAX_SAFE_INTEGER) continue;
+      if (p.in_flight || p.held || p.retry_at === Number.MAX_SAFE_INTEGER) continue;
       min = min === undefined ? p.retry_at : Math.min(min, p.retry_at);
     }
     return min;

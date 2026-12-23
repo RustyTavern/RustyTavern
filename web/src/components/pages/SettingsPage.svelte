@@ -1,10 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import CardFolderSection from './CardFolderSection.svelte';
   import JsonlSection from './JsonlSection.svelte';
   import SnapshotsSection from './SnapshotsSection.svelte';
+  import WindowSection from './WindowSection.svelte';
+  import { windowEngine } from '../../lib/settings/window';
   import { ST_KEY, app } from '../../lib/app.svelte';
   import { unread } from '../../lib/chat/unread.svelte';
-  import RangeField from '../ui/RangeField.svelte';
   import { around, t } from '../../lib/i18n/index.svelte';
 
   import type { TabTarget } from '../../lib/api/types';
@@ -18,14 +20,6 @@
         if (e.button === 1) void app.openSettingsPage(target, e);
       },
     };
-  }
-
-  const FONT_KEY = 'rt.chat_font_size';
-  let fontSize = $state(Number(localStorage.getItem(FONT_KEY)) || 15);
-
-  function applyFont(v: number) {
-    localStorage.setItem(FONT_KEY, String(v));
-    document.documentElement.style.setProperty('--chat-font-size', `${v}px`);
   }
 
   let notifyNote = $state('');
@@ -61,7 +55,8 @@
 
   <section>
     <h2>{t('settings.page.display.title')}</h2>
-    <RangeField label={t('settings.page.display.fontSize')} bind:value={fontSize} min={11} max={24} step={1} unit="px" onchange={applyFont} />
+    <p class="muted">{t('settings.page.display.about')}</p>
+    <div class="row"><button {...beside('appearance')}>{t('settings.page.display.open')}</button></div>
     <fieldset class="outside">
       <legend>{t('settings.page.display.outside.title')}</legend>
       {#each outsideModes as [m, label] (m)}
@@ -69,6 +64,8 @@
       {/each}
     </fieldset>
   </section>
+
+  {#if windowEngine && app.me?.admin}<WindowSection drawn={windowEngine} />{/if}
 
   <section>
     <h2>{t('settings.page.replies.title')}</h2>
@@ -119,6 +116,7 @@
       <button {...beside('world_info')}>{t('settings.page.writing.worldInfo')}</button>
       <button {...beside('personas')}>{t('settings.page.writing.personas')}</button>
       <button {...beside('regex')}>{t('settings.page.writing.regex')}</button>
+      <button {...beside('tools')}>{t('settings.page.writing.tools')}</button>
     </div>
   </section>
 
@@ -160,6 +158,14 @@
   </section>
 
   <section>
+    <h2>{t('extensions.title')}</h2>
+    <p class="muted">{t('extensions.about')}</p>
+    <div class="row"><button {...beside('extensions')}>{t('extensions.open')}</button></div>
+  </section>
+
+  <CardFolderSection />
+
+  <section>
     <h2>{t('settings.page.sillytavern.title')}</h2>
     <label class="opt">
       <input type="checkbox" data-testid="st-switch" checked={app.stEnabled} onchange={(e) => app.setUserSetting(ST_KEY, e.currentTarget.checked ? null : false)} />
@@ -169,6 +175,12 @@
   </section>
 
   {#if app.stEnabled}<JsonlSection />{/if}
+
+  <section>
+    <h2>{t('settings.page.copy.title')}</h2>
+    <p class="muted">{t('settings.page.copy.about')}</p>
+    <div class="row"><button {...beside('copy')}>{t('settings.page.copy.open')}</button></div>
+  </section>
 
   <SnapshotsSection />
 
@@ -193,15 +205,15 @@
 
 <style>
   .settings { padding: 16px; max-width: 640px; display: grid; gap: 18px; padding-bottom: calc(16px + var(--kb)); }
-  h1 { margin: 0; font-size: 22px; }
-  h2 { margin: 0 0 6px; font-size: 15px; }
+  h1 { margin: 0; font-size: var(--text-4xl); }
+  h2 { margin: 0 0 6px; font-size: var(--text-base); }
   section { display: grid; gap: 6px; }
   p { margin: 0; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; }
-  .keys { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
+  .keys { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: var(--text-md); }
   .keys dd { margin: 0; color: var(--muted); }
-  kbd { font: inherit; font-size: 12px; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-2); }
-  .small { font-size: 12px; }
+  kbd { font: inherit; font-size: var(--text-sm); padding: 0 5px; border: 1px solid var(--border); border-radius: var(--radius-xs); background: var(--bg-2); }
+  .small { font-size: var(--text-sm); }
   fieldset.outside { border: none; padding: 0; margin: 8px 0 0; }
   .opt { display: flex; gap: 8px; align-items: center; min-height: 32px; }
 </style>

@@ -1,0 +1,159 @@
+engine	label	model	limit	phase	prompt_tokens	anon	file	peak_anon	peak_total	prompt_tps	gen_tps	exit
+llama	default	Qwen3-4B-Q4_K_M.gguf		load		2320	2382	2320	4702			
+llama	default	Qwen3-4B-Q4_K_M.gguf		chat1	512	2399	2382	2399	4781	37.4	9.1	
+llama	default	Qwen3-4B-Q4_K_M.gguf		chat2	2048	2478	2382	2478	4860	34.8	5.2	
+mistralrs	default	Qwen3-4B-Q4_K_M.gguf		load		4257	26	4330	4348			
+mistralrs	default	Qwen3-4B-Q4_K_M.gguf		chat1	512	4493	27	4493	4520	10.0	4.2	
+mistralrs	default	Qwen3-4B-Q4_K_M.gguf		chat2	2048	5193	27	5221	5248	7.2	3.4	
+candle	default	Qwen3-4B-Q4_K_M.gguf		load		3974	4	4574	4578			
+candle	default	Qwen3-4B-Q4_K_M.gguf		chat1	512	7265	5	7265	7269	24.4	6.4	
+candle	default	Qwen3-4B-Q4_K_M.gguf		chat2	2048	8280	5	8280	8284	12.5	3.0	
+llama	default	Llama-3.2-3B-Instruct-Q4_K_M.gguf		load		1825	1937	1825	3763			
+llama	default	Llama-3.2-3B-Instruct-Q4_K_M.gguf		chat1	512	1893	1938	1893	3830	52.4	9.6	
+llama	default	Llama-3.2-3B-Instruct-Q4_K_M.gguf		chat2	2048	1954	1938	1954	3891	48.6	6.0	
+mistralrs	default	Llama-3.2-3B-Instruct-Q4_K_M.gguf		load		3801	26	3968	3986			
+mistralrs	default	Llama-3.2-3B-Instruct-Q4_K_M.gguf		chat1	512	3984	26	3984	4010	12.6	5.8	
+mistralrs	default	Llama-3.2-3B-Instruct-Q4_K_M.gguf		chat2	2048	4497	26	4595	4621	10.6	4.5	
+candle	default	Llama-3.2-3B-Instruct-Q4_K_M.gguf		load		3536	4	3552	3556			
+candle	default	Llama-3.2-3B-Instruct-Q4_K_M.gguf		chat1	512	6007	5	6007	6012	43.1	5.2	
+candle	default	Llama-3.2-3B-Instruct-Q4_K_M.gguf		chat2	2048	6462	5	6758	6763	39.0	0.9	
+llama	default	Qwen3-0.6B-Q8_0.gguf		load		508	623	508	1132			
+llama	default	Qwen3-0.6B-Q8_0.gguf		chat1	512	534	624	534	1157	188.7	20.2	
+llama	default	Qwen3-0.6B-Q8_0.gguf		chat2	2048	595	624	595	1219	138.0	11.7	
+mistralrs	default	Qwen3-0.6B-Q8_0.gguf		load		1556	25	1556	1580			
+mistralrs	default	Qwen3-0.6B-Q8_0.gguf		chat1	512	1723	26	1722	1749	30.0	10.3	
+mistralrs	default	Qwen3-0.6B-Q8_0.gguf		chat2	2048	2275	26	2275	2301	22.6	7.5	
+candle	default	Qwen3-0.6B-Q8_0.gguf		load		1302	4	1606	1610			
+candle	default	Qwen3-0.6B-Q8_0.gguf		chat1	512	1582	5	1582	1587	59.3	20.5	
+candle	default	Qwen3-0.6B-Q8_0.gguf		chat2	2048	2285	5	2285	2289	22.1	13.3	
+llama	no-repack	Qwen3-4B-Q4_K_M.gguf		load		637	2395	637	3032			
+llama	no-repack	Qwen3-4B-Q4_K_M.gguf		chat1	512	715	2396	715	3110	43.2	6.5	
+llama	no-repack	Qwen3-4B-Q4_K_M.gguf		chat2	2048	794	2396	794	3190	36.0	4.4	
+llama	kv-q8	Qwen3-4B-Q4_K_M.gguf		load		2053	2382	2053	4436			
+llama	kv-q8	Qwen3-4B-Q4_K_M.gguf		chat1	512	2136	2383	2136	4519	34.1	8.9	
+llama	kv-q8	Qwen3-4B-Q4_K_M.gguf		chat2	2048	2177	2383	2177	4560	33.8	5.9	
+llama	chats	Qwen3-0.6B-Q8_0.gguf		load		508	624	508	1132			
+llama	chats	Qwen3-0.6B-Q8_0.gguf		chat1	1000	534	624	534	1158	203.4	20.1	
+llama	chats	Qwen3-0.6B-Q8_0.gguf		chat2	1000	645	624	645	1269	169.5	21.3	
+llama	chats	Qwen3-0.6B-Q8_0.gguf		chat3	1000	755	624	755	1379	161.0	19.5	
+llama	chats	Qwen3-0.6B-Q8_0.gguf		chat4	1000	865	624	865	1489	144.2	22.3	
+llama	chats	Qwen3-0.6B-Q8_0.gguf		chat5	1000	976	624	976	1600	133.4	14.7	
+llama	chats-nocache	Qwen3-0.6B-Q8_0.gguf		load		508	624	508	1132			
+llama	chats-nocache	Qwen3-0.6B-Q8_0.gguf		chat1	1000	534	624	534	1158	151.8	16.2	
+llama	chats-nocache	Qwen3-0.6B-Q8_0.gguf		chat2	1000	535	624	535	1159	161.7	18.8	
+llama	chats-nocache	Qwen3-0.6B-Q8_0.gguf		chat3	1000	535	624	535	1159	152.0	17.3	
+llama	chats-nocache	Qwen3-0.6B-Q8_0.gguf		chat4	1000	535	624	535	1159	150.6	18.2	
+llama	chats-nocache	Qwen3-0.6B-Q8_0.gguf		chat5	1000	535	624	535	1159	120.3	20.4	
+mistralrs	chats	Qwen3-0.6B-Q8_0.gguf		load		1562	26	1562	1587			
+mistralrs	chats	Qwen3-0.6B-Q8_0.gguf		chat1	1000	1789	26	1792	1818	26.4	9.3	
+mistralrs	chats	Qwen3-0.6B-Q8_0.gguf		chat2	1000	1902	26	1902	1928	26.9	10.6	
+mistralrs	chats	Qwen3-0.6B-Q8_0.gguf		chat3	1000	2014	26	2014	2040	26.9	11.1	
+mistralrs	chats	Qwen3-0.6B-Q8_0.gguf		chat4	1000	2126	26	2126	2152	25.3	9.7	
+mistralrs	chats	Qwen3-0.6B-Q8_0.gguf		chat5	1000	2246	26	2246	2273	25.6	9.5	
+mistralrs	chats-nocache	Qwen3-0.6B-Q8_0.gguf		load		1556	25	1556	1580			
+mistralrs	chats-nocache	Qwen3-0.6B-Q8_0.gguf		chat1	1000	1697	25	1697	1723	30.3	11.2	
+mistralrs	chats-nocache	Qwen3-0.6B-Q8_0.gguf		chat2	1000	1698	25	1698	1723	29.4	11.2	
+mistralrs	chats-nocache	Qwen3-0.6B-Q8_0.gguf		chat3	1000	1698	25	1698	1723	28.1	11.0	
+mistralrs	chats-nocache	Qwen3-0.6B-Q8_0.gguf		chat4	1000	1698	25	1698	1723	27.2	10.3	
+mistralrs	chats-nocache	Qwen3-0.6B-Q8_0.gguf		chat5	1000	1698	25	1698	1723	26.8	10.8	
+candle	chats	Qwen3-0.6B-Q8_0.gguf		load		1302	4	1600	1604			
+candle	chats	Qwen3-0.6B-Q8_0.gguf		chat1	1000	1801	5	1801	1805	43.3	15.2	
+candle	chats	Qwen3-0.6B-Q8_0.gguf		chat2	1000	1795	5	1801	1805	45.6	15.6	
+candle	chats	Qwen3-0.6B-Q8_0.gguf		chat3	1000	1795	5	1795	1799	40.6	16.8	
+candle	chats	Qwen3-0.6B-Q8_0.gguf		chat4	1000	1795	5	1795	1799	40.8	13.5	
+candle	chats	Qwen3-0.6B-Q8_0.gguf		chat5	1000	1795	5	1795	1799	44.1	16.4	
+llama	amx	Qwen3-4B-Q4_K_M.gguf		load		3059	2382	3059	5441			
+llama	amx	Qwen3-4B-Q4_K_M.gguf		chat1	512	3137	2382	3137	5519	80.1	5.8	
+llama	amx	Qwen3-4B-Q4_K_M.gguf		chat2	2048	3215	2382	3215	5597	66.9	4.6	
+candle	amx	Qwen3-4B-Q4_K_M.gguf		load		3974	4	4566	4570			
+candle	amx	Qwen3-4B-Q4_K_M.gguf		chat1	512	10922	5	10922	10927	29.3	3.9	
+candle	amx	Qwen3-4B-Q4_K_M.gguf		chat2	2048	11993	5	12041	12046	10.6	3.4	
+llama	rep2	Qwen3-0.6B-Q8_0.gguf		load		508	623	508	1130			
+llama	rep2	Qwen3-0.6B-Q8_0.gguf		chat1	512	534	624	534	1157	168.6	18.2	
+llama	rep2	Qwen3-0.6B-Q8_0.gguf		chat2	2048	595	624	595	1219	132.1	10.1	
+mistralrs	rep2	Qwen3-0.6B-Q8_0.gguf		load		1562	26	1562	1587			
+mistralrs	rep2	Qwen3-0.6B-Q8_0.gguf		chat1	512	1729	26	1729	1755	30.0	10.3	
+mistralrs	rep2	Qwen3-0.6B-Q8_0.gguf		chat2	2048	2281	26	2281	2308	21.8	7.4	
+candle	rep2	Qwen3-0.6B-Q8_0.gguf		load		1302	4	1621	1625			
+candle	rep2	Qwen3-0.6B-Q8_0.gguf		chat1	512	1582	5	1582	1587	59.4	21.4	
+candle	rep2	Qwen3-0.6B-Q8_0.gguf		chat2	2048	2277	5	2277	2281	23.9	10.6	
+llama	rep3	Qwen3-0.6B-Q8_0.gguf		load		508	623	508	1132			
+llama	rep3	Qwen3-0.6B-Q8_0.gguf		chat1	512	534	624	534	1157	177.7	18.6	
+llama	rep3	Qwen3-0.6B-Q8_0.gguf		chat2	2048	595	624	595	1219	125.1	11.3	
+mistralrs	rep3	Qwen3-0.6B-Q8_0.gguf		load		1560	26	1560	1585			
+mistralrs	rep3	Qwen3-0.6B-Q8_0.gguf		chat1	512	1727	26	1727	1753	31.1	11.9	
+mistralrs	rep3	Qwen3-0.6B-Q8_0.gguf		chat2	2048	2279	26	2279	2306	21.2	7.5	
+candle	rep3	Qwen3-0.6B-Q8_0.gguf		load		1302	4	1608	1612			
+candle	rep3	Qwen3-0.6B-Q8_0.gguf		chat1	512	1582	5	1582	1587	63.5	18.7	
+candle	rep3	Qwen3-0.6B-Q8_0.gguf		chat2	2048	2293	5	2293	2297	26.0	11.6	
+llama	no-mmap	Qwen3-4B-Q4_K_M.gguf		load		3018	19	3018	3037			
+llama	no-mmap	Qwen3-4B-Q4_K_M.gguf		chat1	512	3092	19	3092	3111	32.8	7.1	
+llama	no-mmap	Qwen3-4B-Q4_K_M.gguf		chat2	2048	3170	19	3170	3190	31.4	4.4	
+llama	verbose	Qwen3-4B-Q4_K_M.gguf		load		2320	2382	2320	4702			
+llama	verbose	Qwen3-4B-Q4_K_M.gguf		chat1	64	2331	2382	2331	4713	34.9	10.2	
+llama	cap	Qwen3-4B-Q4_K_M.gguf	2500	load		2320	185	2320	2511			
+llama	cap	Qwen3-4B-Q4_K_M.gguf	2500	chat1	512	2398	109	2398	2508	35.1	1.3	
+llama	cap	Qwen3-4B-Q4_K_M.gguf	2700	load		2320	383	2320	2711			
+llama	cap	Qwen3-4B-Q4_K_M.gguf	2700	chat1	512	2398	308	2398	2707	32.1	1.5	
+llama	cap	Qwen3-4B-Q4_K_M.gguf	3000	load		2320	685	2320	3010			
+llama	cap	Qwen3-4B-Q4_K_M.gguf	3000	chat1	512	2398	610	2398	3008	31.7	0.5	
+llama	cap	Qwen3-4B-Q4_K_M.gguf	3500	load		2320	1164	2320	3509			
+llama	cap	Qwen3-4B-Q4_K_M.gguf	3500	chat1	512	2398	1086	2398	3484	38.6	6.9	
+llama	cap	Qwen3-4B-Q4_K_M.gguf	4000	load		2320	1669	2320	4008			
+llama	cap	Qwen3-4B-Q4_K_M.gguf	4000	chat1	512	2398	1591	2398	3989	40.0	7.5	
+llama	cap-norepack	Qwen3-4B-Q4_K_M.gguf	2500	load		637	1872	637	2511			
+llama	cap-norepack	Qwen3-4B-Q4_K_M.gguf	2500	chat1	512	715	1792	715	2509	32.4	0.4	
+llama	cap-norepack	Qwen3-4B-Q4_K_M.gguf	2700	load		637	2071	637	2711			
+llama	cap-norepack	Qwen3-4B-Q4_K_M.gguf	3000	load		637	2395	637	3032			
+llama	cap-norepack	Qwen3-4B-Q4_K_M.gguf	3000	chat1	512	715	2395	715	3110	35.3	5.7	
+llama	cap-norepack	Qwen3-4B-Q4_K_M.gguf	3500	load		637	2395	637	3032			
+llama	cap-norepack	Qwen3-4B-Q4_K_M.gguf	3500	chat1	512	715	2395	715	3110	36.3	5.7	
+mistralrs	cap	Qwen3-4B-Q4_K_M.gguf	4300	died								-9
+mistralrs	cap	Qwen3-4B-Q4_K_M.gguf	4700	load		4258	20	4346	4349			
+mistralrs	cap	Qwen3-4B-Q4_K_M.gguf	4700	chat1	512	4494	20	4494	4514	9.5	4.6	
+candle	cap	Qwen3-4B-Q4_K_M.gguf	7000	load		3974	4	4580	4584			
+candle	cap	Qwen3-4B-Q4_K_M.gguf	7000	died								-9
+candle	cap	Qwen3-4B-Q4_K_M.gguf	7500	load		3974	4	4558	4562			
+candle	cap	Qwen3-4B-Q4_K_M.gguf	7500	chat1	512	7265	5	7265	7269	21.1	5.3	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		load		1555	27	1551	1575			
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat1	64	1663	28	1663	1691	36.8	13.7	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat2	64	1719	28	1719	1747	33.4	10.8	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat3	64	1775	28	1775	1803	33.4	14.4	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat4	64	1831	28	1831	1859	39.7	14.3	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat5	64	1887	28	1887	1915	40.0	14.8	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat6	64	1944	28	1944	1971	41.0	14.0	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat7	64	2000	28	2000	2027	39.5	14.5	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat8	64	2056	28	2056	2084	37.8	14.8	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat9	64	2112	28	2112	2140	43.1	15.3	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat10	64	2168	28	2168	2196	38.8	13.7	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat11	64	2224	28	2224	2252	41.5	14.4	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat12	64	2280	28	2280	2308	34.8	13.6	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat13	64	2336	28	2336	2364	32.9	12.4	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat14	64	2392	28	2392	2420	37.6	14.6	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat15	64	2448	28	2448	2476	40.3	14.3	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat16	64	2504	28	2504	2532	29.4	12.9	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat17	64	2560	28	2560	2588	32.6	12.9	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat18	64	2616	28	2616	2644	31.1	12.4	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat19	64	2672	28	2672	2700	32.1	13.2	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat20	64	2729	28	2729	2757	29.1	12.9	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat21	64	2785	28	2785	2813	27.9	13.2	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat22	64	2841	28	2841	2869	30.6	13.7	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat23	64	2897	28	2897	2925	32.5	13.3	
+mistralrs	evict	Qwen3-0.6B-Q8_0.gguf		chat24	64	2953	28	2953	2981	32.9	14.0	
+llama	cap-nommap	Qwen3-4B-Q4_K_M.gguf	3000	died								-9
+llama	cap-nommap	Qwen3-4B-Q4_K_M.gguf	3200	load		3018	19	3018	3038			
+llama	cap-nommap	Qwen3-4B-Q4_K_M.gguf	3200	chat1	512	3091	19	3091	3110	34.7	7.0	
+llama	no-mmap	Llama-3.2-3B-Instruct-Q4_K_M.gguf		load		2449	19	2449	2469			
+llama	no-mmap	Llama-3.2-3B-Instruct-Q4_K_M.gguf		chat1	512	2515	19	2515	2534	47.4	8.8	
+llama	no-mmap	Llama-3.2-3B-Instruct-Q4_K_M.gguf		chat2	2048	2576	19	2576	2596	43.5	7.0	
+llama	no-mmap	Qwen3-0.6B-Q8_0.gguf		load		1112	19	1112	1132			
+llama	no-mmap	Qwen3-0.6B-Q8_0.gguf		chat1	512	1138	19	1138	1157	184.2	20.7	
+llama	no-mmap	Qwen3-0.6B-Q8_0.gguf		chat2	2048	1199	19	1199	1219	136.4	11.2	
+llama	speed-default	Qwen3-4B-Q4_K_M.gguf		load		2320	2382	2320	4702			
+llama	speed-default	Qwen3-4B-Q4_K_M.gguf		chat1	512	2398	2382	2398	4780	35.6	7.4	
+llama	speed-no-mmap	Qwen3-4B-Q4_K_M.gguf		load		3018	19	3018	3038			
+llama	speed-no-mmap	Qwen3-4B-Q4_K_M.gguf		chat1	512	3091	20	3091	3110	34.7	7.4	
+llama	speed-default	Qwen3-4B-Q4_K_M.gguf		load		2320	2382	2320	4702			
+llama	speed-default	Qwen3-4B-Q4_K_M.gguf		chat1	512	2398	2382	2398	4780	33.5	6.8	
+llama	speed-no-mmap	Qwen3-4B-Q4_K_M.gguf		load		3018	19	3018	3038			
+llama	speed-no-mmap	Qwen3-4B-Q4_K_M.gguf		chat1	512	3091	20	3091	3110	35.5	7.1	

@@ -46,7 +46,7 @@ pub trait Host: Send + Sync + 'static {
 
 ## 2. Jobs
 
-A job is one row in `generations`. #566 rebuilds that table **once**, and no other 0.3 issue rebuilds it:
+A job is one row in `generations`. #566 rebuilt that table **once** (`rt-store/migrations/*_text_jobs.sql`), and no other 0.3 issue rebuilds it:
 
 | Column | Change |
 |---|---|
@@ -71,10 +71,13 @@ The existing `summary_*`, `draft` and `auto_finish` columns stay.
 
 Card review (#75), the card creator (#409), quiet prompts (#126) and SDK model calls (#120) are all kind `text` with a different `owner`. None adds a kind.
 
-**Text job request:** `{ op_id, chat_id?, connection_id?, context: "none" | "chat", messages: [{ role, content }], max_tokens?, samplers?, label, background }`. With `context: "chat"` the chat's normal prompt is built first and `messages` follow it. There is no general endpoint: a core feature queues from its own route, an extension through `/api/ext/{id}/generate`, which checks its grant.
+Card review (LIB-17) keeps its state in `detail`: `{ character_id, missing, accepted, dismissed }`. `Generation.character_id` is read from it.
+
+**Text job request:** `{ op_id, chat_id?, connection_id?, context: "none" | "chat", messages: [{ role, content }], max_tokens?, samplers?, label, background }`. With `context: "chat"` the chat's normal prompt is built first and `messages` follow it. The `messages` are sent as written, without macros. There is no general endpoint: a core feature queues from its own route with `generate::queue_text`, an extension through `/api/ext/{id}/generate`, which checks its grant.
 
 - Priority: replies 0, a text job someone is waiting for -1, background -10 (core rule 11).
 - Reading: `GET /api/generations/{id}` as today, for the owner's user only. `POST /api/generations/{id}/used` with an `op_id` marks it used.
+- After a restart a running text job is `interrupted` and keeps its partial text; whoever asked decides whether to ask again.
 - Cleanup: a used result goes after one day, an unused one after 30 days.
 
 **What a request keeps.** The `request` JSON is written when the job is queued and never changes, so a job survives a restart and later edits. Its top-level keys: `settings`, `connection`, `prompt` (edited in the inspector), `speaker`, `instruction` (#97), `revise` (#187, `{ swipe_index, text }`), `shown_swipe` (#565), `text` (#566) and `summary_*`. Each issue adds its own key; none needs a migration.
@@ -101,15 +104,15 @@ A part leaves out what it does not need: the author's note only has `add`. `add`
 | 1 | World Info before the card | No | |
 | 2 | System prompt, card, scenario, persona | No | group scenario #22 |
 | 3 | Other members' cards | No | |
-| 4 | World Info after the card | No | |
+| 4 | World Info after the card, then the tools for models without tool fields | No | #122 |
 | 5 | Example dialogue | Yes, first | |
 | 6 | Chat summary | No | |
 | 7 | History, with text at a depth between its messages | Oldest first | extension text #121 #126 |
 | 8 | Post-history instructions | No | |
-| 9 | Tool results of this reply | No | #122 #185 |
-| 10 | The reply being revised | No | #187 |
-| 11 | Instruction for this reply | No | #97 |
-| 12 | Reply start | No | |
+| 9 | The reply being revised | No | #187 |
+| 10 | Instruction for this reply | No | #97 |
+| 11 | Reply start | No | |
+| 12 | What this reply wrote before its tool calls, the calls and their results, and the reply start again | No | #122 #185 |
 
 Every part is its own labeled segment, so the inspector shows it without extra work. Extensions add text only at place 7, with their name in the label.
 
@@ -129,25 +132,42 @@ One reply can take several rounds. The loop is in `rt-engine`; which tools exist
 
 ```rust
 pub trait Tools: Send + Sync + 'static {
-    fn offered(&self, user_id: i64, chat_id: i64) -> BoxFuture<'_, Result<Vec<ToolSpec>, JobError>>;
-    fn call(&self, user_id: i64, call: &ToolCall) -> BoxFuture<'_, ToolOutcome>;
+    /// Name, description, parameters, label and what each call needs from
+    /// the user: nothing, permission, or an answer.
+    fn offered(&self, user_id: i64, chat_id: i64) -> BoxFuture<'_, Result<Vec<Offer>>>;
+    /// `Done`, `Failed` (it did not happen) or `Unknown` (it may have).
+    fn call(&self, call: ToolUse) -> BoxFuture<'_, ToolOutcome>;
 }
 ```
 
-- `rt-gen` gets `TextRequest::tools` and `Chunk::ToolCall`. A backend that cannot call tools says so in its `Caps`.
+A new tool implements `rt_ext::tools::Tool` and joins the `Toolbox` in `AppState`. Its permission is the user setting `tool.<name>`: `always`, `ask` or `off`. Unset is off, so an update never changes a prompt.
+
+Tools that differ per user come from an `rt_ext::tools::Source`, joined with `Toolbox::with`: MCP servers (#123) and skills are two of them. A source answers from the database and never waits for another computer, because it is asked while a prompt is built. `Tool::fixed` gives a tool a permission that is no setting (`load_skill` is always allowed). See [mcp-and-skills.md](mcp-and-skills.md).
+
+- Only a new reply or an alternate one may call tools. Continue, impersonate, revisions, summaries and text jobs do not.
+- Each round builds the prompt again with the results at its end, so the history makes room. `tool_rounds` (5 by default, 20 at most) is the limit; the request after the last round tells the model to finish.
+- OpenAI-compatible chat, Anthropic and Gemini use their own tool fields. KoboldCpp, Ollama, llama.cpp, text completion and AI Horde get the tools described in the prompt and answer with `<tool_call>` tags, which `rt_gen::tools` reads out of the text.
+- A call gets two minutes. After a timeout, a crash or a stop it counts as `may_have_run`.
+
+- `rt-gen` gets `TextRequest::tools` and `Chunk::ToolCall`. A backend that cannot call tools says so in its `Caps` (`tools: false`).
 - Each call is a row in a new table `generation_steps` (`generation_id`, `round`, `call_id`, `tool`, `arguments`, `state`, `result`), written before the call runs. States: `asking`, `allowed`, `refused`, `running`, `done`, `failed`, `may_have_run`.
 - After a restart a step that was `running` becomes `may_have_run` and is never retried. A `waiting` job stays `waiting`.
 - A `waiting` job gives its connection slot back, so other chats go on. Its message stays `streaming`, so the `messages` table does not change.
 - Calls and results are message parts of kind `tool_call` and `tool_result`, which the schema already allows.
-- A question to the user (#124) is a built-in tool whose call always waits. It uses the same table and states.
+- A question to the user (#124) is the built-in tool `ask_user` (`Tool::is_question`). Its call always waits and never runs: the user's words become the result, in the same write that moves it to `done`. Skipping it is `refused`. The question and its choices are read once, into `generation_steps.question` and the `tool_call` part, so clients never parse the model's arguments.
+- `POST /api/tools/calls/{step}/answer` takes `allow`, and `answer` for a question. The same answer again changes nothing; another one is a conflict.
 
 ## 6. Reading chats (#181)
 
 `GET /api/chats/{id}/history?from=<message id>&dir=before|after&limit=<1..200>&head=<message id>&trashed=<bool>` returns `{ messages, next, prev, rev }`.
 
 - Without `head` it reads the shown branch. `from` is left out of the page, so pages never overlap.
+- Messages are oldest first in both directions. `prev` is the `from` for older messages (`dir=before`) and `next` the one for newer messages (`dir=after`); each is null when there are none.
+- A `from` that was trashed since still works. One that is not on the branch is a 400.
 - `rev` is the chat's revision. If it changed between two pages, the caller starts again or reads the event log.
-- `rt-store` does it with `conversation::page`, which walks from `from` and never loads the whole chat. Extensions and `st-compat` read chats only this way.
+- `rt-store` does it with `conversation::page`, which walks only the ids of the branch and loads one page of messages. Extensions and `st-compat` read chats only this way.
+- `GET /api/search/messages` finds messages. Words come from the full-text index; Chinese, Japanese and Korean words of any length are looked for in the text itself.
+- Both are described in `GET /api/openapi.json`.
 
 ## 7. The message row (#10, #187, #192, then #122, #126)
 

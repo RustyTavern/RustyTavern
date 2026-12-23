@@ -29,7 +29,7 @@ pub const USER_AGENT: &str = concat!(
 /// A client for model downloads. Hugging Face answers with a redirect to
 /// its CDN, so redirects are followed, but only to https.
 pub fn client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+    rt_http::client_builder()
         .user_agent(USER_AGENT)
         .redirect(reqwest::redirect::Policy::custom(|a| {
             if a.previous().len() >= 5 {

@@ -13,9 +13,16 @@
     character: 'admin.trash.kind.character',
     tag: 'admin.trash.kind.tag',
     lorebook: 'admin.trash.kind.lorebook',
+    lore_entry: 'admin.trash.kind.loreEntry',
     persona: 'admin.trash.kind.persona',
     preset: 'admin.trash.kind.preset',
     connection: 'admin.trash.kind.connection',
+    extension_data: 'admin.trash.kind.extensionData',
+    chat_folder: 'admin.trash.kind.chatFolder',
+    chat_collection: 'admin.trash.kind.chatCollection',
+    character_collection: 'admin.trash.kind.characterCollection',
+    mcp_server: 'admin.trash.kind.mcpServer',
+    skill: 'admin.trash.kind.skill',
   } as const satisfies Record<TrashKind, string>;
 
   let items = $state<TrashItem[]>([]);
@@ -43,7 +50,7 @@
       const r = await http.post<{ purged?: boolean }>(`/api/trash/${action}`, body);
       if (action === 'purge' && r.purged === false) app.toast(t('admin.trash.kept'), 'info');
       await load();
-      if (it.kind === 'chat') void app.loadChats();
+      if (it.kind.startsWith('chat')) void app.loadChats();
     } catch (e) {
       app.toast(errText(e), 'error');
     }
@@ -78,11 +85,11 @@
 
 <style>
   .trash { padding: 16px; max-width: 760px; }
-  h1 { margin: 0 0 4px; font-size: 22px; }
+  h1 { margin: 0 0 4px; font-size: var(--text-4xl); }
   ul { list-style: none; padding: 0; display: grid; gap: 6px; }
-  li { display: grid; grid-template-columns: auto 1fr auto auto; gap: 4px 10px; align-items: center; background: var(--panel); border-radius: 8px; padding: 8px 10px; }
-  .kind { font-size: 11px; text-transform: uppercase; color: var(--muted); }
+  li { display: grid; grid-template-columns: auto 1fr auto auto; gap: 4px 10px; align-items: center; background: var(--panel); border-radius: var(--radius-md); padding: 8px 10px; }
+  .kind { font-size: var(--text-xs); text-transform: uppercase; color: var(--muted); }
   .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .when { grid-column: 2; font-size: 12px; }
+  .when { grid-column: 2; font-size: var(--text-sm); }
   @media (max-width: 520px) { li { grid-template-columns: 1fr auto; } .kind, .when { grid-column: 1 / -1; } }
 </style>

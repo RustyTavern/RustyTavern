@@ -5,16 +5,37 @@
 // part of the queue and turns those events into what the chat shows.
 
 import { http, newOpId } from '../api/http';
-import type { GenerateKind, GenerateRequest, Generation, GenerationEvent } from '../api/types';
+import type { GenerateRequest, Generation, GenerationEvent, ServiceProgress } from '../api/types';
+import { t } from '../i18n/index.svelte';
 import { tabOverrides } from '../settings/tabOverrides.svelte';
 
+/** The kinds that write a reply. Summary and text jobs run beside replies and
+ *  keep their text on the job. */
+export type ReplyKind = 'new' | 'swipe' | 'continue' | 'impersonate';
+/** A job that writes a reply, so it always has a chat. */
+export type ReplyJob = Generation & { kind: ReplyKind; chat_id: number };
+
+export function isReply(g: Generation): g is ReplyJob {
+  return g.chat_id !== null && (g.kind === 'new' || g.kind === 'swipe' || g.kind === 'continue' || g.kind === 'impersonate');
+}
+
 function active(g: Generation): boolean {
-  return g.status === 'queued' || g.status === 'running';
+  return g.status === 'queued' || g.status === 'running' || g.status === 'waiting';
 }
 
 function order(a: Generation, b: Generation): number {
   if ((a.status === 'running') !== (b.status === 'running')) return a.status === 'running' ? -1 : 1;
   return b.priority - a.priority || a.position - b.position;
+}
+
+/** Where a job stands at a service that writes it later: its place there and
+ *  the time left. The time is null when the service gave no estimate. */
+export function progressText(p: ServiceProgress): { place: string; time: string | null } {
+  const minutes = Math.ceil(p.wait_seconds / 60);
+  return {
+    place: p.queue_position > 0 ? t('chat.progress.ahead', { count: p.queue_position }) : t('chat.progress.writing'),
+    time: minutes === 0 ? null : minutes === 1 ? t('chat.progress.soon') : t('chat.progress.left', { count: minutes }),
+  };
 }
 
 export class GenQueue {
@@ -46,14 +67,16 @@ export class GenQueue {
     if (this.mine.has(g.id)) this.settle(g);
   }
 
-  /** The chat's reply job. A summary job runs beside replies, so it is not one. */
-  forChat(chatId: number): Generation | null {
-    return this.items.find((g) => g.chat_id === chatId && g.kind !== 'summary') ?? null;
+  /** The chat's reply job. */
+  forChat(chatId: number): ReplyJob | null {
+    return this.items.filter(isReply).find((g) => g.chat_id === chatId) ?? null;
   }
 
-  /** How many jobs run before this one. */
+  /** How many jobs run before this one. One that waits for the user's answer
+   *  holds nothing up. */
   ahead(g: Generation): number {
-    return Math.max(0, this.items.findIndex((x) => x.id === g.id));
+    const at = this.items.findIndex((x) => x.id === g.id);
+    return this.items.slice(0, Math.max(0, at)).filter((x) => x.status !== 'waiting').length;
   }
 
   /** Called with each finished job this device asked for. */
@@ -63,12 +86,19 @@ export class GenQueue {
   }
 
   /** `prompt` sends that exact text instead of building one (the inspector).
-   *  `connectionId` uses that connection for this reply only. */
-  async generate(chatId: number, kind: GenerateKind, target?: number, prompt?: string, connectionId?: number): Promise<Generation> {
+   *  `connectionId` uses that connection for this reply only.
+   *  `instruction` says what this one reply should do (AST-01).
+   *  `reviseRev` makes it a revision of the swipe shown at that message revision (AST-07). */
+  async generate(chatId: number, kind: ReplyKind, target?: number, prompt?: string, connectionId?: number, instruction?: string, reviseRev?: number): Promise<Generation> {
     const body: GenerateRequest = { op_id: newOpId(), kind };
     if (target !== undefined) body.target = target;
     if (prompt !== undefined) body.prompt = prompt;
     if (connectionId !== undefined) body.connection_id = connectionId;
+    if (instruction) body.instruction = instruction;
+    if (reviseRev !== undefined) {
+      body.revise = true;
+      body.base_rev = reviseRev;
+    }
     const overrides = tabOverrides.forRequest(chatId);
     if (overrides) body.overrides = overrides;
     const g = await http.post<Generation>(`/api/chats/${chatId}/generate`, body);

@@ -341,7 +341,86 @@ pub struct AssignTag {
     pub add: bool,
 }
 
+/// `POST /api/characters/{id}/review`: ask the model to check the card.
+/// `fields` are unsaved changes to read along with it, as for an update.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct StartCardReview {
+    pub op_id: String,
+    pub base_rev: i64,
+    #[ts(type = "Record<string, unknown>")]
+    pub fields: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum FindingKind {
+    Contradiction,
+    Missing,
+    Problem,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum FindingState {
+    Open,
+    Accepted,
+    Dismissed,
+}
+
+/// One thing a card review found.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CardFinding {
+    pub index: usize,
+    pub kind: FindingKind,
+    pub problem: String,
+    /// The field the suggestion changes.
+    pub field: Option<String>,
+    /// The words to replace; empty to fill an empty field.
+    pub find: String,
+    /// What to put there; empty removes the words, null is advice only.
+    pub replace: Option<String>,
+    pub state: FindingState,
+    /// Accepting it would change the card as saved now.
+    pub applies: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CardReview {
+    pub generation: super::Generation,
+    /// Empty until the job has ended.
+    pub findings: Vec<CardFinding>,
+    /// Expected fields that were empty in the text reviewed.
+    pub missing: Vec<String>,
+    /// The model's answer could be read. True while it is being written.
+    pub readable: bool,
+}
+
+/// `GET /api/characters/{id}/review`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CardReviewState {
+    /// Null when there is none, or the user is done with it.
+    pub review: Option<CardReview>,
+}
+
+/// `POST /api/characters/{id}/review/accept`: make a suggested change, as a
+/// new card version. Answers with the character's new revision.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct AcceptFinding {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub generation_id: i64,
+    pub index: usize,
+}
+
+/// `POST /api/characters/{id}/review/dismiss`: set one finding aside.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct DismissFinding {
+    pub op_id: String,
+    pub generation_id: i64,
+    pub index: usize,
+}
+
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; CharacterEntry, TagKind, TagInfo, CharacterList, SetFavorite, FollowPolicy, SetFollowPolicy, SourceInfo, ImportUrl, ImportedByUrl, SourceLookup, UpdateCheck, FieldUpdate, FieldChange, RemoteUpdate, RemoteUpdateView, AcceptUpdate, DismissUpdate, PendingUpdate, SetWatch, CharacterEvent, TagEvent, VersionInfo, CharacterView, EditCharacter, NewCharacter, RestoreVersion, CharacterCreated, NewTag, UpdateTag, AssignTag]
+    crate::typescript::decls![cfg; CharacterEntry, TagKind, TagInfo, CharacterList, SetFavorite, FollowPolicy, SetFollowPolicy, SourceInfo, ImportUrl, ImportedByUrl, SourceLookup, UpdateCheck, FieldUpdate, FieldChange, RemoteUpdate, RemoteUpdateView, AcceptUpdate, DismissUpdate, PendingUpdate, SetWatch, CharacterEvent, TagEvent, VersionInfo, CharacterView, EditCharacter, NewCharacter, RestoreVersion, CharacterCreated, NewTag, UpdateTag, AssignTag, StartCardReview, FindingKind, FindingState, CardFinding, CardReview, CardReviewState, AcceptFinding, DismissFinding]
 }

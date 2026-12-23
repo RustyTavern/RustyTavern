@@ -66,6 +66,39 @@ export async function put(store: StoreName, key: string, value: unknown): Promis
   });
 }
 
+/**
+ * Reads and changes one entry in a single transaction, so two tabs never act
+ * on the same copy. `fn` gets the stored value and returns the new one;
+ * undefined removes the entry. Resolves the value from before.
+ */
+export async function update<T>(store: StoreName, key: string, fn: (cur: T | undefined) => T | undefined): Promise<T | undefined> {
+  const db = await open();
+  if (!db) {
+    const m = mem(store);
+    const cur = m.get(key) as T | undefined;
+    const next = fn(cur);
+    if (next === undefined) m.delete(key);
+    else m.set(key, next);
+    return cur;
+  }
+  const tx = db.transaction(store, 'readwrite');
+  const os = tx.objectStore(store);
+  let cur: T | undefined;
+  await new Promise<void>((resolve, reject) => {
+    const req = os.get(key);
+    req.onsuccess = () => {
+      cur = req.result as T | undefined;
+      const next = fn(cur);
+      if (next !== undefined) os.put(next, key);
+      else if (cur !== undefined) os.delete(key);
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+  return cur;
+}
+
 export async function del(store: StoreName, key: string): Promise<void> {
   const db = await open();
   if (!db) {

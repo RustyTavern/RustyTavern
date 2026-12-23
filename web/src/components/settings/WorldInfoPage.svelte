@@ -3,7 +3,9 @@
      SillyTavern world file layout, so export is unchanged. Each save sends
      only the entries that changed, with the book's revision. -->
 <script lang="ts">
+  import { SvelteSet } from 'svelte/reactivity';
   import Select from '../ui/Select.svelte';
+  import LoreBulkBar from './LoreBulkBar.svelte';
   import ExpandBox from '../ui/ExpandBox.svelte';
   import { askConfirm, askText } from '../../lib/ui/dialog.svelte';
   import { onMount, untrack } from 'svelte';
@@ -68,6 +70,15 @@
     return all.filter((e) => (e.comment ?? '').toLowerCase().includes(f) || keys(e.key).some((k) => k.toLowerCase().includes(f)) || (e.content ?? '').toLowerCase().includes(f));
   });
 
+  /** Uids of the entries picked for a bulk action. */
+  const picked = new SvelteSet<string>();
+  let bulkBusy = $state(false);
+
+  // An entry that was deleted elsewhere is no longer picked. Entries the
+  // search hides still are, and the bar counts them.
+  const pickedUids = $derived(book ? [...picked].filter((uid) => book!.data.entries[uid]) : []);
+  const allShown = $derived(entries.length > 0 && entries.every((e) => picked.has(String(e.uid))));
+
   function keys(v: unknown): string[] {
     return Array.isArray(v) ? v.map(String) : typeof v === 'string' && v ? [v] : [];
   }
@@ -83,7 +94,9 @@
   async function open(id: number) {
     if (dirty && !await askConfirm(t('settings.worldInfo.discardConfirm'))) return;
     try {
-      book = await http.get<Book>(`/api/lorebooks/${id}`);
+      const next = await http.get<Book>(`/api/lorebooks/${id}`);
+      if (next.id !== book?.id) picked.clear();
+      book = next;
       entry = null;
       dirty = false;
     } catch (e) {
@@ -298,6 +311,85 @@
     }
   }
 
+  const entryName = (e: Entry) => e.comment || keys(e.key).slice(0, 3).join(', ') || t('settings.worldInfo.entryNumber', { uid: e.uid });
+
+  function pickAllShown(on: boolean) {
+    for (const e of entries) {
+      if (on) picked.add(String(e.uid));
+      else picked.delete(String(e.uid));
+    }
+  }
+
+  /** Loads the open book again and keeps an entry being edited open. */
+  async function reloadBook() {
+    await loadList();
+    const id = book?.id;
+    if (id === undefined) return;
+    const now = await http.get<Book>(`/api/lorebooks/${id}`).catch(() => null);
+    if (now && book?.id === id) book = now;
+  }
+
+  /**
+   * Sends a bulk change. A failed one reloads both books, so the next try
+   * starts from what is there now.
+   */
+  async function bulk<T>(path: string, body: Record<string, unknown>): Promise<T | null> {
+    bulkBusy = true;
+    try {
+      return await http.post<T>(path, { op_id: newOpId(), ...body });
+    } catch (e) {
+      const stale = e instanceof ApiError && e.code === 'conflict';
+      const two = 'to' in body;
+      app.toast(stale ? t(two ? 'settings.worldInfo.bulk.conflict' : 'settings.worldInfo.conflict') : errText(e), stale ? 'info' : 'error');
+      return null;
+    } finally {
+      await reloadBook();
+      bulkBusy = false;
+    }
+  }
+
+  /** An unsaved draft of an entry that is about to leave the book. */
+  async function mayLeave(uids: string[]): Promise<boolean> {
+    if (!entry || !dirty || !uids.includes(String(entry.uid))) return true;
+    return askConfirm(t('settings.worldInfo.discardConfirm'));
+  }
+
+  function closeIfGone(uids: string[]) {
+    if (!entry || !uids.includes(String(entry.uid))) return;
+    entry = null;
+    entryConflict = false;
+    dirty = false;
+  }
+
+  async function transferPicked(mode: 'move' | 'copy', to: number) {
+    const target = books.find((b) => b.id === to);
+    const uids = pickedUids;
+    if (!book || !target || !uids.length || bulkBusy) return;
+    if (mode === 'move' && !(await mayLeave(uids))) return;
+    const done = await bulk(`/api/lorebooks/${book.id}/entries/transfer`, { mode, base_rev: book.rev, to, to_base_rev: target.rev, uids });
+    if (!done) return;
+    if (mode === 'move') closeIfGone(uids);
+    picked.clear();
+    app.toast(t(mode === 'move' ? 'settings.worldInfo.bulk.moved' : 'settings.worldInfo.bulk.copied', { count: uids.length, name: target.name }), 'info');
+  }
+
+  async function deletePicked() {
+    const uids = pickedUids;
+    if (!book || !uids.length || bulkBusy || !(await mayLeave(uids))) return;
+    const done = await bulk<{ trash_ids: number[] }>(`/api/lorebooks/${book.id}/entries/delete`, { base_rev: book.rev, uids });
+    if (!done) return;
+    closeIfGone(uids);
+    picked.clear();
+    app.toast(t('settings.worldInfo.bulk.deleted', { count: uids.length }), 'info', {
+      label: t('common.action.undo'),
+      run: () => void restoreEntries(done.trash_ids),
+    });
+  }
+
+  async function restoreEntries(trash_ids: number[]) {
+    if (await bulk('/api/lorebooks/entries/restore', { trash_ids })) app.toast(t('settings.worldInfo.restored'));
+  }
+
   async function removeQuietly(uid: string) {
     if (!book) return;
     if (await update({ delete: [uid] })) {
@@ -308,19 +400,16 @@
   }
 
   async function deleteEntry(e: Entry) {
-    if (!book) return;
-    const old = structuredClone($state.snapshot(e)) as Entry;
-    if (await update({ delete: [String(e.uid)] })) {
-      delete book.data.entries[String(e.uid)];
-      if (entry?.uid === e.uid) {
-        entry = null;
-        dirty = false;
-      }
-      app.toast(t('settings.worldInfo.deleted', { name: old.comment || keys(old.key).join(', ') || old.uid }), 'info', {
-        label: t('common.action.undo'),
-        run: () => void putBack(old),
-      });
-    }
+    if (!book || bulkBusy) return;
+    const uids = [String(e.uid)];
+    const name = entryName(e);
+    const done = await bulk<{ trash_ids: number[] }>(`/api/lorebooks/${book.id}/entries/delete`, { base_rev: book.rev, uids });
+    if (!done) return;
+    closeIfGone(uids);
+    app.toast(t('settings.worldInfo.deleted', { name }), 'info', {
+      label: t('common.action.undo'),
+      run: () => void restoreEntries(done.trash_ids),
+    });
   }
 
   function setKeys(field: 'key' | 'keysecondary', text: string) {
@@ -373,12 +462,31 @@
         <input placeholder={t('settings.worldInfo.searchEntries')} bind:value={filter} />
         <button onclick={newEntry}>{t('settings.worldInfo.addEntry')}</button>
       </div>
+      {#if entries.length}
+        <label class="check all"><input type="checkbox" checked={allShown} onchange={(e) => pickAllShown(e.currentTarget.checked)} /> {t('settings.worldInfo.selectAll')}</label>
+      {/if}
+      {#if pickedUids.length}
+        <LoreBulkBar
+          count={pickedUids.length}
+          targets={books.filter((b) => b.id !== book?.id)}
+          busy={bulkBusy}
+          ontransfer={(mode, to) => void transferPicked(mode, to)}
+          ondelete={() => void deletePicked()}
+          onclear={() => picked.clear()}
+        />
+      {/if}
       <div class="split">
         <ul class="entries">
           {#each entries as e (e.uid)}
             <li class={{ on: entry?.uid === e.uid, off: !!e.disable }}>
-              <button class="link" onclick={() => edit(e)}>
-                <b>{e.comment || keys(e.key).slice(0, 3).join(', ') || t('settings.worldInfo.entryNumber', { uid: e.uid })}</b>
+              <input
+                type="checkbox"
+                aria-label={t('settings.worldInfo.selectEntry', { name: entryName(e) })}
+                checked={picked.has(String(e.uid))}
+                onchange={(ev) => (ev.currentTarget.checked ? picked.add(String(e.uid)) : picked.delete(String(e.uid)))}
+              />
+              <button class="link grow" onclick={() => edit(e)}>
+                <b>{entryName(e)}</b>
                 {#if e.constant}<span class="tag">{t('settings.worldInfo.always')}</span>{/if}
                 <span class="muted small">{keys(e.key).join(', ')}</span>
               </button>
@@ -447,12 +555,12 @@
   .notice { border: 1px solid var(--accent); border-radius: var(--radius); padding: 8px 10px; display: grid; gap: 6px; }
   .notice p { margin: 0; }
   .wi { padding: 16px; max-width: 1100px; display: grid; gap: 16px; padding-bottom: calc(16px + var(--kb)); }
-  h1 { margin: 0; font-size: 22px; }
-  h2 { margin: 0; font-size: 16px; }
+  h1 { margin: 0; font-size: var(--text-4xl); }
+  h2 { margin: 0; font-size: var(--text-xl); }
   p { margin: 0; }
   section { display: grid; gap: 8px; }
   ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; align-content: start; }
-  li { display: flex; gap: 10px; align-items: center; background: var(--panel); border-radius: 8px; padding: 6px 10px; flex-wrap: wrap; }
+  li { display: flex; gap: 10px; align-items: center; background: var(--panel); border-radius: var(--radius-md); padding: 6px 10px; flex-wrap: wrap; }
   li.on { outline: 1px solid var(--accent); }
   li.off { opacity: 0.55; }
   .grow { flex: 1; }
@@ -460,19 +568,19 @@
   .priority input { width: 6em; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .link { background: none; border: none; color: var(--text); padding: 0; cursor: pointer; font: inherit; text-align: left; display: flex; gap: 6px; flex-wrap: wrap; align-items: baseline; }
-  .small { font-size: 12px; }
-  .tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--accent-2); color: var(--text); }
+  .small { font-size: var(--text-sm); }
+  .tag { font-size: var(--text-xs); padding: 1px 6px; border-radius: var(--radius-sm); background: var(--accent-2); color: var(--text); }
   .split { display: grid; grid-template-columns: minmax(220px, 1fr) 2fr; gap: 12px; align-items: start; }
   @media (max-width: 760px) { .split { grid-template-columns: 1fr; } }
   .entries { max-height: 70vh; overflow-y: auto; }
-  .editor { display: grid; gap: 8px; background: var(--panel); border-radius: 8px; padding: 10px; }
+  .editor { display: grid; gap: 8px; background: var(--panel); border-radius: var(--radius-md); padding: 10px; }
   .editor label { display: grid; gap: 3px; }
-  .editor span { font-size: 13px; }
+  .editor span { font-size: var(--text-md); }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; align-items: end; }
   .check { display: flex !important; gap: 8px; align-items: center; }
   textarea { width: 100%; font-family: inherit; }
-  .file { position: relative; overflow: hidden; display: inline-block; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+  .file { position: relative; overflow: hidden; display: inline-block; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; }
   .file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-  details summary { cursor: pointer; font-size: 13px; margin: 4px 0; }
+  details summary { cursor: pointer; font-size: var(--text-md); margin: 4px 0; }
   .danger { color: var(--danger); }
 </style>

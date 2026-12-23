@@ -129,7 +129,7 @@ pub fn origins_for(listen: SocketAddr, tls: bool) -> Vec<Origin> {
     origins
 }
 
-fn reach(state: &AppState) -> Reach {
+pub(crate) fn reach(state: &AppState) -> Reach {
     let loopback_only = state.auth == AuthMode::Local;
     let addresses = match state.listen {
         Some(listen) if !loopback_only => origins_for(listen, state.transport.tls),

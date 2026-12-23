@@ -5,10 +5,12 @@
 //! empties the trash. A record still used by something outside the trash
 //! (a character with chats) is never purged.
 
+use rt_core::settings::Scope;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::chat_shelves::ShelfKind;
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
 use crate::sync;
@@ -24,21 +26,37 @@ pub enum Kind {
     Character,
     Tag,
     Lorebook,
+    /// An entry deleted from a lorebook that is itself still there.
+    LoreEntry,
     Persona,
     Preset,
     Connection,
+    /// Everything one extension stored for the user.
+    ExtensionData,
+    ChatFolder,
+    ChatCollection,
+    CharacterCollection,
+    McpServer,
+    Skill,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 8] = [
+    pub const ALL: [Kind; 15] = [
         Kind::Chat,
         Kind::Group,
         Kind::Character,
         Kind::Tag,
         Kind::Lorebook,
+        Kind::LoreEntry,
         Kind::Persona,
         Kind::Preset,
         Kind::Connection,
+        Kind::ExtensionData,
+        Kind::ChatFolder,
+        Kind::ChatCollection,
+        Kind::CharacterCollection,
+        Kind::McpServer,
+        Kind::Skill,
     ];
 
     fn table(self) -> &'static str {
@@ -48,9 +66,16 @@ impl Kind {
             Kind::Character => "characters",
             Kind::Tag => "tags",
             Kind::Lorebook => "lorebooks",
+            Kind::LoreEntry => "lore_entry_trash",
             Kind::Persona => "personas",
             Kind::Preset => "presets",
             Kind::Connection => "connections",
+            Kind::ExtensionData => "ext_spaces",
+            Kind::ChatFolder => "chat_folders",
+            Kind::ChatCollection => "chat_collections",
+            Kind::CharacterCollection => "character_collections",
+            Kind::McpServer => "mcp_servers",
+            Kind::Skill => "skills",
         }
     }
 
@@ -59,6 +84,11 @@ impl Kind {
             Kind::Chat => "t.title",
             Kind::Character => {
                 "(SELECT name FROM card_versions v WHERE v.id = t.current_version_id)"
+            }
+            Kind::ExtensionData => "t.extension",
+            // The book tells entries with the same title apart.
+            Kind::LoreEntry => {
+                "t.name || ' (' || (SELECT name FROM lorebooks b WHERE b.id = t.lorebook_id) || ')'"
             }
             _ => "t.name",
         }
@@ -72,9 +102,16 @@ impl Kind {
             Kind::Character => "character",
             Kind::Tag => "tag",
             Kind::Lorebook => "lorebook",
+            Kind::LoreEntry => "lore_entry",
             Kind::Persona => "persona",
             Kind::Preset => "preset",
             Kind::Connection => "connection",
+            Kind::ExtensionData => "extension_data",
+            Kind::ChatFolder => "chat_folder",
+            Kind::ChatCollection => "chat_collection",
+            Kind::CharacterCollection => "character_collection",
+            Kind::McpServer => "mcp_server",
+            Kind::Skill => "skill",
         }
     }
 
@@ -85,9 +122,16 @@ impl Kind {
             Kind::Character => "Character",
             Kind::Tag => "Tag",
             Kind::Lorebook => "Lorebook",
+            Kind::LoreEntry => "Lorebook entry",
             Kind::Persona => "Persona",
             Kind::Preset => "Preset",
             Kind::Connection => "Connection",
+            Kind::ExtensionData => "Extension data",
+            Kind::ChatFolder => "Chat folder",
+            Kind::ChatCollection => "Chat collection",
+            Kind::CharacterCollection => "Character collection",
+            Kind::McpServer => "MCP server",
+            Kind::Skill => "Skill",
         }
     }
 }
@@ -142,6 +186,11 @@ fn set_deleted(
 /// Moves a record to the trash. `base_rev` must match its revision.
 /// Returns the new revision.
 pub fn delete(conn: &Connection, user_id: i64, kind: Kind, id: i64, base_rev: i64) -> Result<i64> {
+    if kind == Kind::LoreEntry {
+        return Err(StoreError::Invalid(
+            "delete a lorebook entry from its lorebook".into(),
+        ));
+    }
     let (rev, deleted_at) = state(conn, user_id, kind, id)?;
     if deleted_at.is_some() {
         return Ok(rev);
@@ -150,11 +199,23 @@ pub fn delete(conn: &Connection, user_id: i64, kind: Kind, id: i64, base_rev: i6
     set_deleted(conn, user_id, kind, id, Some(now_secs()))
 }
 
-/// Takes a record out of the trash. Returns the new revision.
+/// Takes a record out of the trash. Returns the new revision; for a
+/// lorebook entry, that of its book.
 pub fn restore(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<i64> {
     let (rev, deleted_at) = state(conn, user_id, kind, id)?;
     if deleted_at.is_none() {
         return Ok(rev);
+    }
+    if kind == Kind::ExtensionData {
+        crate::ext_storage::before_restore(conn, user_id, id)?;
+    }
+    if kind == Kind::Skill {
+        crate::skills::before_restore(conn, user_id, id)?;
+    }
+    if kind == Kind::LoreEntry {
+        // The entry goes back into its book's document and the row goes.
+        let revs = crate::lore_entries::restore(conn, user_id, &[id])?;
+        return Ok(revs.first().map_or(rev, |r| r.1));
     }
     set_deleted(conn, user_id, kind, id, None)
 }
@@ -192,13 +253,16 @@ fn in_use(conn: &Connection, kind: Kind, id: i64) -> Result<bool> {
         // A reply is still being written into it; the next pass gets it.
         Kind::Chat => {
             "SELECT EXISTS (SELECT 1 FROM generations
-                            WHERE chat_id = ?1 AND status IN ('queued', 'running'))"
+                            WHERE chat_id = ?1 AND status IN ('queued', 'running', 'waiting'))"
         }
         // Chats in the trash still count: restoring one must find its
         // characters and group. An author is a member too, but a message
         // must never lose its author, so that is checked on its own.
         Kind::Character => {
-            "SELECT EXISTS (SELECT 1 FROM chat_members WHERE character_id = ?1)
+            "SELECT EXISTS (SELECT 1 FROM generations
+                            WHERE kind = 'text' AND status IN ('queued', 'running', 'waiting')
+                              AND json_extract(detail, '$.character_id') = ?1)
+                 OR EXISTS (SELECT 1 FROM chat_members WHERE character_id = ?1)
                  OR EXISTS (SELECT 1 FROM messages WHERE author_id = ?1)
                  OR EXISTS (SELECT 1 FROM message_presence WHERE character_id = ?1)"
         }
@@ -235,8 +299,15 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
         Kind::Chat => {
             crate::memory::purge_chat(conn, id)?;
             crate::presence::purge_chat(conn, id)?;
+            crate::conversation::removed_swipes::purge_chat(conn, id)?;
+            crate::chat_shelves::purge_chat(conn, id)?;
             conn.execute(
                 "DELETE FROM generation_requests WHERE chat_id = ?1",
+                params![id],
+            )?;
+            conn.execute(
+                "DELETE FROM generation_steps
+                 WHERE generation_id IN (SELECT id FROM generations WHERE chat_id = ?1)",
                 params![id],
             )?;
             conn.execute("DELETE FROM generations WHERE chat_id = ?1", params![id])?;
@@ -265,6 +336,8 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
             conn.execute("DELETE FROM chat_members WHERE chat_id = ?1", params![id])?;
         }
         Kind::Character => {
+            crate::generations::purge_character(conn, id)?;
+            crate::character_shelves::purge_character(conn, id)?;
             conn.execute(
                 "DELETE FROM character_tags WHERE character_id = ?1",
                 params![id],
@@ -299,11 +372,30 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
         }
         Kind::Lorebook => {
             conn.execute(
+                "DELETE FROM lore_entry_trash WHERE lorebook_id = ?1",
+                params![id],
+            )?;
+            conn.execute(
                 "DELETE FROM lorebook_links WHERE lorebook_id = ?1",
                 params![id],
             )?;
         }
-        Kind::Group | Kind::Persona | Kind::Connection => {}
+        Kind::ExtensionData => crate::ext_storage::purge_rows(conn, id)?,
+        Kind::ChatFolder => {
+            crate::chat_shelves::purge_shelf(conn, ShelfKind::Folder, id)?;
+        }
+        Kind::ChatCollection => {
+            crate::chat_shelves::purge_shelf(conn, ShelfKind::Collection, id)?;
+        }
+        Kind::CharacterCollection => {
+            crate::chat_shelves::purge_shelf(conn, ShelfKind::CharacterCollection, id)?;
+        }
+        Kind::McpServer => {
+            crate::mcp_servers::purge_rows(conn, id)?;
+            crate::settings::forget_prefix(conn, user_id, &format!("tool.mcp{id}_"))?;
+        }
+        Kind::Skill => crate::skills::purge_rows(conn, id)?,
+        Kind::Group | Kind::LoreEntry | Kind::Persona | Kind::Connection => {}
     }
     let scope = match kind {
         Kind::Chat => Some("chat"),
@@ -318,6 +410,12 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
             "DELETE FROM settings WHERE user_id = ?1 AND scope = ?2",
             params![user_id, format!("{scope}:{id}")],
         )?;
+    }
+    if kind == Kind::Character {
+        // SQLite may give the id to a new character, which must not start
+        // with this one's dialogue color.
+        let key = format!("{}{id}", crate::settings::DIALOGUE_COLOR_PREFIX);
+        crate::settings::forget(conn, user_id, Scope::User, &key)?;
     }
     // Forget the import record too, so purging is final: a later import of
     // the same source creates a new record the user can delete again.
@@ -345,6 +443,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
 /// users whose trash changed and how many records went.
 pub fn purge_expired(conn: &Connection, retention_secs: i64) -> Result<(Vec<i64>, usize)> {
     let cutoff = now_secs() - retention_secs;
+    crate::conversation::removed_swipes::purge_expired(conn, cutoff)?;
     let mut users = Vec::new();
     let mut purged = 0;
     for kind in Kind::ALL {

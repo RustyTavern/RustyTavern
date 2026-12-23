@@ -3,10 +3,10 @@ import { mount } from 'svelte';
 import App from './App.svelte';
 import './app.css';
 import { initLocale } from './lib/i18n/index.svelte';
+import { restoreLook } from './lib/theme/look.svelte';
 import { watchCredentials } from './lib/ui/credentials';
 
-const font = Number(localStorage.getItem('rt.chat_font_size'));
-if (font) document.documentElement.style.setProperty('--chat-font-size', `${font}px`);
+restoreLook();
 
 // Labels rerender when the locale lands, so mounting does not wait for it.
 void initLocale(location.search);

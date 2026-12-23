@@ -42,15 +42,28 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] Imported chats open at the last page with swipes and branches intact; a 5,000-message chat opens without loading it all.
 - [ ] With KoboldCpp or Ollama: a reply streams, and it still completes and is saved when the phone drops off the network mid-reply.
 - [ ] Three chats queued on one backend run in order; cancel stops the backend itself.
+- [ ] On the phone, in airplane mode: send two messages, close the browser, open it again and turn the network back on. Both arrive once, in order, with one reply. Repeat on a weak connection (lift, train).
 - [ ] An edit from a stale phone or tab gets the conflict choice and never overwrites newer text.
 - [ ] Image attachments (#114): KoboldCpp with Gemma 3 4B and its mmproj, Check again on the connection (it then says "sees images"), attach a photo, and the reply describes it. The same with no mmproj says the model cannot see images.
+- [ ] For each hosted service you have a key for (Mistral, DeepSeek, xAI, Groq, NovelAI): pick it under Connections, Check, Add, and send a message. The reply streams, Stop stops it, and nothing in the error or the prompt inspector says a setting was refused.
+- [ ] A wrong key on the same service gives an error that says to fix the key, both on Check and on a reply.
+- [ ] A model that thinks (DeepSeek, Mistral with thinking, Groq qwen) shows its thinking in a block above the reply that folds when the reply starts, none of it in the reply itself, and with a very short reply length says to raise it.
+- [ ] vLLM and TabbyAPI, if you run them: Check names the server and its context size, and replies stream as text and as chat.
+- [ ] AI Horde with an empty key: the chat says how many requests are ahead, a reply arrives after the wait, and stopping one while it waits makes it disappear from the Horde (your user page there shows no request left).
 - [ ] On the phone, the attach button offers the camera and a photo taken there arrives in the chat.
 - [ ] In the desktop window, dropping an image file on the chat attaches it.
+- [ ] Guide the next reply and Write my reply for me: a real model follows the instruction and does not mention it.
+- [ ] Revise with an instruction on an edited reply: a real model returns the whole reply with the change made, keeps the manual edits, and does not mention the instruction.
 
 ## JSONL destination
 
 - [ ] SillyTavern opens a written chat and shows the same messages and swipes.
 - [ ] Only after that: point it at the live SillyTavern chats folder, if wanted.
+
+## PNG folder mirror
+
+- [ ] On the real library, pointed at an empty scratch folder: the space shown first is close to what the folder ends up using, and a large animated card still animates when opened from there.
+- [ ] SillyTavern imports a few of the written cards.
 
 ## Archive
 
@@ -62,17 +75,41 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] Through Serve, a reply streams token by token on the phone and a message sent on the desktop appears on the phone within a second.
 - [ ] The same two checks through Caddy or nginx with a real certificate, if one is used.
 - [ ] The PWA installs from the HTTPS address.
+- [ ] `rustytavern --host 0.0.0.0 --tls-cert ... --tls-key ...` without `--headless`: the window opens and logs in, and after quitting from the tray and starting again it is still logged in with the same tabs open. The phone opens the `https://` address, and `http://<computer>:8801` does not answer from the phone.
 - [ ] A passwordless scratch data folder behind Serve without `--trust-proxy`: the phone gets the login screen with a note naming `--trust-proxy` and `user passwd`, never the app.
+
+## Themes
+
+- [ ] Settings, Theme and fonts: importing two or three of your own SillyTavern themes gives readable pages in roughly the same colors, and the list of ignored settings holds nothing you miss.
 
 ## Pairing a phone
 
 - [ ] With the server listening on the LAN (`--host 0.0.0.0`, every account with a password): Settings, Paired devices, Pair a phone shows a QR code whose address is this computer's LAN address.
 - [ ] Scanning it with the phone's camera opens RustyTavern signed in, with no password typed, and the desktop page says which device paired.
 
+## Copying to a phone
+
+- [ ] With RustyTavern running on the phone (Android app) and the desktop server listening on the LAN: Settings, Copy characters and chats, make a copy link for a few real characters on the desktop, enter it on the phone, and allow the address. The chats, images and the persona look the same on both.
+- [ ] Write on in one of those chats on the desktop and copy again: the phone's chat gains the new messages.
+
+## Server on Android
+
+Install the app as in [android.md](android.md), "Install a test build", and add a KoboldCpp or Ollama connection.
+
+- [ ] The app installs and opens, and **Open RustyTavern** shows the web client in Chrome.
+- [ ] After **Allow running with the screen off**, the button is gone.
+- [ ] Send a message, lock the screen at once, wait until the model has finished, unlock: the whole reply is there. Do it unplugged.
+- [ ] The same with the phone left locked and still for an hour before unlocking: the server still answers.
+- [ ] A Chub card imports by link (HTTPS works on the phone).
+
 ## Windows console
 
 - [ ] Double-clicking `rustytavern.exe` in Explorer opens the desktop window and no console window, and `data\logs\rustytavern.log` gains lines.
 - [ ] In PowerShell, `rustytavern.exe --help`, `--headless` and `user add name` print and prompt in that terminal.
+
+## Card review (0.3)
+
+- [ ] With your usual model, review three cards you know well (Characters, Edit, Review this card). The findings read as suggestions, not as "cannot be read", and at least one Accept button works.
 
 ## Extension sandbox (0.3)
 
@@ -80,7 +117,42 @@ The spike in `spikes/extension-sandbox/` ran Chromium, WebKitGTK and Servo on Li
 
 - [x] WebView2 (Windows), passed 2026-12-22, same verdicts as Chromium: `cargo build --release --manifest-path spikes/desktop-engine/host-wry/Cargo.toml`, then `$env:LABEL="webview2"; node spikes/extension-sandbox/run.mjs cmd spikes/desktop-engine/host-wry/target/release/host-wry.exe`.
 - [ ] Servo on Windows: the same with `LABEL=servo-windows` and `spikes/desktop-engine/host-servo` (Servo 0.9.0, takes the URL as its argument).
+- [ ] The extension host itself, in the Windows app window (WebView2), the Servo window, and Safari or an iPhone: install `sdk/ui/examples/word-count` from Settings, Extensions, turn it on, open its panel from the chat menu, press "Count only my messages" and reload. Pass when the panel shows numbers and the setting stays.
 - [ ] Safari or WKWebView (macOS or iPhone): `node spikes/extension-sandbox/run.mjs url`, open the printed address in Safari on the same machine; the run ends by itself.
+
+## Tool calling (0.3)
+
+Settings, Tools: set Roll dice to **Ask first**. In a chat, write "Roll 2d6 for me with your tool."
+
+- [ ] KoboldCpp and Ollama with a model of 8B or more: the reply asks, **Allow** runs it, and the reply goes on with the number rolled.
+- [ ] One hosted chat service (OpenAI, OpenRouter, Anthropic or Gemini): the same.
+- [ ] DeepSeek with thinking: a second message after a reply that used a tool gets an answer, not an error about `reasoning_content`.
+- [ ] Gemini 3: the reply goes on after the tool call, without an error about a thought signature.
+- [ ] Leave a question open, restart RustyTavern, then press **Allow**: the reply goes on.
+
+## MCP servers and skills (0.3)
+
+- [ ] Settings, Tools, Add MCP server, a program: `npx` with `-y` and `@modelcontextprotocol/server-everything`. It is added with its tools. Set one to **Ask first** and have a model call it.
+- [ ] The same on Windows from the desktop app: no console window opens, and Task Manager shows no `node` left after the server is turned off for a minute, or after RustyTavern is closed.
+- [ ] A hosted MCP server with an API key: it is added, and a model calls one of its tools.
+- [ ] Add the folder of a real skill, then ask a model of 8B or more for something it covers: the reply shows **Load skill** and follows the instructions.
+
+## Questions from the model (0.3)
+
+Settings, Tools: set Ask you questions to **On**. In a chat, write "Ask me with your tool which door I take, with two choices."
+
+- [ ] The question shows with its choices and a box for another answer, on a small local model and on one hosted service.
+- [ ] Lock the phone while it waits, then answer from the desktop. The reply goes on and uses the answer.
+- [ ] Over a few normal messages the model does not ask more than you like.
+
+## File drop in the Servo window
+
+- [ ] In the Servo window, dragging two PNGs from Explorer onto an open chat attaches both. With two chats side by side, they land in the one under the pointer.
+- [ ] Dragging a `.txt` file onto the chat says it is not a PNG, JPEG, GIF or WebP image.
+
+## Desktop window engine
+
+- [ ] In the Servo window, Settings, Desktop window: pick the system engine, quit from the tray and start again. The window opens with the system webview, the setting shows it as picked, and the restart note is gone. Pick the built-in engine and restart to go back.
 
 ## Each release
 

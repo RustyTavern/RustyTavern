@@ -25,10 +25,23 @@ async fn setup(tokens: &[&str], delay_ms: u64) -> Gen {
 }
 
 async fn setup_at<F>(fake: F, url: &str, extra: Value) -> Gen<F> {
+    setup_tools(fake, url, extra, None).await
+}
+
+/// With `tools` in place of the ones a server has.
+async fn setup_tools<F>(
+    fake: F,
+    url: &str,
+    extra: Value,
+    tools: Option<rt_ext::tools::Toolbox>,
+) -> Gen<F> {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
     auth::prepare(&store, AuthMode::Local).await.unwrap();
-    let state = AppState::new(store.clone(), AuthMode::Local);
+    let mut state = AppState::new(store.clone(), AuthMode::Local);
+    if let Some(tools) = tools {
+        state.tools = std::sync::Arc::new(tools);
+    }
     crate::engine::spawn(&state);
     let h = Harness {
         _dir: dir,
@@ -450,12 +463,16 @@ async fn restart_marks_running_replies_interrupted_and_requeues_waiting_ones() {
             let a = rt_store::conversation::create_chat(tx, me, character, None)?.chat_id;
             let b = rt_store::conversation::create_chat(tx, me, character, None)?.chat_id;
             let job = |chat| Enqueue {
-                chat_id: chat,
+                chat_id: Some(chat),
                 kind: GenKind::New,
                 target: None,
                 connection_id: conn.id,
                 request: json!({}),
                 priority: 0,
+                revise: None,
+                owner: "core:chat".into(),
+                label: String::new(),
+                detail: serde_json::Value::Null,
             };
             let running = gens::enqueue(tx, me, &job(a))?;
             gens::start(tx, running.id, None, None)?;
@@ -2421,13 +2438,22 @@ async fn a_regex_script_past_its_bound_is_skipped_and_recorded() {
     );
 }
 
+mod card_review;
 mod finish;
+mod group_opening;
+mod instruction;
 mod knowledge;
 mod locks;
+mod mcp;
+mod revise;
 mod summary;
 mod summary_auto;
 mod summary_catch_up;
 mod summary_job;
+mod swipes;
+mod text;
+mod thinking;
+mod tools;
 
 fn png_bytes(w: u32, h: u32) -> Vec<u8> {
     let img = image::RgbImage::from_pixel(w, h, image::Rgb([10, 120, 200]));
@@ -2570,4 +2596,134 @@ async fn models_without_vision_get_the_text_only() {
         prompt.contains("You: Look") && !prompt.contains("Attached"),
         "{prompt}"
     );
+}
+
+/// LIB-14: writing card files waits until the reply is done (rule 11).
+#[tokio::test]
+async fn the_card_folder_waits_for_a_reply() {
+    let g = setup(&["One ", "two ", "three."], 200).await;
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/card-folder/start",
+            json!({"op_id": "op-cf-gen01", "folder": ""}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (_, j) = g.generate("op-gen-cf001", json!({"kind": "new"})).await;
+    let id = j["id"].as_i64().unwrap();
+    g.wait(id, |j| j["status"] == "running").await;
+    assert_eq!(crate::card_folder::write_once(&g.h.state).await.written, 0);
+    g.finished(id).await;
+    for _ in 0..100 {
+        if !g.h.state.engine.busy() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(crate::card_folder::write_once(&g.h.state).await.written, 1);
+}
+
+/// GEN-10: stopping a reply stops the volunteer's machine too, and the
+/// connection keeps what it is through a check.
+#[tokio::test]
+async fn stopping_a_horde_reply_cancels_it_there() {
+    let f = rt_gen::fake_services::FakeHorde::start("Hi", 1000).await;
+    let g = setup_at((), &f.url(), json!({"kind": "horde"})).await;
+    let (_, j) = g.generate("op-horde-0001", json!({"kind": "new"})).await;
+    let id = j["id"].as_i64().unwrap();
+    for _ in 0..200 {
+        if !f.requests().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(f.requests().len(), 1);
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/generations/{id}/cancel"),
+            json!({"op_id": "op-horde-002"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(g.finished(id).await["status"], "cancelled");
+    for _ in 0..200 {
+        if f.cancelled() == 1 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the Horde was not told");
+}
+
+/// GEN-10: a picked service's rules hold for replies and later checks, not
+/// only for the first one.
+#[tokio::test]
+async fn a_picked_service_keeps_its_rules() {
+    use rt_gen::fake_services::{FakeService, GOOD_KEY, Speaks};
+    let f = FakeService::start(Speaks::Openai(rt_gen::Service::Mistral)).await;
+    let g = setup_at(
+        (),
+        &f.url(),
+        json!({"service": "mistral", "api_key": GOOD_KEY}),
+    )
+    .await;
+    let (_, _, list) = send(&g.h.app, get("/api/connections", None)).await;
+    assert_eq!(list[0]["kind"], "openai_chat");
+    assert_eq!(list[0]["caps"]["service"], "mistral");
+    let cid = list[0]["id"].as_i64().unwrap();
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/connections/{cid}/refresh"),
+            json!({"op_id": "op-mistral-001"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["caps"]["service"], "mistral");
+
+    // The stand-in refuses any field Mistral does not know.
+    let (_, j) = g.generate("op-mistral-002", json!({"kind": "new"})).await;
+    let id = j["id"].as_i64().unwrap();
+    let done = g.finished(id).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["output"], "Hi Rin");
+}
+
+/// Core rule 4 (#690): a client that leaves while its request is being
+/// stored still gets the reply right away, not at the queue's next check.
+#[tokio::test]
+async fn a_reply_starts_when_the_client_leaves_while_asking_for_it() {
+    let g = setup(&["Hello", " there."], 1).await;
+    g.say("op-leave-0001", "Hi.").await;
+
+    // Hold the writer, so the client leaves before the job is stored.
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let store = g.h.store.clone();
+    let holding = tokio::spawn(async move {
+        store
+            .write(rt_store::Durability::Normal, move |_| {
+                let _ = held.recv();
+                Ok(())
+            })
+            .await
+    });
+    let asked = g.generate("op-leave-0002", json!({"kind": "new"}));
+    let left = tokio::time::timeout(Duration::from_millis(500), asked).await;
+    assert!(left.is_err(), "the request ended while the writer was held");
+    release.send(()).unwrap();
+    holding.await.unwrap().unwrap();
+
+    // Well under the 15 seconds between the queue's own checks.
+    for _ in 0..500 {
+        if g.texts().await.last().is_some_and(|t| t == "Hello there.") {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the reply did not start: {:?}", g.texts().await);
 }

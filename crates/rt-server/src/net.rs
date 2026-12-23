@@ -21,7 +21,7 @@ use axum::http::{HeaderMap, StatusCode};
 use rt_core::net::{AddrClass, classify};
 use rt_store::endpoints::{self, Approval};
 use rt_store::users::{Role, User};
-use rt_store::{Durability, sync};
+use rt_store::{Durability, Store, sync};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use url::{Host, Url};
@@ -181,11 +181,14 @@ pub async fn public_client(raw: &str) -> ApiResult<Guarded> {
 
 /// Checks `raw` for `user` and returns a client pinned to its addresses.
 pub async fn guard(state: &AppState, user: &User, raw: &str) -> ApiResult<Guarded> {
+    guard_for(&state.store, user.id, raw).await
+}
+
+/// [`guard`] for work that runs without a request.
+pub async fn guard_for(store: &Store, user_id: i64, raw: &str) -> ApiResult<Guarded> {
     let (url, origin) = origin_of(raw)?;
-    let user_id = user.id;
     let lookup = origin.clone();
-    let approval = state
-        .store
+    let approval = store
         .read(move |c| endpoints::approval(c, user_id, &lookup))
         .await?;
     let Some(by_admin) = approval else {
@@ -198,7 +201,7 @@ pub async fn guard(state: &AppState, user: &User, raw: &str) -> ApiResult<Guarde
     };
     let addrs = resolve(&url).await?;
     check_addrs(&origin, &addrs, by_admin)?;
-    let mut builder = reqwest::Client::builder()
+    let mut builder = rt_http::client_builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(CONNECT_TIMEOUT)

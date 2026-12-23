@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, test } from 'vitest';
 import {
   COMMANDS,
   checkQuickReply,
@@ -10,6 +10,7 @@ import {
   matchPersona,
   parseRange,
   parseCommands,
+  setExtraCommands,
   suggest,
   type CommandHost,
 } from './commands';
@@ -35,8 +36,9 @@ function fakeHost(fail?: string): { host: CommandHost; log: string[] } {
     return Promise.resolve();
   };
   const host: CommandHost = {
-    generate: (kind) => step(`generate ${kind}`),
+    generate: (kind, instruction) => step(`generate ${kind}${instruction ? `: ${instruction}` : ''}`),
     regenerate: () => step('regenerate'),
+    revise: (instruction) => step(`revise: ${instruction}`),
     swipe: (to) => step(`swipe ${typeof to === 'string' ? to : to.index}`),
     stop: () => step('stop'),
     persona: (name) => step(`persona ${name}`),
@@ -153,7 +155,7 @@ describe('suggest', () => {
 describe('execute', () => {
   it('maps each command to the same action its button uses', async () => {
     const { host, log } = fakeHost();
-    const lines = ['/continue', '/regenerate', '/swipe', '/swipe left', '/swipe new', '/swipe 2', '/reply', '/impersonate', '/stop', '/persona Ana', '/persona', '/narrator Rain.', '/system Scene two.', '/send Hi there', '/help'];
+    const lines = ['/continue', '/regenerate', '/swipe', '/swipe left', '/swipe new', '/swipe 2', '/reply', '/impersonate', '/impersonate Bow to her.', '/guide She refuses.', '/revise Shorter.', '/stop', '/persona Ana', '/persona', '/narrator Rain.', '/system Scene two.', '/send Hi there', '/help'];
     for (const l of lines) expect(await execute(l, host), l).toBeNull();
     expect(log).toEqual([
       'generate continue',
@@ -164,6 +166,9 @@ describe('execute', () => {
       'swipe 1',
       'generate new',
       'generate impersonate',
+      'generate impersonate: Bow to her.',
+      'generate new: She refuses.',
+      'revise: Shorter.',
       'stop',
       'persona Ana',
       'persona null',
@@ -239,4 +244,20 @@ describe('/hide and /unhide', () => {
     expect(await execute('/hide 2-4 | /unhide | /hide all', host)).toBeNull();
     expect(log).toEqual(['hide {"from":2,"to":4}', 'unhide "last"', 'hide "all"']);
   });
+});
+
+test('commands of extensions are listed and run, and never replace a built-in one', async () => {
+  const extra = (name: string) => ({ name, aliases: [], arg: 'optional' as const, usage: `/${name}`, help: 'x' });
+  setExtraCommands(() => [extra('wordcount'), extra('stop')]);
+  try {
+    expect(suggest('/word')?.map((c) => c.name)).toEqual(['wordcount']);
+    expect(findCommand('stop')?.arg).toBe('none');
+    const ran: string[] = [];
+    const host = { extension: async (name: string, arg: string) => void ran.push(`${name} ${arg}`) } as unknown as CommandHost;
+    expect(await execute('/wordcount all', host)).toBeNull();
+    expect(ran).toEqual(['wordcount all']);
+  } finally {
+    setExtraCommands(() => []);
+  }
+  expect(await execute('/wordcount', {} as CommandHost)).toContain('wordcount');
 });

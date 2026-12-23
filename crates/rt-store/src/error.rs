@@ -49,8 +49,27 @@ pub enum StoreError {
     #[error("{0}")]
     Invalid(String),
 
+    /// An extension's write would take it over its storage limit, in bytes.
+    #[error("extension {extension} is over its storage limit of {limit} bytes")]
+    StorageFull { extension: String, limit: i64 },
+
+    /// An extension asked for something it may not do for this user.
+    #[error("extension {extension} was refused: {why:?}")]
+    ExtensionRefused { extension: String, why: Refusal },
+
     #[error("the op_id {0} was already used for a different request")]
     OpReused(String),
+}
+
+/// Why an extension was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// Not installed, not turned on, or it needs more than was agreed to.
+    Off,
+    /// It never asked for this permission.
+    NotGranted(String),
+    /// It has this many model requests waiting already.
+    TooManyJobs(usize),
 }
 
 pub type Result<T, E = StoreError> = std::result::Result<T, E>;
@@ -74,6 +93,24 @@ impl StoreError {
             StoreError::OpReused(op) => format!(
                 "The operation id {op} was already used for a different change. Send a new id."
             ),
+            StoreError::StorageFull { extension, limit } => format!(
+                "{extension} has used its {} MB of storage, so this was not saved. Delete some \
+                 of its data and try again.",
+                limit / (1 << 20)
+            ),
+            StoreError::ExtensionRefused { extension, why } => match why {
+                Refusal::Off => format!(
+                    "{extension} is not turned on for your account. Turn it on in Settings, \
+                     Extensions."
+                ),
+                Refusal::NotGranted(permission) => format!(
+                    "{extension} does not have the permission {permission}, so this was refused."
+                ),
+                Refusal::TooManyJobs(max) => format!(
+                    "{extension} already has {max} model requests waiting. Try again when one \
+                     is done, or stop one in the queue."
+                ),
+            },
             StoreError::WriterGone => "The server is shutting down. Try again once it is back; \
                  your change may already be saved."
                 .into(),

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
     /// Only an admin may do this. `variant`: `admin_page`, `archive`,
-    /// `jsonl_folder`, `safe_mode`.
+    /// `jsonl_folder`, `mcp_program`, `safe_mode`.
     AdminOnly,
     /// Only an admin may change this for every account.
     AdminRequired,
@@ -35,6 +35,11 @@ pub enum ErrorCode {
     CardTooLarge,
     /// Someone else changed the record first. `what`.
     Conflict,
+    /// No copy is offered under this code: mistyped, stopped or too old.
+    CopyCodeInvalid,
+    /// The other RustyTavern server did not answer as one. `origin`,
+    /// `reason`.
+    CopyUnreachable,
     Csrf,
     /// The built-in embedding model could not be loaded. `reason`;
     /// `variant` `find_by_example` when finding tags by example.
@@ -49,6 +54,10 @@ pub enum ErrorCode {
     /// The address did not resolve. `name`, `reason`; `variant`
     /// `no_address` when it resolved to nothing.
     EndpointUnresolved,
+    /// An extension may not do this for this user. `extension`; `variant`
+    /// `not_granted` with `permission`, `too_many_jobs` with `max`, or
+    /// `safe_mode`.
+    ExtensionRefused,
     /// The inbox is full. `max`.
     InboxFull,
     InboxTokenInvalid,
@@ -60,6 +69,9 @@ pub enum ErrorCode {
     /// The request named a host this server does not answer to (DNS
     /// rebinding guard in local mode).
     HostNotAllowed,
+    /// An MCP server could not be used. `reason`; `variant` `key` when it
+    /// wants an API key, `timeout` (`seconds`) when it did not answer.
+    McpFailed,
     /// An interop module (such as SillyTavern support) is switched off for
     /// this account. `module`, `name`.
     ModuleOff,
@@ -81,6 +93,8 @@ pub enum ErrorCode {
     SourceRateLimited,
     /// The card file is too large. `site`, `reason`.
     SourceTooLarge,
+    /// An extension reached its storage limit. `extension`, `max_mb`.
+    StorageFull,
     /// The server is shutting down.
     Unavailable,
 }
@@ -99,18 +113,22 @@ impl ErrorCode {
         ErrorCode::BadLogin,
         ErrorCode::CardTooLarge,
         ErrorCode::Conflict,
+        ErrorCode::CopyCodeInvalid,
+        ErrorCode::CopyUnreachable,
         ErrorCode::Csrf,
         ErrorCode::EmbedderUnavailable,
         ErrorCode::EndpointForbidden,
         ErrorCode::EndpointInternal,
         ErrorCode::EndpointNotApproved,
         ErrorCode::EndpointUnresolved,
+        ErrorCode::ExtensionRefused,
         ErrorCode::HostNotAllowed,
         ErrorCode::InboxFull,
         ErrorCode::InboxTokenInvalid,
         ErrorCode::InboxTokenRequired,
         ErrorCode::Internal,
         ErrorCode::Invalid,
+        ErrorCode::McpFailed,
         ErrorCode::ModuleOff,
         ErrorCode::NotFound,
         ErrorCode::OpReused,
@@ -123,6 +141,7 @@ impl ErrorCode {
         ErrorCode::SourceNotFound,
         ErrorCode::SourceRateLimited,
         ErrorCode::SourceTooLarge,
+        ErrorCode::StorageFull,
         ErrorCode::Unavailable,
     ];
 
@@ -140,18 +159,22 @@ impl ErrorCode {
             ErrorCode::BadLogin => "bad_login",
             ErrorCode::CardTooLarge => "card_too_large",
             ErrorCode::Conflict => "conflict",
+            ErrorCode::CopyCodeInvalid => "copy_code_invalid",
+            ErrorCode::CopyUnreachable => "copy_unreachable",
             ErrorCode::Csrf => "csrf",
             ErrorCode::EmbedderUnavailable => "embedder_unavailable",
             ErrorCode::EndpointForbidden => "endpoint_forbidden",
             ErrorCode::EndpointInternal => "endpoint_internal",
             ErrorCode::EndpointNotApproved => "endpoint_not_approved",
             ErrorCode::EndpointUnresolved => "endpoint_unresolved",
+            ErrorCode::ExtensionRefused => "extension_refused",
             ErrorCode::HostNotAllowed => "host_not_allowed",
             ErrorCode::InboxFull => "inbox_full",
             ErrorCode::InboxTokenInvalid => "inbox_token_invalid",
             ErrorCode::InboxTokenRequired => "inbox_token_required",
             ErrorCode::Internal => "internal",
             ErrorCode::Invalid => "invalid",
+            ErrorCode::McpFailed => "mcp_failed",
             ErrorCode::ModuleOff => "module_off",
             ErrorCode::NotFound => "not_found",
             ErrorCode::OpReused => "op_reused",
@@ -164,6 +187,7 @@ impl ErrorCode {
             ErrorCode::SourceNotFound => "source_not_found",
             ErrorCode::SourceRateLimited => "source_rate_limited",
             ErrorCode::SourceTooLarge => "source_too_large",
+            ErrorCode::StorageFull => "storage_full",
             ErrorCode::Unavailable => "unavailable",
         }
     }

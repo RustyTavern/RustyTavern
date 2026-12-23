@@ -37,6 +37,10 @@ pub enum PartKind {
     Reasoning,
     /// An attached image; the content is its blob hash.
     Image,
+    /// What the model asked a tool to do, as JSON (EXT-03).
+    ToolCall,
+    /// What the tool answered, as JSON.
+    ToolResult,
 }
 
 impl PartKind {
@@ -45,6 +49,8 @@ impl PartKind {
             PartKind::Text => "text",
             PartKind::Reasoning => "reasoning",
             PartKind::Image => "image",
+            PartKind::ToolCall => "tool_call",
+            PartKind::ToolResult => "tool_result",
         }
     }
 }

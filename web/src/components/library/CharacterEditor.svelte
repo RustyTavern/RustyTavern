@@ -14,8 +14,12 @@
   import { patch, reasonKey, rebase, revert, strings, text, type Fields } from '../../lib/library/editor';
   import { avatarUrl, library } from '../../lib/library/library.svelte';
   import { loreFocus } from '../../lib/library/loreFocus.svelte';
+  import DialogueColor from './DialogueColor.svelte';
+  import CharacterNote from './CharacterNote.svelte';
+  import CollectionPicker from './CollectionPicker.svelte';
   import LorebookEditor from './LorebookEditor.svelte';
   import LorebookLinks from './LorebookLinks.svelte';
+  import ReviewPanel from './ReviewPanel.svelte';
   import TagPicker from './TagPicker.svelte';
   import UpdatesPanel from './UpdatesPanel.svelte';
 
@@ -26,6 +30,9 @@
   let draft = $state<Fields>({});
   let error = $state('');
   let saving = $state(false);
+  // The private note is saved with the card's Save button but on its own.
+  let note = $state<ReturnType<typeof CharacterNote>>();
+  let noteDirty = $state(false);
   let conflicts = $state<string[]>([]);
   let extText = $state('');
   let extError = $state('');
@@ -82,10 +89,10 @@
     void load();
     // Closing this tab with unsaved changes asks first; switching tabs keeps them.
     return app.guards.add(`character:${id}`, {
-      dirty: () => dirty || !!extError,
+      dirty: () => dirty || noteDirty || !!extError,
       save: async () => {
-        await save();
-        return !dirty && !conflicts.length;
+        const noted = await saveAll();
+        return noted && !dirty && !conflicts.length;
       },
       discard,
       what: () => text(draft, 'name') || t('library.editor.thisCharacter'),
@@ -136,6 +143,16 @@
       .catch(() => undefined)
       .finally(() => (catchingUp = false));
   });
+
+  /** Saves the card and the note; false when the note is not saved. */
+  async function saveAll(): Promise<boolean> {
+    const wasNoted = noteDirty;
+    const cardToo = dirty;
+    const noted = (await note?.save()) ?? true;
+    if (cardToo) await save();
+    else if (wasNoted && noted) app.toast(t('library.editor.saved'));
+    return noted;
+  }
 
   async function save(again = true) {
     if (!view || !dirty || saving) return;
@@ -200,6 +217,7 @@
   }
 
   function discard() {
+    note?.discard();
     if (!view) return;
     take(view, $state.snapshot(view.fields) as Fields);
     conflicts = [];
@@ -320,6 +338,17 @@
     if (c.length) conflicts = c;
   }
 
+  /** A review's suggestion was saved; unsaved edits stay on top. */
+  async function accepted(field: string, before: Fields) {
+    await catchUp_();
+    void library.refresh(id);
+    app.toast(t('library.editor.saved'), 'info', { label: t('common.action.undo'), run: () => void undoSave(before, { [field]: true }) });
+  }
+
+  function isEmpty(k: string): boolean {
+    return !text(draft, k).trim();
+  }
+
   async function trash() {
     const name = text(base, 'name') || t('library.editor.trashThis');
     if (!await askConfirm(t('library.editor.trashConfirm', { name }))) return;
@@ -340,7 +369,7 @@
     // Hidden editor tabs stay mounted; only the one on screen saves.
     if (active && (e.ctrlKey || e.metaKey) && e.key === 's') {
       e.preventDefault();
-      void save();
+      void saveAll();
     }
   }
 </script>
@@ -370,10 +399,10 @@
   <div class="editor">
     <div class="bar">
       <strong class="title">{text(draft, 'name') || t('library.editor.unnamed')}</strong>
-      {#if dirty}<span class="muted small">{t('library.editor.unsaved', { count: Object.keys(changes).length })}</span>{/if}
+      {#if dirty || noteDirty}<span class="muted small">{t('library.editor.unsaved', { count: Object.keys(changes).length + Number(noteDirty) })}</span>{/if}
       <span class="grow"></span>
-      {#if dirty}<button onclick={discard} disabled={saving}>{t('library.editor.discard')}</button>{/if}
-      <button class="primary" onclick={() => save()} disabled={!dirty || saving || !!extError} title={t('library.editor.saveShortcut')}>{saving ? t('common.state.saving') : t('common.action.save')}</button>
+      {#if dirty || noteDirty}<button onclick={discard} disabled={saving}>{t('library.editor.discard')}</button>{/if}
+      <button class="primary" onclick={() => void saveAll()} disabled={!(dirty || noteDirty) || saving || !!extError} title={t('library.editor.saveShortcut')}>{saving ? t('common.state.saving') : t('common.action.save')}</button>
     </div>
 
     {#if conflicts.length}
@@ -401,9 +430,17 @@
           {@render line('creator')}
           {@render line('character_version')}
         </div>
+        {#if entry?.creator}
+          {const creator = $derived(entry.creator)}
+          <button class="by" onclick={() => app.open({ kind: 'creator', name: creator })}>{t('collections.creator.open', { creator })}</button>
+        {/if}
         <div class="field">
           <span>{t('library.editor.libraryTags')}</span>
           <TagPicker characterId={id} />
+        </div>
+        <div class="field">
+          <span>{t('collections.title')}</span>
+          <CollectionPicker characterId={id} />
         </div>
         {#if view?.source}
           <p class="source">
@@ -424,6 +461,7 @@
             onchange={setFollow}
           />
         </label>
+        <DialogueColor {id} />
         <div class="actions">
           <button onclick={startChat} disabled={!entry}>{t('library.editor.startChat')}</button>
           <button aria-pressed={entry?.favorite} onclick={() => entry && library.setFavorite(entry, !entry.favorite).catch((e) => app.toast(errText(e), 'error'))}>
@@ -437,6 +475,9 @@
     </div>
 
     {#if view.source || library.updates.has(id)}<UpdatesPanel {id} {view} onchanged={catchUp_} />{/if}
+
+    <CharacterNote bind:this={note} bind:dirty={noteDirty} {id} />
+    <ReviewPanel {id} {view} {changes} saving={saving || !!extError} {label} empty={isEmpty} onsave={() => save()} onaccepted={accepted} onstale={catchUp_} />
 
     {@render area('description', 8)}
     {@render area('personality', 3)}
@@ -520,36 +561,38 @@
 {/if}
 
 <style>
-  .source { margin: 0; font-size: 13px; }
-  .broken { color: var(--danger); margin-left: 6px; font-size: 12px; }
+  .source { margin: 0; font-size: var(--text-md); }
+  .broken { color: var(--danger); margin-left: 6px; font-size: var(--text-sm); }
+  .by { justify-self: start; }
   .pad { padding: 16px; }
   .editor { display: grid; gap: 12px; padding: 0 12px 24px; max-width: 900px; margin: 0 auto; }
   .bar { position: sticky; top: 0; z-index: 2; display: flex; gap: 8px; align-items: center; padding: 8px 0; background: var(--bg); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-  .title { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50%; }
+  .title { font-size: var(--text-xl); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50%; }
   .grow { flex: 1; }
-  .small { font-size: 12px; }
-  .notice { background: var(--bg-2); border: 1px solid var(--accent); border-radius: 8px; padding: 8px 10px; margin: 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .small { font-size: var(--text-sm); }
+  .notice { background: var(--bg-2); border: 1px solid var(--accent); border-radius: var(--radius-md); padding: 8px 10px; margin: 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .notice p { margin: 0; flex: 1; }
   .top { display: flex; gap: 14px; flex-wrap: wrap; }
   .avatar { display: grid; gap: 6px; justify-items: center; }
-  .avatar img, .ph { width: 160px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 10px; background: var(--bg-2); }
-  .ph { display: grid; place-items: center; font-size: 48px; color: var(--muted); }
-  .meta { flex: 1; min-width: 240px; display: grid; gap: 8px; align-content: start; }
-  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .avatar img, .ph { width: 160px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: var(--radius); background: var(--bg-2); }
+  .ph { display: grid; place-items: center; font-size: var(--text-display); color: var(--muted); }
+  .meta { flex: 1; min-width: 240px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; }
+  .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; }
-  .field { display: grid; gap: 4px; }
-  .field > span { font-weight: 600; font-size: 13px; }
-  .changed { color: var(--accent); font-weight: normal; font-size: 12px; }
+  .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .field input { min-width: 0; }
+  .field > span { font-weight: 600; font-size: var(--text-md); }
+  .changed { color: var(--accent); font-weight: normal; font-size: var(--text-sm); }
   textarea { width: 100%; resize: vertical; font: inherit; }
-  .mono { font-family: ui-monospace, monospace; font-size: 12px; }
+  .mono { font-family: var(--mono); font-size: var(--code-box-size); }
   .greeting { display: flex; gap: 6px; align-items: start; }
   .greeting > :global(.xb) { flex: 1; }
   .add { justify-self: start; }
-  details { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+  details { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 6px 10px; }
   details[open] { display: grid; gap: 10px; padding-bottom: 10px; }
   summary { cursor: pointer; font-weight: 600; }
   .versions { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-  .versions li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; }
-  a.button { display: inline-block; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; color: inherit; text-decoration: none; font-size: 13px; }
-  .danger { color: var(--danger, #e06c6c); }
+  .versions li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: var(--text-md); }
+  a.button { display: inline-block; padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); color: inherit; text-decoration: none; font-size: var(--text-md); }
+  .danger { color: var(--danger); }
 </style>

@@ -96,6 +96,8 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         parallel: 1,
         models,
         vision,
+        tools: true,
+        service: None,
     }))
 }
 
@@ -175,17 +177,17 @@ pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, B
             body: body.chars().take(500).collect(),
         });
     }
-    // Newline-delimited JSON; lines can split across chunks.
-    let mut buf = String::new();
+    // Newline-delimited JSON; lines, and characters, can split across chunks.
+    let mut buf: Vec<u8> = Vec::new();
     let tokens = res.bytes_stream().flat_map(move |chunk| {
         let mut items: Vec<Result<Chunk, BackendError>> = Vec::new();
         match chunk {
             Err(e) => items.push(Err(BackendError::from_reqwest(&url, e))),
             Ok(chunk) => {
-                buf.push_str(&String::from_utf8_lossy(&chunk));
-                while let Some(nl) = buf.find('\n') {
-                    let line: String = buf.drain(..=nl).collect();
-                    let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {
+                buf.extend_from_slice(&chunk);
+                while let Some(nl) = buf.iter().position(|b| *b == b'\n') {
+                    let line: Vec<u8> = buf.drain(..=nl).collect();
+                    let Ok(v) = serde_json::from_slice::<Value>(&line) else {
                         continue;
                     };
                     if let Some(err) = v.get("error").and_then(Value::as_str) {
@@ -227,6 +229,7 @@ mod tests {
             key: "k".into(),
             messages: vec![],
             images: vec![],
+            ..TextRequest::default()
         });
         assert_eq!(body["raw"], true);
         assert_eq!(body["model"], "llama3.2");

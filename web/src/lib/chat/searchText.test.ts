@@ -13,6 +13,10 @@ describe('marks', () => {
   it('matches word prefixes, any case', () => {
     expect(hits('The Dragons sleep; a snapdragon wakes.', ['drag'])).toEqual(['Drag']);
   });
+  it('marks Chinese, Japanese and Korean words anywhere', () => {
+    expect(hits('巨大な竜が眠る', ['竜'])).toEqual(['竜']);
+    expect(hits('오래된성에서', ['성'])).toEqual(['성']);
+  });
   it('keeps the whole text in order', () => {
     expect(marks('a red door', ['red door']).map((p) => p.text).join('')).toBe('a red door');
   });

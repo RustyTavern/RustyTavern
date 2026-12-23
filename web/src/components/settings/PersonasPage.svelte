@@ -154,20 +154,20 @@
 
 <style>
   .pp { padding: 16px; max-width: 720px; display: grid; gap: 14px; padding-bottom: calc(16px + var(--kb)); }
-  h1 { margin: 0; font-size: 22px; }
+  h1 { margin: 0; font-size: var(--text-4xl); }
   p { margin: 0; }
   ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
-  li { display: flex; gap: 10px; align-items: center; background: var(--panel); border-radius: 8px; padding: 6px 10px; flex-wrap: wrap; }
+  li { display: flex; gap: 10px; align-items: center; background: var(--panel); border-radius: var(--radius-md); padding: 6px 10px; flex-wrap: wrap; }
   li.on { outline: 1px solid var(--accent); }
   img, .ph { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex: none; }
   .ph { display: grid; place-items: center; background: var(--panel-2); color: var(--muted); }
   .link { background: none; border: none; color: var(--text); padding: 0; cursor: pointer; font: inherit; text-align: left; }
   .grow { flex: 1; }
-  .small { font-size: 12px; }
-  .tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--accent); color: var(--bg); }
-  .editor { display: grid; gap: 8px; background: var(--panel); border-radius: 8px; padding: 10px; }
+  .small { font-size: var(--text-sm); }
+  .tag { font-size: var(--text-xs); padding: 1px 6px; border-radius: var(--radius-sm); background: var(--accent); color: var(--bg); }
+  .editor { display: grid; gap: 8px; background: var(--panel); border-radius: var(--radius-md); padding: 10px; }
   .editor label { display: grid; gap: 3px; }
-  .editor span { font-size: 13px; }
+  .editor span { font-size: var(--text-md); }
   textarea { width: 100%; font-family: inherit; }
   .row { display: flex; gap: 8px; }
   .danger { color: var(--danger); }

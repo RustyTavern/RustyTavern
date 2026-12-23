@@ -17,19 +17,22 @@ pub(crate) struct Speaker {
     pub(super) knows: History,
 }
 
-/// The message's author, else the one a preview picked, else the first
+/// The message's author, even after they left the chat (an earlier reply
+/// can be written again), else the one a preview picked, else the first
 /// member.
-pub(super) fn load(c: &Connection, g: &GenView) -> rt_store::Result<Speaker> {
+pub(super) fn load(c: &Connection, g: &GenView, chat_id: i64) -> rt_store::Result<Speaker> {
     let picked = g.request.get("speaker").and_then(Value::as_i64);
     let speaker: Option<(i64, Option<i64>, String)> = c
         .query_row(
             "SELECT cm.character_id, cm.card_version_id, cm.history FROM chat_members cm
-             WHERE cm.chat_id = ?1 AND cm.left_at_message_id IS NULL
+             WHERE cm.chat_id = ?1
+               AND (cm.left_at_message_id IS NULL
+                    OR cm.character_id = (SELECT author_id FROM messages WHERE id = ?2))
              ORDER BY cm.character_id = coalesce(
                           (SELECT author_id FROM messages WHERE id = ?2), ?3) DESC,
                       cm.muted, cm.position
              LIMIT 1",
-            params![g.chat_id, g.message_id, picked],
+            params![chat_id, g.message_id, picked],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .ok();

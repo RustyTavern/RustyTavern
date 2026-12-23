@@ -234,8 +234,8 @@ pub fn check_rev(
     }
 }
 
-/// Deletes op records older than `max_age_secs`. A client retries within
-/// minutes; a day is far more than any retry needs.
+/// Deletes op records older than `max_age_secs`. That has to outlast any
+/// retry: a message waiting on a phone is sent again days later.
 pub fn prune_ops(conn: &Connection, max_age_secs: i64) -> Result<usize> {
     Ok(conn.execute(
         "DELETE FROM ops WHERE applied_at < ?1",

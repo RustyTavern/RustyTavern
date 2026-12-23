@@ -391,7 +391,7 @@ async fn a_restart_resumes_after_the_last_finished_chunk() {
                 tx,
                 me,
                 &Enqueue {
-                    chat_id: chat.chat_id,
+                    chat_id: Some(chat.chat_id),
                     kind: GenKind::Summary,
                     target: None,
                     connection_id: conn.id,
@@ -399,6 +399,10 @@ async fn a_restart_resumes_after_the_last_finished_chunk() {
                         "summary_catch_up_total": 3, "summary_catch_up_rev": 0,
                         "summary_chunk": 1, "summary_done": 0}),
                     priority: 0,
+                    revise: None,
+                    owner: "core:summary".into(),
+                    label: String::new(),
+                    detail: serde_json::Value::Null,
                 },
             )?;
             gens::start(tx, g.id, None, None)?;

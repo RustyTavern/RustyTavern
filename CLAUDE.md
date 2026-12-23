@@ -41,9 +41,11 @@ Rust stable, edition 2024: tokio, axum, rusqlite (bundled, WAL, one writer task,
 5. **Open the PR** from the template (Why, What, How to test, acceptance criteria ticked), `Closes #n`. Turn on auto-merge (merge commit): once the required checks pass the PR joins the merge queue, which runs them again on top of `main` and the PRs ahead of it. A PR that fails in the queue is taken out; fix it and it rejoins. Then end the turn: do not poll CI. A failed run wakes the thread; if the PR is red, fix it, otherwise leave it.
 6. **Merge** as soon as the required checks pass. The owner has given standing approval: do not ask.
 
-**Release branches.** A release (or a theme of one) collects its pull requests on a branch named `release/<version>-<theme>` (for example `release/0.3-steering`; the digit after `release/` keeps it apart from the `release/vX.Y.Z` branches Cut release makes). It reaches `main` in one PR. The 0.2 branches (`0.2/memory`, `0.2/group-chat`, `0.2/polish`) are the older form of the same thing. Why: macOS runners are often never acquired, and a merge queue run on every PR timed out at 15 minutes (#490). Pull requests into a release branch run Linux only and merge by auto-merge with no queue. Windows gates once, on the release branch's PR to `main`; macOS runs after the merge. When a brief names a base branch:
+**Release branches.** A release (or a theme of one) collects its pull requests on a branch named `release/<version>-<theme>` (for example `release/0.3-steering`; the digit after `release/` keeps it apart from the `release/vX.Y.Z` branches Cut release makes). It reaches `main` through the release's integration branch, `release/<version>`, in one PR. The 0.2 branches (`0.2/memory`, `0.2/group-chat`, `0.2/polish`) are the older form of the same thing. Why: macOS runners are often never acquired, and a merge queue run on every PR timed out at 15 minutes (#490). Pull requests into a release branch run Linux only and merge by auto-merge with no queue. Windows gates once, on the release branch's PR to `main`; macOS runs after the merge. When a brief names a base branch:
 
-- Branch from it, run `scripts/sync-main --base <branch>`, and open the PR with that branch as its base. Never merge `main` into an issue branch. With no base named, use `main`; a hotfix for a shipped release goes to `main`.
+- Each release has one integration branch, `release/<version>` (now `release/0.3`). Theme branches merge into it regularly, not only at the end, and it is what reaches `main`.
+- When a release is planned, list the themes each issue touches. An issue that needs more than one theme starts on the integration branch. An issue that waits for work on another branch gets the `blocked-on` label, and loses it when that work is on its base branch.
+- Branch from the named base, run `scripts/sync-main --base <branch>`, and open the PR with that branch as its base. Never merge `main` into an issue branch. With no base named, use `main`; a hotfix for a shipped release goes to `main`.
 - The release PR to `main` is titled `feat: ...`, which is what makes the next release a minor.
 - `release/<version>-<theme>` and `0.2/*` require the same checks as `main` but have no merge queue. Turn on auto-merge (merge commit). If it is refused, merge once every check on the PR has passed: `gh api -X PUT repos/RustyTavern/RustyTavern/pulls/<n>/merge -f merge_method=merge`.
 - Every push to `release/<version>-<theme>` also runs Windows and macOS. They never fail the run there; look at them to catch a platform break early, macOS above all, because nothing gates on it. If one is red, open a `bug` issue and fix it on the branch before the PR to `main`.
@@ -112,6 +114,7 @@ The server embeds `web/dist`, so build the web client first. Required checks: `f
 | SQLite schema, migrations, writer, blobs | `crates/rt-store` |
 | Prompt building, no I/O | `crates/rt-prompt` |
 | Generation queue, running a job, prompt parts, no HTTP | `crates/rt-engine` |
+| Extension storage, no HTTP | `crates/rt-ext` |
 | Model backends, `FakeKobold` for tests | `crates/rt-gen` |
 | SillyTavern import and export | `crates/rt-interop` (test fixtures in `tests/`) |
 | Card sources (Chub, Botbooru) | `crates/rt-library` |
@@ -124,11 +127,17 @@ The server embeds `web/dist`, so build the web client first. Required checks: `f
 | Setup, scratch data, seeding, headless server | `docs/development.md` |
 | Design decisions and reasons | `ARCHITECTURE.md` (sections: 4 storage, 5 generation, 6 sync, 9 tags, 11 library, 12 perf, 16 layout, 18 decided) |
 | Shared shapes (jobs, prompt parts, tools, message row) and which issue owns which files | `docs/core-interfaces.md` |
+| Extensions: using, writing, SDK, how to add a call | `docs/extensions.md`, `docs/extension-sandbox.md` |
+| MCP servers and skills: use, limits, security | `docs/mcp-and-skills.md` |
+| Extension storage: API, limits, trash | `docs/extension-storage.md` |
 | Feature list and priorities | `FEATURES.md` |
 | UI strings and the i18n ratchet | `docs/i18n.md` |
+| Theme variables, fonts, custom CSS (no literal colors or sizes in components) | `docs/themes.md` |
 | What SillyTavern data carries over | `docs/interop.md` |
 | Owner's milestone checks | `docs/checkpoints.md` |
+| Copying chats to another server, `copied_records` | `docs/copy.md` |
 | Desktop window, Servo | `docs/desktop.md` |
+| Android app, server on Android | `docs/android.md` |
 | Docker, HTTPS, releasing | `docs/docker.md`, `docs/https.md`, `docs/releasing.md` |
 
 ## Reference material on the owner's machine

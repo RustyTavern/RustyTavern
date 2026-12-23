@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Every reply being written or waiting, across chats (GEN-02). Order is
+<!-- Every job being written or waiting, across chats (GEN-02). Order is
      the server's: running first, then priority, then position. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import type { Generation } from '../../lib/api/types';
-  import { queue } from '../../lib/chat/generation.svelte';
+  import { progressText, queue } from '../../lib/chat/generation.svelte';
   import { t } from '../../lib/i18n/index.svelte';
 
   onMount(() => {
@@ -18,6 +18,7 @@
     continue: () => t('chat.queue.kind.continue'),
     impersonate: () => t('chat.queue.kind.impersonate'),
     summary: () => t('chat.queue.kind.summary'),
+    text: () => t('chat.queue.kind.text'),
   };
 
   const waiting = $derived(queue.items.filter((g) => g.status === 'queued'));
@@ -28,6 +29,10 @@
     } catch (e) {
       app.toast(errText(e), 'error');
     }
+  }
+
+  function openChat(g: Generation) {
+    if (g.chat_id !== null) app.open({ kind: 'chat', id: g.chat_id });
   }
 
   function up(g: Generation) {
@@ -52,8 +57,17 @@
     <ol>
       {#each queue.items as g (g.id)}
         <li class={{ running: g.status !== 'queued' }}>
-          <button class="link" onclick={() => app.open({ kind: 'chat', id: g.chat_id })}>{app.chatTitle(g.chat_id)}</button>
-          <span class="muted small">{KIND[g.kind]?.() ?? g.kind}{g.status === 'queued' ? '' : ` · ${g.status === 'running' ? t('chat.queue.writing') : g.status}`}</span>
+          {#if g.character_id !== null}
+            <button class="link" onclick={() => app.open({ kind: 'character', id: g.character_id! })}>{g.label}</button>
+          {:else if g.label}<span>{g.label}</span>{/if}
+          {#if g.chat_id !== null}
+            <button class="link" onclick={() => openChat(g)}>{app.chatTitle(g.chat_id)}</button>
+          {/if}
+          <span class="muted small">{g.character_id !== null ? t('chat.queue.kind.cardReview') : (KIND[g.kind]?.() ?? g.kind)}{g.status === 'queued' ? '' : ` · ${g.status === 'running' ? t('chat.queue.writing') : t('chat.queue.needsAnswer')}`}</span>
+          {#if g.progress}
+            {const at = $derived(progressText(g.progress))}
+            <span class="muted small">{at.place} {at.time ?? ''}</span>
+          {/if}
           <span class="grow"></span>
           {#if g.status === 'queued'}
             <button class="icon" disabled={waiting.indexOf(g) === 0} onclick={() => act(() => queue.move(g))} title={t('chat.queue.nextHint')}>{t('chat.queue.next')}</button>
@@ -74,7 +88,7 @@
   li { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   li.running { font-weight: 600; }
   .grow { flex: 1; }
-  .small { font-size: 12px; }
+  .small { font-size: var(--text-sm); }
   .link { background: none; border: none; color: var(--accent); cursor: pointer; padding: 0; font: inherit; }
-  .danger { color: var(--danger, #e06c6c); }
+  .danger { color: var(--danger); }
 </style>

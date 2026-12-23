@@ -5,7 +5,18 @@
 const CACHE = 'rt-shell-v1';
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/manifest.webmanifest', '/icon.svg'])).then(() => self.skipWaiting()));
+  e.waitUntil(
+    caches
+      .open(CACHE)
+      .then(async (c) => {
+        await c.addAll(['/', '/manifest.webmanifest', '/icon.svg']);
+        // The page that installs this loaded its own files before there was a
+        // cache. Without them the app cannot start offline after a first visit.
+        const page = await (await c.match('/')).text();
+        await c.addAll([...new Set(page.match(/\/assets\/[^"']+/g) ?? [])]);
+      })
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener('activate', (e) => {

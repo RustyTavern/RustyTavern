@@ -2,6 +2,7 @@
 
 //! Wire types: chats.
 
+pub use rt_core::group::GroupGreeting;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
@@ -132,6 +133,53 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub version_count: Option<i64>,
+    /// In the trash. Absent for live messages.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub trashed: bool,
+}
+
+/// `GET /api/chats/{id}/history?from=&dir=before|after&limit=&head=&trashed=`:
+/// part of one branch, oldest first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct HistoryPage {
+    pub messages: Vec<Message>,
+    /// Older messages exist: ask with `dir=before` and this `from`.
+    pub prev: Option<i64>,
+    /// Newer messages exist: ask with `dir=after` and this `from`.
+    pub next: Option<i64>,
+    /// The chat's revision. It differs between two pages when the chat
+    /// changed in between.
+    pub rev: i64,
+}
+
+/// One result of `GET /api/search/messages`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SearchHit {
+    pub chat_id: i64,
+    pub chat_title: String,
+    pub message_id: i64,
+    pub swipe_index: i64,
+    /// Whether this swipe is the one shown.
+    pub active: bool,
+    pub author_kind: AuthorKind,
+    pub author_name: String,
+    pub created_at: i64,
+    pub snippet: String,
+    /// Whether the message is in the trash.
+    pub trashed: bool,
+    /// How close in meaning, 0 to 1. Only for a search by meaning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub score: Option<f64>,
+}
+
+/// `GET /api/search/messages`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SearchPage {
+    pub results: Vec<SearchHit>,
+    /// The `offset` of the next page. `null` when this is the last one.
+    pub next_offset: Option<i64>,
 }
 
 /// `GET /api/chats/{id}?limit=N&before=<message id>`: the visible path,
@@ -147,6 +195,8 @@ pub struct ChatView {
     pub created_at: i64,
     pub updated_at: i64,
     pub members: Vec<Member>,
+    /// What `{{user}}` stands for in the messages: the persona's name.
+    pub user_name: String,
     pub messages: Vec<Message>,
     /// Older messages exist on the path.
     pub has_more: bool,
@@ -249,6 +299,20 @@ pub struct CreateGroup {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub title: Option<String>,
+    /// How the chat opens; every member greets by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub greeting: Option<GroupGreeting>,
+}
+
+/// `POST /api/chats/{id}/greeting`. Works while the chat holds nothing but
+/// its greetings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SetGroupGreeting {
+    pub op_id: String,
+    /// The chat's revision.
+    pub base_rev: i64,
+    pub greeting: GroupGreeting,
 }
 
 /// `POST /api/chats/{id}/members`, `/members/remove` and `/members/update`.
@@ -342,7 +406,8 @@ pub struct EditMessage {
     pub hidden: Option<bool>,
 }
 
-/// `POST /api/messages/{id}/swipe` (select) and `.../swipes/delete`.
+/// `POST /api/messages/{id}/swipe` (select), `.../swipes/delete` and
+/// `.../swipes/keep` (remove all the others).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct SwipeOp {
     pub op_id: String,
@@ -355,6 +420,53 @@ pub struct SwipeOp {
 pub struct AddSwipe {
     pub op_id: String,
     pub text: String,
+}
+
+/// Answer to `.../swipes/delete` and `.../swipes/keep`. `removed` is what
+/// [`RestoreSwipes`] takes to undo it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SwipesRemoved {
+    pub chat_rev: i64,
+    pub message: Message,
+    pub removed: Vec<i64>,
+}
+
+/// `POST /api/messages/{id}/swipes/restore`: put removed swipes back where
+/// they were.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct RestoreSwipes {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub ids: Vec<i64>,
+}
+
+/// One swipe in a [`SwipeList`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SwipeItem {
+    pub index: i64,
+    /// The start of its text.
+    pub preview: String,
+    /// The text goes on after the preview.
+    pub truncated: bool,
+    pub images: i64,
+}
+
+/// A swipe that was removed and can be restored.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct RemovedSwipe {
+    pub id: i64,
+    pub preview: String,
+    pub removed_at: i64,
+}
+
+/// `GET /api/messages/{id}/swipes`: every swipe of a message, in order, and
+/// the removed ones, last removed first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SwipeList {
+    pub rev: i64,
+    pub active: i64,
+    pub swipes: Vec<SwipeItem>,
+    pub removed: Vec<RemovedSwipe>,
 }
 
 /// What changed in a chat. Payload of a `chat` sync event.
@@ -398,5 +510,5 @@ pub struct ChatEventPayload {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; ChatKind, ChatSummary, Member, MemberHistory, AuthorKind, MessageStatus, PartKind, Part, Message, ChatView, TreeNode, Created, Changed, CreateChat, RenameChat, SendAs, SendMessage, Attachment, DeleteItem, DeleteMessages, RestoreMessages, MoveHead, EditMessage, SwipeOp, AddSwipe, ChatChange, ChatEventPayload, CreateGroup, MemberOp, Rev, PinMember]
+    crate::typescript::decls![cfg; ChatKind, ChatSummary, Member, MemberHistory, AuthorKind, MessageStatus, PartKind, Part, Message, HistoryPage, SearchHit, SearchPage, ChatView, TreeNode, Created, Changed, CreateChat, RenameChat, SendAs, SendMessage, Attachment, DeleteItem, DeleteMessages, RestoreMessages, MoveHead, EditMessage, SwipeOp, AddSwipe, SwipesRemoved, RestoreSwipes, SwipeItem, RemovedSwipe, SwipeList, ChatChange, ChatEventPayload, GroupGreeting, CreateGroup, SetGroupGreeting, MemberOp, Rev, PinMember]
 }

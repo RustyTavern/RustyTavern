@@ -96,9 +96,30 @@ fn reasoning(extra: Option<&Value>) -> Option<String> {
         .map(str::to_string)
 }
 
-fn parts(reasoning: Option<String>, text: String) -> Vec<Part> {
+/// Tool calls from our own export, on the swipe that made them.
+fn tools(extra: Option<&Value>) -> impl Iterator<Item = Part> + '_ {
+    extra
+        .and_then(|e| e.get(super::export::TOOLS_KEY))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let kind = match str_at(p, "kind")? {
+                "tool_call" => PartKind::ToolCall,
+                "tool_result" => PartKind::ToolResult,
+                _ => return None,
+            };
+            let content = p.get("content").filter(|c| c.is_object())?;
+            Some(Part {
+                kind,
+                content: content.to_string(),
+            })
+        })
+}
+
+fn parts(extra: Option<&Value>, text: String) -> Vec<Part> {
     let mut out = Vec::with_capacity(2);
-    if let Some(r) = reasoning {
+    if let Some(r) = reasoning(extra) {
         out.push(Part {
             kind: PartKind::Reasoning,
             content: r,
@@ -108,6 +129,7 @@ fn parts(reasoning: Option<String>, text: String) -> Vec<Part> {
         kind: PartKind::Text,
         content: text,
     });
+    out.extend(tools(extra));
     out
 }
 
@@ -136,7 +158,7 @@ fn parse_message(raw: &str, v: &Value) -> ParsedMessage {
         .unwrap_or_default();
     let swipe_info = v.get("swipe_info").and_then(Value::as_array);
     let (swipes, active_swipe) = if swipe_texts.is_empty() {
-        (vec![parts(reasoning(extra), mes)], 0)
+        (vec![parts(extra, mes)], 0)
     } else {
         let active = v
             .get("swipe_id")
@@ -150,12 +172,12 @@ fn parse_message(raw: &str, v: &Value) -> ParsedMessage {
                 if i == active {
                     // `mes` is what SillyTavern shows; it wins if a manual
                     // edit left the swipe list behind.
-                    parts(reasoning(extra), mes.clone())
+                    parts(extra, mes.clone())
                 } else {
                     let info = swipe_info
                         .and_then(|s| s.get(i))
                         .and_then(|s| s.get("extra"));
-                    parts(reasoning(info), text)
+                    parts(info, text)
                 }
             })
             .collect();

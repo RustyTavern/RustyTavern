@@ -13,7 +13,11 @@ import type {
   Generation,
   Message,
   ChatEventPayload,
-  ChatSummary,
+  ChatIndex,
+  ChatPlace,
+  ChatPlaces,
+  Shelf,
+  ShelfEvent,
   SummaryEvent,
   ClaimPairing,
   Entry,
@@ -28,11 +32,13 @@ import type {
   TabTarget,
 } from './api/types';
 import { allChats, chatState, chatsWithCharacter, forgetChat, knownChat } from './chat/chat.svelte';
-import { queue } from './chat/generation.svelte';
+import { applyPlaces, applyShelf, type ChatRow, fromIndex } from './chat/chatList';
+import { isReply, queue } from './chat/generation.svelte';
 import { unread } from './chat/unread.svelte';
 import { library, type TagRuleEvent } from './library/library.svelte';
 import { EventClient, type ConnState } from './sync/events';
-import { outbox } from './sync/outbox';
+import { messageChat, outbox } from './sync/outbox';
+import { unsent } from './chat/unsent.svelte';
 import { BannerTimer } from './sync/banner';
 import type { OutsideMode } from './ui/modal.svelte';
 import { outsideMode } from './ui/modal.svelte';
@@ -95,13 +101,20 @@ class App {
   /** The last state that was not open, so a banner held for reading keeps its words. */
   connDown = $state<ConnState>('connecting');
   private bannerTimer = new BannerTimer((shown) => (this.connBanner = shown));
-  chats = $state<ChatSummary[]>([]);
+  /** Every chat, most recently active first. */
+  chats = $state<ChatRow[]>([]);
+  chatFolders = $state.raw<Shelf[]>([]);
+  chatCollections = $state.raw<Shelf[]>([]);
   chatsLoaded = $state(false);
   tabSet = $state<TabSet>(tabs.emptyTabs());
   /** User-scope settings, kept current by events. */
   userSettings = $state<Record<string, Entry>>({});
+  /** False until the first load, while `userSettings` is empty for want of an answer. */
+  settingsLoaded = $state(false);
   toasts = $state<{ id: number; text: string; kind: 'info' | 'error'; action?: { label: string; run: () => void } }[]>([]);
   pendingOps = $state(0);
+  /** The list of messages not on the server yet is open. */
+  unsentOpen = $state(false);
   /** Set when the page shows a single chat in browser-tab mode. */
   soloTarget = $state<TabTarget | null>(null);
   /** The page in the side pane next to `soloTarget` in browser-tab mode. */
@@ -151,15 +164,29 @@ class App {
     return { main: tabs.activeTarget(this.tabSet), side: this.wide ? tabs.sideTarget(this.tabSet) : undefined };
   }
 
-  async start(): Promise<void> {
-    setDevice(deviceId());
+  private listening = false;
+
+  /** Once per page: `start` runs again after every failed try. */
+  private listen(): void {
+    if (this.listening) return;
+    this.listening = true;
     onAuthRequired(() => {
       if (this.phase === 'ready') this.phase = 'login';
     });
-    outbox.onChange(() => (this.pendingOps = outbox.queue.length));
+    outbox.onChange(() => (this.pendingOps = outbox.length));
     outbox.onSettled((s) => {
-      if (s.disposition.kind === 'refused' && s.error) this.toast(s.error.message, 'error');
+      if (s.disposition.kind === 'done' || !s.error) return;
+      if (messageChat(s.op) !== null || s.op.otherwise) {
+        // The chat may not be open, or not exist any more, so the way to the kept text comes along.
+        this.toast(t('chat.unsent.refusedToast'), 'error', { label: t('chat.unsent.show'), run: () => (this.unsentOpen = true) });
+      } else if (s.disposition.kind === 'refused') this.toast(s.error.message, 'error');
     });
+    unsent.start((e) => this.toast(errText(e), 'error'));
+  }
+
+  async start(): Promise<void> {
+    setDevice(deviceId());
+    this.listen();
     if (await this.claimPairing()) return;
     try {
       this.me = await http.get<Me>('/api/auth/me', { quietAuth: true });
@@ -171,8 +198,9 @@ class App {
         this.phase = 'login';
         return;
       }
+      // A proxy in front of a stopped server answers with its own error.
       this.phase = 'offline';
-      if (e instanceof NetworkError) setTimeout(() => void this.start(), 3000);
+      setTimeout(() => void this.start(), 3000);
       return;
     }
     // Already signed in here, so there is no login screen to show the reason on.
@@ -215,6 +243,7 @@ class App {
   async login(handle: string, password: string): Promise<void> {
     this.me = await http.post<Me>('/api/auth/login', { handle, password }, { quietAuth: true });
     this.loginNote = '';
+    await outbox.setUser(this.me.id);
     if (this.events) {
       this.events.reconnect();
       outbox.wake();
@@ -232,6 +261,7 @@ class App {
 
   /** Shell first, data after (UI-13): the frame is already on screen. */
   private async enter(): Promise<void> {
+    if (this.me) await outbox.setUser(this.me.id);
     // The seq is read before any data, so nothing changed between the two
     // is missed: the stream starts from it.
     const since = await EventClient.latest().catch(() => 0);
@@ -280,10 +310,17 @@ class App {
    * `safeMode?.active` first and load nothing while it is set.
    */
   safeMode = $state<SafeMode | null>(null);
+  /**
+   * Whether this page may load custom CSS. Decided once, by the first answer
+   * about safe mode: a page that loaded in safe mode stays without it, so
+   * leaving safe mode cannot break the page it is left from.
+   */
+  customCssAllowed = $state<boolean | null>(null);
 
   async loadSafeMode(): Promise<void> {
     try {
       this.safeMode = await http.get<SafeMode>('/api/safe-mode');
+      this.customCssAllowed ??= !this.safeMode.active;
     } catch {
       // An older server has no safe mode.
       this.safeMode = null;
@@ -314,8 +351,17 @@ class App {
     }
   }
 
+  private reloadListeners = new Set<() => void>();
+
+  /** The event log had a gap: whoever keeps a copy of something loads it again. */
+  onReload(fn: () => void): () => void {
+    this.reloadListeners.add(fn);
+    return () => this.reloadListeners.delete(fn);
+  }
+
   private async reloadAll(): Promise<void> {
-    await Promise.all([this.loadSettings(), this.loadChats(), this.loadQueue()]);
+    for (const fn of this.reloadListeners) fn();
+    await Promise.all([this.loadSettings(), this.loadChats(), this.loadQueue(), this.customCssAllowed === null ? this.loadSafeMode() : undefined]);
     for (const c of allChats()) void c.reload();
     if (library.loaded) void library.load().catch(() => undefined);
   }
@@ -328,10 +374,39 @@ class App {
     }
   }
 
-  async loadChats(): Promise<void> {
+  private chatsLoading: Promise<void> | null = null;
+  private chatsNext: Promise<void> | null = null;
+  /** Chat list events that arrive while the list is being fetched. */
+  private chatsMissed: Event[] = [];
+
+  /**
+   * Fetches the chat list. A call during a fetch gets a list fetched after
+   * the call, and many of them share that one, so trashing a hundred chats
+   * does not fetch a hundred lists.
+   */
+  loadChats(): Promise<void> {
+    if (this.chatsLoading) {
+      this.chatsNext ??= this.chatsLoading.then(() => {
+        this.chatsNext = null;
+        return this.loadChats();
+      });
+      return this.chatsNext;
+    }
+    this.chatsMissed = [];
+    this.chatsLoading = this.fetchChats().finally(() => (this.chatsLoading = null));
+    return this.chatsLoading;
+  }
+
+  private async fetchChats(): Promise<void> {
     try {
-      this.chats = await http.get<ChatSummary[]>('/api/chats' + qs({ limit: 200 }));
+      const index = await http.get<ChatIndex>('/api/chats/index');
+      this.chats = fromIndex(index);
+      this.chatFolders = index.folders;
+      this.chatCollections = index.collections;
       this.chatsLoaded = true;
+      // The answer may be older than these; ones it has already are skipped
+      // by their revision.
+      for (const e of this.chatsMissed) this.patchChats(e);
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 401)) this.toast(errText(e), 'error');
     }
@@ -341,6 +416,7 @@ class App {
     try {
       const v = await http.get<ScopeView>('/api/settings' + qs({ scope: 'user' }));
       this.userSettings = v.entries;
+      this.settingsLoaded = true;
     } catch {
       // Defaults apply until the next reload.
     }
@@ -352,20 +428,24 @@ class App {
     if (this.userSettings.utc_offset_minutes?.value !== offset) void this.setUserSetting('utc_offset_minutes', offset);
   }
 
-  /** Saves one user setting key with the revision this page saw. */
-  async setUserSetting(key: string, value: unknown): Promise<void> {
-    const base_rev = this.userSettings[key]?.rev ?? 0;
+  /**
+   * Saves one user setting key with the revision this page saw, or with
+   * `base_rev`, the one an editor started from. False when it was not saved.
+   */
+  async setUserSetting(key: string, value: unknown, base_rev = this.userSettings[key]?.rev ?? 0): Promise<boolean> {
     const body: SetSettings = { op_id: newOpId(), changes: [{ scope: 'user', key, value, base_rev }] };
     try {
       const r = await outbox.send<SetResult>('settings', { path: '/api/settings', body: { ...body }, label: 'Save setting' });
       const rev = r.revs[0] ?? 0;
       if (value === null) delete this.userSettings[key];
       else this.userSettings[key] = { value, rev };
+      return true;
     } catch (e) {
       if (e instanceof ApiError && e.code === 'conflict') {
         this.toast(t('shell.settingConflict.otherTab'), 'info');
         await this.loadSettings();
       }
+      return false;
     }
   }
 
@@ -383,7 +463,20 @@ class App {
       case 'chat': {
         const p = e.payload as ChatEventPayload;
         knownChat(p.chat_id)?.applyEvent(p, e.rev);
-        this.patchSummary(p, e.rev);
+        this.chatsEvent(e);
+        break;
+      }
+      case 'chat_places':
+      case 'chat_folder':
+      case 'chat_collection': {
+        this.chatsEvent(e);
+        break;
+      }
+      case 'copy': {
+        // Characters, chats and settings came in all at once.
+        void this.loadChats();
+        void this.loadSettings();
+        if (library.loaded) void library.load().catch(() => undefined);
         break;
       }
       case 'setting': {
@@ -394,6 +487,14 @@ class App {
         } else if (p.scope.startsWith('chat:')) {
           knownChat(Number(p.scope.slice(5)))?.applySetting(p.key, p.value, p.rev);
         }
+        // A character's own persona counts in every chat it is in.
+        if (p.key === 'persona' && p.scope.startsWith('character:')) {
+          for (const c of chatsWithCharacter(Number(p.scope.slice(10)))) void c.refreshUserName();
+        }
+        break;
+      }
+      case 'persona': {
+        for (const c of allChats()) void c.refreshUserName();
         break;
       }
       case 'summary': {
@@ -404,10 +505,13 @@ class App {
       case 'generation': {
         const p = e.payload as GenerationEvent;
         queue.apply(p);
-        if (p.generation.kind === 'summary') knownChat(p.generation.chat_id)?.summary.applyJob(p.generation);
+        const g = p.generation;
+        const chat = g.chat_id === null ? undefined : knownChat(g.chat_id);
+        if (g.kind === 'summary') chat?.summary.applyJob(g);
+        if (g.character_id !== null) library.reviews[g.character_id] = (library.reviews[g.character_id] ?? 0) + 1;
         if (p.op === 'finished') {
-          knownChat(p.generation.chat_id)?.applyFinished(p.generation);
-          this.replyFinished(p.generation);
+          chat?.applyFinished(g);
+          this.replyFinished(g);
         }
         break;
       }
@@ -417,17 +521,25 @@ class App {
         if (p.op === 'edited') for (const c of chatsWithCharacter(p.id)) void c.reload();
         break;
       }
+      case 'character_places':
+      case 'character_collection':
+      case 'character_note': {
+        library.shelvesEvent(e);
+        break;
+      }
       case 'tag': {
         library.applyTagEvent(e.payload as TagEvent | TagRuleEvent);
         break;
       }
       case 'generation_text': {
         const p = e.payload as GenerationText;
-        knownChat(p.chat_id)?.applyText(p);
+        // Text without a message is not shown in the chat.
+        if (p.chat_id !== null) knownChat(p.chat_id)?.applyText(p);
         break;
       }
       case 'trash': {
         const p = e.payload as { kind: string; id: number; action: string };
+        if (p.kind === 'persona') for (const c of allChats()) void c.refreshUserName();
         if (p.kind === 'tag') {
           if (p.action !== 'restored') library.forgetTag(p.id);
           else if (library.loaded) void library.load().catch(() => undefined);
@@ -437,8 +549,13 @@ class App {
             library.characters = library.characters.filter((c) => c.id !== p.id);
             tabs.retain(this.tabSet, (t) => !(t.kind === 'character' && t.id === p.id));
             this.saveTabs();
-          } else void library.refresh(p.id);
+          } else {
+            void library.refresh(p.id);
+            void library.loadShelves().catch(() => undefined);
+          }
         }
+        if (p.kind === 'character_collection' && library.loaded) void library.loadShelves().catch(() => undefined);
+        if (p.kind === 'chat_folder' || p.kind === 'chat_collection') void this.loadChats();
         if (p.kind === 'chat') {
           void this.loadChats().then(() => {
             if (p.action === 'deleted') {
@@ -462,9 +579,9 @@ class App {
 
   /** A reply you are not looking at: mark it unread and tell you (GEN-08). */
   private replyFinished(g: Generation): void {
-    // An impersonation lands in the input box of the page that asked; a
-    // summary is a draft for the summary panel, not a reply.
-    if (g.kind === 'impersonate' || g.kind === 'summary' || g.status !== 'done' || this.lookingAt(g.chat_id)) return;
+    // An impersonation lands in the input box of the page that asked;
+    // summary and text jobs are not replies.
+    if (!isReply(g) || g.kind === 'impersonate' || g.status !== 'done' || this.lookingAt(g.chat_id)) return;
     unread.mark(g.chat_id);
     const title = this.chatTitle(g.chat_id);
     const preview = g.output.trim().replace(/\s+/g, ' ').slice(0, 140);
@@ -483,17 +600,46 @@ class App {
 
   private lastMessage = new Map<number, number>();
 
+  private chatsEvent(e: Event): void {
+    if (this.chatsLoading) this.chatsMissed.push(e);
+    this.patchChats(e);
+  }
+
+  private patchChats(e: Event): void {
+    if (e.kind === 'chat') this.patchSummary(e.payload as ChatEventPayload, e.rev);
+    if (e.kind === 'chat_places') this.placesChanged((e.payload as ChatPlaces).places);
+    if (e.kind === 'chat_folder') this.shelfChanged('folder', (e.payload as ShelfEvent).shelf);
+    if (e.kind === 'chat_collection') this.shelfChanged('collection', (e.payload as ShelfEvent).shelf);
+  }
+
+  /** Chats were moved to a folder or a collection, here or elsewhere. */
+  placesChanged(places: ChatPlace[]): void {
+    applyPlaces(this.chats, places);
+  }
+
+  shelfChanged(kind: 'folder' | 'collection', s: Shelf): void {
+    if (kind === 'folder') this.chatFolders = applyShelf(this.chatFolders, s);
+    else this.chatCollections = applyShelf(this.chatCollections, s);
+  }
+
   private patchSummary(p: ChatEventPayload, rev: number | undefined): void {
     const s = this.chats.find((c) => c.id === p.chat_id);
     if (!s) {
       if (p.op === 'created') void this.loadChats();
       return;
     }
-    if (rev !== undefined) s.rev = rev;
+    if (rev !== undefined) {
+      // The list was fetched after this happened. A reply being written
+      // changes its message without a new chat revision.
+      if (rev < s.rev || (rev === s.rev && p.op !== 'message_changed')) return;
+      s.rev = rev;
+    }
     s.updated_at = Math.floor(Date.now() / 1000);
     if (p.op === 'renamed') s.title = p.title;
     if (p.op === 'members_changed') {
-      s.members = p.members.filter((m) => m.left_at_message_id === null).map((m) => m.name);
+      const here = p.members.filter((m) => m.left_at_message_id === null);
+      s.members = here.map((m) => m.name);
+      s.member_ids = here.map((m) => m.character_id);
       if (s.members.length > 1) s.kind = 'group';
     }
     const preview = (m: Message) => (m.parts.find((x) => x.kind === 'text')?.content ?? '').slice(0, 120);
@@ -502,6 +648,8 @@ class App {
       s.last_preview = preview(p.message);
       this.lastMessage.set(p.chat_id, p.message.id);
     }
+    if (p.op === 'messages_deleted') s.message_count = Math.max(0, s.message_count - p.ids.length);
+    if (p.op === 'messages_restored') s.message_count += p.ids.length;
     // A reply starts empty and fills in, so the preview follows the newest message.
     if (p.op === 'message_changed' && (this.lastMessage.get(p.chat_id) ?? knownChat(p.chat_id)?.head) === p.message.id) {
       s.last_preview = preview(p.message);

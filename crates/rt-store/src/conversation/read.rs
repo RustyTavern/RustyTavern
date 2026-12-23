@@ -13,12 +13,14 @@ use crate::error::{Result, StoreError};
 pub(super) const PREVIEW_CHARS: usize = 120;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct PartView {
     pub kind: &'static str,
     pub content: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct MessageView {
     pub id: i64,
     pub chat_id: i64,
@@ -48,6 +50,10 @@ pub struct MessageView {
     /// when it was never edited.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version_count: Option<i64>,
+    /// In the trash. Absent for live messages; only reads that ask for
+    /// trashed messages return others.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub trashed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -80,6 +86,8 @@ pub struct ChatView {
     pub created_at: i64,
     pub updated_at: i64,
     pub members: Vec<MemberView>,
+    /// What `{{user}}` stands for: the persona's name.
+    pub user_name: String,
     /// The visible path, oldest first: the last `limit` messages before
     /// `before` (or ending at the head).
     pub messages: Vec<MessageView>,
@@ -113,7 +121,8 @@ pub(super) fn load_messages(
                 (SELECT json_array_length(entries) FROM message_lore
                  WHERE message_id = m.id AND swipe_index = m.active_swipe),
                 (SELECT nullif(count(*), 0) FROM message_versions
-                 WHERE message_id = m.id AND swipe_index = m.active_swipe)
+                 WHERE message_id = m.id AND swipe_index = m.active_swipe),
+                deleted_at IS NOT NULL
          FROM messages m WHERE id = ?1",
     )?;
     let mut parts = conn.prepare_cached(
@@ -142,6 +151,7 @@ pub(super) fn load_messages(
                 sibling_index: 0,
                 lore_count: r.get(13)?,
                 version_count: r.get(14)?,
+                trashed: r.get(15)?,
             })
         })?;
         view.parts = parts
@@ -263,6 +273,7 @@ pub fn chat(
         created_at,
         updated_at,
         members: members(conn, chat_id)?,
+        user_name: crate::names::user(conn, user_id, chat_id)?,
         messages,
         has_more,
     })

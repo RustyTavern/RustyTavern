@@ -10,7 +10,7 @@ Either way, every account needs a password first (`rustytavern user passwd <name
 ## Your own certificate
 
 ```
-rustytavern --headless --host 0.0.0.0 --tls-cert /path/fullchain.pem --tls-key /path/privkey.pem
+rustytavern --host 0.0.0.0 --tls-cert /path/fullchain.pem --tls-key /path/privkey.pem
 ```
 
 | Flag | Environment variable | File |
@@ -22,7 +22,9 @@ Both are needed together. The server then answers only HTTPS on its port (HTTP/2
 
 A file that is missing, unreadable, not PEM, or a key that does not belong to the certificate stops startup with a message naming the file. The files are read once at startup: restart RustyTavern after renewing a certificate.
 
-For now this needs `--headless`. The desktop window loads the server through `127.0.0.1`, which no certificate of yours is valid for; to keep the window, use a proxy from the sections below instead.
+Add `--headless` to run without the desktop window.
+
+The desktop window cannot use your certificate, because it loads the server through `127.0.0.1` and no certificate of yours is valid for that address. It gets its own plain HTTP port instead: the one after the public port (8801 by default), or any free port when that one is taken. That port listens on `127.0.0.1` only, so other machines cannot reach it, and its session cookie is not marked `Secure`. "Open in browser" in the tray opens the same local address. Phones and other computers use the `https://` address.
 
 In Docker, mount the files read-only and set the variables:
 

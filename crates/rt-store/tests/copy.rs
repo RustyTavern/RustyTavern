@@ -1,0 +1,1082 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Copying characters and chats to another server (OPS-14): what goes
+//! along, copying again, and copies that cannot be trusted.
+
+use std::collections::HashMap;
+
+use rt_core::group::GroupGreeting;
+use rt_core::settings::Scope as SettingScope;
+use rt_store::character_shelves::{self, CharacterAt};
+use rt_store::chat_shelves::{self as shelves, Change, ChatAt, ShelfKind};
+use rt_store::chats::AuthorKind;
+use rt_store::conversation::{self as conv, Edit, NewTurn};
+use rt_store::copy::{self, Pick, Raw, Records, Report};
+use rt_store::library::{self, NewVersion};
+use rt_store::lore_uses::{self, LoreUse, LoreWhy};
+use rt_store::memory::{self, NewSummary, Source};
+use rt_store::personas::{self, Patch};
+use rt_store::rusqlite::{Connection, Transaction, params};
+use rt_store::trash::{self, Kind};
+use rt_store::users::{self, Role};
+use rt_store::{Durability, Store, StoreError, books, settings, tag_rules};
+use serde_json::{Value, json};
+
+struct Server {
+    _dir: tempfile::TempDir,
+    store: Store,
+    user: i64,
+}
+
+impl Server {
+    async fn new() -> Server {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let user = store
+            .write(Durability::Full, |tx| {
+                Ok(users::create(tx, "alice", None, Role::User)?.unwrap().id)
+            })
+            .await
+            .unwrap();
+        Server {
+            _dir: dir,
+            store,
+            user,
+        }
+    }
+
+    async fn w<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Transaction<'_>, i64) -> rt_store::Result<R> + Send + 'static,
+    ) -> R {
+        let user = self.user;
+        self.store
+            .write(Durability::Full, move |tx| f(tx, user))
+            .await
+            .unwrap()
+    }
+
+    async fn count(&self, table: &'static str) -> i64 {
+        self.w(move |c, _| {
+            Ok(c.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?)
+        })
+        .await
+    }
+
+    async fn send(&self, pick: Pick) -> (String, Records, HashMap<String, u64>) {
+        let plan = self
+            .w(move |c, user| {
+                let plan = copy::plan(c, user, &pick)?;
+                copy::assign_uids(c, user, &plan)?;
+                Ok(plan)
+            })
+            .await;
+        let user = self.user;
+        self.store
+            .read(move |c| {
+                // As the other server reads it.
+                let text = serde_json::to_string(&copy::gather(c, user, &plan)?).unwrap();
+                Ok((
+                    copy::server_id(c)?,
+                    serde_json::from_str(&text).unwrap(),
+                    plan.blobs.iter().cloned().collect(),
+                ))
+            })
+            .await
+            .unwrap()
+    }
+
+    async fn receive(
+        &self,
+        (from, records, images): (String, Records, HashMap<String, u64>),
+    ) -> rt_store::Result<Report> {
+        let user = self.user;
+        self.store
+            .write(Durability::Full, move |tx| {
+                copy::apply(tx, user, &from, &records, &images)
+            })
+            .await
+    }
+
+    /// The id here of a record, by the uid both servers share.
+    async fn by_uid(&self, uid: String) -> i64 {
+        self.w(move |c, _| {
+            Ok(c.query_row(
+                "SELECT local_id FROM copied_records WHERE uid = ?1",
+                params![uid],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+    }
+
+    async fn head(&self, chat: i64) -> (i64, String) {
+        self.w(move |c, _| {
+            Ok(c.query_row(
+                "SELECT m.id, p.content FROM chats c JOIN messages m ON m.id = c.head_message_id
+                 JOIN message_parts p ON p.message_id = m.id AND p.kind = 'text'
+                 WHERE c.id = ?1 AND p.swipe_index = m.active_swipe",
+                params![chat],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .await
+    }
+}
+
+fn card(name: &str) -> String {
+    json!({"spec": "chara_card_v2", "spec_version": "2.0",
+           "data": {"name": name, "first_mes": format!("{name} waves."),
+                    "alternate_greetings": ["Again?"], "description": "A guide."}})
+    .to_string()
+}
+
+fn character(c: &Connection, user: i64, name: &str, image: Option<&str>) -> i64 {
+    if let Some(hash) = image {
+        c.execute(
+            "INSERT OR IGNORE INTO blobs (hash, size, created_at) VALUES (?1, 1000, 1)",
+            params![hash],
+        )
+        .unwrap();
+    }
+    version(c, user, name, image, None)
+}
+
+fn version(c: &Connection, user: i64, name: &str, image: Option<&str>, of: Option<i64>) -> i64 {
+    let json = card(name);
+    let v = NewVersion {
+        spec: "v2",
+        name,
+        creator: Some("me"),
+        image_hash: image,
+        image_animated: false,
+        card_json: json.as_bytes(),
+        v2_companion: Some(b"\xff\x00raw"),
+        source_ref: None,
+        reason: "test",
+    };
+    match of {
+        Some(id) => {
+            library::add_version(c, id, &v).unwrap();
+            id
+        }
+        None => library::create_character(c, user, true, &v).unwrap().0,
+    }
+}
+
+fn say(c: &Connection, user: i64, chat: i64, text: &str, persona: Option<i64>) -> i64 {
+    conv::append(
+        c,
+        user,
+        chat,
+        &NewTurn {
+            images: &[],
+            author: AuthorKind::User,
+            author_id: None,
+            author_name: "Alice",
+            text,
+            parent_id: None,
+            extra: persona.map(|p| json!({ "persona_id": p })),
+        },
+    )
+    .unwrap()
+    .message
+    .id
+}
+
+struct World {
+    server: Server,
+    mira: i64,
+    chat: i64,
+    group_chat: i64,
+    other: i64,
+}
+
+const FACE: &str = "aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11";
+const PHOTO: &str = "bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22";
+
+/// One of everything a chat can need, and one character nobody picks.
+async fn world() -> World {
+    let server = Server::new().await;
+    let (mira, chat, group_chat, other) = server
+        .w(|c, u| {
+            let other = character(c, u, "Unpicked", None);
+            conv::create_chat(c, u, other, None)?;
+            let mira = character(c, u, "Mira", Some(FACE));
+            version(c, u, "Mira II", Some(FACE), Some(mira));
+            let borin = character(c, u, "Borin", None);
+            for (name, who) in [("fantasy", mira), ("dwarf", borin), ("unused", other)] {
+                let tag = library::ensure_tag(c, u, name, false, Some("#fff"), None)?;
+                library::tag_character(c, who, tag)?;
+            }
+            c.execute(
+                "INSERT INTO sources (character_id, kind, remote_id, url, created_at)
+                 VALUES (?1, 'chub', 'a/mira', 'https://chub.ai/characters/a/mira', 1)",
+                params![mira],
+            )?;
+            let persona = personas::create(
+                c,
+                u,
+                &Patch {
+                    name: Some("Alice".into()),
+                    ..Patch::default()
+                },
+            )?
+            .id;
+            let pirate = personas::create(
+                c,
+                u,
+                &Patch {
+                    name: Some("Pirate".into()),
+                    ..Patch::default()
+                },
+            )?
+            .id;
+            assert_ne!(persona, pirate);
+            let lore = books::create_book(c, u, "Harbor", Some(json!({"entries": {}})))?.id;
+            let world_book = books::create_book(c, u, "World", None)?.id;
+            books::create_book(c, u, "Unused", None)?;
+            let preset = books::create_preset(c, u, "Calm", None)?.id;
+            let chat = conv::create_chat(c, u, mira, Some("Harbor at night"))?.chat_id;
+            let set = |scope, key: &str, value: Value| {
+                settings::set(c, u, scope, key, Some(&value), 0).unwrap();
+            };
+            set(SettingScope::Chat(chat), "persona", json!(pirate));
+            set(SettingScope::Chat(chat), "preset", json!(preset));
+            set(SettingScope::Chat(chat), "connection", json!(7));
+            set(SettingScope::Chat(chat), "note", json!("stay calm"));
+            set(SettingScope::Character(mira), "lorebooks", json!([lore]));
+            set(SettingScope::Preset(preset), "temperature", json!(0.5));
+            set(SettingScope::User, "lorebooks", json!([world_book]));
+            set(SettingScope::User, "theme", json!("dark"));
+            books::set_link(
+                c,
+                u,
+                lore,
+                SettingScope::Chat(chat),
+                0,
+                books::LinkMode::On,
+                Some(3),
+            )?;
+            let first = say(c, u, chat, "Hello", Some(pirate));
+            c.execute(
+                "INSERT INTO blobs (hash, size, created_at) VALUES (?1, 2000, 1)",
+                params![PHOTO],
+            )?;
+            c.execute(
+                "INSERT INTO attachments (user_id, hash, mime, width, height, size, created_at)
+                 VALUES (?1, ?2, 'image/png', 4, 4, 2000, 1)",
+                params![u, PHOTO],
+            )?;
+            c.execute(
+                "INSERT INTO message_parts (message_id, swipe_index, idx, kind, content)
+                 VALUES (?1, 0, 1, 'image', ?2)",
+                params![first, PHOTO],
+            )?;
+            lore_uses::record(
+                c,
+                first,
+                0,
+                &[LoreUse {
+                    book: "Harbor".into(),
+                    book_id: Some(lore),
+                    character_id: Some(mira),
+                    entry: "Pier".into(),
+                    entry_id: "0".into(),
+                    why: LoreWhy::Keyword,
+                    key: Some("pier".into()),
+                    via: None,
+                }],
+                false,
+            )?;
+            let last = say(c, u, chat, "And again", None);
+            memory::save_summary(
+                c,
+                u,
+                chat,
+                0,
+                &NewSummary {
+                    content: "They met at the harbor.",
+                    last_message_id: first,
+                    source: Source::Generated,
+                    connection_id: Some(7),
+                    prompt: Some("Sum up"),
+                },
+            )?;
+            // A branch, and an edit that keeps the old text.
+            let branch = conv::append(
+                c,
+                u,
+                chat,
+                &NewTurn {
+                    images: &[],
+                    author: AuthorKind::Character,
+                    author_id: Some(mira),
+                    author_name: "Mira",
+                    text: "Another way",
+                    parent_id: Some(first),
+                    extra: None,
+                },
+            )?
+            .message;
+            c.execute(
+                "INSERT INTO message_versions (message_id, swipe_index, kind, content, replaced_at)
+                 VALUES (?1, 0, 'text', 'Older', 5)",
+                params![branch.id],
+            )?;
+            conv::switch_head(c, u, chat, last, false)?;
+            let folder = shelves::create(c, u, ShelfKind::Folder, "Trips")?.id;
+            let liked = shelves::create(c, u, ShelfKind::Collection, "Liked")?.id;
+            let at = [ChatAt {
+                id: chat,
+                base_rev: 0,
+            }];
+            let place = shelves::organize(
+                c,
+                u,
+                &at,
+                Change::Move {
+                    folder_id: Some(folder),
+                },
+            )?;
+            let at = [ChatAt {
+                id: chat,
+                base_rev: place[0].place_rev,
+            }];
+            shelves::organize(
+                c,
+                u,
+                &at,
+                Change::Collect {
+                    collection_id: liked,
+                },
+            )?;
+            let heroes = shelves::create(c, u, ShelfKind::CharacterCollection, "Heroes")?.id;
+            let at = [CharacterAt {
+                id: mira,
+                base_rev: 0,
+            }];
+            character_shelves::collect(c, u, &at, heroes, true)?;
+            character_shelves::set_note(c, u, mira, "Knows the ferry man", 0)?;
+            let group_chat = rt_store::groups::create_group_chat(
+                c,
+                u,
+                &[mira, borin],
+                None,
+                &GroupGreeting::Member {
+                    character_id: borin,
+                },
+            )?
+            .chat_id;
+            Ok((mira, chat, group_chat, other))
+        })
+        .await;
+    World {
+        server,
+        mira,
+        chat,
+        group_chat,
+        other,
+    }
+}
+
+impl World {
+    fn pick(&self) -> Pick {
+        Pick {
+            characters: vec![self.mira],
+            chats: vec![],
+            character_chats: true,
+        }
+    }
+
+    fn one_chat(&self) -> Pick {
+        Pick {
+            chats: vec![self.chat],
+            ..Pick::default()
+        }
+    }
+}
+
+/// The records with every row id replaced by the uid it stands for, so two
+/// servers' records can be compared.
+fn neutral(r: &Records) -> Value {
+    let mut uids: HashMap<(&str, i64), &str> = HashMap::new();
+    for t in &r.tags {
+        uids.insert(("tag", t.meta.id), &t.meta.uid);
+    }
+    for c in &r.characters {
+        uids.insert(("character", c.meta.id), &c.meta.uid);
+        for v in &c.versions {
+            uids.insert(("version", v.id), &v.uid);
+        }
+    }
+    for g in &r.groups {
+        uids.insert(("group", g.meta.id), &g.meta.uid);
+    }
+    for b in &r.lorebooks {
+        uids.insert(("lorebook", b.meta.id), &b.meta.uid);
+    }
+    for p in &r.personas {
+        uids.insert(("persona", p.meta.id), &p.meta.uid);
+    }
+    for p in &r.presets {
+        uids.insert(("preset", p.meta.id), &p.meta.uid);
+    }
+    for f in &r.folders {
+        uids.insert(("folder", f.meta.id), &f.meta.uid);
+    }
+    for c in &r.collections {
+        uids.insert(("collection", c.meta.id), &c.meta.uid);
+    }
+    for c in &r.character_collections {
+        uids.insert(("collected", c.meta.id), &c.meta.uid);
+    }
+    for c in &r.chats {
+        uids.insert(("chat", c.meta.id), &c.meta.uid);
+        for m in &c.messages {
+            uids.insert(("message", m.id), &m.uid);
+        }
+    }
+    let mut v = serde_json::to_value(r).unwrap();
+    walk(&mut v, &uids);
+    v
+}
+
+fn walk(v: &mut Value, uids: &HashMap<(&str, i64), &str>) {
+    fn swap(v: &mut Value, kind: &str, uids: &HashMap<(&str, i64), &str>) {
+        match v {
+            Value::Array(items) => items.iter_mut().for_each(|i| swap(i, kind, uids)),
+            Value::Number(n) => {
+                let id = n.as_i64().unwrap();
+                let uid = uids.get(&(kind, id));
+                *v = json!(uid.unwrap_or_else(|| panic!("{kind} {id} is not in the copy")));
+            }
+            _ => {}
+        }
+    }
+    match v {
+        Value::Array(items) => items.iter_mut().for_each(|i| walk(i, uids)),
+        Value::Object(map) => {
+            map.remove("id");
+            let is_version = map.contains_key("spec");
+            let key = map.get("key").and_then(Value::as_str).map(str::to_string);
+            if let Some(scope) = map.get("scope").cloned() {
+                let kind = scope["kind"].as_str().unwrap();
+                let id = scope["id"].as_i64().unwrap();
+                map.insert("scope".into(), json!([kind, uids[&(kind, id)]]));
+            }
+            for (name, v) in map.iter_mut() {
+                let kind = match name.as_str() {
+                    "tags" if v[0].is_number() => "tag",
+                    "current_version" | "version" => "version",
+                    "parent" if is_version => "version",
+                    "parent" | "head" | "joined" | "left" | "first" | "last" => "message",
+                    "author" | "character" | "present" => "character",
+                    "group" => "group",
+                    "folder" => "folder",
+                    "collections" if v[0].is_number() => "collection",
+                    "collected" => "collected",
+                    "lorebook" => "lorebook",
+                    "lorebooks" if v[0].is_number() => "lorebook",
+                    "persona" => "persona",
+                    "preset" => "preset",
+                    "value" => match key.as_deref() {
+                        Some(k @ ("persona" | "preset")) => k,
+                        Some("lorebooks") => "lorebook",
+                        Some("group_greeting") => {
+                            swap(&mut v["character_id"], "character", uids);
+                            continue;
+                        }
+                        _ => continue,
+                    },
+                    "extra" | "entries" => {
+                        if let Some(text) = v.as_str() {
+                            let mut inner: Value = serde_json::from_str(text).unwrap();
+                            for (field, kind) in [
+                                ("persona_id", "persona"),
+                                ("book_id", "lorebook"),
+                                ("character_id", "character"),
+                            ] {
+                                let items = match &mut inner {
+                                    Value::Array(items) => items.iter_mut().collect(),
+                                    one => vec![one],
+                                };
+                                for item in items {
+                                    if let Some(id) = item.get_mut(field) {
+                                        swap(id, kind, uids);
+                                    }
+                                }
+                            }
+                            *v = inner;
+                        }
+                        continue;
+                    }
+                    _ => {
+                        walk(v, uids);
+                        continue;
+                    }
+                };
+                swap(v, kind, uids);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[tokio::test]
+async fn both_sides_hold_the_same_records() {
+    let a = world().await;
+    // Older than the copy, so a date that is not taken along shows.
+    a.server
+        .w(|c, _| {
+            for table in ["chat_folders", "chat_collections", "character_collections"] {
+                c.execute(&format!("UPDATE {table} SET created_at = 1600000000"), [])?;
+            }
+            Ok(())
+        })
+        .await;
+    let b = Server::new().await;
+    // Different row ids on the other side.
+    b.w(|c, u| {
+        for name in ["One", "Two", "Three"] {
+            let id = character(c, u, name, None);
+            conv::create_chat(c, u, id, None)?;
+        }
+        Ok(())
+    })
+    .await;
+
+    let sent = a.server.send(a.pick()).await;
+    let r = &sent.1;
+    assert_eq!(r.characters.len(), 2, "the group chat brings Borin");
+    assert_eq!(r.chats.len(), 2);
+    assert_eq!(r.tags.len(), 2);
+    assert_eq!(r.lorebooks.len(), 2, "the character's and the default one");
+    assert_eq!(r.personas.len(), 2);
+    assert_eq!(r.presets.len(), 1);
+    assert_eq!(r.folders.len() + r.collections.len(), 2);
+    assert_eq!(r.character_collections.len(), 1);
+    assert_eq!(r.characters[0].collected.len(), 1);
+    assert!(r.characters[0].note.is_some());
+    assert_eq!(r.attachments.len(), 1);
+    assert_eq!(r.chats[0].memory.len(), 1);
+    assert_eq!(sent.2.len(), 2);
+    assert!(matches!(
+        r.characters[0].versions[0].v2_companion,
+        Some(Raw::Hex(_))
+    ));
+    // A connection is never named.
+    let text = serde_json::to_string(r).unwrap();
+    assert!(!text.contains("connection"), "{text}");
+
+    let report = b.receive(sent.clone()).await.unwrap();
+    assert_eq!(report.characters, 2);
+    assert_eq!(report.chats, 2);
+    assert_eq!(
+        report.existing + report.different + report.missing_images,
+        0
+    );
+
+    let mira = b.by_uid(r.characters[0].meta.uid.clone()).await;
+    assert_ne!(mira, r.characters[0].meta.id);
+    let back = b
+        .send(Pick {
+            characters: vec![mira],
+            chats: vec![],
+            character_chats: true,
+        })
+        .await;
+    assert_eq!(neutral(&sent.1), neutral(&back.1));
+    assert_eq!(sent.2, back.2);
+}
+
+#[tokio::test]
+async fn a_copied_record_knows_where_it_came_from() {
+    let a = world().await;
+    let b = Server::new().await;
+    let sent = a.server.send(a.one_chat()).await;
+    b.receive(sent.clone()).await.unwrap();
+    let chat = &sent.1.chats[0];
+    let here = b.by_uid(chat.meta.uid.clone()).await;
+    let origin = b
+        .w(move |c, _| copy::origin(c, "chat", here))
+        .await
+        .unwrap();
+    assert_eq!(
+        origin,
+        (
+            chat.meta.uid.clone(),
+            Some(sent.0),
+            Some(chat.meta.rev),
+            Some(chat.meta.rev)
+        )
+    );
+}
+
+#[tokio::test]
+async fn copying_again_adds_nothing() {
+    let a = world().await;
+    let b = Server::new().await;
+    let sent = a.server.send(a.pick()).await;
+    b.receive(sent.clone()).await.unwrap();
+    let again = a.server.send(a.pick()).await;
+    assert_eq!(sent.1, again.1, "the ids stay the same");
+    let user = b.user;
+    let records = again.1.clone();
+    let new = b
+        .store
+        .read(move |c| copy::has_new(c, user, &records))
+        .await
+        .unwrap();
+    assert!(!new);
+
+    let mut before = Vec::new();
+    let tables = [
+        "characters",
+        "card_versions",
+        "chats",
+        "messages",
+        "message_parts",
+        "message_versions",
+        "memory_entries",
+        "lorebooks",
+        "personas",
+        "presets",
+        "tags",
+        "settings",
+        "lorebook_links",
+        "chat_folders",
+        "chat_collections",
+        "character_collections",
+        "character_collection_items",
+        "character_notes",
+        "copied_records",
+    ];
+    for t in tables {
+        before.push(b.count(t).await);
+    }
+    let report = b.receive(again).await.unwrap();
+    assert_eq!(
+        report,
+        Report {
+            existing: 4,
+            ..Report::default()
+        }
+    );
+    for (t, n) in tables.iter().zip(before) {
+        assert_eq!(b.count(t).await, n, "{t}");
+    }
+}
+
+#[tokio::test]
+async fn new_messages_continue_the_copied_chat() {
+    let a = world().await;
+    let b = Server::new().await;
+    let sent = a.server.send(a.one_chat()).await;
+    b.receive(sent.clone()).await.unwrap();
+    let here = b.by_uid(sent.1.chats[0].meta.uid.clone()).await;
+
+    let chat = a.chat;
+    a.server
+        .w(move |c, u| {
+            say(c, u, chat, "Three", None);
+            say(c, u, chat, "Four", None);
+            Ok(())
+        })
+        .await;
+    let more = a.server.send(a.one_chat()).await;
+    let rev = more.1.chats[0].meta.rev;
+    let report = b.receive(more).await.unwrap();
+    assert_eq!((report.messages, report.extended, report.chats), (2, 1, 0));
+    assert_eq!(b.head(here).await.1, "Four");
+    let origin = b
+        .w(move |c, _| copy::origin(c, "chat", here))
+        .await
+        .unwrap();
+    assert_eq!(origin.2, Some(rev));
+
+    // Written on both sides: the chat here stays where it is, and the new
+    // message is another branch.
+    b.w(move |c, u| Ok(say(c, u, here, "Mine", None))).await;
+    a.server
+        .w(move |c, u| Ok(say(c, u, chat, "Theirs", None)))
+        .await;
+    let report = b.receive(a.server.send(a.one_chat()).await).await.unwrap();
+    assert_eq!(report.messages, 1);
+    assert_eq!(b.head(here).await.1, "Mine");
+    let origin = b
+        .w(move |c, _| copy::origin(c, "chat", here))
+        .await
+        .unwrap();
+    assert_eq!(origin.2, Some(rev), "changed here, so it is not in step");
+}
+
+#[tokio::test]
+async fn nothing_here_is_overwritten() {
+    let a = world().await;
+    let b = Server::new().await;
+    let sent = a.server.send(a.one_chat()).await;
+    b.receive(sent.clone()).await.unwrap();
+    let here = b.by_uid(sent.1.chats[0].meta.uid.clone()).await;
+    let mira = b.by_uid(sent.1.characters[0].meta.uid.clone()).await;
+    let (last, _) = b.head(here).await;
+    b.w(move |c, u| {
+        conv::rename(c, u, here, "My name", conv::chat_rev(c, u, here)?)?;
+        Ok(())
+    })
+    .await;
+    // The other side edits the message, the card and the summary.
+    let (chat, from_mira) = (a.chat, a.mira);
+    a.server
+        .w(move |c, u| {
+            let head: i64 = c.query_row(
+                "SELECT head_message_id FROM chats WHERE id = ?1",
+                params![chat],
+                |r| r.get(0),
+            )?;
+            let rev = conv::message(c, u, head)?.rev;
+            conv::edit(
+                c,
+                u,
+                head,
+                rev,
+                &Edit {
+                    text: Some("Changed there".into()),
+                    ..Edit::default()
+                },
+            )?;
+            version(c, u, "Mira III", None, Some(from_mira));
+            Ok(())
+        })
+        .await;
+    let report = b.receive(a.server.send(a.one_chat()).await).await.unwrap();
+    assert_eq!(report.versions, 1);
+    assert_eq!(report.different, 2, "the message and the character");
+    assert_eq!(b.head(here).await, (last, "And again".to_string()));
+    let (title, name) = b
+        .w(move |c, _| {
+            Ok((
+                c.query_row(
+                    "SELECT title FROM chats WHERE id = ?1",
+                    params![here],
+                    |r| r.get::<_, String>(0),
+                )?,
+                library::current_version(c, mira)?.unwrap().name,
+            ))
+        })
+        .await;
+    assert_eq!((title.as_str(), name.as_str()), ("My name", "Mira II"));
+}
+
+/// Filed on the sending side after the copy: nothing here uses the new
+/// folder, tag or collection, so none is made.
+#[tokio::test]
+async fn no_empty_folders_on_a_second_copy() {
+    let a = world().await;
+    let b = Server::new().await;
+    b.receive(a.server.send(a.pick()).await).await.unwrap();
+    let mira = a.mira;
+    let group_chat = a.group_chat;
+    a.server
+        .w(move |c, u| {
+            let folder = shelves::create(c, u, ShelfKind::Folder, "Later")?.id;
+            let at = [ChatAt {
+                id: group_chat,
+                base_rev: 0,
+            }];
+            let to = Some(folder);
+            shelves::organize(c, u, &at, Change::Move { folder_id: to })?;
+            let later = shelves::create(c, u, ShelfKind::CharacterCollection, "Later")?.id;
+            let at = [CharacterAt {
+                id: mira,
+                base_rev: 1,
+            }];
+            character_shelves::collect(c, u, &at, later, true)?;
+            Ok(())
+        })
+        .await;
+    b.receive(a.server.send(a.pick()).await).await.unwrap();
+    assert_eq!(b.count("chat_folders").await, 1);
+    assert_eq!(b.count("character_collections").await, 1);
+}
+
+#[tokio::test]
+async fn trash_and_purge() {
+    let a = world().await;
+    let b = Server::new().await;
+    let sent = a.server.send(a.one_chat()).await;
+    b.receive(sent.clone()).await.unwrap();
+    let here = b.by_uid(sent.1.chats[0].meta.uid.clone()).await;
+    b.w(move |c, u| {
+        let rev = conv::chat_rev(c, u, here)?;
+        trash::delete(c, u, Kind::Chat, here, rev)
+    })
+    .await;
+    // In the trash: it stays there, untouched.
+    let report = b.receive(sent.clone()).await.unwrap();
+    assert_eq!((report.in_trash, report.chats), (1, 0));
+    // Deleted for good: copying brings it back, under a uid that was freed.
+    b.w(move |c, u| trash::purge(c, u, Kind::Chat, here)).await;
+    let left: i64 = b
+        .w(|c, _| {
+            Ok(c.query_row(
+                "SELECT count(*) FROM copied_records WHERE kind IN ('chat', 'message', 'memory')",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .await;
+    assert_eq!(left, 0);
+    let report = b.receive(sent).await.unwrap();
+    assert_eq!(report.chats, 1);
+}
+
+#[tokio::test]
+async fn tag_rules_here_decide() {
+    let a = world().await;
+    let b = Server::new().await;
+    let adventure = b
+        .w(|c, u| {
+            let adventure = library::ensure_tag(c, u, "adventure", false, None, None)?;
+            let fantasy = library::ensure_tag(c, u, "Fantasy", false, None, None)?;
+            tag_rules::merge(c, u, &[fantasy], adventure)?;
+            Ok(adventure)
+        })
+        .await;
+    let sent = a.server.send(a.one_chat()).await;
+    b.receive(sent.clone()).await.unwrap();
+    let mira = b.by_uid(sent.1.characters[0].meta.uid.clone()).await;
+    let tags: Vec<i64> = b
+        .w(move |c, _| {
+            Ok(
+                c.prepare("SELECT tag_id FROM character_tags WHERE character_id = ?1")?
+                    .query_map(params![mira], |r| r.get(0))?
+                    .collect::<Result<_, _>>()?,
+            )
+        })
+        .await;
+    assert_eq!(tags, vec![adventure]);
+}
+
+#[tokio::test]
+async fn defaults_here_are_kept() {
+    let a = world().await;
+    let b = Server::new().await;
+    let mine = b
+        .w(|c, u| {
+            Ok(personas::create(
+                c,
+                u,
+                &Patch {
+                    name: Some("Me".into()),
+                    ..Patch::default()
+                },
+            )?
+            .id)
+        })
+        .await;
+    b.receive(a.server.send(a.one_chat()).await).await.unwrap();
+    let (default, books): (i64, Option<Value>) = b
+        .w(|c, u| {
+            Ok((
+                c.query_row("SELECT id FROM personas WHERE is_default = 1", [], |r| {
+                    r.get(0)
+                })?,
+                settings::value(c, u, SettingScope::User, "lorebooks")?,
+            ))
+        })
+        .await;
+    assert_eq!(default, mine);
+    // Nothing was set here, so the lorebook used everywhere is taken over.
+    assert_eq!(books.unwrap().as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn only_the_owners_records_can_be_picked() {
+    let a = world().await;
+    let bob = a
+        .server
+        .w(|c, _| Ok(users::create(c, "bob", None, Role::User)?.unwrap().id))
+        .await;
+    let (one, all) = (a.one_chat(), a.pick());
+    for pick in [one, all, Pick::default()] {
+        let err = a
+            .server
+            .store
+            .read(move |c| copy::plan(c, bob, &pick))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, StoreError::Invalid(_)), "{err}");
+    }
+}
+
+#[tokio::test]
+async fn a_reply_being_written_waits_for_the_next_copy() {
+    let a = world().await;
+    let chat = a.chat;
+    let id = a
+        .server
+        .w(move |c, u| {
+            let id = say(c, u, chat, "Half", None);
+            c.execute(
+                "UPDATE messages SET status = 'streaming' WHERE id = ?1",
+                params![id],
+            )?;
+            Ok(id)
+        })
+        .await;
+    let b = Server::new().await;
+    let sent = a.server.send(a.one_chat()).await;
+    assert!(sent.1.chats[0].messages.iter().all(|m| m.id != id));
+    b.receive(sent.clone()).await.unwrap();
+    let here = b.by_uid(sent.1.chats[0].meta.uid.clone()).await;
+    assert_eq!(b.head(here).await.1, "And again");
+    a.server
+        .w(move |c, _| {
+            c.execute(
+                "UPDATE messages SET status = 'complete', rev = rev + 1 WHERE id = ?1",
+                params![id],
+            )?;
+            Ok(())
+        })
+        .await;
+    b.receive(a.server.send(a.one_chat()).await).await.unwrap();
+    assert_eq!(b.head(here).await.1, "Half");
+}
+
+#[tokio::test]
+async fn a_damaged_copy_adds_nothing() {
+    let a = world().await;
+    let (from, good, images) = a.server.send(a.pick()).await;
+    let b = Server::new().await;
+    type Break = fn(&mut Records);
+    let breaks: [(&str, Break); 13] = [
+        ("a parent that is not there", |r| {
+            r.chats[0].messages[1].parent = Some(999_999);
+        }),
+        ("a parent from another chat", |r| {
+            let other = r.chats[1].messages[0].id;
+            r.chats[0].messages.reverse();
+            r.chats[0].messages[0].parent = Some(other);
+        }),
+        ("a message twice", |r| {
+            let again = r.chats[0].messages[0].clone();
+            r.chats[1].messages.push(again);
+        }),
+        ("a bad uid", |r| r.chats[0].meta.uid = "x".into()),
+        ("a uid of another kind", |r| {
+            r.chats[0].meta.uid = r.characters[0].meta.uid.clone();
+        }),
+        ("a card that is not one", |r| {
+            r.characters[0].versions[0].card = Raw::Text("[]".into());
+        }),
+        ("half a byte", |r| {
+            r.characters[0].versions[0].card = Raw::Hex("7".into());
+        }),
+        ("no versions", |r| r.characters[1].versions.clear()),
+        ("a link that runs code", |r| {
+            r.characters[0].source.as_mut().unwrap().url = "javascript:alert(1)".into();
+        }),
+        ("a page as an image", |r| {
+            r.attachments[0].mime = "text/html".into();
+        }),
+        ("an unknown status", |r| {
+            r.chats[0].messages[0].status = "odd".into();
+        }),
+        ("a revision that cannot go up", |r| {
+            r.chats[0].meta.rev = i64::MAX;
+        }),
+        ("a setting name that is not one", |r| {
+            r.settings[0].key = "Not A Key".into();
+        }),
+    ];
+    for (what, damage) in breaks {
+        let mut records = good.clone();
+        damage(&mut records);
+        let err = b
+            .receive((from.clone(), records, images.clone()))
+            .await
+            .expect_err(what);
+        assert!(
+            matches!(&err, StoreError::Invalid(m) if m.contains("damaged")),
+            "{what}: {err}"
+        );
+        for t in ["characters", "chats", "messages", "tags", "copied_records"] {
+            assert_eq!(b.count(t).await, 0, "{what}: {t}");
+        }
+    }
+    b.receive((from, good, images)).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_image_that_did_not_come_is_left_out() {
+    let a = world().await;
+    let b = Server::new().await;
+    let (from, records, mut images) = a.server.send(a.one_chat()).await;
+    images.remove(FACE);
+    // Someone else's image here, by the same hash, is not handed over.
+    b.w(|c, _| {
+        c.execute(
+            "INSERT INTO blobs (hash, size, created_at) VALUES (?1, 1, 1)",
+            params![FACE],
+        )?;
+        Ok(())
+    })
+    .await;
+    let mira = records.characters[0].meta.uid.clone();
+    let report = b.receive((from, records, images)).await.unwrap();
+    assert_eq!(report.missing_images, 1);
+    let mira = b.by_uid(mira).await;
+    let image = b
+        .w(move |c, _| Ok(library::current_version(c, mira)?.unwrap().image_hash))
+        .await;
+    assert_eq!(image, None);
+}
+
+#[tokio::test]
+async fn size_counts_what_goes_along() {
+    let a = world().await;
+    let (user, pick) = (a.server.user, a.pick());
+    let size = a
+        .server
+        .store
+        .read(move |c| Ok(copy::plan(c, user, &pick)?.size))
+        .await
+        .unwrap();
+    assert_eq!((size.characters, size.chats, size.images), (2, 2, 2));
+    assert!(size.messages >= 5);
+    assert!(size.bytes > 3000);
+    let (other, group) = (a.other, a.group_chat);
+    let small = a
+        .server
+        .store
+        .read(move |c| {
+            Ok((
+                copy::plan(
+                    c,
+                    user,
+                    &Pick {
+                        characters: vec![other],
+                        ..Pick::default()
+                    },
+                )?
+                .size,
+                copy::plan(
+                    c,
+                    user,
+                    &Pick {
+                        chats: vec![group],
+                        ..Pick::default()
+                    },
+                )?
+                .size,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        (small.0.characters, small.0.chats, small.0.images),
+        (1, 0, 0)
+    );
+    assert_eq!((small.1.characters, small.1.chats), (2, 1));
+}
