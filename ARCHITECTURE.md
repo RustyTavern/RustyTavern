@@ -573,6 +573,10 @@ From the owner's answers on 2026-12-21:
 - Card creator (EXT-15) is a first-party extension: a best-in-class interactive flow plus an optional head-to-head mode where two drafts compete each round.
 - Release 0.3 includes all M4 extension work and the card creator, and no memory books. Extension trust, installation, SDK stability, catalog and tested ST extensions: section 10.4.
 
+From the owner's answers on 2026-12-22 and 2026-12-23:
+
+- Built-in local model: llama.cpp's own server runs as a downloaded sidecar process, started with `--cache-reuse`. No embedded engine and none of our own (`docs/spikes/local-model-engine.md`, `docs/spikes/own-rust-engine.md`). Not in 0.3.
+
 ## 19. Open questions
 
 None right now.
