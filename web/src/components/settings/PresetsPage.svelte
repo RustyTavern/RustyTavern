@@ -14,9 +14,15 @@
   import PresetPicker from '../ui/PresetPicker.svelte';
   import IconButton from '../ui/IconButton.svelte';
   import Icon from '../ui/Icon.svelte';
+  import ToolEntryEditor from './ToolEntryEditor.svelte';
+  import type { Tool } from '../../lib/api/types';
   import {
+    TOOL_FIELD,
+    TOOL_TEXT,
+    answeredTools,
     applyKey,
     block,
+    freeToolName,
     fromRows,
     members,
     move,
@@ -28,6 +34,7 @@
     stepTarget,
     switchSection,
     toRows,
+    toolOf,
     withOrder,
     type Preset,
     type PresetSummary,
@@ -35,6 +42,8 @@
     type OrderItem,
     type PromptSection,
     type Row,
+    type ToolEntry,
+    type ToolEntryType,
   } from '../../lib/settings/presets';
 
   const KINDS = ['chat_completion', 'text_completion', 'instruct', 'context', 'system_prompt', 'reasoning'] as const;
@@ -55,6 +64,8 @@
   let importKind = $state('');
   /** Changes the server refused because another tab saved those keys first. */
   let conflict = $state<Change[] | null>(null);
+  /** Values on their way to the server, by key. */
+  const saving = new Map<string, string>();
   let collapsed = $state<Record<string, boolean>>({});
   let openEntry = $state<string | null>(null);
   let drag = $state<{ from: number; over: number } | null>(null);
@@ -62,6 +73,10 @@
 
   const rows = $derived<Row[]>(detail ? toRows(promptOrder(detail.data), promptSections(detail.layout)) : []);
   const isChat = $derived(detail?.kind === 'chat_completion' || (detail ? Array.isArray(detail.data.prompts) : false));
+  /** RustyTavern's own presets hold tool entries only (PRM-16). */
+  const isOwn = $derived(detail?.kind === 'generation');
+  let tools = $state<Tool[]>([]);
+  const TYPES: ToolEntryType[] = ['declare', 'state', 'call'];
   const fields = $derived(detail ? plainFields(detail.data) : []);
   const sections = $derived(sectionNames(presets));
 
@@ -118,19 +133,29 @@
     }
   }
 
+  async function loadTools() {
+    try {
+      tools = await http.get<Tool[]>('/api/tools');
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    }
+  }
+
   onMount(() => {
     void loadList();
+    void loadTools();
     return app.onAnyEvent((e) => {
       if (e.kind !== 'preset') return;
       const p = e.payload as PresetEvent;
       void loadList();
       if (!detail || p.preset.id !== detail.id) return;
       // Another tab saved keys of this preset: take each newer one.
+      // The event of a save made here can come before its answer.
       let changed = false;
       for (const c of p.changes ?? []) {
         if (c.rev > (detail.revs[c.key] ?? 0)) {
           applyKey(detail, c.key, JSON.parse(JSON.stringify(c.value)), c.rev);
-          changed = true;
+          if (saving.get(c.key) !== JSON.stringify(c.value)) changed = true;
         }
       }
       if (p.op === 'updated') detail.section = p.preset.section;
@@ -176,6 +201,7 @@
   async function save(changes: Change[]): Promise<boolean> {
     if (!detail || !changes.length) return false;
     const d = detail;
+    for (const c of changes) saving.set(c.key, JSON.stringify(c.value));
     try {
       const r = await http.post<{ rev: number; revs: number[] }>(`/api/presets/${d.id}/edit`, {
         op_id: newOpId(),
@@ -194,6 +220,8 @@
         app.toast(errText(e), 'error');
       }
       return false;
+    } finally {
+      for (const c of changes) if (saving.get(c.key) === JSON.stringify(c.value)) saving.delete(c.key);
     }
   }
 
@@ -238,6 +266,38 @@
 
   function saveEntry(entry: PromptEntry, patch: Partial<PromptEntry>) {
     void save([{ key: `prompts/${entry.identifier}`, value: { ...$state.snapshot(entry), ...patch } }]);
+  }
+
+  function newTool(type: ToolEntryType, doc: Record<string, unknown>): [string, ToolEntry] {
+    if (type === 'declare') return [t('settings.presets.tools.newDeclare'), { type, tool: freeToolName(doc, 'my_tool') }];
+    if (type === 'state') return [t('settings.presets.tools.newState'), { type, tool: freeToolName(doc, 'current_state') }];
+    const first = tools.find((x) => x.permission !== 'off')?.name ?? answeredTools(doc)[0] ?? tools[0]?.name ?? 'my_tool';
+    return [t('settings.presets.tools.newCall'), { type, tool: first }];
+  }
+
+  async function addTool(type: ToolEntryType) {
+    if (!detail) return;
+    const id = `tool-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const [name, tool] = newTool(type, detail.data);
+    const order = [...promptOrder(detail.data), { identifier: id, enabled: true }];
+    const saved = await save([
+      { key: `prompts/${id}`, value: { identifier: id, name, role: 'system', content: '', [TOOL_FIELD]: tool } },
+      { key: 'prompt_order', value: withOrder(detail.data, order) },
+    ]);
+    if (saved) openEntry = id;
+  }
+
+  function removeTool(id: string) {
+    if (!detail) return;
+    const order = promptOrder(detail.data).filter((o) => o.identifier !== id);
+    const changes: Change[] = [
+      { key: `prompts/${id}`, value: null },
+      { key: 'prompt_order', value: withOrder(detail.data, order) },
+    ];
+    // A section that starts at this entry starts at the one after it.
+    const left = fromRows(rows.filter((r) => r.kind === 'section' || r.item.identifier !== id));
+    if (left.sections.length) changes.push({ key: 'layout/prompt_sections', value: left.sections });
+    void save(changes);
   }
 
   function entryName(id: string): string {
@@ -301,6 +361,8 @@
   <div class="entry">
     {#if !entry || entry.marker}
       <p class="muted small">{t('settings.presets.prompts.marker')}</p>
+    {:else if toolOf(entry)}
+      <ToolEntryEditor name={entry.name ?? ''} tool={toolOf(entry)!} {tools} answered={answeredTools(detail?.data ?? {})} onname={(name) => saveEntry(entry, { name })} onsave={(tool) => saveEntry(entry, { [TOOL_FIELD]: tool })} />
     {:else}
       <label><span class="small">{t('settings.presets.prompts.name')}</span><input value={entry.name ?? ''} onchange={(e) => saveEntry(entry, { name: e.currentTarget.value })} /></label>
       <label><span class="small">{t('settings.presets.prompts.content')}</span><ExpandBox label={t('settings.presets.prompts.content')}><textarea rows="5" value={entry.content ?? ''} onchange={(e) => saveEntry(entry, { content: e.currentTarget.value })}></textarea></ExpandBox></label>
@@ -337,6 +399,7 @@
           <button type="button" onclick={(e) => app.openSettingsPage({ kind: 'generation' }, e)}>{t('settings.presets.editValues')}</button>
         {/if}
         {#if detail.kind !== 'generation' && app.stEnabled}<a class="button" href={`/api/presets/${detail.id}/export`} download>{t('settings.presets.export')}</a>{/if}
+        {#if isOwn}<a class="button" href={`/api/presets/${detail.id}/export`} download>{t('settings.presets.exportOwn')}</a>{/if}
       </div>
     </section>
 
@@ -350,10 +413,11 @@
       </div>
     {/if}
 
-    {#if isChat}
+    {#if isChat || isOwn}
       <section>
-        <h3>{t('settings.presets.prompts.title')}</h3>
-        <p class="muted small">{t('settings.presets.prompts.help')}</p>
+        <h3>{isOwn ? t('settings.presets.tools.title') : t('settings.presets.prompts.title')}</h3>
+        {#if isOwn}<p class="muted small">{t('settings.presets.tools.help')}</p>{/if}
+        {#if rows.length || !isOwn}<p class="muted small">{t('settings.presets.prompts.help')}</p>{/if}
         <ul class={['prompts', { dragging: drag !== null }]}>
           {#each rows as r, i (r.kind === 'section' ? `s:${r.section.id}` : `e:${r.item.identifier}`)}
             {#if !hidden.has(i)}
@@ -377,6 +441,9 @@
                   <input type="checkbox" aria-label={t('settings.presets.prompts.enabled', { name: entryName(r.item.identifier) })} checked={r.item.enabled} onchange={(e) => toggleEntry(i, e.currentTarget.checked)} />
                   <button type="button" class="link grow" aria-expanded={openEntry === r.item.identifier} aria-label={t('settings.presets.prompts.edit', { name: entryName(r.item.identifier) })} onclick={() => (openEntry = openEntry === r.item.identifier ? null : r.item.identifier)}>{entryName(r.item.identifier)}</button>
                 {/if}
+                {#if r.kind === 'entry' && toolOf(detail ? promptEntry(detail.data, r.item.identifier) : undefined)}
+                  <IconButton icon="trash" label={t('settings.presets.tools.remove', { name: entryName(r.item.identifier) })} onclick={() => removeTool(r.item.identifier)} />
+                {/if}
                 <IconButton icon="up" label={t('settings.presets.prompts.up')} disabled={stepTarget(rows, i, -1) === i || i === 0} onclick={() => step(i, -1)} />
                 <IconButton icon="down" label={t('settings.presets.prompts.down')} disabled={stepTarget(rows, i, 1) === i || block(rows, i)[1] >= rows.length} onclick={() => step(i, 1)} />
                 {#if r.kind === 'entry' && openEntry === r.item.identifier}
@@ -386,7 +453,14 @@
             {/if}
           {/each}
         </ul>
-        <div><button type="button" onclick={addSection}>{t('settings.presets.prompts.addSection')}</button></div>
+        <div class="row">
+          {#if isOwn}
+            <div class="add">
+              <Select value="" options={[{ value: '', label: t('settings.presets.tools.add'), disabled: true }, ...TYPES.map((x) => ({ value: x, label: tDynamic(TOOL_TEXT[x].title) ?? x }))]} label={t('settings.presets.tools.add')} onchange={(v) => addTool(v as ToolEntryType)} />
+            </div>
+          {/if}
+          <button type="button" onclick={addSection}>{t('settings.presets.prompts.addSection')}</button>
+        </div>
       </section>
     {/if}
 
@@ -431,6 +505,7 @@
   .grow { flex: 1; min-width: 0; }
   label { display: grid; gap: 3px; }
   .kind :global(.select) { min-width: 150px; }
+  .add { min-width: 220px; }
   .hidden { display: none; }
   .small { font-size: var(--text-sm); }
   .mono { font-family: var(--mono); }

@@ -17,6 +17,7 @@ mod members;
 mod note;
 mod options;
 mod persona;
+mod preset_tools;
 mod reply;
 mod revise;
 mod speaker;
@@ -29,6 +30,8 @@ pub use job::LeftOut;
 pub use job::{Job, SummaryRange};
 pub use options::format_from;
 pub use options::{DEFAULT_CONTEXT, setting};
+pub(crate) use preset_tools::from_preset;
+pub use preset_tools::{FirstCall, PRESET_TOOLS};
 pub(crate) use text::{asked, prepare_alone};
 pub use tools::Toolset;
 
@@ -112,7 +115,8 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     // What is read goes into another request as messages, without images.
     let chat = kind.is_chat() || part.is_some();
 
-    let offers = if crate::tools::wanted(g) && tools::usable(kind, &conn_view.caps) {
+    let can_call = crate::tools::wanted(g) && tools::usable(kind, &conn_view.caps);
+    let offers = if can_call {
         engine.tools.offered(g.user_id, chat_id).await?
     } else {
         Vec::new()
@@ -168,10 +172,16 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     if part.is_none() {
         st::add(st, &history.shown, &mut input);
     }
-    tools::add(&offers, &mut input);
+    let edited = req.get("prompt").and_then(Value::as_str);
+    let preset = if can_call {
+        preset_tools::PresetTools::load(g, &offers, &input, edited.is_some())
+    } else {
+        preset_tools::PresetTools::default()
+    };
+    let mut toolset = tools::Toolset::new(offers, preset, edited);
+    toolset.add(&mut input);
 
     let mut built = rt_prompt::build(&input, &images::count_with_images);
-    let edited = req.get("prompt").and_then(Value::as_str);
     if let Some(edited) = edited {
         lore = None;
         use_edited(&mut built, edited, kind);
@@ -186,7 +196,9 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         stop.extend(members.iter().map(|m| format!("\n{}:", m.name)));
     }
     let mut request = request_for(g, &built, limits, stop, images);
-    request.tools = offers.iter().map(|o| o.spec.clone()).collect();
+    request.tools = toolset.specs();
+    request.rounds = toolset.state();
+    toolset.keep(input);
     Ok(Job {
         kind,
         target,
@@ -194,7 +206,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         request,
         // A job that called tools before they were turned off still sends
         // back what they answered.
-        tools: crate::tools::wanted(g).then(|| tools::Toolset::new(offers, input, edited)),
+        tools: crate::tools::wanted(g).then_some(toolset),
         built,
         shown: history.shown,
         lore,

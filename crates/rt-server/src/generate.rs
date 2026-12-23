@@ -151,6 +151,10 @@ pub struct Preview {
     /// know the whole chat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub left_out: Option<LeftOut>,
+    /// The tool calls the preset starts the reply with (PRM-16). They run
+    /// when the reply starts, so their results are not in `body` yet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub first_calls: Vec<rt_engine::prompt::FirstCall>,
 }
 
 impl Preview {
@@ -178,6 +182,7 @@ impl Preview {
             lore: sent.lore,
             regex_skipped: sent.regex_skipped,
             left_out: sent.left_out,
+            first_calls: Vec::new(),
         })
     }
 }
@@ -284,11 +289,9 @@ pub async fn preview(
         .store
         .read(move |c| gens::request_before(c, uid, chat_id, None))
         .await?;
-    Ok(Json(Preview::new(
-        job.sent(g.connection_id),
-        exact_tokens,
-        previous.as_ref(),
-    )?))
+    let mut preview = Preview::new(job.sent(g.connection_id), exact_tokens, previous.as_ref())?;
+    preview.first_calls = job.first_calls();
+    Ok(Json(preview))
 }
 
 #[derive(Debug, Deserialize)]

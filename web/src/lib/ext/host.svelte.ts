@@ -12,8 +12,9 @@ import { t } from '../i18n/index.svelte';
 import { Connection } from './connection';
 import { chatsInReach, currentChat } from './current';
 import { islands } from './islands.svelte';
-import { type Context, METHODS, explain, message, modelJob } from './methods';
+import { type Context, METHODS, explain, may, message, modelJob } from './methods';
 import { registry } from './registry.svelte';
+import { rows } from './rows.svelte';
 import { startInPage, startSandboxed } from './sandbox';
 import sdk from '../../../../sdk/ui/package.json';
 
@@ -29,8 +30,6 @@ interface Running {
   context: Context;
   end: () => void;
 }
-
-const may = (e: Extension, permission: string) => e.full_access || e.needs.includes(permission);
 
 class Host {
   /** Every installed extension; null until the first load. */
@@ -56,6 +55,14 @@ class Host {
       islands.stop(id);
       registry.setStatus(id, null);
       this.sync();
+    };
+    rows.send = (extension, { unmount, update, mount }) => {
+      const context = this.running.get(extension)?.context;
+      context?.connection.emit('messages', {
+        unmount,
+        update: update.map((s) => ({ slot: s.id, message: message(context, s.message) })),
+        mount: mount.map((s) => ({ slot: s.id, renderer: s.renderer, chatId: s.message.chat_id, message: message(context, s.message) })),
+      });
     };
     setExtraCommands(() => registry.commands);
     app.onAnyEvent((e) => {
@@ -200,6 +207,7 @@ class Host {
     r.context.connection.close();
     r.end();
     registry.clear(id);
+    rows.clear(id);
   }
 
   /** The message whose button was pressed, for an extension that may read the chat. */

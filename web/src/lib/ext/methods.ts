@@ -12,7 +12,8 @@ import { t } from '../i18n/index.svelte';
 import { type Connection, type Method, method } from './connection';
 import { chatsInReach, currentChat } from './current';
 import { type Action, type Command, type Panel, registry } from './registry.svelte';
-import { Refused, bool, icon, int, json, list, num, obj, oneOf, orNull, str, view } from './validate';
+import { rows } from './rows.svelte';
+import { Refused, bool, icon, int, json, list, messageView, num, obj, oneOf, orNull, str, unchecked, view } from './validate';
 
 export interface Context {
   readonly extension: Extension;
@@ -27,6 +28,7 @@ export interface Context {
 
 const MAX_PANELS = 8;
 const MAX_ACTIONS = 8;
+const MAX_RENDERERS = 4;
 const MAX_COMMANDS = 20;
 /** At most this many toasts in `TOAST_WINDOW` ms. */
 const MAX_TOASTS = 3;
@@ -63,6 +65,9 @@ export async function change<T>(path: string, body: Record<string, unknown>): Pr
   }
   return http.post<T>(path, sent);
 }
+
+/** Whether the user agreed to it. */
+export const may = (e: Extension, permission: string) => e.full_access || e.needs.includes(permission);
 
 const base = (c: Context) => `/api/ext/${c.extension.id}`;
 
@@ -135,6 +140,28 @@ export const METHODS = new Map<string, Method<Context>>([
     method('ui:panel', obj({ id, title: label, view: int(1), nodes: view }), (c: Context, p) => {
       const panel: Panel = { ...p, extension: c.extension.id, by: c.extension.name };
       registry.panels = put(registry.panels, panel, MAX_PANELS, 'panels');
+    }),
+  ],
+  [
+    'ui.messageRenderer',
+    method('ui:message-renderer', obj({ id }), (c: Context, p) => {
+      if (!may(c.extension, 'chat:read')) throw new Refused('not_granted', 'a message renderer also needs the permission chat:read; add it to manifest.json');
+      registry.renderers = put(registry.renderers, { id: p.id, extension: c.extension.id, by: c.extension.name }, MAX_RENDERERS, 'message renderers');
+    }),
+  ],
+  [
+    'ui.messageViews',
+    method('ui:message-renderer', obj({ views: list(obj({ slot: int(1), view: int(1), nodes: unchecked }), 50) }), (c: Context, p) => {
+      const refused: { slot: number; code: string; message: string }[] = [];
+      for (const v of p.views) {
+        try {
+          rows.draw(c.extension.id, v.slot, { view: v.view, nodes: messageView(v.nodes, 'view') });
+        } catch (e) {
+          if (!(e instanceof Refused)) throw e;
+          refused.push({ slot: v.slot, code: e.code, message: e.message });
+        }
+      }
+      return refused;
     }),
   ],
   [
