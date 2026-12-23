@@ -90,7 +90,6 @@ pub fn restore_swipes(
             "pick at least one alternate reply to restore".into(),
         ));
     }
-    let mut count = swipe_count(conn, message_id)?;
     let mut active = row.active_swipe;
     let mut shows = false;
     for id in ids {
@@ -102,10 +101,9 @@ pub fn restore_swipes(
             )
             .optional()?
             .ok_or_else(|| StoreError::NotFound(format!("Removed alternate reply {id}")))?;
-        let at = place_now(conn, message_id, id, place)?.min(count);
+        let at = place_now(conn, message_id, id, place)?.min(swipe_count(conn, message_id)?);
         make_room(conn, message_id, at)?;
         put_back(conn, id, at)?;
-        count += 1;
         if shown {
             active = at;
             shows = true;
