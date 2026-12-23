@@ -16,6 +16,7 @@ const server = {
     default: 'Only an admin can do this.',
     adminPage: 'Only an admin can open the admin page.',
     archive: 'Images are shared by everyone on this server, so only an admin can archive them.',
+    cardFolder: 'Only an admin can choose where card files go. Leave the folder empty to use your own folder.',
     jsonlFolder: 'Only an admin can choose where chat files go. Leave the folder empty to use your own folder.',
     safeMode: 'Only an admin can turn safe mode off. Ask an admin, or restart the server.',
   },

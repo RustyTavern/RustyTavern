@@ -2579,3 +2579,30 @@ async fn models_without_vision_get_the_text_only() {
         "{prompt}"
     );
 }
+
+/// LIB-14: writing card files waits until the reply is done (rule 11).
+#[tokio::test]
+async fn the_card_folder_waits_for_a_reply() {
+    let g = setup(&["One ", "two ", "three."], 200).await;
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/card-folder/start",
+            json!({"op_id": "op-cf-gen01", "folder": ""}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (_, j) = g.generate("op-gen-cf001", json!({"kind": "new"})).await;
+    let id = j["id"].as_i64().unwrap();
+    g.wait(id, |j| j["status"] == "running").await;
+    assert_eq!(crate::card_folder::write_once(&g.h.state).await.written, 0);
+    g.finished(id).await;
+    for _ in 0..100 {
+        if !g.h.state.engine.busy() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(crate::card_folder::write_once(&g.h.state).await.written, 1);
+}

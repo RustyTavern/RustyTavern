@@ -9,6 +9,7 @@
 //! checks the ones the server defines as structs.
 
 mod auth;
+mod chat_shelves;
 mod chats;
 mod connections;
 mod devices;
@@ -26,6 +27,7 @@ use serde_json::Value;
 use ts_rs::TS;
 
 pub use auth::*;
+pub use chat_shelves::*;
 pub use chats::*;
 pub use connections::*;
 pub use devices::*;
@@ -78,6 +80,7 @@ pub(crate) fn all_decls(cfg: &ts_rs::Config) -> Vec<String> {
     [
         decls(cfg),
         auth::decls(cfg),
+        chat_shelves::decls(cfg),
         chats::decls(cfg),
         connections::decls(cfg),
         devices::decls(cfg),

@@ -7,8 +7,10 @@ pub mod admin;
 pub mod archive;
 pub mod auth;
 pub mod books;
+pub mod card_folder;
 pub mod characters;
 pub mod chat_connection;
+pub mod chat_shelves;
 pub mod chats;
 pub mod cleanup;
 pub mod connections;
@@ -72,6 +74,10 @@ pub struct AppState {
     pub search_wake: std::sync::Arc<tokio::sync::Notify>,
     /// The embedding model, loaded (and downloaded) on first use.
     pub embedder: std::sync::Arc<embed::Embedder>,
+    /// Why each account's PNG folder is behind, if something is wrong.
+    pub card_folder: std::sync::Arc<card_folder::Problems>,
+    /// Wakes the PNG folder writer when someone starts it.
+    pub card_folder_wake: std::sync::Arc<tokio::sync::Notify>,
     /// Whether this start is in safe mode (SYS-11).
     pub safe: safemode::SafeMode,
     /// The address the server is bound to, for telling a phone where to
@@ -93,6 +99,8 @@ impl AppState {
             inbox_wake: Default::default(),
             search_wake: Default::default(),
             embedder: std::sync::Arc::new(embed::Embedder::from_env()),
+            card_folder: Default::default(),
+            card_folder_wake: Default::default(),
             safe: Default::default(),
             listen: None,
         }
@@ -172,8 +180,10 @@ pub fn router(state: AppState) -> Router {
         .merge(archive::routes())
         .merge(auth::routes())
         .merge(books::routes())
+        .merge(card_folder::routes())
         .merge(characters::routes())
         .merge(chat_connection::routes())
+        .merge(chat_shelves::routes())
         .merge(chats::routes())
         .merge(cleanup::routes())
         .merge(connections::routes())

@@ -23,6 +23,7 @@
     settings: `M4 7h10M18 7h2M4 17h2M10 17h10${dot(16, 7, 2)}${dot(8, 17, 2)}`,
     queue: `${dot(12, 12, 8)}M12 8v4l3 2`,
     tags: `M3 12V4h8l9 9-8 8z${dot(7.5, 8.5, 1.2)}`,
+    folder: 'M3 6h6l2 2h10v11H3z',
     chats: 'M4 5h16v11H9l-5 4z',
     tabs: 'M3 7h18v12H3zM3 7l2-3h5l2 3',
     grip: `${dot(9, 6, 1)}${dot(15, 6, 1)}${dot(9, 12, 1)}${dot(15, 12, 1)}${dot(9, 18, 1)}${dot(15, 18, 1)}`,

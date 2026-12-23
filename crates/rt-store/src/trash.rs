@@ -9,6 +9,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::chat_shelves::ShelfKind;
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
 use crate::sync;
@@ -24,24 +25,31 @@ pub enum Kind {
     Character,
     Tag,
     Lorebook,
+    /// An entry deleted from a lorebook that is itself still there.
+    LoreEntry,
     Persona,
     Preset,
     Connection,
     /// Everything one extension stored for the user.
     ExtensionData,
+    ChatFolder,
+    ChatCollection,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 9] = [
+    pub const ALL: [Kind; 12] = [
         Kind::Chat,
         Kind::Group,
         Kind::Character,
         Kind::Tag,
         Kind::Lorebook,
+        Kind::LoreEntry,
         Kind::Persona,
         Kind::Preset,
         Kind::Connection,
         Kind::ExtensionData,
+        Kind::ChatFolder,
+        Kind::ChatCollection,
     ];
 
     fn table(self) -> &'static str {
@@ -51,10 +59,13 @@ impl Kind {
             Kind::Character => "characters",
             Kind::Tag => "tags",
             Kind::Lorebook => "lorebooks",
+            Kind::LoreEntry => "lore_entry_trash",
             Kind::Persona => "personas",
             Kind::Preset => "presets",
             Kind::Connection => "connections",
             Kind::ExtensionData => "ext_spaces",
+            Kind::ChatFolder => "chat_folders",
+            Kind::ChatCollection => "chat_collections",
         }
     }
 
@@ -65,6 +76,10 @@ impl Kind {
                 "(SELECT name FROM card_versions v WHERE v.id = t.current_version_id)"
             }
             Kind::ExtensionData => "t.extension",
+            // The book tells entries with the same title apart.
+            Kind::LoreEntry => {
+                "t.name || ' (' || (SELECT name FROM lorebooks b WHERE b.id = t.lorebook_id) || ')'"
+            }
             _ => "t.name",
         }
     }
@@ -77,10 +92,13 @@ impl Kind {
             Kind::Character => "character",
             Kind::Tag => "tag",
             Kind::Lorebook => "lorebook",
+            Kind::LoreEntry => "lore_entry",
             Kind::Persona => "persona",
             Kind::Preset => "preset",
             Kind::Connection => "connection",
             Kind::ExtensionData => "extension_data",
+            Kind::ChatFolder => "chat_folder",
+            Kind::ChatCollection => "chat_collection",
         }
     }
 
@@ -91,10 +109,13 @@ impl Kind {
             Kind::Character => "Character",
             Kind::Tag => "Tag",
             Kind::Lorebook => "Lorebook",
+            Kind::LoreEntry => "Lorebook entry",
             Kind::Persona => "Persona",
             Kind::Preset => "Preset",
             Kind::Connection => "Connection",
             Kind::ExtensionData => "Extension data",
+            Kind::ChatFolder => "Chat folder",
+            Kind::ChatCollection => "Chat collection",
         }
     }
 }
@@ -149,6 +170,11 @@ fn set_deleted(
 /// Moves a record to the trash. `base_rev` must match its revision.
 /// Returns the new revision.
 pub fn delete(conn: &Connection, user_id: i64, kind: Kind, id: i64, base_rev: i64) -> Result<i64> {
+    if kind == Kind::LoreEntry {
+        return Err(StoreError::Invalid(
+            "delete a lorebook entry from its lorebook".into(),
+        ));
+    }
     let (rev, deleted_at) = state(conn, user_id, kind, id)?;
     if deleted_at.is_some() {
         return Ok(rev);
@@ -157,7 +183,8 @@ pub fn delete(conn: &Connection, user_id: i64, kind: Kind, id: i64, base_rev: i6
     set_deleted(conn, user_id, kind, id, Some(now_secs()))
 }
 
-/// Takes a record out of the trash. Returns the new revision.
+/// Takes a record out of the trash. Returns the new revision; for a
+/// lorebook entry, that of its book.
 pub fn restore(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<i64> {
     let (rev, deleted_at) = state(conn, user_id, kind, id)?;
     if deleted_at.is_none() {
@@ -165,6 +192,11 @@ pub fn restore(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<i
     }
     if kind == Kind::ExtensionData {
         crate::ext_storage::before_restore(conn, user_id, id)?;
+    }
+    if kind == Kind::LoreEntry {
+        // The entry goes back into its book's document and the row goes.
+        let revs = crate::lore_entries::restore(conn, user_id, &[id])?;
+        return Ok(revs.first().map_or(rev, |r| r.1));
     }
     set_deleted(conn, user_id, kind, id, None)
 }
@@ -246,6 +278,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
             crate::memory::purge_chat(conn, id)?;
             crate::presence::purge_chat(conn, id)?;
             crate::conversation::removed_swipes::purge_chat(conn, id)?;
+            crate::chat_shelves::purge_chat(conn, id)?;
             conn.execute(
                 "DELETE FROM generation_requests WHERE chat_id = ?1",
                 params![id],
@@ -310,12 +343,22 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
         }
         Kind::Lorebook => {
             conn.execute(
+                "DELETE FROM lore_entry_trash WHERE lorebook_id = ?1",
+                params![id],
+            )?;
+            conn.execute(
                 "DELETE FROM lorebook_links WHERE lorebook_id = ?1",
                 params![id],
             )?;
         }
         Kind::ExtensionData => crate::ext_storage::purge_rows(conn, id)?,
-        Kind::Group | Kind::Persona | Kind::Connection => {}
+        Kind::ChatFolder => {
+            crate::chat_shelves::purge_shelf(conn, ShelfKind::Folder, id)?;
+        }
+        Kind::ChatCollection => {
+            crate::chat_shelves::purge_shelf(conn, ShelfKind::Collection, id)?;
+        }
+        Kind::Group | Kind::LoreEntry | Kind::Persona | Kind::Connection => {}
     }
     let scope = match kind {
         Kind::Chat => Some("chat"),

@@ -81,7 +81,11 @@ Export splices the JSON back into the PNG as a `tEXt` chunk: a byte copy plus on
 
 **Copy-paste into a folder still works.** Each user has a watched **drop folder** (`data/<user>/drop/`). Any PNG, JSON or CHARX copied there is imported automatically (same duplicate check and tag rules as any import), then moved to `drop/imported/` or deleted, per setting. Dropping a card that matches an existing character (same source id, or same name and creator) becomes a pending update for that character instead of a duplicate.
 
-Optional **PNG library folder** (off by default, since it doubles disk use): keeps a plain PNG of each character's current version in `data/<user>/characters/`, for people who want to browse or back up cards as files. Replacing a file there is picked up as a local edit and saved as a new version.
+Optional **PNG folder mirror** (LIB-14, off by default, since it doubles disk use): keeps a plain PNG of each character's current version in `data/<user>/characters/`, or in a folder an admin picks, for people who want to browse or back up cards as files. It is built like the JSONL destination (4.2): triggers log every change in the `outbox` in the same transaction, and a background writer brings the folder in line, then clears the log.
+
+- **Output only.** Nothing is read back, so the folder may not be a drop folder or lie inside one. To change a card from a file, drop it in the drop folder.
+- **Only its own files.** `card_files` holds the path and content hash of each file written, recorded before the disk is touched. A file is replaced or removed only while its contents still match; anything else is left alone and the card is written as `Name (2).png`.
+- **A missing folder is never made again by the writer**, only by pressing Start: on an unplugged drive, making it would fill the disk below.
 
 ### 4.2 Chats: SQLite, with an optional JSONL destination
 
@@ -118,7 +122,7 @@ data/
   archive/                archived old image versions (11.4)
   backups/                rotating VACUUM INTO snapshots
   <user>/drop/            watched drop folder
-  <user>/characters/      optional PNG library folder
+  <user>/characters/      optional PNG folder mirror (or a folder you choose)
   <user>/chats/           optional JSONL destination (or a folder you choose)
 config.toml
 ```
@@ -131,6 +135,7 @@ config.toml
 - `sources` (character_id, kind botbooru|chub|url|file, remote_id, url, last_checked, check_interval, remote_hash, update_mode)
 - `chats` (id, user_id, kind solo|group, card_version pins, title, rev, head_message_id, updated_at)
 - `chat_members` (chat_id, character_id, card_version_id, joined_at_message_id, left_at_message_id, muted, talk_weight)
+- `chat_folders`, `chat_collections` (id, user_id, name, rev, deleted_at), `chat_places` (chat_id, folder_id, rev) and `chat_collection_items` (chat_id, collection_id). A chat's place has its own revision, so filing it never conflicts with a reply being written and does not count as activity
 - `messages` (id, chat_id, parent_id, author kind user|character|system|narrator, author_id, rev, status draft|queued|streaming|complete|interrupted|error, active_swipe, extra JSON)
 - `message_parts` (message_id, swipe_index, idx, kind text|reasoning|tool_call|tool_result|image, content)
 - `generations` (id, chat_id or null, message_id, connection_id, kind, owner, label, position, priority, request JSON, status, output, timings, error, detail JSON, used_at). `kind` and `status` have no `CHECK`: a new kind of job is a change in the engine, not a table rebuild
@@ -224,6 +229,7 @@ Features to cover (detail in `FEATURES.md`): scene memories from a message range
 - `memory_books` attach to a chat, a character or a group. `memory_entries` are rows with content, keywords, the message range they cover, tier, source entries, the connection and prompt used, and a content hash.
 - Memory entries feed the **same** World Info engine as lorebooks (shared activation, depth, order, budget), and can be exported as an ST lorebook.
 - Lorebooks have a scope and a priority (PRM-09). Global books are the `lorebooks` setting; a book can also be attached to a character, a group or a chat (`lorebook_links`, one row per book and scope, with its own revision) and then applies only there, and a chat can turn off a book that would otherwise apply. Each book has a priority, which an attachment can replace for its scope. When the lore budget is short, entries of higher priority books are kept first and the entry rules decide inside a book. The rules are pure functions in `rt-prompt` (`lore::resolve_books`, `lore::activate`). A card's embedded book is not a stored book and is not affected.
+- Several entries can be moved or copied to another book in one operation that carries both books' revisions (PRM-12). An entry lives inside its book's document, so a deleted one is kept whole in `lore_entry_trash` and shows in the trash like any other record.
 - "Hide summarized messages" is a prompt-builder rule ("exclude messages covered by an entry"), not a flag written into the chat.
 - The first entry kind is the chat summary (SUM-01): one running summary per chat in `memory_entries` (kind `summary`, no book yet), covering the path from the first message to `last_message_id`, with every revision kept in `memory_entry_versions`. `rt_prompt::summary::apply` leaves the covered messages out (setting `summary_hide`, on by default) and places the summary before the history or at `summary_depth` (`summary_position`), wrapped in `summary_template`. It applies only on a branch that passes through its last covered message. Editing or deleting a covered message marks it `stale`; the text never changes on its own. Copies of a chat keep it only when the copy includes that message.
 - The model writes the summary as a `summary` job in the generations queue (SUM-02). A job the user asks for runs at reply priority and beside the chat's reply, not behind it. It reads the summary so far plus the visible messages after it, oldest first, as many as fit the connection's context (`rt_prompt::summary::plan`); the job records how far it got (`summary_to`, `summary_left`) so running it again continues. Its text is a draft (`generations.draft`) the user edits, accepts with the summary's base revision (a new `generated` revision) or discards; an interrupted or stopped job keeps its partial text as a draft. Settings: `summary_prompt`, `summary_connection`, `summary_max_tokens`.

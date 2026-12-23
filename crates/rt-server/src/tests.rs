@@ -1220,6 +1220,8 @@ async fn connections_probe_save_and_count() {
 mod admin;
 mod archive;
 mod backends;
+mod card_folder;
+mod chat_shelves;
 mod cleanup;
 mod devices;
 mod drop;
@@ -1229,6 +1231,7 @@ mod inbox;
 mod interop;
 mod jsonl;
 mod library;
+mod lore_entries;
 mod message_versions;
 mod presets;
 mod quick_replies;

@@ -204,6 +204,43 @@ fn message_and_chat_views_parse() {
 }
 
 #[test]
+fn chat_index_parses() {
+    use rt_store::chat_shelves::{Index, IndexChat, Place, Shelf};
+    let shelf = |id| Shelf {
+        id,
+        name: "Shelf".into(),
+        rev: 2,
+    };
+    let index: api::ChatIndex = round_trip(&Index {
+        chats: vec![IndexChat {
+            id: 1,
+            kind: "solo".into(),
+            title: "t".into(),
+            rev: 5,
+            updated_at: 9,
+            member_ids: vec![3],
+            message_count: 4,
+            last_preview: Some("hi".into()),
+            place_rev: 1,
+            folder_id: Some(7),
+            collection_ids: vec![8],
+        }],
+        names: [(3, "Ava".to_string())].into(),
+        folders: vec![shelf(7)],
+        collections: vec![shelf(8)],
+    });
+    assert_eq!(index.names[&3], "Ava");
+    assert_eq!(index.chats[0].folder_id, Some(7));
+    let place: api::ChatPlace = round_trip(&Place {
+        chat_id: 1,
+        place_rev: 2,
+        folder_id: None,
+        collection_ids: vec![8],
+    });
+    assert_eq!(place.collection_ids, [8]);
+}
+
+#[test]
 fn trash_kinds_match() {
     for kind in rt_store::trash::Kind::ALL {
         let _: api::TrashKind = round_trip(&kind);

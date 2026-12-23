@@ -54,6 +54,11 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] SillyTavern opens a written chat and shows the same messages and swipes.
 - [ ] Only after that: point it at the live SillyTavern chats folder, if wanted.
 
+## PNG folder mirror
+
+- [ ] On the real library, pointed at an empty scratch folder: the space shown first is close to what the folder ends up using, and a large animated card still animates when opened from there.
+- [ ] SillyTavern imports a few of the written cards.
+
 ## Archive
 
 - [ ] On the real library, archiving old image versions lowers disk use by the amount reported, and the library still looks the same.

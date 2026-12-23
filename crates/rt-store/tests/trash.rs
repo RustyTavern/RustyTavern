@@ -298,6 +298,72 @@ async fn rotating_snapshot_only_when_something_changed() {
     assert_eq!(count(&snap, "SELECT count(*) FROM tags"), 2);
 }
 
+#[tokio::test]
+async fn purging_a_lorebook_takes_its_attachments_and_deleted_entries_with_it() {
+    use rt_core::settings::Scope;
+    use rt_store::books::{self, LinkMode};
+    use rt_store::lore_entries::{self, BookAt};
+
+    let w = world().await;
+    let (user, other, character) = (w.user, w.other, w.character);
+    let left = w
+        .store
+        .write(Durability::Full, move |tx| {
+            let data = serde_json::json!({"entries": {"0": {"uid": 0}, "1": {"uid": 1}}});
+            let book = books::create_book(tx, user, "Isles", Some(data))?.id;
+            books::set_link(
+                tx,
+                user,
+                book,
+                Scope::Character(character),
+                0,
+                LinkMode::On,
+                None,
+            )?;
+            let at = BookAt {
+                id: book,
+                base_rev: 1,
+            };
+            let gone = lore_entries::delete(tx, user, at, &["0".into()])?;
+            // Another account can neither see nor restore it.
+            assert!(trash::list(tx, other)?.is_empty());
+            assert!(matches!(
+                lore_entries::restore(tx, other, &gone.trash_ids),
+                Err(StoreError::NotFound(_))
+            ));
+            trash::delete(tx, user, Kind::Lorebook, book, gone.rev)?;
+            assert!(trash::purge(tx, user, Kind::Lorebook, book)?);
+            Ok(["lorebooks", "lorebook_links", "lore_entry_trash"]
+                .map(|t| count(tx, &format!("SELECT count(*) FROM {t}"))))
+        })
+        .await
+        .unwrap();
+    assert_eq!(left, [0; 3]);
+}
+
+#[tokio::test]
+async fn a_deleted_lore_entry_expires_with_the_rest_of_the_trash() {
+    use rt_store::books;
+    use rt_store::lore_entries::{self, BookAt};
+
+    let w = world().await;
+    let user = w.user;
+    let (kept, purged, entries) = w
+        .store
+        .write(Durability::Full, move |tx| {
+            let data = serde_json::json!({"entries": {"0": {"uid": 0}, "1": {"uid": 1}}});
+            let id = books::create_book(tx, user, "Isles", Some(data))?.id;
+            lore_entries::delete(tx, user, BookAt { id, base_rev: 1 }, &["0".into()])?;
+            let kept = trash::purge_expired(tx, trash::RETENTION_SECS)?.1;
+            tx.execute("UPDATE lore_entry_trash SET deleted_at = 1", [])?;
+            let purged = trash::purge_expired(tx, trash::RETENTION_SECS)?.1;
+            Ok((kept, purged, books::list_books(tx, user)?[0].entries))
+        })
+        .await
+        .unwrap();
+    assert_eq!((kept, purged, entries), (0, 1, 1));
+}
+
 /// Everything that can point at a trashed record, filled in as a used
 /// library has it. Returns the connection the chat's reply used.
 fn used_everywhere(tx: &Connection, w: (i64, i64, i64, i64)) -> rt_store::Result<i64> {
@@ -468,9 +534,13 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
         "card_versions.parent_version_id",
         "character_tags.character_id",
         "character_tags.tag_id",
+        "chat_collection_items.chat_id",
+        "chat_collection_items.collection_id",
         "chat_members.card_version_id",
         "chat_members.character_id",
         "chat_members.chat_id",
+        "chat_places.chat_id",
+        "chat_places.folder_id",
         "chats.group_id",
         "connection_keys.connection_id",
         "ext_docs.space_id",
@@ -483,6 +553,7 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
         "generations.summary_to",
         "inbox.character_id",
         "jsonl_files.chat_id",
+        "lore_entry_trash.lorebook_id",
         "lorebook_links.lorebook_id",
         "memory_entries.chat_id",
         "memory_entries.first_message_id",
@@ -510,7 +581,7 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
                  WHERE m.type = 'table' AND f.on_delete = 'NO ACTION' AND f.\"table\" IN
                     ('chats', 'chat_groups', 'characters', 'tags', 'lorebooks', 'personas',
                      'presets', 'connections', 'messages', 'card_versions', 'generations',
-                     'ext_spaces')
+                     'ext_spaces', 'chat_folders', 'chat_collections')
                  ORDER BY 1",
             )?;
             let rows = st.query_map([], |r| r.get::<_, String>(0))?;

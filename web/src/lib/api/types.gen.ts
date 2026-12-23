@@ -23,6 +23,48 @@ export type Login = { handle: string, password: string, };
 
 export type Me = { id: number, handle: string, admin: boolean, };
 
+export type Shelf = { id: number, name: string, rev: number, };
+
+export type IndexChat = { id: number, kind: ChatKind, title: string, rev: number, updated_at: number, 
+/**
+ * Character ids; their names are in `ChatIndex.names`.
+ */
+member_ids: Array<number>, message_count: number, last_preview: string | null, 
+/**
+ * The revision of the chat's folder and collections, apart from `rev`.
+ */
+place_rev: number, folder_id: number | null, collection_ids: Array<number>, };
+
+export type ChatIndex = { chats: Array<IndexChat>, 
+/**
+ * The name of each character in a chat, by id.
+ */
+names: { [key in number]: string }, folders: Array<Shelf>, collections: Array<Shelf>, };
+
+export type CreateShelf = { op_id: string, name: string, };
+
+export type RenameShelf = { op_id: string, name: string, base_rev: number, };
+
+export type ChatAt = { id: number, 
+/**
+ * `place_rev` to organize a chat, `rev` to trash it.
+ */
+base_rev: number, };
+
+export type PlaceChange = { "op": "move", folder_id: number | null, } | { "op": "collect", collection_id: number, } | { "op": "uncollect", collection_id: number, };
+
+export type OrganizeChats = { op_id: string, chats: Array<ChatAt>, change: PlaceChange, };
+
+export type TrashChats = { op_id: string, chats: Array<ChatAt>, };
+
+export type ChatPlace = { chat_id: number, place_rev: number, folder_id: number | null, collection_ids: Array<number>, };
+
+export type ChatPlaces = { places: Array<ChatPlace>, };
+
+export type ShelfOp = "created" | "renamed";
+
+export type ShelfEvent = { op: ShelfOp, shelf: Shelf, };
+
 export type ChatKind = "solo" | "group";
 
 export type ChatSummary = { id: number, kind: ChatKind, group_id: number | null, title: string, rev: number, created_at: number, updated_at: number, members: Array<string>, 
@@ -1086,7 +1128,7 @@ export type Since = { events: Array<Event>,
  */
 resync: boolean, latest: number, more: boolean, };
 
-export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "persona" | "preset" | "connection" | "extension_data";
+export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "lore_entry" | "persona" | "preset" | "connection" | "extension_data" | "chat_folder" | "chat_collection";
 
 export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };
 

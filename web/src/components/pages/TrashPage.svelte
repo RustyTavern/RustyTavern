@@ -13,10 +13,13 @@
     character: 'admin.trash.kind.character',
     tag: 'admin.trash.kind.tag',
     lorebook: 'admin.trash.kind.lorebook',
+    lore_entry: 'admin.trash.kind.loreEntry',
     persona: 'admin.trash.kind.persona',
     preset: 'admin.trash.kind.preset',
     connection: 'admin.trash.kind.connection',
     extension_data: 'admin.trash.kind.extensionData',
+    chat_folder: 'admin.trash.kind.chatFolder',
+    chat_collection: 'admin.trash.kind.chatCollection',
   } as const satisfies Record<TrashKind, string>;
 
   let items = $state<TrashItem[]>([]);
@@ -44,7 +47,7 @@
       const r = await http.post<{ purged?: boolean }>(`/api/trash/${action}`, body);
       if (action === 'purge' && r.purged === false) app.toast(t('admin.trash.kept'), 'info');
       await load();
-      if (it.kind === 'chat') void app.loadChats();
+      if (it.kind.startsWith('chat')) void app.loadChats();
     } catch (e) {
       app.toast(errText(e), 'error');
     }

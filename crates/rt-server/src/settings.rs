@@ -136,6 +136,7 @@ pub async fn set(
         .into_iter()
         .map(|c| {
             let scope = parse_scope(&c.scope)?;
+            crate::card_folder::refuse_setting(scope, &c.key, c.value.as_ref())?;
             crate::jsonl::refuse_setting(scope, &c.key, c.value.as_ref())?;
             crate::scripts::refuse_setting(scope, &c.key, c.value.as_ref())?;
             Ok((scope, c.key, c.value, c.base_rev))

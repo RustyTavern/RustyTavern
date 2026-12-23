@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::error::{Result, StoreError};
+use crate::lore_entries;
 use crate::migrate::now_secs;
 use crate::sync;
 
@@ -187,7 +188,8 @@ pub fn create_book(
 }
 
 /// Changes to a book: a new name or priority, and entries to add or
-/// replace (by uid) or delete. Other entries stay as they are.
+/// replace (by uid) or delete. Deleted ones go to the trash. Other entries
+/// stay as they are.
 #[derive(Debug, Default, Clone)]
 pub struct BookPatch {
     pub name: Option<String>,
@@ -218,9 +220,13 @@ pub fn update_book(
         .get_mut("entries")
         .and_then(Value::as_object_mut)
         .ok_or_else(|| StoreError::Invalid("stored lorebook has no entries".into()))?;
+    // `Map::remove` would move the last entry into the gap and reorder the
+    // exported file.
+    let mut gone = Vec::new();
     for uid in &p.delete {
-        entries.remove(uid);
+        gone.extend(entries.shift_remove_entry(uid));
     }
+    lore_entries::keep(conn, user_id, id, &gone)?;
     for (uid, entry) in &p.upsert {
         if uid.parse::<i64>().is_err() {
             return Err(StoreError::Invalid(format!(
@@ -243,6 +249,19 @@ pub fn update_book(
     )?;
     emit_book(conn, user_id, id, cur.rev + 1, "updated")?;
     book(conn, user_id, id)
+}
+
+/// Stores a changed document for a book whose revision the caller checked.
+/// Returns the new revision.
+pub(crate) fn save_data(conn: &Connection, user_id: i64, b: BookView) -> Result<i64> {
+    let data = normalize(Some(b.data))?;
+    let rev = b.rev + 1;
+    conn.execute(
+        "UPDATE lorebooks SET data = ?2, rev = ?3 WHERE id = ?1",
+        params![b.id, data.to_string(), rev],
+    )?;
+    emit_book(conn, user_id, b.id, rev, "updated")?;
+    Ok(rev)
 }
 
 /// What an attachment does in its scope.

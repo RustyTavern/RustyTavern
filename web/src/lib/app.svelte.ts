@@ -13,7 +13,11 @@ import type {
   Generation,
   Message,
   ChatEventPayload,
-  ChatSummary,
+  ChatIndex,
+  ChatPlace,
+  ChatPlaces,
+  Shelf,
+  ShelfEvent,
   SummaryEvent,
   ClaimPairing,
   Entry,
@@ -28,6 +32,7 @@ import type {
   TabTarget,
 } from './api/types';
 import { allChats, chatState, chatsWithCharacter, forgetChat, knownChat } from './chat/chat.svelte';
+import { applyPlaces, applyShelf, type ChatRow, fromIndex } from './chat/chatList';
 import { isReply, queue } from './chat/generation.svelte';
 import { unread } from './chat/unread.svelte';
 import { library, type TagRuleEvent } from './library/library.svelte';
@@ -95,7 +100,10 @@ class App {
   /** The last state that was not open, so a banner held for reading keeps its words. */
   connDown = $state<ConnState>('connecting');
   private bannerTimer = new BannerTimer((shown) => (this.connBanner = shown));
-  chats = $state<ChatSummary[]>([]);
+  /** Every chat, most recently active first. */
+  chats = $state<ChatRow[]>([]);
+  chatFolders = $state.raw<Shelf[]>([]);
+  chatCollections = $state.raw<Shelf[]>([]);
   chatsLoaded = $state(false);
   tabSet = $state<TabSet>(tabs.emptyTabs());
   /** User-scope settings, kept current by events. */
@@ -328,10 +336,39 @@ class App {
     }
   }
 
-  async loadChats(): Promise<void> {
+  private chatsLoading: Promise<void> | null = null;
+  private chatsNext: Promise<void> | null = null;
+  /** Chat list events that arrive while the list is being fetched. */
+  private chatsMissed: Event[] = [];
+
+  /**
+   * Fetches the chat list. A call during a fetch gets a list fetched after
+   * the call, and many of them share that one, so trashing a hundred chats
+   * does not fetch a hundred lists.
+   */
+  loadChats(): Promise<void> {
+    if (this.chatsLoading) {
+      this.chatsNext ??= this.chatsLoading.then(() => {
+        this.chatsNext = null;
+        return this.loadChats();
+      });
+      return this.chatsNext;
+    }
+    this.chatsMissed = [];
+    this.chatsLoading = this.fetchChats().finally(() => (this.chatsLoading = null));
+    return this.chatsLoading;
+  }
+
+  private async fetchChats(): Promise<void> {
     try {
-      this.chats = await http.get<ChatSummary[]>('/api/chats' + qs({ limit: 200 }));
+      const index = await http.get<ChatIndex>('/api/chats/index');
+      this.chats = fromIndex(index);
+      this.chatFolders = index.folders;
+      this.chatCollections = index.collections;
       this.chatsLoaded = true;
+      // The answer may be older than these; ones it has already are skipped
+      // by their revision.
+      for (const e of this.chatsMissed) this.patchChats(e);
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 401)) this.toast(errText(e), 'error');
     }
@@ -383,7 +420,13 @@ class App {
       case 'chat': {
         const p = e.payload as ChatEventPayload;
         knownChat(p.chat_id)?.applyEvent(p, e.rev);
-        this.patchSummary(p, e.rev);
+        this.chatsEvent(e);
+        break;
+      }
+      case 'chat_places':
+      case 'chat_folder':
+      case 'chat_collection': {
+        this.chatsEvent(e);
         break;
       }
       case 'setting': {
@@ -442,6 +485,7 @@ class App {
             this.saveTabs();
           } else void library.refresh(p.id);
         }
+        if (p.kind === 'chat_folder' || p.kind === 'chat_collection') void this.loadChats();
         if (p.kind === 'chat') {
           void this.loadChats().then(() => {
             if (p.action === 'deleted') {
@@ -486,17 +530,46 @@ class App {
 
   private lastMessage = new Map<number, number>();
 
+  private chatsEvent(e: Event): void {
+    if (this.chatsLoading) this.chatsMissed.push(e);
+    this.patchChats(e);
+  }
+
+  private patchChats(e: Event): void {
+    if (e.kind === 'chat') this.patchSummary(e.payload as ChatEventPayload, e.rev);
+    if (e.kind === 'chat_places') this.placesChanged((e.payload as ChatPlaces).places);
+    if (e.kind === 'chat_folder') this.shelfChanged('folder', (e.payload as ShelfEvent).shelf);
+    if (e.kind === 'chat_collection') this.shelfChanged('collection', (e.payload as ShelfEvent).shelf);
+  }
+
+  /** Chats were moved to a folder or a collection, here or elsewhere. */
+  placesChanged(places: ChatPlace[]): void {
+    applyPlaces(this.chats, places);
+  }
+
+  shelfChanged(kind: 'folder' | 'collection', s: Shelf): void {
+    if (kind === 'folder') this.chatFolders = applyShelf(this.chatFolders, s);
+    else this.chatCollections = applyShelf(this.chatCollections, s);
+  }
+
   private patchSummary(p: ChatEventPayload, rev: number | undefined): void {
     const s = this.chats.find((c) => c.id === p.chat_id);
     if (!s) {
       if (p.op === 'created') void this.loadChats();
       return;
     }
-    if (rev !== undefined) s.rev = rev;
+    if (rev !== undefined) {
+      // The list was fetched after this happened. A reply being written
+      // changes its message without a new chat revision.
+      if (rev < s.rev || (rev === s.rev && p.op !== 'message_changed')) return;
+      s.rev = rev;
+    }
     s.updated_at = Math.floor(Date.now() / 1000);
     if (p.op === 'renamed') s.title = p.title;
     if (p.op === 'members_changed') {
-      s.members = p.members.filter((m) => m.left_at_message_id === null).map((m) => m.name);
+      const here = p.members.filter((m) => m.left_at_message_id === null);
+      s.members = here.map((m) => m.name);
+      s.member_ids = here.map((m) => m.character_id);
       if (s.members.length > 1) s.kind = 'group';
     }
     const preview = (m: Message) => (m.parts.find((x) => x.kind === 'text')?.content ?? '').slice(0, 120);
@@ -505,6 +578,8 @@ class App {
       s.last_preview = preview(p.message);
       this.lastMessage.set(p.chat_id, p.message.id);
     }
+    if (p.op === 'messages_deleted') s.message_count = Math.max(0, s.message_count - p.ids.length);
+    if (p.op === 'messages_restored') s.message_count += p.ids.length;
     // A reply starts empty and fills in, so the preview follows the newest message.
     if (p.op === 'message_changed' && (this.lastMessage.get(p.chat_id) ?? knownChat(p.chat_id)?.head) === p.message.id) {
       s.last_preview = preview(p.message);
