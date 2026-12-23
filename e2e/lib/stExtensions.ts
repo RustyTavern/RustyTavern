@@ -16,6 +16,16 @@ const GITHUB = 'https://raw.githubusercontent.com';
 /** Downloads are kept between runs. The path holds the commit, so they never go stale. */
 const CACHE = join(tmpdir(), 'rt-e2e-st-extensions');
 
+/** Path of every pinned file on GitHub, from the server's own list. */
+function pinned(): string[] {
+  const list = readFileSync(join(import.meta.dirname, '../../crates/rt-ext/src/st.rs'), 'utf8');
+  return list.split(/\bid: "/).slice(1).flatMap((e) => {
+    const [repo, commit] = [/\brepo: "([^"]+)"/.exec(e)?.[1], /\bcommit: "([0-9a-f]{40})"/.exec(e)?.[1]];
+    if (!repo || !commit) return [];
+    return [...e.matchAll(/"([^"]+)",\s*"[0-9a-f]{64}"/g)].map((m) => `/${repo}/${commit}/${m[1]}`);
+  });
+}
+
 async function file(path: string): Promise<Buffer> {
   const kept = join(CACHE, path);
   if (existsSync(kept)) return readFileSync(kept);
@@ -40,8 +50,11 @@ export interface Mirror {
 /** Stands in for GitHub. Start the server with `RT_ST_EXTENSION_SOURCE` set to its `url`. */
 export async function startMirror(): Promise<Mirror> {
   let swapped: [string, string] | null = null;
+  const files = pinned();
   const server: Server = createServer((req, res) => {
-    const path = decodeURIComponent(req.url ?? '/');
+    // Only what is pinned, whatever is asked for.
+    const path = files.find((f) => f === req.url);
+    if (!path) return void res.writeHead(404).end();
     if (swapped && path.endsWith(swapped[0])) return void res.writeHead(200).end(swapped[1]);
     file(path).then(
       (body) => res.writeHead(200).end(body),
