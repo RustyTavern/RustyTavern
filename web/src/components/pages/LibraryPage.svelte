@@ -413,9 +413,9 @@
   .url { display: flex; gap: 6px; }
   .url textarea { flex: 1; min-width: 0; resize: vertical; field-sizing: content; max-height: 40vh; }
   .url button { align-self: flex-start; }
-  .link-results { list-style: none; margin: 4px 0 0; padding: 0; font-size: 12px; display: flex; flex-direction: column; gap: 2px; }
-  .link-results .bad { color: var(--danger, #e5484d); }
-  .link-results .l { font-family: monospace; word-break: break-all; }
+  .link-results { list-style: none; margin: 4px 0 0; padding: 0; font-size: var(--text-sm); display: flex; flex-direction: column; gap: 2px; }
+  .link-results .bad { color: var(--danger); }
+  .link-results .l { font-family: var(--mono); word-break: break-all; }
   .lib.dragging { outline: 2px dashed var(--accent); outline-offset: -6px; }
   .lib { display: flex; flex-direction: column; height: 100%; min-height: 0; }
   .tools { display: flex; gap: 6px; padding: 8px; flex-wrap: wrap; flex: none; }
@@ -426,13 +426,13 @@
   .random :global(.select) { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; }
   .tags { display: flex; gap: 4px; padding: 0 8px 6px; flex-wrap: wrap; flex: none; max-height: 30vh; overflow-y: auto; }
   @media (max-width: 720px) { .tags { max-height: 20vh; } }
-  .chip { font-size: 12px; padding: 2px 8px; border-radius: 12px; border: 1px solid var(--chip, var(--border)); background: none; }
+  .chip { font-size: var(--text-sm); padding: 2px 8px; border-radius: var(--radius); border: 1px solid var(--chip, var(--border)); background: none; }
   .chip.on { background: var(--chip, var(--accent)); color: var(--bg); }
   .chip.off { text-decoration: line-through; opacity: 0.7; }
   .chip .n { opacity: 0.6; margin-left: 2px; }
   .chip .pend { color: var(--accent); margin-left: 2px; }
-  .link { background: none; border: none; color: var(--accent); font-size: 12px; cursor: pointer; padding: 0 4px; }
-  .count { padding: 0 10px 6px; font-size: 12px; flex: none; }
+  .link { background: none; border: none; color: var(--accent); font-size: var(--text-sm); cursor: pointer; padding: 0 4px; }
+  .count { padding: 0 10px 6px; font-size: var(--text-sm); flex: none; }
   .grid { flex: 1; min-height: 0; position: relative; }
   .pad { padding: 16px; }
 </style>

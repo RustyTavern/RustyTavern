@@ -44,8 +44,15 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] Three chats queued on one backend run in order; cancel stops the backend itself.
 - [ ] An edit from a stale phone or tab gets the conflict choice and never overwrites newer text.
 - [ ] Image attachments (#114): KoboldCpp with Gemma 3 4B and its mmproj, Check again on the connection (it then says "sees images"), attach a photo, and the reply describes it. The same with no mmproj says the model cannot see images.
+- [ ] For each hosted service you have a key for (Mistral, DeepSeek, xAI, Groq, NovelAI): pick it under Connections, Check, Add, and send a message. The reply streams, Stop stops it, and nothing in the error or the prompt inspector says a setting was refused.
+- [ ] A wrong key on the same service gives an error that says to fix the key, both on Check and on a reply.
+- [ ] A model that thinks (DeepSeek, Mistral with thinking, Groq qwen) shows its thinking in a block above the reply that folds when the reply starts, none of it in the reply itself, and with a very short reply length says to raise it.
+- [ ] vLLM and TabbyAPI, if you run them: Check names the server and its context size, and replies stream as text and as chat.
+- [ ] AI Horde with an empty key: the chat says how many requests are ahead, a reply arrives after the wait, and stopping one while it waits makes it disappear from the Horde (your user page there shows no request left).
 - [ ] On the phone, the attach button offers the camera and a photo taken there arrives in the chat.
 - [ ] In the desktop window, dropping an image file on the chat attaches it.
+- [ ] Guide the next reply and Write my reply for me: a real model follows the instruction and does not mention it.
+- [ ] Revise with an instruction on an edited reply: a real model returns the whole reply with the change made, keeps the manual edits, and does not mention the instruction.
 
 ## JSONL destination
 
@@ -67,7 +74,12 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] Through Serve, a reply streams token by token on the phone and a message sent on the desktop appears on the phone within a second.
 - [ ] The same two checks through Caddy or nginx with a real certificate, if one is used.
 - [ ] The PWA installs from the HTTPS address.
+- [ ] `rustytavern --host 0.0.0.0 --tls-cert ... --tls-key ...` without `--headless`: the window opens and logs in, and after quitting from the tray and starting again it is still logged in with the same tabs open. The phone opens the `https://` address, and `http://<computer>:8801` does not answer from the phone.
 - [ ] A passwordless scratch data folder behind Serve without `--trust-proxy`: the phone gets the login screen with a note naming `--trust-proxy` and `user passwd`, never the app.
+
+## Themes
+
+- [ ] Settings, Theme and fonts: importing two or three of your own SillyTavern themes gives readable pages in roughly the same colors, and the list of ignored settings holds nothing you miss.
 
 ## Pairing a phone
 
@@ -79,10 +91,24 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] With RustyTavern running on the phone (Android app) and the desktop server listening on the LAN: Settings, Copy characters and chats, make a copy link for a few real characters on the desktop, enter it on the phone, and allow the address. The chats, images and the persona look the same on both.
 - [ ] Write on in one of those chats on the desktop and copy again: the phone's chat gains the new messages.
 
+## Server on Android
+
+Install the app as in [android.md](android.md), "Install a test build", and add a KoboldCpp or Ollama connection.
+
+- [ ] The app installs and opens, and **Open RustyTavern** shows the web client in Chrome.
+- [ ] After **Allow running with the screen off**, the button is gone.
+- [ ] Send a message, lock the screen at once, wait until the model has finished, unlock: the whole reply is there. Do it unplugged.
+- [ ] The same with the phone left locked and still for an hour before unlocking: the server still answers.
+- [ ] A Chub card imports by link (HTTPS works on the phone).
+
 ## Windows console
 
 - [ ] Double-clicking `rustytavern.exe` in Explorer opens the desktop window and no console window, and `data\logs\rustytavern.log` gains lines.
 - [ ] In PowerShell, `rustytavern.exe --help`, `--headless` and `user add name` print and prompt in that terminal.
+
+## Card review (0.3)
+
+- [ ] With your usual model, review three cards you know well (Characters, Edit, Review this card). The findings read as suggestions, not as "cannot be read", and at least one Accept button works.
 
 ## Extension sandbox (0.3)
 
@@ -91,6 +117,15 @@ The spike in `spikes/extension-sandbox/` ran Chromium, WebKitGTK and Servo on Li
 - [x] WebView2 (Windows), passed 2026-12-22, same verdicts as Chromium: `cargo build --release --manifest-path spikes/desktop-engine/host-wry/Cargo.toml`, then `$env:LABEL="webview2"; node spikes/extension-sandbox/run.mjs cmd spikes/desktop-engine/host-wry/target/release/host-wry.exe`.
 - [ ] Servo on Windows: the same with `LABEL=servo-windows` and `spikes/desktop-engine/host-servo` (Servo 0.9.0, takes the URL as its argument).
 - [ ] Safari or WKWebView (macOS or iPhone): `node spikes/extension-sandbox/run.mjs url`, open the printed address in Safari on the same machine; the run ends by itself.
+
+## File drop in the Servo window
+
+- [ ] In the Servo window, dragging two PNGs from Explorer onto an open chat attaches both. With two chats side by side, they land in the one under the pointer.
+- [ ] Dragging a `.txt` file onto the chat says it is not a PNG, JPEG, GIF or WebP image.
+
+## Desktop window engine
+
+- [ ] In the Servo window, Settings, Desktop window: pick the system engine, quit from the tray and start again. The window opens with the system webview, the setting shows it as picked, and the restart note is gone. Pick the built-in engine and restart to go back.
 
 ## Each release
 

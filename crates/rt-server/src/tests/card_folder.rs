@@ -381,6 +381,8 @@ async fn the_drop_folder_is_refused() {
     let data = h.store.data_dir().to_path_buf();
     let drop = crate::drop::folder(&data, LOCAL_USER).unwrap();
     std::fs::create_dir_all(&drop).unwrap();
+    // Only the link test below adds to it.
+    #[cfg_attr(not(unix), expect(unused_mut))]
     let mut bad = vec![
         drop.clone(),
         drop.join("imported").join("deeper"),

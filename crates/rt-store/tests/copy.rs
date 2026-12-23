@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use rt_core::group::GroupGreeting;
 use rt_core::settings::Scope as SettingScope;
 use rt_store::character_shelves::{self, CharacterAt};
 use rt_store::chat_shelves::{self as shelves, Change, ChatAt, ShelfKind};
@@ -357,8 +358,16 @@ async fn world() -> World {
             }];
             character_shelves::collect(c, u, &at, heroes, true)?;
             character_shelves::set_note(c, u, mira, "Knows the ferry man", 0)?;
-            let group_chat =
-                rt_store::groups::create_group_chat(c, u, &[mira, borin], None)?.chat_id;
+            let group_chat = rt_store::groups::create_group_chat(
+                c,
+                u,
+                &[mira, borin],
+                None,
+                &GroupGreeting::Member {
+                    character_id: borin,
+                },
+            )?
+            .chat_id;
             Ok((mira, chat, group_chat, other))
         })
         .await;
@@ -474,6 +483,10 @@ fn walk(v: &mut Value, uids: &HashMap<(&str, i64), &str>) {
                     "value" => match key.as_deref() {
                         Some(k @ ("persona" | "preset")) => k,
                         Some("lorebooks") => "lorebook",
+                        Some("group_greeting") => {
+                            swap(&mut v["character_id"], "character", uids);
+                            continue;
+                        }
                         _ => continue,
                     },
                     "extra" | "entries" => {
@@ -1022,7 +1035,7 @@ async fn size_counts_what_goes_along() {
         .await
         .unwrap();
     assert_eq!((size.characters, size.chats, size.images), (2, 2, 2));
-    assert!(size.messages >= 6);
+    assert!(size.messages >= 5);
     assert!(size.bytes > 3000);
     let (other, group) = (a.other, a.group_chat);
     let small = a

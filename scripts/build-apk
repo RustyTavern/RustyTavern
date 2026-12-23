@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Builds the Android app (android/ and crates/rt-android). docs/android.md.
+#
+#   scripts/build-apk [aarch64|x86_64]
+#
+# aarch64 (the default) is for phones, x86_64 for the emulator. Needs
+# ANDROID_HOME with platform 35 and build-tools 35, ANDROID_NDK_HOME, a JDK
+# and web/dist built. The last line printed is the path of the APK.
+#
+# No Gradle: the app is three Java files with no dependencies, and the SDK's
+# own tools build them in seconds.
+#
+# Signing: without APK_KEYSTORE the APK is a test build, signed with the key
+# in android/test-key.p12 and installed under its own id, next to a release.
+# That key is public on purpose. It exists so that one test build installs
+# over another and keeps the data; it proves nothing about who built it. For
+# a release set APK_KEYSTORE, APK_KEYSTORE_PASSWORD and APK_KEY_ALIAS.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+arch=${1:-aarch64}
+case "$arch" in
+  aarch64) abi=arm64-v8a ;;
+  x86_64) abi=x86_64 ;;
+  *) echo "usage: scripts/build-apk [aarch64|x86_64]" >&2; exit 2 ;;
+esac
+tools=${ANDROID_HOME:-}/build-tools/35.0.0
+platform=${ANDROID_HOME:-}/platforms/android-35/android.jar
+if [ ! -x "$tools/aapt2" ] || [ ! -f "$platform" ]; then
+  echo "Set ANDROID_HOME to an Android SDK with these packages: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'" >&2
+  exit 1
+fi
+
+library=$(scripts/build-android --app "$arch" | tail -n 1)
+strip=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-strip)
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/lib/$abi" "$work/classes" "$work/dex" "$work/gen"
+"$strip" --strip-unneeded -o "$work/lib/$abi/librt_android.so" "$library"
+
+version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+id=io.github.rustytavern
+key=(--ks "${APK_KEYSTORE:-android/test-key.p12}")
+if [ -n "${APK_KEYSTORE:-}" ]; then
+  key+=(--ks-pass env:APK_KEYSTORE_PASSWORD --ks-key-alias "$APK_KEY_ALIAS")
+else
+  id=$id.test
+  version=$version-test.$(git rev-parse --short=8 HEAD)
+  key+=(--ks-pass pass:rustytavern --ks-key-alias test)
+fi
+
+"$tools/aapt2" compile --dir android/res -o "$work/res.zip"
+# Android installs an update only when this number does not go down. Minutes
+# since 1970 always grow and stay far below the limit of 2.1 billion.
+"$tools/aapt2" link -o "$work/app.apk" -I "$platform" --manifest android/AndroidManifest.xml \
+  --java "$work/gen" --min-sdk-version 29 --target-sdk-version 35 \
+  --version-code "$(($(date +%s) / 60))" --version-name "$version" \
+  --rename-manifest-package "$id" "$work/res.zip"
+javac -Xlint:all,-options -Werror --release 11 -cp "$platform" -d "$work/classes" \
+  $(find android/src "$work/gen" -name '*.java')
+"$tools/d8" --release --min-api 29 --lib "$platform" --output "$work/dex" $(find "$work/classes" -name '*.class')
+(cd "$work/dex" && zip -q "$work/app.apk" classes.dex)
+# Stored, not compressed: Android maps the library straight from the APK.
+(cd "$work" && zip -q -0 app.apk "lib/$abi/librt_android.so")
+
+out=${CARGO_TARGET_DIR:-target}/rustytavern-android-$arch.apk
+"$tools/zipalign" -f -P 16 4 "$work/app.apk" "$work/aligned.apk"
+"$tools/apksigner" sign "${key[@]}" --out "$out" "$work/aligned.apk"
+rm -f "$out.idsig"
+echo "$out"

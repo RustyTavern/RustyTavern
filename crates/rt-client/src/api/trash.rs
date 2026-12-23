@@ -17,6 +17,8 @@ pub enum TrashKind {
     Persona,
     Preset,
     Connection,
+    /// Everything one extension stored for the user.
+    ExtensionData,
     ChatFolder,
     ChatCollection,
     CharacterCollection,

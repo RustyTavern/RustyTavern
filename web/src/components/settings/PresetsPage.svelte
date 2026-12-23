@@ -422,9 +422,9 @@
 
 <style>
   .presets { padding: 16px; max-width: 820px; display: grid; gap: 16px; padding-bottom: calc(16px + var(--kb)); }
-  h1 { margin: 0; font-size: 22px; }
-  h2 { margin: 0; font-size: 17px; }
-  h3 { margin: 0 0 4px; font-size: 14px; }
+  h1 { margin: 0; font-size: var(--text-4xl); }
+  h2 { margin: 0; font-size: var(--text-xl); }
+  h3 { margin: 0 0 4px; font-size: var(--text-lg); }
   p { margin: 0; }
   section { display: grid; gap: 8px; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
@@ -432,13 +432,13 @@
   label { display: grid; gap: 3px; }
   .kind :global(.select) { min-width: 150px; }
   .hidden { display: none; }
-  .small { font-size: 12px; }
-  .mono { font-family: ui-monospace, monospace; }
-  .button { display: inline-flex; align-items: center; padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); text-decoration: none; }
-  .notice { border: 1px solid var(--accent); border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; }
+  .small { font-size: var(--text-sm); }
+  .mono { font-family: var(--mono); }
+  .button { display: inline-flex; align-items: center; padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); color: var(--text); text-decoration: none; }
+  .notice { border: 1px solid var(--accent); border-radius: var(--radius-md); padding: 8px 10px; display: grid; gap: 6px; }
   .prompts { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
-  .prompts li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; background: var(--panel); border-radius: 8px; padding: 2px 6px; position: relative; }
-  .prompts li.section { background: var(--panel-2, var(--panel)); margin-top: 6px; font-weight: 600; }
+  .prompts li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; background: var(--panel); border-radius: var(--radius-md); padding: 2px 6px; position: relative; }
+  .prompts li.section { background: var(--panel-2); margin-top: 6px; font-weight: 600; }
   .prompts li.entry { margin-left: 14px; }
   .prompts li.off .link { opacity: 0.55; text-decoration: line-through; }
   .prompts li.dropBefore::before, .prompts li.dropAfter::after { content: ''; position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); }

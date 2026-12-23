@@ -48,6 +48,6 @@
 </div>
 
 <style>
-  .bulk { display: flex; gap: 6px 12px; flex-wrap: wrap; align-items: center; padding: 6px 8px; border-block: 1px solid var(--border); background: var(--panel); font-size: 13px; flex: none; }
+  .bulk { display: flex; gap: 6px 12px; flex-wrap: wrap; align-items: center; padding: 6px 8px; border-block: 1px solid var(--border); background: var(--panel); font-size: var(--text-md); flex: none; }
   .all { display: flex; align-items: center; gap: 6px; min-height: 36px; }
 </style>

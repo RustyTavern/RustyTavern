@@ -22,6 +22,9 @@ pub const BACKUPS_DAILY: &str = "backups.daily";
 pub const BACKUPS_WEEKLY: &str = "backups.weekly";
 /// Most disk all snapshots may use, in GiB; 0 means no limit.
 pub const BACKUPS_MAX_GB: &str = "backups.max_gb";
+/// What draws the desktop window on this computer: "servo" or "system".
+/// Unset means Servo wherever it is installed.
+pub const WINDOW_ENGINE: &str = "window.engine";
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 

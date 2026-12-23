@@ -23,6 +23,6 @@
 
 <style>
   .bar { display: flex; gap: 6px; align-items: center; padding: 6px 8px 0; overflow-x: auto; border-top: 1px solid var(--border); background: var(--bg-2); scrollbar-width: thin; }
-  .chip { flex: none; border-radius: 16px; padding: 4px 12px; min-height: 36px; font-size: 13px; max-width: 60vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .edit { flex: none; font-size: 12px; min-height: 36px; }
+  .chip { flex: none; border-radius: var(--radius-lg); padding: 4px 12px; min-height: 36px; font-size: var(--text-md); max-width: 60vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .edit { flex: none; font-size: var(--text-sm); min-height: 36px; }
 </style>

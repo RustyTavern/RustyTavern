@@ -22,6 +22,8 @@
     ongenerate: (kind: 'new' | 'continue' | 'impersonate') => void;
     onstop: () => void;
     oninspect: () => void;
+    /** Opens the bar for an instruction for the next reply. */
+    onguide: () => void;
     /** Runs a slash command line. Resolves what to tell the user when it did not run, or null. */
     oncommand: (text: string) => Promise<string | null>;
     /** Opens the quick reply editor. */
@@ -33,7 +35,7 @@
     /** The connection that will reply, when its model cannot see images. */
     blindModel?: string | null;
   }
-  let { chatId, draftKey, onsend, onadd, ongenerate, onstop, oninspect, oncommand, onquickreplies, busy = false, onarrow, blindModel = null }: Props = $props();
+  let { chatId, draftKey, onsend, onadd, ongenerate, onstop, onguide, oninspect, oncommand, onquickreplies, busy = false, onarrow, blindModel = null }: Props = $props();
 
   let text = $state('');
   let restored = $state(false);
@@ -52,7 +54,10 @@
   onMount(() =>
     queue.onFinished((g) => {
       if (g.chat_id !== chatId || g.kind !== 'impersonate' || !g.output.trim()) return;
-      text = text.trim() ? `${text.trimEnd()} ${g.output.trim()}` : g.output.trim();
+      // A fast model finishes before the `/impersonate` that asked for it is
+      // answered: the command is still in the box and must not join the draft.
+      const kept = running && isCommand(text) ? '' : text.trimEnd();
+      text = kept.trim() ? `${kept} ${g.output.trim()}` : g.output.trim();
       saveDraft(draftKey, text);
     }),
   );
@@ -169,6 +174,11 @@
     clearDraft(draftKey);
   }
 
+  /** Does what the Send button does (Enter in the instruction bar). */
+  export function submit() {
+    if (!running) send();
+  }
+
   function send() {
     const line = text.trim();
     if (uploading) return;
@@ -277,6 +287,7 @@
         <button role="menuitem" disabled={!addable} onclick={() => ((menu = false), add())}>{t('chat.composer.addOnly')}</button>
         <button role="menuitem" onclick={() => ((menu = false), ongenerate('continue'))}>{t('chat.composer.continue')}</button>
         <button role="menuitem" onclick={() => ((menu = false), ongenerate('impersonate'))}>{t('chat.composer.impersonate')}</button>
+        <button role="menuitem" onclick={() => ((menu = false), onguide())}>{t('chat.composer.guide')}</button>
         <button role="menuitem" onclick={() => ((menu = false), oninspect())}>{t('chat.composer.inspect')}</button>
         <button role="menuitem" onclick={() => ((menu = false), onquickreplies())}>{t('chat.composer.quickReplies')}</button>
         <button role="menuitem" onclick={() => ((menu = false), void run('/help'))}>{t('chat.composer.slashCommands')}</button>
@@ -305,19 +316,19 @@
   .file { display: none; }
   .attached { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 8px 0; border-top: 1px solid var(--border); background: var(--bg-2); }
   .attached .thumb { position: relative; line-height: 0; }
-  .attached img { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); }
-  .attached .remove { position: absolute; top: -6px; right: -6px; min-width: 24px; min-height: 24px; padding: 0; border-radius: 50%; background: var(--panel); font-size: 12px; line-height: 1; }
+  .attached img { width: 64px; height: 64px; object-fit: cover; border-radius: var(--radius-sm); border: 1px solid var(--border); }
+  .attached .remove { position: absolute; top: -6px; right: -6px; min-width: 24px; min-height: 24px; padding: 0; border-radius: 50%; background: var(--panel); font-size: var(--text-sm); line-height: 1; }
   .attached .blind { flex-basis: 100%; margin: 0; }
-  .small { font-size: 12px; }
+  .small { font-size: var(--text-sm); }
   .menu-wrap { position: relative; align-self: flex-end; }
-  .menu { position: absolute; bottom: 100%; left: 0; display: grid; gap: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 6px; width: max-content; z-index: 10; }
+  .menu { position: absolute; bottom: 100%; left: 0; display: grid; gap: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 6px; width: max-content; z-index: 10; }
   .menu button { text-align: left; }
-  .commands { position: absolute; bottom: 100%; left: 0; right: 0; margin: 0; padding: 4px; list-style: none; max-height: min(45vh, 320px); overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-bottom: 0; border-radius: 8px 8px 0 0; z-index: 9; }
-  .commands.none { padding: 8px 12px; font-size: 13px; }
-  .commands button { display: grid; gap: 2px; width: 100%; text-align: left; border: 0; background: transparent; padding: 8px 10px; min-height: 44px; border-radius: 6px; }
+  .commands { position: absolute; bottom: 100%; left: 0; right: 0; margin: 0; padding: 4px; list-style: none; max-height: min(45vh, 320px); overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-bottom: 0; border-radius: var(--radius-md) var(--radius-md) 0 0; z-index: 9; }
+  .commands.none { padding: 8px 12px; font-size: var(--text-md); }
+  .commands button { display: grid; gap: 2px; width: 100%; text-align: left; border: 0; background: transparent; padding: 8px 10px; min-height: 44px; border-radius: var(--radius-sm); }
   .commands button.on, .commands button:hover { background: var(--bg-2); }
-  .commands code { font-size: 13px; }
-  .commands span { font-size: 12px; white-space: normal; }
-  .command-error { display: flex; gap: 8px; align-items: flex-start; padding: 8px 14px; font-size: 13px; border-top: 1px solid var(--border); background: var(--bg-2); }
+  .commands code { font-size: var(--text-md); }
+  .commands span { font-size: var(--text-sm); white-space: normal; }
+  .command-error { display: flex; gap: 8px; align-items: flex-start; padding: 8px 14px; font-size: var(--text-md); border-top: 1px solid var(--border); background: var(--bg-2); }
   .command-error span { flex: 1; }
 </style>

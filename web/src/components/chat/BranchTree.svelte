@@ -98,13 +98,13 @@
 </div>
 
 <style>
-  .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 30; padding: 12px; }
+  .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; padding: 12px; }
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(640px, 100%); max-height: 90%; overflow-y: auto; display: grid; gap: 8px; align-content: start; }
   header { display: flex; align-items: center; }
-  h2 { margin: 0; font-size: 16px; flex: 1; }
-  .small { font-size: 12px; }
+  h2 { margin: 0; font-size: var(--text-xl); flex: 1; }
+  .small { font-size: var(--text-sm); }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-  li button { width: 100%; display: flex; gap: 6px; align-items: baseline; text-align: left; background: none; border: 1px solid transparent; border-radius: 6px; padding: 4px 6px; font-size: 13px; }
+  li button { width: 100%; display: flex; gap: 6px; align-items: baseline; text-align: left; background: none; border: 1px solid transparent; border-radius: var(--radius-sm); padding: 4px 6px; font-size: var(--text-md); }
   li button:hover { background: var(--bg-2); }
   li button.on { border-color: var(--accent); }
   .who { font-weight: 600; flex: none; }

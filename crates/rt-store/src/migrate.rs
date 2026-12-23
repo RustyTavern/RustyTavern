@@ -341,4 +341,122 @@ mod tests {
             .unwrap();
         assert_eq!(c_exists, 0, "a failed migration must roll back completely");
     }
+
+    /// The rebuild for text jobs (#566) keeps every job, its stored request
+    /// and its place in the queue.
+    #[test]
+    fn text_jobs_keep_the_jobs_there_were() {
+        let dir = tempfile::tempdir().unwrap();
+        let backups = dir.path().join("b");
+        let mut conn = Connection::open(dir.path().join("t.db")).unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        let at = MIGRATIONS
+            .iter()
+            .position(|m| m.name.contains("text_jobs"))
+            .unwrap();
+        run_list(&mut conn, &backups, &MIGRATIONS[..at]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, handle, role, created_at) VALUES (1, 'a', 'user', 1);
+             INSERT INTO chats (id, user_id, kind, title, created_at, updated_at)
+                 VALUES (5, 1, 'solo', 't', 1, 1);
+             INSERT INTO messages (id, chat_id, author_kind, author_name, created_at)
+                 VALUES (7, 5, 'character', 'Sera', 1);
+             INSERT INTO connections (id, user_id, name, kind, base_url, caps, probed_at,
+                                      created_at, updated_at)
+                 VALUES (3, 1, 'k', 'koboldcpp', 'http://127.0.0.1:1', '{}', 1, 1, 1);
+             INSERT INTO generations (id, user_id, chat_id, message_id, swipe_index, connection_id,
+                    kind, status, priority, position, request, prefix, output, rev, created_at,
+                    auto_finish)
+                 VALUES (11, 1, 5, 7, 0, 3, 'continue', 'done', 0, 1.5, '{\"a\":1}', 'pre', 'out',
+                         4, 1, '{}');
+             INSERT INTO generations (id, user_id, chat_id, connection_id, kind, status, priority,
+                    position, request, created_at, summary_to, summary_left, summary_rev, draft)
+                 VALUES (12, 1, 5, 3, 'summary', 'queued', -10, 2.5, '{}', 1, 7, 2, 3, 'open');
+             INSERT INTO generation_requests (generation_id, chat_id, sent, created_at)
+                 VALUES (11, 5, x'0102', 9);",
+        )
+        .unwrap();
+        const OLD: &str = "SELECT json_array(id, user_id, chat_id, message_id, swipe_index,
+                connection_id, kind, status, priority, position, request, prefix, output, error,
+                prompt_tokens, rev, created_at, started_at, finished_at, summary_to, summary_left,
+                summary_rev, draft, auto_finish) FROM generations ORDER BY id";
+        let rows = |conn: &Connection, sql: &str| -> Vec<String> {
+            let mut st = conn.prepare(sql).unwrap();
+            st.query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let before = rows(&conn, OLD);
+        let report = run_list(&mut conn, &backups, MIGRATIONS).unwrap();
+        assert!(report.snapshot.is_some());
+        assert_eq!(rows(&conn, OLD), before);
+        assert_eq!(before.len(), 2);
+        assert_eq!(
+            rows(&conn, "SELECT owner FROM generations ORDER BY id"),
+            ["core:chat", "core:summary"]
+        );
+        assert_eq!(
+            rows(
+                &conn,
+                "SELECT json_array(generation_id, chat_id, hex(sent), created_at)
+                 FROM generation_requests"
+            ),
+            [r#"[11,5,"0102",9]"#]
+        );
+        assert!(rows(&conn, "SELECT \"table\" FROM pragma_foreign_key_check").is_empty());
+        // The id of a deleted job is never given to a new one.
+        conn.execute("DELETE FROM generations WHERE id = 12", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO generations (user_id, connection_id, kind, status, position, request,
+                                      created_at)
+             VALUES (1, 3, 'a kind from later', 'queued', 1, '{}', 1)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(conn.last_insert_rowid(), 13);
+    }
+
+    /// The extension_storage migration replaced the table extension state was in.
+    #[test]
+    fn extension_state_moves_into_spaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let backups = dir.path().join("b");
+        let mut conn = Connection::open(dir.path().join("t.db")).unwrap();
+        let at = MIGRATIONS
+            .iter()
+            .position(|m| m.name == "extension_storage")
+            .unwrap();
+        run_list(&mut conn, &backups, &MIGRATIONS[..at]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, handle, role, created_at)
+             VALUES (7, 'alice', 'user', 1), (8, 'bob', 'user', 1);
+             INSERT INTO ext_state (user_id, extension, key, value, rev, updated_at, expires_at)
+             VALUES (7, 'memory', 'a', '1', 3, 10, NULL),
+                    (7, 'memory', 'b', '\"é\"', 9, 11, 4102444800),
+                    (7, 'dice', 'a', '2', 1, 12, NULL),
+                    (8, 'memory', 'a', '4', 2, 13, NULL);",
+        )
+        .unwrap();
+        run_list(&mut conn, &backups, MIGRATIONS).unwrap();
+
+        let space = crate::ext_storage::live(&conn, 7, "memory")
+            .unwrap()
+            .unwrap();
+        let values = crate::ext_storage::values(&conn, &space, "").unwrap();
+        assert_eq!(values.len(), 2);
+        assert_eq!((&values["a"].value, values["a"].rev), (&1.into(), 3));
+        assert_eq!((&values["b"].value, values["b"].rev), (&"é".into(), 9));
+        let usage = crate::ext_storage::usage(&conn, &space).unwrap();
+        assert_eq!(usage.rev, 9);
+        assert_eq!(usage.bytes, (1 + 1 + 100) + (1 + 4 + 100));
+        let bob = crate::ext_storage::live(&conn, 8, "memory")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            crate::ext_storage::values(&conn, &bob, "").unwrap().len(),
+            1
+        );
+    }
 }

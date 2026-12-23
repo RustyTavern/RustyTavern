@@ -24,6 +24,6 @@
 
 <style>
   .collections { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
-  .chip { font-size: 12px; padding: 1px 4px 1px 8px; border-radius: 12px; border: 1px solid var(--border); display: inline-flex; gap: 2px; align-items: center; overflow-wrap: anywhere; }
-  .x { background: none; border: none; padding: 0 4px; font-size: 11px; cursor: pointer; color: inherit; }
+  .chip { font-size: var(--text-sm); padding: 1px 4px 1px 8px; border-radius: var(--radius-pill); border: 1px solid var(--border); display: inline-flex; gap: 2px; align-items: center; overflow-wrap: anywhere; }
+  .x { background: none; border: none; padding: 0 4px; font-size: var(--text-xs); cursor: pointer; color: inherit; }
 </style>

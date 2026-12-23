@@ -111,10 +111,10 @@
 
 <style>
   .field { display: grid; gap: 4px; }
-  .field > span { font-weight: 600; font-size: 13px; }
-  .changed { color: var(--accent); font-weight: normal; font-size: 12px; }
+  .field > span { font-weight: 600; font-size: var(--text-md); }
+  .changed { color: var(--accent); font-weight: normal; font-size: var(--text-sm); }
   textarea { width: 100%; resize: vertical; font: inherit; }
-  .notice { background: var(--bg-2); border: 1px solid var(--accent); border-radius: 8px; padding: 8px 10px; display: grid; gap: 8px; justify-items: start; }
+  .notice { background: var(--bg-2); border: 1px solid var(--accent); border-radius: var(--radius-md); padding: 8px 10px; display: grid; gap: 8px; justify-items: start; }
   .notice p { margin: 0; }
   pre { margin: 0; max-height: 30vh; width: 100%; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 </style>

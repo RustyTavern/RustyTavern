@@ -37,6 +37,7 @@ export const shell = {
     admin: 'Admin',
     devices: 'Paired devices',
     copy: 'Copy to another server',
+    appearance: 'Appearance',
   },
   start: {
     offline: 'Could not reach the RustyTavern server.',

@@ -170,11 +170,11 @@
   .head { padding: 8px; border-bottom: 1px solid var(--border); display: flex; gap: 6px; }
   .head input { flex: 1; min-width: 0; }
   .views { padding: 4px 8px; align-items: center; }
-  .views :global(.select) { flex: 1; min-width: 0; font-size: 13px; }
+  .views :global(.select) { flex: 1; min-width: 0; font-size: var(--text-md); }
   .list { flex: 1; min-height: 0; }
   .item { display: flex; align-items: center; gap: 8px; padding-left: 10px; border-bottom: 1px solid var(--border); }
   .pic { flex: none; }
-  .group { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 36px; padding: 4px 12px 4px 10px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: var(--panel); text-align: left; font-size: 13px; }
+  .group { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 36px; padding: 4px 12px 4px 10px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: var(--panel); text-align: left; font-size: var(--text-md); }
   .label { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chev { flex: none; }
   .chev.open { transform: rotate(90deg); }
@@ -184,9 +184,9 @@
   }
   .row:hover { background: var(--panel); }
   .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .when { font-size: 12px; }
+  .when { font-size: var(--text-sm); }
   .new { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 6px; vertical-align: 1px; }
   .row.unread .preview { color: var(--text); }
-  .preview { grid-column: 1 / -1; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .none { padding: 16px; font-size: 14px; }
+  .preview { grid-column: 1 / -1; font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .none { padding: 16px; font-size: var(--text-lg); }
 </style>

@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use rt_core::group::{GREETING_KEY, GroupGreeting};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 use serde_json::{Value, json};
 
@@ -12,6 +13,7 @@ use super::*;
 use crate::character_shelves::MAX_NOTE;
 use crate::chat_shelves::{self, ShelfKind};
 use crate::error::StoreError;
+use crate::generations::ACTIVE;
 use crate::lore_uses::LoreUse;
 use crate::migrate::now_secs;
 use crate::tag_rules::{Index, Resolved};
@@ -813,8 +815,7 @@ impl Apply<'_> {
         added: &HashSet<i64>,
     ) -> Result<Option<i64>> {
         let busy: bool = self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM generations
-                            WHERE chat_id = ?1 AND status IN ('queued', 'running'))",
+            &format!("SELECT EXISTS (SELECT 1 FROM generations WHERE chat_id = ?1 AND {ACTIVE})"),
             params![chat],
             |r| r.get(0),
         )?;
@@ -1058,6 +1059,7 @@ impl Apply<'_> {
             crate::personas::PERSONA_KEY => self.pointer(PERSONA, &s.value),
             PRESET_KEY => self.pointer(PRESET, &s.value),
             LOREBOOKS_KEY => Some(self.books(&s.value)),
+            GREETING_KEY => self.greeting(&s.value)?,
             _ => Some(s.value.clone()),
         };
         let Some(value) = value else {
@@ -1087,6 +1089,17 @@ impl Apply<'_> {
             Some(id) => self.known(kind, Some(id)).map(Value::from),
             None => Some(value.clone()),
         }
+    }
+
+    /// How a group opens can name the member who greets.
+    fn greeting(&self, value: &Value) -> Result<Option<Value>> {
+        let greeting = GroupGreeting::deserialize(value).map_err(|_| damaged())?;
+        Ok(match greeting {
+            GroupGreeting::Member { character_id } => self
+                .known(CHARACTER, Some(character_id))
+                .map(|character_id| json!(GroupGreeting::Member { character_id })),
+            other => Some(json!(other)),
+        })
     }
 
     fn books(&self, value: &Value) -> Value {

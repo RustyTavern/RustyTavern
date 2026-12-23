@@ -15,6 +15,7 @@ function setup(over: Partial<{ hasLore: boolean; loreShown: boolean; isLast: boo
     startEdit: vi.fn(),
     writeText: vi.fn(async () => undefined),
     toggle: vi.fn(),
+    newSwipe: vi.fn(),
     setHidden: vi.fn(async () => undefined),
     branchFrom: vi.fn(async () => undefined),
     duplicate: vi.fn(async () => Promise.reject(new Error('stop here'))),
@@ -31,6 +32,7 @@ function setup(over: Partial<{ hasLore: boolean; loreShown: boolean; isLast: boo
     startSelect: on.startSelect,
     isOpen: () => loreShown,
     toggle: on.toggle,
+    newSwipe: on.newSwipe,
   } as unknown as RowContext;
   const onclose = vi.fn();
   render(MessageActions, { row, onclose });
@@ -45,6 +47,8 @@ describe('message actions', () => {
       t('chat.message.edit'),
       t('chat.message.copyText'),
       t('chat.message.loreShow'),
+      t('terms.swipe.new'),
+      t('terms.swipe.overview'),
       t('chat.message.hide'),
       t('chat.message.branch'),
       t('chat.message.copyChat'),
@@ -64,6 +68,7 @@ describe('message actions', () => {
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.edit') }));
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.copyText') }));
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.loreShow') }));
+    await fireEvent.click(screen.getByRole('button', { name: t('terms.swipe.new') }));
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.hide') }));
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.branch') }));
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.copyChat') }));
@@ -71,7 +76,7 @@ describe('message actions', () => {
     await fireEvent.click(screen.getByRole('button', { name: t('summary.upToHere') }));
     await fireEvent.click(screen.getByRole('button', { name: t('chat.message.delFrom') }));
     for (const f of Object.values(on)) await vi.waitFor(() => expect(f).toHaveBeenCalledTimes(1));
-    expect(onclose).toHaveBeenCalledTimes(9);
+    expect(onclose).toHaveBeenCalledTimes(10);
   });
 
   it('names delete by what it removes', () => {
@@ -101,5 +106,17 @@ describe('message actions', () => {
   it('uses the word the Branches box uses', () => {
     expect(t('chat.branches.one', { action: t('chat.message.branch') })).toContain(`"${t('chat.message.branch')}"`);
     expect(t('chat.message.copyChat')).not.toMatch(/branch|new chat/i);
+  });
+
+  it('offers a revision for the last reply only', async () => {
+    const { on, onclose } = setup({ isLast: true });
+    await fireEvent.click(screen.getByRole('button', { name: t('chat.revise.open') }));
+    expect(on.toggle).toHaveBeenCalledWith('revise');
+    expect(onclose).toHaveBeenCalled();
+  });
+
+  it('offers no revision for your own message', () => {
+    setup({ isLast: true, hasLore: false });
+    expect(screen.queryByRole('button', { name: t('chat.revise.open') })).toBeNull();
   });
 });

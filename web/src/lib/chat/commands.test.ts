@@ -35,8 +35,9 @@ function fakeHost(fail?: string): { host: CommandHost; log: string[] } {
     return Promise.resolve();
   };
   const host: CommandHost = {
-    generate: (kind) => step(`generate ${kind}`),
+    generate: (kind, instruction) => step(`generate ${kind}${instruction ? `: ${instruction}` : ''}`),
     regenerate: () => step('regenerate'),
+    revise: (instruction) => step(`revise: ${instruction}`),
     swipe: (to) => step(`swipe ${typeof to === 'string' ? to : to.index}`),
     stop: () => step('stop'),
     persona: (name) => step(`persona ${name}`),
@@ -153,7 +154,7 @@ describe('suggest', () => {
 describe('execute', () => {
   it('maps each command to the same action its button uses', async () => {
     const { host, log } = fakeHost();
-    const lines = ['/continue', '/regenerate', '/swipe', '/swipe left', '/swipe new', '/swipe 2', '/reply', '/impersonate', '/stop', '/persona Ana', '/persona', '/narrator Rain.', '/system Scene two.', '/send Hi there', '/help'];
+    const lines = ['/continue', '/regenerate', '/swipe', '/swipe left', '/swipe new', '/swipe 2', '/reply', '/impersonate', '/impersonate Bow to her.', '/guide She refuses.', '/revise Shorter.', '/stop', '/persona Ana', '/persona', '/narrator Rain.', '/system Scene two.', '/send Hi there', '/help'];
     for (const l of lines) expect(await execute(l, host), l).toBeNull();
     expect(log).toEqual([
       'generate continue',
@@ -164,6 +165,9 @@ describe('execute', () => {
       'swipe 1',
       'generate new',
       'generate impersonate',
+      'generate impersonate: Bow to her.',
+      'generate new: She refuses.',
+      'revise: Shorter.',
       'stop',
       'persona Ana',
       'persona null',

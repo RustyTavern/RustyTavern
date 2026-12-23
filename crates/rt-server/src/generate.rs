@@ -33,6 +33,7 @@ pub fn routes() -> axum::Router<AppState> {
         .route("/api/generations/{id}", routing::get(get_one))
         .route("/api/generations/{id}/cancel", routing::post(cancel))
         .route("/api/generations/{id}/move", routing::post(reorder))
+        .route("/api/generations/{id}/used", routing::post(used))
 }
 
 #[derive(Debug, Deserialize)]
@@ -46,6 +47,16 @@ pub struct GenerateBody {
     pub connection_id: Option<i64>,
     /// Send this prompt instead of building one (edited in the inspector).
     pub prompt: Option<String>,
+    /// What this one reply should do (AST-01). Kept with the job, never as
+    /// a message or a setting. An edited `prompt` is sent as written, so
+    /// the instruction is not added to it again.
+    pub instruction: Option<String>,
+    /// For a swipe: write the shown swipe again as `instruction` asks
+    /// (AST-07), instead of a new take. Needs `base_rev`.
+    #[serde(default)]
+    pub revise: bool,
+    /// The message revision the user saw, for `revise`.
+    pub base_rev: Option<i64>,
     /// This tab's own overrides (the tab scope, ARCHITECTURE.md 6.4).
     #[serde(default)]
     pub overrides: Map<String, Value>,
@@ -53,6 +64,38 @@ pub struct GenerateBody {
 
 /// Longest prompt accepted from the inspector.
 pub const MAX_EDITED_PROMPT: usize = 8 << 20;
+
+/// Longest instruction for one reply, in characters. It is never dropped
+/// to fit the context, so it must not be able to fill it.
+pub const MAX_INSTRUCTION_CHARS: usize = 4000;
+
+/// The instruction as it is kept with a job: trimmed, `None` when blank.
+fn clean_instruction(text: Option<&str>) -> ApiResult<Option<String>> {
+    let Some(text) = text.map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    if text.chars().count() > MAX_INSTRUCTION_CHARS {
+        return Err(ApiError::bad_request(format!(
+            "An instruction for a reply can be at most {MAX_INSTRUCTION_CHARS} characters. Shorten it and try again."
+        )));
+    }
+    Ok(Some(text.to_string()))
+}
+
+/// Refuses a revision that says nothing to change or has nothing to change.
+fn check_revise(kind: GenKind, instruction: Option<&str>) -> ApiResult<()> {
+    if kind != GenKind::Swipe {
+        return Err(ApiError::bad_request(
+            "Only a swipe can be a revision. Send kind \"swipe\" with revise.",
+        ));
+    }
+    if instruction.is_none() {
+        return Err(ApiError::bad_request(
+            "Say what to change: a revision needs an instruction.",
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Deserialize)]
 pub struct PreviewBody {
@@ -62,6 +105,12 @@ pub struct PreviewBody {
     /// Ask the backend for the exact token count (one extra request).
     #[serde(default)]
     pub exact: bool,
+    /// The instruction the reply would be given, as for a generation.
+    pub instruction: Option<String>,
+    /// Preview a revision, as for a generation. It writes nothing, so it
+    /// takes no `base_rev`.
+    #[serde(default)]
+    pub revise: bool,
     /// This tab's own overrides, as for a generation.
     #[serde(default)]
     pub overrides: Map<String, Value>,
@@ -144,6 +193,10 @@ pub async fn preview(
     Json(b): Json<PreviewBody>,
 ) -> ApiResult<Json<Preview>> {
     let uid = user.id;
+    let instruction = clean_instruction(b.instruction.as_deref())?;
+    if b.revise {
+        check_revise(b.kind, instruction.as_deref())?;
+    }
     let g = state
         .store
         .read(move |c| {
@@ -151,8 +204,14 @@ pub async fn preview(
                 GenKind::New => pick_speaker(c, uid, chat_id, b.target)?,
                 _ => None,
             };
-            let (connection_id, mut request) =
-                snapshot(c, uid, chat_id, b.connection_id, speaker, &b.overrides)?;
+            let (connection_id, mut request) = snapshot(
+                c,
+                uid,
+                Some(chat_id),
+                b.connection_id,
+                speaker,
+                &b.overrides,
+            )?;
             // A new reply has no message yet to say who writes it.
             if let Some(s) = speaker {
                 request["speaker"] = json!(s);
@@ -163,6 +222,9 @@ pub async fn preview(
                 GenKind::Summary => {
                     return Err(rt_store::StoreError::Invalid(SUMMARY_ELSEWHERE.into()));
                 }
+                GenKind::Text | GenKind::Unknown => {
+                    return Err(rt_store::StoreError::Invalid(NOT_A_REPLY.into()));
+                }
                 GenKind::Swipe | GenKind::Continue => {
                     let id = b.target.or(head).ok_or_else(|| {
                         rt_store::StoreError::Invalid("this chat has no messages yet".into())
@@ -172,6 +234,10 @@ pub async fn preview(
                         return Err(rt_store::StoreError::NotFound(format!(
                             "Message {id} in chat {chat_id}"
                         )));
+                    }
+                    if b.revise {
+                        let shown = gens::Revise::shown(c, id, m.active_swipe)?;
+                        request[gens::Revise::KEY] = json!(shown);
                     }
                     let text: String = m
                         .parts
@@ -191,7 +257,7 @@ pub async fn preview(
             };
             Ok(GenView {
                 id: 0,
-                chat_id,
+                chat_id: Some(chat_id),
                 message_id,
                 swipe_index: None,
                 connection_id,
@@ -213,7 +279,15 @@ pub async fn preview(
                 summary_rev: None,
                 draft: None,
                 auto_finish: None,
+                instruction,
+                revised_swipe: None,
                 catch_up: None,
+                owner: gens::OWNER_CHAT.into(),
+                label: String::new(),
+                used_at: None,
+                progress: None,
+                character_id: None,
+                detail: Value::Null,
                 user_id: uid,
             })
         })
@@ -235,10 +309,9 @@ pub async fn preview(
     } else {
         None
     };
-    let (uid, chat) = (g.user_id, g.chat_id);
     let previous = state
         .store
-        .read(move |c| gens::request_before(c, uid, chat, None))
+        .read(move |c| gens::request_before(c, uid, chat_id, None))
         .await?;
     Ok(Json(Preview::new(
         job.sent(g.connection_id),
@@ -275,6 +348,8 @@ pub async fn message_lore(
 /// revision and keeps the result as a draft.
 const SUMMARY_ELSEWHERE: &str =
     "a summary is generated with POST /api/chats/{id}/summary/generate, not as a reply";
+/// A text job is queued by the feature that owns it.
+const NOT_A_REPLY: &str = "a reply is of kind new, swipe, continue or impersonate";
 
 /// `POST /api/chats/{id}/generate`
 pub async fn generate(
@@ -296,6 +371,20 @@ pub async fn generate(
     if b.kind == GenKind::Summary {
         return Err(ApiError::bad_request(SUMMARY_ELSEWHERE));
     }
+    if !b.kind.is_reply() {
+        return Err(ApiError::bad_request(NOT_A_REPLY));
+    }
+    let instruction = clean_instruction(b.instruction.as_deref())?;
+    let revise = if b.revise {
+        check_revise(b.kind, instruction.as_deref())?;
+        Some(b.base_rev.ok_or_else(|| {
+            ApiError::bad_request(
+                "A revision needs base_rev, the revision of the message it starts from.",
+            )
+        })?)
+    } else {
+        None
+    };
     let uid = user.id;
     let result = op(
         &state,
@@ -311,7 +400,7 @@ pub async fn generate(
             let (connection_id, mut request) = snapshot(
                 tx,
                 uid,
-                chat_id,
+                Some(chat_id),
                 b.connection_id,
                 target.filter(|_| b.kind == GenKind::New),
                 &b.overrides,
@@ -319,18 +408,53 @@ pub async fn generate(
             if let Some(p) = &b.prompt {
                 request["prompt"] = json!(p);
             }
+            if let Some(i) = &instruction {
+                request["instruction"] = json!(i);
+            }
             let g = gens::enqueue(
                 tx,
                 uid,
                 &Enqueue {
-                    chat_id,
+                    chat_id: Some(chat_id),
                     kind: b.kind,
                     target,
                     connection_id,
                     request,
                     priority: 0,
+                    revise,
+                    owner: gens::OWNER_CHAT.into(),
+                    label: String::new(),
+                    detail: serde_json::Value::Null,
                 },
             )?;
+            let rev = g.rev;
+            Ok((g, Some(rev)))
+        },
+    )
+    .await;
+    state.engine.wake();
+    result
+}
+
+/// Queues a text job (#566) for the route of the feature or extension that
+/// owns it. There is no general endpoint: `owner` comes from the route,
+/// never from the client.
+pub async fn queue_text(
+    state: &AppState,
+    uid: i64,
+    headers: &HeaderMap,
+    op_id: String,
+    owner: String,
+    job: rt_engine::text::TextJob,
+) -> ApiResult<Json<Value>> {
+    let result = op(
+        state,
+        uid,
+        headers,
+        op_id,
+        format!("text/{owner}"),
+        move |tx| {
+            let g = rt_engine::text::queue(tx, uid, &owner, &job)?;
             let rev = g.rev;
             Ok((g, Some(rev)))
         },
@@ -345,9 +469,11 @@ pub async fn queue(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
 ) -> ApiResult<Json<Vec<GenView>>> {
-    Ok(Json(
-        state.store.read(move |c| gens::active(c, user.id)).await?,
-    ))
+    let mut jobs = state.store.read(move |c| gens::active(c, user.id)).await?;
+    for g in &mut jobs {
+        g.progress = state.engine.progress(g.id);
+    }
+    Ok(Json(jobs))
 }
 
 /// `GET /api/generations/{id}`: includes the text so far, which is how an
@@ -357,9 +483,11 @@ pub async fn get_one(
     axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<GenView>> {
-    Ok(Json(
-        state.store.read(move |c| gens::get(c, user.id, id)).await?,
-    ))
+    let mut g = state.store.read(move |c| gens::get(c, user.id, id)).await?;
+    if g.is_active() {
+        g.progress = state.engine.progress(id);
+    }
+    Ok(Json(g))
 }
 
 #[derive(Debug, Deserialize)]
@@ -398,11 +526,41 @@ pub async fn cancel(
         format!("generation/{id}/cancel"),
         move |tx| {
             let g = gens::get(tx, uid, id)?;
-            let g = if g.status == "queued" {
+            let g = if matches!(g.status.as_str(), "queued" | "waiting") {
                 gens::finish(tx, id, End::Cancelled, "", None)?
             } else {
                 g
             };
+            let rev = g.rev;
+            Ok((g, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UsedBody {
+    pub op_id: String,
+}
+
+/// `POST /api/generations/{id}/used`: the result of a text job was used, so
+/// it is cleaned up after a day.
+pub async fn used(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<UsedBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("generation/{id}/used"),
+        move |tx| {
+            let g = gens::mark_used(tx, uid, id)?;
             let rev = g.rev;
             Ok((g, Some(rev)))
         },

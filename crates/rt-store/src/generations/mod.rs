@@ -9,8 +9,10 @@
 mod history;
 mod queue;
 mod requests;
+mod review;
 mod run;
 mod summary;
+mod text;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -25,11 +27,34 @@ pub use queue::{Enqueue, enqueue, recover, reorder, requeue, start};
 pub use requests::{
     KEPT_REQUESTS, SentRequest, SentSummary, request, request_before, requests, save_request,
 };
-pub use run::{End, finish, flush, set_auto_finish};
+pub(crate) use review::purge_character;
+pub use review::{Review, finished_review, review, save_review, supersede_review};
+pub use run::{
+    End, cancel_queued, finish, flush, flush_thinking, report_progress, set_auto_finish,
+    stored_thinking,
+};
 pub use summary::{
     CatchUp, Draft, accept_draft, catch_up_from, catch_up_successor, discard_draft, edit_draft,
     failed_summary_job, last_auto_target, recently_changed_chats, set_summary_range, summary_job,
 };
+
+pub use text::{UNUSED_KEEP_SECS, USED_KEEP_SECS, mark_used, prune, prune_at};
+
+/// Priority of a text job someone is waiting for: just behind replies.
+pub const TEXT_PRIORITY: i64 = -1;
+
+/// Owner of the jobs that write replies.
+pub const OWNER_CHAT: &str = "core:chat";
+/// Owner of summary jobs.
+pub const OWNER_SUMMARY: &str = "core:summary";
+/// Owner of card reviews.
+pub const OWNER_REVIEW: &str = "core:card-review";
+
+/// SQL for a job that has not ended.
+pub(crate) const ACTIVE: &str = "status IN ('queued', 'running', 'waiting')";
+/// SQL for a job that writes a reply. Named kinds only, so a kind this
+/// version does not know never counts as one.
+const REPLY: &str = "kind IN ('new', 'swipe', 'continue', 'impersonate')";
 
 /// Priority of background jobs such as automatic summaries (MEM-03).
 /// Replies run at 0, so any reply queued goes first, and the engine pauses
@@ -51,9 +76,23 @@ pub enum GenKind {
     /// The chat's summary, brought up to date (SUM-02). Its text becomes a
     /// draft the user reviews before it replaces the summary.
     Summary,
+    /// Text for a feature or an extension (#566). It stays on the job and
+    /// never changes a chat.
+    Text,
+    /// A kind this version does not know. It ends with an error.
+    #[serde(other)]
+    Unknown,
 }
 
 impl GenKind {
+    /// Whether the job writes the chat's next reply, or the user's.
+    pub fn is_reply(self) -> bool {
+        matches!(
+            self,
+            GenKind::New | GenKind::Swipe | GenKind::Continue | GenKind::Impersonate
+        )
+    }
+
     fn as_str(self) -> &'static str {
         match self {
             GenKind::New => "new",
@@ -61,16 +100,20 @@ impl GenKind {
             GenKind::Continue => "continue",
             GenKind::Impersonate => "impersonate",
             GenKind::Summary => "summary",
+            GenKind::Text => "text",
+            GenKind::Unknown => "unknown",
         }
     }
 
     fn parse(s: &str) -> GenKind {
         match s {
+            "new" => GenKind::New,
             "swipe" => GenKind::Swipe,
             "continue" => GenKind::Continue,
             "impersonate" => GenKind::Impersonate,
             "summary" => GenKind::Summary,
-            _ => GenKind::New,
+            "text" => GenKind::Text,
+            _ => GenKind::Unknown,
         }
     }
 }
@@ -78,7 +121,8 @@ impl GenKind {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct GenView {
     pub id: i64,
-    pub chat_id: i64,
+    /// `None` for a job that belongs to no chat.
+    pub chat_id: Option<i64>,
     pub message_id: Option<i64>,
     pub swipe_index: Option<i64>,
     pub connection_id: i64,
@@ -109,10 +153,40 @@ pub struct GenView {
     pub draft: Option<Draft>,
     /// Set when a cut-off reply was finished to a sentence end (#491).
     pub auto_finish: Option<AutoFinish>,
+    /// What the user asked of this one reply (AST-01), read from the job's
+    /// request, so trying a failed reply again can ask for the same thing.
+    pub instruction: Option<String>,
+    /// For a revision (AST-07), the swipe it started from. The text it
+    /// started from stays in the job's request, see [`GenView::revise`].
+    pub revised_swipe: Option<i64>,
     /// Catch-up jobs (MEM-05): where the chunked run stands.
     pub catch_up: Option<CatchUp>,
+    /// Who asked for the job: `core:<feature>` or `ext:<id>`.
+    pub owner: String,
+    /// What the queue shows for a job that is not a reply.
+    pub label: String,
+    /// Text jobs: when the result was used.
+    pub used_at: Option<i64>,
+    /// Where a running job stands at a service that queues it. Never
+    /// stored: the engine knows it while the job runs, and a restart ends
+    /// the job.
+    pub progress: Option<Progress>,
+    /// The character a card review is about (LIB-17).
+    pub character_id: Option<i64>,
+    /// State only one kind of job needs; null for most.
+    #[serde(skip)]
+    pub detail: Value,
     #[serde(skip)]
     pub user_id: i64,
+}
+
+/// A running job's place at a service that writes it later (the AI Horde).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Progress {
+    /// Requests ahead of this one; 0 once it is being written.
+    pub queue_position: u32,
+    /// The service's estimate of the seconds left; 0 when it has none.
+    pub wait_seconds: u32,
 }
 
 /// The continuation that finished a reply the token limit cut off.
@@ -130,17 +204,64 @@ pub struct AutoFinish {
 
 impl GenView {
     pub fn is_active(&self) -> bool {
-        self.status == "queued" || self.status == "running"
+        matches!(self.status.as_str(), "queued" | "running" | "waiting")
+    }
+
+    /// The job's chat, for the kinds that cannot do without one.
+    pub fn chat(&self) -> Result<i64> {
+        self.chat_id
+            .ok_or_else(|| StoreError::Invalid(format!("job {} has no chat", self.id)))
+    }
+
+    /// What a revision starts from, as copied when it was queued.
+    pub fn revise(&self) -> Option<Revise> {
+        Revise::of(&self.request)
+    }
+}
+
+/// The reply a revision starts from (AST-07), kept in the job's request
+/// under [`Revise::KEY`] so later edits do not change a waiting job.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct Revise {
+    pub swipe_index: i64,
+    pub text: String,
+}
+
+impl Revise {
+    pub const KEY: &str = "revise";
+
+    fn of(request: &Value) -> Option<Revise> {
+        serde_json::from_value(request.get(Self::KEY)?.clone()).ok()
+    }
+
+    /// Copies the swipe a message shows, manual edits included.
+    pub fn shown(conn: &Connection, message_id: i64, swipe_index: i64) -> Result<Revise> {
+        let text = active_text(conn, message_id, swipe_index)?;
+        if text.trim().is_empty() {
+            return Err(StoreError::Invalid(
+                "this reply has no text to revise; ask for a new one instead".into(),
+            ));
+        }
+        Ok(Revise { swipe_index, text })
     }
 }
 
 const COLUMNS: &str = "id, chat_id, message_id, swipe_index, connection_id, kind, status, priority,
     position, request, prefix, output, error, prompt_tokens, rev, created_at, started_at,
-    finished_at, user_id, summary_to, summary_left, summary_rev, draft, auto_finish";
+    finished_at, user_id, summary_to, summary_left, summary_rev, draft, auto_finish, owner, label, used_at, detail";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
     let kind: String = r.get(5)?;
     let request: Value = serde_json::from_str(&r.get::<_, String>(9)?).unwrap_or(Value::Null);
+    let instruction = request
+        .get("instruction")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let revised_swipe = Revise::of(&request).map(|v| v.swipe_index);
+    let detail: Value = r
+        .get::<_, Option<String>>(27)?
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(Value::Null);
     let status: String = r.get(6)?;
     let summary_left: Option<i64> = r.get(20)?;
     let catch_up = CatchUp::of(&request, &status, summary_left);
@@ -174,7 +295,15 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
         auto_finish: r
             .get::<_, Option<String>>(23)?
             .and_then(|s| serde_json::from_str(&s).ok()),
+        instruction,
+        revised_swipe,
         catch_up,
+        owner: r.get(24)?,
+        label: r.get(25)?,
+        used_at: r.get(26)?,
+        progress: None,
+        character_id: detail.get(review::CHARACTER).and_then(Value::as_i64),
+        detail,
     })
 }
 
@@ -196,11 +325,11 @@ pub fn get(conn: &Connection, user_id: i64, id: i64) -> Result<GenView> {
     Ok(g)
 }
 
-/// The user's queued and running jobs, in the order they will run.
+/// The user's jobs that have not ended, in the order they will run.
 pub fn active(conn: &Connection, user_id: i64) -> Result<Vec<GenView>> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT {COLUMNS} FROM generations
-         WHERE user_id = ?1 AND status IN ('queued', 'running')
+         WHERE user_id = ?1 AND {ACTIVE}
          ORDER BY status = 'queued', priority DESC, position"
     ))?;
     let rows = stmt.query_map(params![user_id], row)?;
@@ -217,14 +346,14 @@ pub fn queued(conn: &Connection) -> Result<Vec<GenView>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// The reply job still active in a chat, if any. A summary job runs beside
-/// replies, so it is not one.
+/// The reply job still active in a chat, if any. Summary and text jobs run
+/// beside replies, so they are not one.
 pub fn active_in_chat(conn: &Connection, chat_id: i64) -> Result<Option<GenView>> {
     Ok(conn
         .query_row(
             &format!(
                 "SELECT {COLUMNS} FROM generations
-                 WHERE chat_id = ?1 AND status IN ('queued', 'running') AND kind != 'summary'
+                 WHERE chat_id = ?1 AND {ACTIVE} AND {REPLY}
                  LIMIT 1"
             ),
             params![chat_id],
@@ -282,14 +411,7 @@ fn active_text(conn: &Connection, message_id: i64, swipe: i64) -> Result<String>
 
 /// Puts the whole text of a swipe in one text part.
 fn write_text(conn: &Connection, message_id: i64, swipe: i64, text: &str) -> Result<()> {
-    let updated = conn.execute(
-        "UPDATE message_parts SET content = ?3
-         WHERE message_id = ?1 AND swipe_index = ?2 AND kind = 'text'
-           AND idx = (SELECT max(idx) FROM message_parts
-                      WHERE message_id = ?1 AND swipe_index = ?2 AND kind = 'text')",
-        params![message_id, swipe, text],
-    )?;
-    if updated == 0 {
+    if !replace_part(conn, message_id, swipe, "text", text)? {
         conn.execute(
             "INSERT INTO message_parts (message_id, swipe_index, idx, kind, content)
              VALUES (?1, ?2, (SELECT coalesce(max(idx), -1) + 1 FROM message_parts
@@ -298,4 +420,35 @@ fn write_text(conn: &Connection, message_id: i64, swipe: i64, text: &str) -> Res
         )?;
     }
     Ok(())
+}
+
+/// Puts the thinking of a swipe in one part, before everything else.
+fn write_thinking(conn: &Connection, message_id: i64, swipe: i64, text: &str) -> Result<()> {
+    if !replace_part(conn, message_id, swipe, "reasoning", text)? {
+        conn.execute(
+            "INSERT INTO message_parts (message_id, swipe_index, idx, kind, content)
+             VALUES (?1, ?2, (SELECT coalesce(min(idx), 1) - 1 FROM message_parts
+                              WHERE message_id = ?1 AND swipe_index = ?2), 'reasoning', ?3)",
+            params![message_id, swipe, text],
+        )?;
+    }
+    Ok(())
+}
+
+/// Replaces the last part of one kind. False when the swipe has none.
+fn replace_part(
+    conn: &Connection,
+    message_id: i64,
+    swipe: i64,
+    kind: &str,
+    text: &str,
+) -> Result<bool> {
+    let updated = conn.execute(
+        "UPDATE message_parts SET content = ?4
+         WHERE message_id = ?1 AND swipe_index = ?2 AND kind = ?3
+           AND idx = (SELECT max(idx) FROM message_parts
+                      WHERE message_id = ?1 AND swipe_index = ?2 AND kind = ?3)",
+        params![message_id, swipe, kind, text],
+    )?;
+    Ok(updated > 0)
 }

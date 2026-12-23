@@ -15,6 +15,7 @@ mod run;
 pub mod scripts;
 pub mod sent;
 pub mod summary;
+pub mod text;
 
 use std::sync::Arc;
 

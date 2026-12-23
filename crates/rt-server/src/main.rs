@@ -5,23 +5,19 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::io::{BufRead, IsTerminal};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 
 use anyhow::Context;
-use clap::{Parser, Subcommand};
-use rt_core::net::NetKind;
-use rt_server::access_log::Peer;
-use rt_server::auth::{self, AuthMode, Transport};
-use rt_server::tls::{self, TlsListener};
-use rt_server::{AppState, router};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use rt_server::auth::{self, AuthMode};
+use rt_server::serve::{Listen, Server};
 use rt_store::users::{self, Role};
 use rt_store::{Durability, Store};
 
 mod console;
 #[cfg(feature = "desktop")]
 mod desktop;
-mod logging;
 
 /// RustyTavern: the server, and a desktop window onto it. With --headless (or
 /// in a build without the desktop window) it runs the server only.
@@ -46,8 +42,7 @@ struct Args {
     port: u16,
 
     /// Answer HTTPS with this certificate: a PEM file holding the
-    /// certificate followed by any intermediates. Needs --tls-key and
-    /// --headless.
+    /// certificate followed by any intermediates. Needs --tls-key.
     #[arg(
         long,
         env = "RUSTYTAVERN_TLS_CERT",
@@ -125,9 +120,12 @@ enum UserCommand {
 
 fn main() -> anyhow::Result<()> {
     let has_terminal = console::attach_parent();
-    let args = Args::parse();
+    // Kept apart from the parsed values: only the matches know whether a
+    // value came from a flag or an environment variable.
+    let matches = Args::command().get_matches();
+    let args = Args::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     // A window launch has no console to read, so it also keeps a log file.
-    logging::init(
+    rt_server::logging::init(
         &args.data_dir,
         has_terminal,
         args.command.is_none() && !args.headless,
@@ -156,202 +154,32 @@ fn main() -> anyhow::Result<()> {
         trust_proxy: args.trust_proxy,
     };
 
+    #[cfg(feature = "desktop")]
+    let window = args.window.start(&matches);
+    #[cfg(not(feature = "desktop"))]
+    let window = rt_server::window::Start::default();
+
     match args.command {
         Some(Command::User(cmd)) => rt.block_on(user_command(&store, cmd)),
         Some(Command::ImportSt { path, user }) => rt.block_on(import_st(&store, &path, &user)),
         #[cfg(feature = "desktop")]
-        None if !args.headless => {
-            // The window loads the server through loopback, and no
-            // certificate the user holds is valid for 127.0.0.1.
-            anyhow::ensure!(
-                listen.tls.is_none(),
-                "--tls-cert cannot be used with the desktop window yet. Add --headless and open \
-                 the https:// address in a browser, or keep the window and put Tailscale Serve \
-                 or a reverse proxy in front (docs/https.md)."
-            );
-            desktop::run(&rt, store, &listen, &args.data_dir, args.window, safe)
-        }
+        None if !args.headless => desktop::run(
+            &rt,
+            store,
+            &listen,
+            &args.data_dir,
+            args.window,
+            window,
+            safe,
+        ),
         None => rt.block_on(async {
-            let server = Server::bind(store, &listen, safe).await?;
+            let server = Server::bind(store, &listen, window, safe).await?;
             server
                 .serve(async {
                     let _ = tokio::signal::ctrl_c().await;
                 })
                 .await
         }),
-    }
-}
-
-/// Says where other devices can open the server, so a wrong address or a
-/// loopback-only start shows in the console before anyone scans a code.
-fn log_reach(addr: SocketAddr, scheme: &str, mode: AuthMode) {
-    tracing::info!("open on this computer: {scheme}://{}", window_addr(addr));
-    if mode == AuthMode::Local && !addr.ip().is_unspecified() {
-        tracing::info!(
-            "other devices cannot reach this address; start with --host 0.0.0.0 to pair a phone \
-             on this network"
-        );
-        return;
-    }
-    let origins = rt_server::devices::origins_for(addr, scheme == "https");
-    if origins.is_empty() {
-        tracing::warn!(
-            "found no network address another device could open; check that this computer is \
-             on a network"
-        );
-    }
-    for (i, o) in origins.iter().enumerate() {
-        let interface = o.interface.as_deref().unwrap_or("default route");
-        let kind = match o.kind {
-            NetKind::Lan => "home network",
-            NetKind::Vpn => "VPN",
-            NetKind::Virtual => "inside this computer, a phone cannot use it",
-        };
-        if i == 0 {
-            tracing::info!(
-                "phones on this network open: {} ({interface}, {kind})",
-                o.url
-            );
-        } else {
-            tracing::info!("also listening on: {} ({interface}, {kind})", o.url);
-        }
-    }
-    if cfg!(windows) && !origins.is_empty() {
-        tracing::info!(
-            "if a phone times out and no \"first request from a new address\" line shows here, Windows Firewall most likely dropped it: allow rustytavern.exe for \
-             this network's profile (docs/troubleshooting.md)"
-        );
-    }
-}
-
-/// The loopback form of a listen address, for a link on this computer.
-fn window_addr(addr: SocketAddr) -> SocketAddr {
-    if addr.ip().is_unspecified() {
-        let ip = if addr.is_ipv4() {
-            IpAddr::V4(Ipv4Addr::LOCALHOST)
-        } else {
-            IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)
-        };
-        SocketAddr::new(ip, addr.port())
-    } else {
-        addr
-    }
-}
-
-/// A bound, ready server. Split from serving so the desktop window can learn
-/// the address before it opens, and stop the server when it closes.
-struct Server {
-    listener: Bound,
-    state: AppState,
-}
-
-/// Where and how to listen, from the command line.
-struct Listen {
-    host: IpAddr,
-    port: u16,
-    /// Certificate and key files; HTTPS when present.
-    tls: Option<(PathBuf, PathBuf)>,
-    trust_proxy: bool,
-}
-
-enum Bound {
-    Plain(tokio::net::TcpListener),
-    Tls(TlsListener),
-}
-
-impl Server {
-    async fn bind(
-        store: Store,
-        listen: &Listen,
-        safe: rt_server::safemode::SafeMode,
-    ) -> anyhow::Result<Server> {
-        let transport = Transport {
-            tls: listen.tls.is_some(),
-            trust_proxy: listen.trust_proxy,
-        };
-        let mode = AuthMode::for_listener(listen.host, transport);
-        auth::prepare(&store, mode).await?;
-        // Something to go back to if a setting changed in this run breaks
-        // the app.
-        store
-            .write(Durability::Full, |tx| {
-                rt_store::settings_snapshots::take_all(tx, rt_store::settings_snapshots::START)
-            })
-            .await
-            .context("could not snapshot settings")?;
-        // Read the certificate before taking the port, so a bad file is the
-        // error the user sees.
-        let tls = match &listen.tls {
-            Some((cert, key)) => Some(tls::load_config(cert, key)?),
-            None => None,
-        };
-
-        let addr = SocketAddr::new(listen.host, listen.port);
-        let tcp = tokio::net::TcpListener::bind(addr).await.with_context(|| {
-            format!("could not listen on {addr}; is another program using that port? Try --port")
-        })?;
-        let addr = tcp.local_addr()?;
-        let (listener, scheme) = match tls {
-            Some(config) => (Bound::Tls(TlsListener::new(tcp, config)?), "https"),
-            None => (Bound::Plain(tcp), "http"),
-        };
-        tracing::info!(
-            %addr,
-            scheme,
-            ?mode,
-            trust_proxy = transport.trust_proxy,
-            version = rt_core::VERSION,
-            "RustyTavern listening"
-        );
-        log_reach(addr, scheme, mode);
-        let mut state = AppState::new(store, mode);
-        state.transport = transport;
-        state.safe = safe;
-        state.listen = Some(addr);
-        Ok(Server { listener, state })
-    }
-
-    #[cfg(feature = "desktop")]
-    fn local_addr(&self) -> std::io::Result<SocketAddr> {
-        use axum::serve::Listener;
-        match &self.listener {
-            Bound::Plain(l) => l.local_addr(),
-            Bound::Tls(l) => l.local_addr(),
-        }
-    }
-
-    async fn serve(
-        self,
-        shutdown: impl Future<Output = ()> + Send + 'static,
-    ) -> anyhow::Result<()> {
-        rt_server::spawn_maintenance(self.state.clone());
-        rt_server::engine::spawn(&self.state);
-        rt_server::updates::spawn_watcher(self.state.clone());
-        rt_server::engine::spawn_auto_summaries(&self.state);
-        rt_server::inbox::spawn_importer(self.state.clone());
-        rt_server::drop::spawn_watcher(self.state.clone());
-        rt_server::jsonl::spawn_writer(self.state.clone());
-        rt_server::card_folder::spawn_writer(self.state.clone());
-        rt_server::search::spawn_indexer(self.state.clone());
-        rt_server::safemode::spawn_quiet_start(self.state.safe.clone());
-        let safe = self.state.safe.clone();
-        // The peer address feeds the access log.
-        let app = router(self.state);
-        match self.listener {
-            Bound::Plain(l) => {
-                axum::serve(l, app.into_make_service_with_connect_info::<Peer>())
-                    .with_graceful_shutdown(shutdown)
-                    .await
-            }
-            Bound::Tls(l) => {
-                axum::serve(l, app.into_make_service_with_connect_info::<Peer>())
-                    .with_graceful_shutdown(shutdown)
-                    .await
-            }
-        }
-        .context("server stopped with an error")?;
-        safe.ran_cleanly();
-        Ok(())
     }
 }
 

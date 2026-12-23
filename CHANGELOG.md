@@ -6,6 +6,18 @@ GitHub release notes list every merged pull request, grouped by label (`.github/
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-23
+
+### Bug Fixes
+
+* **chat:** a sent message no longer shows twice when a reload beats the stream ([#573](https://github.com/RustyTavern/RustyTavern/issues/573)) ([3a087be](https://github.com/RustyTavern/RustyTavern/commit/3a087beb8adc1b412d4391f4b90efa07d4c92984a3b816154284d226b8ee5764)), closes [#555](https://github.com/RustyTavern/RustyTavern/issues/555) [#555](https://github.com/RustyTavern/RustyTavern/issues/555)
+* **chat:** stopping an empty regenerate returns to the reply shown before ([#631](https://github.com/RustyTavern/RustyTavern/issues/631)) ([11ee4ce](https://github.com/RustyTavern/RustyTavern/commit/11ee4ce8a9c32aef9d0daf74fc9ede990677fb496c11b2813b80e10c8958ce83)), closes [#565](https://github.com/RustyTavern/RustyTavern/issues/565) [#187](https://github.com/RustyTavern/RustyTavern/issues/187)
+* **desktop:** keep the sign-in and stop crashing when the Servo window closes ([#594](https://github.com/RustyTavern/RustyTavern/issues/594)) ([f25fa35](https://github.com/RustyTavern/RustyTavern/commit/f25fa350b2e4017d06acd0f77b80458b2020c20ea07a74ebc5fbcdfe6a26550e)), closes [#572](https://github.com/RustyTavern/RustyTavern/issues/572) [#583](https://github.com/RustyTavern/RustyTavern/issues/583) [#583](https://github.com/RustyTavern/RustyTavern/issues/583)
+* **e2e:** stop summary catch-up test flaking ([#614](https://github.com/RustyTavern/RustyTavern/issues/614)) ([c80fd60](https://github.com/RustyTavern/RustyTavern/commit/c80fd605dc745c682ac9d26c006e76d6d8ed571c854869c9b930756efbcefc34)), closes [#613](https://github.com/RustyTavern/RustyTavern/issues/613)
+* **trash:** delete used records forever and keep the cleanup running ([#617](https://github.com/RustyTavern/RustyTavern/issues/617)) ([6f093fc](https://github.com/RustyTavern/RustyTavern/commit/6f093fc30b7c28a3cce09963a9c1c20377d30d5b043ec0cf0a64555b9e047cd3))
+* **web:** keep a pick list open when the page scrolls under it ([#587](https://github.com/RustyTavern/RustyTavern/issues/587)) ([9a50943](https://github.com/RustyTavern/RustyTavern/commit/9a509437c08c5a13714544d9650e4661005742709e52a667b90edf4ec42c17d6)), closes [#531](https://github.com/RustyTavern/RustyTavern/issues/531) [#531](https://github.com/RustyTavern/RustyTavern/issues/531)
+* **web:** keep new messages and other tabs' summaries when answers arrive late ([#626](https://github.com/RustyTavern/RustyTavern/issues/626)) ([49ad64f](https://github.com/RustyTavern/RustyTavern/commit/49ad64fb8b8a0badd3847b5658acd764e9b036424544bd8bd5c0f9425972bed9)), closes [#621](https://github.com/RustyTavern/RustyTavern/issues/621) [#622](https://github.com/RustyTavern/RustyTavern/issues/622) [#623](https://github.com/RustyTavern/RustyTavern/issues/623) [#624](https://github.com/RustyTavern/RustyTavern/issues/624) [#623](https://github.com/RustyTavern/RustyTavern/issues/623) [#624](https://github.com/RustyTavern/RustyTavern/issues/624) [#621](https://github.com/RustyTavern/RustyTavern/issues/621) [#623](https://github.com/RustyTavern/RustyTavern/issues/623) [#623](https://github.com/RustyTavern/RustyTavern/issues/623) [#622](https://github.com/RustyTavern/RustyTavern/issues/622) [#624](https://github.com/RustyTavern/RustyTavern/issues/624)
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

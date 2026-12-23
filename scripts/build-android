@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Builds the server (no desktop window) for Android. docs/android.md.
+#
+#   scripts/build-android [--app] [aarch64|x86_64] [cargo build flags]
+#
+# aarch64 (the default) is for phones, x86_64 for the emulator. --app builds
+# the library inside the app instead of the program (scripts/build-apk uses
+# it). Needs the Android NDK in ANDROID_NDK_HOME and web/dist built. The last
+# line printed is the path of what was built.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+package=(-p rt-server --no-default-features)
+output=rustytavern
+if [ "${1:-}" = --app ]; then
+  package=(-p rt-android)
+  output=librt_android.so
+  shift
+fi
+arch=aarch64
+case "${1:-}" in
+  aarch64 | x86_64) arch=$1; shift ;;
+esac
+# Android 9. Older phones are out of scope.
+api=28
+
+if [ ! -d "${ANDROID_NDK_HOME:-}" ]; then
+  echo "Set ANDROID_NDK_HOME to an Android NDK folder (r27 or newer): https://developer.android.com/ndk/downloads" >&2
+  exit 1
+fi
+if [ ! -f web/dist/index.html ]; then
+  echo "Build the web client first: npm --prefix web ci && npm --prefix web run build" >&2
+  exit 1
+fi
+bin=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)
+target=$arch-linux-android
+rustup target add "$target" >&2
+
+env_name=${arch}_linux_android
+export "CC_$env_name=$bin/$target$api-clang"
+export "CXX_$env_name=$bin/$target$api-clang++"
+export "AR_$env_name=$bin/llvm-ar"
+export "CARGO_TARGET_$(tr '[:lower:]' '[:upper:]' <<<"$env_name")_LINKER=$bin/$target$api-clang"
+# Phones with 16 KB memory pages (an option from Pixel 8 on) refuse binaries
+# laid out for 4 KB. NDK r28 does this by itself; r27 needs the flag.
+export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384"
+
+# Release only: an unoptimized build of gemm-f16 (the embedding model's math)
+# does not assemble for aarch64.
+cargo build "${package[@]}" --release --locked --target "$target" "$@" >&2
+echo "${CARGO_TARGET_DIR:-target}/$target/release/$output"

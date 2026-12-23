@@ -47,7 +47,7 @@
 </div>
 
 <style>
-  .lore { margin: 4px 0 8px; padding: 6px 8px; border-radius: 6px; background: var(--panel-2); font-style: normal; }
+  .lore { margin: 4px 0 8px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--panel-2); font-style: normal; }
   p { margin: 0; }
-  .small { font-size: 12px; }
+  .small { font-size: var(--text-sm); }
 </style>

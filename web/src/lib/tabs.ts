@@ -27,6 +27,7 @@ const SETTINGS_PAGES = new Set<TabTarget['kind']>([
   'admin',
   'devices',
   'copy',
+  'appearance',
 ]);
 
 /** Pages reached from the Settings page: they open beside the front tab and reuse the side pane. */

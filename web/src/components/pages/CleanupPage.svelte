@@ -299,12 +299,12 @@
 
 <style>
   .cleanup { padding: 16px; max-width: 820px; display: grid; gap: 12px; padding-bottom: calc(16px + var(--kb, 0px)); }
-  h1 { margin: 0; font-size: 22px; }
-  h2 { margin: 0; font-size: 15px; }
+  h1 { margin: 0; font-size: var(--text-4xl); }
+  h2 { margin: 0; font-size: var(--text-base); }
   p { margin: 0; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .grow { flex: 1; }
-  .small { font-size: 12px; }
+  .small { font-size: var(--text-sm); }
   .opt { display: flex; gap: 6px; align-items: center; }
   .opt input { width: 56px; }
   section { display: grid; gap: 4px; border-top: 1px solid var(--border); padding-top: 10px; }
@@ -314,7 +314,7 @@
   li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; min-height: 28px; }
   .link { background: none; border: none; padding: 0; color: var(--text); text-decoration: underline; text-decoration-color: var(--border); cursor: pointer; font: inherit; }
   .muted .link { color: inherit; }
-  .result { border: 1px solid var(--accent); border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; }
+  .result { border: 1px solid var(--accent); border-radius: var(--radius-md); padding: 8px 10px; display: grid; gap: 6px; }
   .result ul { padding-left: 16px; list-style: disc; }
   .footer { position: sticky; bottom: 0; background: var(--bg); padding: 10px 0; border-top: 1px solid var(--border); }
   .confirm { display: grid; gap: 8px; }

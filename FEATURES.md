@@ -278,6 +278,7 @@ TauriTavern keeps SillyTavern's frontend on a Rust backend. These ideas came fro
 | CHAT-20 | Paged, read-only history API and message search (with CJK fallback) for memory and extensions | P1 | M3 | TT |
 | CHAT-21 | Confirm or undo for edits in card and lore editors | P1 | M2 | TT issue #163 |
 | GEN-12 | Explicit backend abort on cancel (KoboldCpp keeps generating after a disconnect) | P0 | M1 | TT issue #265 |
+| GEN-13 | Model jobs that are not chat replies: with or without a chat, owned by a feature or an extension, kept until used (#566) | P1 | M4 | OWN |
 | PRM-15 | Request inspector: each prompt segment labeled with its source and token count, diff against the last request, secrets redacted | P1 | M2 | TT |
 | PRM-16 | Preset tool entries: declare tools, prefill a tool call, inject state as a tool result | P2 | M4 | TT |
 | PRM-17 | Fast token estimation cached per chat | P0 | M1 | TT |

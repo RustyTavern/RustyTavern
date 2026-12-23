@@ -49,7 +49,7 @@
 <style>
   .creator { display: flex; flex-direction: column; height: 100%; min-height: 0; }
   header { display: flex; gap: 4px 12px; align-items: center; flex-wrap: wrap; padding: 8px 10px; flex: none; }
-  h1 { margin: 0; font-size: 20px; overflow-wrap: anywhere; flex: 1; }
+  h1 { margin: 0; font-size: var(--text-3xl); overflow-wrap: anywhere; flex: 1; }
   .grid { flex: 1; min-height: 0; }
   .pad { padding: 16px; }
 </style>

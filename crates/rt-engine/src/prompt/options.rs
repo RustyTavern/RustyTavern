@@ -70,4 +70,34 @@ impl Limits {
             max_tokens,
         }
     }
+
+    /// Leaves room to write a revised message whole (AST-07): a quarter
+    /// more than the original's `tokens`, within half the context.
+    pub(super) fn fit_revision(&mut self, tokens: u64) {
+        self.max_tokens = self
+            .max_tokens
+            .max((tokens + tokens.div_ceil(4)).min(self.context_length / 2));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_revision_gets_room_for_the_whole_message() {
+        let fit = |tokens| {
+            let mut l = Limits {
+                model: None,
+                context_length: 4096,
+                max_tokens: 300,
+            };
+            l.fit_revision(tokens);
+            l.max_tokens
+        };
+        assert_eq!(fit(100), 300, "the setting is never lowered");
+        assert_eq!(fit(1000), 1250);
+        assert_eq!(fit(1001), 1252);
+        assert_eq!(fit(3000), 2048, "half the context at most");
+    }
 }

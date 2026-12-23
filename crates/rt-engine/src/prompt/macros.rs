@@ -22,7 +22,7 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
         v.and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default()
     };
-    let (uid, chat) = (cx.g.user_id, Scope::Chat(cx.g.chat_id));
+    let (uid, chat) = (cx.g.user_id, Scope::Chat(cx.chat_id));
     Ok(Loaded {
         vars: to_map(settings::value(c, uid, chat, "variables")?),
         globals: to_map(settings::value(c, uid, Scope::User, "global_variables")?),
@@ -41,7 +41,7 @@ pub(super) fn add(loaded: Loaded, cx: &PromptContext, input: &mut Input) {
                 .clamp(-16 * 60, 16 * 60),
         ),
         seed: (rand_percent() * 1e6) as u64 ^ cx.g.id as u64,
-        pick_seed: cx.g.chat_id as u64,
+        pick_seed: cx.chat_id as u64,
         vars: loaded.vars,
         globals: loaded.globals,
     };

@@ -1,0 +1,39 @@
+[package]
+name = "rt-android"
+description = "The server as a library inside the Android app (android/): start, stop and whether a reply is running."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rt-server = { path = "../rt-server", default-features = false }
+rt-store.workspace = true
+anyhow.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+rt-http.workspace = true
+jni = "0.22"
+
+[dev-dependencies]
+rt-gen = { workspace = true, features = ["fake"] }
+reqwest.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+
+# The workspace forbids unsafe code. Java finds the functions in `jni_api` by
+# name, and exporting a name is `unsafe(no_mangle)`, so this crate denies it
+# instead and allows it only there.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"

@@ -16,11 +16,13 @@ mod connections;
 mod copy;
 mod devices;
 mod endpoints;
+mod extensions;
 mod generation;
 mod library;
 mod settings;
 mod summary;
 mod sync;
+mod themes;
 mod trash;
 
 use serde::{Deserialize, Serialize};
@@ -35,12 +37,14 @@ pub use connections::*;
 pub use copy::*;
 pub use devices::*;
 pub use endpoints::*;
+pub use extensions::*;
 pub use generation::*;
 pub use library::*;
 pub use rt_core::error_code::ErrorCode;
 pub use settings::*;
 pub use summary::*;
 pub use sync::*;
+pub use themes::*;
 pub use trash::*;
 
 /// Whether a failed request may have changed anything.
@@ -89,11 +93,13 @@ pub(crate) fn all_decls(cfg: &ts_rs::Config) -> Vec<String> {
         copy::decls(cfg),
         devices::decls(cfg),
         endpoints::decls(cfg),
+        extensions::decls(cfg),
         generation::decls(cfg),
         library::decls(cfg),
         settings::decls(cfg),
         summary::decls(cfg),
         sync::decls(cfg),
+        themes::decls(cfg),
         trash::decls(cfg),
     ]
     .concat()

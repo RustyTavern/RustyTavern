@@ -1,13 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
   import Select from '../ui/Select.svelte';
-  import { tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
-  import { http } from '../../lib/api/http';
-  import type { GenerateKind, Message } from '../../lib/api/types';
+  import { ApiError, http } from '../../lib/api/http';
+  import type { Generation, Message } from '../../lib/api/types';
   import { chatState, textOf } from '../../lib/chat/chat.svelte';
+  import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
   import { execute, matchPersona, type CommandHost } from '../../lib/chat/commands';
-  import { queue } from '../../lib/chat/generation.svelte';
+  import { progressText, queue, type ReplyKind } from '../../lib/chat/generation.svelte';
   import type { Button } from '../../lib/chat/quickReplies';
   import { ChatQuickReplies } from '../../lib/chat/quickReplies.svelte';
   import { search } from '../../lib/chat/search.svelte';
@@ -15,6 +16,7 @@
   import VirtualList from '../ui/VirtualList.svelte';
   import CommandHelp from './CommandHelp.svelte';
   import Composer from './Composer.svelte';
+  import GuideBar from './GuideBar.svelte';
   import MessageImages from './MessageImages.svelte';
   import MessageBody from './MessageBody.svelte';
   import MessageRow from './MessageRow.svelte';
@@ -103,22 +105,87 @@
     }
   });
 
-  type Kind = Exclude<GenerateKind, 'summary'>;
-  /** The last reply asked for here, to try again on the default connection. */
-  let lastAsk = $state<{ kind: Kind; target?: number; prompt?: string } | null>(null);
+  // ---- an instruction for the next reply (AST-01) --------------------------
 
-  /** Asks for a reply. Buttons and slash commands both come through here. */
-  async function request(kind: Kind, target?: number, prompt?: string, connectionId?: number) {
-    chat.genError = null;
-    chat.failedGen = null;
-    lastAsk = { kind, target, prompt };
-    await queue.generate(chat.id, kind, target, prompt, connectionId);
-    if (kind !== 'impersonate') list?.scrollToBottom();
+  /** What the next reply asked for here should do. Kept here so it outlives the bar while a message is edited. */
+  let guide = $state('');
+  let guiding = $state(false);
+  const guideKey = $derived(`guide:${id}`);
+
+  onMount(async () => {
+    const saved = await loadDraft(guideKey);
+    if (saved && !guide) {
+      guide = saved;
+      guiding = true;
+    }
+  });
+
+  function stopGuiding() {
+    guide = '';
+    guiding = false;
+    clearDraft(guideKey);
   }
 
-  async function ask(kind: Kind, target?: number, prompt?: string, connectionId?: number) {
+  /** The last reply asked for here, to try again on the default connection. */
+  let lastAsk = $state<{ kind: ReplyKind; target?: number; prompt?: string; instruction: string; reviseRev?: number } | null>(null);
+
+  /** Asks for a reply. Buttons and slash commands both come through here.
+   *  The instruction bar's text goes along unless `instruction` is given; pass '' for none. */
+  async function request(kind: ReplyKind, target?: number, prompt?: string, connectionId?: number, instruction = guide.trim(), reviseRev?: number) {
+    chat.genError = null;
+    chat.failedGen = null;
+    lastAsk = { kind, target, prompt, instruction, reviseRev };
+    // Writing an earlier reply again happens where the user is reading.
+    const earlier = kind === 'swipe' && target !== undefined && target !== lastId;
+    await queue.generate(chat.id, kind, target, prompt, connectionId, instruction, reviseRev);
+    // Used up only once the server has it, and only if it was not rewritten meanwhile.
+    if (instruction && guide.trim() === instruction) stopGuiding();
+    if (kind !== 'impersonate' && !earlier) list?.scrollToBottom();
+  }
+
+  /** Asks for the shown reply again with a change (AST-07). */
+  async function revise(m: Message, instruction: string, connectionId?: number) {
     try {
-      await request(kind, target, prompt, connectionId);
+      await request('swipe', m.id, undefined, connectionId, instruction, m.rev);
+    } catch (e) {
+      // Changed on another device: show that version, so what gets revised next is what is read.
+      if (e instanceof ApiError && e.code === 'conflict' && e.current) {
+        chat.replaceMessage(e.current as Message);
+        throw new Error(t('chat.revise.changed'));
+      }
+      throw e;
+    }
+  }
+
+  async function tryRevise(m: Message, instruction: string, connectionId?: number): Promise<boolean> {
+    try {
+      await revise(m, instruction, connectionId);
+      return true;
+    } catch (e) {
+      chat.genError = errText(e);
+      void connectionInfo.load(chat.id);
+      return false;
+    }
+  }
+
+  /** Revises the original again: the failed attempt left its own swipe on top. */
+  async function retryRevision(g: Generation, connectionId: number) {
+    const find = () => chat.messages.find((m) => m.id === g.message_id);
+    let m = find();
+    // Removing a swipe renumbers the rest, so the original's number may be
+    // another's by now. Then the one shown is revised.
+    const original = m && m.swipe_count === (g.swipe_index ?? -1) + 1 ? g.revised_swipe : null;
+    if (m && original !== null && m.active_swipe !== original) {
+      await chat.selectSwipe(m, original);
+      m = find();
+      if (m?.active_swipe !== original) return;
+    }
+    if (m) await tryRevise(m, g.instruction ?? '', connectionId);
+  }
+
+  async function ask(kind: ReplyKind, target?: number, prompt?: string, connectionId?: number, instruction?: string, reviseRev?: number) {
+    try {
+      await request(kind, target, prompt, connectionId, instruction, reviseRev);
     } catch (e) {
       chat.genError = errText(e);
       void connectionInfo.load(chat.id);
@@ -132,12 +199,14 @@
   function retryOnDefault() {
     if (!fallback) return;
     const g = chat.failedGen;
-    if (g && g.message_id !== null) {
-      void ask(g.kind === 'continue' ? 'continue' : 'swipe', g.message_id, undefined, fallback.id);
-    } else if (g && g.kind !== 'summary') {
-      void ask(g.kind, undefined, undefined, fallback.id);
+    if (g && g.message_id !== null && g.revised_swipe !== null) {
+      void retryRevision(g, fallback.id);
+    } else if (g && g.message_id !== null) {
+      void ask(g.kind === 'continue' ? 'continue' : 'swipe', g.message_id, undefined, fallback.id, g.instruction ?? '');
+    } else if (g) {
+      void ask(g.kind, undefined, undefined, fallback.id, g.instruction ?? '');
     } else if (lastAsk) {
-      void ask(lastAsk.kind, lastAsk.target, lastAsk.prompt, fallback.id);
+      void ask(lastAsk.kind, lastAsk.target, lastAsk.prompt, fallback.id, lastAsk.instruction, lastAsk.reviseRev);
     }
   }
 
@@ -169,6 +238,11 @@
     }, 2500);
   }
 
+  /** A finished reply, or a greeting with alternates the narrator tells. */
+  function hasSwipes(m: Message): boolean {
+    return (m.author_kind === 'character' || m.swipe_count > 1) && m.status !== 'streaming' && m.status !== 'queued';
+  }
+
   /** Arrow keys in the empty message box (UI-08), as in SillyTavern. */
   function arrow(k: 'up' | 'left' | 'right'): boolean {
     const msgs = chat.messages;
@@ -179,11 +253,12 @@
       return true;
     }
     const last = msgs[msgs.length - 1];
-    if (!last || last.author_kind !== 'character' || last.status === 'streaming' || last.status === 'queued') return false;
+    if (!last || !hasSwipes(last)) return false;
     if (k === 'left') {
       if (last.active_swipe === 0) return false;
       void chat.selectSwipe(last, last.active_swipe - 1);
     } else if (last.active_swipe + 1 >= last.swipe_count) {
+      if (last.author_kind !== 'character') return false;
       void ask('swipe', last.id);
     } else {
       void chat.selectSwipe(last, last.active_swipe + 1);
@@ -282,13 +357,14 @@
   // Each command calls what its button calls. Nothing here changes state
   // any other way.
   const host: CommandHost = {
-    generate: (kind) => request(kind),
+    generate: (kind, instruction) => request(kind, undefined, undefined, undefined, instruction),
     regenerate: () => request('swipe', lastReply().id),
+    revise: (instruction) => revise(lastReply(), instruction),
     async swipe(to) {
-      const last = lastReply();
-      if (to === 'new') return request('swipe', last.id);
+      const last = chat.messages[chat.messages.length - 1];
+      if (to === 'new' || !last || !hasSwipes(last)) return request('swipe', lastReply().id);
       if (to === 'next') {
-        if (last.active_swipe + 1 >= last.swipe_count) return request('swipe', last.id);
+        if (last.active_swipe + 1 >= last.swipe_count) return request('swipe', lastReply().id);
         return chat.selectSwipe(last, last.active_swipe + 1);
       }
       const index = to === 'left' ? last.active_swipe - 1 : to.index;
@@ -398,6 +474,7 @@
             editing={editingId === m.id}
             onedit={(on) => (editingId = on ? m.id : null)}
             onnewswipe={() => ask('swipe', m.id)}
+            onrevise={(instruction) => tryRevise(m, instruction)}
             selecting={picked !== null}
             selected={picked?.has(m.id) ?? false}
             onselect={(extend) => pick(m.id, extend)}
@@ -420,7 +497,13 @@
               {/if}
             </div>
           {/each}
-          <TypingIndicator names={chat.typing} />
+          {#if gen?.progress}
+            {const at = $derived(progressText(gen.progress))}
+            <!-- Only the place is announced; the time changes too often. -->
+            <div class="queued muted"><span role="status">{at.place}</span> {at.time ?? ''}</div>
+          {:else}
+            <TypingIndicator names={chat.typing} />
+          {/if}
           {#if gen && gen.status === 'queued'}
             <div class="queued muted">
               {queue.ahead(gen) === 0 ? t('chat.view.starting') : t('chat.view.waiting', { count: queue.ahead(gen) })}
@@ -488,7 +571,17 @@
       {#if replyButtons.length > 0}
         <QuickReplyBar buttons={replyButtons} onrun={(b) => void quickReply(b)} onedit={() => (editingReplies = true)} />
       {/if}
-      <Composer bind:this={composer} chatId={id} draftKey={`chat:${id}`} onsend={send} onadd={add} ongenerate={(k) => ask(k)} onstop={stop} oninspect={() => (inspecting = true)} oncommand={command} onquickreplies={() => (editingReplies = true)} busy={!!gen} onarrow={arrow} {blindModel} />
+      {#if guiding}
+        <GuideBar
+          bind:value={guide}
+          busy={!!gen}
+          oninput={(v) => saveDraft(guideKey, v)}
+          onenter={() => composer?.submit()}
+          onimpersonate={() => ask('impersonate')}
+          onclose={stopGuiding}
+        />
+      {/if}
+      <Composer bind:this={composer} chatId={id} draftKey={`chat:${id}`} onsend={send} onadd={add} ongenerate={(k) => ask(k)} onstop={stop} onguide={() => (guiding = true)} oninspect={() => (inspecting = true)} oncommand={command} onquickreplies={() => (editingReplies = true)} busy={!!gen} onarrow={arrow} {blindModel} />
     </div>
   {/if}
 
@@ -505,7 +598,7 @@
   {/if}
 
   {#if inspecting}
-    <PromptInspector chatId={id} onclose={() => (inspecting = false)} onsend={(k, p) => ((inspecting = false), ask(k, undefined, p))} />
+    <PromptInspector chatId={id} instruction={guide.trim()} onclose={() => (inspecting = false)} onsend={(k, p) => ((inspecting = false), ask(k, undefined, p))} />
   {/if}
 
   {#if conflict}
@@ -531,31 +624,31 @@
 
 <style>
   .chat { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; padding-bottom: var(--kb); }
-  .drop-hint { position: absolute; inset: 8px; z-index: 20; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: var(--radius); background: rgb(0 0 0 / 0.35); color: var(--text); font-weight: 600; pointer-events: none; }
+  .drop-hint { position: absolute; inset: 8px; z-index: 20; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: var(--radius); background: var(--scrim); color: var(--on-scrim); font-weight: 600; pointer-events: none; }
   .list { position: relative; flex: 1; min-height: 0; }
   .pad { padding: 16px; }
-  .banner { padding: 6px 12px; font-size: 13px; background: #3a1d24; }
-  .pending { padding: 10px 14px 10px 60px; background: var(--user-bg); opacity: 0.75; font-size: var(--chat-font-size); }
-  .small { font-size: 12px; margin-top: 4px; }
-  .queued { display: flex; gap: 8px; align-items: center; padding: 6px 16px; font-size: 13px; }
-  .gen-error { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 14px; font-size: 13px; }
-  .interrupted { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 14px; color: var(--quote); font-size: 13px; }
-  .older { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); font-size: 12px; background: var(--panel); padding: 2px 10px; border-radius: 10px; }
-  .jump { position: absolute; right: 14px; bottom: 12px; border-radius: 50%; width: 40px; height: 40px; padding: 0; box-shadow: 0 2px 10px rgb(0 0 0 / 0.4); }
-  .bar { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-bottom: 1px solid var(--border); font-size: 13px; flex: none; }
+  .banner { padding: 6px 12px; font-size: var(--text-md); background: var(--danger-bg); }
+  .pending { padding: 10px 14px 10px 60px; background: var(--user-bg); opacity: 0.75; font-family: var(--chat-font); font-size: var(--chat-font-size); }
+  .small { font-size: var(--text-sm); margin-top: 4px; }
+  .queued { display: flex; gap: 8px; align-items: center; padding: 6px 16px; font-size: var(--text-md); }
+  .gen-error { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 14px; font-size: var(--text-md); }
+  .interrupted { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 14px; color: var(--quote); font-size: var(--text-md); }
+  .older { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); font-size: var(--text-sm); background: var(--panel); padding: 2px 10px; border-radius: var(--radius); }
+  .jump { position: absolute; right: 14px; bottom: 12px; border-radius: 50%; width: 40px; height: 40px; padding: 0; box-shadow: 0 2px 10px var(--shadow); }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-bottom: 1px solid var(--border); font-size: var(--text-md); flex: none; }
   .bar .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-  .speakers { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 6px 8px 0; font-size: 13px; border-top: 1px solid var(--border); background: var(--bg-2); }
+  .speakers { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 6px 8px 0; font-size: var(--text-md); border-top: 1px solid var(--border); background: var(--bg-2); }
   .speakers .spacer { flex: 1; }
-  .chip { border-radius: 14px; padding: 2px 10px; font-size: 13px; }
-  .select-bar { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px calc(8px + var(--safe-b)); border-top: 1px solid var(--border); background: var(--bg-2); font-size: 14px; }
+  .chip { border-radius: var(--radius-lg); padding: 2px 10px; font-size: var(--text-md); }
+  .select-bar { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px calc(8px + var(--safe-b)); border-top: 1px solid var(--border); background: var(--bg-2); font-size: var(--text-lg); }
   .select-bar .spacer { flex: 1; }
   .composer-wrap { flex: none; padding-bottom: var(--safe-b); }
   :global(.kb-open) .composer-wrap { padding-bottom: 0; }
-  .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 30; padding: 12px; }
+  .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; padding: 12px; }
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; width: min(640px, 100%); max-height: 90%; overflow-y: auto; }
-  .dialog h2 { margin: 0 0 6px; font-size: 18px; }
-  .dialog h3 { margin: 12px 0 4px; font-size: 14px; color: var(--muted); }
-  .cmp { background: var(--bg-2); border-radius: 8px; padding: 8px; max-height: 30vh; overflow-y: auto; }
+  .dialog h2 { margin: 0 0 6px; font-size: var(--text-2xl); }
+  .dialog h3 { margin: 12px 0 4px; font-size: var(--text-lg); color: var(--muted); }
+  .cmp { background: var(--bg-2); border-radius: var(--radius-md); padding: 8px; max-height: 30vh; overflow-y: auto; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; justify-content: flex-end; }
   .flash { animation: flash 2.5s ease-out; }
   @keyframes flash { 0%, 40% { background: color-mix(in srgb, var(--accent) 22%, transparent); } 100% { background: transparent; } }

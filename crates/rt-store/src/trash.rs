@@ -5,6 +5,7 @@
 //! empties the trash. A record still used by something outside the trash
 //! (a character with chats) is never purged.
 
+use rt_core::settings::Scope;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -30,13 +31,15 @@ pub enum Kind {
     Persona,
     Preset,
     Connection,
+    /// Everything one extension stored for the user.
+    ExtensionData,
     ChatFolder,
     ChatCollection,
     CharacterCollection,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 12] = [
+    pub const ALL: [Kind; 13] = [
         Kind::Chat,
         Kind::Group,
         Kind::Character,
@@ -46,6 +49,7 @@ impl Kind {
         Kind::Persona,
         Kind::Preset,
         Kind::Connection,
+        Kind::ExtensionData,
         Kind::ChatFolder,
         Kind::ChatCollection,
         Kind::CharacterCollection,
@@ -62,6 +66,7 @@ impl Kind {
             Kind::Persona => "personas",
             Kind::Preset => "presets",
             Kind::Connection => "connections",
+            Kind::ExtensionData => "ext_spaces",
             Kind::ChatFolder => "chat_folders",
             Kind::ChatCollection => "chat_collections",
             Kind::CharacterCollection => "character_collections",
@@ -74,6 +79,7 @@ impl Kind {
             Kind::Character => {
                 "(SELECT name FROM card_versions v WHERE v.id = t.current_version_id)"
             }
+            Kind::ExtensionData => "t.extension",
             // The book tells entries with the same title apart.
             Kind::LoreEntry => {
                 "t.name || ' (' || (SELECT name FROM lorebooks b WHERE b.id = t.lorebook_id) || ')'"
@@ -94,6 +100,7 @@ impl Kind {
             Kind::Persona => "persona",
             Kind::Preset => "preset",
             Kind::Connection => "connection",
+            Kind::ExtensionData => "extension_data",
             Kind::ChatFolder => "chat_folder",
             Kind::ChatCollection => "chat_collection",
             Kind::CharacterCollection => "character_collection",
@@ -111,6 +118,7 @@ impl Kind {
             Kind::Persona => "Persona",
             Kind::Preset => "Preset",
             Kind::Connection => "Connection",
+            Kind::ExtensionData => "Extension data",
             Kind::ChatFolder => "Chat folder",
             Kind::ChatCollection => "Chat collection",
             Kind::CharacterCollection => "Character collection",
@@ -188,6 +196,9 @@ pub fn restore(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<i
     if deleted_at.is_none() {
         return Ok(rev);
     }
+    if kind == Kind::ExtensionData {
+        crate::ext_storage::before_restore(conn, user_id, id)?;
+    }
     if kind == Kind::LoreEntry {
         // The entry goes back into its book's document and the row goes.
         let revs = crate::lore_entries::restore(conn, user_id, &[id])?;
@@ -229,13 +240,16 @@ fn in_use(conn: &Connection, kind: Kind, id: i64) -> Result<bool> {
         // A reply is still being written into it; the next pass gets it.
         Kind::Chat => {
             "SELECT EXISTS (SELECT 1 FROM generations
-                            WHERE chat_id = ?1 AND status IN ('queued', 'running'))"
+                            WHERE chat_id = ?1 AND status IN ('queued', 'running', 'waiting'))"
         }
         // Chats in the trash still count: restoring one must find its
         // characters and group. An author is a member too, but a message
         // must never lose its author, so that is checked on its own.
         Kind::Character => {
-            "SELECT EXISTS (SELECT 1 FROM chat_members WHERE character_id = ?1)
+            "SELECT EXISTS (SELECT 1 FROM generations
+                            WHERE kind = 'text' AND status IN ('queued', 'running', 'waiting')
+                              AND json_extract(detail, '$.character_id') = ?1)
+                 OR EXISTS (SELECT 1 FROM chat_members WHERE character_id = ?1)
                  OR EXISTS (SELECT 1 FROM messages WHERE author_id = ?1)
                  OR EXISTS (SELECT 1 FROM message_presence WHERE character_id = ?1)"
         }
@@ -272,6 +286,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
         Kind::Chat => {
             crate::memory::purge_chat(conn, id)?;
             crate::presence::purge_chat(conn, id)?;
+            crate::conversation::removed_swipes::purge_chat(conn, id)?;
             crate::chat_shelves::purge_chat(conn, id)?;
             conn.execute(
                 "DELETE FROM generation_requests WHERE chat_id = ?1",
@@ -303,6 +318,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
             conn.execute("DELETE FROM chat_members WHERE chat_id = ?1", params![id])?;
         }
         Kind::Character => {
+            crate::generations::purge_character(conn, id)?;
             crate::character_shelves::purge_character(conn, id)?;
             conn.execute(
                 "DELETE FROM character_tags WHERE character_id = ?1",
@@ -346,6 +362,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
                 params![id],
             )?;
         }
+        Kind::ExtensionData => crate::ext_storage::purge_rows(conn, id)?,
         Kind::ChatFolder => {
             crate::chat_shelves::purge_shelf(conn, ShelfKind::Folder, id)?;
         }
@@ -370,6 +387,12 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
             "DELETE FROM settings WHERE user_id = ?1 AND scope = ?2",
             params![user_id, format!("{scope}:{id}")],
         )?;
+    }
+    if kind == Kind::Character {
+        // SQLite may give the id to a new character, which must not start
+        // with this one's dialogue color.
+        let key = format!("{}{id}", crate::settings::DIALOGUE_COLOR_PREFIX);
+        crate::settings::forget(conn, user_id, Scope::User, &key)?;
     }
     // Forget the import record too, so purging is final: a later import of
     // the same source creates a new record the user can delete again.
@@ -397,6 +420,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
 /// users whose trash changed and how many records went.
 pub fn purge_expired(conn: &Connection, retention_secs: i64) -> Result<(Vec<i64>, usize)> {
     let cutoff = now_secs() - retention_secs;
+    crate::conversation::removed_swipes::purge_expired(conn, cutoff)?;
     let mut users = Vec::new();
     let mut purged = 0;
     for kind in Kind::ALL {

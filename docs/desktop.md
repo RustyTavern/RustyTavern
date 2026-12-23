@@ -7,9 +7,13 @@ Running `rustytavern` starts the server and opens a desktop window onto it. The 
 | Engine | What draws the window | When it is used |
 |---|---|---|
 | Servo | `rustytavern-servo`, a separate program shipped next to `rustytavern` | Default whenever that program is installed (release builds) |
-| System webview | WebView2 (Windows), WKWebView (macOS), WebKitGTK (Linux), built into `rustytavern` | When Servo is not installed (dev builds), when picked with `--webview=system`, or automatically when Servo cannot start |
+| System webview | WebView2 (Windows), WKWebView (macOS), WebKitGTK (Linux), built into `rustytavern` | When Servo is not installed (dev builds), when picked, or automatically when Servo cannot start |
 
-Pick one with `--webview=servo|system` or the `RUSTYTAVERN_WEBVIEW` environment variable. If Servo fails to start, or stops within 30 seconds of starting, the window switches to the system webview and says why.
+Pick one in Settings, under Desktop window. The choice shows only inside the window, to an admin, and is used from the next start: quit from the tray icon and start again. It belongs to the computer running RustyTavern, not to an account.
+
+`--webview=servo|system` wins over the `RUSTYTAVERN_WEBVIEW` environment variable, and both win over the setting; the Settings page says so when one is in use. Choosing Servo in Settings on a copy without it opens the system webview, while `--webview=servo` stops with an error.
+
+If Servo fails to start, or stops within 30 seconds of starting, the window switches to the system webview and says why. The setting is kept, so the next start tries Servo again.
 
 **Why Servo is a separate program.** Servo links its own, older SQLite, and Cargo allows only one SQLite per program, so Servo cannot be built into the server binary. Running it as its own process has two side benefits: a Servo crash never takes the server down, and Servo upgrades never have to agree with the server's dependency versions. `rustytavern` starts it, talks to it over standard input and output (`crates/rt-servo-host/src/main.rs` describes the protocol), and it quits when its standard input closes, so it never outlives the server.
 
@@ -50,4 +54,5 @@ cd crates/rt-servo-host && xvfb-run -a cargo test --locked --target-dir ../../ta
 ## Known limits
 
 - `window.prompt()` returns `null` in the Servo window. `alert()` and `confirm()` use native message boxes, and file inputs use the native file picker.
+- Files dropped on the Servo window are read by the window program and handed to the page (`crates/rt-servo-host/src/drop.rs`), up to 256 MB per drop. Only Windows says where they were dropped. On macOS and Linux they go to the focused pane, or to the middle of the window. The "Drop images" hint does not show while dragging. On Linux this needs an X11 session: the window library (winit 0.30) has no file drops on Wayland.
 - Only Windows has been run so far. The release workflow builds macOS and Linux; they need a manual check before each release.

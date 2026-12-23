@@ -61,6 +61,8 @@ pub enum TabTarget {
     Devices,
     /// Copy characters and chats to another server.
     Copy,
+    /// Theme, fonts and custom CSS.
+    Appearance,
 }
 
 impl TabTarget {
@@ -79,6 +81,7 @@ impl TabTarget {
                 | TabTarget::Regex
                 | TabTarget::Search
                 | TabTarget::Cleanup
+                | TabTarget::Appearance
                 | TabTarget::Admin
                 | TabTarget::Devices
                 | TabTarget::Copy
@@ -111,6 +114,7 @@ impl TabTarget {
             TabTarget::Admin => "admin".into(),
             TabTarget::Devices => "devices".into(),
             TabTarget::Copy => "copy".into(),
+            TabTarget::Appearance => "appearance".into(),
         }
     }
 }

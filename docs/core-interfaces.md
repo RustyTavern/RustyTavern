@@ -46,7 +46,7 @@ pub trait Host: Send + Sync + 'static {
 
 ## 2. Jobs
 
-A job is one row in `generations`. #566 rebuilds that table **once**, and no other 0.3 issue rebuilds it:
+A job is one row in `generations`. #566 rebuilt that table **once** (`rt-store/migrations/*_text_jobs.sql`), and no other 0.3 issue rebuilds it:
 
 | Column | Change |
 |---|---|
@@ -71,10 +71,13 @@ The existing `summary_*`, `draft` and `auto_finish` columns stay.
 
 Card review (#75), the card creator (#409), quiet prompts (#126) and SDK model calls (#120) are all kind `text` with a different `owner`. None adds a kind.
 
-**Text job request:** `{ op_id, chat_id?, connection_id?, context: "none" | "chat", messages: [{ role, content }], max_tokens?, samplers?, label, background }`. With `context: "chat"` the chat's normal prompt is built first and `messages` follow it. There is no general endpoint: a core feature queues from its own route, an extension through `/api/ext/{id}/generate`, which checks its grant.
+Card review (LIB-17) keeps its state in `detail`: `{ character_id, missing, accepted, dismissed }`. `Generation.character_id` is read from it.
+
+**Text job request:** `{ op_id, chat_id?, connection_id?, context: "none" | "chat", messages: [{ role, content }], max_tokens?, samplers?, label, background }`. With `context: "chat"` the chat's normal prompt is built first and `messages` follow it. The `messages` are sent as written, without macros. There is no general endpoint: a core feature queues from its own route with `generate::queue_text`, an extension through `/api/ext/{id}/generate`, which checks its grant.
 
 - Priority: replies 0, a text job someone is waiting for -1, background -10 (core rule 11).
 - Reading: `GET /api/generations/{id}` as today, for the owner's user only. `POST /api/generations/{id}/used` with an `op_id` marks it used.
+- After a restart a running text job is `interrupted` and keeps its partial text; whoever asked decides whether to ask again.
 - Cleanup: a used result goes after one day, an unused one after 30 days.
 
 **What a request keeps.** The `request` JSON is written when the job is queued and never changes, so a job survives a restart and later edits. Its top-level keys: `settings`, `connection`, `prompt` (edited in the inspector), `speaker`, `instruction` (#97), `revise` (#187, `{ swipe_index, text }`), `shown_swipe` (#565), `text` (#566) and `summary_*`. Each issue adds its own key; none needs a migration.
@@ -146,8 +149,12 @@ pub trait Tools: Send + Sync + 'static {
 `GET /api/chats/{id}/history?from=<message id>&dir=before|after&limit=<1..200>&head=<message id>&trashed=<bool>` returns `{ messages, next, prev, rev }`.
 
 - Without `head` it reads the shown branch. `from` is left out of the page, so pages never overlap.
+- Messages are oldest first in both directions. `prev` is the `from` for older messages (`dir=before`) and `next` the one for newer messages (`dir=after`); each is null when there are none.
+- A `from` that was trashed since still works. One that is not on the branch is a 400.
 - `rev` is the chat's revision. If it changed between two pages, the caller starts again or reads the event log.
-- `rt-store` does it with `conversation::page`, which walks from `from` and never loads the whole chat. Extensions and `st-compat` read chats only this way.
+- `rt-store` does it with `conversation::page`, which walks only the ids of the branch and loads one page of messages. Extensions and `st-compat` read chats only this way.
+- `GET /api/search/messages` finds messages. Words come from the full-text index; Chinese, Japanese and Korean words of any length are looked for in the text itself.
+- Both are described in `GET /api/openapi.json`.
 
 ## 7. The message row (#10, #187, #192, then #122, #126)
 

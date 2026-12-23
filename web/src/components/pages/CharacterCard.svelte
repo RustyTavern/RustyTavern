@@ -140,22 +140,22 @@
 </div>
 
 <style>
-  .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 30; padding: 12px; }
+  .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; padding: 12px; }
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(640px, 100%); max-height: 90%; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-content: start; }
   .head { display: flex; gap: 14px; flex-wrap: wrap; }
-  .head img { width: 160px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 10px; }
+  .head img { width: 160px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: var(--radius); }
   .info { flex: 1; min-width: 200px; display: grid; gap: 6px; align-content: start; }
-  h2 { margin: 0; font-size: 20px; }
-  h3 { margin: 0; font-size: 14px; }
-  .small { font-size: 12px; }
-  .by { justify-self: start; background: none; border: none; padding: 0; min-height: 28px; font-size: 12px; color: var(--accent); text-align: left; overflow-wrap: anywhere; }
-  .note { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; max-height: 20vh; overflow-y: auto; }
+  h2 { margin: 0; font-size: var(--text-3xl); }
+  h3 { margin: 0; font-size: var(--text-lg); }
+  .small { font-size: var(--text-sm); }
+  .by { justify-self: start; background: none; border: none; padding: 0; min-height: 28px; font-size: var(--text-sm); color: var(--accent); text-align: left; overflow-wrap: anywhere; }
+  .note { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-md); max-height: 20vh; overflow-y: auto; }
   .tags { display: flex; gap: 4px; flex-wrap: wrap; }
-  .chip { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--chip, var(--border)); }
+  .chip { font-size: var(--text-xs); padding: 1px 7px; border-radius: var(--radius); border: 1px solid var(--chip, var(--border)); }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
   .find { display: flex; gap: 6px; }
   .find input { flex: 1; min-width: 0; }
   .chat { padding-bottom: 4px; }
-  .chat button { width: 100%; height: 50px; display: grid; align-content: center; text-align: left; gap: 2px; background: var(--bg-2); border: none; border-radius: 8px; padding: 6px 10px; }
+  .chat button { width: 100%; height: 50px; display: grid; align-content: center; text-align: left; gap: 2px; background: var(--bg-2); border: none; border-radius: var(--radius-md); padding: 6px 10px; }
   .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

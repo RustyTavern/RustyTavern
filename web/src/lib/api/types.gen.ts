@@ -4,7 +4,7 @@
 
 export type Scope = string;
 
-export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "copy_code_invalid" | "copy_unreachable" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "unavailable";
+export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "copy_code_invalid" | "copy_unreachable" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "storage_full" | "unavailable";
 
 export type Outcome = "not_applied" | "may_have_run";
 
@@ -144,7 +144,46 @@ lore_count?: number,
  * Earlier versions of the active swipe kept by edits. Absent when it
  * was never edited.
  */
-version_count?: number, };
+version_count?: number, 
+/**
+ * In the trash. Absent for live messages.
+ */
+trashed?: boolean, };
+
+export type HistoryPage = { messages: Array<Message>, 
+/**
+ * Older messages exist: ask with `dir=before` and this `from`.
+ */
+prev: number | null, 
+/**
+ * Newer messages exist: ask with `dir=after` and this `from`.
+ */
+next: number | null, 
+/**
+ * The chat's revision. It differs between two pages when the chat
+ * changed in between.
+ */
+rev: number, };
+
+export type SearchHit = { chat_id: number, chat_title: string, message_id: number, swipe_index: number, 
+/**
+ * Whether this swipe is the one shown.
+ */
+active: boolean, author_kind: AuthorKind, author_name: string, created_at: number, snippet: string, 
+/**
+ * Whether the message is in the trash.
+ */
+trashed: boolean, 
+/**
+ * How close in meaning, 0 to 1. Only for a search by meaning.
+ */
+score?: number, };
+
+export type SearchPage = { results: Array<SearchHit>, 
+/**
+ * The `offset` of the next page. `null` when this is the last one.
+ */
+next_offset: number | null, };
 
 export type ChatView = { id: number, kind: ChatKind, group_id: number | null, title: string, rev: number, head_message_id: number | null, created_at: number, updated_at: number, members: Array<Member>, messages: Array<Message>, 
 /**
@@ -198,11 +237,41 @@ export type SwipeOp = { op_id: string, base_rev: number, index: number, };
 
 export type AddSwipe = { op_id: string, text: string, };
 
+export type SwipesRemoved = { chat_rev: number, message: Message, removed: Array<number>, };
+
+export type RestoreSwipes = { op_id: string, base_rev: number, ids: Array<number>, };
+
+export type SwipeItem = { index: number, 
+/**
+ * The start of its text.
+ */
+preview: string, 
+/**
+ * The text goes on after the preview.
+ */
+truncated: boolean, images: number, };
+
+export type RemovedSwipe = { id: number, preview: string, removed_at: number, };
+
+export type SwipeList = { rev: number, active: number, swipes: Array<SwipeItem>, removed: Array<RemovedSwipe>, };
+
 export type ChatChange = { "op": "created", from_chat?: number, } | { "op": "renamed", title: string, } | { "op": "message_added", message: Message, } | { "op": "message_changed", message: Message, } | { "op": "messages_deleted", ids: Array<number>, } | { "op": "messages_restored", ids: Array<number>, } | { "op": "head_moved" } | { "op": "members_changed", members: Array<Member>, };
 
 export type ChatEventPayload = { chat_id: number, head: number | null, } & ({ "op": "created", from_chat?: number, } | { "op": "renamed", title: string, } | { "op": "message_added", message: Message, } | { "op": "message_changed", message: Message, } | { "op": "messages_deleted", ids: Array<number>, } | { "op": "messages_restored", ids: Array<number>, } | { "op": "head_moved" } | { "op": "members_changed", members: Array<Member>, });
 
-export type CreateGroup = { op_id: string, character_ids: Array<number>, title?: string, };
+export type GroupGreeting = { "mode": "every" } | { "mode": "member", character_id: number, } | { "mode": "written", texts: Array<string>, };
+
+export type CreateGroup = { op_id: string, character_ids: Array<number>, title?: string, 
+/**
+ * How the chat opens; every member greets by default.
+ */
+greeting?: GroupGreeting, };
+
+export type SetGroupGreeting = { op_id: string, 
+/**
+ * The chat's revision.
+ */
+base_rev: number, greeting: GroupGreeting, };
 
 export type MemberOp = { op_id: string, 
 /**
@@ -237,7 +306,9 @@ drop_folder: string | null, };
 
 export type InboxToken = { token: string, };
 
-export type BackendKind = "koboldcpp" | "ollama" | "llamacpp" | "openai" | "openai_chat" | "anthropic" | "gemini";
+export type BackendKind = "koboldcpp" | "ollama" | "llamacpp" | "openai" | "openai_chat" | "anthropic" | "gemini" | "novelai" | "horde";
+
+export type BackendService = "mistral" | "deepseek" | "xai" | "groq" | "vllm" | "tabbyapi";
 
 export type Caps = { kind: BackendKind, model: string | null, version: string | null, context_length: number | null, max_context_length?: number, can_stream: boolean, can_abort: boolean, can_count_tokens: boolean, parallel: number, 
 /**
@@ -249,7 +320,11 @@ models?: Array<string>,
  * Whether the model can see images. False for connections probed
  * before this was checked; refreshing the connection probes again.
  */
-vision?: boolean, };
+vision?: boolean, 
+/**
+ * The OpenAI-compatible service it is, for one with its own rules.
+ */
+service?: BackendService, };
 
 export type Connection = { id: number, name: string, kind: BackendKind, base_url: string, caps: Caps, probed_at: number, rev: number, created_at: number, updated_at: number, 
 /**
@@ -297,7 +372,11 @@ export type ProbeConnection = { url: string, model?: string, api_key?: string,
  * Use the backend as this kind, e.g. `openai_chat` for an
  * OpenAI-compatible service through chat completions.
  */
-kind?: BackendKind, };
+kind?: BackendKind, 
+/**
+ * The OpenAI-compatible service it is, for one with its own rules.
+ */
+service?: BackendService, };
 
 export type Probed = { base_url: string, caps: Caps, };
 
@@ -306,7 +385,11 @@ export type CreateConnection = { op_id: string, url: string, name?: string, mode
  * Use the backend as this kind, e.g. `openai_chat` for an
  * OpenAI-compatible service through chat completions.
  */
-kind?: BackendKind, };
+kind?: BackendKind, 
+/**
+ * The OpenAI-compatible service it is, for one with its own rules.
+ */
+service?: BackendService, };
 
 export type UpdateConnection = { op_id: string, base_rev: number, name?: string, url?: string, model?: string, 
 /**
@@ -432,7 +515,75 @@ op: string, id: number, name?: string, };
 
 export type Approval = { origin: string, all_users: boolean, by_admin: boolean, created_at: number, };
 
-export type GenerateKind = "new" | "swipe" | "continue" | "impersonate" | "summary";
+export type ExtUsage = { 
+/**
+ * For moving the data to the trash; null when nothing was stored.
+ */
+id: number | null, rev: number, bytes: number, limit_bytes: number, values: number, docs: number, };
+
+export type SetExtValue = { op_id: string, key: string, 
+/**
+ * `null` removes the key.
+ */
+value: unknown, 
+/**
+ * The revision the client saw; 0 for a key it believes is unset.
+ */
+base_rev: number, 
+/**
+ * Seconds until the key expires.
+ */
+ttl_secs?: number, };
+
+export type ExtDocContent = { text?: string, vector?: Array<number>, meta?: unknown, };
+
+export type ExtDocChange = { collection: string, key: string, base_rev: number, 
+/**
+ * The whole new document; `null` removes it.
+ */
+doc: ExtDocContent | null, };
+
+export type SetExtDocs = { op_id: string, changes: Array<ExtDocChange>, };
+
+export type ExtDoc = { key: string, text: string | null, meta: unknown, 
+/**
+ * Length of its vector, if it has one.
+ */
+dims: number | null, rev: number, updated_at: number, 
+/**
+ * Only when one document is read by its key.
+ */
+vector?: Array<number> | null, };
+
+export type ExtDocPage = { docs: Array<ExtDoc>, 
+/**
+ * Pass as `after` for the next page; null on the last one.
+ */
+next: string | null, };
+
+export type ExtSearch = { text?: string, vector?: Array<number>, limit?: number, };
+
+export type ExtHit = { key: string, rev: number, meta: unknown, snippet: string, 
+/**
+ * Cosine similarity; null for a search by words.
+ */
+score: number | null, };
+
+export type ExtStateEvent = { extension: string, key: string, 
+/**
+ * 0 when the key was removed.
+ */
+rev: number, };
+
+export type ExtDocRef = { collection: string, key: string, 
+/**
+ * 0 when the document was removed.
+ */
+rev: number, };
+
+export type ExtDocsEvent = { extension: string, changed: Array<ExtDocRef>, };
+
+export type GenerateKind = "new" | "swipe" | "continue" | "impersonate" | "summary" | "text" | "unknown";
 
 export type GenerateRequest = { op_id: string, kind: GenerateKind, 
 /**
@@ -445,14 +596,33 @@ target?: number, connection_id?: number,
  */
 prompt?: string, 
 /**
+ * What this one reply should do. Used once: it is kept with the job,
+ * never as a message or a setting.
+ */
+instruction?: string, 
+/**
+ * For a swipe: write the shown swipe again as `instruction` asks,
+ * instead of a new take. Needs `base_rev`.
+ */
+revise?: boolean, 
+/**
+ * The revision of the message shown, for `revise`; an older one is a
+ * conflict.
+ */
+base_rev?: number, 
+/**
  * This tab's own overrides of reply settings (`sampler.temperature`,
  * `max_tokens`, ...). Used for this request only, never saved.
  */
 overrides?: Record<string, unknown>, };
 
-export type GenerationStatus = "queued" | "running" | "done" | "error" | "cancelled" | "interrupted";
+export type GenerationStatus = "queued" | "running" | "waiting" | "done" | "error" | "cancelled" | "interrupted";
 
-export type Generation = { id: number, chat_id: number, message_id: number | null, swipe_index: number | null, connection_id: number, kind: GenerateKind, status: GenerationStatus, priority: number, position: number, 
+export type Generation = { id: number, 
+/**
+ * Null for a job that belongs to no chat.
+ */
+chat_id: number | null, message_id: number | null, swipe_index: number | null, connection_id: number, kind: GenerateKind, status: GenerationStatus, priority: number, position: number, 
 /**
  * The text so far. For an impersonation this is what goes into the
  * input box.
@@ -482,17 +652,48 @@ draft: DraftStatus | null,
  */
 auto_finish: AutoFinish | null, 
 /**
+ * What the user asked of this one reply.
+ */
+instruction: string | null, 
+/**
+ * For a revision, the swipe it started from.
+ */
+revised_swipe: number | null, 
+/**
  * Catch-up jobs: how far the chunked run has come.
  */
-catch_up: SummaryCatchUp | null, };
+catch_up: SummaryCatchUp | null, 
+/**
+ * Who asked for the job: `core:<feature>` or `ext:<id>`.
+ */
+owner: string, 
+/**
+ * What the queue shows for a job that is not a reply.
+ */
+label: string, 
+/**
+ * Text jobs: when the result was used, in unix seconds.
+ */
+used_at: number | null, 
+/**
+ * The character a card review is about.
+ */
+character_id: number | null, 
+/**
+ * Where a running job stands at a service that queues it (the AI
+ * Horde), once the service has said so.
+ */
+progress: ServiceProgress | null, };
 
-export type GenerationOp = "queued" | "started" | "finished" | "moved" | "interrupted" | "draft";
+export type GenerationOp = "queued" | "started" | "finished" | "moved" | "requeued" | "interrupted" | "progress" | "draft" | "used";
 
 export type GenerationEvent = { op: GenerationOp, generation: Generation, };
 
-export type GenerationText = { id: number, chat_id: number, message_id: number | null, swipe_index: number | null, offset: number, text: string, };
+export type GenerationText = { id: number, chat_id: number | null, message_id: number | null, swipe_index: number | null, kind: PartKind, offset: number, text: string, };
 
 export type CancelGeneration = { op_id: string, };
+
+export type UseGeneration = { op_id: string, };
 
 export type MoveGeneration = { op_id: string, 
 /**
@@ -505,6 +706,14 @@ export type PreviewRequest = { kind: GenerateKind, target?: number, connection_i
  * Ask the backend's tokenizer for the exact count (one extra request).
  */
 exact: boolean, 
+/**
+ * The instruction the reply would be given, as for a generation.
+ */
+instruction?: string, 
+/**
+ * Preview a revision of the shown swipe.
+ */
+revise?: boolean, 
 /**
  * This tab's own overrides, as for a generation.
  */
@@ -637,7 +846,7 @@ export type SentSummary = { generation_id: number, message_id: number | null, sw
  */
 sent_at: number, };
 
-export type SentRequest = { generation_id: number, chat_id: number, message_id: number | null, swipe_index: number | null, kind: GenerateKind, status: GenerationStatus, 
+export type SentRequest = { generation_id: number, chat_id: number | null, message_id: number | null, swipe_index: number | null, kind: GenerateKind, status: GenerationStatus, 
 /**
  * Unix seconds.
  */
@@ -672,6 +881,16 @@ tokens: number,
  * `sentence`, `length`, `stop`, `other`, `cancelled` or `error`.
  */
 finish: string, };
+
+export type ServiceProgress = { 
+/**
+ * Requests ahead of this one; 0 once it is being written.
+ */
+queue_position: number, 
+/**
+ * The service's estimate of the seconds left; 0 when it has none.
+ */
+wait_seconds: number, };
 
 export type CharacterEntry = { id: number, name: string, creator: string | null, 
 /**
@@ -805,6 +1024,54 @@ export type NewTag = { op_id: string, name: string, folder: boolean, color: stri
 export type UpdateTag = { op_id: string, base_rev: number, name?: string, folder?: boolean, color?: string | null, color2?: string | null, };
 
 export type AssignTag = { op_id: string, tag_id: number, character_ids: Array<number>, add: boolean, };
+
+export type StartCardReview = { op_id: string, base_rev: number, fields: Record<string, unknown>, };
+
+export type FindingKind = "contradiction" | "missing" | "problem";
+
+export type FindingState = "open" | "accepted" | "dismissed";
+
+export type CardFinding = { index: number, kind: FindingKind, problem: string, 
+/**
+ * The field the suggestion changes.
+ */
+field: string | null, 
+/**
+ * The words to replace; empty to fill an empty field.
+ */
+find: string, 
+/**
+ * What to put there; empty removes the words, null is advice only.
+ */
+replace: string | null, state: FindingState, 
+/**
+ * Accepting it would change the card as saved now.
+ */
+applies: boolean, };
+
+export type CardReview = { generation: Generation, 
+/**
+ * Empty until the job has ended.
+ */
+findings: Array<CardFinding>, 
+/**
+ * Expected fields that were empty in the text reviewed.
+ */
+missing: Array<string>, 
+/**
+ * The model's answer could be read. True while it is being written.
+ */
+readable: boolean, };
+
+export type CardReviewState = { 
+/**
+ * Null when there is none, or the user is done with it.
+ */
+review: CardReview | null, };
+
+export type AcceptFinding = { op_id: string, base_rev: number, generation_id: number, index: number, };
+
+export type DismissFinding = { op_id: string, generation_id: number, index: number, };
 
 export type Entry = { value: unknown, rev: number, };
 
@@ -1024,13 +1291,49 @@ export type Since = { events: Array<Event>,
  */
 resync: boolean, latest: number, more: boolean, };
 
-export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "lore_entry" | "persona" | "preset" | "connection" | "chat_folder" | "chat_collection" | "character_collection";
+export type ThemeBase = "dark" | "light";
+
+export type Theme = { name: string, base: ThemeBase, 
+/**
+ * Color name (`bg`, `text`) to `#rrggbb`.
+ */
+colors: { [key in string]: string }, 
+/**
+ * The SillyTavern file it came from, as it was written.
+ */
+st?: unknown, };
+
+export type ImportTheme = { op_id: string, 
+/**
+ * The theme file SillyTavern saved.
+ */
+theme: unknown, 
+/**
+ * Names a theme that has no name of its own, usually the file name.
+ */
+name?: string, };
+
+export type ThemeImported = { 
+/**
+ * The settings key of the new theme.
+ */
+key: string, name: string, 
+/**
+ * Fields of the file whose color the theme uses.
+ */
+used: Array<string>, 
+/**
+ * Fields of the file the theme does not use.
+ */
+ignored: Array<string>, };
+
+export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "lore_entry" | "persona" | "preset" | "connection" | "extension_data" | "chat_folder" | "chat_collection" | "character_collection";
 
 export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };
 
 export type TrashTarget = { op_id: string, kind: TrashKind, id: number, base_rev?: number, };
 
-export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "creator", name: string, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" } | { "kind": "copy" };
+export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "creator", name: string, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" } | { "kind": "copy" } | { "kind": "appearance" };
 
 export type Pane = "main" | "side";
 

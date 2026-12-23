@@ -44,6 +44,8 @@ export class Library {
   loaded = $state(false);
   /** Characters whose source has a newer card waiting to be looked at. */
   updates = $state<Set<number>>(new Set());
+  /** Counts news about each character's card review, so its editor looks again. */
+  reviews = $state<Record<number, number>>({});
   error = $state<string | null>(null);
   private loading: Promise<void> | undefined;
 

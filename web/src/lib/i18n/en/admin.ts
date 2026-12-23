@@ -106,6 +106,7 @@ export const admin = {
       persona: 'persona',
       preset: 'preset',
       connection: 'connection',
+      extensionData: 'extension data',
       chatFolder: 'chat folder',
       chatCollection: 'chat collection',
       characterCollection: 'character collection',

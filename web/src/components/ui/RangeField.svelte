@@ -34,7 +34,7 @@
 
 <style>
   .rf { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; }
-  label { grid-column: 1 / -1; font-size: 13px; color: var(--muted); }
+  label { grid-column: 1 / -1; font-size: var(--text-md); color: var(--muted); }
   input[type='range'] { width: 100%; accent-color: var(--accent); }
   .num { display: inline-flex; align-items: center; gap: 4px; }
   .num input { width: 5.5em; }

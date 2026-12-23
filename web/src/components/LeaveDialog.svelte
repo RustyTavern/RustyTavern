@@ -30,10 +30,10 @@
 {/if}
 
 <style>
-  .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 35; padding: 12px; }
+  .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 35; padding: 12px; }
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(440px, 100%); display: grid; gap: 12px; }
   p { margin: 0; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; }
   .primary { background: var(--accent); color: var(--bg); border: none; }
-  .danger { color: var(--danger, #e06c6c); }
+  .danger { color: var(--danger); }
 </style>

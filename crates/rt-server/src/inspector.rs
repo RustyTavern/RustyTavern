@@ -33,7 +33,7 @@ pub fn parse(stored: &SentRequest) -> ApiResult<Sent> {
 #[derive(Debug, Serialize)]
 pub struct SentView {
     pub generation_id: i64,
-    pub chat_id: i64,
+    pub chat_id: Option<i64>,
     pub message_id: Option<i64>,
     pub swipe_index: Option<i64>,
     pub kind: GenKind,
@@ -71,8 +71,13 @@ pub async fn sent(
         .store
         .read(move |c| {
             let stored = gens::request(c, user.id, id)?;
-            let before = match &stored {
-                Some(s) => gens::request_before(c, user.id, s.generation.chat_id, Some(id))?,
+            // A text job is no turn of the chat, so it has nothing before it.
+            let chat = stored
+                .as_ref()
+                .filter(|s| s.generation.kind != GenKind::Text)
+                .and_then(|s| s.generation.chat_id);
+            let before = match chat {
+                Some(chat) => gens::request_before(c, user.id, chat, Some(id))?,
                 None => None,
             };
             Ok((stored, before))

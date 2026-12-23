@@ -26,6 +26,8 @@ import type {
   MoveHead,
   Part,
   SendMessage,
+  GroupGreeting,
+  SetGroupGreeting,
   GenerationText,
   Generation,
   SwipeOp,
@@ -33,7 +35,7 @@ import type {
 } from '../api/types';
 import { outbox } from '../sync/outbox';
 import { SummaryState } from './summary.svelte';
-import { queue } from './generation.svelte';
+import { isReply, queue, type ReplyJob } from './generation.svelte';
 import { utf8Length } from './utf8';
 
 /** Messages per page. The chat opens with the newest page only. */
@@ -87,7 +89,7 @@ export class ChatState {
   /** Why the last reply failed, until dismissed. */
   genError = $state<string | null>(null);
   /** The job that failed, so it can be tried again on another connection. */
-  failedGen = $state<Generation | null>(null);
+  failedGen = $state<ReplyJob | null>(null);
   /** This chat's summary and its panel (SUM-03). */
   readonly summary = new SummaryState(this);
   private loaded = false;
@@ -233,7 +235,7 @@ export class ChatState {
     }
   }
 
-  private replaceMessage(m: Message): void {
+  replaceMessage(m: Message): void {
     const i = this.messages.findIndex((x) => x.id === m.id);
     const cur = this.messages[i];
     if (cur && m.rev >= cur.rev) this.messages[i] = m;
@@ -261,7 +263,7 @@ export class ChatState {
     return [m?.author_name ?? this.members[0]?.name ?? 'Someone'];
   }
 
-  /** Text the server just wrote into a reply. */
+  /** Text the server just wrote into a reply, or the thinking before it. */
   applyText(t: GenerationText): void {
     if (t.message_id === null) {
       this.summary.applyText(t);
@@ -269,9 +271,11 @@ export class ChatState {
     }
     const m = this.messages.find((x) => x.id === t.message_id);
     if (!m || t.swipe_index !== m.active_swipe) return;
-    let part = m.parts.find((p) => p.kind === 'text');
+    // Pieces stored by a version before thinking was kept have no kind.
+    const kind = t.kind ?? 'text';
+    let part = m.parts.find((p) => p.kind === kind);
     if (!part) {
-      m.parts.push({ kind: 'text', content: '' } as Part);
+      m.parts.push({ kind, content: '' } as Part);
       part = m.parts[m.parts.length - 1]!;
     }
     if (utf8Length(part.content) !== t.offset) {
@@ -282,11 +286,11 @@ export class ChatState {
     part.content += t.text;
   }
 
-  /** A job for this chat ended. A summary job's error stays on the job,
-   *  for the summary panel; it is not a failed reply. */
+  /** A job for this chat ended. The error of a summary or text job stays on
+   *  the job, for whoever asked; it is not a failed reply. */
   applyFinished(g: Generation): void {
     if (g.kind === 'summary') this.summary.applyJob(g);
-    if (g.status === 'error' && g.error && g.kind !== 'summary') {
+    if (isReply(g) && g.status === 'error' && g.error) {
       this.genError = g.error;
       this.failedGen = g;
     }
@@ -317,9 +321,12 @@ export class ChatState {
     else this.settings[key] = { value, rev };
   }
 
-  /** Saves one chat setting; `null` clears it back to the inherited value. */
-  async setSetting(key: string, value: unknown): Promise<void> {
-    const base_rev = this.settings[key]?.rev ?? 0;
+  /**
+   * Saves one chat setting; `null` clears it back to the inherited value.
+   * `base_rev` is the revision an edit started from, when that may be older
+   * than the one known now.
+   */
+  async setSetting(key: string, value: unknown, base_rev = this.settings[key]?.rev ?? 0): Promise<void> {
     const body: SetSettings = { op_id: newOpId(), changes: [{ scope: this.scope, key, value, base_rev }] };
     try {
       const r = await outbox.send<SetResult>('settings', { path: '/api/settings', body: { ...body }, label: 'Save chat setting' });
@@ -345,6 +352,34 @@ export class ChatState {
       if (e instanceof ApiError && e.code === 'conflict') await this.reload();
       throw e;
     }
+  }
+
+  /** How this group chat opens (GRP-05). */
+  get greeting(): GroupGreeting {
+    return (this.settings['group_greeting']?.value as GroupGreeting | undefined) ?? { mode: 'every' };
+  }
+
+  /** A group chat that holds nothing but its greetings, so it can still open another way. */
+  get onlyGreetings(): boolean {
+    return (
+      this.loaded &&
+      this.kind === 'group' &&
+      !this.hasMore &&
+      !this.gen &&
+      this.messages.every((m) => (m.extra as { group_greeting?: boolean } | undefined)?.group_greeting === true)
+    );
+  }
+
+  /** Opens the chat another way: the server replaces the greetings. */
+  async setGreeting(greeting: GroupGreeting): Promise<void> {
+    const body: SetGroupGreeting = { op_id: newOpId(), base_rev: this.rev, greeting };
+    try {
+      await http.post<Rev>(`/api/chats/${this.id}/greeting`, body);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict') await this.reload();
+      throw e;
+    }
+    await Promise.all([this.reload(), this.loadSettings()]);
   }
 
   /** Pins a member to a card version; `null` follows the character's newest version. */

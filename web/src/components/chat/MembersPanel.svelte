@@ -5,14 +5,15 @@
   import ExpandBox from '../ui/ExpandBox.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { modal } from '../../lib/ui/modal.svelte';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
-  import type { Member, MemberHistory } from '../../lib/api/types';
+  import type { GroupGreeting, Member, MemberHistory } from '../../lib/api/types';
   import type { ChatState } from '../../lib/chat/chat.svelte';
   import type { CharacterPick } from '../../lib/chat/characters';
   import { t } from '../../lib/i18n/index.svelte';
   import CharacterPicker from '../CharacterPicker.svelte';
   import Select from '../ui/Select.svelte';
+  import GroupGreetingEditor from './GroupGreetingEditor.svelte';
 
   let { chat, onclose }: { chat: ChatState; onclose: () => void } = $props();
 
@@ -31,15 +32,21 @@
 
   let adding = $state(false);
   let busy = $state(false);
-  let scenario = $state('');
+  // What was typed and not saved yet, with the revision it started from. While
+  // it is null the box follows the saved text, also when another device changes it.
+  let scenarioDraft = $state<{ text: string; rev: number } | null>(null);
+  let greetingDraft = $state<GroupGreeting | null>(null);
 
   const members = $derived(chat.activeMembers);
   const order = $derived((chat.settings['turn_order']?.value as string | undefined) ?? 'natural');
 
-  onMount(async () => {
-    await chat.loadSettings();
-    scenario = (chat.settings['group_scenario']?.value as string | undefined) ?? '';
-  });
+  const savedScenario = $derived((chat.settings['group_scenario']?.value as string | undefined) ?? '');
+  const greeting = $derived(greetingDraft ?? chat.greeting);
+  const greetingReady = $derived(greeting.mode !== 'written' || greeting.texts.some((x) => x.trim()));
+
+  onMount(() => void chat.loadSettings());
+  // Closing with Esc takes the box away before it loses focus.
+  onDestroy(saveScenario);
 
   async function run(fn: () => Promise<void>) {
     busy = true;
@@ -72,11 +79,40 @@
     void run(() => chat.member('add', c.id));
   }
 
+  function typeScenario(text: string) {
+    scenarioDraft = { text, rev: scenarioDraft?.rev ?? chat.settings['group_scenario']?.rev ?? 0 };
+  }
+
+  let savingScenario = false;
   function saveScenario() {
-    const v = scenario.trim();
-    const cur = (chat.settings['group_scenario']?.value as string | undefined) ?? '';
-    if (v === cur) return;
-    void run(() => chat.setSetting('group_scenario', v ? v : null));
+    const draft = scenarioDraft;
+    if (!draft || savingScenario) return;
+    const v = draft.text.trim();
+    if (v === savedScenario) {
+      scenarioDraft = null;
+      return;
+    }
+    savingScenario = true;
+    void run(async () => {
+      try {
+        await chat.setSetting('group_scenario', v ? v : null, draft.rev);
+        if (scenarioDraft?.text === draft.text) scenarioDraft = null;
+        else if (scenarioDraft) scenarioDraft.rev = chat.settings['group_scenario']?.rev ?? 0;
+      } catch (e) {
+        // Changed elsewhere: keep what was typed, so saving again is a choice.
+        if (scenarioDraft) scenarioDraft.rev = chat.settings['group_scenario']?.rev ?? 0;
+        throw e;
+      } finally {
+        savingScenario = false;
+      }
+    });
+  }
+
+  function saveGreeting() {
+    void run(async () => {
+      await chat.setGreeting(greeting);
+      greetingDraft = null;
+    });
   }
 </script>
 
@@ -155,33 +191,44 @@
         </div>
         <p class="muted small">{orderHint ? t(orderHint) : ''}</p>
       </section>
+      {#if chat.onlyGreetings || greetingDraft}
+        <section class="opening">
+          <h3>{t('chat.greeting.title')}</h3>
+          <GroupGreetingEditor value={greeting} members={members.map((m) => ({ id: m.character_id, name: m.name }))} disabled={busy} onchange={(g) => (greetingDraft = g)} />
+          {#if greetingDraft}
+            <p class="muted small">{t('chat.greeting.useHint')}</p>
+            <button disabled={busy || !greetingReady} onclick={saveGreeting}>{t('chat.greeting.use')}</button>
+          {/if}
+        </section>
+      {/if}
       <section>
         <h3>{t('chat.members.scenario')}</h3>
-        <ExpandBox label={t('chat.members.scenario')}><textarea bind:value={scenario} onblur={saveScenario} rows="3" placeholder={t('chat.members.scenarioPlaceholder')}></textarea></ExpandBox>
+        <ExpandBox label={t('chat.members.scenario')}><textarea value={scenarioDraft?.text ?? savedScenario} oninput={(e) => typeScenario(e.currentTarget.value)} onblur={saveScenario} rows="3" placeholder={t('chat.members.scenarioPlaceholder')}></textarea></ExpandBox>
       </section>
     {/if}
   </div>
 </div>
 
 <style>
-  .ver { margin: 2px 0 0; font-size: 12px; }
+  .ver { margin: 2px 0 0; font-size: var(--text-sm); }
   .ver.newer { color: var(--accent); }
-  .link { background: none; border: none; color: var(--accent); padding: 0 4px; font-size: 12px; cursor: pointer; text-decoration: underline; }
-  .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 30; padding: 12px; }
+  .link { background: none; border: none; color: var(--accent); padding: 0 4px; font-size: var(--text-sm); cursor: pointer; text-decoration: underline; }
+  .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; padding: 12px; }
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(560px, 100%); max-height: 90%; overflow-y: auto; display: grid; gap: 10px; align-content: start; }
   header { display: flex; align-items: center; }
-  header h2 { margin: 0; font-size: 18px; flex: 1; }
-  h3 { margin: 0 0 4px; font-size: 14px; }
+  header h2 { margin: 0; font-size: var(--text-2xl); flex: 1; }
+  h3 { margin: 0 0 4px; font-size: var(--text-lg); }
   ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
-  li { background: var(--bg-2); border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; }
+  li { background: var(--bg-2); border-radius: var(--radius-md); padding: 8px 10px; display: grid; gap: 6px; }
   li.muted b { opacity: 0.6; }
   .pick { display: grid; gap: 6px; }
   .top, .opts, .orders { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .spacer { flex: 1; }
-  .opts { font-size: 13px; }
+  .opts { font-size: var(--text-md); }
   .opts label, .orders label, .knows { display: flex; gap: 4px; align-items: center; }
   .weight input { width: 64px; }
-  .tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--bg); }
-  .small { font-size: 12px; margin: 0; }
+  .tag { font-size: var(--text-xs); padding: 1px 6px; border-radius: var(--radius-sm); background: var(--bg); }
+  .small { font-size: var(--text-sm); margin: 0; }
+  .opening { display: grid; gap: 6px; justify-items: start; }
   textarea { width: 100%; resize: vertical; }
 </style>

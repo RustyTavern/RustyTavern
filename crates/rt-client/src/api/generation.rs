@@ -18,6 +18,11 @@ pub enum GenerateKind {
     /// The chat's summary, queued with `POST /api/chats/{id}/summary/generate`
     /// (never through `generate`). Its text is a draft for review.
     Summary,
+    /// Text for a feature or an extension, kept on the job. Queued by that
+    /// feature's own route, never through `generate`.
+    Text,
+    /// A kind this version does not know.
+    Unknown,
 }
 
 /// `POST /api/chats/{id}/generate`
@@ -37,6 +42,21 @@ pub struct GenerateRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub prompt: Option<String>,
+    /// What this one reply should do. Used once: it is kept with the job,
+    /// never as a message or a setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub instruction: Option<String>,
+    /// For a swipe: write the shown swipe again as `instruction` asks,
+    /// instead of a new take. Needs `base_rev`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub revise: bool,
+    /// The revision of the message shown, for `revise`; an older one is a
+    /// conflict.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub base_rev: Option<i64>,
     /// This tab's own overrides of reply settings (`sampler.temperature`,
     /// `max_tokens`, ...). Used for this request only, never saved.
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
@@ -49,6 +69,8 @@ pub struct GenerateRequest {
 pub enum GenerationStatus {
     Queued,
     Running,
+    /// Waiting for the user's answer.
+    Waiting,
     Done,
     Error,
     Cancelled,
@@ -59,7 +81,8 @@ pub enum GenerationStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Generation {
     pub id: i64,
-    pub chat_id: i64,
+    /// Null for a job that belongs to no chat.
+    pub chat_id: Option<i64>,
     pub message_id: Option<i64>,
     pub swipe_index: Option<i64>,
     pub connection_id: i64,
@@ -90,8 +113,35 @@ pub struct Generation {
     /// sentence end.
     #[serde(default)]
     pub auto_finish: Option<AutoFinish>,
+    /// What the user asked of this one reply.
+    #[serde(default)]
+    pub instruction: Option<String>,
+    /// For a revision, the swipe it started from.
+    #[serde(default)]
+    pub revised_swipe: Option<i64>,
     /// Catch-up jobs: how far the chunked run has come.
     pub catch_up: Option<SummaryCatchUp>,
+    /// Who asked for the job: `core:<feature>` or `ext:<id>`.
+    pub owner: String,
+    /// What the queue shows for a job that is not a reply.
+    pub label: String,
+    /// Text jobs: when the result was used, in unix seconds.
+    pub used_at: Option<i64>,
+    /// The character a card review is about.
+    pub character_id: Option<i64>,
+    /// Where a running job stands at a service that queues it (the AI
+    /// Horde), once the service has said so.
+    #[serde(default)]
+    pub progress: Option<ServiceProgress>,
+}
+
+/// A running job's place at a service that writes it later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ServiceProgress {
+    /// Requests ahead of this one; 0 once it is being written.
+    pub queue_position: u32,
+    /// The service's estimate of the seconds left; 0 when it has none.
+    pub wait_seconds: u32,
 }
 
 /// The short continuation that finished a cut-off reply.
@@ -133,9 +183,15 @@ pub enum GenerationOp {
     Started,
     Finished,
     Moved,
+    /// A background job stepped aside for a reply and starts over later.
+    Requeued,
     Interrupted,
+    /// The service that writes the reply said where it stands.
+    Progress,
     /// A summary draft was edited, accepted or discarded.
     Draft,
+    /// The result of a text job was used.
+    Used,
 }
 
 /// Payload of a `generation` sync event.
@@ -146,14 +202,17 @@ pub struct GenerationEvent {
 }
 
 /// Payload of a `generation_text` sync event: text appended to the swipe
-/// being written. `offset` is the swipe's length in UTF-8 bytes before this
-/// text, so a client that missed a piece notices and refetches.
+/// being written. `kind` is `text` for the reply and `reasoning` for the
+/// model's thinking. `offset` is the length of that kind's text in UTF-8
+/// bytes before this piece, so a client that missed one notices and
+/// refetches.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct GenerationText {
     pub id: i64,
-    pub chat_id: i64,
+    pub chat_id: Option<i64>,
     pub message_id: Option<i64>,
     pub swipe_index: Option<i64>,
+    pub kind: super::chats::PartKind,
     pub offset: i64,
     pub text: String,
 }
@@ -161,6 +220,13 @@ pub struct GenerationText {
 /// `POST /api/generations/{id}/cancel`
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct CancelGeneration {
+    pub op_id: String,
+}
+
+/// `POST /api/generations/{id}/used`: the result of a text job was used, so
+/// it can be cleaned up a day later.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct UseGeneration {
     pub op_id: String,
 }
 
@@ -187,6 +253,14 @@ pub struct PreviewRequest {
     /// Ask the backend's tokenizer for the exact count (one extra request).
     #[serde(default)]
     pub exact: bool,
+    /// The instruction the reply would be given, as for a generation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub instruction: Option<String>,
+    /// Preview a revision of the shown swipe.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub revise: bool,
     /// This tab's own overrides, as for a generation.
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
     #[ts(optional, type = "Record<string, unknown>")]
@@ -314,7 +388,7 @@ pub struct SentSummary {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct SentRequest {
     pub generation_id: i64,
-    pub chat_id: i64,
+    pub chat_id: Option<i64>,
     pub message_id: Option<i64>,
     pub swipe_index: Option<i64>,
     pub kind: GenerateKind,
@@ -406,5 +480,5 @@ pub struct RestoreMessageVersion {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; GenerateKind, GenerateRequest, GenerationStatus, Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration, MoveGeneration, PreviewRequest, Segment, PromptMessage, PromptRole, PromptPreview, LeftOut, LoreWhy, LoreUse, MessageLore, MessageVersion, VersionKind, MessageVersions, RestoreMessageVersion, SegmentChange, SegmentDiff, SentSummary, SentRequest, DraftStatus, SummaryCatchUp, AutoFinish]
+    crate::typescript::decls![cfg; GenerateKind, GenerateRequest, GenerationStatus, Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration, UseGeneration, MoveGeneration, PreviewRequest, Segment, PromptMessage, PromptRole, PromptPreview, LeftOut, LoreWhy, LoreUse, MessageLore, MessageVersion, VersionKind, MessageVersions, RestoreMessageVersion, SegmentChange, SegmentDiff, SentSummary, SentRequest, DraftStatus, SummaryCatchUp, AutoFinish, ServiceProgress]
 }

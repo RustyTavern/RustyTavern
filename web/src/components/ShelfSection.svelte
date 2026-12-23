@@ -40,11 +40,11 @@
 </section>
 
 <style>
-  h3 { margin: 0; font-size: 14px; flex: 1; }
-  .small { font-size: 12px; margin: 0; }
+  h3 { margin: 0; font-size: var(--text-lg); flex: 1; }
+  .small { font-size: var(--text-sm); margin: 0; }
   section { display: grid; gap: 6px; }
   .bar, li { display: flex; align-items: center; gap: 8px; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-  li { background: var(--bg-2); border-radius: 8px; padding: 2px 4px 2px 10px; }
+  li { background: var(--bg-2); border-radius: var(--radius-md); padding: 2px 4px 2px 10px; }
   .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 </style>

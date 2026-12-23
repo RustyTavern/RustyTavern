@@ -6,7 +6,7 @@ members = ["crates/*"]
 exclude = ["crates/rt-servo-host"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.90"
 license = "AGPL-3.0-or-later"
@@ -16,10 +16,12 @@ publish = false
 [workspace.dependencies]
 rt-core = { path = "crates/rt-core" }
 rt-engine = { path = "crates/rt-engine" }
+rt-ext = { path = "crates/rt-ext" }
 rt-embed = { path = "crates/rt-embed" }
 rt-store = { path = "crates/rt-store" }
 rt-interop = { path = "crates/rt-interop" }
 rt-gen = { path = "crates/rt-gen" }
+rt-http = { path = "crates/rt-http" }
 rt-library = { path = "crates/rt-library" }
 rt-prompt = { path = "crates/rt-prompt" }
 rt-desktop = { path = "crates/rt-desktop" }
@@ -51,6 +53,7 @@ tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync"] }
 tracing = "0.1"
 url = "2"
+utoipa = "6"
 if-addrs = "0.16"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
