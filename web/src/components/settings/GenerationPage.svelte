@@ -7,7 +7,7 @@
   import { askConfirm, askText } from '../../lib/ui/dialog.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
-  import { http, newOpId } from '../../lib/api/http';
+  import { http, newOpId, qs } from '../../lib/api/http';
   import { ScopeSettings, num } from '../../lib/settings/scope.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import PresetPicker from '../ui/PresetPicker.svelte';
@@ -36,6 +36,7 @@
   const scope = new ScopeSettings('user');
   let newName = $state('');
   let error = $state('');
+  let fileInput: HTMLInputElement | undefined = $state();
 
   const active = $derived(app.userSettings['preset']?.value as number | undefined);
   const ours = $derived(presets.filter((p) => p.kind === 'generation'));
@@ -117,6 +118,20 @@
       edit(`preset:${p.id}`);
     } catch (e) {
       app.toast(errText(e), 'error');
+    }
+  }
+
+  async function importFile(file: File | undefined) {
+    if (!file) return;
+    try {
+      const p = await http.post<{ id: number; kind: string; name: string }>('/api/presets/import' + qs({ op_id: newOpId(), name: file.name.replace(/\.json$/i, '') }), file);
+      app.toast(t('settings.generation.imported', { name: p.name }));
+      await loadPresets();
+      if (p.kind === 'generation') edit(`preset:${p.id}`);
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    } finally {
+      if (fileInput) fileInput.value = '';
     }
   }
 
@@ -214,6 +229,8 @@
     <form class="row" onsubmit={(e) => { e.preventDefault(); create(); }}>
       <input placeholder={t('settings.generation.newName')} bind:value={newName} maxlength="200" />
       <button type="submit">{t('settings.generation.add')}</button>
+      <button type="button" onclick={() => fileInput?.click()}>{t('settings.generation.importFile')}</button>
+      <input bind:this={fileInput} hidden type="file" accept=".json,application/json" data-testid="own-preset-file" onchange={(e) => importFile(e.currentTarget.files?.[0])} />
     </form>
   </section>
 
