@@ -22,6 +22,8 @@
         return import('./pages/EndpointsPage.svelte');
       case 'devices':
         return import('./pages/DevicesPage.svelte');
+      case 'copy':
+        return import('./pages/CopyPage.svelte');
       case 'connections':
         return import('./pages/ConnectionsPage.svelte');
       case 'inbox':

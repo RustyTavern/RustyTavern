@@ -24,6 +24,7 @@ const SETTINGS_PAGES = new Set<TabTarget['kind']>([
   'cleanup',
   'admin',
   'devices',
+  'copy',
 ]);
 
 /** Pages reached from the Settings page: they open beside the front tab and reuse the side pane. */

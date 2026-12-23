@@ -14,6 +14,7 @@ pub mod chat_shelves;
 pub mod chats;
 pub mod cleanup;
 pub mod connections;
+pub mod copy;
 pub mod devices;
 pub mod drop;
 pub mod embed;
@@ -76,6 +77,8 @@ pub struct AppState {
     pub card_folder: std::sync::Arc<card_folder::Problems>,
     /// Wakes the PNG folder writer when someone starts it.
     pub card_folder_wake: std::sync::Arc<tokio::sync::Notify>,
+    /// Copies offered to other servers, and the ones coming in.
+    pub copies: std::sync::Arc<copy::Copies>,
     /// Whether this start is in safe mode (SYS-11).
     pub safe: safemode::SafeMode,
     /// The address the server is bound to, for telling a phone where to
@@ -99,6 +102,7 @@ impl AppState {
             embedder: std::sync::Arc::new(embed::Embedder::from_env()),
             card_folder: Default::default(),
             card_folder_wake: Default::default(),
+            copies: Default::default(),
             safe: Default::default(),
             listen: None,
         }
@@ -115,6 +119,7 @@ pub const OP_RETENTION_SECS: i64 = 24 * 60 * 60;
 /// the sync log, op records, expired job state and expired trash. The first
 /// pass runs an hour after start, so restarting never copies the database.
 pub fn spawn_maintenance(state: AppState) -> tokio::task::JoinHandle<()> {
+    copy::clear_leftovers(state.store.data_dir());
     tokio::spawn(async move {
         let hour = Duration::from_secs(60 * 60);
         let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + hour, hour);
@@ -184,6 +189,7 @@ pub fn router(state: AppState) -> Router {
         .merge(chats::routes())
         .merge(cleanup::routes())
         .merge(connections::routes())
+        .merge(copy::routes())
         .merge(devices::routes())
         .merge(events::routes())
         .merge(export::routes())
@@ -215,6 +221,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/health", get(health))
         .merge(api)
         .merge(inbox_api)
+        .merge(copy::code_routes())
         .fallback(web::serve)
         .layer(middleware::from_fn(security_headers))
         .layer(middleware::from_fn(access_log::log))

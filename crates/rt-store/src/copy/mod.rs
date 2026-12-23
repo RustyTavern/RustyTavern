@@ -16,11 +16,13 @@
 mod apply;
 mod gather;
 
+use std::collections::BTreeSet;
+
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use apply::{apply, has_new};
+pub use apply::{apply, damaged, has_new};
 pub use gather::{Plan, assign_uids, gather, plan};
 
 use crate::error::Result;
@@ -138,6 +140,23 @@ pub struct Records {
     pub links: Vec<BookLink>,
     pub attachments: Vec<Attachment>,
     pub defaults: Defaults,
+}
+
+impl Records {
+    /// The hashes of every image the records name.
+    pub fn images(&self) -> BTreeSet<&str> {
+        let mut out = BTreeSet::new();
+        for c in &self.characters {
+            out.extend(c.versions.iter().filter_map(|v| v.image.as_deref()));
+            out.extend(c.source.iter().filter_map(|s| s.remote_image.as_deref()));
+        }
+        out.extend(self.personas.iter().filter_map(|p| p.avatar.as_deref()));
+        for m in self.chats.iter().flat_map(|c| &c.messages) {
+            let images = m.parts.iter().filter(|p| p.kind == "image");
+            out.extend(images.map(|p| p.content.as_str()));
+        }
+        out
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

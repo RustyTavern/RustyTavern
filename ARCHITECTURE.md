@@ -121,6 +121,7 @@ data/
   thumbs/<blake3>.webp    thumbnails, keyed by image hash
   archive/                archived old image versions (11.4)
   backups/                rotating VACUUM INTO snapshots
+  incoming/               copies from another server while they download
   <user>/drop/            watched drop folder
   <user>/characters/      optional PNG folder mirror (or a folder you choose)
   <user>/chats/           optional JSONL destination (or a folder you choose)
@@ -480,6 +481,7 @@ What this means for RustyTavern:
 
 **Other targets:**
 - Phone: the same UI over LAN or Tailscale, installable as a PWA. Connect a phone by scanning a QR code shown on the desktop (OPS-12): the code holds the server address and a single-use pairing code that lasts five minutes, the phone trades it for a device token (stored hashed, like sessions), and paired devices are listed and can be unpaired. A device token ends when it is unpaired, the password changes or it goes unused for 90 days. Native mobile apps are an idea for later (OPS-11).
+- Another server: chosen characters and chats can be copied to a second RustyTavern, such as one on a phone (OPS-14, `docs/copy.md`). The receiver downloads them with a code, or reads a file. Copied records share a uid and remember the revision they were copied at, so changes can be pushed back later.
 - Docker image (static musl build, distroless base), `data/` as a volume.
 - **Security**: `Referrer-Policy: no-referrer`; user-entered endpoints (custom URLs, proxies, MCP) need per-origin approval, and an admin can restrict which hosts users may reach.
 - **Multi-user with passwords** from the start: argon2 password hashes, session cookies, CSRF protection, per-user data. Auth is required when listening beyond localhost. HTTPS via a supplied certificate (`--tls-cert`, `--tls-key`) or behind Caddy, nginx or Tailscale Serve; forwarded headers count only with `--trust-proxy`, which also requires passwords on localhost (`docs/https.md`).

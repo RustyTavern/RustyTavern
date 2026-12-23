@@ -31,6 +31,7 @@
     cleanup: 'shell.page.cleanup',
     admin: 'shell.page.admin',
     devices: 'shell.page.devices',
+    copy: 'shell.page.copy',
   };
 
   function title(tab: TabTarget): string {

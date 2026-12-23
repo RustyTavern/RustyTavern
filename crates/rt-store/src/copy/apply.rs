@@ -17,7 +17,7 @@ use crate::tag_rules::{Index, Resolved};
 use crate::{conversation, library, settings, sync};
 
 /// The copy is not one RustyTavern made, or was changed on the way.
-pub(super) fn damaged() -> StoreError {
+pub fn damaged() -> StoreError {
     StoreError::Invalid(
         "This copy is damaged, so nothing was added. Make a new one on the other server.".into(),
     )

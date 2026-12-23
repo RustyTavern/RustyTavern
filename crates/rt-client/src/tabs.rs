@@ -55,6 +55,8 @@ pub enum TabTarget {
     Admin,
     /// Pair a phone by QR code and unpair devices.
     Devices,
+    /// Copy characters and chats to another server.
+    Copy,
 }
 
 impl TabTarget {
@@ -75,6 +77,7 @@ impl TabTarget {
                 | TabTarget::Cleanup
                 | TabTarget::Admin
                 | TabTarget::Devices
+                | TabTarget::Copy
         )
     }
 
@@ -101,6 +104,7 @@ impl TabTarget {
             TabTarget::Cleanup => "cleanup".into(),
             TabTarget::Admin => "admin".into(),
             TabTarget::Devices => "devices".into(),
+            TabTarget::Copy => "copy".into(),
         }
     }
 }

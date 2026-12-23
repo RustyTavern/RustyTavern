@@ -1223,6 +1223,7 @@ mod backends;
 mod card_folder;
 mod chat_shelves;
 mod cleanup;
+mod copy;
 mod devices;
 mod drop;
 mod generation;

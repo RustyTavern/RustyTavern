@@ -12,6 +12,7 @@ mod auth;
 mod chat_shelves;
 mod chats;
 mod connections;
+mod copy;
 mod devices;
 mod endpoints;
 mod generation;
@@ -29,6 +30,7 @@ pub use auth::*;
 pub use chat_shelves::*;
 pub use chats::*;
 pub use connections::*;
+pub use copy::*;
 pub use devices::*;
 pub use endpoints::*;
 pub use generation::*;
@@ -81,6 +83,7 @@ pub(crate) fn all_decls(cfg: &ts_rs::Config) -> Vec<String> {
         chat_shelves::decls(cfg),
         chats::decls(cfg),
         connections::decls(cfg),
+        copy::decls(cfg),
         devices::decls(cfg),
         endpoints::decls(cfg),
         generation::decls(cfg),
