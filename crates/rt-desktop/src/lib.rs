@@ -110,6 +110,17 @@ pub struct Options {
     pub screenshot: Option<PathBuf>,
 }
 
+impl Options {
+    /// The first page for a window drawn by `engine`. The page reads the
+    /// name to offer window settings only inside the window, and to know
+    /// which engine really drew it after a fallback.
+    pub(crate) fn page(&self, engine: Engine) -> Url {
+        let mut url = self.url.clone();
+        url.query_pairs_mut().append_pair("window", engine.name());
+        url
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(

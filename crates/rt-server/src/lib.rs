@@ -43,6 +43,7 @@ pub mod tokens;
 pub mod trash;
 pub mod updates;
 pub mod web;
+pub mod window;
 
 use std::time::Duration;
 
@@ -84,6 +85,8 @@ pub struct AppState {
     /// The address the server is bound to, for telling a phone where to
     /// find it. `None` when the router runs without a socket (tests).
     pub listen: Option<std::net::SocketAddr>,
+    /// How this start chose the desktop window's engine.
+    pub window: window::Start,
 }
 
 impl AppState {
@@ -104,6 +107,7 @@ impl AppState {
             card_folder_wake: Default::default(),
             safe: Default::default(),
             listen: None,
+            window: Default::default(),
         }
     }
 }
@@ -210,6 +214,7 @@ pub fn router(state: AppState) -> Router {
         .merge(tokens::routes())
         .merge(trash::routes())
         .merge(updates::routes())
+        .merge(window::routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::authenticate,

@@ -1243,3 +1243,4 @@ mod tags;
 mod themes;
 mod tls;
 mod updates;
+mod window;

@@ -9,7 +9,8 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 use anyhow::Context;
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use futures_util::FutureExt;
 use rt_core::net::NetKind;
 use rt_server::access_log::Peer;
 use rt_server::auth::{self, AuthMode, Transport};
@@ -46,8 +47,7 @@ struct Args {
     port: u16,
 
     /// Answer HTTPS with this certificate: a PEM file holding the
-    /// certificate followed by any intermediates. Needs --tls-key and
-    /// --headless.
+    /// certificate followed by any intermediates. Needs --tls-key.
     #[arg(
         long,
         env = "RUSTYTAVERN_TLS_CERT",
@@ -125,7 +125,10 @@ enum UserCommand {
 
 fn main() -> anyhow::Result<()> {
     let has_terminal = console::attach_parent();
-    let args = Args::parse();
+    // Kept apart from the parsed values: only the matches know whether a
+    // value came from a flag or an environment variable.
+    let matches = Args::command().get_matches();
+    let args = Args::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     // A window launch has no console to read, so it also keeps a log file.
     logging::init(
         &args.data_dir,
@@ -156,23 +159,26 @@ fn main() -> anyhow::Result<()> {
         trust_proxy: args.trust_proxy,
     };
 
+    #[cfg(feature = "desktop")]
+    let window = args.window.start(&matches);
+    #[cfg(not(feature = "desktop"))]
+    let window = rt_server::window::Start::default();
+
     match args.command {
         Some(Command::User(cmd)) => rt.block_on(user_command(&store, cmd)),
         Some(Command::ImportSt { path, user }) => rt.block_on(import_st(&store, &path, &user)),
         #[cfg(feature = "desktop")]
-        None if !args.headless => {
-            // The window loads the server through loopback, and no
-            // certificate the user holds is valid for 127.0.0.1.
-            anyhow::ensure!(
-                listen.tls.is_none(),
-                "--tls-cert cannot be used with the desktop window yet. Add --headless and open \
-                 the https:// address in a browser, or keep the window and put Tailscale Serve \
-                 or a reverse proxy in front (docs/https.md)."
-            );
-            desktop::run(&rt, store, &listen, &args.data_dir, args.window, safe)
-        }
+        None if !args.headless => desktop::run(
+            &rt,
+            store,
+            &listen,
+            &args.data_dir,
+            args.window,
+            window,
+            safe,
+        ),
         None => rt.block_on(async {
-            let server = Server::bind(store, &listen, safe).await?;
+            let server = Server::bind(store, &listen, window, safe).await?;
             server
                 .serve(async {
                     let _ = tokio::signal::ctrl_c().await;
@@ -242,6 +248,8 @@ fn window_addr(addr: SocketAddr) -> SocketAddr {
 /// the address before it opens, and stop the server when it closes.
 struct Server {
     listener: Bound,
+    /// The desktop window's own listener, when the public one speaks HTTPS.
+    window: Option<tokio::net::TcpListener>,
     state: AppState,
 }
 
@@ -263,11 +271,13 @@ impl Server {
     async fn bind(
         store: Store,
         listen: &Listen,
+        window: rt_server::window::Start,
         safe: rt_server::safemode::SafeMode,
     ) -> anyhow::Result<Server> {
         let transport = Transport {
             tls: listen.tls.is_some(),
             trust_proxy: listen.trust_proxy,
+            window: false,
         };
         let mode = AuthMode::for_listener(listen.host, transport);
         auth::prepare(&store, mode).await?;
@@ -304,11 +314,34 @@ impl Server {
             "RustyTavern listening"
         );
         log_reach(addr, scheme, mode);
+        let window = window.with_setting(&store).await?;
         let mut state = AppState::new(store, mode);
+        state.window = window;
         state.transport = transport;
         state.safe = safe;
         state.listen = Some(addr);
-        Ok(Server { listener, state })
+        Ok(Server {
+            listener,
+            window: None,
+            state,
+        })
+    }
+
+    /// The address the desktop window loads. The window goes through
+    /// loopback, and no certificate the user holds is valid for 127.0.0.1,
+    /// so with HTTPS this opens a second listener for it.
+    #[cfg(feature = "desktop")]
+    async fn open_for_window(&mut self) -> anyhow::Result<SocketAddr> {
+        let public = self.local_addr()?;
+        if !self.state.transport.tls {
+            return Ok(public);
+        }
+        let listener = rt_server::window::listen(public.port())
+            .await
+            .context("could not open a local port for the desktop window; try --headless")?;
+        let addr = listener.local_addr()?;
+        self.window = Some(listener);
+        Ok(addr)
     }
 
     #[cfg(feature = "desktop")]
@@ -335,21 +368,38 @@ impl Server {
         rt_server::search::spawn_indexer(self.state.clone());
         rt_server::safemode::spawn_quiet_start(self.state.safe.clone());
         let safe = self.state.safe.clone();
+        let shutdown = shutdown.shared();
+        let for_window = {
+            let mut state = self.state.clone();
+            state.transport.window = true;
+            let shutdown = shutdown.clone();
+            async move {
+                let Some(l) = self.window else { return Ok(()) };
+                axum::serve(
+                    l,
+                    router(state).into_make_service_with_connect_info::<Peer>(),
+                )
+                .with_graceful_shutdown(shutdown)
+                .await
+            }
+        };
         // The peer address feeds the access log.
         let app = router(self.state);
-        match self.listener {
-            Bound::Plain(l) => {
-                axum::serve(l, app.into_make_service_with_connect_info::<Peer>())
-                    .with_graceful_shutdown(shutdown)
-                    .await
+        let public = async move {
+            match self.listener {
+                Bound::Plain(l) => {
+                    axum::serve(l, app.into_make_service_with_connect_info::<Peer>())
+                        .with_graceful_shutdown(shutdown)
+                        .await
+                }
+                Bound::Tls(l) => {
+                    axum::serve(l, app.into_make_service_with_connect_info::<Peer>())
+                        .with_graceful_shutdown(shutdown)
+                        .await
+                }
             }
-            Bound::Tls(l) => {
-                axum::serve(l, app.into_make_service_with_connect_info::<Peer>())
-                    .with_graceful_shutdown(shutdown)
-                    .await
-            }
-        }
-        .context("server stopped with an error")?;
+        };
+        tokio::try_join!(public, for_window).context("server stopped with an error")?;
         safe.ran_cleanly();
         Ok(())
     }
