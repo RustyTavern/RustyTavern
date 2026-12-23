@@ -446,6 +446,7 @@ export const chat = {
       other: '{name} was not in the chat for {count} messages, so they are left out.',
     },
     summaryLeftOut: 'The summary is left out: it covers messages {name} was not there for.',
+    firstCalls: 'The preset starts the reply with: {calls}. The results are added when they have run.',
     countExactly: 'Count exactly',
     parts: 'Parts',
     messages: 'Messages',

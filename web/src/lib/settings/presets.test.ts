@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
-import { block, fromRows, groupPresets, members, move, promptOrder, stepTarget, switchSection, toRows, withOrder, type Row } from './presets';
+import { TOOL_FIELD, answeredTools, block, freeToolName, fromRows, groupPresets, members, move, promptOrder, readObject, stepTarget, switchSection, toRows, toolOf, withOrder, type Row } from './presets';
 
 const p = (id: number, name: string, section = '') => ({ id, name, section, kind: 'instruct', rev: 1 });
 
@@ -85,5 +85,29 @@ describe('prompt rows', () => {
     expect(out[0]).toEqual(doc.prompt_order[0]);
     expect(out[1]!.order.map((o) => o.enabled)).toEqual([true, true, true, true]);
     expect(out[1]!.order[3]!.extra).toBe(1);
+  });
+});
+
+describe('tool entries', () => {
+  const entry = (id: string, tool: unknown) => ({ identifier: id, [TOOL_FIELD]: tool });
+  const prompts = [
+    entry('a', { type: 'declare', tool: 'my_tool' }),
+    entry('b', { type: 'call', tool: 'roll_dice' }),
+    entry('c', { type: 'state', tool: 'my_tool_2' }),
+    entry('d', { type: 'later', tool: 'x' }),
+    { identifier: 'e', content: 'Hi' },
+  ];
+  it('are read when their type is known', () => {
+    expect(prompts.map((p) => toolOf(p)?.type ?? null)).toEqual(['declare', 'call', 'state', null, null]);
+    expect(answeredTools({ prompts })).toEqual(['my_tool', 'my_tool_2']);
+  });
+  it('get a name no other has', () => {
+    expect(freeToolName({ prompts }, 'my_tool')).toBe('my_tool_3');
+    expect(freeToolName({}, 'my_tool')).toBe('my_tool');
+  });
+  it('take only JSON objects', () => {
+    expect(readObject(' ')).toEqual({});
+    expect(readObject('{"a": 1}')).toEqual({ a: 1 });
+    for (const bad of ['[1]', 'null', '{a', '3']) expect(readObject(bad)).toBeNull();
   });
 });

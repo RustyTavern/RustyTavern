@@ -19,7 +19,7 @@ use super::*;
 
 /// What the probe does when it is called.
 #[derive(Clone, Copy)]
-enum Does {
+pub(super) enum Does {
     Answer,
     Hang,
     Panic,
@@ -59,9 +59,9 @@ fn probe(does: Does) -> (Toolbox, Arc<AtomicUsize>) {
     (Toolbox::new(vec![Arc::new(Probe(ran.clone(), does))]), ran)
 }
 
-const CALL: &str = r#"<tool_call>{"name":"probe","arguments":{}}</tool_call>"#;
+pub(super) const CALL: &str = r#"<tool_call>{"name":"probe","arguments":{}}</tool_call>"#;
 
-async fn kobold(replies: &[&[&str]], does: Does) -> (Gen, Arc<AtomicUsize>) {
+pub(super) async fn kobold(replies: &[&[&str]], does: Does) -> (Gen, Arc<AtomicUsize>) {
     let fake = FakeKobold::start_script(replies, Duration::from_millis(1)).await;
     let url = fake.url();
     let (tools, ran) = probe(does);
@@ -69,11 +69,11 @@ async fn kobold(replies: &[&[&str]], does: Does) -> (Gen, Arc<AtomicUsize>) {
 }
 
 impl<F> Gen<F> {
-    async fn allow_tool(&self, permission: &str) {
+    pub(super) async fn allow_tool(&self, permission: &str) {
         self.user_setting("tool.probe", json!(permission)).await;
     }
 
-    async fn user_setting(&self, key: &str, value: Value) {
+    pub(super) async fn user_setting(&self, key: &str, value: Value) {
         let (uid, key) = (self.me, key.to_string());
         self.h
             .store
@@ -91,7 +91,7 @@ impl<F> Gen<F> {
     }
 
     /// The calls and results of a message, in order, as JSON.
-    async fn tool_parts(&self, message: &Value) -> Vec<(String, Value)> {
+    pub(super) async fn tool_parts(&self, message: &Value) -> Vec<(String, Value)> {
         let m = self.message(message.as_i64().unwrap()).await;
         m["parts"]
             .as_array()
@@ -107,7 +107,7 @@ impl<F> Gen<F> {
             .collect()
     }
 
-    async fn state_of(&self, message: &Value) -> Vec<String> {
+    pub(super) async fn state_of(&self, message: &Value) -> Vec<String> {
         self.tool_parts(message)
             .await
             .iter()
@@ -116,12 +116,12 @@ impl<F> Gen<F> {
             .collect()
     }
 
-    async fn answer(&self, op: &str, step: &Value, allow: bool) -> (StatusCode, Value) {
+    pub(super) async fn answer(&self, op: &str, step: &Value, allow: bool) -> (StatusCode, Value) {
         answer_on(&self.h.app, op, step, allow).await
     }
 
     /// Starts a reply and returns the job once it waits for an answer.
-    async fn waiting(&self, op: &str) -> (Value, Value) {
+    pub(super) async fn waiting(&self, op: &str) -> (Value, Value) {
         let (s, j) = self.generate(op, json!({"kind": "new"})).await;
         assert_eq!(s, StatusCode::OK, "{j}");
         let j = self
@@ -132,7 +132,7 @@ impl<F> Gen<F> {
     }
 
     /// Like `finished`, for a job that waited: `waiting` is not an end.
-    async fn ended(&self, id: &Value) -> Value {
+    pub(super) async fn ended(&self, id: &Value) -> Value {
         self.wait(id.as_i64().unwrap(), |j| {
             !matches!(j["status"].as_str(), Some("queued" | "running" | "waiting"))
         })
@@ -211,7 +211,7 @@ async fn ollama_calls_tools_too() {
 
 /// An OpenAI-compatible chat API that streams `deltas[n]` for request `n`;
 /// the last repeats.
-async fn chat_api(
+pub(super) async fn chat_api(
     deltas: Vec<Vec<Value>>,
     does: Does,
 ) -> (Gen<Arc<Mutex<Vec<Value>>>>, Arc<AtomicUsize>) {

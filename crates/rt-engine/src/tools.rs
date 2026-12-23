@@ -15,7 +15,7 @@ use rt_store::generations::{self as gens, GenKind, GenView, NewStep, Question, S
 use serde_json::{Map, Value};
 use tokio::sync::watch;
 
-use crate::prompt::setting;
+use crate::prompt::{Toolset, setting};
 use crate::queue::Stop;
 use crate::{Engine, Result};
 
@@ -145,7 +145,7 @@ pub(crate) fn rounds(steps: &[Step], limit: usize) -> Vec<Round> {
 }
 
 /// The start of `text`, saying so when some is missing.
-fn cut(text: &str, limit: usize) -> String {
+pub(crate) fn cut(text: &str, limit: usize) -> String {
     if text.len() <= limit {
         return text.to_string();
     }
@@ -157,10 +157,12 @@ fn cut(text: &str, limit: usize) -> String {
 }
 
 /// Records what the model just asked for, with what the user allows now:
-/// a tool turned off since the reply started does not run.
+/// a tool turned off since the reply started does not run. A tool of the
+/// preset has its answer at once.
 pub(crate) async fn record(
     engine: &Engine,
     g: &GenView,
+    set: Option<&Toolset>,
     said: &str,
     thinking: &str,
     calls: Vec<ToolCall>,
@@ -177,6 +179,16 @@ pub(crate) async fn record(
                 (Some(o), Some(a)) if o.asks == Asks::Question => question(a),
                 _ => None,
             };
+            let nonce = (round * rt_gen::tools::MAX_CALLS + i) as u64 + 1;
+            let preset = match offer {
+                Some(_) => None,
+                None => set.and_then(|s| s.answer(&c.name, nonce)),
+            };
+            let (label, answer) = match (preset, offer) {
+                (Some((label, answer)), _) => (label, Some(answer)),
+                (None, Some(o)) => (o.label.clone(), None),
+                (None, None) => (c.name.clone(), None),
+            };
             let (state, result) = match offer {
                 _ if arguments.is_none() => (
                     StepState::Failed,
@@ -185,6 +197,9 @@ pub(crate) async fn record(
                             .into(),
                     ),
                 ),
+                None if answer.is_some() => {
+                    (StepState::Done, answer.map(|a| cut(&a, MAX_RESULT_BYTES)))
+                }
                 None => (
                     StepState::Failed,
                     Some(format!("There is no tool named {:?} to call.", c.name)),
@@ -204,7 +219,7 @@ pub(crate) async fn record(
                 } else {
                     c.id
                 },
-                label: offer.map_or_else(|| c.name.clone(), |o| o.label.clone()),
+                label,
                 tool: c.name,
                 arguments: c.arguments,
                 signature: c.signature,

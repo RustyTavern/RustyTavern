@@ -607,7 +607,9 @@ pub struct PresetImportParams {
 /// `POST /api/presets/import?op_id=&name=&kind=&section=` with a
 /// SillyTavern preset file as the body (sampler, instruct, context, system
 /// prompt, reasoning or chat completion). Always a new preset. Credentials
-/// in the file are left out.
+/// in the file are left out. One of RustyTavern's own presets, as
+/// `export` writes it, comes back with its settings and entries, also when
+/// SillyTavern support is off.
 pub async fn import_preset(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): User,
@@ -615,12 +617,33 @@ pub async fn import_preset(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
-    let module = interop::sillytavern(&state, user.id).await?;
     let data: Value = serde_json::from_slice(&body).map_err(|e| {
         ApiError::bad_request(format!(
-            "This file is not a preset ({e}). Send a SillyTavern preset JSON file."
+            "This file is not a preset ({e}). Send a preset JSON file."
         ))
     })?;
+    if data.get(books::OWN_FIELD).is_some() {
+        let name = p.name.unwrap_or_else(|| "Imported preset".into());
+        let section = p.section.unwrap_or_default();
+        let uid = user.id;
+        return op(
+            &state,
+            uid,
+            &headers,
+            p.op_id,
+            "presets/import".into(),
+            move |tx| {
+                let v = books::import_own_preset(tx, uid, &name, &section, &data)?;
+                let rev = v.rev;
+                Ok((
+                    json!({ "id": v.id, "kind": v.kind, "name": v.name, "rev": rev, "section": v.section, "removed": [] }),
+                    Some(rev),
+                ))
+            },
+        )
+        .await;
+    }
+    let module = interop::sillytavern(&state, user.id).await?;
     let Document::Preset {
         kind,
         name,
@@ -721,17 +744,34 @@ pub async fn preset_section(
 }
 
 /// `GET /api/presets/{id}/export`: the preset's document as SillyTavern
-/// reads it, with every field it was imported with and the edits since.
+/// reads it, with every field it was imported with and the edits since. One
+/// of RustyTavern's own presets is a file for another RustyTavern.
 pub async fn export_preset(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): User,
     Path(id): Path<i64>,
 ) -> ApiResult<Response> {
-    let module = interop::sillytavern(&state, user.id).await?;
-    let p = state
+    let (p, own) = state
         .store
-        .read(move |c| books::preset(c, user.id, id))
+        .read(move |c| {
+            let p = books::preset(c, user.id, id)?;
+            let own = match p.kind.as_str() {
+                "generation" => Some(books::export_own_preset(c, user.id, &p)?),
+                _ => None,
+            };
+            Ok((p, own))
+        })
         .await?;
+    if let Some(own) = own {
+        return Ok(interop::File {
+            name: p.name,
+            ext: "json",
+            mime: "application/json",
+            body: serde_json::to_string_pretty(&own).unwrap_or_default(),
+        }
+        .into_response("preset"));
+    }
+    let module = interop::sillytavern(&state, user.id).await?;
     Ok(module
         .export()
         .preset(&p.name, &p.data)
