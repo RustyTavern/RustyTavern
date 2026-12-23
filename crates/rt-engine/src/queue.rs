@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use rt_store::generations::{self as gens, GenKind};
+use rt_store::generations::{self as gens, GenKind, Progress};
 use rt_store::{Durability, connections};
 use serde_json::Value;
 use tokio::sync::{Notify, watch};
@@ -34,6 +34,8 @@ struct Running {
     /// in the chat, so starting over loses nothing the user sees.
     yields: bool,
     stop: watch::Sender<Stop>,
+    /// Where the job stands at a service that queues it.
+    progress: Option<Progress>,
 }
 
 /// Why a running job is asked to stop.
@@ -59,6 +61,20 @@ impl Queue {
                 let _ = r.stop.send(Stop::Cancel);
                 true
             }
+            None => false,
+        }
+    }
+
+    /// Where a running job stands at the service that will write it, when
+    /// the service says so.
+    pub fn progress(&self, id: i64) -> Option<Progress> {
+        self.running.lock().unwrap().get(&id)?.progress
+    }
+
+    /// Keeps where a job stands. True if that changed.
+    pub(crate) fn set_progress(&self, id: i64, p: Progress) -> bool {
+        match self.running.lock().unwrap().get_mut(&id) {
+            Some(r) => r.progress.replace(p) != Some(p),
             None => false,
         }
     }
@@ -176,6 +192,7 @@ async fn dispatch(engine: &Engine) -> Result<()> {
                     _ => false,
                 },
                 stop: tx,
+                progress: None,
             },
         );
         let st = engine.clone();

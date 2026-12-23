@@ -105,7 +105,7 @@ export const settings = {
     },
     connections: {
       title: 'Connections',
-      about: 'The KoboldCpp or Ollama servers that write replies.',
+      about: 'The model servers and services that write replies.',
       open: 'Connections…',
       endpoints: 'Approved addresses…',
     },
@@ -161,7 +161,9 @@ export const settings = {
   connections: {
     title: 'Connections',
     intro:
-      'The model servers that write replies. Enter the address of a KoboldCpp, Ollama or llama.cpp server, the API root of an OpenAI-compatible service (vLLM, TabbyAPI, LM Studio, OpenRouter, for example {example}), or {openai}, {anthropic} or {google} with your key. RustyTavern checks what it is before adding it.',
+      'The model servers that write replies. Pick a service, or enter the address of a KoboldCpp, Ollama, llama.cpp or OpenAI-compatible server, for example {example}. RustyTavern checks what it is before adding it.',
+    service: 'Service',
+    otherService: 'Another server',
     address: 'Server address',
     keyPlaceholder: 'API key (if the service needs one)',
     apiKey: 'API key',
@@ -198,6 +200,8 @@ export const settings = {
       contextValue: '{count} tokens',
       address: 'Address',
       noStreaming: 'This server does not stream: replies appear when they are complete.',
+      novelaiSummaries:
+        'Automatic summaries stay off for NovelAI, which asks that a person starts each request. Press Summarize to update a summary, or pick another connection for summaries in the summary settings.',
       notSaved: 'It is not saved yet. Add it to use it for replies.',
       chatStyle:
         'Use chat completions. Most hosted models (OpenRouter, OpenAI) are made for chat; text completion gives full control of the prompt format.',

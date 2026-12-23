@@ -278,7 +278,9 @@ drop_folder: string | null, };
 
 export type InboxToken = { token: string, };
 
-export type BackendKind = "koboldcpp" | "ollama" | "llamacpp" | "openai" | "openai_chat" | "anthropic" | "gemini";
+export type BackendKind = "koboldcpp" | "ollama" | "llamacpp" | "openai" | "openai_chat" | "anthropic" | "gemini" | "novelai" | "horde";
+
+export type BackendService = "mistral" | "deepseek" | "xai" | "groq" | "vllm" | "tabbyapi";
 
 export type Caps = { kind: BackendKind, model: string | null, version: string | null, context_length: number | null, max_context_length?: number, can_stream: boolean, can_abort: boolean, can_count_tokens: boolean, parallel: number, 
 /**
@@ -290,7 +292,11 @@ models?: Array<string>,
  * Whether the model can see images. False for connections probed
  * before this was checked; refreshing the connection probes again.
  */
-vision?: boolean, };
+vision?: boolean, 
+/**
+ * The OpenAI-compatible service it is, for one with its own rules.
+ */
+service?: BackendService, };
 
 export type Connection = { id: number, name: string, kind: BackendKind, base_url: string, caps: Caps, probed_at: number, rev: number, created_at: number, updated_at: number, 
 /**
@@ -338,7 +344,11 @@ export type ProbeConnection = { url: string, model?: string, api_key?: string,
  * Use the backend as this kind, e.g. `openai_chat` for an
  * OpenAI-compatible service through chat completions.
  */
-kind?: BackendKind, };
+kind?: BackendKind, 
+/**
+ * The OpenAI-compatible service it is, for one with its own rules.
+ */
+service?: BackendService, };
 
 export type Probed = { base_url: string, caps: Caps, };
 
@@ -347,7 +357,11 @@ export type CreateConnection = { op_id: string, url: string, name?: string, mode
  * Use the backend as this kind, e.g. `openai_chat` for an
  * OpenAI-compatible service through chat completions.
  */
-kind?: BackendKind, };
+kind?: BackendKind, 
+/**
+ * The OpenAI-compatible service it is, for one with its own rules.
+ */
+service?: BackendService, };
 
 export type UpdateConnection = { op_id: string, base_rev: number, name?: string, url?: string, model?: string, 
 /**
@@ -578,13 +592,18 @@ label: string,
 /**
  * Text jobs: when the result was used, in unix seconds.
  */
-used_at: number | null, };
+used_at: number | null, 
+/**
+ * Where a running job stands at a service that queues it (the AI
+ * Horde), once the service has said so.
+ */
+progress: ServiceProgress | null, };
 
-export type GenerationOp = "queued" | "started" | "finished" | "moved" | "requeued" | "interrupted" | "draft" | "used";
+export type GenerationOp = "queued" | "started" | "finished" | "moved" | "requeued" | "interrupted" | "progress" | "draft" | "used";
 
 export type GenerationEvent = { op: GenerationOp, generation: Generation, };
 
-export type GenerationText = { id: number, chat_id: number | null, message_id: number | null, swipe_index: number | null, offset: number, text: string, };
+export type GenerationText = { id: number, chat_id: number | null, message_id: number | null, swipe_index: number | null, kind: PartKind, offset: number, text: string, };
 
 export type CancelGeneration = { op_id: string, };
 
@@ -776,6 +795,16 @@ tokens: number,
  * `sentence`, `length`, `stop`, `other`, `cancelled` or `error`.
  */
 finish: string, };
+
+export type ServiceProgress = { 
+/**
+ * Requests ahead of this one; 0 once it is being written.
+ */
+queue_position: number, 
+/**
+ * The service's estimate of the seconds left; 0 when it has none.
+ */
+wait_seconds: number, };
 
 export type CharacterEntry = { id: number, name: string, creator: string | null, 
 /**

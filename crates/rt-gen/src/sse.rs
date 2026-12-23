@@ -4,9 +4,14 @@
 //! `data:` lines. Bytes arrive in arbitrary pieces, so events are only
 //! returned once their blank-line terminator has arrived.
 
+use serde_json::Value;
+
+use crate::{BackendError, Chunk, Finish, TokenStream};
+
 #[derive(Debug, Default)]
 pub struct SseReader {
-    buf: String,
+    /// Bytes, because a chunk can end in the middle of a character.
+    buf: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,13 +23,23 @@ pub struct SseEvent {
 impl SseReader {
     /// Feeds a chunk and returns every event completed by it.
     pub fn push(&mut self, chunk: &[u8]) -> Vec<SseEvent> {
-        self.buf.push_str(&String::from_utf8_lossy(chunk));
-        if self.buf.contains('\r') {
-            self.buf = self.buf.replace("\r\n", "\n").replace('\r', "\n");
+        self.buf.extend_from_slice(chunk);
+        // A lone `\r` at the end may be half of a `\r\n`.
+        if self.buf.contains(&b'\r') {
+            let mut clean = Vec::with_capacity(self.buf.len());
+            for (i, b) in self.buf.iter().enumerate() {
+                match (b, self.buf.get(i + 1)) {
+                    (b'\r', Some(b'\n')) => {}
+                    (b'\r', Some(_)) => clean.push(b'\n'),
+                    _ => clean.push(*b),
+                }
+            }
+            self.buf = clean;
         }
         let mut out = Vec::new();
-        while let Some(end) = self.buf.find("\n\n") {
-            let block: String = self.buf.drain(..end + 2).collect();
+        while let Some(end) = self.buf.windows(2).position(|w| w == b"\n\n") {
+            let block: Vec<u8> = self.buf.drain(..end + 2).collect();
+            let block = String::from_utf8_lossy(&block);
             let mut event = None;
             let mut data: Vec<&str> = Vec::new();
             for line in block.lines() {
@@ -52,42 +67,52 @@ impl SseReader {
 pub(crate) async fn json_tokens(
     url: url::Url,
     res: reqwest::Response,
-    token: fn(&serde_json::Value) -> Option<Result<String, crate::BackendError>>,
-    finish: fn(&serde_json::Value) -> Option<crate::Finish>,
-) -> Result<crate::TokenStream, crate::BackendError> {
+    token: fn(&Value) -> Option<Result<String, BackendError>>,
+    finish: fn(&Value) -> Option<Finish>,
+) -> Result<TokenStream, BackendError> {
+    json_chunks(url, res, move |v| {
+        let mut out = Vec::new();
+        match token(v) {
+            Some(Ok(t)) if !t.is_empty() => out.push(Ok(Chunk::Text(t))),
+            Some(Err(e)) => out.push(Err(e)),
+            _ => {}
+        }
+        out.extend(finish(v).map(|f| Ok(Chunk::Finish(f))));
+        out
+    })
+    .await
+}
+
+/// Like [`json_tokens`], for services whose events hold more than text:
+/// `read` turns each event into chunks.
+pub(crate) async fn json_chunks(
+    url: url::Url,
+    res: reqwest::Response,
+    mut read: impl FnMut(&Value) -> Vec<Result<Chunk, BackendError>> + Send + 'static,
+) -> Result<TokenStream, BackendError> {
     use futures_util::StreamExt;
     if !res.status().is_success() {
         return Err(crate::http_error(res).await);
     }
     let mut reader = SseReader::default();
     let tokens = res.bytes_stream().flat_map(move |chunk| {
-        let items: Vec<Result<crate::Chunk, crate::BackendError>> = match chunk {
-            Err(e) => vec![Err(crate::BackendError::from_reqwest(&url, e))],
+        let items: Vec<Result<Chunk, BackendError>> = match chunk {
+            Err(e) => vec![Err(BackendError::from_reqwest(&url, e))],
             Ok(chunk) => reader
                 .push(&chunk)
                 .into_iter()
                 .flat_map(|ev| {
-                    let mut out = Vec::new();
-                    let Ok(v) = serde_json::from_str::<serde_json::Value>(&ev.data) else {
-                        return out;
+                    let Ok(v) = serde_json::from_str::<Value>(&ev.data) else {
+                        return Vec::new();
                     };
-                    if let Some(msg) = v.get("error") {
+                    if let Some(msg) = v.get("error").filter(|e| !e.is_null()) {
                         let m = msg
                             .get("message")
-                            .and_then(serde_json::Value::as_str)
+                            .and_then(Value::as_str)
                             .map_or_else(|| msg.to_string(), str::to_string);
-                        out.push(Err(crate::BackendError::BadResponse(m)));
-                        return out;
+                        return vec![Err(BackendError::BadResponse(m))];
                     }
-                    match token(&v) {
-                        Some(Ok(t)) if !t.is_empty() => out.push(Ok(crate::Chunk::Text(t))),
-                        Some(Err(e)) => out.push(Err(e)),
-                        _ => {}
-                    }
-                    if let Some(f) = finish(&v) {
-                        out.push(Ok(crate::Chunk::Finish(f)));
-                    }
-                    out
+                    read(&v)
                 })
                 .collect(),
         };
@@ -99,6 +124,17 @@ pub(crate) async fn json_tokens(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn characters_and_line_ends_split_across_chunks() {
+        let mut r = SseReader::default();
+        let mut got = Vec::new();
+        for b in "data: caf\u{e9} \u{1f3ee}\r\n\r\ndata: b\n\n".bytes() {
+            got.extend(r.push(&[b]));
+        }
+        let data: Vec<&str> = got.iter().map(|e| e.data.as_str()).collect();
+        assert_eq!(data, ["caf\u{e9} \u{1f3ee}", "b"]);
+    }
 
     #[test]
     fn events_split_across_chunks() {

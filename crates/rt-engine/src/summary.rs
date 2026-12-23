@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use rt_gen::TextRequest;
+use rt_gen::{Kind, TextRequest};
 use rt_prompt::summary::Auto;
 use rt_prompt::{Format, Role};
 use rt_store::generations::{self as gens, Enqueue, GenKind, GenView};
@@ -142,6 +142,15 @@ pub fn auto_one(
     )?;
     let quiet = (now - newest).max(0) as u64;
     if auto.due(new, quiet).is_none() {
+        return Ok(None);
+    }
+    // The connection the job would use, which may not be the chat's own.
+    let summary_connection = resolved
+        .get("summary_connection")
+        .and_then(|r| r.value.as_i64());
+    let choice = crate::connection::require(tx, uid, &scopes, summary_connection)?;
+    let connection = connections::get(tx, uid, choice.id)?;
+    if crate::connection::kind_of(&connection).is_ok_and(Kind::needs_a_person) {
         return Ok(None);
     }
     queue_job(

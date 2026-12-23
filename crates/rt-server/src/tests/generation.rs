@@ -2436,6 +2436,7 @@ mod summary_catch_up;
 mod summary_job;
 mod swipes;
 mod text;
+mod thinking;
 
 fn png_bytes(w: u32, h: u32) -> Vec<u8> {
     let img = image::RgbImage::from_pixel(w, h, image::Rgb([10, 120, 200]));
@@ -2605,4 +2606,73 @@ async fn the_card_folder_waits_for_a_reply() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert_eq!(crate::card_folder::write_once(&g.h.state).await.written, 1);
+}
+
+/// GEN-10: stopping a reply stops the volunteer's machine too, and the
+/// connection keeps what it is through a check.
+#[tokio::test]
+async fn stopping_a_horde_reply_cancels_it_there() {
+    let f = rt_gen::fake_services::FakeHorde::start("Hi", 1000).await;
+    let g = setup_at((), &f.url(), json!({"kind": "horde"})).await;
+    let (_, j) = g.generate("op-horde-0001", json!({"kind": "new"})).await;
+    let id = j["id"].as_i64().unwrap();
+    for _ in 0..200 {
+        if !f.requests().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(f.requests().len(), 1);
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/generations/{id}/cancel"),
+            json!({"op_id": "op-horde-002"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(g.finished(id).await["status"], "cancelled");
+    for _ in 0..200 {
+        if f.cancelled() == 1 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the Horde was not told");
+}
+
+/// GEN-10: a picked service's rules hold for replies and later checks, not
+/// only for the first one.
+#[tokio::test]
+async fn a_picked_service_keeps_its_rules() {
+    use rt_gen::fake_services::{FakeService, GOOD_KEY, Speaks};
+    let f = FakeService::start(Speaks::Openai(rt_gen::Service::Mistral)).await;
+    let g = setup_at(
+        (),
+        &f.url(),
+        json!({"service": "mistral", "api_key": GOOD_KEY}),
+    )
+    .await;
+    let (_, _, list) = send(&g.h.app, get("/api/connections", None)).await;
+    assert_eq!(list[0]["kind"], "openai_chat");
+    assert_eq!(list[0]["caps"]["service"], "mistral");
+    let cid = list[0]["id"].as_i64().unwrap();
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/connections/{cid}/refresh"),
+            json!({"op_id": "op-mistral-001"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["caps"]["service"], "mistral");
+
+    // The stand-in refuses any field Mistral does not know.
+    let (_, j) = g.generate("op-mistral-002", json!({"kind": "new"})).await;
+    let id = j["id"].as_i64().unwrap();
+    let done = g.finished(id).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["output"], "Hi Rin");
 }

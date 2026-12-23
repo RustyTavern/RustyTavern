@@ -4,7 +4,7 @@
 <script lang="ts">
   import Select from '../ui/Select.svelte';
   import { t } from '../../lib/i18n/index.svelte';
-  import { BACKEND_NAMES, isOpenAiFamily } from '../../lib/api/backends';
+  import { backendName, canSwitchStyle } from '../../lib/api/backends';
   import type { BackendKind, Probed } from '../../lib/api/types';
   import { modal } from '../../lib/ui/modal.svelte';
   import { trapFocus } from '../../lib/ui/focusTrap';
@@ -28,7 +28,7 @@
   const caps = $derived(probed.caps);
 </script>
 
-<div class="modal" {@attach modal(onclose)} role="dialog" aria-modal="true" aria-labelledby="ac-title" aria-describedby="ac-next">
+<div class="modal" {@attach modal(onclose)} role="dialog" aria-modal="true" aria-labelledby="ac-title" aria-describedby={caps.kind === 'novelai' ? 'ac-warn ac-next' : 'ac-next'}>
   <form
     class="dialog"
     {@attach trapFocus(returnFocus)}
@@ -40,7 +40,7 @@
     <h2 id="ac-title">{t('settings.connections.found.title')}</h2>
     <dl>
       <dt>{t('settings.connections.found.type')}</dt>
-      <dd>{BACKEND_NAMES[caps.kind] ?? caps.kind}</dd>
+      <dd>{backendName(caps)}</dd>
       {#if caps.model}
         <dt>{t('settings.connections.found.model')}</dt>
         <dd>{caps.model}</dd>
@@ -53,9 +53,10 @@
       <dd><code>{probed.base_url}</code></dd>
     </dl>
     {#if !caps.can_stream}<p class="muted small">{t('settings.connections.found.noStreaming')}</p>{/if}
+    {#if caps.kind === 'novelai'}<p id="ac-warn" class="warn small">{t('settings.connections.found.novelaiSummaries')}</p>{/if}
     <p id="ac-next" class="next">{t('settings.connections.found.notSaved')}</p>
 
-    {#if isOpenAiFamily(caps.kind)}
+    {#if canSwitchStyle(caps)}
       <label class="small check">
         <input type="checkbox" checked={caps.kind === 'openai_chat'} disabled={busy} onchange={(e) => onstyle(e.currentTarget.checked ? 'openai_chat' : 'openai')} />
         <span>{t('settings.connections.found.chatStyle')}</span>
@@ -73,7 +74,7 @@
     {/if}
     <label class="field">
       <span class="small muted">{t('settings.connections.found.name')}</span>
-      <input bind:value={name} placeholder={caps.model ?? BACKEND_NAMES[caps.kind] ?? ''} autocomplete="off" />
+      <input bind:value={name} placeholder={caps.model ?? backendName(caps)} autocomplete="off" />
     </label>
 
     {#if error}<p class="error small" role="alert">{error}</p>{/if}
@@ -93,6 +94,7 @@
   dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
   p { margin: 0; }
   .small { font-size: var(--text-sm); }
+  .warn { color: var(--warning, var(--danger)); }
   .check { display: flex; gap: 6px; align-items: flex-start; }
   .field { display: grid; gap: 2px; }
   .field input, .field :global(.select) { width: 100%; box-sizing: border-box; }

@@ -284,6 +284,10 @@ fn generation_view_parses() {
         owner: "core:chat".into(),
         label: String::new(),
         used_at: None,
+        progress: Some(rt_store::generations::Progress {
+            queue_position: 3,
+            wait_seconds: 40,
+        }),
         user_id: 1,
     };
     let c: api::Generation = round_trip(&g);
@@ -292,6 +296,7 @@ fn generation_view_parses() {
     assert_eq!(c.auto_finish.map(|a| a.finish), Some("sentence".into()));
     assert_eq!(c.instruction.as_deref(), Some("Be brief."));
     assert_eq!(c.revised_swipe, Some(0));
+    assert_eq!(c.progress.map(|p| p.queue_position), Some(3));
     let s = GenView {
         kind: GenKind::Summary,
         message_id: None,
@@ -329,6 +334,7 @@ fn connection_view_parses() {
         max_context_length: Some(32768),
         models: vec!["a".into(), "b".into()],
         vision: true,
+        service: Some(rt_gen::Service::Vllm),
     };
     let v = rt_store::connections::ConnectionView {
         id: 1,

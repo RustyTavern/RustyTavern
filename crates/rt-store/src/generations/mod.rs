@@ -26,7 +26,10 @@ pub use queue::{Enqueue, enqueue, recover, reorder, requeue, start};
 pub use requests::{
     KEPT_REQUESTS, SentRequest, SentSummary, request, request_before, requests, save_request,
 };
-pub use run::{End, cancel_queued, finish, flush, set_auto_finish};
+pub use run::{
+    End, cancel_queued, finish, flush, flush_thinking, report_progress, set_auto_finish,
+    stored_thinking,
+};
 pub use summary::{
     CatchUp, Draft, accept_draft, catch_up_from, catch_up_successor, discard_draft, edit_draft,
     failed_summary_job, last_auto_target, recently_changed_chats, set_summary_range, summary_job,
@@ -159,8 +162,21 @@ pub struct GenView {
     pub label: String,
     /// Text jobs: when the result was used.
     pub used_at: Option<i64>,
+    /// Where a running job stands at a service that queues it. Never
+    /// stored: the engine knows it while the job runs, and a restart ends
+    /// the job.
+    pub progress: Option<Progress>,
     #[serde(skip)]
     pub user_id: i64,
+}
+
+/// A running job's place at a service that writes it later (the AI Horde).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Progress {
+    /// Requests ahead of this one; 0 once it is being written.
+    pub queue_position: u32,
+    /// The service's estimate of the seconds left; 0 when it has none.
+    pub wait_seconds: u32,
 }
 
 /// The continuation that finished a reply the token limit cut off.
@@ -271,6 +287,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
         owner: r.get(24)?,
         label: r.get(25)?,
         used_at: r.get(26)?,
+        progress: None,
     })
 }
 
@@ -378,14 +395,7 @@ fn active_text(conn: &Connection, message_id: i64, swipe: i64) -> Result<String>
 
 /// Puts the whole text of a swipe in one text part.
 fn write_text(conn: &Connection, message_id: i64, swipe: i64, text: &str) -> Result<()> {
-    let updated = conn.execute(
-        "UPDATE message_parts SET content = ?3
-         WHERE message_id = ?1 AND swipe_index = ?2 AND kind = 'text'
-           AND idx = (SELECT max(idx) FROM message_parts
-                      WHERE message_id = ?1 AND swipe_index = ?2 AND kind = 'text')",
-        params![message_id, swipe, text],
-    )?;
-    if updated == 0 {
+    if !replace_part(conn, message_id, swipe, "text", text)? {
         conn.execute(
             "INSERT INTO message_parts (message_id, swipe_index, idx, kind, content)
              VALUES (?1, ?2, (SELECT coalesce(max(idx), -1) + 1 FROM message_parts
@@ -394,4 +404,35 @@ fn write_text(conn: &Connection, message_id: i64, swipe: i64, text: &str) -> Res
         )?;
     }
     Ok(())
+}
+
+/// Puts the thinking of a swipe in one part, before everything else.
+fn write_thinking(conn: &Connection, message_id: i64, swipe: i64, text: &str) -> Result<()> {
+    if !replace_part(conn, message_id, swipe, "reasoning", text)? {
+        conn.execute(
+            "INSERT INTO message_parts (message_id, swipe_index, idx, kind, content)
+             VALUES (?1, ?2, (SELECT coalesce(min(idx), 1) - 1 FROM message_parts
+                              WHERE message_id = ?1 AND swipe_index = ?2), 'reasoning', ?3)",
+            params![message_id, swipe, text],
+        )?;
+    }
+    Ok(())
+}
+
+/// Replaces the last part of one kind. False when the swipe has none.
+fn replace_part(
+    conn: &Connection,
+    message_id: i64,
+    swipe: i64,
+    kind: &str,
+    text: &str,
+) -> Result<bool> {
+    let updated = conn.execute(
+        "UPDATE message_parts SET content = ?4
+         WHERE message_id = ?1 AND swipe_index = ?2 AND kind = ?3
+           AND idx = (SELECT max(idx) FROM message_parts
+                      WHERE message_id = ?1 AND swipe_index = ?2 AND kind = ?3)",
+        params![message_id, swipe, kind, text],
+    )?;
+    Ok(updated > 0)
 }

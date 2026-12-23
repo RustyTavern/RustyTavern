@@ -8,22 +8,18 @@
   import type { ApproveEndpoint, BackendKind, Connection, ProbeConnection, Probed, TrashTarget, UpdateConnection } from '../../lib/api/types';
   import ModelPicker from '../ui/ModelPicker.svelte';
   import AddConnectionDialog from './AddConnectionDialog.svelte';
-  import { isOpenAiFamily } from '../../lib/api/backends';
+  import { canSwitchStyle } from '../../lib/api/backends';
   import { capsSummary as summary, createBody, defaultModel } from '../../lib/connections/add';
+  import { addressFor, preset, SERVICES } from '../../lib/connections/services';
   import { slots, t } from '../../lib/i18n/index.svelte';
 
-  const CODES = {
-    example: 'https://openrouter.ai/api/v1',
-    openai: 'api.openai.com',
-    anthropic: 'api.anthropic.com',
-    google: 'generativelanguage.googleapis.com',
-  } as const;
-  const intro = $derived(
-    slots('settings.connections.intro', ['example', 'openai', 'anthropic', 'google'], { example: '', openai: '', anthropic: '', google: '' }),
-  );
+  const CODES = { example: 'http://127.0.0.1:5001' } as const;
+  const intro = $derived(slots('settings.connections.intro', ['example'], { example: '' }));
 
   let list = $state<Connection[]>([]);
   let url = $state('');
+  /** The service picked from the list, or '' for any other server. */
+  let service = $state('');
   let name = $state('');
   let model = $state('');
   let apiKey = $state('');
@@ -58,6 +54,11 @@
   /** For OpenAI-compatible services: the API style to use, or null to let the server detect it. */
   let kindHint = $state<BackendKind | null>(null);
 
+  function pickService(id: string) {
+    url = addressFor(preset(id), preset(service), url);
+    service = id;
+  }
+
   async function probe(e?: SubmitEvent) {
     e?.preventDefault();
     // A new check starts over. Checking again as the other API style keeps the
@@ -72,7 +73,10 @@
     try {
       const body: ProbeConnection = { url };
       if (apiKey.trim()) body.api_key = apiKey.trim();
-      if (kindHint) body.kind = kindHint;
+      const picked = preset(service);
+      const kind = kindHint ?? picked?.kind;
+      if (kind) body.kind = kind;
+      if (picked?.service) body.service = picked.service;
       probed = await http.post<Probed>('/api/connections/probe', body);
       model = defaultModel(probed.caps);
     } catch (err) {
@@ -101,6 +105,7 @@
       const c = await http.post<Connection>('/api/connections', body);
       if (list.length === 0 || chosen === undefined) await app.setUserSetting('connection', c.id);
       url = '';
+      service = '';
       name = '';
       apiKey = '';
       kindHint = null;
@@ -187,7 +192,14 @@
   </p>
 
   <form onsubmit={probe}>
-    <input bind:this={urlInput} type="url" placeholder="http://127.0.0.1:5001" bind:value={url} required aria-label={t('settings.connections.address')} /> <!-- i18n-ignore: an example address -->
+    <Select
+      class="service"
+      value={service}
+      label={t('settings.connections.service')}
+      options={[{ value: '', label: t('settings.connections.otherService') }, ...SERVICES.map((s) => ({ value: s.id, label: s.name }))]}
+      onchange={pickService}
+    />
+    <input bind:this={urlInput} type="url" placeholder={preset(service)?.example ?? CODES.example} bind:value={url} required aria-label={t('settings.connections.address')} />
     <input type="password" placeholder={t('settings.connections.keyPlaceholder')} bind:value={apiKey} autocomplete="off" aria-label={t('settings.connections.apiKey')} />
     <button disabled={busy}>{busy && !probed ? t('settings.connections.checking') : t('settings.connections.check')}</button>
   </form>
@@ -222,7 +234,7 @@
           <div><b>{c.name}</b>{#if chosen === c.id}<span class="tag">{t('settings.connections.usedForReplies')}</span>{/if}</div>
           <div class="muted small">{summary(c.caps)}</div>
           <code class="small">{c.base_url}</code>
-          {#if isOpenAiFamily(c.kind)}
+          {#if canSwitchStyle(c.caps)}
             <label class="small">
               <input type="checkbox" checked={c.kind === 'openai_chat'} onchange={(e) => setStyle(c, e.currentTarget.checked)} />
               {t('settings.connections.chatCompletions')}

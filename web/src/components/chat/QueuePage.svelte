@@ -5,7 +5,7 @@
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import type { Generation } from '../../lib/api/types';
-  import { queue } from '../../lib/chat/generation.svelte';
+  import { progressText, queue } from '../../lib/chat/generation.svelte';
   import { t } from '../../lib/i18n/index.svelte';
 
   onMount(() => {
@@ -62,6 +62,10 @@
             <button class="link" onclick={() => openChat(g)}>{app.chatTitle(g.chat_id)}</button>
           {/if}
           <span class="muted small">{KIND[g.kind]?.() ?? g.kind}{g.status === 'queued' ? '' : ` · ${g.status === 'running' ? t('chat.queue.writing') : g.status}`}</span>
+          {#if g.progress}
+            {const at = $derived(progressText(g.progress))}
+            <span class="muted small">{at.place} {at.time ?? ''}</span>
+          {/if}
           <span class="grow"></span>
           {#if g.status === 'queued'}
             <button class="icon" disabled={waiting.indexOf(g) === 0} onclick={() => act(() => queue.move(g))} title={t('chat.queue.nextHint')}>{t('chat.queue.next')}</button>

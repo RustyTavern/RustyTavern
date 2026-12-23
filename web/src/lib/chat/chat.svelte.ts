@@ -263,7 +263,7 @@ export class ChatState {
     return [m?.author_name ?? this.members[0]?.name ?? 'Someone'];
   }
 
-  /** Text the server just wrote into a reply. */
+  /** Text the server just wrote into a reply, or the thinking before it. */
   applyText(t: GenerationText): void {
     if (t.message_id === null) {
       this.summary.applyText(t);
@@ -271,9 +271,11 @@ export class ChatState {
     }
     const m = this.messages.find((x) => x.id === t.message_id);
     if (!m || t.swipe_index !== m.active_swipe) return;
-    let part = m.parts.find((p) => p.kind === 'text');
+    // Pieces stored by a version before thinking was kept have no kind.
+    const kind = t.kind ?? 'text';
+    let part = m.parts.find((p) => p.kind === kind);
     if (!part) {
-      m.parts.push({ kind: 'text', content: '' } as Part);
+      m.parts.push({ kind, content: '' } as Part);
       part = m.parts[m.parts.length - 1]!;
     }
     if (utf8Length(part.content) !== t.offset) {
