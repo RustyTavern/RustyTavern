@@ -243,11 +243,13 @@ export const chat = {
     name: {
       rollDice: 'Roll dice',
       currentTime: 'Current time',
+      loadSkill: 'Load skill',
       askUser: 'Ask you questions',
     },
     about: {
       rollDice: 'Rolls dice, so chance decides and not the model.',
       currentTime: 'Tells the model the real date and time.',
+      loadSkill: 'Gives the model the instructions of a skill.',
       askUser: 'Lets the model stop to ask you something. The reply waits for your answer.',
     },
     asks: 'The model wants to use {name}.',

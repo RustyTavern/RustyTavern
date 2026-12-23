@@ -69,9 +69,9 @@ impl Tools for ServerTools {
             user_id: call.user_id,
             chat_id: call.chat_id,
         };
-        let running = self.0.tools.call(caller, &call.name, call.arguments);
         Box::pin(async move {
-            match running.await {
+            let (tools, store) = (&self.0.tools, &self.0.store);
+            match tools.call(store, caller, &call.name, call.arguments).await {
                 Outcome::Done(t) => ToolOutcome::Done(t),
                 Outcome::Failed(t) => ToolOutcome::Failed(t),
                 Outcome::Unknown(t) => ToolOutcome::Unknown(t),

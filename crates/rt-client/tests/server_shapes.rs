@@ -346,12 +346,41 @@ fn generation_view_parses() {
 }
 
 #[test]
+fn mcp_servers_and_skills_parse() {
+    use rt_store::mcp_servers::ServerView;
+    let s: api::McpServer = round_trip(&ServerView {
+        id: 1,
+        name: "Files".into(),
+        url: None,
+        command: Some("npx".into()),
+        args: vec!["-y".into()],
+        env: vec!["TOKEN".into()],
+        has_key: false,
+        enabled: true,
+        tools: 4,
+        checked_at: 5,
+        rev: 6,
+    });
+    assert_eq!(s.tools, 4);
+    let k: api::Skill = round_trip(&rt_store::skills::Skill {
+        id: 1,
+        name: "haiku".into(),
+        description: "Short poems.".into(),
+        enabled: true,
+        files: vec!["SKILL.md".into()],
+        rev: 1,
+    });
+    assert!(k.enabled);
+}
+
+#[test]
 fn tools_parse() {
     let t: api::Tool = round_trip(&rt_ext::tools::Listed {
         name: "roll_dice".into(),
         label: "Roll dice".into(),
         description: "Rolls dice.".into(),
         permission: rt_ext::tools::Permission::Ask,
+        server: Some(3),
         question: false,
     });
     let _: api::ToolQuestion = round_trip(&rt_store::generations::Question {
@@ -359,6 +388,7 @@ fn tools_parse() {
         choices: vec!["Left".into()],
     });
     assert_eq!(t.permission, api::ToolPermission::Ask);
+    assert_eq!(t.server, Some(3));
     for s in [
         "asking",
         "allowed",

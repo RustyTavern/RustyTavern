@@ -28,6 +28,8 @@ pub struct Tool {
     /// What the model is told it does.
     pub description: String,
     pub permission: ToolPermission,
+    /// The MCP server it belongs to.
+    pub server: Option<i64>,
     /// Each call is a question to the user, so the tool is only on or off:
     /// `always` and `ask` mean the same.
     pub question: bool,

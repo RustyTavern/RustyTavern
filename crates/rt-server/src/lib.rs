@@ -33,6 +33,7 @@ pub mod inspector;
 pub mod interop;
 pub mod jsonl;
 pub mod logging;
+pub mod mcp;
 pub mod net;
 pub mod openapi;
 pub mod review;
@@ -41,6 +42,7 @@ pub mod scripts;
 pub mod search;
 pub mod serve;
 pub mod settings;
+pub mod skills;
 pub mod sources;
 pub mod summary;
 pub mod tags;
@@ -77,6 +79,8 @@ pub struct AppState {
     pub tokens: std::sync::Arc<tokens::TokenCache>,
     /// The tools a model can call (EXT-03).
     pub tools: std::sync::Arc<rt_ext::tools::Toolbox>,
+    /// Connections to MCP servers (EXT-04).
+    pub mcp: std::sync::Arc<rt_ext::mcp::Hub>,
     /// Card sites (Botbooru, Chub, RisuRealm), shared so pacing is global.
     pub fetcher: std::sync::Arc<rt_library::Fetcher>,
     pub sites: std::sync::Arc<rt_library::sites::Sites>,
@@ -103,6 +107,10 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(store: Store, auth: AuthMode) -> Self {
+        let mcp = mcp::hub(&store);
+        let tools = rt_ext::tools::Toolbox::default()
+            .with(std::sync::Arc::new(rt_ext::mcp::McpTools(mcp.clone())))
+            .with(std::sync::Arc::new(rt_ext::skills::Skills));
         AppState {
             store,
             auth,
@@ -110,7 +118,8 @@ impl AppState {
             events: EventHub::default(),
             engine: Default::default(),
             tokens: Default::default(),
-            tools: Default::default(),
+            tools: std::sync::Arc::new(tools),
+            mcp,
             fetcher: Default::default(),
             sites: Default::default(),
             inbox_wake: Default::default(),
@@ -221,6 +230,7 @@ pub fn router(state: AppState) -> Router {
         .merge(inbox::routes())
         .merge(inspector::routes())
         .merge(jsonl::routes())
+        .merge(mcp::routes())
         .merge(net::routes())
         .merge(openapi::routes())
         .merge(review::routes())
@@ -228,6 +238,7 @@ pub fn router(state: AppState) -> Router {
         .merge(scripts::routes())
         .merge(search::routes())
         .merge(settings::routes())
+        .merge(skills::routes())
         .merge(sources::routes())
         .merge(summary::routes())
         .merge(tags::routes())

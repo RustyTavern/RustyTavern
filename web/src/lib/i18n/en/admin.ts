@@ -110,6 +110,8 @@ export const admin = {
       chatFolder: 'chat folder',
       chatCollection: 'chat collection',
       characterCollection: 'character collection',
+      mcpServer: 'MCP server',
+      skill: 'skill',
     },
   },
   cleanup: {

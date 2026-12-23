@@ -36,10 +36,12 @@ pub enum Kind {
     ChatFolder,
     ChatCollection,
     CharacterCollection,
+    McpServer,
+    Skill,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 13] = [
+    pub const ALL: [Kind; 15] = [
         Kind::Chat,
         Kind::Group,
         Kind::Character,
@@ -53,6 +55,8 @@ impl Kind {
         Kind::ChatFolder,
         Kind::ChatCollection,
         Kind::CharacterCollection,
+        Kind::McpServer,
+        Kind::Skill,
     ];
 
     fn table(self) -> &'static str {
@@ -70,6 +74,8 @@ impl Kind {
             Kind::ChatFolder => "chat_folders",
             Kind::ChatCollection => "chat_collections",
             Kind::CharacterCollection => "character_collections",
+            Kind::McpServer => "mcp_servers",
+            Kind::Skill => "skills",
         }
     }
 
@@ -104,6 +110,8 @@ impl Kind {
             Kind::ChatFolder => "chat_folder",
             Kind::ChatCollection => "chat_collection",
             Kind::CharacterCollection => "character_collection",
+            Kind::McpServer => "mcp_server",
+            Kind::Skill => "skill",
         }
     }
 
@@ -122,6 +130,8 @@ impl Kind {
             Kind::ChatFolder => "Chat folder",
             Kind::ChatCollection => "Chat collection",
             Kind::CharacterCollection => "Character collection",
+            Kind::McpServer => "MCP server",
+            Kind::Skill => "Skill",
         }
     }
 }
@@ -198,6 +208,9 @@ pub fn restore(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<i
     }
     if kind == Kind::ExtensionData {
         crate::ext_storage::before_restore(conn, user_id, id)?;
+    }
+    if kind == Kind::Skill {
+        crate::skills::before_restore(conn, user_id, id)?;
     }
     if kind == Kind::LoreEntry {
         // The entry goes back into its book's document and the row goes.
@@ -377,6 +390,11 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
         Kind::CharacterCollection => {
             crate::chat_shelves::purge_shelf(conn, ShelfKind::CharacterCollection, id)?;
         }
+        Kind::McpServer => {
+            crate::mcp_servers::purge_rows(conn, id)?;
+            crate::settings::forget_prefix(conn, user_id, &format!("tool.mcp{id}_"))?;
+        }
+        Kind::Skill => crate::skills::purge_rows(conn, id)?,
         Kind::Group | Kind::LoreEntry | Kind::Persona | Kind::Connection => {}
     }
     let scope = match kind {

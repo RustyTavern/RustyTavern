@@ -4,7 +4,7 @@
 
 export type Scope = string;
 
-export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "copy_code_invalid" | "copy_unreachable" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "extension_refused" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "storage_full" | "unavailable";
+export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "copy_code_invalid" | "copy_unreachable" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "extension_refused" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "mcp_failed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "storage_full" | "unavailable";
 
 export type Outcome = "not_applied" | "may_have_run";
 
@@ -1119,6 +1119,32 @@ export type AcceptFinding = { op_id: string, base_rev: number, generation_id: nu
 
 export type DismissFinding = { op_id: string, generation_id: number, index: number, };
 
+export type McpServer = { id: number, name: string, url: string | null, 
+/**
+ * A program on the server's computer. Only admins have these.
+ */
+command: string | null, args: Array<string>, 
+/**
+ * Names of the saved environment variables.
+ */
+env: Array<string>, has_key: boolean, enabled: boolean, 
+/**
+ * How many tools it had when it was last checked.
+ */
+tools: number, checked_at: number, rev: number, };
+
+export type CreateMcpServer = { op_id: string, name: string, url?: string, api_key?: string, command?: string, args?: Array<string>, env?: { [key in string]: string }, };
+
+export type UpdateMcpServer = { op_id: string, base_rev: number, name?: string, enabled?: boolean, url?: string, 
+/**
+ * An empty string removes the saved key.
+ */
+api_key?: string, command?: string, args?: Array<string>, 
+/**
+ * Variables to set, or with `null` to remove. The others stay.
+ */
+env?: { [key in string]: string | null }, };
+
 export type Entry = { value: unknown, rev: number, };
 
 export type ScopeView = { scope: string, entries: { [key in string]: Entry }, };
@@ -1247,6 +1273,24 @@ st?: Record<string, unknown>, };
 export type CardRegexScripts = { scripts: Array<CardRegexScript>, skipped: Array<string>, };
 
 export type AllowCardRegex = { op_id: string, };
+
+export type Skill = { id: number, name: string, description: string, enabled: boolean, 
+/**
+ * Paths of its files, the instructions first.
+ */
+files: Array<string>, rev: number, };
+
+export type SkillFile = { path: string, text: string, };
+
+export type AddSkill = { op_id: string, files: Array<SkillFile>, };
+
+export type AddedSkill = { skill: Skill, 
+/**
+ * An older skill with this name went to the trash.
+ */
+replaced: boolean, };
+
+export type UpdateSkill = { op_id: string, base_rev: number, enabled: boolean, };
 
 export type SummarySource = "manual" | "generated";
 
@@ -1385,6 +1429,10 @@ label: string,
  */
 description: string, permission: ToolPermission, 
 /**
+ * The MCP server it belongs to.
+ */
+server: number | null, 
+/**
  * Each call is a question to the user, so the tool is only on or off:
  * `always` and `ask` mean the same.
  */
@@ -1429,7 +1477,7 @@ export type ToolResultPart = {
  */
 step: number, id: string, tool: string, text: string, };
 
-export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "lore_entry" | "persona" | "preset" | "connection" | "extension_data" | "chat_folder" | "chat_collection" | "character_collection";
+export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "lore_entry" | "persona" | "preset" | "connection" | "extension_data" | "chat_folder" | "chat_collection" | "character_collection" | "mcp_server" | "skill";
 
 export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };
 

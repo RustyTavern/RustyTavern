@@ -46,6 +46,7 @@ const BUILT_IN = {
   roll_dice: { name: 'chat.tools.name.rollDice', about: 'chat.tools.about.rollDice' },
   ask_user: { name: 'chat.tools.name.askUser', about: 'chat.tools.about.askUser' },
   current_time: { name: 'chat.tools.name.currentTime', about: 'chat.tools.about.currentTime' },
+  load_skill: { name: 'chat.tools.name.loadSkill', about: 'chat.tools.about.loadSkill' },
 } as const;
 
 function builtIn(tool: string): (typeof BUILT_IN)[keyof typeof BUILT_IN] | undefined {

@@ -19,7 +19,9 @@ mod endpoints;
 mod extensions;
 mod generation;
 mod library;
+mod mcp;
 mod settings;
+mod skills;
 mod summary;
 mod sync;
 mod themes;
@@ -41,8 +43,10 @@ pub use endpoints::*;
 pub use extensions::*;
 pub use generation::*;
 pub use library::*;
+pub use mcp::*;
 pub use rt_core::error_code::ErrorCode;
 pub use settings::*;
+pub use skills::*;
 pub use summary::*;
 pub use sync::*;
 pub use themes::*;
@@ -98,7 +102,9 @@ pub(crate) fn all_decls(cfg: &ts_rs::Config) -> Vec<String> {
         extensions::decls(cfg),
         generation::decls(cfg),
         library::decls(cfg),
+        mcp::decls(cfg),
         settings::decls(cfg),
+        skills::decls(cfg),
         summary::decls(cfg),
         sync::decls(cfg),
         themes::decls(cfg),

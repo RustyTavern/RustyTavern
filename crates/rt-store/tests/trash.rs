@@ -559,6 +559,52 @@ async fn an_attached_lorebook_can_be_purged() {
         .unwrap();
 }
 
+/// Its key goes too, and what the user let its tools do.
+#[tokio::test]
+async fn an_mcp_server_and_a_skill_can_be_purged() {
+    use rt_core::settings::Scope;
+    use rt_store::mcp_servers::{self, Draft, Secrets, Target};
+    use rt_store::{settings, skills};
+
+    let w = world().await;
+    let user = w.user;
+    w.store
+        .write(Durability::Full, move |tx| {
+            let draft = Draft {
+                name: "Weather".into(),
+                target: Target::Http {
+                    url: "https://example.com/mcp".into(),
+                },
+                secrets: Secrets {
+                    key: Some("k".into()),
+                    ..Secrets::default()
+                },
+            };
+            let server = mcp_servers::create(tx, user, &draft, &[])?.id;
+            for key in [format!("tool.mcp{server}_rain"), "tool.roll_dice".into()] {
+                settings::set(tx, user, Scope::User, &key, Some(&"ask".into()), 0)?;
+            }
+            let new = skills::NewSkill {
+                name: "haiku".into(),
+                description: "Short poems.".into(),
+                files: vec![(skills::MAIN.into(), "5, 7, 5".into())],
+            };
+            let skill = skills::add(tx, user, &new)?.0.id;
+            for (kind, id) in [(Kind::McpServer, server), (Kind::Skill, skill)] {
+                trash::delete(tx, user, kind, id, 1)?;
+                assert!(trash::purge(tx, user, kind, id)?);
+            }
+            for table in ["mcp_servers", "mcp_secrets", "skills", "skill_files"] {
+                assert_eq!(count(tx, &format!("SELECT count(*) FROM {table}")), 0);
+            }
+            let left = settings::scope(tx, user, Scope::User)?;
+            assert_eq!(left.keys().collect::<Vec<_>>(), ["tool.roll_dice"]);
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
 /// A new table that points at a record in the trash makes purging it fail,
 /// and with it the whole cleanup pass, unless `trash::purge` knows about it.
 #[tokio::test]
@@ -596,6 +642,7 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
         "jsonl_files.chat_id",
         "lore_entry_trash.lorebook_id",
         "lorebook_links.lorebook_id",
+        "mcp_secrets.server_id",
         "memory_entries.chat_id",
         "memory_entries.first_message_id",
         "memory_entries.last_message_id",
@@ -609,6 +656,7 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
         "messages.parent_id",
         "preset_keys.preset_id",
         "removed_swipes.message_id",
+        "skill_files.skill_id",
         "sources.character_id",
         "tag_rules.target_tag_id",
     ];
@@ -623,7 +671,7 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
                     ('chats', 'chat_groups', 'characters', 'tags', 'lorebooks', 'personas',
                      'presets', 'connections', 'messages', 'card_versions', 'generations',
                      'ext_spaces', 'chat_folders', 'chat_collections',
-                     'character_collections')
+                     'character_collections', 'mcp_servers', 'skills')
                  ORDER BY 1",
             )?;
             let rows = st.query_map([], |r| r.get::<_, String>(0))?;

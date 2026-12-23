@@ -65,7 +65,7 @@ async fn kobold(replies: &[&[&str]], does: Does) -> (Gen, Arc<AtomicUsize>) {
     let fake = FakeKobold::start_script(replies, Duration::from_millis(1)).await;
     let url = fake.url();
     let (tools, ran) = probe(does);
-    (setup_tools(fake, &url, json!({}), tools).await, ran)
+    (setup_tools(fake, &url, json!({}), Some(tools)).await, ran)
 }
 
 impl<F> Gen<F> {
@@ -198,7 +198,7 @@ async fn ollama_calls_tools_too() {
     let fake = FakeOllama::start_script(&[&[CALL], &["Fine."]], Duration::from_millis(1)).await;
     let url = fake.url();
     let (tools, ran) = probe(Does::Answer);
-    let g = setup_tools(fake, &url, json!({}), tools).await;
+    let g = setup_tools(fake, &url, json!({}), Some(tools)).await;
     g.allow_tool("always").await;
     let (_, j) = g.generate("op-tool-0001", json!({"kind": "new"})).await;
     let done = g.ended(&j["id"]).await;
@@ -239,7 +239,7 @@ async fn chat_api(
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let (tools, ran) = probe(does);
-    let g = setup_tools(seen, &url, json!({"kind": "openai_chat"}), tools).await;
+    let g = setup_tools(seen, &url, json!({"kind": "openai_chat"}), Some(tools)).await;
     (g, ran)
 }
 
@@ -611,7 +611,8 @@ async fn the_list_shows_the_permission_of_each_tool() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(
         j,
-        json!([{"name": "probe", "label": "Probe", "description": "Counts.", "permission": "off", "question": false}])
+        json!([{"name": "probe", "label": "Probe", "description": "Counts.",
+                "permission": "off", "server": null, "question": false}])
     );
     g.allow_tool("ask").await;
     let (_, _, j) = send(&g.h.app, get("/api/tools", None)).await;
@@ -624,7 +625,7 @@ const QUESTION: &str = r#"<tool_call>{"name":"ask_user","arguments":{"question":
 async fn asking(first: &[&str]) -> Gen {
     let fake = FakeKobold::start_script(&[first, &["Creak."]], Duration::from_millis(1)).await;
     let url = fake.url();
-    let g = setup_tools(fake, &url, json!({}), Toolbox::default()).await;
+    let g = setup_tools(fake, &url, json!({}), Some(Toolbox::default())).await;
     g.user_setting("tool.ask_user", json!("always")).await;
     g
 }

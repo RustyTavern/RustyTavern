@@ -22,6 +22,8 @@ pub enum TrashKind {
     ChatFolder,
     ChatCollection,
     CharacterCollection,
+    McpServer,
+    Skill,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
