@@ -56,7 +56,12 @@ test.afterAll(async () => {
 
 const pane = (page: Page) => page.locator('.pane:not(.hidden)');
 const speech = (page: Page, name: string) => pane(page).locator('article.msg', { has: page.getByRole('button', { name, exact: true }) }).locator('q.dq');
-const colorOf = (page: Page, name: string) => speech(page, name).last().evaluate((el) => getComputedStyle(el).color);
+/** Never empty: an element replaced while it was read is read again. */
+async function colorOf(page: Page, name: string): Promise<string> {
+  let color = '';
+  await expect.poll(async () => (color = await speech(page, name).last().evaluate((el) => getComputedStyle(el).color))).not.toBe('');
+  return color;
+}
 
 const rgb = (css: string) => css.match(/\d+/g)!.slice(0, 3).map(Number) as [number, number, number];
 function contrast(a: string, b: string): number {
@@ -69,6 +74,8 @@ function contrast(a: string, b: string): number {
 
 async function openChat(page: Page) {
   await page.goto(env.server.url);
+  // Once the list is there, so is the phone's button for it.
+  await expect(page.locator('.list .row').first()).toBeAttached();
   const chats = page.getByRole('button', { name: /^Chats/ });
   if (await chats.isVisible()) await chats.click();
   await page.locator('.list .row').first().click();
@@ -115,7 +122,9 @@ test('off by default; the switch colors each group member from their picture, st
   await pane(page).locator('.chip', { hasText: NAMES[0] }).click();
   const streaming = pane(page).locator('.md.streaming q.dq').first();
   await expect(streaming).toBeVisible();
-  expect(await streaming.evaluate((el) => getComputedStyle(el).color)).toBe(red);
+  // Each word redraws the block, and a replaced element reports no color, so
+  // this retries on the current one while the reply still streams.
+  await expect(streaming).toHaveCSS('color', red);
   await expect(pane(page).locator('.md.streaming')).toHaveCount(0, { timeout: 20_000 });
   expect(await colorOf(page, NAMES[0])).toBe(red);
 
