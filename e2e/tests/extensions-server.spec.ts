@@ -71,8 +71,20 @@ test('the story clock: installed, in the prompt, moved on by a reply and set in 
   await page.getByRole('menuitem', { name: 'Story clock' }).click();
   const time = page.getByTestId('extension-panel').getByRole('textbox', { name: 'Time in the story' });
   await expect(time).toHaveValue('08:10');
+  // A refresh that is still on its way must not draw over the error.
+  const read = '**/api/ext/story-clock/server/time';
+  await page.route(read, async (r) => {
+    await new Promise((done) => setTimeout(done, 1500));
+    await r.continue();
+  });
+  const [refresh] = await Promise.all([
+    page.waitForRequest(read),
+    env.api.post('/api/ext/story-clock/state', { key: 'unrelated', value: 1, base_rev: 0 }),
+  ]);
   await time.fill('nonsense');
   await time.press('Enter');
+  await (await refresh.response())?.finished();
+  await page.unroute(read);
   await expect(page.getByTestId('extension-panel')).toContainText('Enter a time such as 21:30.');
   await page.getByTestId('extension-panel').getByRole('button', { name: 'Try again' }).click();
   await time.fill('21:30');
