@@ -238,6 +238,12 @@ export const chat = {
     thought: 'Thought',
     words: { other: '({count} words)' },
   },
+  media: {
+    show: 'Show images and videos from {site}',
+    how: "Your server downloads them and keeps a copy. The site sees your server's address, not this device's. You can take this back in Settings, Approved addresses.",
+    failed: 'Could not load this from {site}. Open it there.',
+    video: 'Video',
+  },
   tools: {
     label: 'Tool calls',
     name: {
