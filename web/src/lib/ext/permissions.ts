@@ -13,6 +13,7 @@ const TEXT = {
   'chat:read': 'extensions.permission.chatRead',
   'chat:write': 'extensions.permission.chatWrite',
   generate: 'extensions.permission.generate',
+  'characters:create': 'extensions.permission.charactersCreate',
   server: 'extensions.permission.server',
   'hook:before-prompt': 'extensions.permission.hookBeforePrompt',
   'hook:after-reply': 'extensions.permission.hookAfterReply',

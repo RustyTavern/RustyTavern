@@ -24,6 +24,7 @@ pub mod error;
 pub mod events;
 pub mod export;
 pub mod ext_calls;
+pub mod ext_cards;
 pub mod ext_catalog;
 pub mod ext_install;
 pub mod ext_server;
@@ -256,6 +257,7 @@ pub fn router(state: AppState) -> Router {
         .merge(events::routes())
         .merge(export::routes())
         .merge(ext_calls::routes())
+        .merge(ext_cards::routes())
         .merge(ext_catalog::routes())
         .merge(ext_install::routes())
         .merge(ext_server::routes())

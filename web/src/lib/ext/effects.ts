@@ -21,6 +21,7 @@ const HARMLESS = [
   'storage',
   'chat:read',
   'characters:read',
+  'characters:create',
   'server',
   'hook:before-prompt',
   'hook:after-reply',

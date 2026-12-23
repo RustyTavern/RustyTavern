@@ -538,6 +538,7 @@ crates/
 web/             Svelte app (PWA)
 android/         the Android app around rt-android
 sdk/             @rustytavern/sdk (TS types), wit/ interfaces
+extensions/      extensions that come with the program
 docs/
 ```
 
@@ -592,7 +593,7 @@ From the owner's answers on 2026-12-21:
 
 - General split view on wide screens; Settings pages open beside the current tab (section 13.1).
 - SillyTavern support is a bundled module behind one `Interop` interface, on by default and switchable off; it moves to a WASM extension at M4 only if the API carries it within the perf budgets (section 10.3).
-- Card creator (EXT-15) is a first-party extension: a best-in-class interactive flow plus an optional head-to-head mode where two drafts compete each round.
+- Card creator (EXT-15) is a first-party extension: a best-in-class interactive flow plus an optional head-to-head mode where two drafts compete each round (built in 0.4, `docs/card-creator.md`).
 - Release 0.3 includes all M4 extension work and the card creator, and no memory books. Extension trust, installation, SDK stability, catalog and tested ST extensions: section 10.4.
 
 From the owner's answers on 2026-12-22 and 2026-12-23:

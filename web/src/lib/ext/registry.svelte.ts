@@ -4,7 +4,7 @@
 // start; the host that fills it loads only when an extension is on.
 
 import type { IconName } from '../../components/ui/Icon.svelte';
-import type { Message } from '../api/types';
+import type { CardFields, Message } from '../api/types';
 import type { CommandSpec } from '../chat/commands';
 import type { Node } from './validate';
 
@@ -21,6 +21,8 @@ export interface Panel extends Owner {
   /** Which render this is; goes back with every press. */
   view: number;
   nodes: Node[];
+  /** The library has a button for it. */
+  library?: boolean;
   /** Drawn by the extension's own island instead of from `nodes`. */
   island?: boolean;
 }
@@ -34,6 +36,12 @@ export interface Action extends Owner {
 /** Draws something under messages; `rows.svelte.ts` has what is in view. */
 export interface Renderer extends Owner {
   id: string;
+}
+
+/** A card an extension handed over, while the user decides what to do with it. */
+export interface Handover extends Owner {
+  card: CardFields;
+  done: (how: 'added' | 'downloaded' | null) => void;
 }
 
 export interface Command extends Owner, CommandSpec {}
@@ -56,6 +64,7 @@ class Registry {
   renderers = $state.raw<Renderer[]>([]);
   actions = $state.raw<Action[]>([]);
   commands = $state.raw<Command[]>([]);
+  handover = $state.raw<Handover | null>(null);
   status = $state.raw<Record<string, Status>>({});
   /** Hands a press to the extension; rejects with its error. Set by the host. */
   run: Run = () => Promise.resolve();
@@ -71,6 +80,13 @@ class Registry {
     return this.panels.find((p) => p.extension === extension && p.id === id);
   }
 
+  /** Ends the question about a card. */
+  settle(how: 'added' | 'downloaded' | null): void {
+    const h = this.handover;
+    this.handover = null;
+    h?.done(how);
+  }
+
   setStatus(id: string, s: Status | null): void {
     const { [id]: _, ...rest } = this.status;
     this.status = s ? { ...rest, [id]: s } : rest;
@@ -83,6 +99,7 @@ class Registry {
     this.renderers = this.renderers.filter(others);
     this.actions = this.actions.filter(others);
     this.commands = this.commands.filter(others);
+    if (this.handover?.extension === extension) this.settle(null);
   }
 }
 

@@ -629,7 +629,8 @@ export type ExtensionOffer = { id: string, name: string, version: string, descri
  */
 pin: string, 
 /**
- * The site its module comes from.
+ * The site its module comes from; empty for one that comes with
+ * RustyTavern.
  */
 site: string, 
 /**
@@ -658,6 +659,16 @@ pin: string,
  * The installed revision this replaces; 0 for a new extension.
  */
 base_rev: number, };
+
+export type CardFields = { name: string, description: string, personality: string, scenario: string, first_mes: string, mes_example: string, alternate_greetings: Array<string>, creator_notes: string, system_prompt: string, post_history_instructions: string, tags: Array<string>, creator: string, character_version: string, };
+
+export type CardFile = { card: CardFields, 
+/**
+ * Its picture as base64, in any format the library takes.
+ */
+image: string | null, };
+
+export type AddCard = { op_id: string, card: CardFields, image: string | null, };
 
 export type StExtension = { id: string, key: string, name: string, version: string, author: string, description: string, 
 /**

@@ -29,7 +29,7 @@ step() { printf '\n== %s\n' "$*"; "$@"; }
 rust=false; web=false; e2e=false
 if [ "$mode" = full ]; then rust=true; web=true; e2e=true; fi
 has '^(crates/|Cargo\.(toml|lock)$|rust-toolchain)' && rust=true
-has '^(web|sdk)/' && web=true
+has '^(web|sdk|extensions)/' && web=true
 has '^e2e/' && e2e=true
 
 if [ "$mode" = full ] || has '^scripts/(conventions|release/)'; then
@@ -59,8 +59,9 @@ if [ "$mode" = default ] && $rust; then
   fi
 fi
 
-# The catalog names the hash of modules in sdk/; a test compares them.
-if [ "$mode" != full ] && has '^(catalog|sdk)/'; then
+# The catalog names the hash of modules in sdk/, and the server includes the
+# ones in extensions/; tests check both.
+if [ "$mode" != full ] && has '^(catalog|sdk|extensions)/'; then
   step cargo test --locked -p rt-ext --lib catalog
 fi
 

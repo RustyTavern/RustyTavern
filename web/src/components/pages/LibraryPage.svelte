@@ -10,6 +10,7 @@
   import { t } from '../../lib/i18n/index.svelte';
   import type { CharacterEntry, TagInfo } from '../../lib/api/types';
   import { apply, emptyFilter, tagCounts, type Filter, type SortKey } from '../../lib/library/filter';
+  import { registry } from '../../lib/ext/registry.svelte';
   import { library } from '../../lib/library/library.svelte';
   import { RandomPool, type RandomMode } from '../../lib/library/random';
   import { membersOf } from '../../lib/library/shelves';
@@ -285,6 +286,9 @@
     <IconButton icon="select" label={t('collections.select')} pressed={selecting} onclick={() => (selecting ? stopSelecting() : (selecting = true))} />
     <ViewToggle />
     <button onclick={newCharacter}>{t('library.page.new')}</button>
+    {#each registry.panels.filter((p) => p.library) as p (`${p.extension}/${p.id}`)}
+      <button title={t('extensions.from', { name: p.by })} onclick={() => app.open({ kind: 'extension', extension: p.extension, panel: p.id })}>{p.title}</button>
+    {/each}
     <button onclick={() => app.open({ kind: 'inbox' })} title={t('library.page.inboxHint')}>{t('library.page.inbox')}</button>
     <button onclick={() => app.open({ kind: 'link_library' })} title={t('library.page.linkSourcesHint')}>{t('library.page.linkSources')}</button>
     <button onclick={() => fileInput?.click()} disabled={!!importing}>
