@@ -16,6 +16,8 @@ Installing a newer version over an old one keeps what it stored.
 
 **Turn on (each user).** An installed extension runs for nobody until they turn it on. The switch shows what it asks for, and nothing runs before you agree. An update that needs more stays off for you until you agree again.
 
+**From SillyTavern.** Three SillyTavern extensions can run too: [st-extensions.md](st-extensions.md).
+
 **Two kinds:**
 
 | Kind | Can reach | Who turns it on |
@@ -104,7 +106,7 @@ What the app promises:
 
 - For one slot the order is `mount`, any number of `update`, one `unmount`. A message that comes back gets a new slot.
 - `slot.message` is always the newest version. Changes are gathered: at most about ten calls per second, and three for a reply being written.
-- A message that only flies by in a fast scroll is not mounted.
+- A message that only flies by in a fast scroll is not mounted, however slow the device.
 - `slot.render` may be called at any time while mounted, for example when stored data changed. Afterwards it does nothing.
 - The user's place in the chat stays when views appear or change height. A message that comes back shows its last view, with its controls off, until it is drawn again.
 - One message that fails, or a view that is refused, does not affect the others.

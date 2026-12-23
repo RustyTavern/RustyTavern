@@ -9,6 +9,7 @@ pub mod catalog;
 pub mod manifest;
 pub mod mcp;
 pub mod skills;
+pub mod st;
 pub mod storage;
 pub mod tools;
 pub mod wasm;

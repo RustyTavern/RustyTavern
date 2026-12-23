@@ -129,6 +129,7 @@ The server embeds `web/dist`, so build the web client first. Required checks: `f
 | Shared shapes (jobs, prompt parts, tools, message row) and which issue owns which files | `docs/core-interfaces.md` |
 | Extensions: using, writing, SDK, how to add a call | `docs/extensions.md`, `docs/extension-sandbox.md` |
 | MCP servers and skills: use, limits, security | `docs/mcp-and-skills.md` |
+| SillyTavern extensions (Dice, Objective, WTracker): islands, supported list | `docs/st-extensions.md` |
 | Extension storage: API, limits, trash | `docs/extension-storage.md` |
 | Feature list and priorities | `FEATURES.md` |
 | UI strings and the i18n ratchet | `docs/i18n.md` |

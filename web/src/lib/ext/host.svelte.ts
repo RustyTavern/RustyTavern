@@ -11,6 +11,7 @@ import { setExtraCommands } from '../chat/commands';
 import { t } from '../i18n/index.svelte';
 import { Connection } from './connection';
 import { chatsInReach, currentChat } from './current';
+import { islands } from './islands.svelte';
 import { type Context, METHODS, explain, may, message, modelJob } from './methods';
 import { registry } from './registry.svelte';
 import { rows } from './rows.svelte';
@@ -45,11 +46,13 @@ class Host {
     if (this.on) return;
     this.on = true;
     registry.run = async (extension, target, data) => {
+      if (islands.has(extension)) return islands.run(extension, target, data);
       const context = this.running.get(extension)?.context;
       await context?.connection.run(target, { ...data, ...(typeof data.messageId === 'number' ? { message: this.pressed(context, data.messageId) } : {}) });
     };
     registry.restart = (id) => {
       this.stop(id);
+      islands.stop(id);
       registry.setStatus(id, null);
       this.sync();
     };
@@ -132,7 +135,9 @@ class Host {
     if (!this.on) return;
     const all = this.installed ?? [];
     // One with only a server part has nothing to run here.
-    const may = new Map(all.filter((e) => e.allowed && e.ui).map((e) => [e.id, e]));
+    const may = new Map(all.filter((e) => e.allowed && e.ui && e.st_key === null).map((e) => [e.id, e]));
+    const st = all.filter((e) => e.allowed && e.st_key !== null);
+    islands.sync(st);
     for (const [id, r] of [...this.running]) {
       const now = may.get(id);
       if (now?.hash === r.extension.hash && now.version === r.extension.version && now.needs.join() === r.extension.needs.join()) continue;
@@ -140,7 +145,7 @@ class Host {
       registry.setStatus(id, null);
     }
     for (const id of Object.keys(registry.status)) {
-      if (!may.has(id)) registry.setStatus(id, null);
+      if (!may.has(id) && !st.some((e) => e.id === id)) registry.setStatus(id, null);
     }
     for (const [id, hash] of this.inPage) {
       if (may.get(id)?.hash !== hash) registry.setStatus(id, { state: 'reload' });

@@ -340,6 +340,9 @@ async fn one_reply_at_a_time_per_chat_and_queue_order() {
     let (_, first) = g.generate("op-gen-00007", json!({"kind": "new"})).await;
     let (s, j) = g.generate("op-gen-00008", json!({"kind": "new"})).await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+    // Until its prompt is built it counts as waiting, and a move goes first.
+    let running = first["id"].as_i64().unwrap();
+    g.wait(running, |j| j["status"] == "running").await;
 
     // A second and third chat queue behind the first on the same backend.
     let character = add_character(&g.h.store, g.me).await;
@@ -2448,6 +2451,7 @@ mod mcp;
 mod preset_tools;
 mod revise;
 mod server_extensions;
+mod st_extensions;
 mod summary;
 mod summary_auto;
 mod summary_catch_up;

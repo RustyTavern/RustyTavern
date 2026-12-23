@@ -16,7 +16,12 @@ pub(super) fn add(cx: &PromptContext, input: &mut Input) -> Result<(), JobError>
     if cx.g.kind != GenKind::Text {
         return Ok(());
     }
-    input.request = asked(cx.g)?.messages;
+    let asked = asked(cx.g)?;
+    if asked.read.is_some() {
+        input.context_length = input.context_length * 3 / 4;
+        return Ok(());
+    }
+    input.request = asked.messages;
     check_room(input)
 }
 
@@ -80,6 +85,7 @@ pub(crate) async fn prepare_alone(
         kind,
         target,
         prompt_tokens: built.tokens,
+        shown: Vec::new(),
         request: request_for(g, &built, limits, stop, Vec::new()),
         built,
         lore: None,

@@ -19,6 +19,12 @@ const TEXT = {
   'hook:import': 'extensions.permission.hookImport',
   'hook:schedule': 'extensions.permission.hookSchedule',
   'characters:read': 'extensions.permission.charactersRead',
+  'generate:chat': 'extensions.permission.generateChat',
+  prompt: 'extensions.permission.prompt',
+  'prompt:read': 'extensions.permission.promptRead',
+  'message:data': 'extensions.permission.messageData',
+  'connections:read': 'extensions.permission.connectionsRead',
+  tools: 'extensions.permission.tools',
 } as const;
 
 /** A part in the server also works on chats that are not on screen. */

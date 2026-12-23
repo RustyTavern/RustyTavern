@@ -22,6 +22,7 @@ mod preset_tools;
 mod reply;
 mod revise;
 mod speaker;
+mod st;
 mod summary;
 mod text;
 mod tools;
@@ -67,10 +68,12 @@ struct PromptContext<'a> {
 
 pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobError> {
     let gc = g.clone();
+    let extensions = engine.host.extensions_on();
+    let part = crate::text::Asked::of(&g.request).and_then(|a| a.read);
     let chat_id = g.chat()?;
     let (
         (conn_view, user, speaker, scripts, ask),
-        (history, mut summary, persona, books, members, vars, reply),
+        (mut history, mut summary, persona, books, members, vars, reply, st),
     ) = engine
         .store
         .read(move |c| {
@@ -78,7 +81,10 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
             let user = users::by_id(c, gc.user_id)?
                 .ok_or_else(|| rt_store::StoreError::NotFound(format!("User {}", gc.user_id)))?;
             let cx = JobContext {
-                history_end: gens::history_end(c, &gc)?,
+                history_end: match part {
+                    Some(p) => Some(p.to),
+                    None => gens::history_end(c, &gc)?,
+                },
                 speaker: speaker::load(c, &gc, chat_id)?,
                 chat_id,
                 g: gc,
@@ -91,14 +97,25 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
                 members::load(c, &cx)?,
                 macros::load(c, &cx)?,
                 reply::load(c, &cx)?,
+                if extensions {
+                    st::load(c, &cx)?
+                } else {
+                    Vec::new()
+                },
             );
             let scripts = crate::scripts::load(c, cx.g.user_id, cx.speaker.id)?;
             let ask = extension::ask(&cx);
             Ok(((conn_view, user, cx.speaker, scripts, ask), parts))
         })
         .await?;
+    if let Some(from) = part.and_then(|p| p.from) {
+        history.start_at(from);
+        summary = None;
+    }
     let kind = crate::connection::kind_of(&conn_view)?;
     let target = engine.host.target(&user, &conn_view).await?;
+    // What is read goes into another request as messages, without images.
+    let chat = kind.is_chat() || part.is_some();
 
     let can_call = crate::tools::wanted(g) && tools::usable(kind, &conn_view.caps);
     let offers = if can_call {
@@ -129,17 +146,18 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
             .caps
             .get("vision")
             .and_then(Value::as_bool)
-            .unwrap_or(false),
+            .unwrap_or(false)
+            && part.is_none(),
     };
     let mut input = Input {
         // Chat backends apply the model's own template; names tell group
         // members apart.
-        format: if kind.is_chat() {
+        format: if chat {
             Format::chat(!members.is_empty())
         } else {
             format_from(req, limits.model.as_deref())
         },
-        chat: kind.is_chat(),
+        chat,
         context_length: limits.context_length as usize,
         max_tokens: limits.max_tokens as usize,
         ..Input::default()
@@ -159,6 +177,10 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     text::add(&cx, &mut input)?;
     let mut lore = Some(lore::add(books, &cx, &mut input));
     summary::add(summary, &history.shown, &cx, &mut input);
+    // Whoever reads the prompt adds its own text.
+    if part.is_none() {
+        st::add(st, &history.shown, &mut input);
+    }
     let edited = req.get("prompt").and_then(Value::as_str);
     let preset = if can_call {
         preset_tools::PresetTools::load(g, &offers, &input, edited.is_some())
@@ -195,6 +217,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         // back what they answered.
         tools: crate::tools::wanted(g).then_some(toolset),
         built,
+        shown: history.shown,
         lore,
         scripts,
         regex_skipped: history.skipped,

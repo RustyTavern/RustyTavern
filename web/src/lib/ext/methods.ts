@@ -55,7 +55,7 @@ export function explain(e: unknown): { code: string; message: string; currentRev
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Sends a change, again with the same op_id when it is unclear whether it arrived. */
-async function change<T>(path: string, body: Record<string, unknown>): Promise<T> {
+export async function change<T>(path: string, body: Record<string, unknown>): Promise<T> {
   const sent = { op_id: newOpId(), ...body };
   for (const pause of [500, 3000]) {
     try {
@@ -115,6 +115,15 @@ export function modelJob(c: Pick<Context, 'extension'>, g: Generation) {
   };
 }
 
+/** Shows a short note with the extension's name, a few at a time. */
+export function toast(c: Pick<Context, 'extension' | 'toasts'>, text: string, kind: 'info' | 'error' = 'info'): void {
+  const now = Date.now();
+  c.toasts = c.toasts.filter((at) => now - at < TOAST_WINDOW);
+  if (c.toasts.length >= MAX_TOASTS) throw new Refused('rate_limited', 'too many toasts');
+  c.toasts.push(now);
+  app.toast(t('extensions.says', { name: c.extension.name, text }), kind);
+}
+
 const doc = ({ key, text, meta, rev, vector }: ExtDoc) => ({ key, text, meta, rev, ...(vector === undefined ? {} : { vector }) });
 
 export const METHODS = new Map<string, Method<Context>>([
@@ -126,13 +135,7 @@ export const METHODS = new Map<string, Method<Context>>([
   // ---- interface ----
   [
     'ui.toast',
-    method(null, obj({ text: str(300) }), (c: Context, p) => {
-      const now = Date.now();
-      c.toasts = c.toasts.filter((at) => now - at < TOAST_WINDOW);
-      if (c.toasts.length >= MAX_TOASTS) throw new Refused('rate_limited', 'too many toasts');
-      c.toasts.push(now);
-      app.toast(t('extensions.says', { name: c.extension.name, text: p.text }));
-    }),
+    method(null, obj({ text: str(300) }), (c: Context, p) => toast(c, p.text)),
   ],
   [
     'ui.panel',

@@ -17,6 +17,7 @@
   import ExtensionCatalog from './ExtensionCatalog.svelte';
   import ExtensionConsent from './ExtensionConsent.svelte';
   import ExtensionOfferDialog from './ExtensionOffer.svelte';
+  import StExtensions from './StExtensions.svelte';
 
   let busy = $state(false);
   let error = $state('');
@@ -99,6 +100,10 @@
 
   function isInstalled(e: Extension) {
     app.toast(t('extensions.install.done', { name: e.name, version: e.version }));
+    next(e);
+  }
+
+  function next(e: Extension) {
     // The next step, unless an admin has to allow it first.
     if (!e.allowed && (!e.full_access || e.trusted)) ask(e);
   }
@@ -205,6 +210,8 @@
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   </section>
+
+  <StExtensions {installed} oninstall={next} />
 
   {#if loadError}<p class="error" role="alert">{t('extensions.loadFailed', { error: loadError })}</p>{/if}
   {#if installed === null}

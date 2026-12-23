@@ -298,7 +298,7 @@ pub struct FrameQuery {
 /// that is not exactly an origin, which must not reach the header. An IPv6
 /// address cannot be written in a policy; the frame then takes any parent,
 /// which gives nothing away because it holds nothing.
-fn frame_ancestors(app: &str) -> Option<String> {
+pub(crate) fn frame_ancestors(app: &str) -> Option<String> {
     let url = url::Url::parse(app).ok()?;
     if !matches!(url.scheme(), "http" | "https") || url.origin().ascii_serialization() != app {
         return None;

@@ -179,15 +179,21 @@ test('a scroll through 2,000 messages keeps its place and its budget', async ({ 
   // Back over rows that were drawn before, where nothing may jump either.
   for (let i = 0; i < 6; i++) await step(-700);
 
-  // A fling over the whole chat: rows that only pass are never mounted.
+  // A fling over the whole chat: rows that only pass are never mounted. The
+  // first part runs as on a slow device, where each stays longer (#695).
   const passed = await page.evaluate(() => (window as any).seen.mounted as number);
-  await list.evaluate(async (el) => {
-    for (let y = el.scrollTop; y < el.scrollHeight; y += 1500) {
-      el.scrollTop = y;
-      await new Promise((r) => requestAnimationFrame(r));
-    }
-    el.scrollTop = el.scrollHeight;
-  });
+  const fling = (frames: number) =>
+    list.evaluate(async (el, n) => {
+      for (let i = 0; i < n && el.scrollTop + el.clientHeight < el.scrollHeight - 1; i++) {
+        el.scrollTop += 1500;
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+    }, frames);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+  await fling(50);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+  await fling(MESSAGES);
   await settled();
   const seen = await page.evaluate(() => (window as any).seen as { most: number; mounted: number; batches: number });
   expect(seen.most).toBeLessThanOrEqual(BUDGET.inViewAtOnce);

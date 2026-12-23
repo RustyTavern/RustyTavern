@@ -100,6 +100,7 @@ impl World {
             code: String::new(),
             server: Some(wasm.to_vec()),
             every_minutes: None,
+            st: None,
         };
         let users = [self.alice, self.bob];
         self.store

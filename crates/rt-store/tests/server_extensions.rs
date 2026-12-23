@@ -30,6 +30,7 @@ fn new(id: &str, hooks: &[&str], wasm: &str) -> NewExtension {
         needs,
         code: String::new(),
         server: Some(wasm.into()),
+        st: None,
     }
 }
 

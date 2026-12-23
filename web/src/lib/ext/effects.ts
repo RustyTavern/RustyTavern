@@ -28,12 +28,19 @@ const HARMLESS = [
   'hook:schedule',
 ];
 
-export function effects(needs: readonly string[]): Effects {
-  const e: Effects = { servers: 'no', money: 'no', chats: 'no' };
+/** Only for SillyTavern extensions. */
+const HARMLESS_IN_ISLAND = ['prompt', 'prompt:read', 'connections:read', 'tools'];
+
+/**
+ * `island`: it is a SillyTavern extension. Its sandbox is a page, and a page
+ * can find ways to the network (docs/extension-sandbox.md, Islands).
+ */
+export function effects(needs: readonly string[], island = false): Effects {
+  const e: Effects = { servers: island ? 'could' : 'no', money: 'no', chats: 'no' };
   for (const p of needs) {
-    if (HARMLESS.includes(p)) continue;
-    if (p === 'generate') e.money = 'yes';
-    else if (p === 'chat:write') e.chats = 'yes';
+    if (HARMLESS.includes(p) || (island && HARMLESS_IN_ISLAND.includes(p))) continue;
+    if (p === 'generate' || (island && p === 'generate:chat')) e.money = 'yes';
+    else if (p === 'chat:write' || (island && p === 'message:data')) e.chats = 'yes';
     else if (p.startsWith('net:')) e.servers = 'yes';
     // Full access, or a permission of a newer server that this page does not
     // know: assume the most.

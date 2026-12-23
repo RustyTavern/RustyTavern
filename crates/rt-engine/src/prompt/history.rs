@@ -35,6 +35,15 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
     Ok(Loaded { turns, seen })
 }
 
+impl Loaded {
+    /// Leaves out everything before this message.
+    pub(super) fn start_at(&mut self, id: i64) {
+        if let Some(at) = self.turns.iter().position(|h| h.id == id) {
+            self.turns.drain(..at);
+        }
+    }
+}
+
 /// What the history left for the parts after it and for the inspector.
 pub(super) struct Added {
     /// Ids of the messages in `Input::history`.

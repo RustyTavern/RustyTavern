@@ -565,6 +565,7 @@ async fn extension(g: &Gen, id: &'static str, needs: &'static [&'static str]) {
                 code: "export default () => {};".into(),
                 server: None,
                 every_minutes: None,
+                st: None,
             };
             let (e, _) = rt_store::extensions::install(c, me, &new, 0)?;
             rt_store::extensions::set_enabled(c, me, id, true, &e.needs, 0)

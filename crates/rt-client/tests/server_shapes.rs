@@ -661,6 +661,7 @@ fn extensions_parse() {
             detail: "x".into(),
             at: 5,
         }),
+        st_key: Some("dice".into()),
         source: Some(rt_store::extension_sources::SourceView {
             url: None,
             checked_at: 5,

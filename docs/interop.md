@@ -34,6 +34,10 @@ How they run is in [regex-scripts.md](regex-scripts.md).
 - SillyTavern's list of characters whose card scripts were allowed is not read; allow them again on the character's page.
 - Preset-scoped scripts are not imported.
 
+## Extensions
+
+Dice, Objective and WTracker run without changes, each in a sandbox. What they get, how they differ from SillyTavern and the full list of supported modules, events and `getContext()` fields are in [st-extensions.md](st-extensions.md). Other SillyTavern extensions do not run.
+
 ## Themes
 
 What a theme is and how to import one is in [themes.md](themes.md).

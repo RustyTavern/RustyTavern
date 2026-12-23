@@ -143,6 +143,17 @@ Settings, Tools: set Roll dice to **Ask first**. In a chat, write "Roll 2d6 for 
 - [ ] A hosted MCP server with an API key: it is added, and a model calls one of its tools.
 - [ ] Add the folder of a real skill, then ask a model of 8B or more for something it covers: the reply shows **Load skill** and follows the instructions.
 
+## SillyTavern extensions (0.4)
+
+Settings, Extensions: allow SillyTavern extensions, install all three and turn them on.
+
+- [ ] Their panels open from the chat menu and look right in the Servo window, the system webview on Windows, and on the phone. Text can be typed and lists picked in them.
+- [ ] Dice: set its tool to **On** in Settings, Tools and ask a real model to roll. It calls the tool and uses the result.
+- [ ] Objective: generate tasks with your usual model, then play a few messages with a check every message. A finished task gets checked off.
+- [ ] WTracker: make a tracker with your usual model in a chat you know. It fits the schema, and the next reply takes it into account.
+- [ ] A chat from SillyTavern that already had Objective tasks or trackers shows them.
+- [ ] With all three on, replies start as fast as before.
+
 ## Questions from the model (0.3)
 
 Settings, Tools: set Ask you questions to **On**. In a chat, write "Ask me with your tool which door I take, with two choices."

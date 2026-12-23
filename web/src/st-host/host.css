@@ -1,0 +1,107 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* The look of an island: the app's theme on the class names that
+   SillyTavern extensions use. Written for RustyTavern; the names are the
+   only thing shared. --rt-* come from the app. */
+
+:root {
+  --SmartThemeBodyColor: var(--rt-text);
+  --SmartThemeBorderColor: var(--rt-border);
+  --SmartThemeBlurTintColor: var(--rt-bg);
+  --SmartThemeQuoteColor: var(--rt-accent);
+  --text_color: var(--rt-text);
+  color-scheme: var(--rt-scheme, dark);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; padding: 0 16px 16px; background: var(--rt-bg); color: var(--rt-text); font: var(--rt-size, 15px) / 1.45 var(--rt-font, system-ui, sans-serif); overflow-wrap: anywhere; }
+section { margin-bottom: 16px; }
+h2 { margin: 12px 0 6px; font-size: 1em; color: var(--rt-muted); }
+h3 { margin: 0 0 8px; }
+hr { border: 0; border-top: 1px solid var(--rt-border); }
+section:has(> #extensionsMenu:empty) { display: none; }
+button, input, select, textarea { font: inherit; color: inherit; }
+
+/* controls */
+.menu_button, button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: fit-content; min-height: 32px; padding: 4px 12px; border: 1px solid var(--rt-border); border-radius: 8px; background: var(--rt-panel); cursor: pointer; }
+.menu_button:hover, button:hover, .list-group-item:hover { border-color: var(--rt-accent); }
+:focus-visible { outline: 2px solid var(--rt-accent); outline-offset: 1px; }
+.text_pole { width: 100%; min-height: 32px; padding: 4px 8px; border: 1px solid var(--rt-border); border-radius: 8px; background: var(--rt-field); }
+textarea.text_pole { resize: vertical; }
+.widthUnset { width: auto; }
+.checkbox_label { display: flex; gap: 8px; align-items: center; }
+/* Links lead out of the island, which it cannot open. */
+.notes-link { display: none; }
+
+.list-group { margin: 0; padding: 0; list-style: none; }
+.list-group-item { display: flex; gap: 8px; align-items: center; min-height: 36px; padding: 4px 12px; border: 1px solid transparent; border-radius: 8px; cursor: pointer; }
+#extensionsMenu .list-group-item { border-color: var(--rt-border); margin-bottom: 6px; }
+#dice_dropdown { background: var(--rt-panel); border: 1px solid var(--rt-border); border-radius: 8px; }
+
+.inline-drawer { border: 1px solid var(--rt-border); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; }
+.inline-drawer-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; cursor: pointer; }
+.inline-drawer-content { padding-top: 8px; }
+.inline-drawer-icon.closed { transform: rotate(-90deg); }
+
+/* layout helpers */
+.flex-container { display: flex; flex-wrap: wrap; gap: 8px; }
+.flexGap5 { gap: 5px; }
+.flex1 { flex: 1; }
+.flexFlowColumn { flex-flow: column; }
+.alignItemsCenter, .alignitemscenter { align-items: center; }
+.justifyCenter { justify-content: center; }
+.wide100p { width: 100%; }
+.margin0 { margin: 0; }
+.marginBot5 { margin-bottom: 5px; }
+.margin-bot-10px { margin-bottom: 10px; }
+.title_restorable { display: flex; justify-content: space-between; align-items: center; }
+.preset-select-container { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+/* what an extension takes out of its drawer stays on the page */
+#movingDivs > * { flex-direction: column; border: 1px solid var(--rt-accent); border-radius: 8px; padding: 8px 12px; margin-top: 12px; }
+.panelControlBar { justify-content: flex-end; }
+.drag-grabber { display: none; }
+.dragClose { cursor: pointer; }
+
+/* messages */
+.mes { border: 1px solid var(--rt-border); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; }
+.mes[is_system='true'] { opacity: 0.6; }
+.mes_head { display: flex; justify-content: space-between; gap: 8px; }
+.extraMesButtons { display: flex; gap: 8px; }
+.mes_button { cursor: pointer; min-width: 28px; text-align: center; }
+.mes_text { white-space: pre-wrap; }
+
+/* popups */
+.popup-back { position: fixed; inset: 0; z-index: 40000; display: grid; place-items: center; padding: 12px; background: var(--rt-scrim); }
+.popup { display: grid; gap: 12px; width: min(560px, 100%); max-height: 100%; overflow-y: auto; padding: 14px; background: var(--rt-panel); border: 1px solid var(--rt-border); border-radius: 12px; }
+.popup:focus { outline: none; }
+.popup-controls { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* icons, by the names of the ones the supported extensions use */
+.fa-solid, .fa-regular, .fas { display: inline-block; font-style: normal; text-align: center; }
+.menu_button.fa-solid { display: inline-flex; }
+.interactable, .menu_button, .inline-drawer-toggle { touch-action: manipulation; }
+.fa-fw { min-width: 1.5em; }
+.fa-arrow-down::before { content: '↓'; }
+.fa-arrow-up::before { content: '↑'; }
+.fa-arrows-rotate::before { content: '↻'; }
+.fa-bars::before { content: '≡'; }
+.fa-check::before { content: '✓'; }
+.fa-circle-chevron-down::before { content: '▾'; }
+.fa-circle-left::before { content: '←'; }
+.fa-circle-xmark::before, .fa-xmark::before { content: '✕'; }
+.fa-code::before { content: '{ }'; }
+.fa-code-fork::before { content: '⑂'; }
+.fa-dice::before { content: '⚄'; }
+.fa-file-circle-plus::before, .fa-plus::before { content: '+'; }
+.fa-grip::before { content: '⠿'; }
+.fa-list-check::before { content: '☰'; }
+.fa-pencil::before { content: '✎'; }
+.fa-square-check::before { content: '☑'; }
+.fa-toggle-off::before { content: '○'; }
+.fa-toggle-on::before { content: '●'; }
+.fa-trash-can::before { content: '🗑\FE0E'; }
+.fa-truck-moving::before { content: '⛟'; }
+.fa-undo::before { content: '↺'; }
+.fa-window-restore::before { content: '❐'; }
+
+@keyframes spin { to { transform: rotate(360deg); } }

@@ -33,6 +33,7 @@ import type {
   SwipeOp,
   TreeNode,
 } from '../api/types';
+import { registry } from '../ext/registry.svelte';
 import { outbox } from '../sync/outbox';
 import { SummaryState } from './summary.svelte';
 import { isReply, queue, type ReplyJob } from './generation.svelte';
@@ -445,6 +446,7 @@ export class ChatState {
       .then((c) => {
         this.pending = this.pending.filter((p) => p.op_id !== op_id);
         this.applyChanged(c);
+        registry.sent?.(c.message);
         return true;
       })
       .catch(() => {
