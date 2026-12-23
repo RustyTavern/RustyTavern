@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
-use crate::chats::op;
+use crate::chats::queue_op;
 use crate::error::ApiResult;
 
 /// This area's routes, for signed-in users.
@@ -61,7 +61,7 @@ pub async fn answer(
         (true, None) => gens::Answer::Allow,
         (true, Some(text)) => gens::Answer::Text(text),
     };
-    let result = op(
+    queue_op(
         &state,
         uid,
         &headers,
@@ -73,7 +73,5 @@ pub async fn answer(
             Ok((g, Some(rev)))
         },
     )
-    .await;
-    state.engine.wake();
-    result
+    .await
 }
