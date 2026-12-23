@@ -11,10 +11,12 @@ use std::collections::BTreeMap;
 use rt_core::settings::{Entry, MAX_VALUE_BYTES, valid_key};
 use rt_store::ext_storage::{self as rows, DocRow, NewDoc};
 use rt_store::sync::{self, Outcome};
-use rt_store::{Durability, Result, Store, StoreError, search};
+use rt_store::{Durability, Result, Store, StoreError, extensions, search};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{Semaphore, SemaphorePermit};
+
+use crate::manifest;
 
 /// Most one extension can store for one user.
 pub const LIMIT_BYTES: i64 = 64 << 20;
@@ -277,9 +279,21 @@ pub struct Storage {
     user_id: i64,
     extension: String,
     limit: i64,
+    /// Refuse everything unless the user granted [`manifest::STORAGE`].
+    checked: bool,
 }
 
 impl Storage {
+    /// Storage for a call that came from the extension. Whether it may use
+    /// it is checked with every read and write, in the same transaction, so
+    /// a write that races an uninstall never leaves data behind.
+    pub fn for_call(store: Store, user_id: i64, extension: &str) -> Result<Self> {
+        Ok(Storage {
+            checked: true,
+            ..Self::new(store, user_id, extension)?
+        })
+    }
+
     pub fn new(store: Store, user_id: i64, extension: &str) -> Result<Self> {
         check_name("extension name", extension)?;
         Ok(Storage {
@@ -287,6 +301,7 @@ impl Storage {
             user_id,
             extension: extension.to_string(),
             limit: LIMIT_BYTES,
+            checked: false,
         })
     }
 
@@ -303,11 +318,14 @@ impl Storage {
         T: Default + Send + 'static,
         F: FnOnce(&rt_store::rusqlite::Connection, &rows::Space) -> Result<T> + Send + 'static,
     {
-        let (user_id, extension) = (self.user_id, self.extension.clone());
+        let (user_id, extension, checked) = (self.user_id, self.extension.clone(), self.checked);
         self.store
             .read(move |c| {
                 // One transaction, so every query in `f` sees the same data.
                 let tx = c.unchecked_transaction()?;
+                if checked {
+                    extensions::require(&tx, user_id, &extension, Some(manifest::STORAGE))?;
+                }
                 match rows::live(&tx, user_id, &extension)? {
                     Some(space) => f(&tx, &space),
                     None => Ok(T::default()),
@@ -325,8 +343,12 @@ impl Storage {
             + 'static,
     {
         let (user_id, extension, limit) = (self.user_id, self.extension.clone(), self.limit);
+        let checked = self.checked;
         self.store
             .write(Durability::Full, move |tx| {
+                if checked {
+                    extensions::require(tx, user_id, &extension, Some(manifest::STORAGE))?;
+                }
                 let target = format!("ext/{extension}/{target}");
                 sync::once(tx, user_id, &op.id, op.device.as_deref(), &target, || {
                     let space = rows::open(tx, user_id, &extension)?;

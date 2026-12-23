@@ -1,0 +1,10 @@
+{
+  "id": "word-count",
+  "name": "Word count",
+  "version": "1.0.0",
+  "sdk": "^0.1",
+  "main": "main.js",
+  "description": "Counts the words in a chat and asks your model for the main topics.",
+  "author": "RustyTavern",
+  "permissions": ["ui:panel", "ui:message-action", "ui:slash-command", "storage", "chat:read", "generate"]
+}

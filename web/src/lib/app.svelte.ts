@@ -331,7 +331,16 @@ class App {
     }
   }
 
+  private reloadListeners = new Set<() => void>();
+
+  /** The event log had a gap: whoever keeps a copy of something loads it again. */
+  onReload(fn: () => void): () => void {
+    this.reloadListeners.add(fn);
+    return () => this.reloadListeners.delete(fn);
+  }
+
   private async reloadAll(): Promise<void> {
+    for (const fn of this.reloadListeners) fn();
     await Promise.all([this.loadSettings(), this.loadChats(), this.loadQueue(), this.customCssAllowed === null ? this.loadSafeMode() : undefined]);
     for (const c of allChats()) void c.reload();
     if (library.loaded) void library.load().catch(() => undefined);

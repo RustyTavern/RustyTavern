@@ -4283,6 +4283,7 @@ version = "0.2.1"
 dependencies = [
  "rt-core",
  "rt-store",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",

@@ -35,7 +35,7 @@ pub use summary::{
     failed_summary_job, last_auto_target, recently_changed_chats, set_summary_range, summary_job,
 };
 
-pub use text::{UNUSED_KEEP_SECS, USED_KEEP_SECS, mark_used, prune, prune_at};
+pub use text::{UNUSED_KEEP_SECS, USED_KEEP_SECS, active_of, mark_used, prune, prune_at, unused};
 
 /// Priority of a text job someone is waiting for: just behind replies.
 pub const TEXT_PRIORITY: i64 = -1;

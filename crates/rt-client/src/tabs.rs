@@ -57,6 +57,13 @@ pub enum TabTarget {
     Devices,
     /// Theme, fonts and custom CSS.
     Appearance,
+    /// Install extensions and turn them on.
+    Extensions,
+    /// A panel an extension added.
+    Extension {
+        extension: String,
+        panel: String,
+    },
 }
 
 impl TabTarget {
@@ -76,6 +83,7 @@ impl TabTarget {
                 | TabTarget::Search
                 | TabTarget::Cleanup
                 | TabTarget::Appearance
+                | TabTarget::Extensions
                 | TabTarget::Admin
                 | TabTarget::Devices
         )
@@ -105,6 +113,8 @@ impl TabTarget {
             TabTarget::Admin => "admin".into(),
             TabTarget::Devices => "devices".into(),
             TabTarget::Appearance => "appearance".into(),
+            TabTarget::Extensions => "extensions".into(),
+            TabTarget::Extension { extension, panel } => format!("extension:{extension}/{panel}"),
         }
     }
 }

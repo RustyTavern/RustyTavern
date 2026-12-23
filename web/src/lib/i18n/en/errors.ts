@@ -16,6 +16,7 @@ const server = {
     default: 'Only an admin can do this.',
     adminPage: 'Only an admin can open the admin page.',
     archive: 'Images are shared by everyone on this server, so only an admin can archive them.',
+    extensions: 'Only an admin can install, trust or remove extensions.',
     cardFolder: 'Only an admin can choose where card files go. Leave the folder empty to use your own folder.',
     jsonlFolder: 'Only an admin can choose where chat files go. Leave the folder empty to use your own folder.',
     safeMode: 'Only an admin can turn safe mode off. Ask an admin, or restart the server.',
@@ -51,6 +52,12 @@ const server = {
   endpointUnresolved: {
     default: 'Could not find {name}: {reason}. Check the address and your network.',
     noAddress: '{name} did not resolve to any IP address. Check the address.',
+  },
+  extensionRefused: {
+    default: '{extension} is not turned on for your account. Turn it on in Settings, Extensions.',
+    notGranted: '{extension} does not have the permission {permission}, so this was refused.',
+    tooManyJobs: '{extension} already has {max} model requests waiting. Try again when one is done, or stop one in the queue.',
+    safeMode: 'Extensions are off in safe mode. An admin can turn safe mode off in Settings.',
   },
   inboxFull: 'Your inbox already has {max} cards waiting. Try again when some are imported.',
   inboxTokenInvalid: 'This inbox token is not valid. Copy the current one from Library, Inbox.',

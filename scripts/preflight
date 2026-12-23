@@ -29,7 +29,7 @@ step() { printf '\n== %s\n' "$*"; "$@"; }
 rust=false; web=false; e2e=false
 if [ "$mode" = full ]; then rust=true; web=true; e2e=true; fi
 has '^(crates/|Cargo\.(toml|lock)$|rust-toolchain)' && rust=true
-has '^web/' && web=true
+has '^(web|sdk)/' && web=true
 has '^e2e/' && e2e=true
 
 if [ "$mode" = full ] || has '^scripts/(conventions|release/)'; then
