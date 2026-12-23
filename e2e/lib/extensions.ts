@@ -18,10 +18,12 @@ export function extension(id: string, code: string, more: Record<string, unknown
   return { manifest: { id, name: id, version: '1.0.0', sdk: '^0.1', main: 'main.js', ...more }, code };
 }
 
-/** The sample extension in the SDK. */
-export const sampleDir = join(import.meta.dirname, '..', '..', 'sdk', 'ui', 'examples', 'word-count');
-export function sample(): TestExtension {
-  return { manifest: JSON.parse(readFileSync(join(sampleDir, 'manifest.json'), 'utf8')), code: readFileSync(join(sampleDir, 'main.js'), 'utf8') };
+/** The sample extensions in the SDK. */
+const examples = join(import.meta.dirname, '..', '..', 'sdk', 'ui', 'examples');
+export const sampleDir = join(examples, 'word-count');
+export function sample(name = 'word-count'): TestExtension {
+  const dir = join(examples, name);
+  return { manifest: JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')), code: readFileSync(join(dir, 'main.js'), 'utf8') };
 }
 
 /** The sample with a part in the server. */

@@ -15,6 +15,7 @@ pub const SDK_VERSION: &str = "0.1.1";
 
 pub const UI_PANEL: &str = "ui:panel";
 pub const UI_MESSAGE_ACTION: &str = "ui:message-action";
+pub const UI_MESSAGE_RENDERER: &str = "ui:message-renderer";
 pub const UI_SLASH_COMMAND: &str = "ui:slash-command";
 /// Its own storage (docs/extension-storage.md).
 pub const STORAGE: &str = "storage";
@@ -31,9 +32,10 @@ pub const CHARACTERS_READ: &str = "characters:read";
 pub const NET: &str = "net:";
 
 /// Every permission a sandboxed extension can ask for, besides [`NET`].
-pub const PERMISSIONS: [&str; 12] = [
+pub const PERMISSIONS: [&str; 13] = [
     UI_PANEL,
     UI_MESSAGE_ACTION,
+    UI_MESSAGE_RENDERER,
     UI_SLASH_COMMAND,
     STORAGE,
     CHAT_READ,

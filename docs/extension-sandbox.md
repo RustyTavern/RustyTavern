@@ -102,6 +102,7 @@ All messages are structured-clone data on the extension's port. JSON-compatible 
 | host to ext | `{ id, ok: true, r }` | Result |
 | host to ext | `{ id, ok: false, e: { code, message } }` | Error |
 | host to ext | `{ ev, d }` | Event (`chat.change`, `storage.change`, `model.end` and so on) |
+| host to ext | `{ ev: 'messages', d: { unmount, update, mount } }` | Messages that left view, changed or came into view, for message renderers; the SDK answers with the method `ui.messageViews` |
 | host to ext | `{ ev: 'run', d: { run, target, ... } }` | The user pressed something the extension added; the SDK answers with the method `ext.done` |
 | host to ext | `{ ev: 'rt-ping', d: n }` | Watchdog; the SDK answers `{ pong: n }` |
 
@@ -127,6 +128,7 @@ Host rules, every one tested in the spike:
 |---|---|---|
 | (none) | `ui.toast` | With the extension's name, three in five seconds |
 | `ui:panel`, `ui:message-action`, `ui:slash-command` | Declarative UI pieces the host draws | Labelled with the extension's name |
+| `ui:message-renderer` (0.4) | The same under messages, while they are in view | Labelled; needs `chat:read` too, and only for chats on screen |
 | `storage` | Its own storage (EXT-10) | Per user and extension |
 | `chat:read` | Messages of a chat on screen | Copies |
 | `chat:write` | Append, edit with base revision | Through the normal op path, `op_id` and revisions |

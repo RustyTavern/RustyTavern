@@ -47,12 +47,59 @@ export interface Ui {
   panel(options: { id: string; title: string }): Panel;
   /** Adds a button to every message. Needs `ui:message-action`. */
   messageAction(options: MessageAction): Promise<void>;
+  /** Draws something under messages. Needs `ui:message-renderer` and `chat:read`. */
+  messageRenderer(renderer: MessageRenderer): Promise<void>;
   /** Adds a command to the message box. Needs `ui:slash-command`. */
   slashCommand(options: SlashCommand): Promise<void>;
 }
 
 export interface Panel {
   /** Replaces what the panel shows. */
+  render(view: ViewNode[]): Promise<void>;
+}
+
+/**
+ * Draws something under the text of messages.
+ *
+ * A chat can be thousands of messages long, and only the ones near the
+ * screen exist. So a message is mounted when it comes into view and
+ * unmounted when it leaves, as often as the user scrolls past it:
+ *
+ *     mount, then update any number of times, then unmount
+ *
+ * The app may do that at any moment, for example when a tab is hidden, and
+ * nothing is called when the page closes. `mount` must therefore be able to
+ * draw a message from `slot.message` and stored data alone. Keep nothing in
+ * a slot that you cannot build again.
+ *
+ * Needs the SDK 0.1.1: write `"sdk": "^0.1.1"` in the manifest.
+ */
+export interface MessageRenderer {
+  id: string;
+  /** The message came into view. Draw nothing to leave it as it is. */
+  mount(slot: MessageSlot): void | Promise<void>;
+  /**
+   * `slot.message` changed: edited, another alternate reply, hidden, or more
+   * text while it is written, a few times per second at most. What was drawn
+   * stays until the next `render`. Without this function `mount` is called
+   * again.
+   */
+  update?(slot: MessageSlot): void | Promise<void>;
+  /** The message left view. Stop timers and forget the slot. */
+  unmount?(slot: MessageSlot): void | Promise<void>;
+}
+
+/** One message in view, for one renderer. The same object in every call. */
+export interface MessageSlot {
+  readonly chatId: number;
+  /** The message as it is now. */
+  readonly message: ChatMessage;
+  /** `false` once the message left view. */
+  readonly mounted: boolean;
+  /**
+   * Replaces what is under the message; `[]` removes it. At most 200 nodes.
+   * Can be called at any time while mounted, and does nothing afterwards.
+   */
   render(view: ViewNode[]): Promise<void>;
 }
 
@@ -80,7 +127,7 @@ export interface SlashCommand {
 export type Icon = 'extension' | 'edit' | 'copy' | 'lore' | 'reroll' | 'show' | 'summary' | 'tags' | 'search' | 'image' | 'info';
 
 /**
- * What a panel shows. The app draws it, so it follows the user's theme and
+ * What a panel or a message renderer shows. The app draws it, so it follows the user's theme and
  * works on a phone. Text is always plain text.
  *
  * `key` keeps a control the same one when things around it change; without

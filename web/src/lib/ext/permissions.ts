@@ -7,6 +7,7 @@ const TEXT = {
   full: 'extensions.permission.full',
   'ui:panel': 'extensions.permission.uiPanel',
   'ui:message-action': 'extensions.permission.uiMessageAction',
+  'ui:message-renderer': 'extensions.permission.uiMessageRenderer',
   'ui:slash-command': 'extensions.permission.uiSlashCommand',
   storage: 'extensions.permission.storage',
   'chat:read': 'extensions.permission.chatRead',
