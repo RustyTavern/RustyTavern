@@ -337,7 +337,7 @@ async fn session_cookie_is_http_only() {
     .await;
     assert_eq!(status, StatusCode::OK);
     let cookie = headers[header::SET_COOKIE].to_str().unwrap();
-    assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Lax"));
+    assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"));
 }
 
 #[tokio::test]
