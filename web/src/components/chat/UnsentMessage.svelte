@@ -95,8 +95,8 @@
 
 <style>
   .text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .status, .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; font-size: 12px; }
+  .status, .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; font-size: var(--text-sm); }
   .actions { justify-content: flex-end; }
-  .status button { font-size: 12px; padding: 4px 10px; min-height: 32px; }
+  .status button { font-size: var(--text-sm); padding: 4px 10px; min-height: 32px; }
   textarea { width: 100%; box-sizing: border-box; resize: vertical; }
 </style>

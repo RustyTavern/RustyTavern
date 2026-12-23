@@ -283,7 +283,7 @@ fn tmp_name(hash: &BlobHash) -> String {
 
 /// Makes the rename itself durable on Unix. Windows has no directory fsync;
 /// NTFS journals the rename.
-fn sync_dir(dir: &Path) {
+pub fn sync_dir(dir: &Path) {
     #[cfg(unix)]
     if let Ok(d) = File::open(dir) {
         let _ = d.sync_all();

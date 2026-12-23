@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use rt_store::generations::{self as gens, GenKind};
+use rt_store::generations::{self as gens, GenKind, Progress};
 use rt_store::{Durability, connections};
 use serde_json::Value;
 use tokio::sync::{Notify, watch};
@@ -25,6 +25,8 @@ const POLL: Duration = Duration::from_secs(15);
 pub struct Queue {
     wake: Notify,
     running: Mutex<HashMap<i64, Running>>,
+    /// Follows whether `running` is empty.
+    busy: watch::Sender<bool>,
 }
 
 struct Running {
@@ -34,6 +36,8 @@ struct Running {
     /// in the chat, so starting over loses nothing the user sees.
     yields: bool,
     stop: watch::Sender<Stop>,
+    /// Where the job stands at a service that queues it.
+    progress: Option<Progress>,
 }
 
 /// Why a running job is asked to stop.
@@ -63,9 +67,42 @@ impl Queue {
         }
     }
 
+    /// Where a running job stands at the service that will write it, when
+    /// the service says so.
+    pub fn progress(&self, id: i64) -> Option<Progress> {
+        self.running.lock().unwrap().get(&id)?.progress
+    }
+
+    /// Keeps where a job stands. True if that changed.
+    pub(crate) fn set_progress(&self, id: i64, p: Progress) -> bool {
+        match self.running.lock().unwrap().get_mut(&id) {
+            Some(r) => r.progress.replace(p) != Some(p),
+            None => false,
+        }
+    }
+
     /// True while any generation runs here; background jobs wait for it.
     pub fn busy(&self) -> bool {
         !self.running.lock().unwrap().is_empty()
+    }
+
+    /// Follows [`Queue::busy`].
+    pub fn watch_busy(&self) -> watch::Receiver<bool> {
+        self.busy.subscribe()
+    }
+
+    // Both publish under the lock, so the last value sent is the true one.
+    fn began(&self, id: i64, job: Running) {
+        let mut running = self.running.lock().unwrap();
+        running.insert(id, job);
+        self.busy.send_replace(true);
+    }
+
+    fn ended(&self, id: i64) -> Option<Running> {
+        let mut running = self.running.lock().unwrap();
+        let ran = running.remove(&id);
+        self.busy.send_replace(!running.is_empty());
+        ran
     }
 
     /// Asks one running job on the connection with a lower priority than
@@ -164,7 +201,7 @@ async fn dispatch(engine: &Engine) -> Result<()> {
             continue;
         }
         let (tx, rx) = watch::channel(Stop::No);
-        engine.queue.running.lock().unwrap().insert(
+        engine.queue.began(
             g.id,
             Running {
                 connection_id: g.connection_id,
@@ -176,6 +213,7 @@ async fn dispatch(engine: &Engine) -> Result<()> {
                     _ => false,
                 },
                 stop: tx,
+                progress: None,
             },
         );
         let st = engine.clone();
@@ -183,7 +221,7 @@ async fn dispatch(engine: &Engine) -> Result<()> {
             let (id, user) = (g.id, g.user_id);
             let replied_in = g.chat_id.filter(|_| g.kind.is_reply());
             run(&st, g, rx).await;
-            let ran = st.queue.running.lock().unwrap().remove(&id);
+            let ran = st.queue.ended(id);
             // A cancel that arrived while the job was stepping aside was
             // told a task would act on it, but the job is queued again.
             if ran.is_some_and(|r| *r.stop.borrow() == Stop::Cancel) {

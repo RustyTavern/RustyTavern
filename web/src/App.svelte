@@ -4,6 +4,8 @@
   import { app } from './lib/app.svelte';
   import { watchViewport } from './lib/ui/viewport';
   import { t } from './lib/i18n/index.svelte';
+  import { applyCustomCss, applyLook, customCssOff } from './lib/theme/look.svelte';
+  import { CSS_KEY, lookOf } from './lib/theme/themes';
   import Login from './components/Login.svelte';
   import UnsentList from './components/chat/UnsentList.svelte';
   import { unsent } from './lib/chat/unsent.svelte';
@@ -13,6 +15,15 @@
     const stop = watchViewport();
     void app.start();
     return stop;
+  });
+
+  // Settings events from other tabs land in userSettings, so both follow them.
+  $effect(() => {
+    if (app.settingsLoaded) applyLook(lookOf(app.userSettings));
+  });
+  $effect(() => {
+    const css = app.userSettings[CSS_KEY]?.value;
+    applyCustomCss(app.customCssAllowed && !customCssOff && typeof css === 'string' ? css : '');
   });
 </script>
 
@@ -39,5 +50,5 @@
 <style>
   .center { height: 100%; display: grid; place-content: center; text-align: center; padding: 20px; }
   .unsent { width: min(560px, 100%); margin: 16px auto 0; max-height: 60vh; overflow-y: auto; }
-  .unsent h2 { font-size: 16px; }
+  .unsent h2 { font-size: var(--text-xl); }
 </style>

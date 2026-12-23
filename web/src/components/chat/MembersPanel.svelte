@@ -210,25 +210,25 @@
 </div>
 
 <style>
-  .ver { margin: 2px 0 0; font-size: 12px; }
+  .ver { margin: 2px 0 0; font-size: var(--text-sm); }
   .ver.newer { color: var(--accent); }
-  .link { background: none; border: none; color: var(--accent); padding: 0 4px; font-size: 12px; cursor: pointer; text-decoration: underline; }
-  .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 30; padding: 12px; }
+  .link { background: none; border: none; color: var(--accent); padding: 0 4px; font-size: var(--text-sm); cursor: pointer; text-decoration: underline; }
+  .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; padding: 12px; }
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(560px, 100%); max-height: 90%; overflow-y: auto; display: grid; gap: 10px; align-content: start; }
   header { display: flex; align-items: center; }
-  header h2 { margin: 0; font-size: 18px; flex: 1; }
-  h3 { margin: 0 0 4px; font-size: 14px; }
+  header h2 { margin: 0; font-size: var(--text-2xl); flex: 1; }
+  h3 { margin: 0 0 4px; font-size: var(--text-lg); }
   ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
-  li { background: var(--bg-2); border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; }
+  li { background: var(--bg-2); border-radius: var(--radius-md); padding: 8px 10px; display: grid; gap: 6px; }
   li.muted b { opacity: 0.6; }
   .pick { display: grid; gap: 6px; }
   .top, .opts, .orders { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .spacer { flex: 1; }
-  .opts { font-size: 13px; }
+  .opts { font-size: var(--text-md); }
   .opts label, .orders label, .knows { display: flex; gap: 4px; align-items: center; }
   .weight input { width: 64px; }
-  .tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--bg); }
-  .small { font-size: 12px; margin: 0; }
+  .tag { font-size: var(--text-xs); padding: 1px 6px; border-radius: var(--radius-sm); background: var(--bg); }
+  .small { font-size: var(--text-sm); margin: 0; }
   .opening { display: grid; gap: 6px; justify-items: start; }
   textarea { width: 100%; resize: vertical; }
 </style>

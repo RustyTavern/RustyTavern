@@ -10,6 +10,7 @@ use axum::response::Response;
 use rt_core::settings::Scope;
 use rt_engine::books::{ChatBook, for_chat};
 use rt_store::books::{self, BookPatch, BookSummary, BookView, LinkMode, LinkView, PresetView};
+use rt_store::lore_entries::{self, BookAt, TransferMode};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -32,6 +33,18 @@ pub fn routes() -> axum::Router<AppState> {
         )
         .route("/api/lorebooks/attachments", routing::get(attachments))
         .route("/api/lorebooks/{id}/attach", routing::post(attach))
+        .route(
+            "/api/lorebooks/{id}/entries/transfer",
+            routing::post(transfer_entries),
+        )
+        .route(
+            "/api/lorebooks/{id}/entries/delete",
+            routing::post(delete_entries),
+        )
+        .route(
+            "/api/lorebooks/entries/restore",
+            routing::post(restore_entries),
+        )
         .route("/api/chats/{id}/lorebooks", routing::get(chat_books))
         .route("/api/lorebooks/{id}", routing::get(get_one))
         .route(
@@ -131,7 +144,7 @@ pub struct UpdateBody {
     /// Entries to add or replace, by uid.
     #[serde(default)]
     pub upsert: Map<String, Value>,
-    /// Entry uids to remove.
+    /// Entry uids to move to the trash.
     #[serde(default)]
     pub delete: Vec<String>,
 }
@@ -167,6 +180,116 @@ pub async fn update(
             )?;
             let rev = v.rev;
             Ok((json!({ "id": v.id, "rev": rev }), Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TransferBody {
+    pub op_id: String,
+    pub mode: TransferMode,
+    pub base_rev: i64,
+    /// The book the entries go to, and its revision as last seen.
+    pub to: i64,
+    pub to_base_rev: i64,
+    pub uids: Vec<String>,
+}
+
+/// `POST /api/lorebooks/{id}/entries/transfer {op_id, mode, base_rev, to,
+/// to_base_rev, uids}`: moves or copies entries to another book. Both books
+/// change or neither does; a stale revision of either is a 409.
+pub async fn transfer_entries(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<TransferBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("lorebook/{id}/entries/{:?}/{}", b.mode, b.to),
+        move |tx| {
+            let from = BookAt {
+                id,
+                base_rev: b.base_rev,
+            };
+            let to = BookAt {
+                id: b.to,
+                base_rev: b.to_base_rev,
+            };
+            let v = lore_entries::transfer(tx, uid, from, to, &b.uids, b.mode)?;
+            let rev = v.rev;
+            Ok((v, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeleteEntriesBody {
+    pub op_id: String,
+    pub base_rev: i64,
+    pub uids: Vec<String>,
+}
+
+/// `POST /api/lorebooks/{id}/entries/delete {op_id, base_rev, uids}`: moves
+/// entries to the trash. The answer has their `trash_ids`.
+pub async fn delete_entries(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<DeleteEntriesBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("lorebook/{id}/entries/delete"),
+        move |tx| {
+            let from = BookAt {
+                id,
+                base_rev: b.base_rev,
+            };
+            let v = lore_entries::delete(tx, uid, from, &b.uids)?;
+            let rev = v.rev;
+            Ok((v, Some(rev)))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RestoreEntriesBody {
+    pub op_id: String,
+    pub trash_ids: Vec<i64>,
+}
+
+/// `POST /api/lorebooks/entries/restore {op_id, trash_ids}`: puts deleted
+/// entries back in their books, all or none.
+pub async fn restore_entries(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    headers: HeaderMap,
+    Json(b): Json<RestoreEntriesBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        "lorebooks/entries/restore".into(),
+        move |tx| {
+            lore_entries::restore(tx, uid, &b.trash_ids)?;
+            Ok((json!({ "restored": b.trash_ids.len() }), None))
         },
     )
     .await

@@ -4,6 +4,37 @@
 // regex scripts.
 
 export const settings = {
+  cardFolder: {
+    title: 'Card files',
+    toggle: 'Also keep my characters as PNG cards in a folder',
+    about:
+      "For browsing or backing up your cards as files. Each character is one PNG card, updated a few seconds after a change and removed when the character goes to the trash. The files are a copy: edit your characters in RustyTavern.",
+    writingTo: 'Writing to {folder}.',
+    progress: { one: '{written} of {count} card up to date.', other: '{written} of {count} cards up to date.' },
+    progressLast: {
+      one: '{written} of {count} card up to date, last file written {when}.',
+      other: '{written} of {count} cards up to date, last file written {when}.',
+    },
+    problem: {
+      folderMissing: 'The folder is not there. Connect its drive, or press Change folder to make it again or pick another.',
+      inDropFolder: 'The folder now leads into a drop folder, so nothing is written. Choose another folder.',
+      diskFull: 'The disk is full. Free some space; writing goes on by itself within a minute.',
+      someCards: 'Some cards could not be written. The server log says why; RustyTavern tries again every minute.',
+    },
+    changeFolder: 'Change folder…',
+    dialogTitle: 'Write card files',
+    folder: 'Folder',
+    folderPlaceholder: 'Full path of a folder',
+    folderHelp:
+      "Leave empty for the data folder's own characters folder. Files RustyTavern did not write are never overwritten or removed; a card whose name is taken gets another file name. Changing the folder leaves the files in the old one.",
+    willWrite: {
+      one: '{count} card will be written to {folder}, then kept up to date.',
+      other: '{count} cards will be written to {folder}, then kept up to date.',
+    },
+    space: 'They need {size} of disk space.',
+    noFolder: 'Your account name is not a plain folder name, so the files need a folder. Ask an admin to set this up.',
+    start: 'Start writing',
+  },
   jsonl: {
     title: 'Chat files for SillyTavern',
     toggle: 'Also save my chats as SillyTavern .jsonl files',
@@ -28,6 +59,20 @@ export const settings = {
     noFolder: 'Your account name is not a plain folder name, so the files need a folder. Ask an admin to set this up.',
     start: 'Start writing',
   },
+  window: {
+    title: 'Desktop window',
+    about: 'What draws this window on this computer.',
+    servo: 'Built-in engine (Servo)',
+    system: "System engine (this computer's web view)",
+    restart: 'Restart needed: quit RustyTavern from its tray icon and start it again to use this engine.',
+    flag: 'RustyTavern was started with --webview={engine}, which wins over this setting. Start it without that option to use your choice.',
+    variable: 'The RUSTYTAVERN_WEBVIEW variable is set to {engine}, which wins over this setting. Remove the variable to use your choice.',
+    notInstalled:
+      'The built-in engine is not installed with this copy, so the system engine draws the window. To use the built-in engine, put rustytavern-servo next to rustytavern.',
+    fellBack: 'The built-in engine could not start, so the system engine draws this window. RustyTavern tries the built-in engine again at the next start.',
+    saved: 'Window engine saved.',
+    conflict: 'The window engine was changed somewhere else. The current choice is shown now.',
+  },
   page: {
     title: 'Settings',
     tabs: {
@@ -38,8 +83,9 @@ export const settings = {
       browser: 'Browser tabs',
     },
     display: {
-      title: 'Display on this device',
-      fontSize: 'Chat text size',
+      title: 'Appearance',
+      about: 'The theme, the fonts and sizes of chat text, the interface and code, and your own CSS.',
+      open: 'Theme and fonts…',
       outside: {
         title: 'Close dialogs when clicking outside',
         smart: 'Smart: close questions and read-only panels, never a dialog with typed text',
@@ -73,7 +119,7 @@ export const settings = {
     },
     connections: {
       title: 'Connections',
-      about: 'The KoboldCpp or Ollama servers that write replies.',
+      about: 'The model servers and services that write replies.',
       open: 'Connections…',
       endpoints: 'Approved addresses…',
     },
@@ -129,7 +175,9 @@ export const settings = {
   connections: {
     title: 'Connections',
     intro:
-      'The model servers that write replies. Enter the address of a KoboldCpp, Ollama or llama.cpp server, the API root of an OpenAI-compatible service (vLLM, TabbyAPI, LM Studio, OpenRouter, for example {example}), or {openai}, {anthropic} or {google} with your key. RustyTavern checks what it is before adding it.',
+      'The model servers that write replies. Pick a service, or enter the address of a KoboldCpp, Ollama, llama.cpp or OpenAI-compatible server, for example {example}. RustyTavern checks what it is before adding it.',
+    service: 'Service',
+    otherService: 'Another server',
     address: 'Server address',
     keyPlaceholder: 'API key (if the service needs one)',
     apiKey: 'API key',
@@ -166,6 +214,8 @@ export const settings = {
       contextValue: '{count} tokens',
       address: 'Address',
       noStreaming: 'This server does not stream: replies appear when they are complete.',
+      novelaiSummaries:
+        'Automatic summaries stay off for NovelAI, which asks that a person starts each request. Press Summarize to update a summary, or pick another connection for summaries in the summary settings.',
       notSaved: 'It is not saved yet. Add it to use it for replies.',
       chatStyle:
         'Use chat completions. Most hosted models (OpenRouter, OpenAI) are made for chat; text completion gives full control of the prompt format.',
@@ -519,6 +569,68 @@ export const settings = {
     preventRecursion: 'Does not trigger other entries',
     saveEntry: 'Save entry',
     deleteEntry: 'Delete entry',
+    restored: 'Restored.',
+    selectEntry: 'Select {name}',
+    selectAll: 'Select all shown',
+    bulk: {
+      toolbar: 'Selected entries',
+      count: { one: '{count} selected', other: '{count} selected' },
+      target: 'Lorebook to move or copy to',
+      pick: 'Choose a lorebook',
+      move: 'Move',
+      copy: 'Copy',
+      delete: 'Delete selected',
+      clear: 'Clear selection',
+      moved: { one: 'Moved {count} entry to "{name}".', other: 'Moved {count} entries to "{name}".' },
+      copied: { one: 'Copied {count} entry to "{name}".', other: 'Copied {count} entries to "{name}".' },
+      deleted: { one: 'Moved {count} entry to the trash.', other: 'Moved {count} entries to the trash.' },
+      conflict: 'One of these lorebooks was changed somewhere else. Both have been reloaded and nothing was changed; check the selection and try again.',
+    },
+  },
+  appearance: {
+    title: 'Appearance',
+    theme: {
+      title: 'Theme',
+      about: 'Used wherever you are signed in.',
+      dark: 'Dark',
+      light: 'Light',
+      importFile: 'Import SillyTavern theme',
+      notJson: '{file} is not a JSON file. Pick the .json file SillyTavern saved for the theme.',
+      imported: { one: 'Imported {name}. {count} color from the file is in use.', other: 'Imported {name}. {count} colors from the file are in use.' },
+      ignored: { one: '{count} setting in the file was ignored:', other: '{count} settings in the file were ignored:' },
+      deleted: 'Deleted the theme {name}.',
+      deleteNamed: 'Delete the theme {name}',
+    },
+    dialogue: {
+      title: 'Dialogue colors',
+      on: 'Give each character\'s spoken lines their own color',
+      about: 'The color comes from the character\'s picture. Pick another in the character\'s editor. A color that is hard to read on your theme is shown lighter or darker.',
+    },
+    fonts: {
+      title: 'Fonts and sizes',
+      about: 'Saved on this device, so your phone and your computer can differ.',
+      chat: 'Chat text',
+      interface: 'Interface',
+      code: 'Code',
+      family: 'Font',
+      normal: 'Default',
+      sans: 'Sans serif',
+      serif: 'Serif',
+      mono: 'Monospace',
+      another: 'Another font…',
+      name: 'Font name',
+      namePlaceholder: 'Name of a font on this device',
+      size: 'Size',
+      reset: 'Reset',
+    },
+    css: {
+      title: 'Custom CSS',
+      about: 'Added after every other style, wherever you are signed in. If it hides something you need, add ?css=off to the address to open the page without it.',
+      safeMode: 'Custom CSS is off in safe mode. You can still change it here.',
+      offHere: 'This page was opened without custom CSS. You can still change it here.',
+      discard: 'Discard changes',
+      stale: 'The CSS was changed in another tab while you edited it. Save again to replace it with this text, or discard your changes to see it.',
+    },
   },
   regex: {
     title: 'Regex scripts',

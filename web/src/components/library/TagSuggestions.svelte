@@ -151,12 +151,12 @@
 
 <style>
   .suggest { display: grid; gap: 6px; margin-top: 12px; }
-  h3 { margin: 0; font-size: 14px; }
+  h3 { margin: 0; font-size: var(--text-lg); }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .row h3 { margin-right: auto; }
   .row input { width: 5em; }
-  .small { font-size: 12px; margin: 0; }
-  .warn { color: var(--warning, var(--danger)); }
+  .small { font-size: var(--text-sm); margin: 0; }
+  .warn { color: var(--danger); }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
   .groups > li { border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 8px; display: grid; gap: 4px; }
   .member { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding-left: 12px; }

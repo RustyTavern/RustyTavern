@@ -57,11 +57,11 @@
 <style>
   .picker { display: grid; gap: 6px; min-height: 0; }
   .list { display: grid; gap: 2px; max-height: 45vh; overflow-y: auto; align-content: start; }
-  .list button { display: flex; gap: 8px; align-items: center; text-align: left; background: none; border: 1px solid transparent; padding: 4px 6px; border-radius: 6px; }
+  .list button { display: flex; gap: 8px; align-items: center; text-align: left; background: none; border: 1px solid transparent; padding: 4px 6px; border-radius: var(--radius-sm); }
   .list button:hover { background: var(--bg-2); }
   .list button.on { border-color: var(--accent); }
   img, .ph { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex: none; }
   .ph { display: grid; place-items: center; background: var(--bg-2); font-weight: 600; }
   .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .small { font-size: 12px; margin: 0; }
+  .small { font-size: var(--text-sm); margin: 0; }
 </style>

@@ -50,6 +50,10 @@ test('t() reads the current locale and falls back to English', async () => {
   await setLocale('en-XA');
   expect(locale()).toBe('en-XA');
   expect(t('common.error.network')).toMatch(/^\[Çóúļð/);
+  for (const tag of ['__proto__', 'constructor', 'toString']) {
+    await setLocale(tag);
+    expect(locale()).toBe('en');
+  }
   await setLocale('xx-unknown');
   expect(locale()).toBe('en');
   expect(t('common.error.network')).toBe(lookup(en, 'common.error.network'));

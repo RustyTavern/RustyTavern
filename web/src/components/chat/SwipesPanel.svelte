@@ -97,7 +97,7 @@
 </div>
 
 <style>
-  .overview { margin: 4px 0 8px; padding: 6px 8px; border-radius: 6px; background: var(--panel-2); font-style: normal; max-height: 60vh; overflow-y: auto; }
+  .overview { margin: 4px 0 8px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--panel-2); font-style: normal; max-height: 60vh; overflow-y: auto; }
   ol, ul { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
   li { padding: 4px 6px; border-left: 3px solid transparent; }
   li.shown { border-left-color: var(--accent); }
@@ -105,6 +105,6 @@
   .buttons { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .text { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; overflow: hidden; }
   p { margin: 2px 0 0; }
-  h4 { margin: 8px 0 4px; font-size: 12px; }
-  .small { font-size: 12px; }
+  h4 { margin: 8px 0 4px; font-size: var(--text-sm); }
+  .small { font-size: var(--text-sm); }
 </style>

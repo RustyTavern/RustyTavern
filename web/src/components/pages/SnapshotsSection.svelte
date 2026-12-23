@@ -122,13 +122,13 @@
 
 <style>
   section { display: grid; gap: 6px; }
-  h2 { margin: 0 0 6px; font-size: 15px; }
+  h2 { margin: 0 0 6px; font-size: var(--text-base); }
   p { margin: 0; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .small { font-size: 12px; }
+  .small { font-size: var(--text-sm); }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-  li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+  li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: var(--text-md); }
   .grow { flex: 1; }
-  .link { background: none; border: none; color: var(--accent); font-size: 12px; cursor: pointer; padding: 0; justify-self: start; }
-  .error { color: var(--danger, #e66); }
+  .link { background: none; border: none; color: var(--accent); font-size: var(--text-sm); cursor: pointer; padding: 0; justify-self: start; }
+  .error { color: var(--danger); }
 </style>

@@ -223,6 +223,15 @@ export const chat = {
     noVision: '{name} cannot see images. They stay in the chat, and models that see images get them.',
     noVisionHint: 'Load a vision model (for KoboldCpp, start it with a vision projector, mmproj), then press {checkAgain} for it under Connections.',
   },
+  progress: {
+    ahead: {
+      one: '{count} request is ahead of this one at the service.',
+      other: '{count} requests are ahead of this one at the service.',
+    },
+    writing: 'The service is writing this now.',
+    soon: 'Less than a minute left.',
+    left: { other: 'About {count} minutes left.' },
+  },
   reasoning: {
     thinking: 'Thinking…',
     thought: 'Thought',

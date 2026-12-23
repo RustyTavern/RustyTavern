@@ -30,5 +30,5 @@
 
 <style>
   .side-foot { display: flex; gap: 2px; align-items: center; padding: 4px 6px; border-top: 1px solid var(--border); }
-  .pending { margin-left: auto; font-size: 12px; color: var(--quote); }
+  .pending { margin-left: auto; font-size: var(--text-sm); color: var(--quote); }
 </style>

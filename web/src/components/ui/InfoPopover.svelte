@@ -72,7 +72,7 @@
 {/if}
 
 <style>
-  .info { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 0; background: transparent; border: 0; border-radius: 8px; color: var(--muted); vertical-align: middle; }
+  .info { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 0; background: transparent; border: 0; border-radius: var(--radius-md); color: var(--muted); vertical-align: middle; }
   .info:hover, .info[aria-expanded='true'] { color: var(--text); background: var(--panel-2); }
-  .pop { position: fixed; z-index: 60; width: min(320px, calc(100vw - 16px)); box-sizing: border-box; padding: 10px 12px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border, var(--panel)); border-radius: 8px; font-size: 13px; line-height: 1.4; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35); }
+  .pop { position: fixed; z-index: 60; width: min(320px, calc(100vw - 16px)); box-sizing: border-box; padding: 10px 12px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-md); font-size: var(--text-md); line-height: 1.4; box-shadow: 0 6px 20px var(--shadow); }
 </style>

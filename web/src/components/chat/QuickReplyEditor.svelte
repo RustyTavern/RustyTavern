@@ -168,26 +168,26 @@
 </div>
 
 <style>
-  .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 30; padding: 12px; }
+  .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; padding: 12px; }
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(560px, 100%); max-height: 90%; overflow-y: auto; display: grid; gap: 10px; align-content: start; }
   header { display: flex; align-items: center; }
-  header h2 { margin: 0; font-size: 18px; flex: 1; }
-  h3 { margin: 0; font-size: 14px; }
+  header h2 { margin: 0; font-size: var(--text-2xl); flex: 1; }
+  h3 { margin: 0; font-size: var(--text-lg); }
   .levels { display: flex; gap: 6px; flex-wrap: wrap; }
-  .levels button { border-radius: 16px; min-height: 36px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .levels button { border-radius: var(--radius-lg); min-height: 36px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .levels button.on { border-color: var(--accent-2); background: var(--bg-2); }
   ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
-  li { background: var(--bg-2); border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; min-width: 0; }
+  li { background: var(--bg-2); border-radius: var(--radius-md); padding: 8px 10px; display: grid; gap: 6px; min-width: 0; }
   .top, .acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .top b { overflow-wrap: anywhere; }
   .top b.hidden { opacity: 0.6; }
   .spacer { flex: 1; }
-  pre { margin: 0; font: inherit; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 6.5em; overflow-y: auto; color: var(--muted); }
-  .tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--bg); white-space: nowrap; }
+  pre { margin: 0; font: inherit; font-size: var(--text-md); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 6.5em; overflow-y: auto; color: var(--muted); }
+  .tag { font-size: var(--text-xs); padding: 1px 6px; border-radius: var(--radius-sm); background: var(--bg); white-space: nowrap; }
   .warn { color: var(--quote); }
-  .small { font-size: 12px; margin: 0; }
-  form { display: grid; gap: 8px; background: var(--bg-2); border-radius: 8px; padding: 10px; }
-  form label { display: grid; gap: 4px; font-size: 13px; }
+  .small { font-size: var(--text-sm); margin: 0; }
+  form { display: grid; gap: 8px; background: var(--bg-2); border-radius: var(--radius-md); padding: 10px; }
+  form label { display: grid; gap: 4px; font-size: var(--text-md); }
   form label.check { display: flex; gap: 6px; align-items: center; }
   input:not([type]), textarea { width: 100%; }
   textarea { resize: vertical; }

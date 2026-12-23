@@ -133,6 +133,53 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub version_count: Option<i64>,
+    /// In the trash. Absent for live messages.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub trashed: bool,
+}
+
+/// `GET /api/chats/{id}/history?from=&dir=before|after&limit=&head=&trashed=`:
+/// part of one branch, oldest first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct HistoryPage {
+    pub messages: Vec<Message>,
+    /// Older messages exist: ask with `dir=before` and this `from`.
+    pub prev: Option<i64>,
+    /// Newer messages exist: ask with `dir=after` and this `from`.
+    pub next: Option<i64>,
+    /// The chat's revision. It differs between two pages when the chat
+    /// changed in between.
+    pub rev: i64,
+}
+
+/// One result of `GET /api/search/messages`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SearchHit {
+    pub chat_id: i64,
+    pub chat_title: String,
+    pub message_id: i64,
+    pub swipe_index: i64,
+    /// Whether this swipe is the one shown.
+    pub active: bool,
+    pub author_kind: AuthorKind,
+    pub author_name: String,
+    pub created_at: i64,
+    pub snippet: String,
+    /// Whether the message is in the trash.
+    pub trashed: bool,
+    /// How close in meaning, 0 to 1. Only for a search by meaning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub score: Option<f64>,
+}
+
+/// `GET /api/search/messages`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SearchPage {
+    pub results: Vec<SearchHit>,
+    /// The `offset` of the next page. `null` when this is the last one.
+    pub next_offset: Option<i64>,
 }
 
 /// `GET /api/chats/{id}?limit=N&before=<message id>`: the visible path,
@@ -461,5 +508,5 @@ pub struct ChatEventPayload {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; ChatKind, ChatSummary, Member, MemberHistory, AuthorKind, MessageStatus, PartKind, Part, Message, ChatView, TreeNode, Created, Changed, CreateChat, RenameChat, SendAs, SendMessage, Attachment, DeleteItem, DeleteMessages, RestoreMessages, MoveHead, EditMessage, SwipeOp, AddSwipe, SwipesRemoved, RestoreSwipes, SwipeItem, RemovedSwipe, SwipeList, ChatChange, ChatEventPayload, GroupGreeting, CreateGroup, SetGroupGreeting, MemberOp, Rev, PinMember]
+    crate::typescript::decls![cfg; ChatKind, ChatSummary, Member, MemberHistory, AuthorKind, MessageStatus, PartKind, Part, Message, HistoryPage, SearchHit, SearchPage, ChatView, TreeNode, Created, Changed, CreateChat, RenameChat, SendAs, SendMessage, Attachment, DeleteItem, DeleteMessages, RestoreMessages, MoveHead, EditMessage, SwipeOp, AddSwipe, SwipesRemoved, RestoreSwipes, SwipeItem, RemovedSwipe, SwipeList, ChatChange, ChatEventPayload, GroupGreeting, CreateGroup, SetGroupGreeting, MemberOp, Rev, PinMember]
 }

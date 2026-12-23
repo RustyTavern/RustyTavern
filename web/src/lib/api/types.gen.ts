@@ -4,7 +4,7 @@
 
 export type Scope = string;
 
-export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "unavailable";
+export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "storage_full" | "unavailable";
 
 export type Outcome = "not_applied" | "may_have_run";
 
@@ -22,6 +22,48 @@ message: string, outcome: Outcome, current_rev?: number, current?: unknown, deta
 export type Login = { handle: string, password: string, };
 
 export type Me = { id: number, handle: string, admin: boolean, };
+
+export type Shelf = { id: number, name: string, rev: number, };
+
+export type IndexChat = { id: number, kind: ChatKind, title: string, rev: number, updated_at: number, 
+/**
+ * Character ids; their names are in `ChatIndex.names`.
+ */
+member_ids: Array<number>, message_count: number, last_preview: string | null, 
+/**
+ * The revision of the chat's folder and collections, apart from `rev`.
+ */
+place_rev: number, folder_id: number | null, collection_ids: Array<number>, };
+
+export type ChatIndex = { chats: Array<IndexChat>, 
+/**
+ * The name of each character in a chat, by id.
+ */
+names: { [key in number]: string }, folders: Array<Shelf>, collections: Array<Shelf>, };
+
+export type CreateShelf = { op_id: string, name: string, };
+
+export type RenameShelf = { op_id: string, name: string, base_rev: number, };
+
+export type ChatAt = { id: number, 
+/**
+ * `place_rev` to organize a chat, `rev` to trash it.
+ */
+base_rev: number, };
+
+export type PlaceChange = { "op": "move", folder_id: number | null, } | { "op": "collect", collection_id: number, } | { "op": "uncollect", collection_id: number, };
+
+export type OrganizeChats = { op_id: string, chats: Array<ChatAt>, change: PlaceChange, };
+
+export type TrashChats = { op_id: string, chats: Array<ChatAt>, };
+
+export type ChatPlace = { chat_id: number, place_rev: number, folder_id: number | null, collection_ids: Array<number>, };
+
+export type ChatPlaces = { places: Array<ChatPlace>, };
+
+export type ShelfOp = "created" | "renamed";
+
+export type ShelfEvent = { op: ShelfOp, shelf: Shelf, };
 
 export type ChatKind = "solo" | "group";
 
@@ -74,7 +116,46 @@ lore_count?: number,
  * Earlier versions of the active swipe kept by edits. Absent when it
  * was never edited.
  */
-version_count?: number, };
+version_count?: number, 
+/**
+ * In the trash. Absent for live messages.
+ */
+trashed?: boolean, };
+
+export type HistoryPage = { messages: Array<Message>, 
+/**
+ * Older messages exist: ask with `dir=before` and this `from`.
+ */
+prev: number | null, 
+/**
+ * Newer messages exist: ask with `dir=after` and this `from`.
+ */
+next: number | null, 
+/**
+ * The chat's revision. It differs between two pages when the chat
+ * changed in between.
+ */
+rev: number, };
+
+export type SearchHit = { chat_id: number, chat_title: string, message_id: number, swipe_index: number, 
+/**
+ * Whether this swipe is the one shown.
+ */
+active: boolean, author_kind: AuthorKind, author_name: string, created_at: number, snippet: string, 
+/**
+ * Whether the message is in the trash.
+ */
+trashed: boolean, 
+/**
+ * How close in meaning, 0 to 1. Only for a search by meaning.
+ */
+score?: number, };
+
+export type SearchPage = { results: Array<SearchHit>, 
+/**
+ * The `offset` of the next page. `null` when this is the last one.
+ */
+next_offset: number | null, };
 
 export type ChatView = { id: number, kind: ChatKind, group_id: number | null, title: string, rev: number, head_message_id: number | null, created_at: number, updated_at: number, members: Array<Member>, messages: Array<Message>, 
 /**
@@ -197,7 +278,9 @@ drop_folder: string | null, };
 
 export type InboxToken = { token: string, };
 
-export type BackendKind = "koboldcpp" | "ollama" | "llamacpp" | "openai" | "openai_chat" | "anthropic" | "gemini";
+export type BackendKind = "koboldcpp" | "ollama" | "llamacpp" | "openai" | "openai_chat" | "anthropic" | "gemini" | "novelai" | "horde";
+
+export type BackendService = "mistral" | "deepseek" | "xai" | "groq" | "vllm" | "tabbyapi";
 
 export type Caps = { kind: BackendKind, model: string | null, version: string | null, context_length: number | null, max_context_length?: number, can_stream: boolean, can_abort: boolean, can_count_tokens: boolean, parallel: number, 
 /**
@@ -209,7 +292,11 @@ models?: Array<string>,
  * Whether the model can see images. False for connections probed
  * before this was checked; refreshing the connection probes again.
  */
-vision?: boolean, };
+vision?: boolean, 
+/**
+ * The OpenAI-compatible service it is, for one with its own rules.
+ */
+service?: BackendService, };
 
 export type Connection = { id: number, name: string, kind: BackendKind, base_url: string, caps: Caps, probed_at: number, rev: number, created_at: number, updated_at: number, 
 /**
@@ -257,7 +344,11 @@ export type ProbeConnection = { url: string, model?: string, api_key?: string,
  * Use the backend as this kind, e.g. `openai_chat` for an
  * OpenAI-compatible service through chat completions.
  */
-kind?: BackendKind, };
+kind?: BackendKind, 
+/**
+ * The OpenAI-compatible service it is, for one with its own rules.
+ */
+service?: BackendService, };
 
 export type Probed = { base_url: string, caps: Caps, };
 
@@ -266,7 +357,11 @@ export type CreateConnection = { op_id: string, url: string, name?: string, mode
  * Use the backend as this kind, e.g. `openai_chat` for an
  * OpenAI-compatible service through chat completions.
  */
-kind?: BackendKind, };
+kind?: BackendKind, 
+/**
+ * The OpenAI-compatible service it is, for one with its own rules.
+ */
+service?: BackendService, };
 
 export type UpdateConnection = { op_id: string, base_rev: number, name?: string, url?: string, model?: string, 
 /**
@@ -337,6 +432,74 @@ export type DeviceEvent = {
 op: string, id: number, name?: string, };
 
 export type Approval = { origin: string, all_users: boolean, by_admin: boolean, created_at: number, };
+
+export type ExtUsage = { 
+/**
+ * For moving the data to the trash; null when nothing was stored.
+ */
+id: number | null, rev: number, bytes: number, limit_bytes: number, values: number, docs: number, };
+
+export type SetExtValue = { op_id: string, key: string, 
+/**
+ * `null` removes the key.
+ */
+value: unknown, 
+/**
+ * The revision the client saw; 0 for a key it believes is unset.
+ */
+base_rev: number, 
+/**
+ * Seconds until the key expires.
+ */
+ttl_secs?: number, };
+
+export type ExtDocContent = { text?: string, vector?: Array<number>, meta?: unknown, };
+
+export type ExtDocChange = { collection: string, key: string, base_rev: number, 
+/**
+ * The whole new document; `null` removes it.
+ */
+doc: ExtDocContent | null, };
+
+export type SetExtDocs = { op_id: string, changes: Array<ExtDocChange>, };
+
+export type ExtDoc = { key: string, text: string | null, meta: unknown, 
+/**
+ * Length of its vector, if it has one.
+ */
+dims: number | null, rev: number, updated_at: number, 
+/**
+ * Only when one document is read by its key.
+ */
+vector?: Array<number> | null, };
+
+export type ExtDocPage = { docs: Array<ExtDoc>, 
+/**
+ * Pass as `after` for the next page; null on the last one.
+ */
+next: string | null, };
+
+export type ExtSearch = { text?: string, vector?: Array<number>, limit?: number, };
+
+export type ExtHit = { key: string, rev: number, meta: unknown, snippet: string, 
+/**
+ * Cosine similarity; null for a search by words.
+ */
+score: number | null, };
+
+export type ExtStateEvent = { extension: string, key: string, 
+/**
+ * 0 when the key was removed.
+ */
+rev: number, };
+
+export type ExtDocRef = { collection: string, key: string, 
+/**
+ * 0 when the document was removed.
+ */
+rev: number, };
+
+export type ExtDocsEvent = { extension: string, changed: Array<ExtDocRef>, };
 
 export type GenerateKind = "new" | "swipe" | "continue" | "impersonate" | "summary" | "text" | "unknown";
 
@@ -429,13 +592,18 @@ label: string,
 /**
  * Text jobs: when the result was used, in unix seconds.
  */
-used_at: number | null, };
+used_at: number | null, 
+/**
+ * Where a running job stands at a service that queues it (the AI
+ * Horde), once the service has said so.
+ */
+progress: ServiceProgress | null, };
 
-export type GenerationOp = "queued" | "started" | "finished" | "moved" | "requeued" | "interrupted" | "draft" | "used";
+export type GenerationOp = "queued" | "started" | "finished" | "moved" | "requeued" | "interrupted" | "progress" | "draft" | "used";
 
 export type GenerationEvent = { op: GenerationOp, generation: Generation, };
 
-export type GenerationText = { id: number, chat_id: number | null, message_id: number | null, swipe_index: number | null, offset: number, text: string, };
+export type GenerationText = { id: number, chat_id: number | null, message_id: number | null, swipe_index: number | null, kind: PartKind, offset: number, text: string, };
 
 export type CancelGeneration = { op_id: string, };
 
@@ -627,6 +795,16 @@ tokens: number,
  * `sentence`, `length`, `stop`, `other`, `cancelled` or `error`.
  */
 finish: string, };
+
+export type ServiceProgress = { 
+/**
+ * Requests ahead of this one; 0 once it is being written.
+ */
+queue_position: number, 
+/**
+ * The service's estimate of the seconds left; 0 when it has none.
+ */
+wait_seconds: number, };
 
 export type CharacterEntry = { id: number, name: string, creator: string | null, 
 /**
@@ -979,13 +1157,49 @@ export type Since = { events: Array<Event>,
  */
 resync: boolean, latest: number, more: boolean, };
 
-export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "persona" | "preset" | "connection";
+export type ThemeBase = "dark" | "light";
+
+export type Theme = { name: string, base: ThemeBase, 
+/**
+ * Color name (`bg`, `text`) to `#rrggbb`.
+ */
+colors: { [key in string]: string }, 
+/**
+ * The SillyTavern file it came from, as it was written.
+ */
+st?: unknown, };
+
+export type ImportTheme = { op_id: string, 
+/**
+ * The theme file SillyTavern saved.
+ */
+theme: unknown, 
+/**
+ * Names a theme that has no name of its own, usually the file name.
+ */
+name?: string, };
+
+export type ThemeImported = { 
+/**
+ * The settings key of the new theme.
+ */
+key: string, name: string, 
+/**
+ * Fields of the file whose color the theme uses.
+ */
+used: Array<string>, 
+/**
+ * Fields of the file the theme does not use.
+ */
+ignored: Array<string>, };
+
+export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "lore_entry" | "persona" | "preset" | "connection" | "extension_data" | "chat_folder" | "chat_collection";
 
 export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };
 
 export type TrashTarget = { op_id: string, kind: TrashKind, id: number, base_rev?: number, };
 
-export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" };
+export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" } | { "kind": "appearance" };
 
 export type Pane = "main" | "side";
 

@@ -2,12 +2,13 @@
 <script lang="ts">
   import { modal } from '../../lib/ui/modal.svelte';
   import { search } from '../../lib/chat/search.svelte';
-  import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { t } from '../../lib/i18n/index.svelte';
-  import { http, qs } from '../../lib/api/http';
-  import type { CharacterEntry, ChatSummary, TagInfo } from '../../lib/api/types';
+  import type { CharacterEntry, TagInfo } from '../../lib/api/types';
+  import { type ChatSort, searchChats, sortChats } from '../../lib/chat/chatList';
   import { avatarUrl, library } from '../../lib/library/library.svelte';
+  import Select from '../ui/Select.svelte';
+  import VirtualList from '../ui/VirtualList.svelte';
 
   interface Props {
     character: CharacterEntry;
@@ -19,16 +20,17 @@
   }
   let { character: c, tagById, onclose, onstar, onanother }: Props = $props();
 
-  let chats = $state<ChatSummary[] | null>(null);
+  const SORTS = [
+    { value: 'recent', label: 'library.card.sort.recent' },
+    { value: 'name', label: 'library.card.sort.name' },
+    { value: 'length', label: 'library.card.sort.length' },
+  ] as const satisfies readonly { value: ChatSort; label: string }[];
+  const ROW = 54;
+  let q = $state('');
+  let sort = $state<ChatSort>('recent');
   let busy = $state(false);
-
-  onMount(async () => {
-    try {
-      chats = await http.get<ChatSummary[]>('/api/chats' + qs({ character_id: c.id, limit: 50 }));
-    } catch {
-      chats = [];
-    }
-  });
+  const chats = $derived(app.chats.filter((ch) => ch.member_ids.includes(c.id)));
+  const shown = $derived(sortChats(searchChats(chats, q), sort));
 
   async function start() {
     busy = true;
@@ -81,38 +83,50 @@
     </div>
 
     <h3>{t('library.card.chats')}</h3>
-    {#if chats === null}
+    {#if !app.chatsLoaded}
       <p class="muted">{t('common.state.loading')}</p>
     {:else if chats.length === 0}
       <p class="muted">{t('library.card.none', { name: c.name })}</p>
     {:else}
-      <ul>
-        {#each chats as ch (ch.id)}
-          <li>
-            <button onclick={() => openChat(ch.id)}>
-              <span class="t">{ch.title || t('library.card.untitled', { id: String(ch.id) })}</span>
-              <span class="muted small">{t(ch.kind === 'group' ? 'library.card.metaGroup' : 'library.card.meta', { count: ch.message_count, when: when(ch.updated_at) })}</span>
-            </button>
-          </li>
-        {/each}
-      </ul>
+      <div class="find">
+        <input type="search" placeholder={t('library.card.findChat')} aria-label={t('library.card.findChat')} bind:value={q} />
+        <Select value={sort} label={t('library.card.sortBy')} options={SORTS.map((k) => ({ value: k.value, label: t(k.label) }))} onchange={(v) => (sort = v as ChatSort)} />
+      </div>
+      {#if shown.length === 0}
+        <p class="muted">{t('library.card.noMatch', { query: q })}</p>
+      {:else}
+        <div class="chats" role="list" style:height="min(45vh, {shown.length * ROW}px)">
+          <VirtualList items={shown} key={(ch) => ch.id} estimate={ROW} overscan={400} bottom={false}>
+            {#snippet row(ch)}
+              <div class="chat" role="listitem">
+                <button onclick={() => openChat(ch.id)}>
+                  <span class="t">{ch.title || t('library.card.untitled', { id: String(ch.id) })}</span>
+                  <span class="muted small">{t(ch.kind === 'group' ? 'library.card.metaGroup' : 'library.card.meta', { count: ch.message_count, when: when(ch.updated_at) })}</span>
+                </button>
+              </div>
+            {/snippet}
+          </VirtualList>
+        </div>
+      {/if}
     {/if}
   </div>
 </div>
 
 <style>
-  .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 30; padding: 12px; }
-  .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(640px, 100%); max-height: 90%; overflow-y: auto; display: grid; gap: 10px; align-content: start; }
+  .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; padding: 12px; }
+  .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(640px, 100%); max-height: 90%; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-content: start; }
   .head { display: flex; gap: 14px; flex-wrap: wrap; }
-  .head img { width: 160px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 10px; }
+  .head img { width: 160px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: var(--radius); }
   .info { flex: 1; min-width: 200px; display: grid; gap: 6px; align-content: start; }
-  h2 { margin: 0; font-size: 20px; }
-  h3 { margin: 0; font-size: 14px; }
-  .small { font-size: 12px; }
+  h2 { margin: 0; font-size: var(--text-3xl); }
+  h3 { margin: 0; font-size: var(--text-lg); }
+  .small { font-size: var(--text-sm); }
   .tags { display: flex; gap: 4px; flex-wrap: wrap; }
-  .chip { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--chip, var(--border)); }
+  .chip { font-size: var(--text-xs); padding: 1px 7px; border-radius: var(--radius); border: 1px solid var(--chip, var(--border)); }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-  ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
-  li button { width: 100%; display: grid; text-align: left; gap: 2px; background: var(--bg-2); border: none; border-radius: 8px; padding: 6px 10px; }
-  .t { font-weight: 600; }
+  .find { display: flex; gap: 6px; }
+  .find input { flex: 1; min-width: 0; }
+  .chat { padding-bottom: 4px; }
+  .chat button { width: 100%; height: 50px; display: grid; align-content: center; text-align: left; gap: 2px; background: var(--bg-2); border: none; border-radius: var(--radius-md); padding: 6px 10px; }
+  .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

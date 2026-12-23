@@ -10,6 +10,7 @@
 //! touching its children, so a delete can always be undone.
 
 mod create;
+mod history;
 mod list;
 mod messages;
 mod read;
@@ -26,6 +27,7 @@ use crate::migrate::now_secs;
 use crate::sync;
 
 pub use create::{Created, create_chat, duplicate, rename};
+pub use history::{Direction, HistoryPage, HistoryQuery, MAX_HISTORY_PAGE, page};
 pub use list::{ChatSummary, ListQuery, list};
 pub use messages::{
     Changed, Edit, Insert, NewTurn, append, delete_messages, edit, insert_message, switch_head,

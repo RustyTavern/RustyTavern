@@ -21,6 +21,6 @@
 
 <style>
   .images { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-  .thumb { padding: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--bg-2); line-height: 0; }
+  .thumb { padding: 0; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; background: var(--bg-2); line-height: 0; }
   .thumb img { display: block; max-width: min(240px, 60vw); max-height: 240px; object-fit: contain; }
 </style>

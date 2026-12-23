@@ -73,7 +73,7 @@
 <style>
   .pend { color: var(--accent); margin-left: 2px; }
   .tags { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
-  .chip { font-size: 12px; padding: 1px 4px 1px 8px; border-radius: 12px; border: 1px solid var(--chip, var(--border)); display: inline-flex; gap: 2px; align-items: center; }
-  .x { background: none; border: none; padding: 0 4px; font-size: 11px; cursor: pointer; color: inherit; }
-  input { min-width: 120px; flex: 1; font-size: 13px; }
+  .chip { font-size: var(--text-sm); padding: 1px 4px 1px 8px; border-radius: var(--radius); border: 1px solid var(--chip, var(--border)); display: inline-flex; gap: 2px; align-items: center; }
+  .x { background: none; border: none; padding: 0 4px; font-size: var(--text-xs); cursor: pointer; color: inherit; }
+  input { min-width: 120px; flex: 1; font-size: var(--text-md); }
 </style>

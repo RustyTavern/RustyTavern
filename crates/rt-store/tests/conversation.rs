@@ -1159,3 +1159,166 @@ async fn a_removed_swipe_keeps_every_character() {
     assert_eq!(read(1).await.unwrap(), before);
     assert_eq!(before[1].content, odd);
 }
+
+/// Reads a page and gives the ids, with `prev`, `next` and `rev`.
+async fn history(w: &World, chat: i64, q: conv::HistoryQuery) -> (Vec<i64>, conv::HistoryPage) {
+    let u = w.user;
+    let page = w
+        .store
+        .read(move |c| conv::page(c, u, chat, &q))
+        .await
+        .unwrap();
+    (page.messages.iter().map(|m| m.id).collect(), page)
+}
+
+fn query(from: Option<i64>, dir: conv::Direction, limit: usize) -> conv::HistoryQuery {
+    conv::HistoryQuery {
+        from,
+        dir,
+        limit,
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn history_pages_both_ways_without_gaps() {
+    use conv::Direction::{After, Before};
+    let w = world().await;
+    let chat = w.new_chat().await;
+    for text in ["1", "2", "3", "4", "5", "6"] {
+        w.say(chat, text).await;
+    }
+    let (all, page) = history(&w, chat, query(None, Before, 200)).await;
+    assert_eq!(all.len(), 7);
+    assert_eq!((page.prev, page.next), (None, None));
+
+    for size in 1..=8 {
+        let (mut back, mut at) = (Vec::new(), None);
+        loop {
+            let (ids, page) = history(&w, chat, query(at, Before, size)).await;
+            assert_eq!(page.next.is_some(), at.is_some());
+            back.splice(0..0, ids);
+            at = page.prev;
+            if at.is_none() {
+                break;
+            }
+        }
+        assert_eq!(back, all, "backwards by {size}");
+        let (mut forth, mut at) = (Vec::new(), None);
+        loop {
+            let (ids, page) = history(&w, chat, query(at, After, size)).await;
+            assert_eq!(page.prev.is_some(), at.is_some());
+            forth.extend(ids);
+            at = page.next;
+            if at.is_none() {
+                break;
+            }
+        }
+        assert_eq!(forth, all, "forwards by {size}");
+    }
+
+    // Nothing past either end.
+    let (ids, page) = history(&w, chat, query(Some(all[0]), Before, 5)).await;
+    assert_eq!((ids.len(), page.prev, page.next), (0, None, None));
+    let (ids, page) = history(&w, chat, query(all.last().copied(), After, 5)).await;
+    assert_eq!((ids.len(), page.prev, page.next), (0, None, None));
+}
+
+#[tokio::test]
+async fn history_reads_the_shown_branch_or_a_named_one() {
+    use conv::Direction::{After, Before};
+    let w = world().await;
+    let chat = w.new_chat().await;
+    let a = w.say(chat, "a").await.id;
+    let old = w.say(chat, "old way").await.id;
+    let old_end = w.say(chat, "old end").await.id;
+    let u = w.user;
+    w.w(move |tx| conv::switch_head(tx, u, chat, a, true))
+        .await
+        .unwrap();
+    let new = w.say(chat, "new way").await.id;
+
+    let (ids, _) = history(&w, chat, query(Some(a), After, 10)).await;
+    assert_eq!(ids, [new]);
+    let mut q = query(Some(a), After, 1);
+    q.head = Some(old_end);
+    let (ids, page) = history(&w, chat, q.clone()).await;
+    assert_eq!((ids, page.next), (vec![old], Some(old)));
+    q.from = page.next;
+    assert_eq!(history(&w, chat, q).await.0, [old_end]);
+
+    // A message of the other branch is refused, not read around.
+    let other_chat = w.new_chat().await;
+    let elsewhere = w.say(other_chat, "x").await.id;
+    for dir in [Before, After] {
+        for from in [old, elsewhere, 999_999] {
+            let q = query(Some(from), dir, 10);
+            let e = w.store.read(move |c| conv::page(c, u, chat, &q)).await;
+            assert!(matches!(e, Err(StoreError::Invalid(_))), "{from}: {e:?}");
+        }
+    }
+    let mut q = query(None, Before, 10);
+    q.head = Some(elsewhere);
+    let e = w.store.read(move |c| conv::page(c, u, chat, &q)).await;
+    assert!(matches!(e, Err(StoreError::Invalid(_))), "{e:?}");
+    let other = w.other;
+    let e = w
+        .store
+        .read(move |c| conv::page(c, other, chat, &query(None, Before, 10)))
+        .await;
+    assert!(matches!(e, Err(StoreError::NotFound(_))), "{e:?}");
+}
+
+#[tokio::test]
+async fn history_between_two_pages_shows_changes() {
+    use conv::Direction::{After, Before};
+    let w = world().await;
+    let chat = w.new_chat().await;
+    let a = w.say(chat, "a").await;
+    let b = w.say(chat, "b").await;
+    let c = w.say(chat, "c").await;
+    let (ids, first) = history(&w, chat, query(None, Before, 2)).await;
+    assert_eq!(ids, [b.id, c.id]);
+
+    // An edit to a message on the next page: it comes with the new text and
+    // a revision that tells the caller something changed.
+    let u = w.user;
+    let (id, rev) = (a.id, a.rev);
+    w.w(move |tx| {
+        conv::edit(
+            tx,
+            u,
+            id,
+            rev,
+            &Edit {
+                text: Some("a, edited".into()),
+                ..Default::default()
+            },
+        )
+    })
+    .await
+    .unwrap();
+    let (_, second) = history(&w, chat, query(first.prev, Before, 1)).await;
+    assert_eq!(second.messages[0].parts[0].content, "a, edited");
+    assert!(second.rev > first.rev);
+
+    // The message a page starts at may be deleted meanwhile; paging goes on.
+    let items = vec![(b.id, b.rev)];
+    w.w(move |tx| conv::delete_messages(tx, u, chat, &items))
+        .await
+        .unwrap();
+    let (ids, page) = history(&w, chat, query(first.prev, Before, 1)).await;
+    assert_eq!((ids, page.next), (vec![a.id], Some(a.id)));
+    let (ids, page) = history(&w, chat, query(Some(b.id), After, 5)).await;
+    assert_eq!((ids, page.prev), (vec![c.id], Some(c.id)));
+
+    // Trashed messages only when asked for, and marked.
+    let (ids, _) = history(&w, chat, query(Some(a.id), After, 5)).await;
+    assert_eq!(ids, [c.id]);
+    let mut q = query(Some(a.id), After, 5);
+    q.trashed = true;
+    let (ids, page) = history(&w, chat, q).await;
+    assert_eq!(ids, [b.id, c.id]);
+    assert!(page.messages[0].trashed);
+    assert!(!page.messages[1].trashed);
+}

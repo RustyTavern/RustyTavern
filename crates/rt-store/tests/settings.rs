@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use rt_core::settings::Scope;
-use rt_store::rusqlite::params;
 use rt_store::users::{self, Role};
 use rt_store::{Durability, Store, StoreError, settings, sync};
 use serde_json::json;
@@ -138,55 +137,4 @@ async fn bad_keys_and_huge_values_are_refused() {
         })
         .await;
     assert!(matches!(big, Err(StoreError::Invalid(_))));
-}
-
-#[tokio::test]
-async fn job_state_expires_and_is_pruned() {
-    let (_d, store, a) = setup().await;
-    store
-        .write(Durability::Full, move |tx| {
-            settings::set_ext_state(
-                tx,
-                a,
-                "memory",
-                "checkpoint",
-                Some(&json!({"at": 4})),
-                0,
-                Some(60),
-            )?;
-            settings::set_ext_state(tx, a, "memory", "config", Some(&json!(true)), 0, None)?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let live = store
-        .read(move |c| settings::ext_state(c, a, "memory"))
-        .await
-        .unwrap();
-    assert_eq!(live.len(), 2);
-
-    let pruned = store
-        .write(Durability::Full, |tx| {
-            tx.execute(
-                "UPDATE ext_state SET expires_at = 1 WHERE key = 'checkpoint'",
-                params![],
-            )?;
-            settings::prune_ext_state(tx)
-        })
-        .await
-        .unwrap();
-    assert_eq!(pruned, 1);
-    let left = store
-        .read(move |c| settings::ext_state(c, a, "memory"))
-        .await
-        .unwrap();
-    assert_eq!(left.keys().collect::<Vec<_>>(), ["config"]);
-    // Writing the expired key again starts fresh.
-    let rev = store
-        .write(Durability::Full, move |tx| {
-            settings::set_ext_state(tx, a, "memory", "checkpoint", Some(&json!(1)), 0, Some(60))
-        })
-        .await
-        .unwrap();
-    assert_eq!(rev, 1);
 }

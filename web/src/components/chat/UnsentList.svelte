@@ -18,6 +18,6 @@
 
 <style>
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; text-align: left; }
-  li { padding: 8px 10px; background: var(--user-bg); border-radius: 8px; }
-  .chat { font-size: 12px; margin-bottom: 2px; }
+  li { padding: 8px 10px; background: var(--user-bg); border-radius: var(--radius-md); }
+  .chat { font-size: var(--text-sm); margin-bottom: 2px; }
 </style>

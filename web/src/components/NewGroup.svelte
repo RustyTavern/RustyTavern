@@ -62,10 +62,10 @@
 </div>
 
 <style>
-  .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 30; padding: 12px; }
+  .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; padding: 12px; }
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(440px, 100%); max-height: 90%; overflow-y: auto; display: grid; gap: 10px; }
-  h2 { margin: 0; font-size: 18px; }
-  h3 { margin: 0 0 4px; font-size: 14px; }
-  .small { font-size: 12px; margin: 0; }
+  h2 { margin: 0; font-size: var(--text-2xl); }
+  h3 { margin: 0 0 4px; font-size: var(--text-lg); }
+  .small { font-size: var(--text-sm); margin: 0; }
   .row { display: flex; gap: 8px; justify-content: flex-end; }
 </style>

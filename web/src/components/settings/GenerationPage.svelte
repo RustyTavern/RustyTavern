@@ -273,13 +273,13 @@
 
 <style>
   .gen { padding: 16px; max-width: 760px; display: grid; gap: 18px; padding-bottom: calc(16px + var(--kb)); }
-  h1 { margin: 0; font-size: 22px; }
-  h2 { margin: 0 0 6px; font-size: 15px; }
-  h3 { margin: 12px 0 6px; font-size: 14px; }
+  h1 { margin: 0; font-size: var(--text-4xl); }
+  h2 { margin: 0 0 6px; font-size: var(--text-base); }
+  h3 { margin: 12px 0 6px; font-size: var(--text-lg); }
   p { margin: 0; }
   section { display: grid; gap: 6px; }
   ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
-  li { display: flex; gap: 8px; align-items: center; background: var(--panel); border-radius: 8px; padding: 6px 10px; flex-wrap: wrap; }
+  li { display: flex; gap: 8px; align-items: center; background: var(--panel); border-radius: var(--radius-md); padding: 6px 10px; flex-wrap: wrap; }
   li.on { outline: 1px solid var(--accent); }
   .grow { flex: 1; }
   .link { background: none; border: none; color: var(--text); padding: 0; cursor: pointer; font: inherit; }
@@ -287,9 +287,9 @@
   .row input { flex: 1; min-width: 180px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
   .field { display: grid; gap: 3px; align-content: start; }
-  .lab { display: flex; align-items: center; gap: 2px; font-size: 13px; }
-  .small { font-size: 11px; }
-  .tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--accent); color: var(--bg); }
+  .lab { display: flex; align-items: center; gap: 2px; font-size: var(--text-md); }
+  .small { font-size: var(--text-xs); }
+  .tag { font-size: var(--text-xs); padding: 1px 6px; border-radius: var(--radius-sm); background: var(--accent); color: var(--bg); }
   textarea { width: 100%; font-family: inherit; }
   .danger { color: var(--danger); }
 </style>

@@ -21,6 +21,21 @@ pub enum BackendKind {
     OpenaiChat,
     Anthropic,
     Gemini,
+    Novelai,
+    /// The AI Horde.
+    Horde,
+}
+
+/// An OpenAI-compatible service with rules of its own (GEN-10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum BackendService {
+    Mistral,
+    Deepseek,
+    Xai,
+    Groq,
+    Vllm,
+    Tabbyapi,
 }
 
 /// What a backend can do, found by probing it.
@@ -47,6 +62,10 @@ pub struct Caps {
     #[serde(default)]
     #[ts(as = "Option<bool>", optional)]
     pub vision: bool,
+    /// The OpenAI-compatible service it is, for one with its own rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub service: Option<BackendService>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -135,6 +154,10 @@ pub struct ProbeConnection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub kind: Option<BackendKind>,
+    /// The OpenAI-compatible service it is, for one with its own rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub service: Option<BackendService>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -162,6 +185,10 @@ pub struct CreateConnection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub kind: Option<BackendKind>,
+    /// The OpenAI-compatible service it is, for one with its own rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub service: Option<BackendService>,
 }
 
 /// `POST /api/connections/{id}/update`
@@ -252,5 +279,5 @@ pub struct InboxToken {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; InboxItem, InboxList, InboxToken, BackendKind, Caps, Connection, LockSource, NamedRef, ConnectionChoice, PresetChoice, ChatConnection, ProbeConnection, Probed, CreateConnection, UpdateConnection, Typing]
+    crate::typescript::decls![cfg; InboxItem, InboxList, InboxToken, BackendKind, BackendService, Caps, Connection, LockSource, NamedRef, ConnectionChoice, PresetChoice, ChatConnection, ProbeConnection, Probed, CreateConnection, UpdateConnection, Typing]
 }

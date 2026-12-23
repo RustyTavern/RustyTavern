@@ -11,6 +11,8 @@ pub mod archive;
 pub mod attachments;
 pub mod blobs;
 pub mod books;
+pub mod card_folder;
+pub mod chat_shelves;
 pub mod chats;
 pub mod cleanup;
 pub mod connections;
@@ -20,11 +22,13 @@ pub mod documents;
 pub mod embeddings;
 pub mod endpoints;
 mod error;
+pub mod ext_storage;
 pub mod generations;
 pub mod groups;
 pub mod inbox;
 pub mod jsonl;
 pub mod library;
+pub mod lore_entries;
 pub mod lore_uses;
 pub mod memory;
 pub mod message_versions;
@@ -130,6 +134,24 @@ impl SnapshotFile {
         } else {
             Kind::Other
         }
+    }
+}
+
+/// A pooled connection in use. Dropping it, also after a panic, returns the
+/// connection and then its slot.
+struct Reader {
+    conn: Option<Connection>,
+    inner: Arc<Inner>,
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.inner
+            .readers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .extend(self.conn.take());
+        self.inner.reader_slots.add_permits(1);
     }
 }
 
@@ -258,7 +280,7 @@ impl Store {
         R: Send + 'static,
         F: FnOnce(&Connection) -> Result<R> + Send + 'static,
     {
-        let _slot = self
+        let slot = self
             .inner
             .reader_slots
             .acquire()
@@ -271,15 +293,17 @@ impl Store {
             .unwrap_or_else(|p| p.into_inner())
             .pop()
             .expect("a semaphore slot guarantees a free reader");
-        let inner = Arc::clone(&self.inner);
+        // The guard returns both. The slot must not go back before the
+        // connection: this future is dropped when the client disconnects,
+        // while the read below runs on.
+        slot.forget();
+        let reader = Reader {
+            conn: Some(conn),
+            inner: Arc::clone(&self.inner),
+        };
         tokio::task::spawn_blocking(move || {
-            let out = f(&conn);
-            inner
-                .readers
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .push(conn);
-            out
+            let conn = reader.conn.as_ref().expect("taken only on drop");
+            f(conn)
         })
         .await
         .map_err(|e| StoreError::WritePanicked(e.to_string()))?

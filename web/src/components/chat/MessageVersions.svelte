@@ -71,11 +71,11 @@
 </div>
 
 <style>
-  .versions { margin: 4px 0 8px; padding: 6px 8px; border-radius: 6px; background: var(--panel-2); font-style: normal; }
+  .versions { margin: 4px 0 8px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--panel-2); font-style: normal; }
   ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 40vh; overflow-y: auto; }
-  li + li { border-top: 1px solid var(--border, transparent); padding-top: 6px; }
+  li + li { border-top: 1px solid var(--border); padding-top: 6px; }
   .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .text { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   p { margin: 0; }
-  .small { font-size: 12px; }
+  .small { font-size: var(--text-sm); }
 </style>

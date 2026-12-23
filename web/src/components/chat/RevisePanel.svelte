@@ -70,7 +70,7 @@
 
 <style>
   .revise { display: grid; gap: 6px; margin: 2px 0 8px; }
-  .foot { display: flex; gap: 6px; align-items: center; font-size: 12px; }
+  .foot { display: flex; gap: 6px; align-items: center; font-size: var(--text-sm); }
   .foot span { flex: 1; }
   textarea { width: 100%; font: inherit; resize: none; }
 </style>

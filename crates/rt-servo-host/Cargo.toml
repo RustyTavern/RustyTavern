@@ -1,7 +1,7 @@
 [package]
 name = "rt-servo-host"
 description = "rustytavern-servo: the Servo window that RustyTavern's desktop shell starts."
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.90"
 license = "AGPL-3.0-or-later"
@@ -21,11 +21,13 @@ path = "src/main.rs"
 # Exact pin: Servo's embedding API still changes every release, so upgrades
 # are deliberate (ARCHITECTURE.md section 14, risks).
 servo = "=0.9.0"
+base64 = "0.22"
 euclid = "0.22"
 # For rt-desktop's icon.rs, which src/main.rs includes by path.
 image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = "0.18"
 open = "5"
+serde_json = "1"
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws-lc-rs"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -41,7 +43,7 @@ webdriver = { path = "vendor/webdriver" }
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Graphics_Gdi"] }
 
 [lints.rust]
-# Only the Windows calls (focus-free show, the <select> popup) use unsafe,
+# Only the Windows calls (focus-free show, the <select> popup, the drop position) use unsafe,
 # each with a SAFETY note.
 unsafe_code = "deny"
 

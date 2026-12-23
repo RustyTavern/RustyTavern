@@ -219,17 +219,17 @@
 
 <style>
   .updates { display: grid; gap: 8px; border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; }
-  h3 { margin: 0; font-size: 15px; }
+  h3 { margin: 0; font-size: var(--text-base); }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .grow { flex: 1; }
   .days { width: 60px; }
-  .small { font-size: 12px; margin: 0; }
+  .small { font-size: var(--text-sm); margin: 0; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
   li.conflict { border-left: 3px solid var(--accent); padding-left: 8px; }
   .warn { color: var(--accent); }
   .cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  pre { white-space: pre-wrap; word-break: break-word; max-height: 160px; overflow: auto; margin: 2px 0 0; font: inherit; font-size: 12px; background: var(--bg-2); padding: 6px; border-radius: 6px; }
+  pre { white-space: pre-wrap; word-break: break-word; max-height: 160px; overflow: auto; margin: 2px 0 0; font: inherit; font-size: var(--text-sm); background: var(--bg-2); padding: 6px; border-radius: var(--radius-sm); }
   .dim { opacity: 0.45; }
-  .imgs img { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; }
+  .imgs img { width: 96px; height: 96px; object-fit: cover; border-radius: var(--radius-md); }
   @media (max-width: 520px) { .cmp { grid-template-columns: 1fr; } }
 </style>

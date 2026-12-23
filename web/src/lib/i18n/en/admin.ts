@@ -102,9 +102,13 @@ export const admin = {
       character: 'character',
       tag: 'tag',
       lorebook: 'lorebook',
+      loreEntry: 'lorebook entry',
       persona: 'persona',
       preset: 'preset',
       connection: 'connection',
+      extensionData: 'extension data',
+      chatFolder: 'chat folder',
+      chatCollection: 'chat collection',
     },
   },
   cleanup: {

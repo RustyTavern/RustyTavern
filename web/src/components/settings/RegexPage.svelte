@@ -297,29 +297,29 @@
 
 <style>
   .regex { display: grid; gap: 10px; max-width: 720px; padding: 12px; }
-  h1 { margin: 0; font-size: 20px; }
-  h2 { margin: 0; font-size: 15px; }
+  h1 { margin: 0; font-size: var(--text-3xl); }
+  h2 { margin: 0; font-size: var(--text-base); }
   .levels { display: flex; gap: 6px; flex-wrap: wrap; }
-  .levels button { border-radius: 16px; min-height: 36px; }
+  .levels button { border-radius: var(--radius-lg); min-height: 36px; }
   .levels button.on { border-color: var(--accent-2); background: var(--bg-2); }
   ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
-  .scripts li { background: var(--bg-2); border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; min-width: 0; }
+  .scripts li { background: var(--bg-2); border-radius: var(--radius-md); padding: 8px 10px; display: grid; gap: 6px; min-width: 0; }
   .scripts li.off { opacity: 0.65; }
   .top, .acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .acts { justify-content: flex-end; }
   .acts.left { justify-content: flex-start; }
   .spacer { flex: 1; }
-  code, .mono { font-family: ui-monospace, monospace; font-size: 13px; overflow-wrap: anywhere; }
-  .tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--bg); white-space: nowrap; }
-  .small { font-size: 12px; margin: 0; }
-  .card { border: 1px solid var(--accent-2); border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; }
-  form { display: grid; gap: 8px; background: var(--bg-2); border-radius: 8px; padding: 10px; }
-  form label { display: grid; gap: 4px; font-size: 13px; }
+  code, .mono { font-family: var(--mono); font-size: var(--code-box-size); overflow-wrap: anywhere; }
+  .tag { font-size: var(--text-xs); padding: 1px 6px; border-radius: var(--radius-sm); background: var(--bg); white-space: nowrap; }
+  .small { font-size: var(--text-sm); margin: 0; }
+  .card { border: 1px solid var(--accent-2); border-radius: var(--radius-md); padding: 8px 10px; display: grid; gap: 6px; }
+  form { display: grid; gap: 8px; background: var(--bg-2); border-radius: var(--radius-md); padding: 10px; }
+  form label { display: grid; gap: 4px; font-size: var(--text-md); }
   label.check { display: flex; gap: 6px; align-items: center; }
-  fieldset { border: 1px solid var(--border); border-radius: 8px; display: grid; gap: 6px; padding: 8px; }
+  fieldset { border: 1px solid var(--border); border-radius: var(--radius-md); display: grid; gap: 6px; padding: 8px; }
   input:not([type]), textarea { width: 100%; }
   textarea { resize: vertical; }
-  .result { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); padding: 6px; border-radius: 6px; }
+  .result { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); padding: 6px; border-radius: var(--radius-sm); }
   .file { position: relative; display: inline-flex; }
   .file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
   .file span { border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 12px; min-height: 36px; display: inline-flex; align-items: center; }

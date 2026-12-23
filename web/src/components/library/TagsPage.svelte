@@ -237,18 +237,18 @@
   .tools { display: flex; gap: 8px; flex-wrap: wrap; }
   .tools input[type='search'] { flex: 1; min-width: 160px; }
   form { display: flex; gap: 6px; }
-  .small { font-size: 12px; }
+  .small { font-size: var(--text-sm); }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
   li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .swatch { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--border); flex: none; }
   .name { flex: 1; min-width: 140px; }
   .count { min-width: 3ch; text-align: right; }
   input[type='color'] { width: 32px; height: 24px; padding: 0; border: none; background: none; }
-  .new { border: 1px solid var(--accent); color: var(--accent); border-radius: 999px; padding: 0 6px; }
+  .new { border: 1px solid var(--accent); color: var(--accent); border-radius: var(--radius-pill); padding: 0 6px; }
   .bulk { position: sticky; top: 0; z-index: 1; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 8px; background: var(--bg); border: 1px solid var(--accent); border-radius: var(--radius); }
   .rules { display: grid; gap: 6px; margin-top: 12px; }
-  .rules h3 { margin: 0; font-size: 14px; }
+  .rules h3 { margin: 0; font-size: var(--text-lg); }
   .name-ro { min-width: 140px; }
   .grow { flex: 1; }
-  .link { background: none; border: none; color: var(--accent); font-size: 12px; cursor: pointer; padding: 0 4px; }
+  .link { background: none; border: none; color: var(--accent); font-size: var(--text-sm); cursor: pointer; padding: 0 4px; }
 </style>

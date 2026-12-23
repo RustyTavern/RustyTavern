@@ -9,6 +9,11 @@
     "messages_sent": 200,
     "response_bytes": 262144
   },
+  "history_10000": {
+    "allocs": 4000,
+    "alloc_bytes": 2097152,
+    "response_bytes": 262144
+  },
   "image_reload": {
     "reload_body_bytes": 0,
     "thumbnail_bytes": 32768

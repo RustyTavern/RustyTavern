@@ -11,11 +11,16 @@ pub mod anthropic;
 pub mod chat;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
+#[cfg(any(test, feature = "fake"))]
+pub mod fake_services;
 pub mod gemini;
+pub mod horde;
 pub mod kobold;
 pub mod llamacpp;
+pub mod novelai;
 pub mod ollama;
 pub mod openai;
+pub mod service;
 pub mod sse;
 
 use std::pin::Pin;
@@ -25,6 +30,8 @@ use futures_util::Stream;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use url::Url;
+
+pub use service::Service;
 
 /// How long a probe or small request may take before the backend is
 /// reported unreachable.
@@ -41,6 +48,9 @@ pub struct Target {
     pub api: Url,
     /// Sent as `Authorization: Bearer` to backends that take a key.
     pub key: Option<String>,
+    /// The OpenAI-compatible service at this address, when it has rules of
+    /// its own (GEN-10).
+    pub service: Option<Service>,
 }
 
 impl std::fmt::Debug for Target {
@@ -49,6 +59,7 @@ impl std::fmt::Debug for Target {
             .field("base", &self.base.as_str())
             .field("api", &self.api.as_str())
             .field("key", &self.key.as_ref().map(|_| "<set>"))
+            .field("service", &self.service)
             .finish()
     }
 }
@@ -68,7 +79,15 @@ impl Target {
             base: normalize_base(url),
             api,
             key: key.filter(|k| !k.trim().is_empty()),
+            service: Service::from_host(url.host_str()),
         }
+    }
+
+    /// The target as `service`, when it is known from elsewhere than the
+    /// address: the user picked it, or an earlier probe found it.
+    pub fn with_service(mut self, service: Option<Service>) -> Target {
+        self.service = service.or(self.service);
+        self
     }
 
     pub fn url(&self, path: &str) -> Url {
@@ -120,12 +139,25 @@ pub enum Kind {
     Anthropic,
     /// Google's Gemini API.
     Gemini,
+    /// NovelAI's text models.
+    Novelai,
+    /// The AI Horde, where volunteers' machines write the reply.
+    Horde,
 }
 
 impl Kind {
     /// Whether the backend takes a list of messages instead of one prompt.
     pub fn is_chat(self) -> bool {
-        matches!(self, Kind::OpenaiChat | Kind::Anthropic | Kind::Gemini)
+        matches!(
+            self,
+            Kind::OpenaiChat | Kind::Anthropic | Kind::Gemini | Kind::Novelai
+        )
+    }
+
+    /// Whether the service asks that a person starts each request, so jobs
+    /// that start by themselves must not use it.
+    pub fn needs_a_person(self) -> bool {
+        matches!(self, Kind::Novelai)
     }
 }
 
@@ -155,6 +187,9 @@ pub struct Caps {
     /// before this existed read as false until refreshed.
     #[serde(default)]
     pub vision: bool,
+    /// The OpenAI-compatible service this is, when it has its own rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<Service>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -197,10 +232,27 @@ impl BackendError {
     }
 }
 
+/// Whether an error answer means the API key is missing or wrong. Most
+/// services say 401; xAI and Gemini answer 400 and name the key.
+pub(crate) fn key_refused(status: u16, body: &str) -> bool {
+    let named = || {
+        let b = body.to_ascii_lowercase();
+        ["api key", "api_key", "apikey"]
+            .iter()
+            .any(|k| b.contains(k))
+    };
+    status == 401 || (matches!(status, 400 | 403) && named())
+}
+
 /// An error answer as a [`BackendError`], with the start of its body.
 pub(crate) async fn http_error(res: reqwest::Response) -> BackendError {
     let status = res.status().as_u16();
     let body = res.text().await.unwrap_or_default();
+    if key_refused(status, &body) {
+        return BackendError::BadResponse(format!(
+            "the service refused the API key ({status}); set a working key for this connection under Settings, Connections"
+        ));
+    }
     BackendError::Http {
         status,
         body: body.chars().take(500).collect(),
@@ -354,8 +406,22 @@ impl Finish {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Chunk {
     Text(String),
+    /// The model's thinking, from services that send it apart from the
+    /// reply.
+    Reasoning(String),
+    /// Where a reply that is written elsewhere stands, from backends that
+    /// cannot stream (the AI Horde).
+    Progress(Progress),
     /// Sent once, near the end, by backends that say why they stopped.
     Finish(Finish),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Progress {
+    /// Requests ahead of this one; 0 once it is being written.
+    pub queue_position: u32,
+    /// The service's estimate of the seconds left.
+    pub wait_seconds: u32,
 }
 
 /// The text in a list of chunks, for tests.
@@ -365,7 +431,7 @@ pub(crate) fn text_of(chunks: &[Chunk]) -> String {
         .iter()
         .filter_map(|c| match c {
             Chunk::Text(t) => Some(t.as_str()),
-            Chunk::Finish(_) => None,
+            _ => None,
         })
         .collect()
 }
@@ -384,13 +450,18 @@ pub async fn detect_as(
         Kind::Koboldcpp => kobold::probe(target).await?,
         Kind::Ollama => ollama::probe(target, model).await?,
         Kind::Llamacpp => llamacpp::probe(target).await?,
-        Kind::Openai => openai::probe(target, model).await?,
-        Kind::OpenaiChat => openai::probe(target, model).await?.map(|c| Caps {
+        // Most hosted services have no text completions.
+        Kind::Openai if !target.service.is_some_and(Service::chat_only) => {
+            openai::probe(target, model).await?
+        }
+        Kind::Openai | Kind::OpenaiChat => openai::probe(target, model).await?.map(|c| Caps {
             kind: Kind::OpenaiChat,
             ..c
         }),
         Kind::Anthropic => anthropic::probe(target, model).await?,
         Kind::Gemini => gemini::probe(target, model).await?,
+        Kind::Novelai => novelai::probe(target, model).await?,
+        Kind::Horde => horde::probe(target, model).await?,
     };
     caps.ok_or_else(|| BackendError::Unknown(target.api.to_string()))
 }
@@ -406,7 +477,14 @@ pub async fn detect(target: &Target, model: Option<&str>) -> Result<Caps, Backen
             return detect_as(target, Kind::Gemini, model).await;
         }
         Some("api.openai.com") => return detect_as(target, Kind::OpenaiChat, model).await,
+        Some("text.novelai.net") => return detect_as(target, Kind::Novelai, model).await,
+        Some("aihorde.net" | "stablehorde.net") => {
+            return detect_as(target, Kind::Horde, model).await;
+        }
         _ => {}
+    }
+    if target.service.is_some() {
+        return detect_as(target, Kind::Openai, model).await;
     }
     if let Some(caps) = kobold::probe(target).await? {
         return Ok(caps);
@@ -437,6 +515,23 @@ pub async fn stream(
         Kind::OpenaiChat => openai::stream_chat(target, req).await,
         Kind::Anthropic => anthropic::stream(target, req).await,
         Kind::Gemini => gemini::stream(target, req).await,
+        Kind::Novelai => novelai::stream(target, req).await,
+        Kind::Horde => horde::stream(target, req).await,
+    }
+}
+
+/// The JSON body [`stream`] sends, for the inspector.
+pub fn request_body(target: &Target, kind: Kind, req: &TextRequest) -> Value {
+    match kind {
+        Kind::Koboldcpp => kobold::request_body(req),
+        Kind::Ollama => ollama::request_body(req),
+        Kind::Llamacpp => llamacpp::request_body(req, llamacpp::DEFAULT_MEDIA_MARKER),
+        Kind::Openai => openai::request_body(target, req),
+        Kind::OpenaiChat => openai::chat_body(target, req),
+        Kind::Anthropic => anthropic::request_body(req),
+        Kind::Gemini => gemini::request_body(req),
+        Kind::Novelai => novelai::request_body(req),
+        Kind::Horde => horde::request_body(req),
     }
 }
 
@@ -445,7 +540,8 @@ pub async fn stream(
 pub async fn abort(target: &Target, kind: Kind, key: &str) -> Result<(), BackendError> {
     match kind {
         Kind::Koboldcpp => kobold::abort(target, key).await,
-        // These stop when the stream is dropped.
+        // These stop when the stream is dropped; the AI Horde's stream
+        // cancels its job then.
         _ => Ok(()),
     }
 }
@@ -514,6 +610,15 @@ mod tests {
         ] {
             assert_eq!(Finish::parse(raw), want, "{raw}");
         }
+    }
+
+    #[test]
+    fn refused_keys_are_told_from_other_errors() {
+        assert!(key_refused(401, ""));
+        assert!(key_refused(400, "Incorrect API key provided: x"));
+        assert!(!key_refused(400, "unknown field top_a"));
+        assert!(!key_refused(403, "Model not allowed for user tier"));
+        assert!(!key_refused(500, "api key store is down"));
     }
 
     #[test]

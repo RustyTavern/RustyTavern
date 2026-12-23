@@ -13,6 +13,7 @@
   import MessageEditor from './MessageEditor.svelte';
   import MessageTags from './MessageTags.svelte';
   import Avatar from '../ui/Avatar.svelte';
+  import { dialogue } from '../../lib/theme/dialogue.svelte';
   import { onSwipe } from '../../lib/ui/swipe';
 
   interface Props {
@@ -37,6 +38,11 @@
   let { m, chat, isLast, editing, onedit, onnewswipe, onrevise, selecting = false, selected = false, onselect, onstartselect, covered = false }: Props = $props();
 
   const streaming = $derived(m.status === 'streaming' || m.status === 'queued');
+  /** The character whose dialogue color this row shows. */
+  const speaker = $derived(m.author_kind === 'character' ? m.author_id : null);
+  $effect(() => {
+    if (speaker !== null) dialogue.need(speaker);
+  });
   let showActions = $state(false);
   let open = $state<Record<string, boolean>>({});
 
@@ -99,7 +105,7 @@
     />
   {/if}
   <Avatar id={m.author_kind === 'character' ? m.author_id : null} name={m.author_name} />
-  <div class="main">
+  <div class="main" style:--dialogue={speaker === null ? null : dialogue.shown(speaker)}>
     <header>
       {#if m.author_kind === 'character' && m.author_id !== null}
         <button class="name link" title={t('common.avatar.openCard', { name: m.author_name })} onclick={() => app.open({ kind: 'character', id: m.author_id! })}>{m.author_name}</button>
@@ -138,7 +144,7 @@
 </article>
 
 <style>
-  .msg { display: flex; gap: 10px; padding: 10px 14px; font-size: var(--chat-font-size); border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent); }
+  .msg { display: flex; gap: 10px; padding: 10px 14px; font-family: var(--chat-font); font-size: var(--chat-font-size); border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent); }
   .msg.user { background: var(--user-bg); }
   .msg.sys { opacity: 0.85; font-style: italic; }
   .msg.hiddenmsg { opacity: 0.55; }
@@ -154,8 +160,8 @@
   header { display: flex; align-items: center; gap: 6px; min-height: 26px; margin-bottom: 2px; flex-wrap: wrap; }
   .name { font-weight: 600; }
   .spacer { flex: 1; }
-  .swipes { display: flex; align-items: center; gap: 4px; justify-content: flex-end; font-size: 13px; }
-  .swipes button { font-size: 18px; }
-  .swipes .count { font-size: 13px; background: none; border: 0; padding: 4px 6px; cursor: pointer; }
+  .swipes { display: flex; align-items: center; gap: 4px; justify-content: flex-end; font-size: var(--text-md); }
+  .swipes button { font-size: var(--text-2xl); }
+  .swipes .count { font-size: var(--text-md); background: none; border: 0; padding: 4px 6px; cursor: pointer; }
   .swipes .count:hover, .swipes .count[aria-expanded='true'] { color: var(--text); }
 </style>

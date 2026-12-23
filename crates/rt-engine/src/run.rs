@@ -24,7 +24,7 @@ pub const FLUSH_EVERY: Duration = Duration::from_millis(250);
 pub const FLUSH_BYTES: usize = 2048;
 /// A job that has not produced a token for this long is ended with an error.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
-/// A reply longer than this is cut off.
+/// A reply longer than this is cut off. Thinking past it is not kept.
 pub const MAX_OUTPUT_BYTES: usize = 512 * 1024;
 
 pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<Stop>) {
@@ -60,7 +60,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
                 }
                 _ => e.message(),
             };
-            end(engine, id, End::Error, "", Some(&msg)).await;
+            end(engine, id, End::Error, "", "", Some(&msg)).await;
             return;
         }
     };
@@ -120,23 +120,12 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
         Ok(s) => s,
         Err(e) => {
             let msg = failed(JobError::from(e).message());
-            end(engine, id, End::Error, "", Some(&msg)).await;
+            end(engine, id, End::Error, "", "", Some(&msg)).await;
             return;
         }
     };
-    let mut output = String::new();
-    let mut flushed = 0usize;
-    let (pumped, _) = pump(
-        engine,
-        &g,
-        &job,
-        stream,
-        &mut stop,
-        &mut output,
-        &mut flushed,
-        None,
-    )
-    .await;
+    let mut written = Written::new(engine, &g).await;
+    let (pumped, _) = pump(engine, &g, &job, stream, &mut stop, &mut written, None).await;
     if matches!(pumped, Pumped::Stopped(Stop::Yield)) {
         match engine
             .store
@@ -154,21 +143,18 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
         Pumped::Error(ref e) => (End::Error, Some(failed(e.clone()))),
     };
     if let Pumped::Ended(Some(rt_gen::Finish::Length)) = pumped
-        && let Some(budget) = finish_budget(&g, &job, &output)
+        && let Some(budget) = finish_budget(&g, &job, &written.output)
     {
-        outcome = finish_sentence(
-            engine,
-            &g,
-            &job,
-            budget,
-            &mut stop,
-            &mut output,
-            &mut flushed,
-        )
-        .await
-        .map_or(outcome, |(end, err)| (end, err.map(&failed)));
+        outcome = finish_sentence(engine, &g, &job, budget, &mut stop, &mut written)
+            .await
+            .map_or(outcome, |(end, err)| (end, err.map(&failed)));
     }
-    let mut text = tidy(&g, &output);
+    let mut text = tidy(&g, &written.output);
+    // An empty reply is removed when its job ends well, and the thinking
+    // the user just watched would go with it.
+    if outcome.0 == End::Done && text.is_empty() && written.thought {
+        outcome = (End::Error, Some(ONLY_THOUGHT.into()));
+    }
     // Output scripts change the stored reply, so they run on the final
     // text before it is saved (PRM-07). An impersonated reply is the
     // user's words, so input scripts run on it instead.
@@ -212,7 +198,115 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
             }
         }
     }
-    end(engine, id, outcome.0, &text, outcome.1.as_deref()).await;
+    end(
+        engine,
+        id,
+        outcome.0,
+        &text,
+        written.thinking.trim_end(),
+        outcome.1.as_deref(),
+    )
+    .await;
+}
+
+const ONLY_THOUGHT: &str = "The model wrote its thinking but no reply. Regenerate to try again, or raise the reply length if this keeps happening.";
+
+/// What a job has written so far, and how much of it is saved.
+#[derive(Default)]
+struct Written {
+    output: String,
+    output_saved: usize,
+    /// All of the swipe's thinking: what a continued reply had before, then
+    /// this job's. Saved without the space at its end.
+    thinking: String,
+    thinking_saved: usize,
+    /// This job wrote thinking that is kept.
+    thought: bool,
+    /// Whether thinking has a message to be kept with.
+    keep: bool,
+}
+
+impl Written {
+    async fn new(engine: &Engine, g: &GenView) -> Written {
+        let mut w = Written {
+            keep: g.message_id.is_some(),
+            ..Written::default()
+        };
+        if g.kind == GenKind::Continue {
+            let job = g.clone();
+            match engine
+                .store
+                .read(move |c| gens::stored_thinking(c, &job))
+                .await
+            {
+                Ok(t) => {
+                    w.thinking_saved = t.len();
+                    w.thinking = t;
+                }
+                // Without the old thinking, saving would replace it.
+                Err(e) => {
+                    tracing::warn!(error = %e, id = g.id, "could not read the earlier thinking");
+                    w.keep = false;
+                }
+            }
+        }
+        w
+    }
+
+    fn think(&mut self, t: &str) {
+        if !self.keep {
+            return;
+        }
+        if self.thinking.len() + t.len() > MAX_OUTPUT_BYTES {
+            // For good, so a smaller piece later leaves no gap.
+            self.keep = false;
+            return;
+        }
+        if self.thought {
+            self.thinking.push_str(t);
+            return;
+        }
+        let t = t.trim_start();
+        if !t.is_empty() {
+            if !self.thinking.is_empty() {
+                self.thinking.push_str("\n\n");
+            }
+            self.thinking.push_str(t);
+            self.thought = true;
+        }
+    }
+
+    /// Saves what is new since the last time.
+    async fn flush(&mut self, engine: &Engine, g: &GenView) {
+        let id = g.id;
+        let thinking = self.thinking.trim_end();
+        let thinking = (thinking.len() > self.thinking_saved).then(|| thinking.to_string());
+        let output = (self.output.len() > self.output_saved).then(|| self.output.clone());
+        if thinking.is_none() && output.is_none() {
+            return;
+        }
+        self.output_saved = self.output.len();
+        if let Some(t) = &thinking {
+            self.thinking_saved = t.len();
+        }
+        let saved = engine
+            .store
+            .write(Durability::Normal, move |tx| {
+                if let Some(t) = &thinking {
+                    gens::flush_thinking(tx, id, t)?;
+                }
+                if let Some(o) = &output {
+                    gens::flush(tx, id, o)?;
+                }
+                Ok(())
+            })
+            .await;
+        match saved {
+            Ok(()) => engine.host.notify(g.user_id),
+            // The next one, or the end of the job, saves the whole text.
+            Err(e) => tracing::warn!(error = %e, id, "could not save streamed text"),
+        }
+    }
 }
 
 /// How a stream of tokens ended.
@@ -228,19 +322,17 @@ enum Pumped {
     Error(String),
 }
 
-/// Reads `stream` into `output`, saving it every [`FLUSH_EVERY`]. With
+/// Reads `stream` into `written`, saving it every [`FLUSH_EVERY`]. With
 /// `sentence_from`, stops at the first sentence end after that byte offset,
 /// drops what came after it and tells the backend to stop. Also returns how
 /// many text pieces arrived, about one token each.
-#[allow(clippy::too_many_arguments)]
 async fn pump(
     engine: &Engine,
     g: &GenView,
     job: &Job,
     mut stream: rt_gen::TokenStream,
     stop: &mut watch::Receiver<Stop>,
-    output: &mut String,
-    flushed: &mut usize,
+    written: &mut Written,
     sentence_from: Option<usize>,
 ) -> (Pumped, u32) {
     let abort = || {
@@ -269,6 +361,7 @@ async fn pump(
             }
             item = stream.next() => match item {
                 Some(Ok(rt_gen::Chunk::Text(t))) => {
+                    let output = &mut written.output;
                     output.push_str(&t);
                     pieces += 1;
                     idle.as_mut().reset(tokio::time::Instant::now() + IDLE_TIMEOUT);
@@ -284,21 +377,26 @@ async fn pump(
                     if output.len() >= MAX_OUTPUT_BYTES {
                         break Pumped::Full;
                     }
-                    if output.len() - *flushed >= FLUSH_BYTES {
-                        flush(engine, g, output).await;
-                        *flushed = output.len();
+                    if output.len() - written.output_saved >= FLUSH_BYTES {
+                        written.flush(engine, g).await;
                     }
+                }
+                Some(Ok(rt_gen::Chunk::Reasoning(t))) => {
+                    idle.as_mut().reset(tokio::time::Instant::now() + IDLE_TIMEOUT);
+                    written.think(&t);
+                    if written.thinking.len() - written.thinking_saved >= FLUSH_BYTES {
+                        written.flush(engine, g).await;
+                    }
+                }
+                Some(Ok(rt_gen::Chunk::Progress(p))) => {
+                    idle.as_mut().reset(tokio::time::Instant::now() + IDLE_TIMEOUT);
+                    report(engine, g, p).await;
                 }
                 Some(Ok(rt_gen::Chunk::Finish(f))) => finish = Some(f),
                 Some(Err(e)) => break Pumped::Error(JobError::from(e).message()),
                 None => break Pumped::Ended(finish),
             },
-            _ = tick.tick() => {
-                if output.len() > *flushed {
-                    flush(engine, g, output).await;
-                    *flushed = output.len();
-                }
-            }
+            _ = tick.tick() => written.flush(engine, g).await,
             _ = &mut idle => {
                 break Pumped::Error(format!(
                     "The backend sent nothing for {} seconds, so the reply was stopped. Check that the backend is still running.",
@@ -341,11 +439,10 @@ async fn finish_sentence(
     job: &Job,
     budget: u32,
     stop: &mut watch::Receiver<Stop>,
-    output: &mut String,
-    flushed: &mut usize,
+    written: &mut Written,
 ) -> Option<(End, Option<String>)> {
     let mut request = job.request.clone();
-    request.prompt = rt_prompt::finish::continuation_prompt(&job.request.prompt, output);
+    request.prompt = rt_prompt::finish::continuation_prompt(&job.request.prompt, &written.output);
     request.max_tokens = budget;
     let record = |tokens: u32, finish: &str| gens::AutoFinish {
         budget,
@@ -364,8 +461,8 @@ async fn finish_sentence(
             return None;
         }
     };
-    let from = output.len();
-    let (pumped, n) = pump(engine, g, job, stream, stop, output, flushed, Some(from)).await;
+    let from = written.output.len();
+    let (pumped, n) = pump(engine, g, job, stream, stop, written, Some(from)).await;
     let (finish, end) = match &pumped {
         Pumped::Sentence => ("sentence", None),
         Pumped::Ended(Some(rt_gen::Finish::Length)) => ("length", None),
@@ -404,15 +501,25 @@ fn tidy(g: &GenView, output: &str) -> String {
     text
 }
 
-async fn flush(engine: &Engine, g: &GenView, output: &str) {
-    let (id, out) = (g.id, output.to_string());
+/// Tells readers where a job waits at the service that will write it.
+async fn report(engine: &Engine, g: &GenView, p: rt_gen::Progress) {
+    let id = g.id;
+    let p = gens::Progress {
+        queue_position: p.queue_position,
+        wait_seconds: p.wait_seconds,
+    };
+    if !engine.queue.set_progress(id, p) {
+        return;
+    }
     match engine
         .store
-        .write(Durability::Normal, move |tx| gens::flush(tx, id, &out))
+        .write(Durability::Normal, move |tx| {
+            gens::report_progress(tx, id, p)
+        })
         .await
     {
         Ok(()) => engine.host.notify(g.user_id),
-        Err(e) => tracing::warn!(error = %e, id, "could not save streamed text"),
+        Err(e) => tracing::warn!(error = %e, id, "could not report the queue position"),
     }
 }
 
@@ -427,11 +534,20 @@ pub(crate) async fn cancel_queued(engine: &Engine, id: i64) {
     }
 }
 
-async fn end(engine: &Engine, id: i64, how: End, output: &str, error: Option<&str>) {
+async fn end(
+    engine: &Engine,
+    id: i64,
+    how: End,
+    output: &str,
+    thinking: &str,
+    error: Option<&str>,
+) {
     let (out, err) = (output.to_string(), error.map(str::to_string));
+    let thinking = thinking.to_string();
     if let Err(e) = engine
         .store
         .write(Durability::Full, move |tx| {
+            gens::flush_thinking(tx, id, &thinking)?;
             gens::finish(tx, id, how, &out, err.as_deref())
         })
         .await

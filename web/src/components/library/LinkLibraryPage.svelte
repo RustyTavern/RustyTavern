@@ -177,12 +177,12 @@
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .row input[type='search'] { flex: 1; min-width: 160px; }
   .grow { flex: 1; }
-  .small { font-size: 12px; }
+  .small { font-size: var(--text-sm); }
   .list { flex: 1; min-height: 0; }
   .item { display: flex; gap: 8px; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--border); min-height: 32px; }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .item a { max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-  .kind { font-size: 11px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); margin-left: 6px; }
+  .kind { font-size: var(--text-xs); padding: 1px 6px; border-radius: var(--radius-pill); border: 1px solid var(--border); margin-left: 6px; }
   .kind.chub { border-color: var(--accent); }
   .kind.botbooru { opacity: 0.8; }
   .primary { background: var(--accent); color: var(--bg); border: none; }

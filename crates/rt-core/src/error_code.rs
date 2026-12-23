@@ -81,6 +81,8 @@ pub enum ErrorCode {
     SourceRateLimited,
     /// The card file is too large. `site`, `reason`.
     SourceTooLarge,
+    /// An extension reached its storage limit. `extension`, `max_mb`.
+    StorageFull,
     /// The server is shutting down.
     Unavailable,
 }
@@ -123,6 +125,7 @@ impl ErrorCode {
         ErrorCode::SourceNotFound,
         ErrorCode::SourceRateLimited,
         ErrorCode::SourceTooLarge,
+        ErrorCode::StorageFull,
         ErrorCode::Unavailable,
     ];
 
@@ -164,6 +167,7 @@ impl ErrorCode {
             ErrorCode::SourceNotFound => "source_not_found",
             ErrorCode::SourceRateLimited => "source_rate_limited",
             ErrorCode::SourceTooLarge => "source_too_large",
+            ErrorCode::StorageFull => "storage_full",
             ErrorCode::Unavailable => "unavailable",
         }
     }

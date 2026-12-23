@@ -9,6 +9,9 @@
 //                   /api/extra/generate/stream (SSE)
 //   --kind openai   OpenAI-compatible: /v1/models, /v1/completions and
 //                   /v1/chat/completions (SSE)
+//   --kind horde    AI Horde: models, workers, submit, status and cancel;
+//                   the reply is done after three status requests
+//   --kind novelai  NovelAI: /oa/v1/models and /oa/v1/chat/completions
 //
 // Run it by hand:
 //
@@ -31,10 +34,13 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
 
 /**
  * @typedef {object} FakeModelOptions
- * @property {'kobold' | 'openai'} [kind]
+ * @property {'kobold' | 'openai' | 'horde' | 'novelai'} [kind]
  * @property {number} [port] 0 picks a free port.
  * @property {string} [reply] Text streamed back, one word at a time.
  * @property {number} [delayMs] Wait before each token.
+ * @property {number} [polls] AI Horde: status requests until the reply is done.
+ * @property {string} [thinking] OpenAI: thinking streamed before the reply,
+ *   as `reasoning_content`.
  * @property {boolean} [vision] Says the model can see images (a KoboldCpp
  *   vision projector, or `image` in the OpenAI model's input modalities).
  *
@@ -42,9 +48,11 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
  * @property {string} url
  * @property {number} port
  * @property {any[]} requests Bodies of the generate requests received.
- * @property {string[]} aborted KoboldCpp genkeys that were aborted.
+ * @property {string[]} aborted KoboldCpp genkeys that were aborted, or AI
+ *   Horde requests that were cancelled.
  * @property {(reply: string) => void} setReply
  * @property {(ms: number) => void} setDelay
+ * @property {(polls: number) => void} setPolls
  * @property {() => Promise<void>} close
  */
 
@@ -83,6 +91,8 @@ export async function startFakeModel(options = {}) {
   const kind = options.kind ?? 'kobold';
   let reply = options.reply ?? DEFAULT_REPLY;
   let delayMs = options.delayMs ?? 5;
+  let polls = options.polls ?? 3;
+  const thinking = tokens(options.thinking ?? '').map((t) => ({ reasoning_content: t }));
   const requests = [];
   const aborted = [];
   const vision = options.vision ?? false;
@@ -170,19 +180,55 @@ export async function startFakeModel(options = {}) {
       await stream(
         req,
         res,
-        (t) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: t } }] })}\n\n`,
+        (t) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: t }] })}\n\n`,
         'data: [DONE]\n\n',
+        undefined,
+        [...thinking, ...tokens(reply).map((t) => ({ content: t }))],
       );
     },
   };
 
-  const routes = kind === 'openai' ? openai : kobold;
+  /** Status requests seen for each AI Horde request, by its id. */
+  const asked = new Map();
+  const horde = {
+    'GET /api/v2/status/models': (_req, res) => json(res, [{ name: 'koboldcpp/Fake-7B', count: 2, type: 'text' }]),
+    'GET /api/v2/workers': (_req, res) => json(res, [{ models: ['koboldcpp/Fake-7B'], max_context_length: 8192, maintenance_mode: false }]),
+    'GET /api/v2/find_user': (_req, res) => json(res, { message: 'User not found', rc: 'UserNotFound' }, 404),
+    'POST /api/v2/generate/text/async': async (req, res) => {
+      requests.push(await readJson(req));
+      const id = `job-${requests.length}`;
+      asked.set(id, 0);
+      json(res, { id, kudos: 1 }, 202);
+    },
+  };
+  /** `/api/v2/generate/text/status/{id}`: look or cancel. */
+  function hordeStatus(req, res, id) {
+    if (!asked.has(id) || aborted.includes(id)) return json(res, { message: 'Request not found', rc: 'RequestNotFound' }, 404);
+    if (req.method === 'DELETE') {
+      aborted.push(id);
+      return json(res, { done: false, generations: [] });
+    }
+    asked.set(id, asked.get(id) + 1);
+    const left = Math.max(0, polls - asked.get(id));
+    const generations = left ? [] : [{ text: reply, state: 'ok', model: 'koboldcpp/Fake-7B', gen_metadata: [] }];
+    return json(res, { done: !left, faulted: false, is_possible: true, queue_position: left, wait_time: left * 2, generations });
+  }
+
+  const novelai = {
+    'GET /oa/v1/models': (_req, res) => json(res, { object: 'list', data: [{ id: 'glm-4-6', object: 'model', owned_by: 'novelai' }] }),
+    'POST /oa/v1/chat/completions': openai['POST /v1/chat/completions'],
+  };
+
+  const routes = { kobold, openai, horde, novelai }[kind];
 
   const server = http.createServer((req, res) => {
     const path = (req.url ?? '/').split('?')[0];
     if (req.method === 'GET' && path === '/__requests') return json(res, { requests, aborted });
-    const handler = routes[`${req.method} ${path}`];
-    if (!handler) return json(res, { error: 'not found' }, 404);
+    const status = kind === 'horde' && path.match(/^\/api\/v2\/generate\/text\/status\/([\w-]+)$/);
+    if (status) return hordeStatus(req, res, status[1]);
+    const route = `${req.method} ${path}`;
+    const handler = Object.hasOwn(routes, route) ? routes[route] : undefined;
+    if (typeof handler !== 'function') return json(res, { error: 'not found' }, 404);
     Promise.resolve(handler(req, res)).catch(() => res.destroy());
   });
 
@@ -199,6 +245,7 @@ export async function startFakeModel(options = {}) {
     aborted,
     setReply: (r) => (reply = r),
     setDelay: (ms) => (delayMs = ms),
+    setPolls: (n) => (polls = n),
     close: () =>
       new Promise((resolve) => {
         server.closeAllConnections();
@@ -214,8 +261,8 @@ function arg(name, fallback) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const kind = arg('kind', 'kobold');
-  if (kind !== 'kobold' && kind !== 'openai') {
-    console.error(`Unknown --kind ${kind}. Use kobold or openai.`);
+  if (kind !== 'kobold' && kind !== 'openai' && kind !== 'horde' && kind !== 'novelai') {
+    console.error(`Unknown --kind ${kind}. Use kobold, openai, horde or novelai.`);
     process.exit(2);
   }
   const fake = await startFakeModel({
