@@ -19,6 +19,7 @@ pub enum TrashKind {
     Connection,
     ChatFolder,
     ChatCollection,
+    CharacterCollection,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

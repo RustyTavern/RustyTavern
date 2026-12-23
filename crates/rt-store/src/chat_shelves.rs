@@ -29,6 +29,8 @@ const PREVIEW_CHARS: i64 = 80;
 pub enum ShelfKind {
     Folder,
     Collection,
+    /// A collection of characters; see [`crate::character_shelves`].
+    CharacterCollection,
 }
 
 impl ShelfKind {
@@ -36,6 +38,7 @@ impl ShelfKind {
         match self {
             ShelfKind::Folder => "chat_folders",
             ShelfKind::Collection => "chat_collections",
+            ShelfKind::CharacterCollection => "character_collections",
         }
     }
 
@@ -44,6 +47,7 @@ impl ShelfKind {
         match self {
             ShelfKind::Folder => "chat_folder",
             ShelfKind::Collection => "chat_collection",
+            ShelfKind::CharacterCollection => "character_collection",
         }
     }
 
@@ -51,6 +55,7 @@ impl ShelfKind {
         match self {
             ShelfKind::Folder => "Chat folder",
             ShelfKind::Collection => "Chat collection",
+            ShelfKind::CharacterCollection => "Character collection",
         }
     }
 }
@@ -149,7 +154,7 @@ pub fn create(conn: &Connection, user_id: i64, kind: ShelfKind, name: &str) -> R
 }
 
 /// The revision of a shelf the user owns that is not in the trash.
-fn shelf_rev(conn: &Connection, user_id: i64, kind: ShelfKind, id: i64) -> Result<i64> {
+pub(crate) fn shelf_rev(conn: &Connection, user_id: i64, kind: ShelfKind, id: i64) -> Result<i64> {
     conn.query_row(
         &format!(
             "SELECT rev FROM {} WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
@@ -350,12 +355,15 @@ pub(crate) fn purge_chat(conn: &Connection, chat_id: i64) -> Result<()> {
     Ok(())
 }
 
-/// Lets go of a shelf's chats, for [`trash::purge`].
+/// Lets go of a shelf's chats or characters, for [`trash::purge`].
 pub(crate) fn purge_shelf(conn: &Connection, kind: ShelfKind, id: i64) -> Result<()> {
     conn.execute(
         match kind {
             ShelfKind::Folder => "UPDATE chat_places SET folder_id = NULL WHERE folder_id = ?1",
             ShelfKind::Collection => "DELETE FROM chat_collection_items WHERE collection_id = ?1",
+            ShelfKind::CharacterCollection => {
+                "DELETE FROM character_collection_items WHERE collection_id = ?1"
+            }
         },
         params![id],
     )?;

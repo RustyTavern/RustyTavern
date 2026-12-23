@@ -116,7 +116,7 @@ pub struct CreateBody {
     pub name: String,
 }
 
-async fn create(
+pub(crate) async fn create(
     state: AppState,
     uid: i64,
     headers: HeaderMap,
@@ -159,7 +159,7 @@ pub struct RenameBody {
     pub base_rev: i64,
 }
 
-async fn rename(
+pub(crate) async fn rename(
     state: AppState,
     uid: i64,
     headers: HeaderMap,

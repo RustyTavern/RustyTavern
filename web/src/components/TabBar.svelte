@@ -36,6 +36,7 @@
   function title(tab: TabTarget): string {
     if (tab.kind === 'chat') return app.chatTitle(tab.id);
     if (tab.kind === 'character') return library.byId(tab.id)?.name ?? t('shell.page.character');
+    if (tab.kind === 'creator') return tab.name;
     const key = PAGE_TITLES[tab.kind];
     return key ? t(key) : tab.kind;
   }
