@@ -6,7 +6,7 @@ import type { Tree } from '../types';
 export const copy = {
   title: 'Copy to another server',
   intro:
-    'Copy characters and chats to RustyTavern on a phone or another computer. Cards, images, lorebooks, personas, presets, summaries and tags they use come along. Connections and passwords stay here.',
+    'Copy characters and chats to RustyTavern on a phone or another computer. Cards, images, lorebooks, personas, presets, summaries, tags and your private notes come along. Connections and passwords stay here.',
   send: {
     title: 'Copy from here',
     characters: 'Characters',

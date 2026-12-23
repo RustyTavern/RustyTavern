@@ -23,6 +23,34 @@ export type Login = { handle: string, password: string, };
 
 export type Me = { id: number, handle: string, admin: boolean, };
 
+export type CharacterPlace = { character_id: number, 
+/**
+ * The revision of the character's collections, apart from the card's.
+ */
+place_rev: number, collection_ids: Array<number>, };
+
+export type CharacterShelves = { collections: Array<Shelf>, places: Array<CharacterPlace>, };
+
+export type CharacterAt = { id: number, 
+/**
+ * The character's `place_rev`.
+ */
+base_rev: number, };
+
+export type CollectCharacters = { op_id: string, characters: Array<CharacterAt>, collection_id: number, 
+/**
+ * `false` takes them out of the collection.
+ */
+add: boolean, };
+
+export type CharacterPlaces = { places: Array<CharacterPlace>, };
+
+export type CharacterNote = { text: string, rev: number, };
+
+export type SetCharacterNote = { op_id: string, base_rev: number, text: string, };
+
+export type CharacterNoteEvent = { character_id: number, rev: number, };
+
 export type Shelf = { id: number, name: string, rev: number, };
 
 export type IndexChat = { id: number, kind: ChatKind, title: string, rev: number, updated_at: number, 
@@ -996,13 +1024,13 @@ export type Since = { events: Array<Event>,
  */
 resync: boolean, latest: number, more: boolean, };
 
-export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "lore_entry" | "persona" | "preset" | "connection" | "chat_folder" | "chat_collection";
+export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "lore_entry" | "persona" | "preset" | "connection" | "chat_folder" | "chat_collection" | "character_collection";
 
 export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };
 
 export type TrashTarget = { op_id: string, kind: TrashKind, id: number, base_rev?: number, };
 
-export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" } | { "kind": "copy" };
+export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "creator", name: string, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" } | { "kind": "copy" };
 
 export type Pane = "main" | "side";
 

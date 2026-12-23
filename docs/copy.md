@@ -13,7 +13,7 @@ A link looks like `http://192.168.1.20:8800/#/copy/ABCD-EFGH-JKMN`. It works for
 
 ## What comes along
 
-- The characters with every card version, image, tag and source link, and the other characters in the chats, also ones in the trash.
+- The characters with every card version, image, tag, source link, collection and private note, and the other characters in the chats, also ones in the trash.
 - The chats with all branches, alternate replies, edit history, attached images, the summary, members, folder and collections.
 - The lorebooks, personas and presets that the chats and characters use, and your defaults for those three. A default is only taken over where the other server has none.
 - The settings of those characters, groups, chats and presets.
@@ -25,6 +25,7 @@ Never: connections and their keys, settings that choose a connection, accounts, 
 Nothing on the receiving server is changed or replaced. A copy adds what is missing:
 
 - New messages join the chat that is already there. If the chat only continued on the sending side, it moves on to the new end. If it went on in both places, it stays where it is and the new messages are another branch.
+- Tags, collections, folders and private notes are taken over with a new character or chat, and not changed on one that is already here.
 - New card versions are added to the version list; the current version stays.
 - A record that was edited since the last copy is counted in the result and kept as it is here.
 - A character or chat in the trash stays there. One deleted for good is copied again.

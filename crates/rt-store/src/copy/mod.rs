@@ -135,6 +135,7 @@ pub struct Records {
     pub presets: Vec<Preset>,
     pub folders: Vec<Shelf>,
     pub collections: Vec<Shelf>,
+    pub character_collections: Vec<Shelf>,
     pub chats: Vec<Chat>,
     pub settings: Vec<Setting>,
     pub links: Vec<BookLink>,
@@ -176,9 +177,19 @@ pub struct Character {
     pub follow_policy: Option<String>,
     pub current_version: Option<i64>,
     pub tags: Vec<i64>,
+    /// The character collections it is in.
+    pub collected: Vec<i64>,
+    /// The user's private note.
+    pub note: Option<Note>,
     /// Oldest first.
     pub versions: Vec<Version>,
     pub source: Option<Source>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Note {
+    pub text: String,
+    pub rev: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -253,7 +264,7 @@ pub struct Preset {
     pub keys: Vec<(String, i64)>,
 }
 
-/// A chat folder or collection.
+/// A chat folder, or a collection of chats or characters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Shelf {
     pub meta: Meta,
@@ -445,6 +456,7 @@ const PRESET: &str = "preset";
 const TAG: &str = "tag";
 const FOLDER: &str = "chat_folder";
 const COLLECTION: &str = "chat_collection";
+const CHARACTER_COLLECTION: &str = "character_collection";
 
 /// The user setting that names the lorebooks active in every chat; a chat
 /// or character may have its own.

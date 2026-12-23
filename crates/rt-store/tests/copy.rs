@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 
 use rt_core::settings::Scope as SettingScope;
+use rt_store::character_shelves::{self, CharacterAt};
 use rt_store::chat_shelves::{self as shelves, Change, ChatAt, ShelfKind};
 use rt_store::chats::AuthorKind;
 use rt_store::conversation::{self as conv, Edit, NewTurn};
@@ -349,6 +350,13 @@ async fn world() -> World {
                     collection_id: liked,
                 },
             )?;
+            let heroes = shelves::create(c, u, ShelfKind::CharacterCollection, "Heroes")?.id;
+            let at = [CharacterAt {
+                id: mira,
+                base_rev: 0,
+            }];
+            character_shelves::collect(c, u, &at, heroes, true)?;
+            character_shelves::set_note(c, u, mira, "Knows the ferry man", 0)?;
             let group_chat =
                 rt_store::groups::create_group_chat(c, u, &[mira, borin], None)?.chat_id;
             Ok((mira, chat, group_chat, other))
@@ -411,6 +419,9 @@ fn neutral(r: &Records) -> Value {
     for c in &r.collections {
         uids.insert(("collection", c.meta.id), &c.meta.uid);
     }
+    for c in &r.character_collections {
+        uids.insert(("collected", c.meta.id), &c.meta.uid);
+    }
     for c in &r.chats {
         uids.insert(("chat", c.meta.id), &c.meta.uid);
         for m in &c.messages {
@@ -455,6 +466,7 @@ fn walk(v: &mut Value, uids: &HashMap<(&str, i64), &str>) {
                     "group" => "group",
                     "folder" => "folder",
                     "collections" if v[0].is_number() => "collection",
+                    "collected" => "collected",
                     "lorebook" => "lorebook",
                     "lorebooks" if v[0].is_number() => "lorebook",
                     "persona" => "persona",
@@ -521,6 +533,9 @@ async fn both_sides_hold_the_same_records() {
     assert_eq!(r.personas.len(), 2);
     assert_eq!(r.presets.len(), 1);
     assert_eq!(r.folders.len() + r.collections.len(), 2);
+    assert_eq!(r.character_collections.len(), 1);
+    assert_eq!(r.characters[0].collected.len(), 1);
+    assert!(r.characters[0].note.is_some());
     assert_eq!(r.attachments.len(), 1);
     assert_eq!(r.chats[0].memory.len(), 1);
     assert_eq!(sent.2.len(), 2);
@@ -610,6 +625,9 @@ async fn copying_again_adds_nothing() {
         "lorebook_links",
         "chat_folders",
         "chat_collections",
+        "character_collections",
+        "character_collection_items",
+        "character_notes",
         "copied_records",
     ];
     for t in tables {
@@ -726,6 +744,38 @@ async fn nothing_here_is_overwritten() {
         })
         .await;
     assert_eq!((title.as_str(), name.as_str()), ("My name", "Mira II"));
+}
+
+/// Filed on the sending side after the copy: nothing here uses the new
+/// folder, tag or collection, so none is made.
+#[tokio::test]
+async fn no_empty_folders_on_a_second_copy() {
+    let a = world().await;
+    let b = Server::new().await;
+    b.receive(a.server.send(a.pick()).await).await.unwrap();
+    let mira = a.mira;
+    let group_chat = a.group_chat;
+    a.server
+        .w(move |c, u| {
+            let folder = shelves::create(c, u, ShelfKind::Folder, "Later")?.id;
+            let at = [ChatAt {
+                id: group_chat,
+                base_rev: 0,
+            }];
+            let to = Some(folder);
+            shelves::organize(c, u, &at, Change::Move { folder_id: to })?;
+            let later = shelves::create(c, u, ShelfKind::CharacterCollection, "Later")?.id;
+            let at = [CharacterAt {
+                id: mira,
+                base_rev: 1,
+            }];
+            character_shelves::collect(c, u, &at, later, true)?;
+            Ok(())
+        })
+        .await;
+    b.receive(a.server.send(a.pick()).await).await.unwrap();
+    assert_eq!(b.count("chat_folders").await, 1);
+    assert_eq!(b.count("character_collections").await, 1);
 }
 
 #[tokio::test]
@@ -878,7 +928,7 @@ async fn a_damaged_copy_adds_nothing() {
     let (from, good, images) = a.server.send(a.pick()).await;
     let b = Server::new().await;
     type Break = fn(&mut Records);
-    let breaks: [(&str, Break); 12] = [
+    let breaks: [(&str, Break); 13] = [
         ("a parent that is not there", |r| {
             r.chats[0].messages[1].parent = Some(999_999);
         }),
@@ -910,6 +960,9 @@ async fn a_damaged_copy_adds_nothing() {
         }),
         ("an unknown status", |r| {
             r.chats[0].messages[0].status = "odd".into();
+        }),
+        ("a revision that cannot go up", |r| {
+            r.chats[0].meta.rev = i64::MAX;
         }),
         ("a setting name that is not one", |r| {
             r.settings[0].key = "Not A Key".into();

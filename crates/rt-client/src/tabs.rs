@@ -31,6 +31,10 @@ pub enum TabTarget {
     Character {
         id: i64,
     },
+    /// Every card by one creator.
+    Creator {
+        name: String,
+    },
     /// Rename, color and delete library tags.
     Tags,
     /// Every waiting and running reply, across chats.
@@ -90,6 +94,8 @@ impl TabTarget {
             TabTarget::Endpoints => "endpoints".into(),
             TabTarget::Connections => "connections".into(),
             TabTarget::Character { id } => format!("character:{id}"),
+            // The same creator however the card spells it.
+            TabTarget::Creator { name } => format!("creator:{}", name.trim().to_lowercase()),
             TabTarget::Tags => "tags".into(),
             TabTarget::Queue => "queue".into(),
             TabTarget::LinkLibrary => "link_library".into(),
@@ -626,6 +632,16 @@ mod tests {
         .unwrap();
         assert_eq!(t.side, None);
         assert_eq!(t.focused, Pane::Main);
+    }
+
+    #[test]
+    fn a_creator_has_one_tab_however_it_is_spelled() {
+        let creator = |n: &str| TabTarget::Creator { name: n.into() };
+        let mut t = TabSet::default();
+        t.open(creator("Mira"));
+        t.open(creator(" MIRA "));
+        t.open(creator("Bo"));
+        assert_eq!(t.tabs, [creator("Mira"), creator("Bo")]);
     }
 
     #[test]

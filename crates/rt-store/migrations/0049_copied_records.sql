@@ -58,3 +58,5 @@ CREATE TRIGGER copied_folder_delete AFTER DELETE ON chat_folders
 BEGIN DELETE FROM copied_records WHERE kind = 'chat_folder' AND local_id = old.id; END;
 CREATE TRIGGER copied_collection_delete AFTER DELETE ON chat_collections
 BEGIN DELETE FROM copied_records WHERE kind = 'chat_collection' AND local_id = old.id; END;
+CREATE TRIGGER copied_character_collection_delete AFTER DELETE ON character_collections
+BEGIN DELETE FROM copied_records WHERE kind = 'character_collection' AND local_id = old.id; END;

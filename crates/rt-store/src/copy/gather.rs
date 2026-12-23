@@ -24,6 +24,7 @@ pub struct Plan {
     tags: BTreeSet<i64>,
     folders: BTreeSet<i64>,
     collections: BTreeSet<i64>,
+    character_collections: BTreeSet<i64>,
     /// Hash and size of every image, to send along.
     pub blobs: Vec<(String, u64)>,
     pub size: Size,
@@ -260,6 +261,15 @@ pub fn plan(conn: &Connection, user_id: i64, pick: &Pick) -> Result<Plan> {
         user_id,
         &p.chats,
     )?);
+    p.character_collections.extend(ids(
+        conn,
+        "SELECT DISTINCT c.id FROM character_collection_items i
+         JOIN character_collections c ON c.id = i.collection_id
+         WHERE c.user_id = ?1 AND c.deleted_at IS NULL
+           AND i.character_id IN (SELECT value FROM json_each(?2))",
+        user_id,
+        &p.characters,
+    )?);
     measure(conn, &mut p)?;
     Ok(p)
 }
@@ -376,6 +386,11 @@ pub fn assign_uids(conn: &Connection, user_id: i64, p: &Plan) -> Result<()> {
     assign(TAG, "tags t WHERE t.id", &p.tags)?;
     assign(FOLDER, "chat_folders t WHERE t.id", &p.folders)?;
     assign(COLLECTION, "chat_collections t WHERE t.id", &p.collections)?;
+    assign(
+        CHARACTER_COLLECTION,
+        "character_collections t WHERE t.id",
+        &p.character_collections,
+    )?;
     Ok(())
 }
 
@@ -508,6 +523,12 @@ fn read(conn: &Connection, user_id: i64, p: &Plan) -> Result<Records> {
             &p.collections,
             shelf,
         )?,
+        character_collections: rows(
+            conn,
+            &select(CHARACTER_COLLECTION, "character_collections", ", t.name"),
+            &p.character_collections,
+            shelf,
+        )?,
         chats: chats(conn, p)?,
         settings: settings_of(conn, user_id, &p.scopes())?,
         links: links(conn, user_id, p)?,
@@ -543,6 +564,8 @@ fn characters(conn: &Connection, p: &Plan) -> Result<Vec<Character>> {
                 follow_policy: r.get(6)?,
                 current_version: r.get(7)?,
                 tags: Vec::new(),
+                collected: Vec::new(),
+                note: None,
                 versions: Vec::new(),
                 source: None,
             })
@@ -567,6 +590,26 @@ fn characters(conn: &Connection, p: &Plan) -> Result<Vec<Character>> {
             )?
             .query_map(params![c.meta.id], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
+        c.collected = conn
+            .prepare_cached(
+                "SELECT collection_id FROM character_collection_items
+                 WHERE character_id = ?1 ORDER BY collection_id",
+            )?
+            .query_map(params![c.meta.id], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<i64>>>()?
+            .into_iter()
+            .filter(|i| p.character_collections.contains(i))
+            .collect();
+        c.note = conn
+            .prepare_cached("SELECT text, rev FROM character_notes WHERE character_id = ?1")?
+            .query_row(params![c.meta.id], |r| {
+                Ok(Note {
+                    text: r.get(0)?,
+                    rev: r.get(1)?,
+                })
+            })
+            .optional()?
+            .filter(|n| !n.text.is_empty());
         let mut found = versions.query(params![c.meta.id])?;
         while let Some(r) = found.next()? {
             c.versions.push(Version {

@@ -9,6 +9,7 @@ use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::character_shelves::MAX_NOTE;
 use crate::chat_shelves::{self, ShelfKind};
 use crate::error::StoreError;
 use crate::lore_uses::LoreUse;
@@ -25,6 +26,16 @@ pub fn damaged() -> StoreError {
 
 fn is_uid(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Revisions count up by one; one past what JSON numbers hold exactly was
+/// made up, and would make later edits fail.
+fn check_rev(rev: i64) -> Result<i64> {
+    if (0..1 << 53).contains(&rev) {
+        Ok(rev)
+    } else {
+        Err(damaged())
+    }
 }
 
 /// Whether applying the copy would add anything.
@@ -129,7 +140,30 @@ impl Apply<'_> {
                 params![hash, *size as i64, self.now],
             )?;
         }
-        self.tags(&r.tags)?;
+        // Tags, folders and collections are taken over with a new character
+        // or chat, so only the ones those need.
+        let (mut tags, mut collected) = (HashSet::<i64>::new(), HashSet::<i64>::new());
+        for c in &r.characters {
+            if self.find(CHARACTER, &c.meta.uid)?.is_none() {
+                tags.extend(&c.tags);
+                collected.extend(&c.collected);
+            }
+        }
+        let (mut folders, mut collections) = (HashSet::<i64>::new(), HashSet::<i64>::new());
+        for c in &r.chats {
+            if self.find(CHAT, &c.meta.uid)?.is_none() {
+                folders.extend(&c.folder);
+                collections.extend(&c.collections);
+            }
+        }
+        self.tags(r.tags.iter().filter(|t| tags.contains(&t.meta.id)))?;
+        self.shelves(
+            r.character_collections
+                .iter()
+                .filter(|s| collected.contains(&s.meta.id)),
+            CHARACTER_COLLECTION,
+            ShelfKind::CharacterCollection,
+        )?;
         for c in &r.characters {
             self.character(c)?;
         }
@@ -152,8 +186,18 @@ impl Apply<'_> {
         for p in &r.presets {
             self.preset(p)?;
         }
-        self.shelves(&r.folders, FOLDER, ShelfKind::Folder)?;
-        self.shelves(&r.collections, COLLECTION, ShelfKind::Collection)?;
+        self.shelves(
+            r.folders.iter().filter(|s| folders.contains(&s.meta.id)),
+            FOLDER,
+            ShelfKind::Folder,
+        )?;
+        self.shelves(
+            r.collections
+                .iter()
+                .filter(|s| collections.contains(&s.meta.id)),
+            COLLECTION,
+            ShelfKind::Collection,
+        )?;
         for a in &r.attachments {
             self.attachment(a)?;
         }
@@ -253,6 +297,7 @@ impl Apply<'_> {
         uid: &str,
         rev: i64,
     ) -> Result<()> {
+        check_rev(rev)?;
         self.conn
             .prepare_cached(
                 "INSERT INTO copied_records (kind, local_id, user_id, uid, from_server, from_id,
@@ -290,7 +335,7 @@ impl Apply<'_> {
 
     /// Tags go through the rules here, as in any import: a merged name
     /// becomes its target, a deleted one stays away.
-    fn tags(&mut self, tags: &[Tag]) -> Result<()> {
+    fn tags<'r>(&mut self, tags: impl Iterator<Item = &'r Tag>) -> Result<()> {
         let mut index = Index::load(self.conn, self.user_id)?;
         for t in tags {
             let name = t.name.trim();
@@ -383,10 +428,42 @@ impl Apply<'_> {
                 library::tag_character(self.conn, id, tag)?;
             }
         }
+        self.collected(id, c)?;
+        if let Some(n) = &c.note {
+            if n.text.chars().count() > MAX_NOTE {
+                return Err(damaged());
+            }
+            self.conn.execute(
+                "INSERT INTO character_notes (character_id, text, rev) VALUES (?1, ?2, ?3)",
+                params![id, n.text, check_rev(n.rev)?],
+            )?;
+        }
         if let Some(s) = &c.source {
             self.source(id, s)?;
         }
         self.report.characters += 1;
+        Ok(())
+    }
+
+    fn collected(&self, id: i64, c: &Character) -> Result<()> {
+        let mut any = false;
+        for item in &c.collected {
+            let Some(item) = self.known(CHARACTER_COLLECTION, Some(*item)) else {
+                continue;
+            };
+            self.conn.execute(
+                "INSERT OR IGNORE INTO character_collection_items (character_id, collection_id)
+                 VALUES (?1, ?2)",
+                params![id, item],
+            )?;
+            any = true;
+        }
+        if any {
+            self.conn.execute(
+                "INSERT INTO character_places (character_id, rev) VALUES (?1, 1)",
+                params![id],
+            )?;
+        }
         Ok(())
     }
 
@@ -564,7 +641,7 @@ impl Apply<'_> {
         for (key, rev) in &p.keys {
             self.conn.execute(
                 "INSERT INTO preset_keys (preset_id, key, rev) VALUES (?1, ?2, ?3)",
-                params![id, key, rev],
+                params![id, key, check_rev(*rev)?],
             )?;
         }
         self.report.presets += 1;
@@ -573,7 +650,12 @@ impl Apply<'_> {
 
     /// Folders and collections: the same one, one of the same name, or a
     /// new one. One that is in the trash here stays there.
-    fn shelves(&mut self, shelves: &[Shelf], kind: &'static str, table: ShelfKind) -> Result<()> {
+    fn shelves<'r>(
+        &mut self,
+        shelves: impl Iterator<Item = &'r Shelf>,
+        kind: &'static str,
+        table: ShelfKind,
+    ) -> Result<()> {
         let mut by_name: HashMap<String, i64> = HashMap::new();
         for s in chat_shelves::list(self.conn, self.user_id, table)? {
             by_name.entry(s.name).or_insert(s.id);
@@ -991,7 +1073,7 @@ impl Apply<'_> {
                 format!("{kind}:{}", self.local(kind, s.scope.id())?),
                 s.key,
                 text,
-                s.rev,
+                check_rev(s.rev)?,
                 s.updated_at
             ],
         )?;
@@ -1041,7 +1123,7 @@ impl Apply<'_> {
                 self.local(kind, l.scope.id())?,
                 l.mode,
                 l.priority,
-                l.rev,
+                check_rev(l.rev)?,
                 l.updated_at
             ],
         )?;

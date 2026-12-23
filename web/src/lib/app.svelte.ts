@@ -467,6 +467,12 @@ class App {
         if (p.op === 'edited') for (const c of chatsWithCharacter(p.id)) void c.reload();
         break;
       }
+      case 'character_places':
+      case 'character_collection':
+      case 'character_note': {
+        library.shelvesEvent(e);
+        break;
+      }
       case 'tag': {
         library.applyTagEvent(e.payload as TagEvent | TagRuleEvent);
         break;
@@ -487,8 +493,12 @@ class App {
             library.characters = library.characters.filter((c) => c.id !== p.id);
             tabs.retain(this.tabSet, (t) => !(t.kind === 'character' && t.id === p.id));
             this.saveTabs();
-          } else void library.refresh(p.id);
+          } else {
+            void library.refresh(p.id);
+            void library.loadShelves().catch(() => undefined);
+          }
         }
+        if (p.kind === 'character_collection' && library.loaded) void library.loadShelves().catch(() => undefined);
         if (p.kind === 'chat_folder' || p.kind === 'chat_collection') void this.loadChats();
         if (p.kind === 'chat') {
           void this.loadChats().then(() => {
