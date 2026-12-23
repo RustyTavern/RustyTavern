@@ -61,3 +61,26 @@ test('meaning finds a message that words do not, with a score, and opens its cha
   // The search tab stays open in the background (tabs are views).
   await expect(page.getByText('The dragons were sleeping under the old oak tree.', { exact: true }).filter({ visible: true })).toBeInViewport();
 });
+
+test('a single Japanese character inside a sentence is found and marked', async ({ page }) => {
+  await env.api.post(`/api/chats/${chatId}/messages`, { text: '古い城の上で巨大な竜が眠っている。' });
+  await page.goto(env.server.url);
+  await page.getByTitle('Search messages in all chats').click();
+  const box = page.getByRole('searchbox', { name: 'Search messages' });
+  await page.getByRole('group', { name: 'Search by' }).getByRole('button', { name: 'Words' }).click();
+  await box.fill('竜');
+  await box.press('Enter');
+  const hit = page.locator('.results .hit');
+  await expect(hit).toHaveCount(1);
+  await expect(hit.locator('mark')).toHaveText('竜');
+});
+
+test('a chat is read page by page', async () => {
+  const last = await env.api.get<any>(`/api/chats/${chatId}/history?limit=1`);
+  expect(last.messages[0].parts[0].content).toContain('竜');
+  const before = await env.api.get<any>(`/api/chats/${chatId}/history?limit=2&from=${last.prev}`);
+  expect(before.messages.at(-1).parts[0].content).toContain('A storm rolls');
+  const after = await env.api.get<any>(`/api/chats/${chatId}/history?dir=after&from=${before.next}`);
+  expect(after.messages.map((m: any) => m.id)).toEqual([last.messages[0].id]);
+  expect(after.next).toBeNull();
+});

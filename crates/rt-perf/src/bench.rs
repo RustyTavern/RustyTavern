@@ -38,6 +38,7 @@ pub fn run_all() -> Result<(Results, BTreeMap<String, f64>)> {
         let env = Env::new().await?;
         library_2400(&env, &mut results, &mut timings).await?;
         chat_41000(&env, &mut results, &mut timings).await?;
+        history_10000(&env, &mut results, &mut timings).await?;
         image_reload(&env, &mut results, &mut timings).await?;
         anyhow::Ok(())
     })?;
@@ -220,12 +221,14 @@ async fn library_2400(env: &Env, r: &mut Results, t: &mut BTreeMap<String, f64>)
     Ok(())
 }
 
-/// Opening a 41,000-message chat sends only the last page.
-async fn chat_41000(env: &Env, r: &mut Results, t: &mut BTreeMap<String, f64>) -> Result<()> {
+/// A chat of `n` messages. `raw` is the size of the source line an imported
+/// message keeps.
+async fn long_chat(env: &Env, n: i64, raw: usize) -> Result<i64> {
     let user = env.user;
     let chat = env
         .store
         .write(Durability::Normal, move |tx| {
+            let raw_line = (raw > 0).then(|| "x".repeat(raw));
             let mut w = Words(0xD1B5_4A32_D192_ED03);
             let chat = chats::create_chat(
                 tx,
@@ -238,7 +241,7 @@ async fn chat_41000(env: &Env, r: &mut Results, t: &mut BTreeMap<String, f64>) -
                     created_at: 1_700_000_000,
                 },
             )?;
-            for i in 0..41_000i64 {
+            for i in 0..n {
                 let user_turn = i % 2 == 0;
                 chats::append_message(
                     tx,
@@ -258,7 +261,7 @@ async fn chat_41000(env: &Env, r: &mut Results, t: &mut BTreeMap<String, f64>) -
                         }]],
                         active_swipe: 0,
                         extra: None,
-                        import_raw: None,
+                        import_raw: raw_line.as_deref(),
                         created_at: 1_700_000_000 + i * 30,
                     },
                 )?;
@@ -266,6 +269,12 @@ async fn chat_41000(env: &Env, r: &mut Results, t: &mut BTreeMap<String, f64>) -
             Ok(chat)
         })
         .await?;
+    Ok(chat)
+}
+
+/// Opening a 41,000-message chat sends only the last page.
+async fn chat_41000(env: &Env, r: &mut Results, t: &mut BTreeMap<String, f64>) -> Result<()> {
+    let chat = long_chat(env, 41_000, 0).await?;
     let (w, bytes, ms) = env.measure(&format!("/api/chats/{chat}"), None).await?;
     let v: Value = serde_json::from_slice(&env.get(&format!("/api/chats/{chat}"), None).await?.1)?;
     let sent = v["messages"].as_array().map_or(0, Vec::len);
@@ -274,6 +283,37 @@ async fn chat_41000(env: &Env, r: &mut Results, t: &mut BTreeMap<String, f64>) -
     put(r, "chat_41000", "allocs", w.allocs);
     put(r, "chat_41000", "alloc_bytes", w.bytes);
     t.insert("chat_41000".into(), ms);
+    Ok(())
+}
+
+/// Paging an imported chat of 10,000 messages reads one page at a time, at
+/// either end and in both directions. The counts are of the worst page.
+async fn history_10000(env: &Env, r: &mut Results, t: &mut BTreeMap<String, f64>) -> Result<()> {
+    let chat = long_chat(env, 10_000, 6_000).await?;
+    let base = format!("/api/chats/{chat}/history?limit=200");
+    let (mut worst, mut worst_bytes, mut worst_ms) = (count::Work::default(), 0, 0f64);
+    for (dir, back) in [("before", "prev"), ("after", "next")] {
+        let (mut from, mut sent) = (String::new(), 0);
+        loop {
+            let path = format!("{base}&dir={dir}{from}");
+            let (w, bytes, ms) = env.measure(&path, None).await?;
+            worst.allocs = worst.allocs.max(w.allocs);
+            worst.bytes = worst.bytes.max(w.bytes);
+            worst_bytes = worst_bytes.max(bytes);
+            worst_ms = worst_ms.max(ms);
+            let v: Value = serde_json::from_slice(&env.get(&path, None).await?.1)?;
+            sent += v["messages"].as_array().map_or(0, Vec::len);
+            match v[back].as_i64() {
+                Some(id) => from = format!("&from={id}"),
+                None => break,
+            }
+        }
+        anyhow::ensure!(sent == 10_000, "{dir}: {sent} messages");
+    }
+    put(r, "history_10000", "allocs", worst.allocs);
+    put(r, "history_10000", "alloc_bytes", worst.bytes);
+    put(r, "history_10000", "response_bytes", worst_bytes as u64);
+    t.insert("history_10000".into(), worst_ms);
     Ok(())
 }
 

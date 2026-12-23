@@ -27,6 +27,7 @@ pub mod inspector;
 pub mod interop;
 pub mod jsonl;
 pub mod net;
+pub mod openapi;
 pub mod safemode;
 pub mod scripts;
 pub mod search;
@@ -185,6 +186,7 @@ pub fn router(state: AppState) -> Router {
         .merge(inspector::routes())
         .merge(jsonl::routes())
         .merge(net::routes())
+        .merge(openapi::routes())
         .merge(safemode::routes())
         .merge(scripts::routes())
         .merge(search::routes())
