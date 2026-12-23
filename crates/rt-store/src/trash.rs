@@ -192,7 +192,7 @@ fn in_use(conn: &Connection, kind: Kind, id: i64) -> Result<bool> {
         // A reply is still being written into it; the next pass gets it.
         Kind::Chat => {
             "SELECT EXISTS (SELECT 1 FROM generations
-                            WHERE chat_id = ?1 AND status IN ('queued', 'running'))"
+                            WHERE chat_id = ?1 AND status IN ('queued', 'running', 'waiting'))"
         }
         // Chats in the trash still count: restoring one must find its
         // characters and group. An author is a member too, but a message
@@ -235,6 +235,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
         Kind::Chat => {
             crate::memory::purge_chat(conn, id)?;
             crate::presence::purge_chat(conn, id)?;
+            crate::conversation::removed_swipes::purge_chat(conn, id)?;
             conn.execute(
                 "DELETE FROM generation_requests WHERE chat_id = ?1",
                 params![id],
@@ -345,6 +346,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
 /// users whose trash changed and how many records went.
 pub fn purge_expired(conn: &Connection, retention_secs: i64) -> Result<(Vec<i64>, usize)> {
     let cutoff = now_secs() - retention_secs;
+    crate::conversation::removed_swipes::purge_expired(conn, cutoff)?;
     let mut users = Vec::new();
     let mut purged = 0;
     for kind in Kind::ALL {

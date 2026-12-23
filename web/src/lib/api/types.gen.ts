@@ -128,11 +128,41 @@ export type SwipeOp = { op_id: string, base_rev: number, index: number, };
 
 export type AddSwipe = { op_id: string, text: string, };
 
+export type SwipesRemoved = { chat_rev: number, message: Message, removed: Array<number>, };
+
+export type RestoreSwipes = { op_id: string, base_rev: number, ids: Array<number>, };
+
+export type SwipeItem = { index: number, 
+/**
+ * The start of its text.
+ */
+preview: string, 
+/**
+ * The text goes on after the preview.
+ */
+truncated: boolean, images: number, };
+
+export type RemovedSwipe = { id: number, preview: string, removed_at: number, };
+
+export type SwipeList = { rev: number, active: number, swipes: Array<SwipeItem>, removed: Array<RemovedSwipe>, };
+
 export type ChatChange = { "op": "created", from_chat?: number, } | { "op": "renamed", title: string, } | { "op": "message_added", message: Message, } | { "op": "message_changed", message: Message, } | { "op": "messages_deleted", ids: Array<number>, } | { "op": "messages_restored", ids: Array<number>, } | { "op": "head_moved" } | { "op": "members_changed", members: Array<Member>, };
 
 export type ChatEventPayload = { chat_id: number, head: number | null, } & ({ "op": "created", from_chat?: number, } | { "op": "renamed", title: string, } | { "op": "message_added", message: Message, } | { "op": "message_changed", message: Message, } | { "op": "messages_deleted", ids: Array<number>, } | { "op": "messages_restored", ids: Array<number>, } | { "op": "head_moved" } | { "op": "members_changed", members: Array<Member>, });
 
-export type CreateGroup = { op_id: string, character_ids: Array<number>, title?: string, };
+export type GroupGreeting = { "mode": "every" } | { "mode": "member", character_id: number, } | { "mode": "written", texts: Array<string>, };
+
+export type CreateGroup = { op_id: string, character_ids: Array<number>, title?: string, 
+/**
+ * How the chat opens; every member greets by default.
+ */
+greeting?: GroupGreeting, };
+
+export type SetGroupGreeting = { op_id: string, 
+/**
+ * The chat's revision.
+ */
+base_rev: number, greeting: GroupGreeting, };
 
 export type MemberOp = { op_id: string, 
 /**
@@ -308,7 +338,7 @@ op: string, id: number, name?: string, };
 
 export type Approval = { origin: string, all_users: boolean, by_admin: boolean, created_at: number, };
 
-export type GenerateKind = "new" | "swipe" | "continue" | "impersonate" | "summary";
+export type GenerateKind = "new" | "swipe" | "continue" | "impersonate" | "summary" | "text" | "unknown";
 
 export type GenerateRequest = { op_id: string, kind: GenerateKind, 
 /**
@@ -321,14 +351,33 @@ target?: number, connection_id?: number,
  */
 prompt?: string, 
 /**
+ * What this one reply should do. Used once: it is kept with the job,
+ * never as a message or a setting.
+ */
+instruction?: string, 
+/**
+ * For a swipe: write the shown swipe again as `instruction` asks,
+ * instead of a new take. Needs `base_rev`.
+ */
+revise?: boolean, 
+/**
+ * The revision of the message shown, for `revise`; an older one is a
+ * conflict.
+ */
+base_rev?: number, 
+/**
  * This tab's own overrides of reply settings (`sampler.temperature`,
  * `max_tokens`, ...). Used for this request only, never saved.
  */
 overrides?: Record<string, unknown>, };
 
-export type GenerationStatus = "queued" | "running" | "done" | "error" | "cancelled" | "interrupted";
+export type GenerationStatus = "queued" | "running" | "waiting" | "done" | "error" | "cancelled" | "interrupted";
 
-export type Generation = { id: number, chat_id: number, message_id: number | null, swipe_index: number | null, connection_id: number, kind: GenerateKind, status: GenerationStatus, priority: number, position: number, 
+export type Generation = { id: number, 
+/**
+ * Null for a job that belongs to no chat.
+ */
+chat_id: number | null, message_id: number | null, swipe_index: number | null, connection_id: number, kind: GenerateKind, status: GenerationStatus, priority: number, position: number, 
 /**
  * The text so far. For an impersonation this is what goes into the
  * input box.
@@ -358,17 +407,39 @@ draft: DraftStatus | null,
  */
 auto_finish: AutoFinish | null, 
 /**
+ * What the user asked of this one reply.
+ */
+instruction: string | null, 
+/**
+ * For a revision, the swipe it started from.
+ */
+revised_swipe: number | null, 
+/**
  * Catch-up jobs: how far the chunked run has come.
  */
-catch_up: SummaryCatchUp | null, };
+catch_up: SummaryCatchUp | null, 
+/**
+ * Who asked for the job: `core:<feature>` or `ext:<id>`.
+ */
+owner: string, 
+/**
+ * What the queue shows for a job that is not a reply.
+ */
+label: string, 
+/**
+ * Text jobs: when the result was used, in unix seconds.
+ */
+used_at: number | null, };
 
-export type GenerationOp = "queued" | "started" | "finished" | "moved" | "interrupted" | "draft";
+export type GenerationOp = "queued" | "started" | "finished" | "moved" | "requeued" | "interrupted" | "draft" | "used";
 
 export type GenerationEvent = { op: GenerationOp, generation: Generation, };
 
-export type GenerationText = { id: number, chat_id: number, message_id: number | null, swipe_index: number | null, offset: number, text: string, };
+export type GenerationText = { id: number, chat_id: number | null, message_id: number | null, swipe_index: number | null, offset: number, text: string, };
 
 export type CancelGeneration = { op_id: string, };
+
+export type UseGeneration = { op_id: string, };
 
 export type MoveGeneration = { op_id: string, 
 /**
@@ -381,6 +452,14 @@ export type PreviewRequest = { kind: GenerateKind, target?: number, connection_i
  * Ask the backend's tokenizer for the exact count (one extra request).
  */
 exact: boolean, 
+/**
+ * The instruction the reply would be given, as for a generation.
+ */
+instruction?: string, 
+/**
+ * Preview a revision of the shown swipe.
+ */
+revise?: boolean, 
 /**
  * This tab's own overrides, as for a generation.
  */
@@ -513,7 +592,7 @@ export type SentSummary = { generation_id: number, message_id: number | null, sw
  */
 sent_at: number, };
 
-export type SentRequest = { generation_id: number, chat_id: number, message_id: number | null, swipe_index: number | null, kind: GenerateKind, status: GenerationStatus, 
+export type SentRequest = { generation_id: number, chat_id: number | null, message_id: number | null, swipe_index: number | null, kind: GenerateKind, status: GenerationStatus, 
 /**
  * Unix seconds.
  */

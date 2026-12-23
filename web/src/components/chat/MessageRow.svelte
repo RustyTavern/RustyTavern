@@ -22,6 +22,8 @@
     editing: boolean;
     onedit: (on: boolean) => void;
     onnewswipe: () => void;
+    /** Asks for the shown reply again with a change; false if it was refused. */
+    onrevise: (instruction: string) => Promise<boolean>;
     /** Picking messages to delete: the row shows a checkbox and a click toggles it. */
     selecting?: boolean;
     selected?: boolean;
@@ -32,7 +34,7 @@
     /** The chat summary stands in for this message, so the model does not get it. */
     covered?: boolean;
   }
-  let { m, chat, isLast, editing, onedit, onnewswipe, selecting = false, selected = false, onselect, onstartselect, covered = false }: Props = $props();
+  let { m, chat, isLast, editing, onedit, onnewswipe, onrevise, selecting = false, selected = false, onselect, onstartselect, covered = false }: Props = $props();
 
   const streaming = $derived(m.status === 'streaming' || m.status === 'queued');
   let showActions = $state(false);
@@ -46,16 +48,23 @@
     get editing() { return editing; },
     get streaming() { return streaming; },
     startEdit: () => onedit(true),
+    revise: (instruction) => onrevise(instruction),
+    newSwipe: () => onnewswipe(),
     startSelect: () => onstartselect?.(),
     isOpen: (tag) => open[tag] ?? false,
     toggle: (tag) => (open[tag] = !open[tag]),
   };
 
+  const isReply = $derived(m.author_kind === 'character');
+  // A greeting written for a group is the narrator's: it has alternates, but no model writes more.
+  const swipes = $derived((isReply && isLast) || m.swipe_count > 1);
+  const atEnd = $derived(m.active_swipe + 1 >= m.swipe_count);
+
   function swipe(dir: -1 | 1) {
     if (dir === -1 && m.active_swipe === 0) return;
-    const next = m.active_swipe + dir;
-    if (next >= m.swipe_count && dir === 1 && isLast && m.author_kind === 'character') onnewswipe();
-    else void chat.selectSwipe(m, next);
+    if (dir === 1 && atEnd) {
+      if (isLast && isReply) onnewswipe();
+    } else void chat.selectSwipe(m, m.active_swipe + dir);
   }
 </script>
 
@@ -65,7 +74,7 @@
 <article
   {@attach onSwipe(
     (dir) => swipe(dir),
-    () => isLast && m.author_kind === 'character' && !streaming && !editing,
+    () => isLast && swipes && !streaming && !editing,
   )}
   class={['msg', { user: m.author_kind === 'user', sys: m.author_kind === 'system' || m.author_kind === 'narrator', hiddenmsg: m.hidden, summarized: covered, selecting, picked: selected }]}
   onclick={(e) => {
@@ -118,11 +127,11 @@
         <part.component {row} />
       {/if}
     {/each}
-    {#if m.author_kind === 'character' && (m.swipe_count > 1 || isLast) && !streaming}
+    {#if swipes && !streaming}
       <div class="swipes">
         <button class="icon" aria-label={t('terms.swipe.previous')} disabled={m.active_swipe === 0} onclick={() => swipe(-1)}>‹</button>
-        <span class="muted">{m.active_swipe + 1}/{m.swipe_count}</span>
-        <button class="icon" aria-label={m.active_swipe + 1 >= m.swipe_count ? t('terms.swipe.new') : t('terms.swipe.next')} disabled={!isLast && m.active_swipe + 1 >= m.swipe_count} onclick={() => swipe(1)}>›</button>
+        <button class="muted count" aria-label={t('terms.swipe.overviewAt', { index: m.active_swipe + 1, total: m.swipe_count })} title={t('terms.swipe.overview')} aria-expanded={open.swipes ?? false} onclick={() => row.toggle('swipes')}>{m.active_swipe + 1}/{m.swipe_count}</button>
+        <button class="icon" aria-label={isLast && isReply && atEnd ? t('terms.swipe.new') : t('terms.swipe.next')} disabled={atEnd && !(isLast && isReply)} onclick={() => swipe(1)}>›</button>
       </div>
     {/if}
   </div>
@@ -147,4 +156,6 @@
   .spacer { flex: 1; }
   .swipes { display: flex; align-items: center; gap: 4px; justify-content: flex-end; font-size: 13px; }
   .swipes button { font-size: 18px; }
+  .swipes .count { font-size: 13px; background: none; border: 0; padding: 4px 6px; cursor: pointer; }
+  .swipes .count:hover, .swipes .count[aria-expanded='true'] { color: var(--text); }
 </style>

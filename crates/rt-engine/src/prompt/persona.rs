@@ -11,7 +11,7 @@ use super::JobContext;
 pub(super) type Loaded = Option<personas::PersonaView>;
 
 pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> {
-    personas::for_chat(c, cx.g.user_id, cx.g.chat_id)
+    personas::for_chat(c, cx.g.user_id, cx.chat_id)
 }
 
 pub(super) fn add(persona: Loaded, input: &mut Input) {

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Group chats (GRP-01, GRP-03, GRP-04). A group chat is a chat with
+//! Group chats (GRP-01, GRP-03, GRP-04, GRP-05). A group chat is a chat with
 //! several members; any chat becomes one when a character is added, keeping
 //! its history. Members who leave keep their row (with the message they
 //! left at) so their old messages stay attributed.
 
 use rt_core::card::CardJson;
+use rt_core::group::{GREETING_KEY, GroupGreeting};
+use rt_core::settings::Scope;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
@@ -14,6 +16,7 @@ use crate::conversation::{self as conv, Created, Insert};
 use crate::error::{Result, StoreError};
 use crate::library;
 use crate::migrate::now_secs;
+use crate::settings;
 use crate::sync;
 
 /// Most members in one chat.
@@ -37,38 +40,141 @@ fn owned_version(
         .ok_or_else(|| StoreError::NotFound(format!("Character {character_id}")))
 }
 
-fn greetings(v: &library::StoredVersion) -> Vec<String> {
-    let Ok(card) = CardJson::parse(v.card_json.clone()) else {
-        return Vec::new();
-    };
-    let mut out: Vec<String> = card
-        .str_field("first_mes")
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_string)
-        .into_iter()
-        .collect();
-    if let Some(alts) = card
-        .fields()
-        .get("alternate_greetings")
-        .and_then(Value::as_array)
-    {
-        out.extend(
-            alts.iter()
-                .filter_map(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-                .map(str::to_string),
-        );
+/// Marks a message as part of the group's opening, so it can be told from a
+/// reply when the opening changes. Kept in the message's `extra`.
+const GREETING_MARK: &str = "group_greeting";
+
+/// Most greetings written for one group.
+const MAX_WRITTEN: usize = 50;
+
+/// Trims the greeting choice and checks it against the members.
+fn checked(greeting: &GroupGreeting, members: &[library::StoredVersion]) -> Result<GroupGreeting> {
+    match greeting {
+        GroupGreeting::Every => Ok(GroupGreeting::Every),
+        GroupGreeting::Member { character_id } => {
+            if !members.iter().any(|v| v.character_id == *character_id) {
+                return Err(StoreError::Invalid(
+                    "pick one of the group's characters to greet".into(),
+                ));
+            }
+            Ok(greeting.clone())
+        }
+        GroupGreeting::Written { texts } => {
+            let texts: Vec<String> = texts
+                .iter()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .collect();
+            if texts.is_empty() {
+                return Err(StoreError::Invalid(
+                    "write a greeting for the group, or let the characters greet".into(),
+                ));
+            }
+            if texts.len() > MAX_WRITTEN {
+                return Err(StoreError::Invalid(format!(
+                    "a group can have at most {MAX_WRITTEN} written greetings"
+                )));
+            }
+            Ok(GroupGreeting::Written { texts })
+        }
     }
-    out
 }
 
-/// Starts a group chat. Each member's greeting opens the chat in member
-/// order, with alternate greetings as swipes.
+/// Writes the opening messages into a chat with no live messages. Returns
+/// the last one, or `None` when nobody has a greeting.
+fn open_with(
+    conn: &Connection,
+    chat_id: i64,
+    members: &[library::StoredVersion],
+    greeting: &GroupGreeting,
+) -> Result<Option<i64>> {
+    let of_card = |v: &library::StoredVersion| {
+        CardJson::parse(v.card_json.clone())
+            .map(|c| c.greetings(true))
+            .unwrap_or_default()
+    };
+    let turns: Vec<(AuthorKind, Option<i64>, &str, Vec<String>)> = match greeting {
+        GroupGreeting::Written { texts } => {
+            vec![(AuthorKind::Narrator, None, "Narrator", texts.clone())]
+        }
+        _ => members
+            .iter()
+            .filter(|v| match greeting {
+                GroupGreeting::Member { character_id } => v.character_id == *character_id,
+                _ => true,
+            })
+            .map(|v| {
+                (
+                    AuthorKind::Character,
+                    Some(v.character_id),
+                    v.name.as_str(),
+                    of_card(v),
+                )
+            })
+            .collect(),
+    };
+    let mark = json!({ GREETING_MARK: true });
+    let mut head = None;
+    for (author, author_id, author_name, texts) in turns {
+        if texts.is_empty() {
+            continue;
+        }
+        let swipes: Vec<Vec<Part>> = texts
+            .into_iter()
+            .map(|content| {
+                vec![Part {
+                    kind: PartKind::Text,
+                    content,
+                }]
+            })
+            .collect();
+        head = Some(conv::insert_message(
+            conn,
+            &Insert {
+                chat_id,
+                parent: head,
+                author,
+                author_id,
+                author_name,
+                swipes: &swipes,
+                status: "complete",
+                extra: Some(&mark),
+            },
+        )?);
+    }
+    Ok(head)
+}
+
+fn save_greeting(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    greeting: &GroupGreeting,
+) -> Result<()> {
+    let scope = Scope::Chat(chat_id);
+    // The chat's revision already guards this change.
+    let rev = settings::scope(conn, user_id, scope)?
+        .get(GREETING_KEY)
+        .map_or(0, |e| e.rev);
+    settings::set(
+        conn,
+        user_id,
+        scope,
+        GREETING_KEY,
+        Some(&json!(greeting)),
+        rev,
+    )?;
+    Ok(())
+}
+
+/// Starts a group chat that opens as `greeting` says, with alternate
+/// greetings as swipes. The choice is kept as a setting of the chat.
 pub fn create_group_chat(
     conn: &Connection,
     user_id: i64,
     character_ids: &[i64],
     title: Option<&str>,
+    greeting: &GroupGreeting,
 ) -> Result<Created> {
     let mut ids: Vec<i64> = Vec::new();
     for id in character_ids {
@@ -90,6 +196,7 @@ pub fn create_group_chat(
         .iter()
         .map(|id| owned_version(conn, user_id, *id))
         .collect::<Result<_>>()?;
+    let greeting = checked(greeting, &versions)?;
     let title = title
         .map(str::trim)
         .filter(|t| !t.is_empty())
@@ -108,37 +215,14 @@ pub fn create_group_chat(
         params![user_id, title, now],
     )?;
     let chat_id = conn.last_insert_rowid();
-    let mut head = None;
+    // Everyone joins before the first greeting, so all of them were there
+    // for it (GRP-07).
     for (pos, v) in versions.iter().enumerate() {
         let pin = library::pin_for(conn, user_id, v.character_id, v.id)?;
         crate::chats::add_member(conn, chat_id, v.character_id, pin, pos as i64, false)?;
-        let g = greetings(v);
-        if g.is_empty() {
-            continue;
-        }
-        let swipes: Vec<Vec<Part>> = g
-            .into_iter()
-            .map(|content| {
-                vec![Part {
-                    kind: PartKind::Text,
-                    content,
-                }]
-            })
-            .collect();
-        head = Some(conv::insert_message(
-            conn,
-            &Insert {
-                chat_id,
-                parent: head,
-                author: AuthorKind::Character,
-                author_id: Some(v.character_id),
-                author_name: &v.name,
-                swipes: &swipes,
-                status: "complete",
-                extra: None,
-            },
-        )?);
     }
+    let head = open_with(conn, chat_id, &versions, &greeting)?;
+    save_greeting(conn, user_id, chat_id, &greeting)?;
     let rev = conv::touch(
         conn,
         user_id,
@@ -147,6 +231,75 @@ pub fn create_group_chat(
         json!({ "op": "created" }),
     )?;
     Ok(Created { chat_id, rev })
+}
+
+/// Changes how a group chat opens, while its greetings are all there is.
+/// The old greetings go to the trash and the new ones take their place.
+pub fn set_greeting(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    base_rev: i64,
+    greeting: &GroupGreeting,
+) -> Result<i64> {
+    let chat = conv::chat_row(conn, user_id, chat_id)?;
+    sync::check_rev(&format!("Chat {chat_id}"), base_rev, chat.rev, || None)?;
+    let kind: String = conn.query_row(
+        "SELECT kind FROM chats WHERE id = ?1",
+        params![chat_id],
+        |r| r.get(0),
+    )?;
+    if kind != "group" {
+        return Err(StoreError::Invalid(
+            "only a group chat has a group greeting".into(),
+        ));
+    }
+    let live: Vec<(i64, i64, String, Option<String>)> = conn
+        .prepare(
+            "SELECT id, rev, status, extra FROM messages
+             WHERE chat_id = ?1 AND deleted_at IS NULL ORDER BY id",
+        )?
+        .query_map(params![chat_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let is_opening = |status: &str, extra: &Option<String>| {
+        !matches!(status, "queued" | "streaming")
+            && extra
+                .as_deref()
+                .and_then(|e| serde_json::from_str::<Value>(e).ok())
+                .is_some_and(|e| e[GREETING_MARK] == true)
+    };
+    if !live.iter().all(|(_, _, s, e)| is_opening(s, e)) {
+        return Err(StoreError::Invalid(
+            "this chat has already started; start a new group chat to open it another way".into(),
+        ));
+    }
+    let versions: Vec<library::StoredVersion> = conv::members(conn, chat_id)?
+        .into_iter()
+        .filter(|m| m.left_at_message_id.is_none())
+        .map(|m| match m.card_version_id {
+            Some(v) => library::version(conn, v),
+            None => library::current_version(conn, m.character_id),
+        })
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .flatten()
+        .collect();
+    let greeting = checked(greeting, &versions)?;
+    if !live.is_empty() {
+        let items: Vec<(i64, i64)> = live.iter().map(|m| (m.0, m.1)).collect();
+        conv::delete_messages(conn, user_id, chat_id, &items)?;
+    }
+    let head = open_with(conn, chat_id, &versions, &greeting)?;
+    save_greeting(conn, user_id, chat_id, &greeting)?;
+    conv::touch(
+        conn,
+        user_id,
+        chat_id,
+        Some(head),
+        json!({ "op": "head_moved" }),
+    )
 }
 
 fn members_changed(conn: &Connection, user_id: i64, chat_id: i64) -> Result<i64> {

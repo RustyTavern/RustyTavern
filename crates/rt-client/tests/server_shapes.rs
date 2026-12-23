@@ -88,6 +88,35 @@ fn message_versions_parse() {
 }
 
 #[test]
+fn swipe_overview_and_removal_parse() {
+    use rt_store::conversation::{Changed, Removed, RemovedSwipe, SwipeItem, SwipeList};
+    let list: api::SwipeList = round_trip(&SwipeList {
+        rev: 4,
+        active: 0,
+        swipes: vec![SwipeItem {
+            index: 0,
+            preview: "one".into(),
+            truncated: true,
+            images: 1,
+        }],
+        removed: vec![RemovedSwipe {
+            id: 9,
+            preview: "two".into(),
+            removed_at: 50,
+        }],
+    });
+    assert_eq!(list.removed[0].id, 9);
+    let gone: api::SwipesRemoved = round_trip(&Removed {
+        changed: Changed {
+            chat_rev: 7,
+            message: message(),
+        },
+        removed: vec![9],
+    });
+    assert_eq!((gone.chat_rev, gone.removed), (7, vec![9]));
+}
+
+#[test]
 fn message_and_chat_views_parse() {
     let m: api::Message = round_trip(&message());
     assert_eq!(m.author_kind, api::AuthorKind::Character);
@@ -149,7 +178,7 @@ fn generation_view_parses() {
     use rt_store::generations::{GenKind, GenView};
     let g = GenView {
         id: 1,
-        chat_id: 2,
+        chat_id: Some(2),
         message_id: Some(3),
         swipe_index: Some(0),
         connection_id: 4,
@@ -175,13 +204,20 @@ fn generation_view_parses() {
             tokens: 6,
             finish: "sentence".into(),
         }),
+        instruction: Some("Be brief.".into()),
+        revised_swipe: Some(0),
         catch_up: None,
+        owner: "core:chat".into(),
+        label: String::new(),
+        used_at: None,
         user_id: 1,
     };
     let c: api::Generation = round_trip(&g);
     assert_eq!(c.status, api::GenerationStatus::Running);
     assert_eq!(c.kind, api::GenerateKind::Swipe);
     assert_eq!(c.auto_finish.map(|a| a.finish), Some("sentence".into()));
+    assert_eq!(c.instruction.as_deref(), Some("Be brief."));
+    assert_eq!(c.revised_swipe, Some(0));
     let s = GenView {
         kind: GenKind::Summary,
         message_id: None,

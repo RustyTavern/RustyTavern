@@ -30,8 +30,8 @@ pub struct Queue {
 struct Running {
     connection_id: i64,
     priority: i64,
-    /// Only summary jobs step aside: their text is a draft, so starting
-    /// over loses nothing the user sees.
+    /// Summary jobs and background text jobs step aside: their text is not
+    /// in the chat, so starting over loses nothing the user sees.
     yields: bool,
     stop: watch::Sender<Stop>,
 }
@@ -169,20 +169,30 @@ async fn dispatch(engine: &Engine) -> Result<()> {
             Running {
                 connection_id: g.connection_id,
                 priority: g.priority,
-                yields: g.kind == GenKind::Summary,
+                yields: match g.kind {
+                    GenKind::Summary => true,
+                    // Someone waits for the others.
+                    GenKind::Text => g.priority <= gens::BACKGROUND_PRIORITY,
+                    _ => false,
+                },
                 stop: tx,
             },
         );
         let st = engine.clone();
         tokio::spawn(async move {
-            let (id, user, chat) = (g.id, g.user_id, g.chat_id);
-            let reply = g.kind != GenKind::Summary;
+            let (id, user) = (g.id, g.user_id);
+            let replied_in = g.chat_id.filter(|_| g.kind.is_reply());
             run(&st, g, rx).await;
-            st.queue.running.lock().unwrap().remove(&id);
+            let ran = st.queue.running.lock().unwrap().remove(&id);
+            // A cancel that arrived while the job was stepping aside was
+            // told a task would act on it, but the job is queued again.
+            if ran.is_some_and(|r| *r.stop.borrow() == Stop::Cancel) {
+                crate::run::cancel_queued(&st, id).await;
+            }
             st.host.notify(user);
             st.queue.wake();
             // New messages may make the chat's summary due (MEM-03).
-            if reply {
+            if let Some(chat) = replied_in {
                 crate::summary::auto_chat(&st, user, chat).await;
             }
         });

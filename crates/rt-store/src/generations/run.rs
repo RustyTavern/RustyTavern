@@ -64,6 +64,15 @@ pub fn set_auto_finish(conn: &Connection, id: i64, a: &AutoFinish) -> Result<()>
     Ok(())
 }
 
+/// Ends a job as cancelled if it waits in the queue. False otherwise.
+pub fn cancel_queued(conn: &Connection, id: i64) -> Result<bool> {
+    if load(conn, id)?.status != "queued" {
+        return Ok(false);
+    }
+    finish(conn, id, End::Cancelled, "", None)?;
+    Ok(true)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
     Done,
@@ -108,6 +117,7 @@ pub fn finish(
     )?;
     if let (Some(m), Some(s)) = (g.message_id, g.swipe_index) {
         let empty = output.trim().is_empty();
+        let chat_id = g.chat()?;
         match (g.kind, empty && end != End::Error) {
             (GenKind::New, true) => {
                 conn.execute(
@@ -115,8 +125,8 @@ pub fn finish(
                      WHERE id = ?1",
                     params![m, now_secs()],
                 )?;
-                let tree = Tree::load(conn, g.chat_id)?;
-                let chat = conv::chat_row(conn, g.user_id, g.chat_id)?;
+                let tree = Tree::load(conn, chat_id)?;
+                let chat = conv::chat_row(conn, g.user_id, chat_id)?;
                 let head = match chat.head {
                     Some(h) if !tree.is_live(h) => tree.live_parent(h),
                     other => other,
@@ -124,7 +134,7 @@ pub fn finish(
                 conv::touch(
                     conn,
                     g.user_id,
-                    g.chat_id,
+                    chat_id,
                     Some(head),
                     json!({ "op": "messages_deleted", "ids": [m] }),
                 )?;
@@ -149,7 +159,7 @@ pub fn finish(
                      WHERE id = ?1",
                     params![m, shown],
                 )?;
-                message_changed(conn, g.user_id, g.chat_id, m)?;
+                message_changed(conn, g.user_id, chat_id, m)?;
             }
             _ => {
                 write_text(conn, m, s, &format!("{}{output}", g.prefix))?;
@@ -159,7 +169,7 @@ pub fn finish(
                     "complete"
                 };
                 set_message_status(conn, m, status)?;
-                message_changed(conn, g.user_id, g.chat_id, m)?;
+                message_changed(conn, g.user_id, chat_id, m)?;
             }
         }
     }

@@ -132,6 +132,27 @@ impl CardJson {
         self.str_field("creator").filter(|s| !s.is_empty())
     }
 
+    /// The greetings that open a chat: the first message, then the alternates.
+    /// A group chat also offers the card's `group_only_greetings` (V3), which
+    /// a solo chat never shows. Blank ones are left out.
+    pub fn greetings(&self, in_group: bool) -> Vec<String> {
+        let list = |key: &str| {
+            self.fields()
+                .get(key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+        };
+        self.str_field("first_mes")
+            .into_iter()
+            .chain(list("alternate_greetings"))
+            .chain(list("group_only_greetings").filter(|_| in_group))
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
     /// Tags as written in the card. Mapping to canonical tags happens in the
     /// library, never by rewriting the card.
     pub fn tags(&self) -> Vec<&str> {

@@ -63,6 +63,23 @@ pub fn history_end(conn: &Connection, g: &GenView) -> Result<Option<i64>> {
         (GenKind::New | GenKind::Swipe | GenKind::Continue, Some(m)) => {
             conv::live_parent_of(conn, m)
         }
-        _ => Ok(conv::chat_row(conn, g.user_id, g.chat_id)?.head),
+        (GenKind::Text, _) => {
+            // A reply still being written on another connection is not part
+            // of the chat yet.
+            let head = conv::chat_row(conn, g.user_id, g.chat()?)?.head;
+            match head {
+                Some(h) if half_written(conn, h)? => conv::live_parent_of(conn, h),
+                _ => Ok(head),
+            }
+        }
+        _ => Ok(conv::chat_row(conn, g.user_id, g.chat()?)?.head),
     }
+}
+
+fn half_written(conn: &Connection, message_id: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT status IN ('queued', 'streaming') FROM messages WHERE id = ?1",
+        params![message_id],
+        |r| r.get(0),
+    )?)
 }

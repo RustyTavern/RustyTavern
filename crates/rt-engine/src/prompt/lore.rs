@@ -20,7 +20,7 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_i64).collect())
         .unwrap_or_default();
-    Ok(crate::books::for_chat(c, g.user_id, g.chat_id, &ids)?
+    Ok(crate::books::for_chat(c, g.user_id, cx.chat_id, &ids)?
         .into_iter()
         .filter(|b| b.active)
         .collect())
@@ -65,6 +65,9 @@ pub(super) fn add(books: Loaded, cx: &PromptContext, input: &mut Input) -> Vec<L
     let mut scanned: Vec<String> = input.history.iter().map(|t| t.text.clone()).collect();
     if !cx.g.prefix.is_empty() {
         scanned.push(cx.g.prefix.clone());
+    }
+    if !input.revise.is_empty() {
+        scanned.push(input.revise.clone());
     }
     let settings = rt_prompt::lore::Settings {
         scan_depth: setting(req, "lore_scan_depth")

@@ -133,7 +133,7 @@ config.toml
 - `chat_members` (chat_id, character_id, card_version_id, joined_at_message_id, left_at_message_id, muted, talk_weight)
 - `messages` (id, chat_id, parent_id, author kind user|character|system|narrator, author_id, rev, status draft|queued|streaming|complete|interrupted|error, active_swipe, extra JSON)
 - `message_parts` (message_id, swipe_index, idx, kind text|reasoning|tool_call|tool_result|image, content)
-- `generations` (id, chat_id, message_id, idempotency_key, connection_id, queue_position, priority, request JSON, status, timings, error)
+- `generations` (id, chat_id or null, message_id, connection_id, kind, owner, label, position, priority, request JSON, status, output, timings, error, detail JSON, used_at). `kind` and `status` have no `CHECK`: a new kind of job is a change in the engine, not a table rebuild
 - `connections` (id, user_id, kind, base_url, detected capabilities, default prompt format)
 - `tags`, `tag_aliases`, `tag_rules`, `entity_tags`, `tag_embeddings` (section 9)
 - `memory_books`, `memory_entries`, `memory_jobs` (section 7)
@@ -141,7 +141,7 @@ config.toml
 - `ops` (op_id, device_id, chat_id, applied_rev) for idempotent replays
 - `outbox` (seq, kind, target, payload) for the JSONL destination and other mirrors
 
-Swipes are parts on the same message; branching uses `parent_id`, so "branch from here" is a new child, not a file copy.
+Swipes are parts on the same message; a removed one moves whole to `removed_swipes` and can be restored until the trash retention ends; branching uses `parent_id`, so "branch from here" is a new child, not a file copy.
 
 ### 4.5 Write path
 
@@ -166,6 +166,7 @@ ST today (confirmed in the source): the browser posts to `/api/backends/*/genera
 - You can send in several chats in a row; each shows "queued, position 2" and starts on its own.
 - A queue panel lists jobs across all chats: reorder, cancel, bump to the top.
 - A notification (in-app, desktop and optional web push) when a reply finishes in a chat you are not looking at, with an unread marker on its tab.
+- A text job (kind `text`, `rt_engine::text`) asks the model for text that is not a chat reply: card review, the card creator, quiet prompts, extensions. It may have no chat, never changes one, and keeps its text on the job row until it is used (deleted a day later) or for 30 days. Priority: replies 0, a text job someone waits for -1, background -10; only background ones step aside for a reply. A feature queues it from its own route, which sets the owner.
 - Background jobs (memory, tag verification, card watching with LLM checks) go in the same queue at low priority, so they never jump ahead of a chat reply.
 
 Limits carried over from Stream Keeper: max bytes per job, a hard timeout for jobs nobody is watching.
@@ -236,7 +237,9 @@ Features to cover (detail in `FEATURES.md`): scene memories from a message range
 
 - A group chat has members (characters), each pinned to a card version, with per-member settings: muted, talk frequency, whether their card is in the prompt when they are not speaking.
 - Turn order: natural (mentions and activation), list order, random, or manual ("who speaks next" picker); "send as" a member.
-- Group greetings, group scenario override, per-member World Info.
+- **How a group opens (GRP-05).** The chat setting `group_greeting` picks every member's greeting, one member's, or text written for the group, told by the narrator. Alternates are swipes, and a card's `group_only_greetings` (V3) join them in groups only. While the greetings are all the chat holds, `POST /api/chats/{id}/greeting` replaces them (the old ones are soft-deleted); after that the opening is history. Greetings carry a mark in the message's `extra`, so a solo chat turned into a group is never mistaken for one.
+- **Group scenario (GRP-05).** The chat setting `group_scenario` replaces every member's card scenario in the prompt; empty uses the cards.
+- Per-member World Info.
 - **Convert a solo chat to a group, keeping history.** "Add character to this chat" turns the chat into a group in place: the existing messages stay, are already attributed to the original character and the user, and the new member records the message where they joined (`joined_at_message_id`). Members can also leave, and the chat can be branched before the change.
 - **Who was there (GRP-07).** Each message of a group chat lists the members in the chat when it was written (`message_presence`). One join and leave pair per member cannot describe branches or someone who left and came back; a list per message can, and a copy of the chat copies it. Solo chats keep no lists, and a message with no list counts as seen by everyone, so solo and imported history reads as before. When someone joins, messages without a list get one naming the members already there.
 - **What a member knows.** A per-member setting (`chat_members.history`): `all` (the default, the whole chat), `present` (only messages they were there for) or `summary` (those, plus the chat summary of what came before they joined). A message's author always counts as there. The chat summary goes in only when it covers nothing the member may not know: in `present`, only messages they saw; in `summary`, also anything before their first message on this branch, but never a gap after it. A summary left out does not hide the messages it covers. World Info scans only the messages the member gets. The rule is pure (`rt_core::knowledge`); the request inspector shows what was left out and why.

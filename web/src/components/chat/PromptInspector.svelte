@@ -12,6 +12,7 @@
   import { errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
   import type { GenerateKind, PreviewRequest, PromptPreview, SegmentChange, SegmentDiff, SentRequest, SentSummary } from '../../lib/api/types';
+  import type { ReplyKind } from '../../lib/chat/generation.svelte';
   import { tabOverrides } from '../../lib/settings/tabOverrides.svelte';
   import { BACKEND_NAMES } from '../../lib/api/backends';
   import { fmt, t } from '../../lib/i18n/index.svelte';
@@ -19,13 +20,13 @@
 
   interface Props {
     chatId: number;
+    /** What the next reply was asked to do; '' for nothing. */
+    instruction: string;
     onclose: () => void;
     onsend: (kind: ReplyKind, prompt: string | undefined) => void;
   }
-  /** The kinds a reply can be; a summary job has its own panel. */
-  type ReplyKind = Exclude<GenerateKind, 'summary'>;
 
-  let { chatId, onclose, onsend }: Props = $props();
+  let { chatId, instruction, onclose, onsend }: Props = $props();
 
   const KINDS = [
     { kind: 'new', label: 'chat.prompt.kinds.new' },
@@ -84,6 +85,7 @@
     try {
       if (which === 'next') {
         const body: PreviewRequest = { kind, exact };
+        if (instruction) body.instruction = instruction;
         const overrides = tabOverrides.forRequest(chatId);
         if (overrides) body.overrides = overrides;
         preview = await http.post<PromptPreview>(`/api/chats/${chatId}/prompt`, body);
