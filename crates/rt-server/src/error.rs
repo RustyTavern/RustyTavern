@@ -11,7 +11,7 @@ use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 pub use rt_core::error_code::ErrorCode;
-use rt_store::StoreError;
+use rt_store::{Refusal, StoreError};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -125,6 +125,21 @@ impl From<StoreError> for ApiError {
                 message,
             )
             .with_details(json!({ "extension": extension, "max_mb": limit / (1 << 20) })),
+            StoreError::ExtensionRefused { extension, why } => {
+                let e = ApiError::new(StatusCode::FORBIDDEN, ErrorCode::ExtensionRefused, message)
+                    .with_details(json!({ "extension": extension }));
+                match why {
+                    Refusal::Off => e,
+                    Refusal::NotGranted(p) => e
+                        .with_variant("not_granted")
+                        .with_details(json!({ "permission": p })),
+                    Refusal::TooManyJobs(max) => ApiError {
+                        status: StatusCode::TOO_MANY_REQUESTS,
+                        ..e.with_variant("too_many_jobs")
+                            .with_details(json!({ "max": max }))
+                    },
+                }
+            }
             StoreError::WriterGone => ApiError {
                 outcome: Outcome::MayHaveRun,
                 ..ApiError::new(

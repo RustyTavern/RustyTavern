@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, test } from 'vitest';
 import {
   COMMANDS,
   checkQuickReply,
@@ -10,6 +10,7 @@ import {
   matchPersona,
   parseRange,
   parseCommands,
+  setExtraCommands,
   suggest,
   type CommandHost,
 } from './commands';
@@ -243,4 +244,20 @@ describe('/hide and /unhide', () => {
     expect(await execute('/hide 2-4 | /unhide | /hide all', host)).toBeNull();
     expect(log).toEqual(['hide {"from":2,"to":4}', 'unhide "last"', 'hide "all"']);
   });
+});
+
+test('commands of extensions are listed and run, and never replace a built-in one', async () => {
+  const extra = (name: string) => ({ name, aliases: [], arg: 'optional' as const, usage: `/${name}`, help: 'x' });
+  setExtraCommands(() => [extra('wordcount'), extra('stop')]);
+  try {
+    expect(suggest('/word')?.map((c) => c.name)).toEqual(['wordcount']);
+    expect(findCommand('stop')?.arg).toBe('none');
+    const ran: string[] = [];
+    const host = { extension: async (name: string, arg: string) => void ran.push(`${name} ${arg}`) } as unknown as CommandHost;
+    expect(await execute('/wordcount all', host)).toBeNull();
+    expect(ran).toEqual(['wordcount all']);
+  } finally {
+    setExtraCommands(() => []);
+  }
+  expect(await execute('/wordcount', {} as CommandHost)).toContain('wordcount');
 });

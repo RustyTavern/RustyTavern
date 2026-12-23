@@ -21,11 +21,11 @@ or set `RUSTYTAVERN_SAFE_MODE=1` (Docker, services).
 
 ## What it does
 
-In safe mode clients load without extensions and without custom CSS. Nothing is deleted or changed: the settings stay as they are until you change them or restore a snapshot.
+In safe mode clients load without extensions and without custom CSS, and the server refuses calls from extensions in pages that were already open. Nothing is deleted or changed: the settings stay as they are until you change them or restore a snapshot.
 
 An admin can turn safe mode off without a restart; pages loaded afterwards run extensions and custom CSS again.
 
-Custom CSS that hides the page does not count as a failed start. Add `?css=off` to the address to open one page without it, then fix it in Settings, Theme and fonts.
+Custom CSS that hides the page does not count as a failed start. Add `?css=off` to the address to open one page without it, then fix it in Settings, Theme and fonts. `?extensions=off` does the same for extensions.
 
 ## Settings snapshots
 

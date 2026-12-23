@@ -25,6 +25,7 @@ pub mod embeddings;
 pub mod endpoints;
 mod error;
 pub mod ext_storage;
+pub mod extensions;
 pub mod generations;
 pub mod groups;
 pub mod inbox;
@@ -60,7 +61,7 @@ use std::thread::JoinHandle;
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use tokio::sync::{Semaphore, oneshot};
 
-pub use error::{INTERNAL_MESSAGE, Result, StoreError};
+pub use error::{INTERNAL_MESSAGE, Refusal, Result, StoreError};
 pub use rusqlite;
 
 pub const DB_FILE: &str = "rustytavern.db";

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- What /help shows: every slash command with its line of help (UI-07). -->
 <script lang="ts">
-  import { COMMANDS } from '../../lib/chat/commands';
+  import { allCommands } from '../../lib/chat/commands';
   import { t } from '../../lib/i18n/index.svelte';
   import { modal } from '../../lib/ui/modal.svelte';
 
@@ -16,7 +16,7 @@
     </header>
     <p class="muted">{t('chat.help.intro')}</p>
     <dl>
-      {#each COMMANDS as c (c.name)}
+      {#each allCommands() as c (c.name)}
         <dt>
           <code>{c.usage}</code>
           {#each c.aliases as a (a)}{' '}<span class="alias"><span class="muted">{t('chat.help.or')}</span> <code>/{a}</code></span>{/each}

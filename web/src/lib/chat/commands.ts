@@ -60,8 +60,22 @@ for (const c of COMMANDS) {
   for (const a of c.aliases) BY_NAME.set(a, c);
 }
 
+let extra: () => CommandSpec[] = () => [];
+
+/** Adds the commands of extensions; read each time, so they can come and go. */
+export function setExtraCommands(list: () => CommandSpec[]): void {
+  extra = list;
+}
+
+/** The built-in commands, then those of extensions. */
+export function allCommands(): CommandSpec[] {
+  return [...COMMANDS, ...extra()];
+}
+
+/** A built-in command wins over an extension's with the same name. */
 export function findCommand(name: string): CommandSpec | undefined {
-  return BY_NAME.get(name.toLowerCase());
+  const n = name.toLowerCase();
+  return BY_NAME.get(n) ?? extra().find((c) => c.name === n);
 }
 
 export interface Call {
@@ -170,8 +184,9 @@ export function suggest(text: string): CommandSpec[] | null {
   const m = /^\/(\S*)$/.exec(text);
   if (!m) return null;
   const typed = (m[1] ?? '').toLowerCase();
-  const starts = COMMANDS.filter((c) => c.name.startsWith(typed));
-  const alias = COMMANDS.filter((c) => !c.name.startsWith(typed) && c.aliases.some((a) => a.startsWith(typed)));
+  const all = allCommands();
+  const starts = all.filter((c) => c.name.startsWith(typed));
+  const alias = all.filter((c) => !c.name.startsWith(typed) && c.aliases.some((a) => a.startsWith(typed)));
   return [...starts, ...alias];
 }
 
@@ -220,6 +235,8 @@ export interface CommandHost {
   /** Hides or shows messages. Throws when the range holds no message. */
   setHidden(range: Range, hidden: boolean): Promise<void>;
   help(): void;
+  /** Runs an extension's command. */
+  extension?(name: string, arg: string): Promise<void>;
 }
 
 /** Runs parsed commands in order. The first failure stops the rest. */
@@ -273,7 +290,9 @@ export async function runCommands(calls: Call[], host: CommandHost): Promise<voi
         host.help();
         break;
       default:
-        throw new Error(t('commands.error.notRunnable', { name: c.name }));
+        // It was there when the line was parsed; its extension may have gone since.
+        if (!host.extension || !findCommand(c.name)) throw new Error(t('commands.error.notRunnable', { name: c.name }));
+        await host.extension(c.name, c.arg);
     }
   }
 }

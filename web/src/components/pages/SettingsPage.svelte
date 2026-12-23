@@ -157,6 +157,12 @@
     <p class="muted">{t('settings.page.library.cleanupAbout')}</p>
   </section>
 
+  <section>
+    <h2>{t('extensions.title')}</h2>
+    <p class="muted">{t('extensions.about')}</p>
+    <div class="row"><button {...beside('extensions')}>{t('extensions.open')}</button></div>
+  </section>
+
   <CardFolderSection />
 
   <section>

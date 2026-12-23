@@ -22,7 +22,9 @@ Type `/` in the message box to open the list, keep typing to filter it, and pick
 | `/send text` | | Send the text as you, even if it starts with a slash. |
 | `/help` | `/?` | Show the list. |
 
-Several commands can run in a row: one per line, or with a `|` before the next slash (`/narrator Night falls. | /reply`). The whole line is checked first. If any part is not a built-in command, or uses script syntax (variables, `{{macros}}`, named arguments, script blocks), nothing in it runs and the message box says why. An unknown command is never sent as a message.
+Several commands can run in a row: one per line, or with a `|` before the next slash (`/narrator Night falls. | /reply`). The whole line is checked first. If any part is not a command, or uses script syntax (variables, `{{macros}}`, named arguments, script blocks), nothing in it runs and the message box says why. An unknown command is never sent as a message.
+
+Extensions can add commands ([extensions.md](extensions.md)). They show in the same list and in `/help`. A built-in command always wins over one with its name.
 
 The parser and runner are pure logic in `web/src/lib/chat/commands.ts`. The runner only calls a `CommandHost`, which the chat view fills with the functions behind its buttons.
 

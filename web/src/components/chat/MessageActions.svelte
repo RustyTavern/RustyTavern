@@ -3,6 +3,8 @@
      each button's name is its tooltip and its label for screen readers. -->
 <script lang="ts">
   import { messageActions, type RowContext } from '../../lib/chat/row';
+  import { press } from '../../lib/ext/press';
+  import { registry } from '../../lib/ext/registry.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import IconButton from '../ui/IconButton.svelte';
 
@@ -23,6 +25,17 @@
         }}
       />
     {/if}
+  {/each}
+  {#each registry.actions as a (`${a.extension}/${a.id}`)}
+    <IconButton
+      icon={a.icon}
+      label={a.label}
+      hint={t('extensions.actionFrom', { label: a.label, name: a.by })}
+      onclick={() => {
+        onclose();
+        void press(a, `action:${a.id}`, { chatId: row.m.chat_id, messageId: row.m.id });
+      }}
+    />
   {/each}
 </div>
 
