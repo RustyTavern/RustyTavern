@@ -8,6 +8,7 @@
   import { app, errText } from '../../lib/app.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { GENERIC, PARTS, SIZES, isGeneric, type Part } from '../../lib/theme/fonts';
+  import { DIALOGUE_KEY, dialogue } from '../../lib/theme/dialogue.svelte';
   import { customCssOff, fontSettings } from '../../lib/theme/look.svelte';
   import { CSS_KEY, THEME_KEY, chosen, themesOf } from '../../lib/theme/themes';
   import ExpandBox from '../ui/ExpandBox.svelte';
@@ -168,6 +169,12 @@
         {/if}
       </div>
     {/if}
+  </section>
+
+  <section>
+    <h2>{t('settings.appearance.dialogue.title')}</h2>
+    <label class="opt"><input type="checkbox" checked={dialogue.on} onchange={(e) => app.setUserSetting(DIALOGUE_KEY, e.currentTarget.checked)} /> <span>{t('settings.appearance.dialogue.on')}</span></label>
+    <p class="muted small">{t('settings.appearance.dialogue.about')}</p>
   </section>
 
   <section>

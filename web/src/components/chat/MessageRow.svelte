@@ -13,6 +13,7 @@
   import MessageEditor from './MessageEditor.svelte';
   import MessageTags from './MessageTags.svelte';
   import Avatar from '../ui/Avatar.svelte';
+  import { dialogue } from '../../lib/theme/dialogue.svelte';
   import { onSwipe } from '../../lib/ui/swipe';
 
   interface Props {
@@ -35,6 +36,11 @@
   let { m, chat, isLast, editing, onedit, onnewswipe, selecting = false, selected = false, onselect, onstartselect, covered = false }: Props = $props();
 
   const streaming = $derived(m.status === 'streaming' || m.status === 'queued');
+  /** The character whose dialogue color this row shows. */
+  const speaker = $derived(m.author_kind === 'character' ? m.author_id : null);
+  $effect(() => {
+    if (speaker !== null) dialogue.need(speaker);
+  });
   let showActions = $state(false);
   let open = $state<Record<string, boolean>>({});
 
@@ -90,7 +96,7 @@
     />
   {/if}
   <Avatar id={m.author_kind === 'character' ? m.author_id : null} name={m.author_name} />
-  <div class="main">
+  <div class="main" style:--dialogue={speaker === null ? null : dialogue.shown(speaker)}>
     <header>
       {#if m.author_kind === 'character' && m.author_id !== null}
         <button class="name link" title={t('common.avatar.openCard', { name: m.author_name })} onclick={() => app.open({ kind: 'character', id: m.author_id! })}>{m.author_name}</button>

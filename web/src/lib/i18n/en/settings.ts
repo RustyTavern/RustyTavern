@@ -535,6 +535,11 @@ export const settings = {
       deleted: 'Deleted the theme {name}.',
       deleteNamed: 'Delete the theme {name}',
     },
+    dialogue: {
+      title: 'Dialogue colors',
+      on: 'Give each character\'s spoken lines their own color',
+      about: 'The color comes from the character\'s picture. Pick another in the character\'s editor. A color that is hard to read on your theme is shown lighter or darker.',
+    },
     fonts: {
       title: 'Fonts and sizes',
       about: 'Saved on this device, so your phone and your computer can differ.',
