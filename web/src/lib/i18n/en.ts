@@ -8,6 +8,7 @@ import { chat } from './en/chat';
 import { collections } from './en/collections';
 import { commands } from './en/commands';
 import { common } from './en/common';
+import { copy } from './en/copy';
 import { errors } from './en/errors';
 import { library } from './en/library';
 import { lorebooks } from './en/lorebooks';
@@ -25,6 +26,7 @@ export const en = {
   shell,
   chat,
   commands,
+  copy,
   library,
   collections,
   settings,

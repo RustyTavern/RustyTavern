@@ -87,6 +87,11 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] With the server listening on the LAN (`--host 0.0.0.0`, every account with a password): Settings, Paired devices, Pair a phone shows a QR code whose address is this computer's LAN address.
 - [ ] Scanning it with the phone's camera opens RustyTavern signed in, with no password typed, and the desktop page says which device paired.
 
+## Copying to a phone
+
+- [ ] With RustyTavern running on the phone (Android app) and the desktop server listening on the LAN: Settings, Copy characters and chats, make a copy link for a few real characters on the desktop, enter it on the phone, and allow the address. The chats, images and the persona look the same on both.
+- [ ] Write on in one of those chats on the desktop and copy again: the phone's chat gains the new messages.
+
 ## Server on Android
 
 Install the app as in [android.md](android.md), "Install a test build", and add a KoboldCpp or Ollama connection.

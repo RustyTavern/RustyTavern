@@ -463,6 +463,13 @@ class App {
         this.chatsEvent(e);
         break;
       }
+      case 'copy': {
+        // Characters, chats and settings came in all at once.
+        void this.loadChats();
+        void this.loadSettings();
+        if (library.loaded) void library.load().catch(() => undefined);
+        break;
+      }
       case 'setting': {
         const p = e.payload as SettingEvent;
         if (p.scope === 'user') {

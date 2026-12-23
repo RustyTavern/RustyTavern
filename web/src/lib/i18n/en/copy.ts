@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copying characters and chats to another server (OPS-14).
+
+import type { Tree } from '../types';
+
+export const copy = {
+  title: 'Copy to another server',
+  intro:
+    'Copy characters and chats to RustyTavern on a phone or another computer. Cards, images, lorebooks, personas, presets, summaries, tags and your private notes come along. Connections and passwords stay here.',
+  send: {
+    title: 'Copy from here',
+    characters: 'Characters',
+    withChats: 'With all their chats',
+    chats: 'Chats',
+    searchChats: 'Search chats',
+    noChats: 'No chats match.',
+    moreChats: { one: '{count} more chat; search to find it.', other: '{count} more chats; search to find them.' },
+    pick: 'Pick characters or chats to copy.',
+    measuring: 'Working out the size…',
+    size: 'About {size}: {contents}.',
+    file: 'Save as a file',
+    link: 'Make a copy link',
+    address: 'Address the other server will open',
+    addresses: 'Addresses on this computer',
+    badAddress: 'Enter the address of this server, like http://192.168.1.20:8800.',
+    localOnly:
+      'RustyTavern is listening on this computer only, so this link works only for another server on this computer. Paired devices explains how to open it to your network.',
+    openDevices: 'Paired devices…',
+    useLink: 'On the other server, open Settings, Copy characters and chats, and paste or type this link.',
+    expires: 'The link works for {minutes} minutes, also more than once. Anyone who has it can take this copy.',
+    copyLink: 'Copy link',
+    copied: 'Copied',
+    copyFailed: 'Could not copy. Select the link and copy it by hand.',
+    cancel: 'Stop sharing',
+    cancelled: 'The link no longer works.',
+  },
+  receive: {
+    title: 'Copy to here',
+    about: 'What is already here stays as it is. Copying again adds only what is new.',
+    link: 'Copy link from the other server',
+    check: 'Look',
+    checking: 'Asking the other server…',
+    approve: 'Allow RustyTavern to connect to {origin}',
+    found: '{origin} offers about {size}: {contents}.',
+    start: 'Copy here',
+    file: 'Or a saved copy',
+    pickFile: 'Choose a file…',
+    uploading: 'Reading the file…',
+    downloading: 'Downloading: {received} of about {total}',
+    downloadingStart: 'Downloading…',
+    reading: 'Checking the copy…',
+    saving: 'Adding it…',
+    stop: 'Stop',
+    stopped: 'Stopped. Nothing was added.',
+    failed: 'The copy failed, and nothing was added.',
+    done: 'Copy finished.',
+    nothing: 'Everything in it was already here.',
+    added: 'Added: {contents}.',
+    different: {
+      one: '{count} item was changed since the last copy. The one here was kept.',
+      other: '{count} items were changed since the last copy. The ones here were kept.',
+    },
+    inTrash: {
+      one: '{count} character or chat is in the trash here and was left there.',
+      other: '{count} characters and chats are in the trash here and were left there.',
+    },
+    missingImages: {
+      one: '{count} image was missing on the other server.',
+      other: '{count} images were missing on the other server.',
+    },
+  },
+  count: {
+    characters: { one: '{count} character', other: '{count} characters' },
+    versions: { one: '{count} card version', other: '{count} card versions' },
+    chats: { one: '{count} chat', other: '{count} chats' },
+    messages: { one: '{count} message', other: '{count} messages' },
+    images: { one: '{count} image', other: '{count} images' },
+    lorebooks: { one: '{count} lorebook', other: '{count} lorebooks' },
+    personas: { one: '{count} persona', other: '{count} personas' },
+    presets: { one: '{count} preset', other: '{count} presets' },
+    tags: { one: '{count} tag', other: '{count} tags' },
+  },
+} as const satisfies Tree;

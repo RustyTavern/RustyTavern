@@ -26,6 +26,7 @@ const SETTINGS_PAGES = new Set<TabTarget['kind']>([
   'cleanup',
   'admin',
   'devices',
+  'copy',
   'appearance',
 ]);
 

@@ -163,6 +163,11 @@ export const settings = {
       admin: 'Server administration…',
       about: 'Accounts, storage, backups, background work and the image archive.',
     },
+    copy: {
+      title: 'Copy to another server',
+      open: 'Copy characters and chats…',
+      about: 'Take chosen characters and chats to RustyTavern on a phone or another computer, or bring some in from there.',
+    },
     account: {
       title: 'Account',
       signedIn: 'Signed in as {handle}.',

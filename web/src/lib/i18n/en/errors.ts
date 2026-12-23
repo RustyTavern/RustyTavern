@@ -36,6 +36,9 @@ const server = {
   cardTooLarge: 'This card file is too large to import.',
   conflict:
     '{what} was changed on another device or tab. Compare with the current version, then keep one or merge by hand.',
+  copyCodeInvalid: 'This copy link does not work any more. Make a new one on the other server.',
+  copyUnreachable:
+    'Could not get the copy from {origin}: {reason}. Check that RustyTavern is running there and that this device can reach it, then try again.',
   csrf: 'This request is missing the x-rt-csrf header. Use the RustyTavern app or API client.',
   embedderUnavailable: {
     default: 'Search by meaning needs the built-in model, which could not be loaded: {reason}',

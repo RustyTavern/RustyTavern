@@ -4,7 +4,7 @@
 
 export type Scope = string;
 
-export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "storage_full" | "unavailable";
+export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "copy_code_invalid" | "copy_unreachable" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "storage_full" | "unavailable";
 
 export type Outcome = "not_applied" | "may_have_run";
 
@@ -403,6 +403,60 @@ api_key?: string,
 kind?: BackendKind, };
 
 export type Typing = { name: string, active: boolean, };
+
+export type CopyPick = { characters: Array<number>, chats: Array<number>, 
+/**
+ * Also every chat the picked characters are in.
+ */
+character_chats: boolean, };
+
+export type CopySize = { characters: number, chats: number, messages: number, images: number, lorebooks: number, personas: number, presets: number, 
+/**
+ * Close, not exact.
+ */
+bytes: number, };
+
+export type CopyOffer = { id: string, code: string, 
+/**
+ * Seconds.
+ */
+expires_in: number, reach: Reach, size: CopySize, };
+
+export type CheckCopy = { link: string, };
+
+export type CopyFound = { origin: string, size: CopySize, };
+
+export type ReceiveCopy = { op_id: string, link: string, };
+
+export type CopyPhase = "downloading" | "reading" | "saving" | "done" | "failed" | "stopped";
+
+export type CopyReport = { characters: number, 
+/**
+ * New card versions of characters already here.
+ */
+versions: number, chats: number, messages: number, 
+/**
+ * Chats already here that got new messages.
+ */
+extended: number, lorebooks: number, personas: number, presets: number, tags: number, 
+/**
+ * Characters and chats that were already here.
+ */
+existing: number, 
+/**
+ * Records already here that differ in the copy; they stay as they are.
+ */
+different: number, 
+/**
+ * Characters and chats that are in the trash here, and stay there.
+ */
+in_trash: number, missing_images: number, };
+
+export type CopyStatus = { op_id: string, phase: CopyPhase, 
+/**
+ * Bytes downloaded.
+ */
+received: number, total: number | null, report: CopyReport | null, error: ApiErrorBody | null, };
 
 export type ApproveEndpoint = { op_id: string, url: string, all_users: boolean, };
 
@@ -1279,7 +1333,7 @@ export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at:
 
 export type TrashTarget = { op_id: string, kind: TrashKind, id: number, base_rev?: number, };
 
-export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "creator", name: string, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" } | { "kind": "appearance" };
+export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "creator", name: string, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" } | { "kind": "copy" } | { "kind": "appearance" };
 
 export type Pane = "main" | "side";
 

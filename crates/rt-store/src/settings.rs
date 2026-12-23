@@ -13,7 +13,7 @@ use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
 use crate::sync;
 
-fn check_value(value: &Value) -> Result<String> {
+pub(crate) fn check_value(value: &Value) -> Result<String> {
     let text = value.to_string();
     if text.len() > MAX_VALUE_BYTES {
         return Err(StoreError::Invalid(format!(
@@ -25,7 +25,7 @@ fn check_value(value: &Value) -> Result<String> {
     Ok(text)
 }
 
-fn check_key(key: &str) -> Result<()> {
+pub(crate) fn check_key(key: &str) -> Result<()> {
     if core::valid_key(key) {
         Ok(())
     } else {
