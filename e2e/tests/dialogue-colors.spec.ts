@@ -19,7 +19,6 @@ const NAMES = ['Seed 000', 'Seed 001'] as const;
 let env: Env;
 let model: FakeModel;
 let ids: number[];
-let chatId: number;
 
 /** Gives a character a picture of one color. */
 async function paint(page: Page, id: number, color: string) {
@@ -46,7 +45,7 @@ test.beforeAll(async ({ browser }) => {
   await paint(page, ids[0]!, '#802040');
   await paint(page, ids[1]!, '#205080');
   await page.close();
-  chatId = (await env.api.post('/api/chats/group', { character_ids: ids })).chat_id;
+  await env.api.post('/api/chats/group', { character_ids: ids });
 });
 
 test.afterAll(async () => {
@@ -140,6 +139,11 @@ test('the editor sets a color, keeps the theme or goes back to the picture', { t
   await openEditor(editor, NAMES[0]);
   const sample = editor.getByTestId('dialogue-sample').locator('q.dq');
   await expect(sample).toHaveCSS('color', fromPicture);
+  // The fields beside the picture fit a phone.
+  for (const field of [pane(editor).getByLabel('Name', { exact: true }), pane(editor).getByRole('combobox', { name: 'Card version chats use' })]) {
+    const at = (await field.boundingBox())!;
+    expect(at.x + at.width).toBeLessThanOrEqual(editor.viewportSize()!.width);
+  }
 
   await pick(editor, 'My own color');
   await editor.getByLabel('Pick the dialogue color').fill('#80ff80');

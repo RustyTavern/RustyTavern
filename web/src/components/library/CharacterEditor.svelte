@@ -536,10 +536,11 @@
   .avatar { display: grid; gap: 6px; justify-items: center; }
   .avatar img, .ph { width: 160px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: var(--radius); background: var(--bg-2); }
   .ph { display: grid; place-items: center; font-size: var(--text-display); color: var(--muted); }
-  .meta { flex: 1; min-width: 240px; display: grid; gap: 8px; align-content: start; }
-  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .meta { flex: 1; min-width: 240px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; }
+  .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; }
-  .field { display: grid; gap: 4px; }
+  .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .field input { min-width: 0; }
   .field > span { font-weight: 600; font-size: var(--text-md); }
   .changed { color: var(--accent); font-weight: normal; font-size: var(--text-sm); }
   textarea { width: 100%; resize: vertical; font: inherit; }
