@@ -249,6 +249,10 @@ export const settings = {
     forYouByAdmin: 'you, by an administrator',
     remove: 'Remove',
     empty: 'Nothing approved yet.',
+    media: 'Images and videos in messages',
+    mediaIntro:
+      'Images and videos from these sites show in your messages. Your server downloads each one once and keeps it, so the site never sees the devices you read on. A model that names an address on one of these sites can send it whatever the address holds.',
+    mediaEmpty: 'No sites yet. A message that links to an image or video has a button to allow its site.',
   },
   devices: {
     title: 'Paired devices',

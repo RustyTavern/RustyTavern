@@ -106,7 +106,10 @@ const server = {
     'This pairing code was already used; each code works once. On a device that is signed in, open Settings, Paired devices and make a new code, then scan it again.',
   proxyUntrusted:
     'This request came through a proxy, and the account has no password, so it was refused. Set a password for every account (rustytavern user passwd default), then restart RustyTavern with --trust-proxy.',
-  sourceFailed: 'Could not get the card from {site}: {reason}.',
+  sourceFailed: {
+    default: 'Could not get the card from {site}: {reason}.',
+    media: 'Could not load the image or video from {site}: {reason}.',
+  },
   sourceNotACard: 'The source now sends something that is not a character card ({reason}).',
   sourceNotFound: 'Could not get the card from {site}: the site has no such card.',
   sourceRateLimited: 'Could not get the card from {site}: the site asked us to slow down. Try again in a few minutes.',
