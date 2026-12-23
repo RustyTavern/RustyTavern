@@ -34,7 +34,7 @@ pub enum ShelfKind {
 }
 
 impl ShelfKind {
-    fn table(self) -> &'static str {
+    pub(crate) fn table(self) -> &'static str {
         match self {
             ShelfKind::Folder => "chat_folders",
             ShelfKind::Collection => "chat_collections",

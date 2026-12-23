@@ -526,6 +526,15 @@ fn walk(v: &mut Value, uids: &HashMap<(&str, i64), &str>) {
 #[tokio::test]
 async fn both_sides_hold_the_same_records() {
     let a = world().await;
+    // Older than the copy, so a date that is not taken along shows.
+    a.server
+        .w(|c, _| {
+            for table in ["chat_folders", "chat_collections", "character_collections"] {
+                c.execute(&format!("UPDATE {table} SET created_at = 1600000000"), [])?;
+            }
+            Ok(())
+        })
+        .await;
     let b = Server::new().await;
     // Different row ids on the other side.
     b.w(|c, u| {
