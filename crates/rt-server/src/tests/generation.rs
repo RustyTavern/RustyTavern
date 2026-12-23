@@ -2445,6 +2445,7 @@ mod instruction;
 mod knowledge;
 mod locks;
 mod mcp;
+mod names;
 mod preset_tools;
 mod revise;
 mod st_extensions;

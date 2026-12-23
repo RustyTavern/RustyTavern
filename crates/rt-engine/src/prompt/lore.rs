@@ -3,6 +3,8 @@
 //! World Info (PRM-08, PRM-09): the cards' own books, then the global and
 //! attached ones, matched against the history.
 
+use rt_core::names;
+use rt_prompt::lore::Entry;
 use rt_prompt::{Injection, Input};
 use rt_store::lore_uses::{LoreUse, LoreWhy};
 use rt_store::rusqlite::Connection;
@@ -44,7 +46,11 @@ pub(super) fn add(books: Loaded, cx: &PromptContext, input: &mut Input) -> Vec<L
             entries.len(),
             LoreOrigin::Card(&cx.speaker.name, cx.speaker.id),
         ));
-        entries.extend(rt_prompt::lore::parse_book(&cx.speaker.name, book));
+        entries.extend(named(
+            rt_prompt::lore::parse_book(&cx.speaker.name, book),
+            &cx.speaker.name,
+            &input.user_name,
+        ));
     }
     for m in cx.members {
         if let Some(book) = m
@@ -53,13 +59,21 @@ pub(super) fn add(books: Loaded, cx: &PromptContext, input: &mut Input) -> Vec<L
             .and_then(|c| c.fields().get("character_book"))
         {
             origins.push((entries.len(), LoreOrigin::Card(&m.name, Some(m.id))));
-            entries.extend(rt_prompt::lore::parse_book(&m.name, book));
+            entries.extend(named(
+                rt_prompt::lore::parse_book(&m.name, book),
+                &m.name,
+                &input.user_name,
+            ));
         }
     }
     for b in &books {
         if let Ok(v) = serde_json::from_str::<Value>(&b.data) {
             origins.push((entries.len(), LoreOrigin::Book(&b.name, b.id)));
-            entries.extend(rt_prompt::lore::parse_book_at(&b.name, &v, b.priority));
+            entries.extend(named(
+                rt_prompt::lore::parse_book_at(&b.name, &v, b.priority),
+                &cx.speaker.name,
+                &input.user_name,
+            ));
         }
     }
     let mut scanned: Vec<String> = input.history.iter().map(|t| t.text.clone()).collect();
@@ -96,6 +110,20 @@ pub(super) fn add(books: Loaded, cx: &PromptContext, input: &mut Input) -> Vec<L
     input.lore_before = activated.before;
     input.lore_after = activated.after;
     lore_uses(&entries, &origins, &activated.used)
+}
+
+/// Fills the names in before matching, since the history it is matched with
+/// has them too. A card's book names its own character.
+fn named(mut entries: Vec<Entry>, char_name: &str, user_name: &str) -> Vec<Entry> {
+    for e in &mut entries {
+        let texts = e.keys.iter_mut().chain(&mut e.secondary);
+        for text in texts.chain([&mut e.content]) {
+            if names::has(text) {
+                *text = names::fill(text, char_name, user_name).into_owned();
+            }
+        }
+    }
+    entries
 }
 
 /// Where a run of lore entries came from.

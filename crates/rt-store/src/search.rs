@@ -7,6 +7,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params_from_iter, types::Valu
 use serde::Serialize;
 
 use crate::error::Result;
+use crate::names::Filler;
 
 /// What a user typed, split by how it is looked up.
 ///
@@ -210,8 +211,8 @@ const HIT_COLUMNS: &str = "msg.chat_id, c.title, p.message_id, p.swipe_index,
     msg.active_swipe = p.swipe_index, msg.author_kind, msg.author_name, msg.created_at,
     p.content, msg.deleted_at IS NOT NULL";
 
-fn hit(r: &Row<'_>, terms: &[String]) -> rusqlite::Result<Hit> {
-    let content: String = r.get(8)?;
+/// The whole text is in `snippet` until [`cut_snippet`] runs.
+fn hit(r: &Row<'_>) -> rusqlite::Result<Hit> {
     Ok(Hit {
         chat_id: r.get(0)?,
         chat_title: r.get(1)?,
@@ -221,10 +222,16 @@ fn hit(r: &Row<'_>, terms: &[String]) -> rusqlite::Result<Hit> {
         author_kind: r.get(5)?,
         author_name: r.get(6)?,
         created_at: r.get(7)?,
-        snippet: snippet(&content, terms, 90),
+        snippet: r.get(8)?,
         trashed: r.get(9)?,
         score: None,
     })
+}
+
+fn cut_snippet(mut h: Hit, names: &mut Filler<'_>, terms: &[String]) -> Result<Hit> {
+    let text = names.fill(h.chat_id, &h.author_kind, &h.author_name, h.snippet)?;
+    h.snippet = snippet(&text, terms, 90);
+    Ok(h)
 }
 
 /// Best matches first when the index ranks them, otherwise newest first.
@@ -299,8 +306,10 @@ pub fn messages(conn: &Connection, user_id: i64, q: &Query, f: &Filter) -> Resul
         arg(Sql::Integer(f.offset as i64)),
     ));
     let mut st = conn.prepare(&sql)?;
-    let rows = st.query_map(params_from_iter(args), |r| hit(r, &q.terms))?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let rows = st.query_map(params_from_iter(args), hit)?;
+    let mut names = Filler::new(conn, user_id);
+    rows.map(|h| cut_snippet(h?, &mut names, &q.terms))
+        .collect()
 }
 
 /// How far a snippet's edge moves to avoid cutting a word. Text without
@@ -455,12 +464,16 @@ pub fn hits_by_id(
            ON p.message_id = m.message_id AND p.swipe_index = m.swipe_index AND p.idx = m.idx
          WHERE m.id = ?2"
     ))?;
+    let mut names = Filler::new(conn, user_id);
     let mut out = Vec::new();
     for id in ids {
-        out.push(
-            st.query_row(rusqlite::params![user_id, id], |r| hit(r, terms))
-                .optional()?,
-        );
+        let found = st
+            .query_row(rusqlite::params![user_id, id], hit)
+            .optional()?;
+        out.push(match found {
+            Some(h) => Some(cut_snippet(h, &mut names, terms)?),
+            None => None,
+        });
     }
     Ok(out)
 }

@@ -501,7 +501,7 @@
           {#each chat.pending as p (p.op_id)}
             <div class="pending">
               <UnsentMessage m={p}>
-                <div class="md-wrap"><MessageBody text={p.text} /><MessageImages hashes={p.images ?? []} /></div>
+                <div class="md-wrap"><MessageBody text={chat.fillNames(p.text, { author_kind: p.send_as ?? 'user' })} /><MessageImages hashes={p.images ?? []} /></div>
               </UnsentMessage>
             </div>
           {/each}

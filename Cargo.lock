@@ -4409,6 +4409,7 @@ name = "rt-prompt"
 version = "0.2.1"
 dependencies = [
  "regex",
+ "rt-core",
  "serde",
  "serde_json",
 ]

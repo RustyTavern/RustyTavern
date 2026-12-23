@@ -195,6 +195,8 @@ pub struct ChatView {
     pub created_at: i64,
     pub updated_at: i64,
     pub members: Vec<Member>,
+    /// What `{{user}}` stands for in the messages: the persona's name.
+    pub user_name: String,
     pub messages: Vec<Message>,
     /// Older messages exist on the path.
     pub has_more: bool,

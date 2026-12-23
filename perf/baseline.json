@@ -7,13 +7,13 @@
     },
     "chat_41000": {
       "alloc_bytes": 385461,
-      "allocs": 963,
+      "allocs": 782,
       "messages_sent": 100,
       "response_bytes": 70800
     },
     "history_10000": {
       "alloc_bytes": 773709,
-      "allocs": 1882,
+      "allocs": 1482,
       "response_bytes": 141405
     },
     "image_reload": {

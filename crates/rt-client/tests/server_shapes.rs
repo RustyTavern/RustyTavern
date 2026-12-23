@@ -180,6 +180,7 @@ fn message_and_chat_views_parse() {
             joined_at_message_id: None,
             left_at_message_id: None,
         }],
+        user_name: "Rin".into(),
         messages: vec![message()],
         has_more: true,
     };
