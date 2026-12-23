@@ -176,7 +176,8 @@ test('Objective plans tasks, puts the current one in the prompt and checks it of
   const reply = model.requests.map((r) => r.prompt as string).find((p) => p.includes('Where is the key?'));
   expect(reply).toContain('Your current task is [Ask the barkeep]');
 
-  // It is all there after a reload.
+  // It is all there after a reload. Its tasks are saved a moment after the prompt.
+  await until('the finished task saved', async () => JSON.stringify((await kept('st-objective')).metadata.value).includes('"completed":true'));
   await openChat(page);
   await openPanel(page, 'Objective');
   await expect(tasks).toHaveText(['Ask the barkeep', 'Search the cellar']);
