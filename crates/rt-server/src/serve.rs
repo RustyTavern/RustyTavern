@@ -200,6 +200,7 @@ impl Server {
         crate::spawn_maintenance(self.state.clone());
         crate::engine::spawn(&self.state);
         crate::updates::spawn_watcher(self.state.clone());
+        crate::ext_catalog::spawn_watcher(self.state.clone());
         crate::engine::spawn_auto_summaries(&self.state);
         crate::inbox::spawn_importer(self.state.clone());
         crate::drop::spawn_watcher(self.state.clone());

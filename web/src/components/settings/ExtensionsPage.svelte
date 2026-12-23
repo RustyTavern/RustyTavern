@@ -5,15 +5,17 @@
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http, newOpId } from '../../lib/api/http';
-  import type { EnableExtension, Extension, InstallExtension, TrustExtension } from '../../lib/api/types';
+  import type { EnableExtension, Extension, ExtensionFrom, ExtensionOffer, InstallExtension, TrustExtension } from '../../lib/api/types';
   import { readPackage } from '../../lib/ext/files';
   import { host } from '../../lib/ext/host.svelte';
   import { extensionsOff } from '../../lib/ext/off';
   import { permissionText } from '../../lib/ext/permissions';
   import { type Panel, type Status, registry } from '../../lib/ext/registry.svelte';
-  import { t } from '../../lib/i18n/index.svelte';
+  import { fmt, t } from '../../lib/i18n/index.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
+  import ExtensionCatalog from './ExtensionCatalog.svelte';
   import ExtensionConsent from './ExtensionConsent.svelte';
+  import ExtensionOfferDialog from './ExtensionOffer.svelte';
 
   let busy = $state(false);
   let error = $state('');
@@ -21,6 +23,10 @@
   /** The extension whose permissions are on screen. */
   let asking = $state.raw<Extension | null>(null);
   let askError = $state('');
+  let browsing = $state(false);
+  let address = $state('');
+  /** The extension someone is looking at before installing it. */
+  let looking = $state.raw<{ from: ExtensionFrom; known?: ExtensionOffer } | null>(null);
   let folderInput: HTMLInputElement | undefined = $state();
   let filesInput: HTMLInputElement | undefined = $state();
 
@@ -70,7 +76,27 @@
       return;
     }
     const e = await change<Extension>('/api/extensions', body);
-    if (!e) return;
+    if (e) isInstalled(e);
+  }
+
+  async function offerTaken(e: Extension) {
+    looking = null;
+    address = '';
+    await load();
+    isInstalled(e);
+  }
+
+  /** Looks for updates of everything that was downloaded. Installs nothing. */
+  async function checkUpdates() {
+    const all = await change<Extension[]>('/api/extension-updates/check', {});
+    if (all && !all.some((e) => e.source?.update || e.source?.error || e.source?.gone)) app.toast(t('extensions.source.none'));
+  }
+
+  function lookAtUpdate(e: Extension) {
+    looking = { from: e.source?.url ? { url: e.source.url } : { catalog: e.id } };
+  }
+
+  function isInstalled(e: Extension) {
     app.toast(t('extensions.install.done', { name: e.name, version: e.version }));
     // The next step, unless an admin has to allow it first.
     if (!e.allowed && (!e.full_access || e.trusted)) ask(e);
@@ -137,6 +163,30 @@
   <section>
     <h2>{t('extensions.install.title')}</h2>
     {#if admin}
+      <div class="row">
+        <button disabled={browsing} onclick={() => (browsing = true)}>{t('extensions.install.browse')}</button>
+        {#if installed?.some((e) => e.source)}
+          <button disabled={busy} onclick={checkUpdates}>{t('extensions.source.check')}</button>
+        {/if}
+      </div>
+      {#if browsing}
+        <ExtensionCatalog installed={installed ?? []} onlook={(o) => (looking = { from: { catalog: o.id }, known: o })} onclose={() => (browsing = false)} />
+      {/if}
+      <form
+        class="address"
+        onsubmit={(ev) => {
+          ev.preventDefault();
+          looking = { from: { url: address.trim() } };
+        }}
+      >
+        <label for="ext-address">{t('extensions.install.address')}</label>
+        <div class="row">
+          <input id="ext-address" type="url" bind:value={address} required autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="ext-address-about" />
+          <button type="submit">{t('extensions.install.look')}</button>
+        </div>
+        <p id="ext-address-about" class="muted small">{t('extensions.install.addressAbout')}</p>
+      </form>
+      <h3>{t('extensions.install.filesTitle')}</h3>
       <p class="muted">{t('extensions.install.about')}</p>
       <div class="row">
         <button disabled={busy} onclick={() => folderInput?.click()}>{t('extensions.install.folder')}</button>
@@ -196,6 +246,21 @@
       <p class="muted small">{t('extensions.needsNothing')}</p>
     {/if}
 
+    {#if admin && e.source}
+      <p class="muted small">
+        {e.source.url ? t('extensions.source.url', { url: e.source.url }) : t('extensions.source.catalog')},
+        {t('extensions.source.checked', { when: fmt.relative(e.source.checked_at * 1000) })}
+      </p>
+      {#if e.source.update}
+        <p class="note">
+          {t(e.source.update.adds.length ? 'extensions.source.updateAdds' : 'extensions.source.update', { version: e.source.update.version })}
+          <button disabled={busy} aria-label={t('extensions.source.lookHint', { name: e.name })} onclick={() => lookAtUpdate(e)}>{t('extensions.source.look')}</button>
+        </p>
+      {/if}
+      {#if e.source.gone}<p class="note">{t('extensions.source.gone')}</p>{/if}
+      {#if e.source.error}<p class="muted small">{t('extensions.source.failed', { error: e.source.error })}</p>{/if}
+    {/if}
+
     {#if e.full_access && !e.trusted}
       <p class="note">{t('extensions.waitsForAdmin')}</p>
     {:else if e.enabled && e.missing.length}
@@ -241,13 +306,19 @@
   </article>
 {/snippet}
 
+{#if looking}
+  <ExtensionOfferDialog from={looking.from} known={looking.known} installed={installed ?? []} ondone={(e) => void offerTaken(e)} onclose={() => (looking = null)} />
+{/if}
 {#if asking}<ExtensionConsent extension={asking} {busy} error={askError} onagree={agree} onclose={() => (asking = null)} />{/if}
 
 <style>
   .extensions { padding: 16px; max-width: 640px; display: grid; gap: 14px; padding-bottom: calc(16px + var(--kb)); }
   h1 { margin: 0; font-size: var(--text-4xl); }
   h2 { margin: 0; font-size: var(--text-base); overflow-wrap: anywhere; }
-  p { margin: 0; }
+  h3 { margin: 6px 0 0; font-size: var(--text-base); }
+  p { margin: 0; overflow-wrap: anywhere; }
+  .address { display: grid; gap: 4px; margin: 6px 0 0; }
+  .address input { flex: 1; min-width: 0; }
   section { display: grid; gap: 6px; }
   article { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); }
   header { display: flex; gap: 8px; align-items: start; justify-content: space-between; }
