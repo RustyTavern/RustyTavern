@@ -402,6 +402,7 @@ async fn a_restart_resumes_after_the_last_finished_chunk() {
                     revise: None,
                     owner: "core:summary".into(),
                     label: String::new(),
+                    detail: serde_json::Value::Null,
                 },
             )?;
             gens::start(tx, g.id, None, None)?;

@@ -139,6 +139,7 @@ pub(super) fn next_chunk(conn: &Connection, g: GenView) -> Result<GenView> {
             revise: None,
             owner: OWNER_SUMMARY.into(),
             label: String::new(),
+            detail: serde_json::Value::Null,
         },
     );
     match queued {

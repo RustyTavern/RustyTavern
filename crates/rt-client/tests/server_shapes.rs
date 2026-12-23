@@ -288,6 +288,8 @@ fn generation_view_parses() {
             queue_position: 3,
             wait_seconds: 40,
         }),
+        character_id: None,
+        detail: serde_json::Value::Null,
         user_id: 1,
     };
     let c: api::Generation = round_trip(&g);

@@ -57,11 +57,13 @@
     <ol>
       {#each queue.items as g (g.id)}
         <li class={{ running: g.status !== 'queued' }}>
-          {#if g.label}<span>{g.label}</span>{/if}
+          {#if g.character_id !== null}
+            <button class="link" onclick={() => app.open({ kind: 'character', id: g.character_id! })}>{g.label}</button>
+          {:else if g.label}<span>{g.label}</span>{/if}
           {#if g.chat_id !== null}
             <button class="link" onclick={() => openChat(g)}>{app.chatTitle(g.chat_id)}</button>
           {/if}
-          <span class="muted small">{KIND[g.kind]?.() ?? g.kind}{g.status === 'queued' ? '' : ` · ${g.status === 'running' ? t('chat.queue.writing') : g.status}`}</span>
+          <span class="muted small">{g.character_id !== null ? t('chat.queue.kind.cardReview') : (KIND[g.kind]?.() ?? g.kind)}{g.status === 'queued' ? '' : ` · ${g.status === 'running' ? t('chat.queue.writing') : g.status}`}</span>
           {#if g.progress}
             {const at = $derived(progressText(g.progress))}
             <span class="muted small">{at.place} {at.time ?? ''}</span>

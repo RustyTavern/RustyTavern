@@ -38,6 +38,9 @@ pub struct Enqueue {
     pub owner: String,
     /// What the queue shows for a job that is not a reply.
     pub label: String,
+    /// State only this kind of job needs (the `detail` column); null for
+    /// most.
+    pub detail: Value,
 }
 
 /// An owner names a feature of the server or an extension.
@@ -96,8 +99,8 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
     )?;
     conn.execute(
         "INSERT INTO generations (user_id, chat_id, message_id, swipe_index, connection_id, kind,
-            status, priority, position, request, prefix, created_at, owner, label)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            status, priority, position, request, prefix, created_at, owner, label, detail)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             user_id,
             e.chat_id,
@@ -111,7 +114,8 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
             prefix,
             now_secs(),
             e.owner,
-            e.label
+            e.label,
+            (!e.detail.is_null()).then(|| e.detail.to_string()),
         ],
     )?;
     let g = load(conn, conn.last_insert_rowid())?;

@@ -101,6 +101,10 @@ Install the app as in [android.md](android.md), "Install a test build", and add 
 - [ ] Double-clicking `rustytavern.exe` in Explorer opens the desktop window and no console window, and `data\logs\rustytavern.log` gains lines.
 - [ ] In PowerShell, `rustytavern.exe --help`, `--headless` and `user add name` print and prompt in that terminal.
 
+## Card review (0.3)
+
+- [ ] With your usual model, review three cards you know well (Characters, Edit, Review this card). The findings read as suggestions, not as "cannot be read", and at least one Accept button works.
+
 ## Extension sandbox (0.3)
 
 The spike in `spikes/extension-sandbox/` ran Chromium, WebKitGTK and Servo on Linux. These engines need a real machine. Each run takes about 3 minutes and needs Node; it starts its own test servers on free ports and stops only the window it opened. Pass when `results/<label>.json` has no `LEAK` row in the `worker` or `worker-data` modes (compare with `RESULTS.md`).

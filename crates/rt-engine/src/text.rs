@@ -54,6 +54,9 @@ pub struct TextJob {
     /// aside for a reply.
     #[serde(default)]
     pub background: bool,
+    /// State the feature keeps with the job, never from a client.
+    #[serde(skip)]
+    pub detail: Value,
 }
 
 /// What a text job asks, kept in its request under [`Asked::KEY`].
@@ -133,6 +136,7 @@ pub fn queue(
             revise: None,
             owner: owner.to_string(),
             label: label.to_string(),
+            detail: job.detail.clone(),
         },
     )
 }
