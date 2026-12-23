@@ -1,12 +1,13 @@
 # Built-in local model engine
 
-**Status: Proposed** (spike #485, 2026-12-22). No engine ships in 0.3.
+**Status: Approved** by the owner on 2026-12-23 (spike #485). No engine ships in 0.3. Two later spikes back this up: [own-rust-engine.md](own-rust-engine.md) and [engine-memory.md](engine-memory.md).
 
 ## Recommendation
 
 Run llama.cpp's own server (`llama-server`) as a **sidecar**: RustyTavern downloads a pinned build, starts it, and talks to it through the llama.cpp client it already has. Do not embed an engine in the binary.
 
 - Default package: **Vulkan** on Windows and Linux (about 30 MB, falls back to the CPU), Metal on Apple Silicon. CUDA is a later, optional download, if measurements justify it (#582).
+- The engine starts with `--cache-reuse`, which cuts the wait when a full chat drops its oldest messages (11.5 s to 0.24 s in [own-rust-engine.md](own-rust-engine.md)). Its effect on reply quality is unchecked, so it is compared on a real roleplay model before release (#577).
 - One supervisor process sits between the server and the engine, so the engine cannot outlive the server.
 - Android uses the same layer; only where the engine file comes from differs.
 
