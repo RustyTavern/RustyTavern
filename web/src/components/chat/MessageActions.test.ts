@@ -26,7 +26,7 @@ function setup(over: Partial<{ hasLore: boolean; loreShown: boolean; isLast: boo
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: on.writeText } });
   const row = {
     m: { id: 1, hidden, author_kind: hasLore ? 'character' : 'user', parts: [{ kind: 'text', content: 'Hello' }] },
-    chat: { setHidden: on.setHidden, branchFrom: on.branchFrom, duplicate: on.duplicate, deleteFrom: on.deleteFrom, summary: { open: false, summarize: on.summarize } },
+    chat: { shownText: () => 'Hello', setHidden: on.setHidden, branchFrom: on.branchFrom, duplicate: on.duplicate, deleteFrom: on.deleteFrom, summary: { open: false, summarize: on.summarize } },
     isLast,
     startEdit: on.startEdit,
     startSelect: on.startSelect,
