@@ -324,6 +324,18 @@ export const chat = {
     scenario: 'Scenario for the whole group',
     scenarioPlaceholder: "Leave empty to use each character's own scenario",
   },
+  greeting: {
+    title: 'How the chat opens',
+    every: 'Everyone greets',
+    member: 'One character greets',
+    written: 'My own greeting',
+    who: 'Who greets',
+    text: 'Group greeting {n}',
+    add: 'Add an alternate greeting',
+    remove: 'Remove group greeting {n}',
+    use: 'Use this opening',
+    useHint: 'Replaces the greetings in this chat.',
+  },
   tweaks: {
     title: 'Try in this tab',
     intro:

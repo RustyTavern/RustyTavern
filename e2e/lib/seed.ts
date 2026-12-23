@@ -13,6 +13,8 @@ export interface CardSpec {
   creator?: string;
   description?: string;
   firstMessage?: string;
+  /** V3 greetings that only group chats offer. */
+  groupGreetings?: string[];
   tags?: string[];
   /** Changes the picture: cards with different seeds have different images. */
   imageSeed?: number;
@@ -46,6 +48,7 @@ export function cardPng(spec: CardSpec): Buffer {
       first_mes: spec.firstMessage ?? `Hello, I am ${spec.name}.`,
       tags: spec.tags ?? ['synthetic'],
       creator: spec.creator ?? 'seed',
+      ...(spec.groupGreetings ? { group_only_greetings: spec.groupGreetings } : {}),
     },
   };
   // Noise, so the picture does not compress to nothing and two seeds never

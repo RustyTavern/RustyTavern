@@ -26,6 +26,8 @@ import type {
   MoveHead,
   Part,
   SendMessage,
+  GroupGreeting,
+  SetGroupGreeting,
   GenerationText,
   Generation,
   SwipeOp,
@@ -317,9 +319,12 @@ export class ChatState {
     else this.settings[key] = { value, rev };
   }
 
-  /** Saves one chat setting; `null` clears it back to the inherited value. */
-  async setSetting(key: string, value: unknown): Promise<void> {
-    const base_rev = this.settings[key]?.rev ?? 0;
+  /**
+   * Saves one chat setting; `null` clears it back to the inherited value.
+   * `base_rev` is the revision an edit started from, when that may be older
+   * than the one known now.
+   */
+  async setSetting(key: string, value: unknown, base_rev = this.settings[key]?.rev ?? 0): Promise<void> {
     const body: SetSettings = { op_id: newOpId(), changes: [{ scope: this.scope, key, value, base_rev }] };
     try {
       const r = await outbox.send<SetResult>('settings', { path: '/api/settings', body: { ...body }, label: 'Save chat setting' });
@@ -345,6 +350,34 @@ export class ChatState {
       if (e instanceof ApiError && e.code === 'conflict') await this.reload();
       throw e;
     }
+  }
+
+  /** How this group chat opens (GRP-05). */
+  get greeting(): GroupGreeting {
+    return (this.settings['group_greeting']?.value as GroupGreeting | undefined) ?? { mode: 'every' };
+  }
+
+  /** A group chat that holds nothing but its greetings, so it can still open another way. */
+  get onlyGreetings(): boolean {
+    return (
+      this.loaded &&
+      this.kind === 'group' &&
+      !this.hasMore &&
+      !this.gen &&
+      this.messages.every((m) => (m.extra as { group_greeting?: boolean } | undefined)?.group_greeting === true)
+    );
+  }
+
+  /** Opens the chat another way: the server replaces the greetings. */
+  async setGreeting(greeting: GroupGreeting): Promise<void> {
+    const body: SetGroupGreeting = { op_id: newOpId(), base_rev: this.rev, greeting };
+    try {
+      await http.post<Rev>(`/api/chats/${this.id}/greeting`, body);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict') await this.reload();
+      throw e;
+    }
+    await Promise.all([this.reload(), this.loadSettings()]);
   }
 
   /** Pins a member to a card version; `null` follows the character's newest version. */

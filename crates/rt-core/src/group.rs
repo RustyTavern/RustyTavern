@@ -20,6 +20,24 @@ pub enum TurnOrder {
     Manual,
 }
 
+/// The chat setting that says how a group chat opens (GRP-05).
+pub const GREETING_KEY: &str = "group_greeting";
+
+/// How a group chat opens. Alternate greetings become swipes in each case.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum GroupGreeting {
+    /// Every member greets, in list order.
+    #[default]
+    Every,
+    /// Only this member greets.
+    Member { character_id: i64 },
+    /// Text written for this group, told by the narrator. The first is
+    /// shown; the others are its alternates.
+    Written { texts: Vec<String> },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Member {
     pub character_id: i64,

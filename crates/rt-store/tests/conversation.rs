@@ -361,7 +361,7 @@ async fn group_with_a_leaver(w: &World) -> (i64, i64, i64, conv::MessageView, co
         .unwrap();
     let sera = w.character;
     let chat = w
-        .w(move |tx| groups::create_group_chat(tx, u, &[sera, bram], None))
+        .w(move |tx| groups::create_group_chat(tx, u, &[sera, bram], None, &Default::default()))
         .await
         .unwrap()
         .chat_id;
