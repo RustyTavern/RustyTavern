@@ -374,13 +374,18 @@ auto_finish: AutoFinish | null,
 /**
  * Catch-up jobs: how far the chunked run has come.
  */
-catch_up: SummaryCatchUp | null, };
+catch_up: SummaryCatchUp | null, 
+/**
+ * Where a running job stands at a service that queues it (the AI
+ * Horde), once the service has said so.
+ */
+progress: ServiceProgress | null, };
 
-export type GenerationOp = "queued" | "started" | "finished" | "moved" | "interrupted" | "draft";
+export type GenerationOp = "queued" | "started" | "finished" | "moved" | "interrupted" | "progress" | "draft";
 
 export type GenerationEvent = { op: GenerationOp, generation: Generation, };
 
-export type GenerationText = { id: number, chat_id: number, message_id: number | null, swipe_index: number | null, offset: number, text: string, };
+export type GenerationText = { id: number, chat_id: number, message_id: number | null, swipe_index: number | null, kind: PartKind, offset: number, text: string, };
 
 export type CancelGeneration = { op_id: string, };
 
@@ -562,6 +567,16 @@ tokens: number,
  * `sentence`, `length`, `stop`, `other`, `cancelled` or `error`.
  */
 finish: string, };
+
+export type ServiceProgress = { 
+/**
+ * Requests ahead of this one; 0 once it is being written.
+ */
+queue_position: number, 
+/**
+ * The service's estimate of the seconds left; 0 when it has none.
+ */
+wait_seconds: number, };
 
 export type CharacterEntry = { id: number, name: string, creator: string | null, 
 /**

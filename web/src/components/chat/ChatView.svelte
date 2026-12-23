@@ -7,7 +7,7 @@
   import type { GenerateKind, Message } from '../../lib/api/types';
   import { chatState, textOf } from '../../lib/chat/chat.svelte';
   import { execute, matchPersona, type CommandHost } from '../../lib/chat/commands';
-  import { queue } from '../../lib/chat/generation.svelte';
+  import { progressText, queue } from '../../lib/chat/generation.svelte';
   import type { Button } from '../../lib/chat/quickReplies';
   import { ChatQuickReplies } from '../../lib/chat/quickReplies.svelte';
   import { search } from '../../lib/chat/search.svelte';
@@ -420,7 +420,13 @@
               {/if}
             </div>
           {/each}
-          <TypingIndicator names={chat.typing} />
+          {#if gen?.progress}
+            {const at = $derived(progressText(gen.progress))}
+            <!-- Only the place is announced; the time changes too often. -->
+            <div class="queued muted"><span role="status">{at.place}</span> {at.time ?? ''}</div>
+          {:else}
+            <TypingIndicator names={chat.typing} />
+          {/if}
           {#if gen && gen.status === 'queued'}
             <div class="queued muted">
               {queue.ahead(gen) === 0 ? t('chat.view.starting') : t('chat.view.waiting', { count: queue.ahead(gen) })}
