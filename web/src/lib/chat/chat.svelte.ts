@@ -41,12 +41,20 @@ import { utf8Length } from './utf8';
 /** Messages per page. The chat opens with the newest page only. */
 export const PAGE = 40;
 
+/** A message shown before the server has it: just sent, waiting for the connection, or refused. */
 export interface PendingMessage {
   op_id: string;
   text: string;
   /** Hashes of attached images. */
   images?: string[];
-  failed?: string;
+  /** Who it is written as; the user when absent. */
+  send_as?: string;
+  /** A try failed, so it waits until the server can be reached. */
+  waiting?: boolean;
+  /** Why the server refused it. */
+  refused?: string;
+  /** In the outbox, so it goes when the outbox no longer has it. */
+  queued?: boolean;
 }
 
 export interface Conflict {
@@ -92,6 +100,12 @@ export class ChatState {
   failedGen = $state<ReplyJob | null>(null);
   /** This chat's summary and its panel (SUM-03). */
   readonly summary = new SummaryState(this);
+  /** Asks for a reply the way the open chat does, with its instruction bar. Null while no view shows this chat. */
+  askReply: (() => Promise<void>) | null = null;
+  /** The reply request the last delivered message led to. */
+  replyAsked: Promise<void> = Promise.resolve();
+  /** Pending messages whose stored copy is already on screen. */
+  private shown = new Set<string>();
   private loaded = false;
   private reloadTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -214,10 +228,18 @@ export class ChatState {
    * the same text gives way; the POST answer then finds nothing left to remove.
    */
   private settlePending(m: Message): void {
-    if (m.author_kind !== 'user') return;
     const text = textOf(m);
-    const i = this.pending.findIndex((p) => !p.failed && p.text === text);
-    if (i >= 0) this.pending.splice(i, 1);
+    const i = this.pending.findIndex(
+      (p) => p.refused === undefined && p.text === text && (p.send_as ?? 'user') === m.author_kind && !this.untried(p.op_id),
+    );
+    if (i < 0) return;
+    this.shown.add(this.pending[i]!.op_id);
+    this.pending.splice(i, 1);
+  }
+
+  /** Never sent, so a stored message with the same text came from another device. */
+  private untried(op_id: string): boolean {
+    return outbox.queue.items.find((x) => x.op_id === op_id)?.tries === 0;
   }
 
   private scheduleReload(): void {
@@ -402,44 +424,49 @@ export class ChatState {
     const body: SendMessage = typeof who === 'number' ? { op_id: newOpId(), text, send_as: 'character', character_id: who } : { op_id: newOpId(), text, send_as: who };
     if (images.length) body.images = images;
     return outbox
-      .send<Changed>(this.lane, { path: `/api/chats/${this.id}/messages`, body: { ...body }, label: 'Send message' })
+      .send<Changed>(this.lane, { path: `/api/chats/${this.id}/messages`, body: { ...body }, label: 'Send message', chat_title: this.title })
       .then((c) => this.applyChanged(c));
   }
 
   // ---- operations ---------------------------------------------------------
 
-  /** Sends a message. It shows at once as pending and survives a reload. Resolves true once stored. */
-  send(text: string, images: string[] = []): Promise<boolean> {
+  /**
+   * Sends a message. It shows at once as pending and is kept on this device
+   * until the server has it (SYS-07). With `reply`, a reply is asked for once
+   * it and everything typed after it is stored. Resolves true once stored,
+   * false when it was refused or removed.
+   */
+  send(text: string, images: string[] = [], reply = false): Promise<boolean> {
     const op_id = newOpId();
     const body: SendMessage = images.length ? { op_id, text, images } : { op_id, text };
     this.pending.push({ op_id, text, images });
     return outbox
-      .send<Changed>(this.lane, { path: `/api/chats/${this.id}/messages`, body: { ...body }, label: 'Send message' })
+      .send<Changed>(this.lane, { path: `/api/chats/${this.id}/messages`, body: { ...body }, label: 'Send message', reply, chat_title: this.title })
       .then((c) => {
         this.pending = this.pending.filter((p) => p.op_id !== op_id);
         this.applyChanged(c);
         return true;
       })
-      .catch((e: unknown) => {
-        const p = this.pending.find((x) => x.op_id === op_id);
-        if (p) p.failed = e instanceof Error ? e.message : 'Not sent.';
+      .catch(() => {
+        this.syncPending();
         return false;
       });
   }
 
-  dropPending(op_id: string): void {
-    outbox.discard(op_id);
-    this.pending = this.pending.filter((p) => p.op_id !== op_id);
+  /** Makes the pending messages match the outbox, which also has those from before a reload. */
+  syncPending(): void {
+    const queued = outbox
+      .messages()
+      .filter((m) => m.chat_id === this.id && (m.refused !== undefined || !this.shown.has(m.op_id)))
+      .map((m) => ({ ...m, queued: true }));
+    const have = new Set(queued.map((m) => m.op_id));
+    if (!queued.length && !this.pending.length) return;
+    this.pending = [...queued, ...this.pending.filter((p) => !p.queued && !have.has(p.op_id))];
   }
 
-  /** Puts pending ops that were queued before a reload back on screen. */
-  restorePending(): void {
-    for (const p of outbox.queue.items) {
-      if (p.lane !== this.lane || !p.body.path.endsWith('/messages')) continue;
-      if (this.pending.some((x) => x.op_id === p.op_id)) continue;
-      const images = p.body.body.images;
-      this.pending.push({ op_id: p.op_id, text: String(p.body.body.text ?? ''), images: Array.isArray(images) ? images.map(String) : [] });
-    }
+  /** The server stored a message that was queued before this page loaded. */
+  delivered(c: Changed): void {
+    if (this.loaded) this.applyChanged(c);
   }
 
   async edit(m: Message, text: string): Promise<boolean> {
@@ -650,6 +677,11 @@ const open = new Map<number, ChatState>();
 export function chatsWithCharacter(characterId: number): ChatState[] {
   return [...open.values()].filter((c) => c.members.some((m) => m.character_id === characterId));
 }
+
+// Queued messages show in every open chat they belong to, whichever page typed them.
+outbox.onChange(() => {
+  for (const c of open.values()) c.syncPending();
+});
 
 /** The one state object per chat in this page, shared by every view of it. */
 export function chatState(id: number): ChatState {

@@ -4,7 +4,7 @@
 
 export type Scope = string;
 
-export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "extension_refused" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "storage_full" | "unavailable";
+export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "copy_code_invalid" | "copy_unreachable" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "extension_refused" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "storage_full" | "unavailable";
 
 export type Outcome = "not_applied" | "may_have_run";
 
@@ -22,6 +22,34 @@ message: string, outcome: Outcome, current_rev?: number, current?: unknown, deta
 export type Login = { handle: string, password: string, };
 
 export type Me = { id: number, handle: string, admin: boolean, };
+
+export type CharacterPlace = { character_id: number, 
+/**
+ * The revision of the character's collections, apart from the card's.
+ */
+place_rev: number, collection_ids: Array<number>, };
+
+export type CharacterShelves = { collections: Array<Shelf>, places: Array<CharacterPlace>, };
+
+export type CharacterAt = { id: number, 
+/**
+ * The character's `place_rev`.
+ */
+base_rev: number, };
+
+export type CollectCharacters = { op_id: string, characters: Array<CharacterAt>, collection_id: number, 
+/**
+ * `false` takes them out of the collection.
+ */
+add: boolean, };
+
+export type CharacterPlaces = { places: Array<CharacterPlace>, };
+
+export type CharacterNote = { text: string, rev: number, };
+
+export type SetCharacterNote = { op_id: string, base_rev: number, text: string, };
+
+export type CharacterNoteEvent = { character_id: number, rev: number, };
 
 export type Shelf = { id: number, name: string, rev: number, };
 
@@ -376,6 +404,60 @@ kind?: BackendKind, };
 
 export type Typing = { name: string, active: boolean, };
 
+export type CopyPick = { characters: Array<number>, chats: Array<number>, 
+/**
+ * Also every chat the picked characters are in.
+ */
+character_chats: boolean, };
+
+export type CopySize = { characters: number, chats: number, messages: number, images: number, lorebooks: number, personas: number, presets: number, 
+/**
+ * Close, not exact.
+ */
+bytes: number, };
+
+export type CopyOffer = { id: string, code: string, 
+/**
+ * Seconds.
+ */
+expires_in: number, reach: Reach, size: CopySize, };
+
+export type CheckCopy = { link: string, };
+
+export type CopyFound = { origin: string, size: CopySize, };
+
+export type ReceiveCopy = { op_id: string, link: string, };
+
+export type CopyPhase = "downloading" | "reading" | "saving" | "done" | "failed" | "stopped";
+
+export type CopyReport = { characters: number, 
+/**
+ * New card versions of characters already here.
+ */
+versions: number, chats: number, messages: number, 
+/**
+ * Chats already here that got new messages.
+ */
+extended: number, lorebooks: number, personas: number, presets: number, tags: number, 
+/**
+ * Characters and chats that were already here.
+ */
+existing: number, 
+/**
+ * Records already here that differ in the copy; they stay as they are.
+ */
+different: number, 
+/**
+ * Characters and chats that are in the trash here, and stay there.
+ */
+in_trash: number, missing_images: number, };
+
+export type CopyStatus = { op_id: string, phase: CopyPhase, 
+/**
+ * Bytes downloaded.
+ */
+received: number, total: number | null, report: CopyReport | null, error: ApiErrorBody | null, };
+
 export type ApproveEndpoint = { op_id: string, url: string, all_users: boolean, };
 
 export type RevokeEndpoint = { op_id: string, origin: string, all_users: boolean, };
@@ -635,6 +717,10 @@ label: string,
  * Text jobs: when the result was used, in unix seconds.
  */
 used_at: number | null, 
+/**
+ * The character a card review is about.
+ */
+character_id: number | null, 
 /**
  * Where a running job stands at a service that queues it (the AI
  * Horde), once the service has said so.
@@ -981,6 +1067,54 @@ export type UpdateTag = { op_id: string, base_rev: number, name?: string, folder
 
 export type AssignTag = { op_id: string, tag_id: number, character_ids: Array<number>, add: boolean, };
 
+export type StartCardReview = { op_id: string, base_rev: number, fields: Record<string, unknown>, };
+
+export type FindingKind = "contradiction" | "missing" | "problem";
+
+export type FindingState = "open" | "accepted" | "dismissed";
+
+export type CardFinding = { index: number, kind: FindingKind, problem: string, 
+/**
+ * The field the suggestion changes.
+ */
+field: string | null, 
+/**
+ * The words to replace; empty to fill an empty field.
+ */
+find: string, 
+/**
+ * What to put there; empty removes the words, null is advice only.
+ */
+replace: string | null, state: FindingState, 
+/**
+ * Accepting it would change the card as saved now.
+ */
+applies: boolean, };
+
+export type CardReview = { generation: Generation, 
+/**
+ * Empty until the job has ended.
+ */
+findings: Array<CardFinding>, 
+/**
+ * Expected fields that were empty in the text reviewed.
+ */
+missing: Array<string>, 
+/**
+ * The model's answer could be read. True while it is being written.
+ */
+readable: boolean, };
+
+export type CardReviewState = { 
+/**
+ * Null when there is none, or the user is done with it.
+ */
+review: CardReview | null, };
+
+export type AcceptFinding = { op_id: string, base_rev: number, generation_id: number, index: number, };
+
+export type DismissFinding = { op_id: string, generation_id: number, index: number, };
+
 export type Entry = { value: unknown, rev: number, };
 
 export type ScopeView = { scope: string, entries: { [key in string]: Entry }, };
@@ -1235,13 +1369,13 @@ used: Array<string>,
  */
 ignored: Array<string>, };
 
-export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "lore_entry" | "persona" | "preset" | "connection" | "extension_data" | "chat_folder" | "chat_collection";
+export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "lore_entry" | "persona" | "preset" | "connection" | "extension_data" | "chat_folder" | "chat_collection" | "character_collection";
 
 export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };
 
 export type TrashTarget = { op_id: string, kind: TrashKind, id: number, base_rev?: number, };
 
-export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" } | { "kind": "appearance" } | { "kind": "extensions" } | { "kind": "extension", extension: string, panel: string, };
+export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "creator", name: string, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" } | { "kind": "copy" } | { "kind": "appearance" } | { "kind": "extensions" } | { "kind": "extension", extension: string, panel: string, };
 
 export type Pane = "main" | "side";
 

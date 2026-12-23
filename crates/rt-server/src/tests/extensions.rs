@@ -282,13 +282,25 @@ async fn an_update_that_needs_more_is_off_until_agreed() {
     refused(&h, get("/api/ext/memory/state", None)).await;
 
     // Agreeing to what was on screen before the update is not enough.
-    let stale = enabled("memory", "op-update-1", true, &old["needs"], &new["user_rev"]);
+    let stale = enabled(
+        "memory",
+        "op-update-1",
+        true,
+        &old["needs"],
+        &new["user_rev"],
+    );
     let (s, _, j) = send(&h.app, stale).await;
     assert_eq!((s, &j["error"]), (StatusCode::CONFLICT, &json!("conflict")));
     let old_rev = enabled("memory", "op-update-2", true, &new["needs"], &json!(0));
     let (s, _, _) = send(&h.app, old_rev).await;
     assert_eq!(s, StatusCode::CONFLICT);
-    let good = enabled("memory", "op-update-3", true, &new["needs"], &new["user_rev"]);
+    let good = enabled(
+        "memory",
+        "op-update-3",
+        true,
+        &new["needs"],
+        &new["user_rev"],
+    );
     assert_eq!(ok(&h, good).await["allowed"], true);
 
     // An update that needs less goes on without asking.

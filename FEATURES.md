@@ -310,6 +310,7 @@ TauriTavern keeps SillyTavern's frontend on a Rust backend. These ideas came fro
 | UI-16 | Shared `rt-client` crate (API types, op queue, events, settings, view models) used by every UI shell | P1 | M1 | OWN spike |
 | UI-17 | Split view: two panes on wide screens, any tab docked beside another; Settings pages open beside the current tab (#412) | P1 | M2 | OWN request |
 | OPS-13 | SillyTavern support as a bundled module behind one `Interop` interface, on by default, switchable off; RisuAI and Agnai use the same interface (#413) | P1 | M2 | OWN request |
+| OPS-14 | Copy chosen characters and chats to another RustyTavern server, such as a phone, as a file or straight over the network (#545); pushing changes back and staying in sync come later | P1 | v0.3.0 | OWN request |
 
 ## 17. Extension candidates
 

@@ -32,6 +32,7 @@
     cleanup: 'shell.page.cleanup',
     admin: 'shell.page.admin',
     devices: 'shell.page.devices',
+    copy: 'shell.page.copy',
     appearance: 'shell.page.appearance',
     extensions: 'shell.page.extensions',
   };
@@ -40,6 +41,7 @@
     if (tab.kind === 'chat') return app.chatTitle(tab.id);
     if (tab.kind === 'character') return library.byId(tab.id)?.name ?? t('shell.page.character');
     if (tab.kind === 'extension') return registry.panel(tab.extension, tab.panel)?.title ?? tab.extension;
+    if (tab.kind === 'creator') return tab.name;
     const key = PAGE_TITLES[tab.kind];
     return key ? t(key) : tab.kind;
   }

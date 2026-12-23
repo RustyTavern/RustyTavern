@@ -8,12 +8,14 @@ pub mod archive;
 pub mod auth;
 pub mod books;
 pub mod card_folder;
+pub mod character_shelves;
 pub mod characters;
 pub mod chat_connection;
 pub mod chat_shelves;
 pub mod chats;
 pub mod cleanup;
 pub mod connections;
+pub mod copy;
 pub mod devices;
 pub mod drop;
 pub mod embed;
@@ -33,6 +35,7 @@ pub mod jsonl;
 pub mod logging;
 pub mod net;
 pub mod openapi;
+pub mod review;
 pub mod safemode;
 pub mod scripts;
 pub mod search;
@@ -84,6 +87,8 @@ pub struct AppState {
     pub card_folder: std::sync::Arc<card_folder::Problems>,
     /// Wakes the PNG folder writer when someone starts it.
     pub card_folder_wake: std::sync::Arc<tokio::sync::Notify>,
+    /// Copies offered to other servers, and the ones coming in.
+    pub copies: std::sync::Arc<copy::Copies>,
     /// Whether this start is in safe mode (SYS-11).
     pub safe: safemode::SafeMode,
     /// The address the server is bound to, for telling a phone where to
@@ -109,6 +114,7 @@ impl AppState {
             embedder: std::sync::Arc::new(embed::Embedder::from_env()),
             card_folder: Default::default(),
             card_folder_wake: Default::default(),
+            copies: Default::default(),
             safe: Default::default(),
             listen: None,
             window: Default::default(),
@@ -119,13 +125,15 @@ impl AppState {
 /// How long events stay in the sync log. A device offline longer than this
 /// reloads in full when it comes back.
 pub const EVENT_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
-/// How long an `op_id` is remembered. Retries happen within minutes.
-pub const OP_RETENTION_SECS: i64 = 24 * 60 * 60;
+/// How long an `op_id` is remembered. A phone can lose the answer to a send,
+/// lie in a drawer for days and then retry, and must not store it twice.
+pub const OP_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
 
 /// Hourly upkeep: a rotating snapshot if user data changed, then cleanup of
 /// the sync log, op records, expired job state and expired trash. The first
 /// pass runs an hour after start, so restarting never copies the database.
 pub fn spawn_maintenance(state: AppState) -> tokio::task::JoinHandle<()> {
+    copy::clear_leftovers(state.store.data_dir());
     tokio::spawn(async move {
         let hour = Duration::from_secs(60 * 60);
         let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + hour, hour);
@@ -192,10 +200,12 @@ pub fn router(state: AppState) -> Router {
         .merge(card_folder::routes())
         .merge(characters::routes())
         .merge(chat_connection::routes())
+        .merge(character_shelves::routes())
         .merge(chat_shelves::routes())
         .merge(chats::routes())
         .merge(cleanup::routes())
         .merge(connections::routes())
+        .merge(copy::routes())
         .merge(devices::routes())
         .merge(events::routes())
         .merge(export::routes())
@@ -209,6 +219,7 @@ pub fn router(state: AppState) -> Router {
         .merge(jsonl::routes())
         .merge(net::routes())
         .merge(openapi::routes())
+        .merge(review::routes())
         .merge(safemode::routes())
         .merge(scripts::routes())
         .merge(search::routes())
@@ -234,6 +245,7 @@ pub fn router(state: AppState) -> Router {
         .merge(ext_install::frame_route())
         .merge(api)
         .merge(inbox_api)
+        .merge(copy::code_routes())
         .fallback(web::serve)
         .layer(middleware::from_fn(security_headers))
         .layer(middleware::from_fn(access_log::log))

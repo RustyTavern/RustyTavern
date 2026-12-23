@@ -35,6 +35,11 @@ pub enum ErrorCode {
     CardTooLarge,
     /// Someone else changed the record first. `what`.
     Conflict,
+    /// No copy is offered under this code: mistyped, stopped or too old.
+    CopyCodeInvalid,
+    /// The other RustyTavern server did not answer as one. `origin`,
+    /// `reason`.
+    CopyUnreachable,
     Csrf,
     /// The built-in embedding model could not be loaded. `reason`;
     /// `variant` `find_by_example` when finding tags by example.
@@ -105,6 +110,8 @@ impl ErrorCode {
         ErrorCode::BadLogin,
         ErrorCode::CardTooLarge,
         ErrorCode::Conflict,
+        ErrorCode::CopyCodeInvalid,
+        ErrorCode::CopyUnreachable,
         ErrorCode::Csrf,
         ErrorCode::EmbedderUnavailable,
         ErrorCode::EndpointForbidden,
@@ -148,6 +155,8 @@ impl ErrorCode {
             ErrorCode::BadLogin => "bad_login",
             ErrorCode::CardTooLarge => "card_too_large",
             ErrorCode::Conflict => "conflict",
+            ErrorCode::CopyCodeInvalid => "copy_code_invalid",
+            ErrorCode::CopyUnreachable => "copy_unreachable",
             ErrorCode::Csrf => "csrf",
             ErrorCode::EmbedderUnavailable => "embedder_unavailable",
             ErrorCode::EndpointForbidden => "endpoint_forbidden",

@@ -1,17 +1,23 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- The character library (LIB-03): the whole index is loaded once and
      filtered here, and only the rows on screen are drawn, so thousands of
-     cards stay quick. Avatars are 384 px thumbnails, never originals. -->
+     cards stay quick. -->
 <script lang="ts">
   import Select from '../ui/Select.svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { askConfirm, askText } from '../../lib/ui/dialog.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import type { CharacterEntry, TagInfo } from '../../lib/api/types';
-  import { apply, chunk, emptyFilter, tagCounts, type Filter, type SortKey } from '../../lib/library/filter';
-  import { avatarUrl, library } from '../../lib/library/library.svelte';
+  import { apply, emptyFilter, tagCounts, type Filter, type SortKey } from '../../lib/library/filter';
+  import { library } from '../../lib/library/library.svelte';
   import { RandomPool, type RandomMode } from '../../lib/library/random';
-  import VirtualList from '../ui/VirtualList.svelte';
+  import { membersOf } from '../../lib/library/shelves';
+  import CharacterBulkBar from '../library/CharacterBulkBar.svelte';
+  import CharacterGrid from '../library/CharacterGrid.svelte';
+  import CollectionsDialog from '../library/CollectionsDialog.svelte';
+  import IconButton from '../ui/IconButton.svelte';
+  import ViewToggle from '../library/ViewToggle.svelte';
   import CharacterCard from './CharacterCard.svelte';
 
   let { active = true }: { active?: boolean } = $props();
@@ -40,23 +46,7 @@
 
   let filter = $state<Filter>(restore());
   let allTags = $state(false);
-  let width = $state(0);
 
-  // Rows just outside the drawn range are fetched early so a fast flick on a
-  // phone lands on pictures already in the cache instead of blank tiles.
-  const prefetched = new Set<string>();
-  const PREFETCH_ROWS = 8;
-  function prefetch(start: number, end: number): void {
-    const from = Math.max(0, start - PREFETCH_ROWS);
-    for (const r of rows.slice(from, end + PREFETCH_ROWS)) {
-      for (const c of r) {
-        const url = avatarUrl(c.image, 'list');
-        if (!url || prefetched.has(url)) continue;
-        prefetched.add(url);
-        new Image().src = url;
-      }
-    }
-  }
   let open = $state<CharacterEntry | null>(null);
 
   $effect(() => {
@@ -67,7 +57,10 @@
     if (active) library.ensure().catch(() => undefined);
   });
 
-  const shown = $derived(apply(library.characters, filter));
+  // A collection deleted since, here or elsewhere, no longer filters.
+  const collection = $derived(library.collections.find((c) => c.id === filter.collection));
+  const members = $derived(collection && membersOf(library.places, collection.id));
+  const shown = $derived(apply(library.characters, filter, members));
   const counts = $derived(tagCounts(library.characters));
   const tagById = $derived(new Map(library.tags.map((t) => [t.id, t])));
   const tagList = $derived(
@@ -85,8 +78,24 @@
     }
     return top;
   });
-  const columns = $derived(Math.max(2, Math.floor((width - 16) / 168)));
-  const rows = $derived(chunk(shown, columns));
+
+  let managing = $state(false);
+  let selecting = $state(false);
+  const picked = new SvelteSet<number>();
+  // One trashed since is no longer picked; one only filtered out still is.
+  const pickedIds = $derived(library.characters.filter((c) => picked.has(c.id)).map((c) => c.id));
+  const allPicked = $derived(shown.length > 0 && shown.every((c) => picked.has(c.id)));
+
+  function stopSelecting() {
+    selecting = false;
+    picked.clear();
+  }
+
+  function pickAll() {
+    const add = !allPicked;
+    for (const c of shown) if (add) picked.add(c.id);
+    else picked.delete(c.id);
+  }
 
   // A chip cycles: show only these, then hide these, then off.
   function toggleTag(t: TagInfo) {
@@ -224,14 +233,6 @@
     }
   }
 
-  async function star(c: CharacterEntry) {
-    try {
-      await library.setFavorite(c, !c.favorite);
-    } catch (e) {
-      app.toast(errText(e), 'error');
-    }
-  }
-
   const SORTS = [
     { value: 'name', label: 'library.page.sort.name' },
     { value: 'last_chat', label: 'library.page.sort.lastChat' },
@@ -242,7 +243,6 @@
 
 <div
   class={['lib', { dragging }]}
-  bind:clientWidth={width}
   role="region"
   aria-label={t('library.page.label')}
   ondragover={(e) => {
@@ -273,6 +273,17 @@
         onchange={(v) => (randomMode = v as RandomMode)}
       />
     </span>
+    {#if library.collections.length}
+      <Select
+        value={collection ? String(collection.id) : ''}
+        label={t('collections.show')}
+        options={[{ value: '', label: t('collections.all') }, ...library.collections.map((c) => ({ value: String(c.id), label: c.name }))]}
+        onchange={(v) => (filter.collection = v ? Number(v) : null)}
+      />
+    {/if}
+    <IconButton icon="folder" label={t('collections.title')} onclick={() => (managing = true)} />
+    <IconButton icon="select" label={t('collections.select')} pressed={selecting} onclick={() => (selecting ? stopSelecting() : (selecting = true))} />
+    <ViewToggle />
     <button onclick={newCharacter}>{t('library.page.new')}</button>
     <button onclick={() => app.open({ kind: 'inbox' })} title={t('library.page.inboxHint')}>{t('library.page.inbox')}</button>
     <button onclick={() => app.open({ kind: 'link_library' })} title={t('library.page.linkSourcesHint')}>{t('library.page.linkSources')}</button>
@@ -355,9 +366,13 @@
   <div class="count muted">
     {#if library.loaded}
       {shown.length === library.characters.length ? t('library.page.count', { count: shown.length }) : t('library.page.countFiltered', { shown: shown.length, total: library.characters.length })}
-      {#if filter.q || filter.tags.length || filter.notTags?.length || filter.favorites}<button class="link" onclick={clear}>{t('library.page.clearFilters')}</button>{/if}
+      {#if filter.q || filter.tags.length || filter.notTags?.length || filter.favorites || collection}<button class="link" onclick={clear}>{t('library.page.clearFilters')}</button>{/if}
     {/if}
   </div>
+
+  {#if selecting}
+    <CharacterBulkBar ids={pickedIds} {collection} all={allPicked} onall={pickAll} ondone={stopSelecting} />
+  {/if}
 
   <div class="grid">
     {#if library.error && !library.loaded}
@@ -366,33 +381,22 @@
       <p class="muted pad">{t('library.page.loading')}</p>
     {:else if shown.length === 0}
       <p class="muted pad">
-        {library.characters.length ? t('library.page.noMatch') : t('library.page.empty')}
+        {!library.characters.length ? t('library.page.empty') : collection && !members?.size ? t('collections.empty', { name: collection.name }) : t('library.page.noMatch')}
       </p>
     {:else}
-      <VirtualList items={rows} key={(r) => r.map((c) => c.id).join(',')} estimate={252} overscan={1200} {active} bottom={false} onrange={prefetch}>
-        {#snippet row(r)}
-          <div class="row" style:grid-template-columns="repeat({columns}, 1fr)">
-            {#each r as c (c.id)}
-              <div class="tile">
-                <button class="open" onclick={() => (open = c)} aria-label={t('library.page.open', { name: c.name })}>
-                  {#if avatarUrl(c.image, 'list')}
-                    <img src={avatarUrl(c.image, 'list')} alt="" decoding="async" />
-                  {:else}
-                    <span class="ph" aria-hidden="true">{c.name.slice(0, 1)}</span>
-                  {/if}
-                  <span class="name">{c.name}</span>
-                  {#if library.updates.has(c.id)}<span class="upd" title={t('library.page.updateHint')}>{t('library.page.update')}</span>{/if}
-                  <span class="meta muted">{t('library.page.chats', { count: c.chats })}</span>
-                </button>
-                <button class={{ star: true, on: c.favorite }} aria-label={c.favorite ? t('library.page.unfavoriteName', { name: c.name }) : t('library.page.favoriteName', { name: c.name })} aria-pressed={c.favorite} onclick={() => star(c)}>★</button>
-              </div>
-            {/each}
-          </div>
-        {/snippet}
-      </VirtualList>
+      <CharacterGrid
+        characters={shown}
+        {active}
+        picked={selecting ? picked : undefined}
+        onopen={(c) => (open = c)}
+      />
     {/if}
   </div>
 </div>
+
+{#if managing}
+  <CollectionsDialog onclose={() => (managing = false)} />
+{/if}
 
 {#if open}
   {#key open.id}
@@ -400,14 +404,12 @@
       character={open}
       {tagById}
       onclose={() => ((open = null), (randomPick = false))}
-      onstar={() => open && star(open)}
       onanother={randomPick ? pickRandom : undefined}
     />
   {/key}
 {/if}
 
 <style>
-  .upd { position: absolute; top: 6px; left: 6px; font-size: var(--text-xs); padding: 1px 6px; border-radius: var(--radius-pill); background: var(--accent); color: var(--bg); }
   .url { display: flex; gap: 6px; }
   .url textarea { flex: 1; min-width: 0; resize: vertical; field-sizing: content; max-height: 40vh; }
   .url button { align-self: flex-start; }
@@ -433,13 +435,4 @@
   .count { padding: 0 10px 6px; font-size: var(--text-sm); flex: none; }
   .grid { flex: 1; min-height: 0; position: relative; }
   .pad { padding: 16px; }
-  .row { display: grid; gap: 8px; padding: 4px 8px; }
-  .tile { position: relative; }
-  .open { display: grid; gap: 2px; width: 100%; padding: 0; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; text-align: left; }
-  .open img, .ph { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; display: block; background: var(--bg-2); max-height: 200px; }
-  .ph { display: grid; place-items: center; font-size: var(--text-display); font-weight: 600; color: var(--muted); }
-  .name { padding: 4px 8px 0; font-weight: 600; font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .meta { padding: 0 8px 6px; font-size: var(--text-xs); }
-  .star { position: absolute; top: 6px; right: 6px; border-radius: 50%; width: 30px; height: 30px; padding: 0; background: var(--scrim); border: none; color: var(--on-scrim); font-size: var(--text-xl); }
-  .star.on { color: var(--star); }
 </style>

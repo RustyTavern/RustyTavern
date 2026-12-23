@@ -21,6 +21,7 @@ pub enum TrashKind {
     ExtensionData,
     ChatFolder,
     ChatCollection,
+    CharacterCollection,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

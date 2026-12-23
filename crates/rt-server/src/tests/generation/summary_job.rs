@@ -377,6 +377,7 @@ async fn restart_marks_a_running_summary_interrupted_with_its_partial_draft() {
                     revise: None,
                     owner: "core:summary".into(),
                     label: String::new(),
+                    detail: serde_json::Value::Null,
                 },
             )?;
             gens::start(tx, g.id, None, None)?;
