@@ -43,7 +43,7 @@ pub fn routes() -> axum::Router<AppState> {
 
 type CurrentUserExt = axum::Extension<CurrentUser>;
 
-fn admin_only(user: &User) -> ApiResult<()> {
+pub(crate) fn admin_only(user: &User) -> ApiResult<()> {
     if user.role == Role::Admin {
         return Ok(());
     }
@@ -56,7 +56,7 @@ fn admin_only(user: &User) -> ApiResult<()> {
 }
 
 /// Runs a change that every user's clients hear about.
-async fn change<T, F>(
+pub(crate) async fn change<T, F>(
     state: &AppState,
     uid: i64,
     headers: &HeaderMap,
@@ -271,7 +271,7 @@ pub struct FrameQuery {
 /// that is not exactly an origin, which must not reach the header. An IPv6
 /// address cannot be written in a policy; the frame then takes any parent,
 /// which gives nothing away because it holds nothing.
-fn frame_ancestors(app: &str) -> Option<String> {
+pub(crate) fn frame_ancestors(app: &str) -> Option<String> {
     let url = url::Url::parse(app).ok()?;
     if !matches!(url.scheme(), "http" | "https") || url.origin().ascii_serialization() != app {
         return None;

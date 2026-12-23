@@ -2446,6 +2446,7 @@ mod knowledge;
 mod locks;
 mod mcp;
 mod revise;
+mod st_extensions;
 mod summary;
 mod summary_auto;
 mod summary_catch_up;

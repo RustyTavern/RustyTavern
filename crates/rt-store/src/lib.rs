@@ -47,6 +47,7 @@ pub mod settings;
 pub mod settings_snapshots;
 pub mod skills;
 pub mod sources;
+pub mod st_data;
 pub mod sync;
 pub mod tag_adapters;
 pub mod tag_rules;

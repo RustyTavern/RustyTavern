@@ -88,7 +88,9 @@ pub async fn serve(
         Some((n, a)) => (*n, a),
         // A missing hashed asset is a real 404; anything else is a route
         // inside the app.
-        None if rel.starts_with("assets/") => return StatusCode::NOT_FOUND.into_response(),
+        None if rel.starts_with("assets/") || rel.starts_with("st/") => {
+            return StatusCode::NOT_FOUND.into_response();
+        }
         None => match map.get_key_value("index.html") {
             Some((n, a)) => (*n, a),
             None => return StatusCode::NOT_FOUND.into_response(),
@@ -98,6 +100,16 @@ pub async fn serve(
     if name == "index.html" {
         state.safe.page_served();
     }
+    respond(name, asset, &method, &headers)
+}
+
+/// One file of the web client's build, for another route.
+pub fn asset(path: &str, headers: &HeaderMap) -> Option<Response> {
+    let (name, asset) = assets().get_key_value(path)?;
+    Some(respond(name, asset, &Method::GET, headers))
+}
+
+fn respond(name: &str, asset: &Asset, method: &Method, headers: &HeaderMap) -> Response {
     let cache = if name.starts_with("assets/") {
         "public, max-age=31536000, immutable"
     } else {
@@ -108,7 +120,7 @@ pub async fn serve(
         .is_some_and(|v| v == asset.etag);
     let mut res = if fresh {
         StatusCode::NOT_MODIFIED.into_response()
-    } else if method == Method::HEAD {
+    } else if *method == Method::HEAD {
         Response::new(Body::empty())
     } else {
         Response::new(Body::from(asset.bytes))

@@ -650,6 +650,7 @@ fn extensions_parse() {
         missing: vec!["storage".into()],
         user_rev: 4,
         allowed: false,
+        st_key: Some("dice".into()),
     };
     let client: api::Extension = round_trip(&server);
     assert_eq!(client.missing, ["storage"]);
