@@ -61,12 +61,20 @@ pub async fn target(
     key: Option<String>,
 ) -> ApiResult<Target> {
     let g = guard(state, user, raw).await?;
-    if key.is_some() && g.url.scheme() == "http" && !is_local(&g.url) {
+    if key.is_some() {
+        check_key_is_safe(&g.url)?;
+    }
+    Ok(Target::new(g.client, &g.url, key))
+}
+
+/// Refuses to send a key where others on the way could read it.
+pub(crate) fn check_key_is_safe(url: &url::Url) -> ApiResult<()> {
+    if url.scheme() == "http" && !is_local(url) {
         return Err(ApiError::bad_request(
             "An API key would be sent unencrypted over http to another machine. Use an https address.",
         ));
     }
-    Ok(Target::new(g.client, &g.url, key))
+    Ok(())
 }
 
 fn is_local(u: &url::Url) -> bool {

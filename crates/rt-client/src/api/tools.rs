@@ -28,6 +28,8 @@ pub struct Tool {
     /// What the model is told it does.
     pub description: String,
     pub permission: ToolPermission,
+    /// The MCP server it belongs to.
+    pub server: Option<i64>,
 }
 
 /// `POST /api/tools/calls/{step}/answer`: whether a call may run. Answers

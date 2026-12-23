@@ -60,7 +60,26 @@ pub trait Tool: Send + Sync {
     fn spec(&self) -> ToolSpec;
     /// The name people read.
     fn label(&self) -> String;
+    /// The MCP server it belongs to.
+    fn server(&self) -> Option<i64> {
+        None
+    }
+    /// A permission the user does not set as `tool.<name>`, because the tool
+    /// is there or not by other means. It is not on the list of tools.
+    fn fixed(&self) -> Option<Permission> {
+        None
+    }
     fn call(&self, caller: Caller, arguments: Map<String, Value>) -> BoxFuture<'static, Outcome>;
+}
+
+/// Tools that differ by account, such as those of its MCP servers. Asked
+/// again for every round of a reply.
+pub trait Source: Send + Sync {
+    fn tools<'a>(
+        &'a self,
+        store: &'a Store,
+        user_id: i64,
+    ) -> BoxFuture<'a, rt_store::Result<Vec<Arc<dyn Tool>>>>;
 }
 
 /// A tool and what the user lets it do.
@@ -70,12 +89,15 @@ pub struct Listed {
     pub label: String,
     pub description: String,
     pub permission: Permission,
+    /// The MCP server it belongs to.
+    pub server: Option<i64>,
 }
 
 /// Every tool this server has.
 #[derive(Clone)]
 pub struct Toolbox {
     tools: Vec<Arc<dyn Tool>>,
+    sources: Vec<Arc<dyn Source>>,
 }
 
 impl Default for Toolbox {
@@ -87,7 +109,25 @@ impl Default for Toolbox {
 
 impl Toolbox {
     pub fn new(tools: Vec<Arc<dyn Tool>>) -> Toolbox {
-        Toolbox { tools }
+        Toolbox {
+            tools,
+            sources: Vec::new(),
+        }
+    }
+
+    pub fn with(mut self, source: Arc<dyn Source>) -> Toolbox {
+        self.sources.push(source);
+        self
+    }
+
+    /// Every tool of an account. The built-in ones come first, so no other
+    /// can take the place of one.
+    async fn all(&self, store: &Store, user_id: i64) -> rt_store::Result<Vec<Arc<dyn Tool>>> {
+        let mut all = self.tools.clone();
+        for s in &self.sources {
+            all.extend(s.tools(store, user_id).await?);
+        }
+        Ok(all)
     }
 
     /// The tools with the user's permission for each.
@@ -103,16 +143,20 @@ impl Toolbox {
             .map(|(k, e)| (k, e.value))
             .collect();
         Ok(self
-            .tools
-            .iter()
+            .all(store, user_id)
+            .await?
+            .into_iter()
             .map(|t| {
+                if let Some(p) = t.fixed() {
+                    return (t, p);
+                }
                 let key = format!("{PERMISSION_PREFIX}{}", t.spec().name);
                 // Anything that is not a permission counts as off.
                 let p = set
                     .get(&key)
                     .and_then(|v| serde_json::from_value(v.clone()).ok())
                     .unwrap_or_default();
-                (t.clone(), p)
+                (t, p)
             })
             .collect())
     }
@@ -123,6 +167,7 @@ impl Toolbox {
             .permitted(store, user_id)
             .await?
             .into_iter()
+            .filter(|(t, _)| t.fixed().is_none())
             .map(|(t, permission)| {
                 let spec = t.spec();
                 Listed {
@@ -130,6 +175,7 @@ impl Toolbox {
                     label: t.label(),
                     description: spec.description,
                     permission,
+                    server: t.server(),
                 }
             })
             .collect())
@@ -147,18 +193,23 @@ impl Toolbox {
     }
 
     /// Runs a call that was already allowed.
-    pub fn call(
+    pub async fn call(
         &self,
+        store: &Store,
         caller: Caller,
         name: &str,
         arguments: Map<String, Value>,
-    ) -> BoxFuture<'static, Outcome> {
-        match self.tools.iter().find(|t| t.spec().name == name) {
-            Some(t) => t.call(caller, arguments),
-            None => {
-                let text = format!("There is no tool named {name:?}.");
-                Box::pin(async move { Outcome::Failed(text) })
+    ) -> Outcome {
+        let all = match self.all(store, caller.user_id).await {
+            Ok(all) => all,
+            Err(e) => {
+                tracing::error!(error = %e, "could not read the tools of an account");
+                return Outcome::Failed("The tools could not be read.".into());
             }
+        };
+        match all.iter().find(|t| t.spec().name == name) {
+            Some(t) => t.call(caller, arguments).await,
+            None => Outcome::Failed(format!("There is no tool named {name:?}.")),
         }
     }
 }
@@ -367,7 +418,7 @@ mod tests {
             user_id: user,
             chat_id: 1,
         };
-        let gone = tools.call(caller, "nope", Map::new()).await;
+        let gone = tools.call(&store, caller, "nope", Map::new()).await;
         assert!(matches!(gone, Outcome::Failed(_)));
     }
 }

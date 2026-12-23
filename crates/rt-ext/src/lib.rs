@@ -2,7 +2,10 @@
 
 //! Extensions (ARCHITECTURE.md section 10, docs/core-interfaces.md). Holds
 //! what every kind of extension shares, whether its code runs in the browser
-//! or in the server. Knows nothing about HTTP.
+//! or in the server, and the MCP client and skills. Knows nothing about the
+//! server's own HTTP API.
 
+pub mod mcp;
+pub mod skills;
 pub mod storage;
 pub mod tools;

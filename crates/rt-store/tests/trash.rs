@@ -596,6 +596,7 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
         "jsonl_files.chat_id",
         "lore_entry_trash.lorebook_id",
         "lorebook_links.lorebook_id",
+        "mcp_secrets.server_id",
         "memory_entries.chat_id",
         "memory_entries.first_message_id",
         "memory_entries.last_message_id",
@@ -609,6 +610,7 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
         "messages.parent_id",
         "preset_keys.preset_id",
         "removed_swipes.message_id",
+        "skill_files.skill_id",
         "sources.character_id",
         "tag_rules.target_tag_id",
     ];

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
     /// Only an admin may do this. `variant`: `admin_page`, `archive`,
-    /// `jsonl_folder`, `safe_mode`.
+    /// `jsonl_folder`, `mcp_program`, `safe_mode`.
     AdminOnly,
     /// Only an admin may change this for every account.
     AdminRequired,
@@ -65,6 +65,9 @@ pub enum ErrorCode {
     /// The request named a host this server does not answer to (DNS
     /// rebinding guard in local mode).
     HostNotAllowed,
+    /// An MCP server could not be used. `reason`; `variant` `key` when it
+    /// wants an API key, `timeout` (`seconds`) when it did not answer.
+    McpFailed,
     /// An interop module (such as SillyTavern support) is switched off for
     /// this account. `module`, `name`.
     ModuleOff,
@@ -120,6 +123,7 @@ impl ErrorCode {
         ErrorCode::InboxTokenRequired,
         ErrorCode::Internal,
         ErrorCode::Invalid,
+        ErrorCode::McpFailed,
         ErrorCode::ModuleOff,
         ErrorCode::NotFound,
         ErrorCode::OpReused,
@@ -164,6 +168,7 @@ impl ErrorCode {
             ErrorCode::InboxTokenRequired => "inbox_token_required",
             ErrorCode::Internal => "internal",
             ErrorCode::Invalid => "invalid",
+            ErrorCode::McpFailed => "mcp_failed",
             ErrorCode::ModuleOff => "module_off",
             ErrorCode::NotFound => "not_found",
             ErrorCode::OpReused => "op_reused",

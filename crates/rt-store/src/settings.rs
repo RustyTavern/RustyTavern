@@ -164,6 +164,16 @@ pub fn forget(conn: &Connection, user_id: i64, scope: Scope, key: &str) -> Resul
     Ok(())
 }
 
+/// [`forget`] for every user-scope key that starts with `prefix`.
+pub fn forget_prefix(conn: &Connection, user_id: i64, prefix: &str) -> Result<()> {
+    for key in self::scope(conn, user_id, Scope::User)?.into_keys() {
+        if key.starts_with(prefix) {
+            forget(conn, user_id, Scope::User, &key)?;
+        }
+    }
+    Ok(())
+}
+
 /// Users whose own (`user` scope) value for `key` is exactly `value`.
 pub fn users_with(conn: &Connection, key: &str, value: &Value) -> Result<Vec<i64>> {
     let mut st = conn.prepare_cached(
