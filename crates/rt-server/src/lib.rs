@@ -134,6 +134,7 @@ pub async fn maintain(state: &AppState) {
             let ops = rt_store::sync::prune_ops(tx, OP_RETENTION_SECS)?;
             let jobs = rt_store::settings::prune_ext_state(tx)?
                 + rt_store::inbox::prune(tx)?
+                + rt_store::generations::prune(tx)?
                 + rt_store::devices::prune(tx, devices::IDLE_SECS)?;
             let (users, trashed) =
                 rt_store::trash::purge_expired(tx, rt_store::trash::RETENTION_SECS)?;

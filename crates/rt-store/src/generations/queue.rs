@@ -22,7 +22,8 @@ use crate::sync;
 pub(super) const SHOWN_SWIPE: &str = "shown_swipe";
 
 pub struct Enqueue {
-    pub chat_id: i64,
+    /// Only a text job can do without a chat.
+    pub chat_id: Option<i64>,
     pub kind: GenKind,
     /// The message to swipe or continue; the head by default. For a new
     /// reply, the character to speak (the chat's first member by default).
@@ -33,12 +34,34 @@ pub struct Enqueue {
     /// For a swipe that revises the one shown (AST-07): the message
     /// revision the user saw. A newer one is a conflict.
     pub revise: Option<i64>,
+    /// Who asked: `core:<feature>` or `ext:<id>`. Never taken from a client.
+    pub owner: String,
+    /// What the queue shows for a job that is not a reply.
+    pub label: String,
+}
+
+/// An owner names a feature of the server or an extension.
+fn check_owner(owner: &str) -> Result<()> {
+    let id = owner
+        .strip_prefix("core:")
+        .or_else(|| owner.strip_prefix("ext:"));
+    if id.is_none_or(str::is_empty) {
+        return Err(StoreError::Invalid(format!(
+            "{owner:?} cannot own a job; an owner is core:<feature> or ext:<id>"
+        )));
+    }
+    Ok(())
 }
 
 /// Queues a job. For a new reply the empty message appears right away
 /// (status `queued`), so every tab shows where the reply will go.
 pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> {
-    let chat = conv::chat_row(conn, user_id, e.chat_id)?;
+    check_owner(&e.owner)?;
+    // A text job never touches the chat; it only has to be the user's.
+    let chat = match e.chat_id {
+        Some(id) => Some((id, conv::chat_row(conn, user_id, id)?.head)),
+        None => None,
+    };
     let conn_ok: bool = conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM connections
                         WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL)",
@@ -51,8 +74,64 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
             e.connection_id
         )));
     }
+    let mut request = e.request.clone();
+    let (message_id, swipe, prefix) = match (e.kind, chat) {
+        (GenKind::Unknown, _) => {
+            return Err(StoreError::Invalid(
+                "this version does not know that kind of job".into(),
+            ));
+        }
+        (GenKind::Text, _) => (None, None, String::new()),
+        (_, Some((chat_id, head))) => into_chat(conn, user_id, e, chat_id, head, &mut request)?,
+        (_, None) => {
+            return Err(StoreError::Invalid(
+                "a reply or a summary needs a chat".into(),
+            ));
+        }
+    };
+    let position: f64 = conn.query_row(
+        "SELECT coalesce(max(position), 0) + 1 FROM generations WHERE status = 'queued'",
+        [],
+        |r| r.get(0),
+    )?;
+    conn.execute(
+        "INSERT INTO generations (user_id, chat_id, message_id, swipe_index, connection_id, kind,
+            status, priority, position, request, prefix, created_at, owner, label)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![
+            user_id,
+            e.chat_id,
+            message_id,
+            swipe,
+            e.connection_id,
+            e.kind.as_str(),
+            e.priority,
+            position,
+            request.to_string(),
+            prefix,
+            now_secs(),
+            e.owner,
+            e.label
+        ],
+    )?;
+    let g = load(conn, conn.last_insert_rowid())?;
+    emit(conn, &g, json!({ "op": "queued" }))?;
+    Ok(g)
+}
+
+/// Makes room in the chat for a reply or a summary: refuses a second one,
+/// and adds the message or swipe the text will go to. Returns the message,
+/// its swipe and the text already there.
+fn into_chat(
+    conn: &Connection,
+    user_id: i64,
+    e: &Enqueue,
+    chat_id: i64,
+    head: Option<i64>,
+    request: &mut Value,
+) -> Result<(Option<i64>, Option<i64>, String)> {
     if e.kind == GenKind::Summary {
-        if let Some(busy) = summary_job(conn, user_id, e.chat_id)? {
+        if let Some(busy) = summary_job(conn, user_id, chat_id)? {
             return Err(StoreError::Invalid(if busy.is_active() {
                 format!(
                     "a summary is already being written for this chat (job {}); wait for it or stop it first",
@@ -65,7 +144,7 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
                 )
             }));
         }
-    } else if let Some(busy) = active_in_chat(conn, e.chat_id)? {
+    } else if let Some(busy) = active_in_chat(conn, chat_id)? {
         return Err(StoreError::Invalid(format!(
             "a reply is already {} in this chat (job {}); wait for it or stop it first",
             if busy.status == "running" {
@@ -76,8 +155,7 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
             busy.id
         )));
     }
-    let mut request = e.request.clone();
-    let (message_id, swipe, prefix) = match e.kind {
+    Ok(match e.kind {
         GenKind::New => {
             let (character, name): (i64, String) = conn
                 .query_row(
@@ -89,7 +167,7 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
                      WHERE cm.chat_id = ?1 AND cm.left_at_message_id IS NULL
                        AND (?2 IS NULL OR cm.character_id = ?2)
                      ORDER BY cm.muted, cm.position LIMIT 1",
-                    params![e.chat_id, e.target],
+                    params![chat_id, e.target],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()?
@@ -101,8 +179,8 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
             let id = conv::insert_message(
                 conn,
                 &Insert {
-                    chat_id: e.chat_id,
-                    parent: chat.head,
+                    chat_id,
+                    parent: head,
                     author: AuthorKind::Character,
                     author_id: Some(character),
                     author_name: &name,
@@ -111,11 +189,11 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
                     extra: None,
                 },
             )?;
-            let message = conv::view_one(conn, e.chat_id, id)?;
+            let message = conv::view_one(conn, chat_id, id)?;
             conv::touch(
                 conn,
                 user_id,
-                e.chat_id,
+                chat_id,
                 Some(Some(id)),
                 json!({ "op": "message_added", "message": message }),
             )?;
@@ -124,13 +202,13 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
         GenKind::Swipe | GenKind::Continue => {
             let id = e
                 .target
-                .or(chat.head)
+                .or(head)
                 .ok_or_else(|| StoreError::Invalid("this chat has no messages yet".into()))?;
             let m = conv::message_row(conn, user_id, id)?;
-            if m.chat_id != e.chat_id || m.deleted {
+            if m.chat_id != chat_id || m.deleted {
                 return Err(StoreError::NotFound(format!(
                     "Message {id} in chat {}",
-                    e.chat_id
+                    chat_id
                 )));
             }
             if e.kind == GenKind::Swipe {
@@ -146,7 +224,7 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
                 }
                 if let Some(base_rev) = e.revise {
                     sync::check_rev(&format!("Message {id}"), base_rev, m.rev, || {
-                        conv::view_one(conn, e.chat_id, id)
+                        conv::view_one(conn, chat_id, id)
                             .ok()
                             .and_then(|v| serde_json::to_value(v).ok())
                     })?;
@@ -170,8 +248,8 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
                     params![id, index],
                 )?;
                 // An earlier reply may be in the chat summary's range.
-                crate::memory::mark_stale(conn, user_id, e.chat_id, &[id])?;
-                message_changed(conn, user_id, e.chat_id, id)?;
+                crate::memory::mark_stale(conn, user_id, chat_id, &[id])?;
+                message_changed(conn, user_id, chat_id, id)?;
                 // Where to go back to if the job ends without any text.
                 if let Some(r) = request.as_object_mut() {
                     r.insert(SHOWN_SWIPE.into(), json!(m.active_swipe));
@@ -180,38 +258,12 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
             } else {
                 let prefix = active_text(conn, id, m.active_swipe)?;
                 set_message_status(conn, id, "queued")?;
-                message_changed(conn, user_id, e.chat_id, id)?;
+                message_changed(conn, user_id, chat_id, id)?;
                 (Some(id), Some(m.active_swipe), prefix)
             }
         }
-        GenKind::Impersonate | GenKind::Summary => (None, None, String::new()),
-    };
-    let position: f64 = conn.query_row(
-        "SELECT coalesce(max(position), 0) + 1 FROM generations WHERE status = 'queued'",
-        [],
-        |r| r.get(0),
-    )?;
-    conn.execute(
-        "INSERT INTO generations (user_id, chat_id, message_id, swipe_index, connection_id, kind,
-            status, priority, position, request, prefix, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?8, ?9, ?10, ?11)",
-        params![
-            user_id,
-            e.chat_id,
-            message_id,
-            swipe,
-            e.connection_id,
-            e.kind.as_str(),
-            e.priority,
-            position,
-            request.to_string(),
-            prefix,
-            now_secs()
-        ],
-    )?;
-    let g = load(conn, conn.last_insert_rowid())?;
-    emit(conn, &g, json!({ "op": "queued" }))?;
-    Ok(g)
+        _ => (None, None, String::new()),
+    })
 }
 
 /// Marks a queued job as running. False if it was cancelled meanwhile.
@@ -240,22 +292,22 @@ pub fn start(
     }
     if let Some(m) = g.message_id {
         set_message_status(conn, m, "streaming")?;
-        message_changed(conn, g.user_id, g.chat_id, m)?;
+        message_changed(conn, g.user_id, g.chat()?, m)?;
     }
     emit(conn, &g, json!({ "op": "started" }))?;
     Ok(true)
 }
 
 /// Puts a running background job back in the queue so a reply can use its
-/// connection; it starts over later. Only summary jobs yield: their text
-/// is a draft, so nothing the user sees is lost. False when the job is not
-/// a running summary job.
+/// connection; it starts over later. Only summary and text jobs can: their
+/// text is not in the chat, so nothing the user sees is lost. False when
+/// the job is not a running one of those.
 pub fn requeue(conn: &Connection, id: i64) -> Result<bool> {
     let n = conn.execute(
         "UPDATE generations SET status = 'queued', output = '', error = NULL,
             started_at = NULL, prompt_tokens = NULL, summary_to = NULL,
             summary_left = NULL, summary_rev = NULL, rev = rev + 1
-         WHERE id = ?1 AND status = 'running' AND kind = 'summary'",
+         WHERE id = ?1 AND status = 'running' AND kind IN ('summary', 'text')",
         params![id],
     )?;
     if n == 0 {
@@ -298,16 +350,20 @@ pub fn recover(conn: &Connection) -> Result<Vec<i64>> {
         )?;
         if let Some(m) = g.message_id {
             set_message_status(conn, m, "interrupted")?;
-            message_changed(conn, g.user_id, g.chat_id, m)?;
+            message_changed(conn, g.user_id, g.chat()?, m)?;
         }
         let g = load(conn, id)?;
         emit(conn, &g, json!({ "op": "interrupted" }))?;
         users.push(g.user_id);
     }
     // A message left `streaming` without a job (crash between writes)
-    // still must not look alive.
+    // still must not look alive. One whose job waits for the user's answer
+    // goes on after it.
     conn.execute(
-        "UPDATE messages SET status = 'interrupted', rev = rev + 1 WHERE status = 'streaming'",
+        "UPDATE messages SET status = 'interrupted', rev = rev + 1
+         WHERE status = 'streaming'
+           AND NOT EXISTS (SELECT 1 FROM generations g
+                           WHERE g.message_id = messages.id AND g.status = 'waiting')",
         [],
     )?;
     users.sort_unstable();

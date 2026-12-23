@@ -5,13 +5,16 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
-use super::{GenKind, GenView, get, load};
+use super::{GenKind, GenView, REPLY, get, load};
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
 
 /// How many sent requests a chat keeps for the inspector. They are a
 /// copy of what the chat and settings already hold, so old ones go.
 pub const KEPT_REQUESTS: i64 = 50;
+/// How many a user's text jobs keep. Counted apart, so an extension that
+/// asks often never pushes a chat's replies out of the inspector.
+const KEPT_TEXT_REQUESTS: i64 = 50;
 
 /// Stores the request a job is about to send (JSON, secrets already
 /// removed). Call it in the transaction that starts the job, so a running
@@ -27,13 +30,25 @@ pub fn save_request(conn: &Connection, id: i64, sent: &[u8]) -> Result<()> {
          VALUES (?1, ?2, ?3, ?4)",
         params![id, g.chat_id, packed, now_secs()],
     )?;
-    conn.execute(
-        "DELETE FROM generation_requests
-         WHERE chat_id = ?1 AND generation_id <= coalesce(
-            (SELECT generation_id FROM generation_requests WHERE chat_id = ?1
-             ORDER BY generation_id DESC LIMIT 1 OFFSET ?2), -1)",
-        params![g.chat_id, KEPT_REQUESTS],
-    )?;
+    if g.kind == GenKind::Text {
+        conn.execute(
+            "DELETE FROM generation_requests WHERE generation_id IN (
+                SELECT r.generation_id FROM generations g
+                JOIN generation_requests r ON r.generation_id = g.id
+                WHERE g.user_id = ?1 AND g.kind = 'text'
+                ORDER BY g.id DESC LIMIT -1 OFFSET ?2)",
+            params![g.user_id, KEPT_TEXT_REQUESTS],
+        )?;
+    } else {
+        conn.execute(
+            "DELETE FROM generation_requests WHERE generation_id IN (
+                SELECT r.generation_id FROM generation_requests r
+                JOIN generations g ON g.id = r.generation_id
+                WHERE r.chat_id = ?1 AND g.kind != 'text'
+                ORDER BY r.generation_id DESC LIMIT -1 OFFSET ?2)",
+            params![g.chat_id, KEPT_REQUESTS],
+        )?;
+    }
     Ok(())
 }
 
@@ -72,8 +87,8 @@ pub fn request(conn: &Connection, user_id: i64, id: i64) -> Result<Option<SentRe
 }
 
 /// The newest stored reply request in a chat, or the newest before job
-/// `before`. Summary requests are not replies, so a diff never compares
-/// against one.
+/// `before`. Summary and text requests are not replies, so a diff never
+/// compares against one.
 pub fn request_before(
     conn: &Connection,
     user_id: i64,
@@ -82,11 +97,13 @@ pub fn request_before(
 ) -> Result<Option<SentRequest>> {
     let id: Option<i64> = conn
         .query_row(
-            "SELECT r.generation_id FROM generation_requests r
-             JOIN generations g ON g.id = r.generation_id
-             WHERE r.chat_id = ?1 AND g.user_id = ?2 AND r.generation_id < ?3
-               AND g.kind != 'summary'
-             ORDER BY r.generation_id DESC LIMIT 1",
+            &format!(
+                "SELECT r.generation_id FROM generation_requests r
+                 JOIN generations g ON g.id = r.generation_id
+                 WHERE r.chat_id = ?1 AND g.user_id = ?2 AND r.generation_id < ?3
+                   AND g.{REPLY}
+                 ORDER BY r.generation_id DESC LIMIT 1"
+            ),
             params![chat_id, user_id, before.unwrap_or(i64::MAX)],
             |r| r.get(0),
         )
@@ -109,15 +126,15 @@ pub struct SentSummary {
     pub sent_at: i64,
 }
 
-/// The reply requests stored for a chat, newest first. A summary job's
-/// request is still there by its job id.
+/// The reply requests stored for a chat, newest first. A summary or text
+/// job's request is still there by its job id.
 pub fn requests(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Vec<SentSummary>> {
-    let mut stmt = conn.prepare_cached(
+    let mut stmt = conn.prepare_cached(&format!(
         "SELECT g.id, g.message_id, g.swipe_index, g.kind, g.status, g.prompt_tokens, r.created_at
          FROM generation_requests r JOIN generations g ON g.id = r.generation_id
-         WHERE r.chat_id = ?1 AND g.user_id = ?2 AND g.kind != 'summary'
-         ORDER BY r.generation_id DESC",
-    )?;
+         WHERE r.chat_id = ?1 AND g.user_id = ?2 AND g.{REPLY}
+         ORDER BY r.generation_id DESC"
+    ))?;
     let rows = stmt.query_map(params![chat_id, user_id], |r| {
         let kind: String = r.get(3)?;
         Ok(SentSummary {

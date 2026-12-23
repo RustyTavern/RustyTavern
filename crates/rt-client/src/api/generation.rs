@@ -18,6 +18,11 @@ pub enum GenerateKind {
     /// The chat's summary, queued with `POST /api/chats/{id}/summary/generate`
     /// (never through `generate`). Its text is a draft for review.
     Summary,
+    /// Text for a feature or an extension, kept on the job. Queued by that
+    /// feature's own route, never through `generate`.
+    Text,
+    /// A kind this version does not know.
+    Unknown,
 }
 
 /// `POST /api/chats/{id}/generate`
@@ -64,6 +69,8 @@ pub struct GenerateRequest {
 pub enum GenerationStatus {
     Queued,
     Running,
+    /// Waiting for the user's answer.
+    Waiting,
     Done,
     Error,
     Cancelled,
@@ -74,7 +81,8 @@ pub enum GenerationStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Generation {
     pub id: i64,
-    pub chat_id: i64,
+    /// Null for a job that belongs to no chat.
+    pub chat_id: Option<i64>,
     pub message_id: Option<i64>,
     pub swipe_index: Option<i64>,
     pub connection_id: i64,
@@ -113,6 +121,12 @@ pub struct Generation {
     pub revised_swipe: Option<i64>,
     /// Catch-up jobs: how far the chunked run has come.
     pub catch_up: Option<SummaryCatchUp>,
+    /// Who asked for the job: `core:<feature>` or `ext:<id>`.
+    pub owner: String,
+    /// What the queue shows for a job that is not a reply.
+    pub label: String,
+    /// Text jobs: when the result was used, in unix seconds.
+    pub used_at: Option<i64>,
 }
 
 /// The short continuation that finished a cut-off reply.
@@ -154,9 +168,13 @@ pub enum GenerationOp {
     Started,
     Finished,
     Moved,
+    /// A background job stepped aside for a reply and starts over later.
+    Requeued,
     Interrupted,
     /// A summary draft was edited, accepted or discarded.
     Draft,
+    /// The result of a text job was used.
+    Used,
 }
 
 /// Payload of a `generation` sync event.
@@ -172,7 +190,7 @@ pub struct GenerationEvent {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct GenerationText {
     pub id: i64,
-    pub chat_id: i64,
+    pub chat_id: Option<i64>,
     pub message_id: Option<i64>,
     pub swipe_index: Option<i64>,
     pub offset: i64,
@@ -182,6 +200,13 @@ pub struct GenerationText {
 /// `POST /api/generations/{id}/cancel`
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct CancelGeneration {
+    pub op_id: String,
+}
+
+/// `POST /api/generations/{id}/used`: the result of a text job was used, so
+/// it can be cleaned up a day later.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct UseGeneration {
     pub op_id: String,
 }
 
@@ -343,7 +368,7 @@ pub struct SentSummary {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct SentRequest {
     pub generation_id: i64,
-    pub chat_id: i64,
+    pub chat_id: Option<i64>,
     pub message_id: Option<i64>,
     pub swipe_index: Option<i64>,
     pub kind: GenerateKind,
@@ -435,5 +460,5 @@ pub struct RestoreMessageVersion {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; GenerateKind, GenerateRequest, GenerationStatus, Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration, MoveGeneration, PreviewRequest, Segment, PromptMessage, PromptRole, PromptPreview, LeftOut, LoreWhy, LoreUse, MessageLore, MessageVersion, VersionKind, MessageVersions, RestoreMessageVersion, SegmentChange, SegmentDiff, SentSummary, SentRequest, DraftStatus, SummaryCatchUp, AutoFinish]
+    crate::typescript::decls![cfg; GenerateKind, GenerateRequest, GenerationStatus, Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration, UseGeneration, MoveGeneration, PreviewRequest, Segment, PromptMessage, PromptRole, PromptPreview, LeftOut, LoreWhy, LoreUse, MessageLore, MessageVersion, VersionKind, MessageVersions, RestoreMessageVersion, SegmentChange, SegmentDiff, SentSummary, SentRequest, DraftStatus, SummaryCatchUp, AutoFinish]
 }

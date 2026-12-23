@@ -133,7 +133,7 @@ config.toml
 - `chat_members` (chat_id, character_id, card_version_id, joined_at_message_id, left_at_message_id, muted, talk_weight)
 - `messages` (id, chat_id, parent_id, author kind user|character|system|narrator, author_id, rev, status draft|queued|streaming|complete|interrupted|error, active_swipe, extra JSON)
 - `message_parts` (message_id, swipe_index, idx, kind text|reasoning|tool_call|tool_result|image, content)
-- `generations` (id, chat_id, message_id, idempotency_key, connection_id, queue_position, priority, request JSON, status, timings, error)
+- `generations` (id, chat_id or null, message_id, connection_id, kind, owner, label, position, priority, request JSON, status, output, timings, error, detail JSON, used_at). `kind` and `status` have no `CHECK`: a new kind of job is a change in the engine, not a table rebuild
 - `connections` (id, user_id, kind, base_url, detected capabilities, default prompt format)
 - `tags`, `tag_aliases`, `tag_rules`, `entity_tags`, `tag_embeddings` (section 9)
 - `memory_books`, `memory_entries`, `memory_jobs` (section 7)
@@ -166,6 +166,7 @@ ST today (confirmed in the source): the browser posts to `/api/backends/*/genera
 - You can send in several chats in a row; each shows "queued, position 2" and starts on its own.
 - A queue panel lists jobs across all chats: reorder, cancel, bump to the top.
 - A notification (in-app, desktop and optional web push) when a reply finishes in a chat you are not looking at, with an unread marker on its tab.
+- A text job (kind `text`, `rt_engine::text`) asks the model for text that is not a chat reply: card review, the card creator, quiet prompts, extensions. It may have no chat, never changes one, and keeps its text on the job row until it is used (deleted a day later) or for 30 days. Priority: replies 0, a text job someone waits for -1, background -10; only background ones step aside for a reply. A feature queues it from its own route, which sets the owner.
 - Background jobs (memory, tag verification, card watching with LLM checks) go in the same queue at low priority, so they never jump ahead of a chat reply.
 
 Limits carried over from Stream Keeper: max bytes per job, a hard timeout for jobs nobody is watching.

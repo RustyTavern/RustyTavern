@@ -11,6 +11,7 @@ mod queue;
 mod requests;
 mod run;
 mod summary;
+mod text;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -25,11 +26,27 @@ pub use queue::{Enqueue, enqueue, recover, reorder, requeue, start};
 pub use requests::{
     KEPT_REQUESTS, SentRequest, SentSummary, request, request_before, requests, save_request,
 };
-pub use run::{End, finish, flush, set_auto_finish};
+pub use run::{End, cancel_queued, finish, flush, set_auto_finish};
 pub use summary::{
     CatchUp, Draft, accept_draft, catch_up_from, catch_up_successor, discard_draft, edit_draft,
     failed_summary_job, last_auto_target, recently_changed_chats, set_summary_range, summary_job,
 };
+
+pub use text::{UNUSED_KEEP_SECS, USED_KEEP_SECS, mark_used, prune, prune_at};
+
+/// Priority of a text job someone is waiting for: just behind replies.
+pub const TEXT_PRIORITY: i64 = -1;
+
+/// Owner of the jobs that write replies.
+pub const OWNER_CHAT: &str = "core:chat";
+/// Owner of summary jobs.
+pub const OWNER_SUMMARY: &str = "core:summary";
+
+/// SQL for a job that has not ended.
+pub(crate) const ACTIVE: &str = "status IN ('queued', 'running', 'waiting')";
+/// SQL for a job that writes a reply. Named kinds only, so a kind this
+/// version does not know never counts as one.
+const REPLY: &str = "kind IN ('new', 'swipe', 'continue', 'impersonate')";
 
 /// Priority of background jobs such as automatic summaries (MEM-03).
 /// Replies run at 0, so any reply queued goes first, and the engine pauses
@@ -51,9 +68,23 @@ pub enum GenKind {
     /// The chat's summary, brought up to date (SUM-02). Its text becomes a
     /// draft the user reviews before it replaces the summary.
     Summary,
+    /// Text for a feature or an extension (#566). It stays on the job and
+    /// never changes a chat.
+    Text,
+    /// A kind this version does not know. It ends with an error.
+    #[serde(other)]
+    Unknown,
 }
 
 impl GenKind {
+    /// Whether the job writes the chat's next reply, or the user's.
+    pub fn is_reply(self) -> bool {
+        matches!(
+            self,
+            GenKind::New | GenKind::Swipe | GenKind::Continue | GenKind::Impersonate
+        )
+    }
+
     fn as_str(self) -> &'static str {
         match self {
             GenKind::New => "new",
@@ -61,16 +92,20 @@ impl GenKind {
             GenKind::Continue => "continue",
             GenKind::Impersonate => "impersonate",
             GenKind::Summary => "summary",
+            GenKind::Text => "text",
+            GenKind::Unknown => "unknown",
         }
     }
 
     fn parse(s: &str) -> GenKind {
         match s {
+            "new" => GenKind::New,
             "swipe" => GenKind::Swipe,
             "continue" => GenKind::Continue,
             "impersonate" => GenKind::Impersonate,
             "summary" => GenKind::Summary,
-            _ => GenKind::New,
+            "text" => GenKind::Text,
+            _ => GenKind::Unknown,
         }
     }
 }
@@ -78,7 +113,8 @@ impl GenKind {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct GenView {
     pub id: i64,
-    pub chat_id: i64,
+    /// `None` for a job that belongs to no chat.
+    pub chat_id: Option<i64>,
     pub message_id: Option<i64>,
     pub swipe_index: Option<i64>,
     pub connection_id: i64,
@@ -117,6 +153,12 @@ pub struct GenView {
     pub revised_swipe: Option<i64>,
     /// Catch-up jobs (MEM-05): where the chunked run stands.
     pub catch_up: Option<CatchUp>,
+    /// Who asked for the job: `core:<feature>` or `ext:<id>`.
+    pub owner: String,
+    /// What the queue shows for a job that is not a reply.
+    pub label: String,
+    /// Text jobs: when the result was used.
+    pub used_at: Option<i64>,
     #[serde(skip)]
     pub user_id: i64,
 }
@@ -136,7 +178,13 @@ pub struct AutoFinish {
 
 impl GenView {
     pub fn is_active(&self) -> bool {
-        self.status == "queued" || self.status == "running"
+        matches!(self.status.as_str(), "queued" | "running" | "waiting")
+    }
+
+    /// The job's chat, for the kinds that cannot do without one.
+    pub fn chat(&self) -> Result<i64> {
+        self.chat_id
+            .ok_or_else(|| StoreError::Invalid(format!("job {} has no chat", self.id)))
     }
 
     /// What a revision starts from, as copied when it was queued.
@@ -174,7 +222,7 @@ impl Revise {
 
 const COLUMNS: &str = "id, chat_id, message_id, swipe_index, connection_id, kind, status, priority,
     position, request, prefix, output, error, prompt_tokens, rev, created_at, started_at,
-    finished_at, user_id, summary_to, summary_left, summary_rev, draft, auto_finish";
+    finished_at, user_id, summary_to, summary_left, summary_rev, draft, auto_finish, owner, label, used_at";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
     let kind: String = r.get(5)?;
@@ -220,6 +268,9 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
         instruction,
         revised_swipe,
         catch_up,
+        owner: r.get(24)?,
+        label: r.get(25)?,
+        used_at: r.get(26)?,
     })
 }
 
@@ -241,11 +292,11 @@ pub fn get(conn: &Connection, user_id: i64, id: i64) -> Result<GenView> {
     Ok(g)
 }
 
-/// The user's queued and running jobs, in the order they will run.
+/// The user's jobs that have not ended, in the order they will run.
 pub fn active(conn: &Connection, user_id: i64) -> Result<Vec<GenView>> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT {COLUMNS} FROM generations
-         WHERE user_id = ?1 AND status IN ('queued', 'running')
+         WHERE user_id = ?1 AND {ACTIVE}
          ORDER BY status = 'queued', priority DESC, position"
     ))?;
     let rows = stmt.query_map(params![user_id], row)?;
@@ -262,14 +313,14 @@ pub fn queued(conn: &Connection) -> Result<Vec<GenView>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// The reply job still active in a chat, if any. A summary job runs beside
-/// replies, so it is not one.
+/// The reply job still active in a chat, if any. Summary and text jobs run
+/// beside replies, so they are not one.
 pub fn active_in_chat(conn: &Connection, chat_id: i64) -> Result<Option<GenView>> {
     Ok(conn
         .query_row(
             &format!(
                 "SELECT {COLUMNS} FROM generations
-                 WHERE chat_id = ?1 AND status IN ('queued', 'running') AND kind != 'summary'
+                 WHERE chat_id = ?1 AND {ACTIVE} AND {REPLY}
                  LIMIT 1"
             ),
             params![chat_id],

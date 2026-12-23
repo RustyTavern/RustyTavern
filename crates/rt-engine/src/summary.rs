@@ -42,7 +42,8 @@ pub fn queue_job(
     let resolved = settings::resolve(tx, uid, &scopes)?;
     let value = |k: &str| resolved.get(k).map(|r| r.value.clone());
     let connection = value("summary_connection").and_then(|v| v.as_i64());
-    let (connection_id, mut request) = snapshot(tx, uid, chat_id, connection, None, &Map::new())?;
+    let (connection_id, mut request) =
+        snapshot(tx, uid, Some(chat_id), connection, None, &Map::new())?;
     request["summary_to"] = json!(to);
     request["summary_prompt"] = json!(
         value("summary_prompt")
@@ -68,13 +69,15 @@ pub fn queue_job(
         tx,
         uid,
         &Enqueue {
-            chat_id,
+            chat_id: Some(chat_id),
             kind: GenKind::Summary,
             target: None,
             connection_id,
             request,
             priority,
             revise: None,
+            owner: gens::OWNER_SUMMARY.into(),
+            label: String::new(),
         },
     )
 }
@@ -238,6 +241,7 @@ pub fn spawn_auto(engine: Engine) -> tokio::task::JoinHandle<()> {
 /// following messages as fit, then the instructions.
 pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobError> {
     let gc = g.clone();
+    let chat_id = g.chat()?;
     let to = g.request.get("summary_to").and_then(Value::as_i64);
     let from = gens::catch_up_from(g);
     let (conn_view, user, mut pending, prev, char_name, user_name) = engine
@@ -246,14 +250,14 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
             let conn_view = connections::get(c, gc.user_id, gc.connection_id)?;
             let user = users::by_id(c, gc.user_id)?
                 .ok_or_else(|| rt_store::StoreError::NotFound(format!("User {}", gc.user_id)))?;
-            let pending = memory::pending(c, gc.user_id, gc.chat_id, to)?;
+            let pending = memory::pending(c, gc.user_id, chat_id, to)?;
             let prev = from.map(|id| gens::get(c, gc.user_id, id)).transpose()?;
-            let char_name = rt_store::conversation::members(c, gc.chat_id)?
+            let char_name = rt_store::conversation::members(c, chat_id)?
                 .into_iter()
                 .find(|m| m.left_at_message_id.is_none())
                 .map(|m| m.name)
                 .unwrap_or_default();
-            let user_name = personas::for_chat(c, gc.user_id, gc.chat_id)?
+            let user_name = personas::for_chat(c, gc.user_id, chat_id)?
                 .map_or(personas::FALLBACK_NAME.to_string(), |p| p.name);
             Ok((conn_view, user, pending, prev, char_name, user_name))
         })

@@ -368,13 +368,15 @@ async fn restart_marks_a_running_summary_interrupted_with_its_partial_draft() {
                 tx,
                 me,
                 &Enqueue {
-                    chat_id: chat.chat_id,
+                    chat_id: Some(chat.chat_id),
                     kind: GenKind::Summary,
                     target: None,
                     connection_id: conn.id,
                     request: json!({}),
                     priority: 0,
                     revise: None,
+                    owner: "core:summary".into(),
+                    label: String::new(),
                 },
             )?;
             gens::start(tx, g.id, None, None)?;

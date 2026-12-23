@@ -338,7 +338,7 @@ op: string, id: number, name?: string, };
 
 export type Approval = { origin: string, all_users: boolean, by_admin: boolean, created_at: number, };
 
-export type GenerateKind = "new" | "swipe" | "continue" | "impersonate" | "summary";
+export type GenerateKind = "new" | "swipe" | "continue" | "impersonate" | "summary" | "text" | "unknown";
 
 export type GenerateRequest = { op_id: string, kind: GenerateKind, 
 /**
@@ -371,9 +371,13 @@ base_rev?: number,
  */
 overrides?: Record<string, unknown>, };
 
-export type GenerationStatus = "queued" | "running" | "done" | "error" | "cancelled" | "interrupted";
+export type GenerationStatus = "queued" | "running" | "waiting" | "done" | "error" | "cancelled" | "interrupted";
 
-export type Generation = { id: number, chat_id: number, message_id: number | null, swipe_index: number | null, connection_id: number, kind: GenerateKind, status: GenerationStatus, priority: number, position: number, 
+export type Generation = { id: number, 
+/**
+ * Null for a job that belongs to no chat.
+ */
+chat_id: number | null, message_id: number | null, swipe_index: number | null, connection_id: number, kind: GenerateKind, status: GenerationStatus, priority: number, position: number, 
 /**
  * The text so far. For an impersonation this is what goes into the
  * input box.
@@ -413,15 +417,29 @@ revised_swipe: number | null,
 /**
  * Catch-up jobs: how far the chunked run has come.
  */
-catch_up: SummaryCatchUp | null, };
+catch_up: SummaryCatchUp | null, 
+/**
+ * Who asked for the job: `core:<feature>` or `ext:<id>`.
+ */
+owner: string, 
+/**
+ * What the queue shows for a job that is not a reply.
+ */
+label: string, 
+/**
+ * Text jobs: when the result was used, in unix seconds.
+ */
+used_at: number | null, };
 
-export type GenerationOp = "queued" | "started" | "finished" | "moved" | "interrupted" | "draft";
+export type GenerationOp = "queued" | "started" | "finished" | "moved" | "requeued" | "interrupted" | "draft" | "used";
 
 export type GenerationEvent = { op: GenerationOp, generation: Generation, };
 
-export type GenerationText = { id: number, chat_id: number, message_id: number | null, swipe_index: number | null, offset: number, text: string, };
+export type GenerationText = { id: number, chat_id: number | null, message_id: number | null, swipe_index: number | null, offset: number, text: string, };
 
 export type CancelGeneration = { op_id: string, };
+
+export type UseGeneration = { op_id: string, };
 
 export type MoveGeneration = { op_id: string, 
 /**
@@ -574,7 +592,7 @@ export type SentSummary = { generation_id: number, message_id: number | null, sw
  */
 sent_at: number, };
 
-export type SentRequest = { generation_id: number, chat_id: number, message_id: number | null, swipe_index: number | null, kind: GenerateKind, status: GenerationStatus, 
+export type SentRequest = { generation_id: number, chat_id: number | null, message_id: number | null, swipe_index: number | null, kind: GenerateKind, status: GenerationStatus, 
 /**
  * Unix seconds.
  */

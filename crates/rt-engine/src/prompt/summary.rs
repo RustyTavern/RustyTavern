@@ -14,7 +14,7 @@ use super::{JobContext, PromptContext, setting};
 pub(super) type Loaded = Option<(rt_store::memory::Summary, HashSet<i64>)>;
 
 pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> {
-    rt_store::memory::for_prompt(c, cx.g.chat_id, cx.history_end)
+    rt_store::memory::for_prompt(c, cx.chat_id, cx.history_end)
 }
 
 /// Adds the summary and takes the messages it covers out of the history.

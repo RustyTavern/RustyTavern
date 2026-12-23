@@ -5,11 +5,21 @@
 // part of the queue and turns those events into what the chat shows.
 
 import { http, newOpId } from '../api/http';
-import type { GenerateKind, GenerateRequest, Generation, GenerationEvent } from '../api/types';
+import type { GenerateRequest, Generation, GenerationEvent } from '../api/types';
 import { tabOverrides } from '../settings/tabOverrides.svelte';
 
+/** The kinds that write a reply. Summary and text jobs run beside replies and
+ *  keep their text on the job. */
+export type ReplyKind = 'new' | 'swipe' | 'continue' | 'impersonate';
+/** A job that writes a reply, so it always has a chat. */
+export type ReplyJob = Generation & { kind: ReplyKind; chat_id: number };
+
+export function isReply(g: Generation): g is ReplyJob {
+  return g.chat_id !== null && (g.kind === 'new' || g.kind === 'swipe' || g.kind === 'continue' || g.kind === 'impersonate');
+}
+
 function active(g: Generation): boolean {
-  return g.status === 'queued' || g.status === 'running';
+  return g.status === 'queued' || g.status === 'running' || g.status === 'waiting';
 }
 
 function order(a: Generation, b: Generation): number {
@@ -46,9 +56,9 @@ export class GenQueue {
     if (this.mine.has(g.id)) this.settle(g);
   }
 
-  /** The chat's reply job. A summary job runs beside replies, so it is not one. */
-  forChat(chatId: number): Generation | null {
-    return this.items.find((g) => g.chat_id === chatId && g.kind !== 'summary') ?? null;
+  /** The chat's reply job. */
+  forChat(chatId: number): ReplyJob | null {
+    return this.items.filter(isReply).find((g) => g.chat_id === chatId) ?? null;
   }
 
   /** How many jobs run before this one. */
@@ -66,7 +76,7 @@ export class GenQueue {
    *  `connectionId` uses that connection for this reply only.
    *  `instruction` says what this one reply should do (AST-01).
    *  `reviseRev` makes it a revision of the swipe shown at that message revision (AST-07). */
-  async generate(chatId: number, kind: GenerateKind, target?: number, prompt?: string, connectionId?: number, instruction?: string, reviseRev?: number): Promise<Generation> {
+  async generate(chatId: number, kind: ReplyKind, target?: number, prompt?: string, connectionId?: number, instruction?: string, reviseRev?: number): Promise<Generation> {
     const body: GenerateRequest = { op_id: newOpId(), kind };
     if (target !== undefined) body.target = target;
     if (prompt !== undefined) body.prompt = prompt;

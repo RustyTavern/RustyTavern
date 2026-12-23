@@ -13,6 +13,7 @@ use rt_store::{Durability, StoreError, settings};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
+use crate::connection::Choice;
 use crate::prompt::{Job, prepare, setting};
 use crate::queue::Stop;
 use crate::{Engine, JobError};
@@ -30,14 +31,22 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
     let id = g.id;
     // Jobs queued before GEN-07 have no record of their connection.
     let choice = crate::connection::from_request(&g.request);
+    let explain = |c: &Choice, what_happened: &str| match g.kind {
+        // Not a reply, and perhaps in no chat, so no advice about either.
+        GenKind::Text => format!("Connection {} {what_happened}", c.label()),
+        _ => c.explain(what_happened),
+    };
     let failed = |msg: String| match &choice {
-        Some(c) => c.explain(&format!("failed: {msg}")),
+        Some(c) => explain(c, &format!("failed: {msg}")),
         None => msg,
     };
-    let prepared = if g.kind == GenKind::Summary {
-        crate::summary::prepare(engine, &g).await
-    } else {
-        prepare(engine, &g).await
+    let prepared = match g.kind {
+        GenKind::Summary => crate::summary::prepare(engine, &g).await,
+        GenKind::Text => crate::text::prepare(engine, &g).await,
+        GenKind::Unknown => Err(JobError::invalid(
+            "This version of RustyTavern does not know this kind of job. Update RustyTavern, then ask for it again.",
+        )),
+        _ => prepare(engine, &g).await,
     };
     let job = match prepared {
         Ok(j) => j,
@@ -47,7 +56,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
                 (Some(c), JobError::Store(StoreError::NotFound(what)))
                     if what.starts_with("Connection") =>
                 {
-                    c.explain("was deleted while this reply waited.")
+                    explain(c, "was deleted while this job waited.")
                 }
                 _ => e.message(),
             };
@@ -58,14 +67,13 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
     let tokens = job.prompt_tokens as i64;
     let lore = job.lore.clone();
     // Variables that macros changed are kept for the next prompt. The
-    // inspector builds prompts too but never saves these.
-    if job.built.vars.is_some() || job.built.globals.is_some() {
-        let (vars, globals, uid, chat) = (
-            job.built.vars.clone(),
-            job.built.globals.clone(),
-            g.user_id,
-            g.chat_id,
-        );
+    // inspector builds prompts too but never saves these, and neither does
+    // a text job, which never changes a chat.
+    if let Some(chat) = g.chat_id
+        && g.kind.is_reply()
+        && (job.built.vars.is_some() || job.built.globals.is_some())
+    {
+        let (vars, globals, uid) = (job.built.vars.clone(), job.built.globals.clone(), g.user_id);
         let saved = engine
             .store
             .write(Durability::Normal, move |tx| {
@@ -405,6 +413,17 @@ async fn flush(engine: &Engine, g: &GenView, output: &str) {
     {
         Ok(()) => engine.host.notify(g.user_id),
         Err(e) => tracing::warn!(error = %e, id, "could not save streamed text"),
+    }
+}
+
+/// Ends a job as cancelled if it is waiting in the queue.
+pub(crate) async fn cancel_queued(engine: &Engine, id: i64) {
+    if let Err(e) = engine
+        .store
+        .write(Durability::Full, move |tx| gens::cancel_queued(tx, id))
+        .await
+    {
+        tracing::error!(error = %e, id, "could not cancel the job");
     }
 }
 

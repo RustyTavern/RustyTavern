@@ -28,6 +28,7 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
 pub(super) fn add(loaded: Loaded, cx: &PromptContext, input: &mut Input) {
     input.reply = match (cx.g.kind, loaded) {
         (GenKind::Impersonate, _) => Reply::User,
+        (GenKind::Text, _) => Reply::Text,
         (_, Some((role, name))) => Reply::Continue {
             role,
             name,

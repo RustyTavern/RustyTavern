@@ -23,7 +23,7 @@ pub(super) type Loaded = Vec<Member>;
 
 pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> {
     let mut others = Vec::new();
-    for m in rt_store::conversation::members(c, cx.g.chat_id)? {
+    for m in rt_store::conversation::members(c, cx.chat_id)? {
         if m.left_at_message_id.is_some() || Some(m.character_id) == cx.speaker.id {
             continue;
         }

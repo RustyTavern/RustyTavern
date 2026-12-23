@@ -35,7 +35,7 @@ import type {
 } from '../api/types';
 import { outbox } from '../sync/outbox';
 import { SummaryState } from './summary.svelte';
-import { queue } from './generation.svelte';
+import { isReply, queue, type ReplyJob } from './generation.svelte';
 import { utf8Length } from './utf8';
 
 /** Messages per page. The chat opens with the newest page only. */
@@ -89,7 +89,7 @@ export class ChatState {
   /** Why the last reply failed, until dismissed. */
   genError = $state<string | null>(null);
   /** The job that failed, so it can be tried again on another connection. */
-  failedGen = $state<Generation | null>(null);
+  failedGen = $state<ReplyJob | null>(null);
   /** This chat's summary and its panel (SUM-03). */
   readonly summary = new SummaryState(this);
   private loaded = false;
@@ -284,11 +284,11 @@ export class ChatState {
     part.content += t.text;
   }
 
-  /** A job for this chat ended. A summary job's error stays on the job,
-   *  for the summary panel; it is not a failed reply. */
+  /** A job for this chat ended. The error of a summary or text job stays on
+   *  the job, for whoever asked; it is not a failed reply. */
   applyFinished(g: Generation): void {
     if (g.kind === 'summary') this.summary.applyJob(g);
-    if (g.status === 'error' && g.error && g.kind !== 'summary') {
+    if (isReply(g) && g.status === 'error' && g.error) {
       this.genError = g.error;
       this.failedGen = g;
     }

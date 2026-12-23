@@ -20,7 +20,7 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_i64).collect())
         .unwrap_or_default();
-    Ok(crate::books::for_chat(c, g.user_id, g.chat_id, &ids)?
+    Ok(crate::books::for_chat(c, g.user_id, cx.chat_id, &ids)?
         .into_iter()
         .filter(|b| b.active)
         .collect())

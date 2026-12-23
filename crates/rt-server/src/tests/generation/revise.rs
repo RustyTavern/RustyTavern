@@ -231,13 +231,15 @@ async fn a_waiting_revision_keeps_its_original_over_a_restart() {
                 tx,
                 me,
                 &Enqueue {
-                    chat_id: chat,
+                    chat_id: Some(chat),
                     kind: GenKind::Swipe,
                     target: None,
                     connection_id: conn.id,
                     request: json!({"instruction": "Make her wary."}),
                     priority: 0,
                     revise: Some(view.messages[0].rev),
+                    owner: "core:chat".into(),
+                    label: String::new(),
                 },
             )?;
             Ok(g.id)

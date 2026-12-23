@@ -20,7 +20,7 @@ pub(crate) struct Speaker {
 /// The message's author, even after they left the chat (an earlier reply
 /// can be written again), else the one a preview picked, else the first
 /// member.
-pub(super) fn load(c: &Connection, g: &GenView) -> rt_store::Result<Speaker> {
+pub(super) fn load(c: &Connection, g: &GenView, chat_id: i64) -> rt_store::Result<Speaker> {
     let picked = g.request.get("speaker").and_then(Value::as_i64);
     let speaker: Option<(i64, Option<i64>, String)> = c
         .query_row(
@@ -32,7 +32,7 @@ pub(super) fn load(c: &Connection, g: &GenView) -> rt_store::Result<Speaker> {
                           (SELECT author_id FROM messages WHERE id = ?2), ?3) DESC,
                       cm.muted, cm.position
              LIMIT 1",
-            params![g.chat_id, g.message_id, picked],
+            params![chat_id, g.message_id, picked],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .ok();

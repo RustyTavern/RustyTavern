@@ -12,6 +12,7 @@
   import { errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
   import type { GenerateKind, PreviewRequest, PromptPreview, SegmentChange, SegmentDiff, SentRequest, SentSummary } from '../../lib/api/types';
+  import type { ReplyKind } from '../../lib/chat/generation.svelte';
   import { tabOverrides } from '../../lib/settings/tabOverrides.svelte';
   import { BACKEND_NAMES } from '../../lib/api/backends';
   import { fmt, t } from '../../lib/i18n/index.svelte';
@@ -24,8 +25,6 @@
     onclose: () => void;
     onsend: (kind: ReplyKind, prompt: string | undefined) => void;
   }
-  /** The kinds a reply can be; a summary job has its own panel. */
-  type ReplyKind = Exclude<GenerateKind, 'summary'>;
 
   let { chatId, instruction, onclose, onsend }: Props = $props();
 
