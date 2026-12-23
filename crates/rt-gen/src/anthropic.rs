@@ -6,7 +6,8 @@
 use serde_json::{Map, Value, json};
 
 use crate::chat::{Role, split};
-use crate::{BackendError, Caps, Kind, PROBE_TIMEOUT, Target, TextRequest, TokenStream};
+use crate::tools::CallPiece;
+use crate::{BackendError, Caps, Chunk, Kind, PROBE_TIMEOUT, Target, TextRequest, TokenStream};
 
 const VERSION: &str = "2023-06-01";
 /// Every current Claude model reads at least this much.
@@ -72,6 +73,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         models: ids,
         // Every current Claude model reads images.
         vision: true,
+        tools: true,
         service: None,
     }))
 }
@@ -127,7 +129,39 @@ pub fn request_body(req: &TextRequest) -> Value {
     if !stop.is_empty() {
         body.insert("stop_sequences".into(), json!(stop));
     }
+    crate::tools::anthropic(&mut body, &req.tools, req.tools_closed, &req.rounds);
     Value::Object(body)
+}
+
+/// The text, tool calls and stop reason in one streamed event.
+fn chunks(v: &Value) -> Vec<Chunk> {
+    let text = |at: &str| v.pointer(at).and_then(Value::as_str).map(str::to_string);
+    let index = || v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let mut out = Vec::new();
+    if text("/content_block/type").as_deref() == Some("tool_use") {
+        out.push(Chunk::ToolCall(CallPiece {
+            index: index(),
+            id: text("/content_block/id"),
+            name: text("/content_block/name"),
+            ..CallPiece::default()
+        }));
+    }
+    match text("/delta/type").as_deref() {
+        Some("text_delta") => out.extend(
+            text("/delta/text")
+                .filter(|t| !t.is_empty())
+                .map(Chunk::Text),
+        ),
+        Some("input_json_delta") => out.push(Chunk::ToolCall(CallPiece {
+            index: index(),
+            arguments: text("/delta/partial_json").unwrap_or_default(),
+            ..CallPiece::default()
+        })),
+        _ => {}
+    }
+    // `message_delta` carries the stop reason.
+    out.extend(text("/delta/stop_reason").map(|r| Chunk::Finish(crate::Finish::parse(&r))));
+    out
 }
 
 pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, BackendError> {
@@ -142,26 +176,7 @@ pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, B
         .send()
         .await
         .map_err(|e| BackendError::from_reqwest(&url, e))?;
-    crate::sse::json_tokens(
-        url,
-        res,
-        |v| {
-            let delta = v.get("delta")?;
-            (delta.get("type").and_then(Value::as_str) == Some("text_delta")).then(|| {
-                delta
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .map(|t| Ok(t.to_string()))
-            })?
-        },
-        // `message_delta` carries the stop reason.
-        |v| {
-            v.pointer("/delta/stop_reason")
-                .and_then(Value::as_str)
-                .map(crate::Finish::parse)
-        },
-    )
-    .await
+    crate::sse::json_chunks(url, res, |v| chunks(v).into_iter().map(Ok).collect()).await
 }
 
 #[cfg(test)]
@@ -210,6 +225,28 @@ mod tests {
             }],
             ..TextRequest::default()
         }
+    }
+
+    #[test]
+    fn calls_stream_in_pieces() {
+        let start = json!({"type": "content_block_start", "index": 1,
+            "content_block": {"type": "tool_use", "id": "t1", "name": "roll", "input": {}}});
+        let piece = |s: &str| {
+            json!({"type": "content_block_delta", "index": 1,
+                "delta": {"type": "input_json_delta", "partial_json": s}})
+        };
+        let mut calls = crate::tools::Calls::default();
+        for v in [start, piece(""), piece("{\"n\""), piece(":1}")] {
+            for c in chunks(&v) {
+                let Chunk::ToolCall(p) = c else {
+                    panic!("{c:?}")
+                };
+                assert!(calls.push(p));
+            }
+        }
+        let call = &calls.take()[0];
+        assert_eq!((call.id.as_str(), call.name.as_str()), ("t1", "roll"));
+        assert_eq!(call.arguments, "{\"n\":1}");
     }
 
     #[test]

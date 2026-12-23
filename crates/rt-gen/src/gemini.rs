@@ -7,7 +7,8 @@
 use serde_json::{Map, Value, json};
 
 use crate::chat::{Role, split};
-use crate::{BackendError, Caps, Kind, PROBE_TIMEOUT, Target, TextRequest, TokenStream};
+use crate::tools::CallPiece;
+use crate::{BackendError, Caps, Chunk, Kind, PROBE_TIMEOUT, Target, TextRequest, TokenStream};
 
 fn request(target: &Target, rb: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
     match &target.key {
@@ -104,6 +105,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         models: usable.iter().map(|m| id(m)).collect(),
         // Gemini models read images.
         vision: true,
+        tools: true,
         service: None,
     }))
 }
@@ -159,6 +161,7 @@ pub fn request_body(req: &TextRequest) -> Value {
         );
     }
     body.insert("generationConfig".into(), Value::Object(config));
+    crate::tools::gemini(&mut body, &req.tools, req.tools_closed, &req.rounds);
     Value::Object(body)
 }
 
@@ -184,13 +187,16 @@ fn chunk_text(v: &Value) -> Option<Result<String, BackendError>> {
         })
         .unwrap_or_default();
     match cand.get("finishReason").and_then(Value::as_str) {
-        Some(r @ ("SAFETY" | "PROHIBITED_CONTENT" | "BLOCKLIST" | "SPII" | "RECITATION"))
-            if text.is_empty() =>
-        {
-            Some(Err(BackendError::BadResponse(format!(
-                "Gemini stopped the reply ({r})"
-            ))))
-        }
+        Some(
+            r @ ("SAFETY"
+            | "PROHIBITED_CONTENT"
+            | "BLOCKLIST"
+            | "SPII"
+            | "RECITATION"
+            | "MALFORMED_FUNCTION_CALL"),
+        ) if text.is_empty() => Some(Err(BackendError::BadResponse(format!(
+            "Gemini stopped the reply ({r})"
+        )))),
         _ => Some(Ok(text)),
     }
 }
@@ -210,12 +216,47 @@ pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, B
         .send()
         .await
         .map_err(|e| BackendError::from_reqwest(&url, e))?;
-    crate::sse::json_tokens(url, res, chunk_text, |v| {
-        v.pointer("/candidates/0/finishReason")
-            .and_then(Value::as_str)
-            .map(crate::Finish::parse)
+    // Each call arrives whole, in a part of its own.
+    let mut calls = 0;
+    crate::sse::json_chunks(url, res, move |v| {
+        let mut out: Vec<Result<Chunk, BackendError>> = Vec::new();
+        match chunk_text(v) {
+            Some(Ok(t)) if !t.is_empty() => out.push(Ok(Chunk::Text(t))),
+            Some(Err(e)) => out.push(Err(e)),
+            _ => {}
+        }
+        for p in call_pieces(v, calls) {
+            calls += 1;
+            out.push(Ok(Chunk::ToolCall(p)));
+        }
+        let finish = v
+            .pointer("/candidates/0/finishReason")
+            .and_then(Value::as_str);
+        out.extend(finish.map(|f| Ok(Chunk::Finish(crate::Finish::parse(f)))));
+        out
     })
     .await
+}
+
+/// The calls in one event, numbered from `first`.
+fn call_pieces(v: &Value, first: usize) -> Vec<CallPiece> {
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_string);
+    v.pointer("/candidates/0/content/parts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|p| Some((p, p.get("functionCall")?)))
+        .enumerate()
+        .map(|(i, (part, call))| CallPiece {
+            index: first + i,
+            // Matched by order and name; an id would have to be sent back
+            // on both the call and its result.
+            id: None,
+            name: text(call.get("name")),
+            arguments: call.get("args").map(Value::to_string).unwrap_or_default(),
+            signature: text(part.get("thoughtSignature")),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -276,6 +317,20 @@ mod tests {
         let ok = chunk_text(&json!({"candidates": [{"content": {"parts": [
             {"text": "plan", "thought": true}, {"text": "Hi"}]}}]}));
         assert_eq!(ok.unwrap().unwrap(), "Hi");
+    }
+
+    #[test]
+    fn calls_keep_their_signature() {
+        let v = json!({"candidates": [{"content": {"parts": [
+            {"text": "Hm."},
+            {"functionCall": {"name": "roll", "args": {"n": 1}}, "thoughtSignature": "s"},
+            {"functionCall": {"name": "roll", "args": {}}},
+        ]}}]});
+        let got = call_pieces(&v, 2);
+        assert_eq!(got.iter().map(|p| p.index).collect::<Vec<_>>(), [2, 3]);
+        assert_eq!(got[0].arguments, "{\"n\":1}");
+        assert_eq!(got[0].signature.as_deref(), Some("s"));
+        assert_eq!(got[1].signature, None);
     }
 
     fn with_image(prompt: String) -> TextRequest {

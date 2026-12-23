@@ -6,6 +6,7 @@ use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
 use super::queue::SHOWN_SWIPE;
+use super::steps;
 use super::summary::{Draft, auto_save, catch_up_from, next_chunk, reopen_chunk, save_auto_draft};
 use super::{
     AutoFinish, GenKind, GenView, Progress, emit, load, message_changed, set_message_status,
@@ -122,12 +123,15 @@ pub fn set_auto_finish(conn: &Connection, id: i64, a: &AutoFinish) -> Result<()>
     Ok(())
 }
 
-/// Ends a job as cancelled if it waits in the queue. False otherwise.
+/// Ends a job as cancelled if it waits, in the queue or for the user's
+/// answer. A reply that stopped to call tools keeps what it wrote. False
+/// otherwise.
 pub fn cancel_queued(conn: &Connection, id: i64) -> Result<bool> {
-    if load(conn, id)?.status != "queued" {
+    let g = load(conn, id)?;
+    if !matches!(g.status.as_str(), "queued" | "waiting") {
         return Ok(false);
     }
-    finish(conn, id, End::Cancelled, "", None)?;
+    finish(conn, id, End::Cancelled, g.output.trim_end(), None)?;
     Ok(true)
 }
 
@@ -152,6 +156,9 @@ pub fn finish(
     if !g.is_active() {
         return Ok(g);
     }
+    // A reply that called tools is kept without text too: it is the record
+    // of what ran.
+    let called = steps::close(conn, &g)?;
     let status = match end {
         End::Done => "done",
         End::Cancelled => "cancelled",
@@ -174,7 +181,7 @@ pub fn finish(
         params![id, status, output, error, now_secs(), draft],
     )?;
     if let (Some(m), Some(s)) = (g.message_id, g.swipe_index) {
-        let empty = output.trim().is_empty();
+        let empty = output.trim().is_empty() && !called;
         let chat_id = g.chat()?;
         match (g.kind, empty && end != End::Error) {
             (GenKind::New, true) => {

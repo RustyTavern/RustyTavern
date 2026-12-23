@@ -8,7 +8,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use rt_gen::Kind;
 use rt_prompt::Format;
-use rt_store::generations::{self as gens, End, Enqueue, GenKind, GenView};
+use rt_store::generations::{self as gens, Enqueue, GenKind, GenView};
 use rt_store::lore_uses::LoreUse;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -525,12 +525,9 @@ pub async fn cancel(
         b.op_id,
         format!("generation/{id}/cancel"),
         move |tx| {
+            gens::get(tx, uid, id)?;
+            gens::cancel_queued(tx, id)?;
             let g = gens::get(tx, uid, id)?;
-            let g = if matches!(g.status.as_str(), "queued" | "waiting") {
-                gens::finish(tx, id, End::Cancelled, "", None)?
-            } else {
-                g
-            };
             let rev = g.rev;
             Ok((g, Some(rev)))
         },

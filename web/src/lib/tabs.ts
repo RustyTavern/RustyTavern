@@ -17,6 +17,7 @@ const SETTINGS_PAGES = new Set<TabTarget['kind']>([
   'connections',
   'endpoints',
   'generation',
+  'tools',
   'presets',
   'prompt_format',
   'world_info',

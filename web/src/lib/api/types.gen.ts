@@ -322,6 +322,10 @@ models?: Array<string>,
  */
 vision?: boolean, 
 /**
+ * Whether the model can call tools. True unless the backend says no.
+ */
+tools?: boolean, 
+/**
  * The OpenAI-compatible service it is, for one with its own rules.
  */
 service?: BackendService, };
@@ -685,7 +689,7 @@ character_id: number | null,
  */
 progress: ServiceProgress | null, };
 
-export type GenerationOp = "queued" | "started" | "finished" | "moved" | "requeued" | "interrupted" | "progress" | "draft" | "used";
+export type GenerationOp = "queued" | "started" | "finished" | "moved" | "requeued" | "interrupted" | "called" | "waiting" | "answered" | "progress" | "draft" | "used";
 
 export type GenerationEvent = { op: GenerationOp, generation: Generation, };
 
@@ -1327,13 +1331,49 @@ used: Array<string>,
  */
 ignored: Array<string>, };
 
+export type ToolPermission = "always" | "ask" | "off";
+
+export type Tool = { name: string, 
+/**
+ * The name people read.
+ */
+label: string, 
+/**
+ * What the model is told it does.
+ */
+description: string, permission: ToolPermission, };
+
+export type AnswerToolCall = { op_id: string, allow: boolean, };
+
+export type ToolCallState = "asking" | "allowed" | "refused" | "running" | "done" | "failed" | "may_have_run";
+
+export type ToolCallPart = { 
+/**
+ * What to answer with `POST /api/tools/calls/{step}/answer`.
+ */
+step: number, 
+/**
+ * The model's own id for the call.
+ */
+id: string, tool: string, label: string, 
+/**
+ * An object, or the text as the model wrote it when it is not JSON.
+ */
+arguments: unknown, state: ToolCallState, };
+
+export type ToolResultPart = { 
+/**
+ * The call it belongs to.
+ */
+step: number, id: string, tool: string, text: string, };
+
 export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "lore_entry" | "persona" | "preset" | "connection" | "extension_data" | "chat_folder" | "chat_collection" | "character_collection";
 
 export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };
 
 export type TrashTarget = { op_id: string, kind: TrashKind, id: number, base_rev?: number, };
 
-export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "creator", name: string, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" } | { "kind": "copy" } | { "kind": "appearance" };
+export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "creator", name: string, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "tools" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" } | { "kind": "copy" } | { "kind": "appearance" };
 
 export type Pane = "main" | "side";
 

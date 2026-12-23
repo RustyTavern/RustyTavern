@@ -4281,7 +4281,9 @@ dependencies = [
 name = "rt-ext"
 version = "0.2.1"
 dependencies = [
+ "futures-util",
  "rt-core",
+ "rt-gen",
  "rt-store",
  "serde",
  "serde_json",

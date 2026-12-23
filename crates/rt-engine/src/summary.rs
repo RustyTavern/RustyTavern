@@ -399,6 +399,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
                 })
                 .collect(),
             images: Vec::new(),
+            ..TextRequest::default()
         },
         built,
         lore: None,
@@ -410,5 +411,6 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
             rev: pending.base_rev,
         }),
         left_out: None,
+        tools: None,
     })
 }

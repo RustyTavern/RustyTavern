@@ -65,6 +65,7 @@ pub async fn probe(target: &Target) -> Result<Option<Caps>, BackendError> {
             .get("vision")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        tools: true,
         service: None,
     }))
 }
@@ -235,6 +236,7 @@ mod tests {
             key: "k1".into(),
             messages: vec![],
             images: vec![],
+            ..TextRequest::default()
         });
         assert_eq!(body["temperature"], 0.8);
         assert_eq!(body["typical"], 0.9);

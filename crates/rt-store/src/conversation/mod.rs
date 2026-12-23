@@ -172,6 +172,8 @@ fn part_str(kind: PartKind) -> &'static str {
         PartKind::Text => "text",
         PartKind::Reasoning => "reasoning",
         PartKind::Image => "image",
+        PartKind::ToolCall => "tool_call",
+        PartKind::ToolResult => "tool_result",
     }
 }
 

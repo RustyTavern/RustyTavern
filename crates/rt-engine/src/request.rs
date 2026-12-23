@@ -30,6 +30,7 @@ const GEN_KEYS: &[&str] = &[
     "summary_template",
     "finish_sentences",
     "finish_sentences_tokens",
+    "tool_rounds",
 ];
 
 /// Prefix of the per-sampler keys (`sampler.temperature`). Each sampler is

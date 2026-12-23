@@ -72,9 +72,11 @@ export class GenQueue {
     return this.items.filter(isReply).find((g) => g.chat_id === chatId) ?? null;
   }
 
-  /** How many jobs run before this one. */
+  /** How many jobs run before this one. One that waits for the user's answer
+   *  holds nothing up. */
   ahead(g: Generation): number {
-    return Math.max(0, this.items.findIndex((x) => x.id === g.id));
+    const at = this.items.findIndex((x) => x.id === g.id);
+    return this.items.slice(0, Math.max(0, at)).filter((x) => x.status !== 'waiting').length;
   }
 
   /** Called with each finished job this device asked for. */
