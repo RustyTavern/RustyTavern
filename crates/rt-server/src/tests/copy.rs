@@ -280,13 +280,16 @@ async fn as_a_file_without_keys_or_accounts() {
     assert_eq!(count(&b, "characters").await, 1);
 }
 
+/// Changes a file of the zip, or leaves it out.
+type Change<'a> = &'a dyn Fn(&str, Vec<u8>) -> Option<Vec<u8>>;
+
 #[tokio::test]
 async fn files_that_are_not_a_whole_copy() {
     let a = sender().await;
     let good = a.file().await;
     let b = harness(AuthMode::Local).await;
 
-    let remake = |change: &dyn Fn(&str, Vec<u8>) -> Option<Vec<u8>>| {
+    let remake = |change: Change<'_>| {
         let mut from = zip::ZipArchive::new(Cursor::new(good.clone())).unwrap();
         let mut to = zip::ZipWriter::new(Cursor::new(Vec::new()));
         for i in 0..from.len() {
