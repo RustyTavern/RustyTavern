@@ -92,6 +92,17 @@ The owner asked for an option without one (2026-12-22). None isolates as well: a
 - Stopping removes the iframe, which ends the frame and all its workers.
 - Watchdog: `rt-ping` every 500 ms; six in a row without a `pong` (3 s) stop the extension. Pings are counted, not time, so a page that slept does not blame the extension; before the first answer it gets 20. A `for(;;){}` in the worker was stopped in 3.0 s in every engine, with at most 4 ms of delay on the app's thread.
 
+### Islands
+
+A SillyTavern extension (EXT-07, [st-extensions.md](st-extensions.md)) needs a page, because it is written against SillyTavern's. So it runs in the frame's document and not in a worker, and gets a frame of its own, an "island".
+
+- `GET /st/{id}/{hash}/island.html` serves the page with `sandbox allow-scripts` in its policy, so its origin is opaque even when it is opened by hand. The policy lets it load from its own path only: our stand-ins and the extension's files from the database. `connect-src` covers only the extension's own files.
+- `script-src` has `'unsafe-eval'`, because WTracker compiles its templates. What keeps an island apart from the app is its origin and not what its scripts may do.
+- The port, the strikes, the watchdog and the two permission checks are those of other extensions. The calls are its own list (`islandMethods.ts`), and none of them takes the key it writes: the server uses the one in its catalog.
+- It is visible, unlike the frame of other extensions, and labelled with the extension's name around it. It never covers the rest of the app, and popups stay inside it.
+- **Not kept off the network for certain.** The policy stops requests, sockets, beacons and pictures, and the hostile test proves that in Chromium. WebRTC in Chromium and prefetch or navigation in Servo are ways out that no policy closes. So an island is only told what its permissions cover, and the question before it is turned on says that it could pass that on.
+- Only extensions in the catalog (`crates/rt-ext/src/st.rs`) can be installed, each file checked against its hash. The server checks nothing else about their code.
+
 ## Message protocol (v0)
 
 All messages are structured-clone data on the extension's port. JSON-compatible values only; the host rejects anything else.

@@ -27,7 +27,7 @@ beforeEach(() => {
 });
 
 const msg = (id: number, extra: object = {}, more: Partial<Message> = {}): Message =>
-  ({ id, chat_id: 5, parent_id: id > 1 ? id - 1 : null, rev: 1, author_kind: 'user', author_name: 'Ann', parts: [{ kind: 'text', text: `m${id}` }], hidden: false, created_at: 1, extra, ...more }) as unknown as Message;
+  ({ id, chat_id: 5, parent_id: id > 1 ? id - 1 : null, rev: 1, author_kind: 'user', author_name: 'Ann', parts: [{ kind: 'text', content: `m${id}` }], hidden: false, created_at: 1, extra, ...more }) as unknown as Message;
 
 function island(needs: string[], about: Partial<StExtension> = {}) {
   const told: [string, any][] = [];
