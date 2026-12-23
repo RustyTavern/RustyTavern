@@ -8,13 +8,13 @@ A release takes two runs of the **Cut release** workflow. The first builds and t
 2. **Build it.** Actions, **Cut release**, Run workflow. Leave "Use workflow from" on `main`, put the branch to release in the *branch* field and choose the mode `release`. It opens a draft pull request to `main`, titled `chore(release): X.Y.Z`. This is the release's pull request to `main`; do not open another one.
 3. **Planned release: list the issues it closes.** Add their `Closes #n` lines to the draft pull request.
 4. **The run stops** when every platform is built and tested. Its summary has its run ID. The files wait for up to 90 days.
-5. **Publish it.** Run **Cut release** on `main` again, with the mode `publish` and that ID in the *run_id* field. The *branch* field is ignored. It marks the pull request ready, merges it, tags the tested commit and drafts the release.
+5. **Publish it.** Run **Cut release** on `main` again, with the mode `publish` and that ID in the *run_id* field. The *branch* field is ignored. After its checks the run waits: open it, choose **Review deployments**, tick `release` and approve. It then marks the pull request ready, merges it, tags the tested commit and drafts the release.
 6. **Check each platform by hand** (the desktop checklist below), then publish the draft.
 7. **Planned release:** delete `release/<version>` once nothing else targets it.
 
 Two more modes change nothing that lasts:
 
-- `dry-run`: the first run without the pull request and without keeping the image. If there is nothing to release yet it uses the next patch number. `publish` accepts its run ID too: it makes the checks and stops before the merge.
+- `dry-run`: the first run without the pull request and without keeping the image. If there is nothing to release yet it uses the next patch number. `publish` accepts its run ID too: it makes the checks, waits for the approval and stops before the merge.
 - `version-only`: prints the next version and its notes.
 
 The first run:
@@ -30,6 +30,7 @@ The second run:
 | Job | |
 |---|---|
 | `verify` | Reads the first run and stops unless every job in it ran and passed. A skipped job does not count. The files must still be there, and the pull request must still point at the tested commit. The list of jobs is in `scripts/release/check-run.mjs`. |
+| `approve` | Waits up to 30 days for the reviewer of the `release` environment. Rejecting it ends the run with nothing changed. Another release cannot run while it waits. |
 | `merge` | Merges the pull request into `main` through the merge queue. A merge commit keeps the tested commit and its SHA in `main`'s history. |
 | `publish` | Tags that SHA, points `ghcr.io/rustytavern/rustytavern` `:vX.Y.Z` and `:latest` at the images from the first run, and creates a **draft** GitHub release with its archives and their SHA-256 files. |
 | `dockerhub` | Copies the image to `rustytavern/rustytavern` on Docker Hub, once that is set up. |
@@ -58,6 +59,16 @@ Never squash or rebase the release pull request, never merge it by hand, and nev
 Nothing is published to npm, so `overrides` in `scripts/release/package.json` swaps semantic-release's npm plugin for a small package it already uses. That keeps the whole npm CLI, and its security alerts, out of the release job. Remove the override if the project ever publishes to npm.
 
 Major updates of the release tools are done by hand: semantic-release 26 needs Node 26.13. After any update, run **Cut release** in `version-only` mode.
+
+### Approval (required)
+
+`verify` refuses to go on until this is set up, because GitHub creates a missing environment without a reviewer.
+
+1. Repository settings, Environments, New environment, named `release`.
+2. Tick **Required reviewers** and add the owner. Leave **Prevent self-review** off: the owner starts the run too, and could not approve it.
+3. Untick **Allow administrators to bypass configured protection rules**. Save protection rules.
+
+It stops this workflow only. Someone who can change the workflow on `main`, or who is signed in to GitHub as the reviewer, can get past it.
 
 ### Release app (optional)
 

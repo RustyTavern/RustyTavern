@@ -4,6 +4,7 @@
 // publish? A run's own green tick is not enough, because GitHub counts a
 // skipped job as passed.
 //
+//   node scripts/release/check-run.mjs gate                the approval it will wait for
 //   node scripts/release/check-run.mjs jobs <run id>       the run and its jobs
 //   node scripts/release/check-run.mjs pr <tag> <sha>      its pull request
 import { execFileSync } from "node:child_process";
@@ -50,6 +51,13 @@ export function runProblems(run, jobs) {
   return found;
 }
 
+/** Why the `approve` job would not stop for anyone. `env` is undefined when there is no such environment. */
+export function gateProblems(env) {
+  const rule = env?.protection_rules?.find((r) => r.type === "required_reviewers");
+  if (rule?.reviewers?.length) return [];
+  return ["The GitHub environment `release` has no required reviewer, so nothing would wait for approval. Set it up as docs/releasing.md says."];
+}
+
 /** Why the release pull request cannot be merged as what was tested. */
 export function prProblems(pr, tag, sha) {
   if (!pr) return [`There is no pull request from release/${tag} to main.`];
@@ -62,7 +70,10 @@ function main([command, ...args]) {
   const repo = process.env.GITHUB_REPOSITORY;
   const api = (path) => JSON.parse(execFileSync("gh", ["api", `repos/${repo}/${path}`], { encoding: "utf8", maxBuffer: 64 << 20 }));
   let found;
-  if (command === "jobs") {
+  if (command === "gate") {
+    // The list, because asking for a missing environment by name is an error.
+    found = gateProblems(api("environments?per_page=100").environments.find((e) => e.name === "release"));
+  } else if (command === "jobs") {
     const [id] = args;
     if (!/^\d+$/.test(id ?? "")) found = ["Give the ID of the Cut release run to publish: the number in its address."];
     else found = runProblems(api(`actions/runs/${id}`), api(`actions/runs/${id}/jobs?filter=latest&per_page=100`).jobs);
@@ -74,7 +85,7 @@ function main([command, ...args]) {
     found = prProblems(pr, tag, sha);
     if (!found.length && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `pr=${pr.html_url}\n`);
   } else {
-    found = ["usage: check-run.mjs jobs <run id> | pr <tag> <sha>"];
+    found = ["usage: check-run.mjs gate | jobs <run id> | pr <tag> <sha>"];
   }
   for (const problem of found) console.log(`::error::${problem}`);
   if (found.length) process.exit(1);

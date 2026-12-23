@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { REQUIRED, WORKFLOW, prProblems, runProblems } from "./check-run.mjs";
+import { REQUIRED, WORKFLOW, gateProblems, prProblems, runProblems } from "./check-run.mjs";
 
 const run = { id: 1, path: WORKFLOW, event: "workflow_dispatch", status: "completed", conclusion: "success" };
 // The second step's own jobs are always skipped in the first run.
@@ -36,6 +36,25 @@ test("the pull request must still be at the tested commit", () => {
   assert.match(prProblems({ ...pr, state: "closed" }, "v1.0.0", "a")[0], /closed without merging/);
   // Publishing again after it merged and a later job failed.
   assert.deepEqual(prProblems({ ...pr, state: "closed", merged_at: "now" }, "v1.0.0", "a"), []);
+});
+
+test("publishing needs an environment that someone has to approve", () => {
+  const rule = { type: "required_reviewers", reviewers: [{ type: "User", reviewer: { login: "owner" } }] };
+  assert.deepEqual(gateProblems({ protection_rules: [{ type: "branch_policy" }, rule] }), []);
+  for (const env of [undefined, {}, { protection_rules: [{ type: "branch_policy" }] }, { protection_rules: [{ ...rule, reviewers: [] }] }]) {
+    assert.match(gateProblems(env)[0], /no required reviewer/);
+  }
+});
+
+test("merging and publishing wait for the approval", () => {
+  const text = readFileSync(new URL("../../.github/workflows/semantic-release.yml", import.meta.url), "utf8");
+  const job = (name) => text.split(new RegExp(`^  ${name}:$`, "m"))[1].split(/^  \w+:$/m)[0];
+  assert.match(job("approve"), /^    environment: release$/m);
+  assert.match(job("merge"), /^    needs: \[verify, approve\]$/m);
+  assert.match(job("publish"), /^    needs: \[verify, merge\]$/m);
+  assert.match(job("dockerhub"), /^    needs: \[verify, publish\]$/m);
+  // A status function in `if` would run the job without the approval.
+  for (const name of ["merge", "publish", "dockerhub"]) assert.doesNotMatch(job(name), /^    if:.*(always|cancelled|failure)\(/m);
 });
 
 test("the list names every platform release.yml builds", () => {

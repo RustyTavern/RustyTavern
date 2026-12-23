@@ -13,6 +13,8 @@ name: Cut release
 # Second run, mode `publish`, with the first run's ID:
 #   verify   every job of that run ran and passed, and the pull request still
 #            points at the tested commit
+#   approve  waits until the reviewer of the `release` environment approves it
+#            on the run's page
 #   merge    the pull request merges into main, which keeps the commit's SHA
 #   publish  that SHA is tagged, and the first run's files become the draft
 #            release and the image tags. Nothing is built again
@@ -192,6 +194,10 @@ jobs:
           git init -q --object-format=sha256 .
           git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
+      # GitHub creates a missing environment by itself, with no reviewer, and
+      # `approve` would then pass without asking anyone.
+      - name: The release environment asks for approval
+        run: node scripts/release/check-run.mjs gate
       - name: Every job of that run ran and passed
         run: node scripts/release/check-run.mjs jobs "$RUN_ID"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -228,10 +234,22 @@ jobs:
         run: node scripts/release/check-run.mjs pr "$TAG" "$SHA"
       - name: A dry run is never published
         if: steps.info.outputs.mode != 'release'
-        run: echo "Run $RUN_ID was a dry run and passed every check. Nothing is merged, tagged or published." >> "$GITHUB_STEP_SUMMARY"
+        run: echo "Run $RUN_ID was a dry run and passed every check. Nothing is merged, tagged or published, also after an approval." >> "$GITHUB_STEP_SUMMARY"
+
+  # The gate. It runs after a dry run too, so it can be tried without a
+  # release. It is a job of its own because naming an environment changes the
+  # identity a job shows to other services, and the release app has to
+  # recognize `merge`.
+  approve:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: release
+    permissions: {}
+    steps:
+      - run: echo "Approved."
 
   merge:
-    needs: verify
+    needs: [verify, approve]
     if: needs.verify.outputs.mode == 'release'
     runs-on: ubuntu-latest
     permissions:
