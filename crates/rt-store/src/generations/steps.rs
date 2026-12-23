@@ -3,6 +3,7 @@
 //! The tool calls of a reply (EXT-03). Every change to a call is written
 //! here and on the message in one transaction, before anything acts on it.
 
+use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -56,6 +57,28 @@ impl StepState {
     }
 }
 
+/// What a call asks the user (EXT-05).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    pub text: String,
+    /// Answers to pick from. The user can always write their own.
+    pub choices: Vec<String>,
+}
+
+/// The user's answer to a call that asks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// Run the call.
+    Allow,
+    /// Do not run it, or leave the question without an answer.
+    Refuse,
+    /// The answer to a question.
+    Text(String),
+}
+
+/// The longest answer to a question.
+pub const MAX_ANSWER_BYTES: usize = 16 * 1024;
+
 /// A call to record.
 #[derive(Debug, Clone)]
 pub struct NewStep {
@@ -68,6 +91,9 @@ pub struct NewStep {
     /// `Asking`, `Allowed`, or `Failed` for one that cannot run.
     pub state: StepState,
     pub result: Option<String>,
+    /// Set when the call asks the user something. It never runs: the answer
+    /// is its result.
+    pub question: Option<Question>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -84,10 +110,11 @@ pub struct Step {
     pub result: Option<String>,
     pub said: String,
     pub thinking: String,
+    pub question: Option<Question>,
 }
 
 const COLUMNS: &str = "id, generation_id, round, call_id, tool, label, arguments, signature,
-    state, result, said, thinking";
+    state, result, said, thinking, question";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Step> {
     Ok(Step {
@@ -103,6 +130,11 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Step> {
         result: r.get(9)?,
         said: r.get(10)?,
         thinking: r.get(11)?,
+        question: r
+            .get::<_, Option<String>>(12)?
+            .map(|q| serde_json::from_str(&q))
+            .transpose()
+            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(12, Type::Text, Box::new(e)))?,
     })
 }
 
@@ -127,7 +159,7 @@ fn step(conn: &Connection, id: i64) -> Result<Step> {
 
 /// What the message keeps of a call (`tool_call` parts).
 fn call_part(s: &Step) -> String {
-    json!({
+    let mut part = json!({
         "step": s.id,
         "id": s.call_id,
         "tool": s.tool,
@@ -135,8 +167,11 @@ fn call_part(s: &Step) -> String {
         "arguments": serde_json::from_str::<Value>(&s.arguments)
             .unwrap_or_else(|_| json!(s.arguments)),
         "state": s.state,
-    })
-    .to_string()
+    });
+    if let Some(q) = &s.question {
+        part["question"] = json!(q);
+    }
+    part.to_string()
 }
 
 fn add_part(conn: &Connection, g: &GenView, kind: &str, content: &str) -> Result<()> {
@@ -215,8 +250,8 @@ pub fn add_steps(
         let (said, thinking) = if i == 0 { (said, thinking) } else { ("", "") };
         conn.execute(
             "INSERT INTO generation_steps (generation_id, round, call_id, tool, label, arguments,
-                signature, state, result, said, thinking, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                signature, state, result, said, thinking, created_at, question)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 generation_id,
                 round,
@@ -229,7 +264,8 @@ pub fn add_steps(
                 c.result,
                 said,
                 thinking,
-                now_secs()
+                now_secs(),
+                c.question.as_ref().map(|q| json!(q).to_string())
             ],
         )?;
         let s = step(conn, conn.last_insert_rowid())?;
@@ -278,15 +314,30 @@ pub fn end_step(conn: &Connection, id: i64, state: StepState, result: &str) -> R
 /// The user's answer to a call that asks. Once none of the job's calls ask,
 /// the job goes back in the queue, ahead of the others, and carries on.
 /// Giving the same answer again changes nothing.
-pub fn answer_step(conn: &Connection, user_id: i64, id: i64, allow: bool) -> Result<GenView> {
+pub fn answer_step(conn: &Connection, user_id: i64, id: i64, answer: &Answer) -> Result<GenView> {
     let s = step(conn, id)?;
     let g = get(conn, user_id, s.generation_id)
         .map_err(|_| StoreError::NotFound(format!("Tool call {id}")))?;
+    let text = match (answer, &s.question) {
+        (Answer::Text(t), Some(_)) => Some(answer_text(t)?),
+        (Answer::Text(_), None) => {
+            return Err(StoreError::Invalid(
+                "This tool call is not a question. Allow it or refuse it.".into(),
+            ));
+        }
+        (Answer::Allow, Some(_)) => {
+            return Err(StoreError::Invalid(
+                "This is a question. Send an answer, or refuse to skip it.".into(),
+            ));
+        }
+        _ => None,
+    };
     if s.state != StepState::Asking || g.status != "waiting" {
         let same = match s.state {
             StepState::Asking => false,
-            StepState::Refused => !allow,
-            _ => allow,
+            StepState::Refused => *answer == Answer::Refuse,
+            _ if text.is_some() => s.result.as_deref() == text,
+            _ => *answer == Answer::Allow,
         };
         if same {
             return Ok(g);
@@ -297,10 +348,11 @@ pub fn answer_step(conn: &Connection, user_id: i64, id: i64, allow: bool) -> Res
             current: serde_json::to_value(&g).ok(),
         });
     }
-    let (state, result) = if allow {
-        (StepState::Allowed, None)
-    } else {
-        (StepState::Refused, Some(REFUSED))
+    let (state, result) = match answer {
+        Answer::Allow => (StepState::Allowed, None),
+        Answer::Text(_) => (StepState::Done, text),
+        Answer::Refuse if s.question.is_some() => (StepState::Refused, Some(SKIPPED)),
+        Answer::Refuse => (StepState::Refused, Some(REFUSED)),
     };
     set_state(conn, &g, id, state, result)?;
     let open: bool = conn.query_row(
@@ -327,6 +379,23 @@ pub fn answer_step(conn: &Connection, user_id: i64, id: i64, allow: bool) -> Res
     Ok(g)
 }
 
+fn answer_text(text: &str) -> Result<&str> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(StoreError::Invalid(
+            "The answer is empty. Write one, or skip the question.".into(),
+        ));
+    }
+    if text.len() > MAX_ANSWER_BYTES {
+        return Err(StoreError::Invalid(format!(
+            "The answer is too long. Shorten it to at most {} KB.",
+            MAX_ANSWER_BYTES / 1024
+        )));
+    }
+    Ok(text)
+}
+
+const SKIPPED: &str = "The user skipped this question. Go on without an answer.";
 const REFUSED: &str = "The user did not allow this call.";
 const STOPPED: &str = "The reply was stopped before this call ran.";
 /// The result of a call whose end nobody saw.

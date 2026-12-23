@@ -56,7 +56,7 @@ test('a call waits for Allow, also across a reload, and its result stays', { tag
   await say(page, 'Can I open the door?');
   await expect(last(page)).toContainText('The model wants to use Roll dice.');
   await expect(last(page)).toContainText('dice: 3d1+4');
-  await expect(page.getByText('The reply goes on when you answer the tool call.')).toBeVisible();
+  await expect(page.getByText('The reply goes on when you answer.')).toBeVisible();
 
   await page.reload();
   await last(page).getByRole('button', { name: 'Allow', exact: true }).click();

@@ -4,7 +4,7 @@
 
 import { app, errText } from '../app.svelte';
 import { ApiError, http, newOpId } from '../api/http';
-import type { Message, ToolCallPart, ToolCallState, ToolResultPart } from '../api/types';
+import type { AnswerToolCall, Message, ToolCallPart, ToolCallState, ToolResultPart } from '../api/types';
 import { t } from '../i18n/index.svelte';
 
 export interface ShownCall {
@@ -44,6 +44,7 @@ function settled(s: ToolCallState): ToolCallState {
 
 const BUILT_IN = {
   roll_dice: { name: 'chat.tools.name.rollDice', about: 'chat.tools.about.rollDice' },
+  ask_user: { name: 'chat.tools.name.askUser', about: 'chat.tools.about.askUser' },
   current_time: { name: 'chat.tools.name.currentTime', about: 'chat.tools.about.currentTime' },
   load_skill: { name: 'chat.tools.name.loadSkill', about: 'chat.tools.about.loadSkill' },
 } as const;
@@ -72,11 +73,15 @@ export function argumentsText(a: unknown): string {
     .join('\n');
 }
 
-export async function answerCall(step: number, allow: boolean): Promise<void> {
+/** `answer` is for a call that is a question. False when the server did not
+ *  take it. */
+export async function answerCall(step: number, allow: boolean, answer?: string): Promise<boolean> {
   try {
-    await http.post(`/api/tools/calls/${step}/answer`, { op_id: newOpId(), allow });
+    await http.post(`/api/tools/calls/${step}/answer`, { op_id: newOpId(), allow, answer } satisfies AnswerToolCall);
+    return true;
   } catch (e) {
     const taken = e instanceof ApiError && e.code === 'conflict';
     app.toast(taken ? t('chat.tools.answered') : errText(e), taken ? 'info' : 'error');
+    return false;
   }
 }

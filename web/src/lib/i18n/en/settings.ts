@@ -296,6 +296,7 @@ export const settings = {
     permission: 'Permission for {name}',
     always: 'Always',
     ask: 'Ask first',
+    on: 'On',
     off: 'Off',
     rounds: 'Most rounds in one reply',
     roundsAbout: 'After each round of calls the model gets the results and goes on. After the last one it has to finish the reply.',

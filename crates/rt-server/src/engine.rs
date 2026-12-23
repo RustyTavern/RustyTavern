@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use futures_util::future::BoxFuture;
-use rt_engine::tools::{Offer, ToolOutcome, ToolUse, Tools};
+use rt_engine::tools::{Asks, Offer, ToolOutcome, ToolUse, Tools};
 use rt_engine::{Engine, Host, JobError};
 use rt_ext::tools::{Caller, Outcome, Permission};
 use rt_gen::Target;
@@ -52,7 +52,13 @@ impl Tools for ServerTools {
                 .map(|(tool, permission)| Offer {
                     spec: tool.spec(),
                     label: tool.label(),
-                    ask: permission != Permission::Always,
+                    asks: if tool.is_question() {
+                        Asks::Question
+                    } else if permission == Permission::Always {
+                        Asks::Nothing
+                    } else {
+                        Asks::Permission
+                    },
                 })
                 .collect())
         })

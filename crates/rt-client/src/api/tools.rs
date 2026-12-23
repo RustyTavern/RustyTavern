@@ -30,6 +30,9 @@ pub struct Tool {
     pub permission: ToolPermission,
     /// The MCP server it belongs to.
     pub server: Option<i64>,
+    /// Each call is a question to the user, so the tool is only on or off:
+    /// `always` and `ask` mean the same.
+    pub question: bool,
 }
 
 /// `POST /api/tools/calls/{step}/answer`: whether a call may run. Answers
@@ -39,6 +42,19 @@ pub struct Tool {
 pub struct AnswerToolCall {
     pub op_id: String,
     pub allow: bool,
+    /// The user's answer when the call has a `question`; required then,
+    /// with `allow` true. `allow` false skips the question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub answer: Option<String>,
+}
+
+/// What a call asks the user (EXT-05).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ToolQuestion {
+    pub text: String,
+    /// Answers to pick from. The user can always write their own.
+    pub choices: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -72,6 +88,10 @@ pub struct ToolCallPart {
     #[ts(type = "unknown")]
     pub arguments: Value,
     pub state: ToolCallState,
+    /// Set when the call is a question. Its result is the user's answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub question: Option<ToolQuestion>,
 }
 
 /// The JSON in a `tool_result` part.
@@ -86,5 +106,5 @@ pub struct ToolResultPart {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; ToolPermission, Tool, AnswerToolCall, ToolCallState, ToolCallPart, ToolResultPart]
+    crate::typescript::decls![cfg; ToolPermission, Tool, AnswerToolCall, ToolQuestion, ToolCallState, ToolCallPart, ToolResultPart]
 }

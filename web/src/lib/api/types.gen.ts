@@ -1431,9 +1431,25 @@ description: string, permission: ToolPermission,
 /**
  * The MCP server it belongs to.
  */
-server: number | null, };
+server: number | null, 
+/**
+ * Each call is a question to the user, so the tool is only on or off:
+ * `always` and `ask` mean the same.
+ */
+question: boolean, };
 
-export type AnswerToolCall = { op_id: string, allow: boolean, };
+export type AnswerToolCall = { op_id: string, allow: boolean, 
+/**
+ * The user's answer when the call has a `question`; required then,
+ * with `allow` true. `allow` false skips the question.
+ */
+answer?: string, };
+
+export type ToolQuestion = { text: string, 
+/**
+ * Answers to pick from. The user can always write their own.
+ */
+choices: Array<string>, };
 
 export type ToolCallState = "asking" | "allowed" | "refused" | "running" | "done" | "failed" | "may_have_run";
 
@@ -1449,7 +1465,11 @@ id: string, tool: string, label: string,
 /**
  * An object, or the text as the model wrote it when it is not JSON.
  */
-arguments: unknown, state: ToolCallState, };
+arguments: unknown, state: ToolCallState, 
+/**
+ * Set when the call is a question. Its result is the user's answer.
+ */
+question?: ToolQuestion, };
 
 export type ToolResultPart = { 
 /**

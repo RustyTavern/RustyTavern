@@ -381,6 +381,11 @@ fn tools_parse() {
         description: "Rolls dice.".into(),
         permission: rt_ext::tools::Permission::Ask,
         server: Some(3),
+        question: false,
+    });
+    let _: api::ToolQuestion = round_trip(&rt_store::generations::Question {
+        text: "Which door?".into(),
+        choices: vec!["Left".into()],
     });
     assert_eq!(t.permission, api::ToolPermission::Ask);
     assert_eq!(t.server, Some(3));

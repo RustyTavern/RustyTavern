@@ -38,9 +38,14 @@ pub struct AnswerBody {
     pub op_id: String,
     /// Run the call, or tell the model the user said no.
     pub allow: bool,
+    /// The answer when the call is a question (EXT-05). `allow: false` skips
+    /// it instead.
+    #[serde(default)]
+    pub answer: Option<String>,
 }
 
-/// `POST /api/tools/calls/{id}/answer`: answers one call. The reply goes on
+/// `POST /api/tools/calls/{id}/answer`: answers one call, or the
+/// question it asks. The reply goes on
 /// once none of its calls ask any more. A call another device answered
 /// differently is a conflict.
 pub async fn answer(
@@ -51,6 +56,11 @@ pub async fn answer(
     Json(b): Json<AnswerBody>,
 ) -> ApiResult<Json<Value>> {
     let uid = user.id;
+    let given = match (b.allow, b.answer) {
+        (false, _) => gens::Answer::Refuse,
+        (true, None) => gens::Answer::Allow,
+        (true, Some(text)) => gens::Answer::Text(text),
+    };
     let result = op(
         &state,
         uid,
@@ -58,7 +68,7 @@ pub async fn answer(
         b.op_id,
         format!("tool-call/{id}/answer"),
         move |tx| {
-            let g = gens::answer_step(tx, uid, id, b.allow)?;
+            let g = gens::answer_step(tx, uid, id, &given)?;
             let rev = g.rev;
             Ok((g, Some(rev)))
         },

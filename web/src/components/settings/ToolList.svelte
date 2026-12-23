@@ -17,8 +17,15 @@
   // The saved setting, so a change from another tab or a chat shows here.
   function permission(tool: Tool): ToolPermission {
     const v = app.userSettings[`tool.${tool.name}`]?.value;
-    return v === 'always' || v === 'ask' ? v : 'off';
+    if (v !== 'always' && v !== 'ask') return 'off';
+    return tool.question ? 'always' : v;
   }
+
+  /** A tool that asks you something needs no leave to ask first. */
+  const onOff: { value: ToolPermission; label: string }[] = $derived([
+    { value: 'off', label: t('settings.tools.off') },
+    { value: 'always', label: t('settings.tools.on') },
+  ]);
 </script>
 
 <ul>
@@ -29,7 +36,7 @@
         <b>{name}</b>
         <span class="muted about">{toolAbout(tool.name, tool.description)}</span>
       </div>
-      <Select value={permission(tool)} {options} label={t('settings.tools.permission', { name })} onchange={(v) => void app.setUserSetting(`tool.${tool.name}`, v)} />
+      <Select value={permission(tool)} options={tool.question ? onOff : options} label={t('settings.tools.permission', { name })} onchange={(v) => void app.setUserSetting(`tool.${tool.name}`, v)} />
     </li>
   {/each}
 </ul>

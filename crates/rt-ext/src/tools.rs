@@ -69,6 +69,12 @@ pub trait Tool: Send + Sync {
     fn fixed(&self) -> Option<Permission> {
         None
     }
+    /// Each call is a question to the user, in the arguments `question` and
+    /// `choices`. It never runs: the user's answer is its result, so its
+    /// permission is only on or off (EXT-05).
+    fn is_question(&self) -> bool {
+        false
+    }
     fn call(&self, caller: Caller, arguments: Map<String, Value>) -> BoxFuture<'static, Outcome>;
 }
 
@@ -91,6 +97,8 @@ pub struct Listed {
     pub permission: Permission,
     /// The MCP server it belongs to.
     pub server: Option<i64>,
+    /// Asks the user something each time, so "ask first" means nothing.
+    pub question: bool,
 }
 
 /// Every tool this server has.
@@ -103,7 +111,11 @@ pub struct Toolbox {
 impl Default for Toolbox {
     /// The built-in tools.
     fn default() -> Toolbox {
-        Toolbox::new(vec![Arc::new(RollDice), Arc::new(CurrentTime)])
+        Toolbox::new(vec![
+            Arc::new(RollDice),
+            Arc::new(CurrentTime),
+            Arc::new(AskUser),
+        ])
     }
 }
 
@@ -171,6 +183,7 @@ impl Toolbox {
             .map(|(t, permission)| {
                 let spec = t.spec();
                 Listed {
+                    question: t.is_question(),
                     name: spec.name,
                     label: t.label(),
                     description: spec.description,
@@ -322,6 +335,45 @@ impl Tool for CurrentTime {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
         Box::pin(async move { Outcome::Done(utc(now)) })
+    }
+}
+
+/// Asks the user something and waits for the answer (EXT-05).
+struct AskUser;
+
+impl Tool for AskUser {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "ask_user".into(),
+            description: "Asks the user a question and returns the answer. Use it when the reply \
+                          depends on something only the user can decide."
+                .into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "question": { "type": "string", "description": "The question." },
+                    "choices": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "A few short answers to pick from, if there are clear \
+                                        ones. The user can always write another answer.",
+                    },
+                },
+                "required": ["question"],
+            }),
+        }
+    }
+
+    fn label(&self) -> String {
+        "Ask you questions".into()
+    }
+
+    fn is_question(&self) -> bool {
+        true
+    }
+
+    fn call(&self, _: Caller, _: Map<String, Value>) -> BoxFuture<'static, Outcome> {
+        Box::pin(async { Outcome::Failed("A question is answered, not run.".into()) })
     }
 }
 
