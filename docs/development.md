@@ -169,3 +169,7 @@ Say so in the PR under "How to test" when a change touches one of these, and add
 ## Working rules
 
 The standing rules (branches and PRs, merging, bugs as issues, processes, style, git identity) are in `CLAUDE.md`. Contributors who are not agents follow the same rules.
+
+## README pictures
+
+`node scripts/readme-media.mjs` rewrites `docs/images/chat-desktop.png`, `chat-phone.png` and `handoff.gif` from synthetic cards, one scratch chat and the fake model server. It needs the web build, `cargo build -p rt-server`, `npm --prefix e2e ci` and Python 3 with Pillow. Run it after a visual change to the chat and commit the new files.
