@@ -41,14 +41,14 @@ Rust stable, edition 2024: tokio, axum, rusqlite (bundled, WAL, one writer task,
 5. **Open the PR** from the template (Why, What, How to test, acceptance criteria ticked), `Closes #n`. Turn on auto-merge (merge commit): once the required checks pass the PR joins the merge queue, which runs them again on top of `main` and the PRs ahead of it. A PR that fails in the queue is taken out; fix it and it rejoins. Then end the turn: do not poll CI. A failed run wakes the thread; if the PR is red, fix it, otherwise leave it.
 6. **Merge** as soon as the required checks pass. The owner has given standing approval: do not ask.
 
-**Release branches.** A release (or a theme of one) collects its pull requests on a branch named `release/<version>-<theme>` (for example `release/0.3-steering`; the digit after `release/` keeps it apart from the `release/vX.Y.Z` branches Cut release makes). It reaches `main` in one PR. The 0.2 branches (`0.2/memory`, `0.2/group-chat`, `0.2/polish`) are the older form of the same thing. Why: macOS runners are often never acquired, and a merge queue run on every PR timed out at 15 minutes (#490). Pull requests into a release branch run Linux only and merge by auto-merge with no queue. Windows and macOS gate once, on the release branch's PR to `main`. When a brief names a base branch:
+**Release branches.** A release (or a theme of one) collects its pull requests on a branch named `release/<version>-<theme>` (for example `release/0.3-steering`; the digit after `release/` keeps it apart from the `release/vX.Y.Z` branches Cut release makes). It reaches `main` in one PR. The 0.2 branches (`0.2/memory`, `0.2/group-chat`, `0.2/polish`) are the older form of the same thing. Why: macOS runners are often never acquired, and a merge queue run on every PR timed out at 15 minutes (#490). Pull requests into a release branch run Linux only and merge by auto-merge with no queue. Windows gates once, on the release branch's PR to `main`; macOS runs after the merge. When a brief names a base branch:
 
 - Branch from it, run `scripts/sync-main --base <branch>`, and open the PR with that branch as its base. Never merge `main` into an issue branch. With no base named, use `main`; a hotfix for a shipped release goes to `main`.
 - The release PR to `main` is titled `feat: ...`, which is what makes the next release a minor.
 - `release/<version>-<theme>` and `0.2/*` require the same checks as `main` but have no merge queue. Turn on auto-merge (merge commit). If it is refused, merge once every check on the PR has passed: `gh api -X PUT repos/RustyTavern/RustyTavern/pulls/<n>/merge -f merge_method=merge`.
-- Every push to `release/<version>-<theme>` also runs Windows and macOS. They never fail the run there; look at them to catch a platform break early. If one is red, open a `bug` issue and fix it on the branch before the PR to `main`.
+- Every push to `release/<version>-<theme>` also runs Windows and macOS. They never fail the run there; look at them to catch a platform break early, macOS above all, because nothing gates on it. If one is red, open a `bug` issue and fix it on the branch before the PR to `main`.
 - Write `Part of #n`, not `Closes #n`: GitHub closes issues only on merges to `main`, so the release PR to `main` lists `Closes #n` for each.
-- The release PR to `main` still goes through the merge queue, which runs Windows and macOS once on the combined change.
+- The release PR to `main` still goes through the merge queue, which runs Windows once on the combined change. macOS runs on `main` right after.
 - Bring `main` in through a PR into the release branch (`scripts/sync-main`, no `--base`), at least before the release PR. Check that no migration from the two sides rebuilds the same table: the later rebuild would drop the other's columns.
 - The owner creates the branch ruleset for a new `release/<version>-<theme>` branch (cloud sessions cannot write rulesets): pattern `release/[0-9]*`, `main`'s required checks, no merge queue.
 
@@ -102,7 +102,7 @@ npm --prefix e2e test                     # needs web/dist and `cargo build -p r
 cargo run -p rt-server -- --data-dir /tmp/rt-data --headless --port 8800
 ```
 
-The server embeds `web/dist`, so build the web client first. Required checks: `fmt`, `clippy`, `test` (Linux, Windows, macOS), `perf`, `docker`. Pull requests run `test` on Linux only and report the Windows and macOS legs as skipped; the merge queue, main and pushes to release branches run all three (non-blocking on release branches). The Servo window program is outside the workspace (`docs/desktop.md`).
+The server embeds `web/dist`, so build the web client first. Required checks: `fmt`, `clippy`, `test` (Linux, Windows, macOS), `perf`, `docker`. Pull requests run `test` on Linux only and report the Windows and macOS legs as skipped; the merge queue adds Windows; pushes to `main` and to release branches run all three (non-blocking on release branches). A macOS failure on `main` is a `bug` to fix next; a macOS job cancelled without a runner is not a failure (#490), so rerun it. The Servo window program is outside the workspace (`docs/desktop.md`).
 
 ## Where things are
 
@@ -111,6 +111,7 @@ The server embeds `web/dist`, so build the web client first. Required checks: `f
 | Domain types, no I/O | `crates/rt-core` |
 | SQLite schema, migrations, writer, blobs | `crates/rt-store` |
 | Prompt building, no I/O | `crates/rt-prompt` |
+| Generation queue, running a job, prompt parts, no HTTP | `crates/rt-engine` |
 | Model backends, `FakeKobold` for tests | `crates/rt-gen` |
 | SillyTavern import and export | `crates/rt-interop` (test fixtures in `tests/`) |
 | Card sources (Chub, Botbooru) | `crates/rt-library` |
@@ -122,6 +123,7 @@ The server embeds `web/dist`, so build the web client first. Required checks: `f
 |---|---|
 | Setup, scratch data, seeding, headless server | `docs/development.md` |
 | Design decisions and reasons | `ARCHITECTURE.md` (sections: 4 storage, 5 generation, 6 sync, 9 tags, 11 library, 12 perf, 16 layout, 18 decided) |
+| Shared shapes (jobs, prompt parts, tools, message row) and which issue owns which files | `docs/core-interfaces.md` |
 | Feature list and priorities | `FEATURES.md` |
 | UI strings and the i18n ratchet | `docs/i18n.md` |
 | What SillyTavern data carries over | `docs/interop.md` |
