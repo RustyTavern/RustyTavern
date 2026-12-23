@@ -45,6 +45,7 @@ function settled(s: ToolCallState): ToolCallState {
 const BUILT_IN = {
   roll_dice: { name: 'chat.tools.name.rollDice', about: 'chat.tools.about.rollDice' },
   current_time: { name: 'chat.tools.name.currentTime', about: 'chat.tools.about.currentTime' },
+  load_skill: { name: 'chat.tools.name.loadSkill', about: 'chat.tools.about.loadSkill' },
 } as const;
 
 function builtIn(tool: string): (typeof BUILT_IN)[keyof typeof BUILT_IN] | undefined {

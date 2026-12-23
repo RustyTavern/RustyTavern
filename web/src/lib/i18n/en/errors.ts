@@ -17,6 +17,7 @@ const server = {
     adminPage: 'Only an admin can open the admin page.',
     archive: 'Images are shared by everyone on this server, so only an admin can archive them.',
     cardFolder: 'Only an admin can choose where card files go. Leave the folder empty to use your own folder.',
+    mcpProgram: 'Only an admin can use an MCP server that runs a program on this computer.',
     jsonlFolder: 'Only an admin can choose where chat files go. Leave the folder empty to use your own folder.',
     safeMode: 'Only an admin can turn safe mode off. Ask an admin, or restart the server.',
   },
@@ -61,6 +62,11 @@ const server = {
   internal: 'Something went wrong on the server. Check the server log for details.',
   // Shown only when the server sent no message; its message names the check that failed.
   invalid: 'The server could not use this request. Reload the page and try again.',
+  mcpFailed: {
+    default: 'This MCP server could not be used: {reason}.',
+    key: 'This MCP server wants an API key, or does not accept this one. Check the key and try again.',
+    timeout: 'This MCP server did not answer within {seconds} seconds. Check that it is running, then try again.',
+  },
   moduleOff: '{name} support is turned off for your account. Turn it on in Settings, under {name}, then try again.',
   notFound: {
     default: '{what} was not found. It may have been deleted; reload to see the latest.',
