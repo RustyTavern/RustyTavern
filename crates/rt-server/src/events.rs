@@ -22,6 +22,14 @@ use crate::AppState;
 use crate::auth::{CurrentDevice, CurrentUser};
 use crate::error::ApiResult;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/sync", routing::get(catch_up))
+        .route("/api/events", routing::get(stream))
+}
+
 /// Wakes event streams after a commit. Clone freely.
 #[derive(Clone)]
 pub struct EventHub {

@@ -43,7 +43,7 @@ async function typedDialog(page: Page) {
   return dlg;
 }
 
-test('Smart: an outside click closes a confirm, never a dialog with a text field', async ({ page }) => {
+test('Smart: an outside click closes a confirm, never a dialog with a text field', { tag: '@phone' }, async ({ page }) => {
   await open(page, 'smart');
   const confirm = await confirmDialog(page);
   await outside(page);
@@ -58,7 +58,7 @@ test('Smart: an outside click closes a confirm, never a dialog with a text field
   await expect(typed).toHaveCount(0);
 });
 
-test('Always: an outside click closes every dialog', async ({ page }) => {
+test('Always: an outside click closes every dialog', { tag: '@phone' }, async ({ page }) => {
   await open(page, 'always');
   const confirm = await confirmDialog(page);
   await outside(page);
@@ -69,7 +69,7 @@ test('Always: an outside click closes every dialog', async ({ page }) => {
   await expect(typed).toHaveCount(0);
 });
 
-test('Never: an outside click closes nothing, Esc and Cancel still do', async ({ page }) => {
+test('Never: an outside click closes nothing, Esc and Cancel still do', { tag: '@phone' }, async ({ page }) => {
   await open(page, 'never');
   const confirm = await confirmDialog(page);
   await outside(page);
@@ -83,7 +83,7 @@ test('Never: an outside click closes nothing, Esc and Cancel still do', async ({
   await expect(again).toHaveCount(0);
 });
 
-test('a press that starts inside the dialog and ends outside never closes it', async ({ page }) => {
+test('a press that starts inside the dialog and ends outside never closes it', { tag: '@phone' }, async ({ page }) => {
   await open(page, 'always');
   const dlg = await confirmDialog(page);
   const box = (await dlg.getByRole('button', { name: 'Cancel' }).boundingBox())!;
@@ -94,7 +94,7 @@ test('a press that starts inside the dialog and ends outside never closes it', a
   await expect(dlg).toBeVisible();
 });
 
-test('the setting is chosen in Settings and saved', async ({ page }) => {
+test('the setting is chosen in Settings and saved', { tag: '@phone' }, async ({ page }) => {
   await open(page, 'smart');
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
   await page.getByRole('radio', { name: 'Never', exact: true }).check();

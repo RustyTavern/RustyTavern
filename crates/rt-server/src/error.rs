@@ -78,7 +78,7 @@ impl ApiError {
         Self::new(
             StatusCode::NOT_FOUND,
             ErrorCode::NotFound,
-            format!("{what} was not found. It may have been deleted; reload to see the latest."),
+            StoreError::NotFound(what.to_string()).user_message(),
         )
         .with_details(json!({ "what": what }))
     }
@@ -88,7 +88,7 @@ impl ApiError {
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             ErrorCode::Internal,
-            "Something went wrong on the server. Check the server log for details.",
+            rt_store::INTERNAL_MESSAGE,
         )
     }
 }
@@ -101,6 +101,7 @@ impl IntoResponse for ApiError {
 
 impl From<StoreError> for ApiError {
     fn from(e: StoreError) -> Self {
+        let message = e.user_message();
         match e {
             StoreError::Conflict {
                 what,
@@ -109,33 +110,21 @@ impl From<StoreError> for ApiError {
             } => ApiError {
                 current_rev: Some(current_rev),
                 current: current.map(Box::new),
-                ..ApiError::new(
-                    StatusCode::CONFLICT,
-                    ErrorCode::Conflict,
-                    format!(
-                        "{what} was changed on another device or tab. Compare with the current \
-                         version, then keep one or merge by hand."
-                    ),
-                )
-                .with_details(json!({ "what": what }))
+                ..ApiError::new(StatusCode::CONFLICT, ErrorCode::Conflict, message)
+                    .with_details(json!({ "what": what }))
             },
             StoreError::NotFound(what) => ApiError::not_found(&what),
-            StoreError::Invalid(message) => ApiError::bad_request(message),
-            StoreError::OpReused(op) => ApiError::new(
-                StatusCode::CONFLICT,
-                ErrorCode::OpReused,
-                format!(
-                    "The operation id {op} was already used for a different change. Send a new id."
-                ),
-            )
-            .with_details(json!({ "op": op })),
+            StoreError::Invalid(_) => ApiError::bad_request(message),
+            StoreError::OpReused(op) => {
+                ApiError::new(StatusCode::CONFLICT, ErrorCode::OpReused, message)
+                    .with_details(json!({ "op": op }))
+            }
             StoreError::WriterGone => ApiError {
                 outcome: Outcome::MayHaveRun,
                 ..ApiError::new(
                     StatusCode::SERVICE_UNAVAILABLE,
                     ErrorCode::Unavailable,
-                    "The server is shutting down. Try again once it is back; your change may \
-                     already be saved.",
+                    message,
                 )
             },
             other => ApiError::internal(other),

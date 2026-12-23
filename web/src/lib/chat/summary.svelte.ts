@@ -101,12 +101,15 @@ export class SummaryState {
   }
 
   async load(): Promise<void> {
+    const before = this.summary?.rev;
     try {
       const [s, d] = await Promise.all([
         http.get<Stored>(`/api/chats/${this.chat.id}/summary`),
         http.get<SummaryDraft>(`/api/chats/${this.chat.id}/summary/draft`),
       ]);
-      this.summary = s.summary;
+      // An event may have brought a newer one while this was on its way.
+      if (this.summary?.rev === before) this.summary = s.summary;
+      else if (s.summary) this.take(s.summary);
       this.job = d.generation;
       this.loaded = true;
       if (this.open) await this.loadVersions();
@@ -133,9 +136,14 @@ export class SummaryState {
   // ---- sync events ---------------------------------------------------------
 
   applySummary(s: StoredSummary): void {
-    if (this.summary && this.summary.rev > s.rev) return;
+    if (this.take(s) && this.open) void this.loadVersions();
+  }
+
+  /** Keeps the newer of this and what is already here: answers and events can arrive in either order (#622). */
+  private take(s: StoredSummary): boolean {
+    if (this.summary && this.summary.rev > s.rev) return false;
     this.summary = s;
-    if (this.open) void this.loadVersions();
+    return true;
   }
 
   applyJob(g: Generation): void {
@@ -170,27 +178,30 @@ export class SummaryState {
    * Saves text by hand. `seen` is the revision the typed text started from,
    * so a newer one saved from another tab is a conflict even when this page
    * already knows about it. A conflict keeps what was typed and shows the
-   * newer summary; `force` then saves over it.
+   * newer summary; `force` then saves over the one that was shown. Resolves
+   * what this save stored, which a newer summary may already have replaced
+   * here, or null when nothing was saved.
    */
-  async save(content: string, seen: number, force = false): Promise<boolean> {
+  async save(content: string, seen: number, force = false): Promise<StoredSummary | null> {
     const last = this.summary?.last_message_id ?? this.chat.head;
-    if (last === null) return false;
-    const base = force ? (this.summary?.rev ?? 0) : seen;
+    if (last === null) return null;
+    const base = force ? (this.conflict?.theirs.rev ?? this.summary?.rev ?? 0) : seen;
     const body: SaveSummary = { op_id: newOpId(), base_rev: base, content, last_message_id: last };
     this.error = null;
     try {
-      this.summary = await http.post<StoredSummary>(`/api/chats/${this.chat.id}/summary`, body);
+      const saved = await http.post<StoredSummary>(`/api/chats/${this.chat.id}/summary`, body);
+      this.take(saved);
       this.conflict = null;
       await this.loadVersions();
-      return true;
+      return saved;
     } catch (e) {
       if (e instanceof ApiError && e.code === 'conflict') {
         const theirs = (e.current as StoredSummary | undefined) ?? null;
         if (theirs) {
-          this.summary = theirs;
-          this.conflict = { theirs };
+          this.take(theirs);
+          this.conflict = { theirs: this.summary ?? theirs };
         } else await this.load();
-        return false;
+        return null;
       }
       return this.fail(e);
     }
@@ -201,7 +212,7 @@ export class SummaryState {
     if (!s) return;
     this.error = null;
     try {
-      this.summary = await http.post<StoredSummary>(`/api/chats/${this.chat.id}/summary/clear`, { op_id: newOpId(), base_rev: s.rev });
+      this.take(await http.post<StoredSummary>(`/api/chats/${this.chat.id}/summary/clear`, { op_id: newOpId(), base_rev: s.rev }));
       await this.loadVersions();
     } catch (e) {
       this.fail(e);
@@ -212,7 +223,7 @@ export class SummaryState {
     const body: RestoreSummary = { op_id: newOpId(), base_rev: this.summary?.rev ?? 0, version };
     this.error = null;
     try {
-      this.summary = await http.post<StoredSummary>(`/api/chats/${this.chat.id}/summary/restore`, body);
+      this.take(await http.post<StoredSummary>(`/api/chats/${this.chat.id}/summary/restore`, body));
       this.conflict = null;
       await this.loadVersions();
     } catch (e) {
@@ -276,7 +287,7 @@ export class SummaryState {
     const body: AcceptSummaryDraft = { op_id: newOpId(), generation_id: g.id, base_rev: this.summary?.rev ?? 0, content };
     this.error = null;
     try {
-      this.summary = await http.post<StoredSummary>(`/api/chats/${this.chat.id}/summary/draft/accept`, body);
+      this.take(await http.post<StoredSummary>(`/api/chats/${this.chat.id}/summary/draft/accept`, body));
       this.job = null;
       await this.loadVersions();
       return true;
