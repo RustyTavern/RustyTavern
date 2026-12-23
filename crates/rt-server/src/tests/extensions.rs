@@ -75,6 +75,17 @@ fn search(q: Value) -> Request<Body> {
 }
 
 #[tokio::test]
+async fn state_round_trips() {
+    let h = harness(AuthMode::Local).await;
+    running(&h, "memory", &["storage"]).await;
+    let change = json!({"op_id": "op-ext-0001", "key": "job.1", "value": {"chunk": 3}, "base_rev": 0, "ttl_secs": 3600});
+    let j = ok(&h, post_local("/api/ext/memory/state", change)).await;
+    assert_eq!(j["rev"], 1);
+    let j = ok(&h, get("/api/ext/memory/state", None)).await;
+    assert_eq!(j["job.1"]["value"]["chunk"], 3);
+}
+
+#[tokio::test]
 async fn documents_are_saved_searched_and_conflict() {
     let h = harness(AuthMode::Local).await;
     running(&h, "memory", &["storage"]).await;

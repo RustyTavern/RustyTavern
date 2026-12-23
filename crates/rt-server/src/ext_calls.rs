@@ -230,6 +230,7 @@ pub async fn ask(
                 samplers: b.samplers,
                 label,
                 background: b.background,
+                detail: Value::Null,
             };
             let g = rt_engine::text::queue(tx, uid, &owner, &job)?;
             let rev = g.rev;

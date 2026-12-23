@@ -670,7 +670,9 @@ async fn an_extension_does_only_what_it_was_granted() {
     let body = json!({"op_id": "op-ext-p005", "text": "from it", "send_as": "narrator"});
     let (s, j) = call(&g, &path, body.clone()).await;
     assert_eq!(s, StatusCode::OK, "{j}");
-    assert_eq!(call(&g, &path, body).await.1, j, "a retry sends once");
+    let (_, again) = call(&g, &path, body).await;
+    assert_eq!(again["replayed"], true);
+    assert_eq!(again["message"], j["message"], "a retry sends once");
     let path = format!("/api/ext/writer/messages/{}/edit", m["id"]);
     let edit = |op: &str, rev: &Value| json!({"op_id": op, "base_rev": rev, "text": "edited"});
     let (s, _) = call(&g, &path, edit("op-ext-p006", &m["rev"])).await;
