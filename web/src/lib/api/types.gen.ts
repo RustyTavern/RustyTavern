@@ -185,7 +185,11 @@ export type SearchPage = { results: Array<SearchHit>,
  */
 next_offset: number | null, };
 
-export type ChatView = { id: number, kind: ChatKind, group_id: number | null, title: string, rev: number, head_message_id: number | null, created_at: number, updated_at: number, members: Array<Member>, messages: Array<Message>, 
+export type ChatView = { id: number, kind: ChatKind, group_id: number | null, title: string, rev: number, head_message_id: number | null, created_at: number, updated_at: number, members: Array<Member>, 
+/**
+ * What `{{user}}` stands for in the messages: the persona's name.
+ */
+user_name: string, messages: Array<Message>, 
 /**
  * Older messages exist on the path.
  */

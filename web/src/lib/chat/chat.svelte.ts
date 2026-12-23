@@ -36,6 +36,7 @@ import type {
 import { outbox } from '../sync/outbox';
 import { SummaryState } from './summary.svelte';
 import { isReply, queue, type ReplyJob } from './generation.svelte';
+import { fillNames } from './names';
 import { utf8Length } from './utf8';
 
 /** Messages per page. The chat opens with the newest page only. */
@@ -83,6 +84,8 @@ export class ChatState {
   rev = $state(0);
   head = $state<number | null>(null);
   members = $state<Member[]>([]);
+  /** What `{{user}}` stands for: the persona's name. */
+  userName = $state('');
   messages = $state<Message[]>([]);
   hasMore = $state(false);
   loading = $state(false);
@@ -107,6 +110,7 @@ export class ChatState {
   /** Pending messages whose stored copy is already on screen. */
   private shown = new Set<string>();
   private loaded = false;
+  private nameAsked = 0;
   private reloadTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(id: number) {
@@ -177,6 +181,7 @@ export class ChatState {
     this.rev = v.rev;
     this.head = v.head_message_id;
     this.members = v.members;
+    this.userName = v.user_name;
     this.kind = v.kind === 'group' ? 'group' : 'solo';
     this.groupId = v.group_id ?? null;
     // A reload can return the stored copy of a sent message before the stream
@@ -263,6 +268,29 @@ export class ChatState {
     if (cur && m.rev >= cur.rev) this.messages[i] = m;
   }
 
+  /** A message's text as people read it, names filled in. Editors use `textOf`. */
+  shownText(m: Message): string {
+    return this.fillNames(textOf(m), m);
+  }
+
+  fillNames(text: string, by: { author_kind: string; author_name?: string }): string {
+    const own = by.author_kind === 'character' ? by.author_name : undefined;
+    const char = own ?? this.activeMembers[0]?.name ?? '';
+    return fillNames(text, char, this.userName);
+  }
+
+  /** The persona of this chat may have changed. */
+  async refreshUserName(): Promise<void> {
+    if (!this.loaded) return;
+    const asked = ++this.nameAsked;
+    try {
+      const p = await http.get<{ name: string } | null>(`/api/chats/${this.id}/persona`);
+      if (asked === this.nameAsked) this.userName = p?.name ?? 'You';
+    } catch {
+      // The next load of the chat brings it.
+    }
+  }
+
   private applyChanged(c: Changed): void {
     // A gap means another change's event is still on its way. Moving past it
     // would drop that event as stale, so let the events close the gap (#623).
@@ -341,6 +369,7 @@ export class ChatState {
   applySetting(key: string, value: unknown, rev: number): void {
     if (value === null) delete this.settings[key];
     else this.settings[key] = { value, rev };
+    if (key === 'persona') void this.refreshUserName();
   }
 
   /**

@@ -32,6 +32,7 @@ import type {
   TabTarget,
 } from './api/types';
 import { allChats, chatState, chatsWithCharacter, forgetChat, knownChat } from './chat/chat.svelte';
+import { fillNames } from './chat/names';
 import { applyPlaces, applyShelf, type ChatRow, fromIndex } from './chat/chatList';
 import { isReply, queue } from './chat/generation.svelte';
 import { unread } from './chat/unread.svelte';
@@ -487,6 +488,15 @@ class App {
         } else if (p.scope.startsWith('chat:')) {
           knownChat(Number(p.scope.slice(5)))?.applySetting(p.key, p.value, p.rev);
         }
+        // A character's own persona counts in every chat it is in.
+        if (p.key === 'persona' && p.scope.startsWith('character:')) {
+          for (const c of chatsWithCharacter(Number(p.scope.slice(10)))) void c.refreshUserName();
+        }
+        break;
+      }
+      case 'persona': {
+        for (const c of allChats()) void c.refreshUserName();
+        void this.loadChats();
         break;
       }
       case 'summary': {
@@ -531,6 +541,7 @@ class App {
       }
       case 'trash': {
         const p = e.payload as { kind: string; id: number; action: string };
+        if (p.kind === 'persona') for (const c of allChats()) void c.refreshUserName();
         if (p.kind === 'tag') {
           if (p.action !== 'restored') library.forgetTag(p.id);
           else if (library.loaded) void library.load().catch(() => undefined);
@@ -633,7 +644,13 @@ class App {
       s.member_ids = here.map((m) => m.character_id);
       if (s.members.length > 1) s.kind = 'group';
     }
-    const preview = (m: Message) => (m.parts.find((x) => x.kind === 'text')?.content ?? '').slice(0, 120);
+    const preview = (m: Message) => {
+      const text = m.parts.find((x) => x.kind === 'text')?.content ?? '';
+      const shown = knownChat(p.chat_id)?.fillNames(text, m);
+      // Only the server knows the names of a chat this page has not opened.
+      if (shown === undefined && fillNames(text, '', '') !== text) void this.loadChats();
+      return (shown ?? text).slice(0, 120);
+    };
     if (p.op === 'message_added') {
       s.message_count += 1;
       s.last_preview = preview(p.message);

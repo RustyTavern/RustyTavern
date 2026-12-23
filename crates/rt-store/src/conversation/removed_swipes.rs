@@ -8,9 +8,10 @@ use serde::Serialize;
 
 use super::message_row;
 use super::messages::{Changed, changed, ensure_idle};
-use super::swipes::{PREVIEW_CHARS, swipe_count};
+use super::swipes::{Author, PREVIEW_CHARS, swipe_count};
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
+use crate::names::{Filler, SPARE, cut};
 use crate::sync;
 
 /// The tables that hold something per swipe, keyed by `swipe_index`.
@@ -52,21 +53,33 @@ pub(super) fn keep_copy(
 }
 
 /// The swipes removed from a message, last removed first.
-pub(super) fn list(conn: &Connection, message_id: i64) -> Result<Vec<RemovedSwipe>> {
+pub(super) fn list(
+    conn: &Connection,
+    message_id: i64,
+    author: &Author,
+    names: &mut Filler<'_>,
+) -> Result<Vec<RemovedSwipe>> {
     let mut st = conn.prepare_cached(
         "SELECT id, removed_at,
                 (SELECT substr(coalesce(group_concat(value ->> 'content', ''), ''), 1, ?2)
                  FROM json_each(r.parts) WHERE value ->> 'kind' = 'text')
          FROM removed_swipes r WHERE message_id = ?1 ORDER BY id DESC",
     )?;
-    let rows = st.query_map(params![message_id, PREVIEW_CHARS], |r| {
+    let rows = st.query_map(params![message_id, PREVIEW_CHARS * SPARE], |r| {
         Ok(RemovedSwipe {
             id: r.get(0)?,
             removed_at: r.get(1)?,
             preview: r.get(2)?,
         })
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut out = Vec::new();
+    for row in rows {
+        let mut swipe: RemovedSwipe = row?;
+        let text = author.fill(names, swipe.preview)?;
+        swipe.preview = cut(&text, PREVIEW_CHARS as usize);
+        out.push(swipe);
+    }
+    Ok(out)
 }
 
 /// Puts removed swipes back where they were. One that was on screen when it
