@@ -421,6 +421,7 @@ async fn a_call_cut_off_by_a_crash_may_have_run_and_is_not_retried() {
                         revise: None,
                         owner: gens::OWNER_CHAT.into(),
                         label: String::new(),
+                        detail: Value::Null,
                     },
                 )?;
                 gens::start(tx, job.id, None, None)?;
