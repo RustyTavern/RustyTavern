@@ -487,6 +487,14 @@ class App {
         } else if (p.scope.startsWith('chat:')) {
           knownChat(Number(p.scope.slice(5)))?.applySetting(p.key, p.value, p.rev);
         }
+        // A character's own persona counts in every chat it is in.
+        if (p.key === 'persona' && p.scope.startsWith('character:')) {
+          for (const c of chatsWithCharacter(Number(p.scope.slice(10)))) void c.refreshUserName();
+        }
+        break;
+      }
+      case 'persona': {
+        for (const c of allChats()) void c.refreshUserName();
         break;
       }
       case 'summary': {
@@ -531,6 +539,7 @@ class App {
       }
       case 'trash': {
         const p = e.payload as { kind: string; id: number; action: string };
+        if (p.kind === 'persona') for (const c of allChats()) void c.refreshUserName();
         if (p.kind === 'tag') {
           if (p.action !== 'restored') library.forgetTag(p.id);
           else if (library.loaded) void library.load().catch(() => undefined);

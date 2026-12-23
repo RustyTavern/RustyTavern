@@ -86,6 +86,8 @@ pub struct ChatView {
     pub created_at: i64,
     pub updated_at: i64,
     pub members: Vec<MemberView>,
+    /// What `{{user}}` stands for: the persona's name.
+    pub user_name: String,
     /// The visible path, oldest first: the last `limit` messages before
     /// `before` (or ending at the head).
     pub messages: Vec<MessageView>,
@@ -271,6 +273,7 @@ pub fn chat(
         created_at,
         updated_at,
         members: members(conn, chat_id)?,
+        user_name: crate::names::user(conn, user_id, chat_id)?,
         messages,
         has_more,
     })
