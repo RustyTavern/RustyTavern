@@ -131,6 +131,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         // stored capabilities small.
         models: ids.iter().take(500).map(|m| name(m)).collect(),
         vision,
+        tools: chosen.is_none_or(|m| calls_tools(service, m)),
         service,
     }))
 }
@@ -194,6 +195,17 @@ fn sees_images(
         _ => lists_image(m.pointer("/architecture/input_modalities"))
             .unwrap_or_else(|| is_openai(target)),
     }
+}
+
+/// False only when the service lists what a model can do and tools are not
+/// in it: Mistral's capabilities, OpenRouter's parameters.
+fn calls_tools(service: Option<Service>, m: &Value) -> bool {
+    if service == Some(Service::Mistral) {
+        return m.pointer("/capabilities/function_calling") != Some(&Value::Bool(false));
+    }
+    m.get("supported_parameters")
+        .and_then(Value::as_array)
+        .is_none_or(|a| a.iter().any(|p| p == "tools"))
 }
 
 /// Standard OpenAI fields, plus the common extensions that vLLM, TabbyAPI
@@ -324,6 +336,14 @@ pub fn chat_body(target: &Target, req: &TextRequest) -> Value {
     body.insert("messages".into(), Value::Array(messages));
     body.insert(limit.into(), json!(req.max_tokens));
     body.insert("stream".into(), json!(true));
+    let thinking = target.service == Some(Service::Deepseek);
+    crate::tools::openai(
+        &mut body,
+        &req.tools,
+        req.tools_closed,
+        &req.rounds,
+        thinking,
+    );
     Value::Object(body)
 }
 
@@ -342,7 +362,9 @@ fn mistral_messages(req: &TextRequest) -> Vec<Value> {
         images: req.images.clone(),
         ..TextRequest::default()
     });
-    if let Some(last) = out.last_mut().filter(|m| m["role"] == "assistant") {
+    if req.rounds.is_empty()
+        && let Some(last) = out.last_mut().filter(|m| m["role"] == "assistant")
+    {
         last["prefix"] = json!(true);
     }
     out

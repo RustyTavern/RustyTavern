@@ -198,6 +198,10 @@ impl ChatReader {
                 Some(Value::Array(parts)) => out.extend(parts.iter().map(part)),
                 _ => {}
             }
+            let calls = crate::tools::openai_pieces(delta);
+            // A call is an answer too, for the check on thinking below.
+            self.wrote |= !calls.is_empty();
+            out.extend(calls.into_iter().map(Chunk::ToolCall));
         }
         let reason = choice.get("finish_reason").and_then(Value::as_str);
         if reason.is_some()

@@ -321,6 +321,29 @@ fn generation_view_parses() {
 }
 
 #[test]
+fn tools_parse() {
+    let t: api::Tool = round_trip(&rt_ext::tools::Listed {
+        name: "roll_dice".into(),
+        label: "Roll dice".into(),
+        description: "Rolls dice.".into(),
+        permission: rt_ext::tools::Permission::Ask,
+    });
+    assert_eq!(t.permission, api::ToolPermission::Ask);
+    for s in [
+        "asking",
+        "allowed",
+        "refused",
+        "running",
+        "done",
+        "failed",
+        "may_have_run",
+    ] {
+        let ours: rt_store::generations::StepState = serde_json::from_value(s.into()).unwrap();
+        let _: api::ToolCallState = round_trip(&ours);
+    }
+}
+
+#[test]
 fn connection_view_parses() {
     let caps = rt_gen::Caps {
         kind: rt_gen::Kind::Koboldcpp,
@@ -334,6 +357,7 @@ fn connection_view_parses() {
         max_context_length: Some(32768),
         models: vec!["a".into(), "b".into()],
         vision: true,
+        tools: true,
         service: Some(rt_gen::Service::Vllm),
     };
     let v = rt_store::connections::ConnectionView {

@@ -413,10 +413,17 @@ fn used_everywhere(tx: &Connection, w: (i64, i64, i64, i64)) -> rt_store::Result
          FROM messages WHERE chat_id = ?2",
         [user, chat, connection],
     )?;
+    let job = tx.last_insert_rowid();
+    tx.execute(
+        "INSERT INTO generation_steps (generation_id, round, call_id, tool, label, arguments,
+                                       state, created_at)
+         VALUES (?1, 0, 'c', 'roll_dice', 'Roll dice', '{}', 'done', 1)",
+        [job],
+    )?;
     tx.execute(
         "INSERT INTO generation_requests (generation_id, chat_id, sent, created_at)
          VALUES (?1, ?2, x'00', 1)",
-        [tx.last_insert_rowid(), chat],
+        [job, chat],
     )?;
     tx.execute(
         "INSERT INTO jsonl_files (chat_id, path, written_at) VALUES (?1, '/tmp/a.jsonl', 1)",
@@ -476,6 +483,7 @@ async fn records_that_were_used_expire_too() {
                 "chats",
                 "generations",
                 "generation_requests",
+                "generation_steps",
                 "jsonl_files",
                 "characters",
                 "sources",
@@ -489,7 +497,7 @@ async fn records_that_were_used_expire_too() {
         })
         .await
         .unwrap();
-    assert_eq!(left, [0; 11]);
+    assert_eq!(left, [0; 12]);
 }
 
 #[tokio::test]
@@ -575,6 +583,7 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
         "ext_values.space_id",
         "generation_requests.chat_id",
         "generation_requests.generation_id",
+        "generation_steps.generation_id",
         "generations.chat_id",
         "generations.connection_id",
         "generations.message_id",

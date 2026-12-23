@@ -22,12 +22,14 @@ mod revise;
 mod speaker;
 mod summary;
 mod text;
+mod tools;
 
 pub use job::LeftOut;
 pub use job::{Job, SummaryRange};
 pub use options::format_from;
 pub use options::{DEFAULT_CONTEXT, setting};
 pub(crate) use text::{asked, prepare_alone};
+pub use tools::Toolset;
 
 use options::Limits;
 use rt_gen::{Kind, TextRequest};
@@ -93,6 +95,12 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     let kind = crate::connection::kind_of(&conn_view)?;
     let target = engine.host.target(&user, &conn_view).await?;
 
+    let offers = if crate::tools::wanted(g) && tools::usable(kind, &conn_view.caps) {
+        engine.tools.offered(g.user_id, chat_id).await?
+    } else {
+        Vec::new()
+    };
+
     let req = &g.request;
     let mut limits = Limits::of(req, &conn_view.caps);
     if let Some(r) = g.revise() {
@@ -138,9 +146,11 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     text::add(&cx, &mut input)?;
     let mut lore = Some(lore::add(books, &cx, &mut input));
     summary::add(summary, &history.shown, &cx, &mut input);
+    tools::add(&offers, &mut input);
 
     let mut built = rt_prompt::build(&input, &images::count_with_images);
-    if let Some(edited) = req.get("prompt").and_then(Value::as_str) {
+    let edited = req.get("prompt").and_then(Value::as_str);
+    if let Some(edited) = edited {
         lore = None;
         use_edited(&mut built, edited, kind);
     }
@@ -153,11 +163,16 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     if g.kind != GenKind::Text {
         stop.extend(members.iter().map(|m| format!("\n{}:", m.name)));
     }
+    let mut request = request_for(g, &built, limits, stop, images);
+    request.tools = offers.iter().map(|o| o.spec.clone()).collect();
     Ok(Job {
         kind,
         target,
         prompt_tokens: built.tokens,
-        request: request_for(g, &built, limits, stop, images),
+        request,
+        // A job that called tools before they were turned off still sends
+        // back what they answered.
+        tools: crate::tools::wanted(g).then(|| tools::Toolset::new(offers, input, edited)),
         built,
         lore,
         scripts,
@@ -186,20 +201,25 @@ fn request_for(
             .unwrap_or_else(Map::new),
         stop,
         key: format!("rustytavern-{}", g.id),
-        messages: built
-            .messages
-            .iter()
-            .map(|m| rt_gen::chat::Message {
-                role: match m.role {
-                    Role::System => rt_gen::chat::Role::System,
-                    Role::User => rt_gen::chat::Role::User,
-                    Role::Character => rt_gen::chat::Role::Assistant,
-                },
-                content: m.content.clone(),
-            })
-            .collect(),
+        messages: messages_of(built),
         images,
+        ..TextRequest::default()
     }
+}
+
+fn messages_of(built: &Built) -> Vec<rt_gen::chat::Message> {
+    built
+        .messages
+        .iter()
+        .map(|m| rt_gen::chat::Message {
+            role: match m.role {
+                Role::System => rt_gen::chat::Role::System,
+                Role::User => rt_gen::chat::Role::User,
+                Role::Character => rt_gen::chat::Role::Assistant,
+            },
+            content: m.content.clone(),
+        })
+        .collect()
 }
 
 /// A prompt the user edited in the inspector is sent exactly as written.

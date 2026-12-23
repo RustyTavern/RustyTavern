@@ -284,6 +284,11 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
                 "DELETE FROM generation_requests WHERE chat_id = ?1",
                 params![id],
             )?;
+            conn.execute(
+                "DELETE FROM generation_steps
+                 WHERE generation_id IN (SELECT id FROM generations WHERE chat_id = ?1)",
+                params![id],
+            )?;
             conn.execute("DELETE FROM generations WHERE chat_id = ?1", params![id])?;
             // Only the record of the file: the file itself stays, as it
             // does for any chat in the trash.

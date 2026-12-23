@@ -125,12 +125,13 @@ export const settings = {
     },
     writing: {
       title: 'Writing replies',
-      about: 'Samplers, reply length and presets; how prompts are laid out; World Info; who you are in chats.',
+      about: 'Samplers, reply length and presets; how prompts are laid out; World Info; who you are in chats; what the model may do.',
       generation: 'Generation and presets…',
       promptFormat: 'Prompt format and variables…',
       worldInfo: 'World Info…',
       personas: 'Personas…',
       regex: 'Regex scripts…',
+      tools: 'Tools…',
       presets: 'Presets…',
     },
     search: {
@@ -283,6 +284,16 @@ export const settings = {
     unpair: 'Unpair',
     empty: 'No paired devices.',
     unpairAbout: 'Unpairing signs the device out at its next request. Devices signed in with a password are not listed here.',
+  },
+  tools: {
+    title: 'Tools',
+    intro: 'What a model can do while it writes a reply. The description of each tool that is on goes into the prompt.',
+    permission: 'Permission for {name}',
+    always: 'Always',
+    ask: 'Ask first',
+    off: 'Off',
+    rounds: 'Most rounds in one reply',
+    roundsAbout: 'After each round of calls the model gets the results and goes on. After the last one it has to finish the reply.',
   },
   generation: {
     title: 'Generation and presets',

@@ -29,6 +29,8 @@ pub struct Job {
     pub summary: Option<SummaryRange>,
     /// What the speaker's setting kept out of the prompt (GRP-07).
     pub left_out: Option<LeftOut>,
+    /// For a job that can call tools (EXT-03).
+    pub tools: Option<super::Toolset>,
 }
 
 /// What a group member's setting kept out of their prompt (GRP-07), for

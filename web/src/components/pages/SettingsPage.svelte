@@ -116,6 +116,7 @@
       <button {...beside('world_info')}>{t('settings.page.writing.worldInfo')}</button>
       <button {...beside('personas')}>{t('settings.page.writing.personas')}</button>
       <button {...beside('regex')}>{t('settings.page.writing.regex')}</button>
+      <button {...beside('tools')}>{t('settings.page.writing.tools')}</button>
     </div>
   </section>
 

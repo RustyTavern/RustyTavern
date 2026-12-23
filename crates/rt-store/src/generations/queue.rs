@@ -276,7 +276,7 @@ pub fn start(
     lore: Option<&[LoreUse]>,
 ) -> Result<bool> {
     let n = conn.execute(
-        "UPDATE generations SET status = 'running', started_at = ?2, prompt_tokens = ?3,
+        "UPDATE generations SET status = 'running', started_at = coalesce(started_at, ?2), prompt_tokens = ?3,
             rev = rev + 1
          WHERE id = ?1 AND status = 'queued'",
         params![id, now_secs(), prompt_tokens],
@@ -348,6 +348,7 @@ pub fn recover(conn: &Connection) -> Result<Vec<i64>> {
              WHERE id = ?1",
             params![id, now_secs(), draft],
         )?;
+        super::steps::close(conn, &g)?;
         if let Some(m) = g.message_id {
             set_message_status(conn, m, "interrupted")?;
             message_changed(conn, g.user_id, g.chat()?, m)?;

@@ -184,6 +184,12 @@ pub enum GenerationOp {
     /// A background job stepped aside for a reply and starts over later.
     Requeued,
     Interrupted,
+    /// The model called tools, and the reply goes on by itself.
+    Called,
+    /// The model called tools and the user has to allow at least one.
+    Waiting,
+    /// The user answered a tool call.
+    Answered,
     /// The service that writes the reply said where it stands.
     Progress,
     /// A summary draft was edited, accepted or discarded.

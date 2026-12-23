@@ -102,15 +102,15 @@ A part leaves out what it does not need: the author's note only has `add`. `add`
 | 1 | World Info before the card | No | |
 | 2 | System prompt, card, scenario, persona | No | group scenario #22 |
 | 3 | Other members' cards | No | |
-| 4 | World Info after the card | No | |
+| 4 | World Info after the card, then the tools for models without tool fields | No | #122 |
 | 5 | Example dialogue | Yes, first | |
 | 6 | Chat summary | No | |
 | 7 | History, with text at a depth between its messages | Oldest first | extension text #121 #126 |
 | 8 | Post-history instructions | No | |
-| 9 | Tool results of this reply | No | #122 #185 |
-| 10 | The reply being revised | No | #187 |
-| 11 | Instruction for this reply | No | #97 |
-| 12 | Reply start | No | |
+| 9 | The reply being revised | No | #187 |
+| 10 | Instruction for this reply | No | #97 |
+| 11 | Reply start | No | |
+| 12 | What this reply wrote before its tool calls, the calls and their results, and the reply start again | No | #122 #185 |
 
 Every part is its own labeled segment, so the inspector shows it without extra work. Extensions add text only at place 7, with their name in the label.
 
@@ -130,12 +130,21 @@ One reply can take several rounds. The loop is in `rt-engine`; which tools exist
 
 ```rust
 pub trait Tools: Send + Sync + 'static {
-    fn offered(&self, user_id: i64, chat_id: i64) -> BoxFuture<'_, Result<Vec<ToolSpec>, JobError>>;
-    fn call(&self, user_id: i64, call: &ToolCall) -> BoxFuture<'_, ToolOutcome>;
+    /// Name, description, parameters, label and whether each call asks first.
+    fn offered(&self, user_id: i64, chat_id: i64) -> BoxFuture<'_, Result<Vec<Offer>>>;
+    /// `Done`, `Failed` (it did not happen) or `Unknown` (it may have).
+    fn call(&self, call: ToolUse) -> BoxFuture<'_, ToolOutcome>;
 }
 ```
 
-- `rt-gen` gets `TextRequest::tools` and `Chunk::ToolCall`. A backend that cannot call tools says so in its `Caps`.
+A new tool implements `rt_ext::tools::Tool` and joins the `Toolbox` in `AppState`. Its permission is the user setting `tool.<name>`: `always`, `ask` or `off`. Unset is off, so an update never changes a prompt.
+
+- Only a new reply or an alternate one may call tools. Continue, impersonate, revisions, summaries and text jobs do not.
+- Each round builds the prompt again with the results at its end, so the history makes room. `tool_rounds` (5 by default, 20 at most) is the limit; the request after the last round tells the model to finish.
+- OpenAI-compatible chat, Anthropic and Gemini use their own tool fields. KoboldCpp, Ollama, llama.cpp, text completion and AI Horde get the tools described in the prompt and answer with `<tool_call>` tags, which `rt_gen::tools` reads out of the text.
+- A call gets two minutes. After a timeout, a crash or a stop it counts as `may_have_run`.
+
+- `rt-gen` gets `TextRequest::tools` and `Chunk::ToolCall`. A backend that cannot call tools says so in its `Caps` (`tools: false`).
 - Each call is a row in a new table `generation_steps` (`generation_id`, `round`, `call_id`, `tool`, `arguments`, `state`, `result`), written before the call runs. States: `asking`, `allowed`, `refused`, `running`, `done`, `failed`, `may_have_run`.
 - After a restart a step that was `running` becomes `may_have_run` and is never retried. A `waiting` job stays `waiting`.
 - A `waiting` job gives its connection slot back, so other chats go on. Its message stays `streaming`, so the `messages` table does not change.

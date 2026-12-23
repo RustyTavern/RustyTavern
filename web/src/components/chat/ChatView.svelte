@@ -504,6 +504,7 @@
           {:else}
             <TypingIndicator names={chat.typing} />
           {/if}
+          {#if gen?.status === 'waiting'}<div class="queued muted" role="status">{t('chat.view.needsAnswer')}</div>{/if}
           {#if gen && gen.status === 'queued'}
             <div class="queued muted">
               {queue.ahead(gen) === 0 ? t('chat.view.starting') : t('chat.view.waiting', { count: queue.ahead(gen) })}

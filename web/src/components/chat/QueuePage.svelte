@@ -61,7 +61,7 @@
           {#if g.chat_id !== null}
             <button class="link" onclick={() => openChat(g)}>{app.chatTitle(g.chat_id)}</button>
           {/if}
-          <span class="muted small">{KIND[g.kind]?.() ?? g.kind}{g.status === 'queued' ? '' : ` · ${g.status === 'running' ? t('chat.queue.writing') : g.status}`}</span>
+          <span class="muted small">{KIND[g.kind]?.() ?? g.kind}{g.status === 'queued' ? '' : ` · ${g.status === 'running' ? t('chat.queue.writing') : t('chat.queue.needsAnswer')}`}</span>
           {#if g.progress}
             {const at = $derived(progressText(g.progress))}
             <span class="muted small">{at.place} {at.time ?? ''}</span>

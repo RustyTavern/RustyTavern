@@ -51,6 +51,9 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
  * @property {string[]} aborted KoboldCpp genkeys that were aborted, or AI
  *   Horde requests that were cancelled.
  * @property {(reply: string) => void} setReply
+ * @property {(replies: string[]) => void} setReplies One reply for each of the
+ *   next requests; after those `reply` is used again. A text model calls a
+ *   tool with `<tool_call>{"name": ..., "arguments": {...}}</tool_call>`.
  * @property {(ms: number) => void} setDelay
  * @property {(polls: number) => void} setPolls
  * @property {() => Promise<void>} close
@@ -90,6 +93,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function startFakeModel(options = {}) {
   const kind = options.kind ?? 'kobold';
   let reply = options.reply ?? DEFAULT_REPLY;
+  /** @type {string[]} */
+  let next = [];
+  const nextReply = () => next.shift() ?? reply;
   let delayMs = options.delayMs ?? 5;
   let polls = options.polls ?? 3;
   const thinking = tokens(options.thinking ?? '').map((t) => ({ reasoning_content: t }));
@@ -99,7 +105,7 @@ export async function startFakeModel(options = {}) {
 
   /** Streams the reply as server-sent events; `frame` shapes one token.
    *  `done` may be a function of the tokens sent, for a closing event. */
-  async function stream(req, res, frame, done, stopped = () => false, list = tokens(reply)) {
+  async function stream(req, res, frame, done, stopped = () => false, list = tokens(nextReply())) {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
     let gone = false;
     req.on('close', () => (gone = true));
@@ -115,7 +121,7 @@ export async function startFakeModel(options = {}) {
   /** The KoboldCpp reply to a prompt: the rest of the reply when the prompt
    *  already ends with its start, cut to `limit` tokens. */
   function koboldReply(prompt, limit) {
-    const all = tokens(reply);
+    const all = tokens(nextReply());
     let from = 0;
     for (let k = all.length - 1; k > 0; k--) {
       if (prompt.endsWith(all.slice(0, k).join(''))) {
@@ -183,7 +189,7 @@ export async function startFakeModel(options = {}) {
         (t) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: t }] })}\n\n`,
         'data: [DONE]\n\n',
         undefined,
-        [...thinking, ...tokens(reply).map((t) => ({ content: t }))],
+        [...thinking, ...tokens(nextReply()).map((t) => ({ content: t }))],
       );
     },
   };
@@ -244,6 +250,7 @@ export async function startFakeModel(options = {}) {
     requests,
     aborted,
     setReply: (r) => (reply = r),
+    setReplies: (r) => (next = [...r]),
     setDelay: (ms) => (delayMs = ms),
     setPolls: (n) => (polls = n),
     close: () =>

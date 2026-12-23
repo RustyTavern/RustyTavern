@@ -25,10 +25,15 @@ async fn setup(tokens: &[&str], delay_ms: u64) -> Gen {
 }
 
 async fn setup_at<F>(fake: F, url: &str, extra: Value) -> Gen<F> {
+    setup_tools(fake, url, extra, Default::default()).await
+}
+
+async fn setup_tools<F>(fake: F, url: &str, extra: Value, tools: rt_ext::tools::Toolbox) -> Gen<F> {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
     auth::prepare(&store, AuthMode::Local).await.unwrap();
-    let state = AppState::new(store.clone(), AuthMode::Local);
+    let mut state = AppState::new(store.clone(), AuthMode::Local);
+    state.tools = std::sync::Arc::new(tools);
     crate::engine::spawn(&state);
     let h = Harness {
         _dir: dir,
@@ -2437,6 +2442,7 @@ mod summary_job;
 mod swipes;
 mod text;
 mod thinking;
+mod tools;
 
 fn png_bytes(w: u32, h: u32) -> Vec<u8> {
     let img = image::RgbImage::from_pixel(w, h, image::Rgb([10, 120, 200]));

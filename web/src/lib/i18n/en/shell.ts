@@ -28,6 +28,7 @@ export const shell = {
     inbox: 'Inbox',
     worldInfo: 'World Info',
     generation: 'Generation',
+    tools: 'Tools',
     promptFormat: 'Prompt format',
     personas: 'Personas',
     regex: 'Regex scripts',
