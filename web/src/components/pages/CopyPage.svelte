@@ -15,6 +15,6 @@
 
 <style>
   .copy { padding: 16px; max-width: 640px; display: grid; gap: 14px; padding-bottom: calc(16px + var(--kb)); }
-  h1 { margin: 0; font-size: 22px; }
+  h1 { margin: 0; font-size: var(--text-4xl); }
   p { margin: 0; }
 </style>

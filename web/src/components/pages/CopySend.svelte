@@ -164,16 +164,16 @@
   .panel, .offer { display: grid; gap: 10px; min-width: 0; }
   .panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; }
   .offer { border-top: 1px solid var(--border); padding-top: 10px; }
-  h2 { margin: 0; font-size: 16px; }
-  h3 { margin: 0; font-size: 14px; }
+  h2 { margin: 0; font-size: var(--text-base); }
+  h3 { margin: 0; font-size: var(--text-lg); }
   p { margin: 0; }
   .list { max-height: 30vh; overflow-y: auto; }
   .opt { display: flex; gap: 8px; align-items: center; min-height: 32px; }
   .opt span { min-width: 0; overflow-wrap: anywhere; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .row [aria-pressed='true'] { border-color: var(--accent); }
-  .addr { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  .addr { display: grid; gap: 4px; font-size: var(--text-md); color: var(--muted); }
   .addr input { color: var(--text); }
-  .link { flex: 1; min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: 13px; background: var(--bg-2); padding: 6px 8px; border-radius: 6px; user-select: all; }
-  .small { font-size: 12px; }
+  .link { flex: 1; min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: var(--text-md); background: var(--bg-2); padding: 6px 8px; border-radius: var(--radius-sm); user-select: all; }
+  .small { font-size: var(--text-sm); }
 </style>

@@ -183,10 +183,10 @@
 
 <style>
   .panel { display: grid; gap: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; min-width: 0; }
-  h2 { margin: 0; font-size: 16px; }
+  h2 { margin: 0; font-size: var(--text-base); }
   p { margin: 0; overflow-wrap: anywhere; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
   div.row { align-items: center; }
-  .link { flex: 1; min-width: 200px; display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  .link { flex: 1; min-width: 200px; display: grid; gap: 4px; font-size: var(--text-md); color: var(--muted); }
   .link input { color: var(--text); }
 </style>
