@@ -521,10 +521,13 @@ crates/
   rt-gen/        model backends, capability probing, streaming
   rt-engine/     generation queue, running a job, gathering prompt parts
   rt-embed/      built-in embedding model, vector cache
+  rt-android/    the server as a library inside the Android app
+  rt-http/       the HTTP client builder every outgoing request starts from
   rt-library/    sources, watchers, inbox, drop folder, versions, archive, thumbnails
   rt-ext/        extension storage, WASM extension host, capability checks, MCP client
   rt-interop/    SillyTavern import/export, JSONL destination, st-compat layer
 web/             Svelte app (PWA)
+android/         the Android app around rt-android
 sdk/             @rustytavern/sdk (TS types), wit/ interfaces
 docs/
 ```

@@ -94,7 +94,7 @@
   dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
   p { margin: 0; }
   .small { font-size: var(--text-sm); }
-  .warn { color: var(--warning, var(--danger)); }
+  .warn { color: var(--danger); }
   .check { display: flex; gap: 6px; align-items: flex-start; }
   .field { display: grid; gap: 2px; }
   .field input, .field :global(.select) { width: 100%; box-sizing: border-box; }

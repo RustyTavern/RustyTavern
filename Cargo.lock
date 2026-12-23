@@ -4177,6 +4177,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rt-android"
+version = "0.2.1"
+dependencies = [
+ "anyhow",
+ "jni 0.22.5",
+ "reqwest",
+ "rt-gen",
+ "rt-http",
+ "rt-server",
+ "rt-store",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "rt-client"
 version = "0.2.1"
 dependencies = [
@@ -4231,6 +4248,7 @@ dependencies = [
  "candle-transformers",
  "futures-util",
  "reqwest",
+ "rt-http",
  "serde_json",
  "sha2",
  "tempfile",
@@ -4286,6 +4304,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rt-http"
+version = "0.2.1"
+dependencies = [
+ "reqwest",
+ "rustls",
+ "webpki-root-certs",
+]
+
+[[package]]
 name = "rt-interop"
 version = "0.2.1"
 dependencies = [
@@ -4308,6 +4335,7 @@ dependencies = [
  "axum",
  "futures-util",
  "reqwest",
+ "rt-http",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -4369,6 +4397,7 @@ dependencies = [
  "rt-engine",
  "rt-ext",
  "rt-gen",
+ "rt-http",
  "rt-interop",
  "rt-library",
  "rt-prompt",

@@ -25,6 +25,7 @@ rt-embed.workspace = true
 rt-engine.workspace = true
 rt-ext.workspace = true
 rt-gen.workspace = true
+rt-http.workspace = true
 rt-library.workspace = true
 rt-prompt.workspace = true
 rt-store = { workspace = true, features = ["openapi"] }

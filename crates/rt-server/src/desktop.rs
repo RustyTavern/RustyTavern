@@ -10,7 +10,7 @@ use rt_desktop::{Engine, Options, QuitHandle, Url};
 use rt_server::window::{self, Override, Source};
 use rt_store::Store;
 
-use crate::{Listen, Server};
+use rt_server::serve::{Listen, Server};
 
 #[derive(Debug, clap::Args)]
 pub struct WindowArgs {
@@ -89,7 +89,7 @@ pub fn run(
         let addr = server.open_for_window().await?;
         anyhow::Ok((server, addr))
     })?;
-    let engine = engine_for(&server.state.window);
+    let engine = engine_for(server.window());
     let url = window_url(addr);
     let quit = QuitHandle::new();
 
