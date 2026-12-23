@@ -11,6 +11,12 @@ const TEXT = {
   'chat:read': 'extensions.permission.chatRead',
   'chat:write': 'extensions.permission.chatWrite',
   generate: 'extensions.permission.generate',
+  'generate:chat': 'extensions.permission.generateChat',
+  prompt: 'extensions.permission.prompt',
+  'prompt:read': 'extensions.permission.promptRead',
+  'message:data': 'extensions.permission.messageData',
+  'connections:read': 'extensions.permission.connectionsRead',
+  tools: 'extensions.permission.tools',
 } as const;
 
 /** What a permission allows, in the user's words. A newer server's shows by its name. */

@@ -14,6 +14,7 @@
   import { t } from '../../lib/i18n/index.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
   import ExtensionConsent from './ExtensionConsent.svelte';
+  import StExtensions from './StExtensions.svelte';
 
   let busy = $state(false);
   let error = $state('');
@@ -72,6 +73,10 @@
     const e = await change<Extension>('/api/extensions', body);
     if (!e) return;
     app.toast(t('extensions.install.done', { name: e.name, version: e.version }));
+    next(e);
+  }
+
+  function next(e: Extension) {
     // The next step, unless an admin has to allow it first.
     if (!e.allowed && (!e.full_access || e.trusted)) ask(e);
   }
@@ -149,6 +154,8 @@
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   </section>
+
+  <StExtensions {installed} oninstall={next} />
 
   {#if loadError}<p class="error" role="alert">{t('extensions.loadFailed', { error: loadError })}</p>{/if}
   {#if installed === null}

@@ -40,7 +40,7 @@
         {:else}
           <p>{t('extensions.consent.nothing')}</p>
         {/if}
-        <p class="muted small">{t('extensions.consent.offline')}</p>
+        <p class="muted small">{t(e.st_key === null ? 'extensions.consent.offline' : 'extensions.consent.island')}</p>
       {/if}
     </div>
     {#if error}<p class="error small" role="alert">{error}</p>{/if}
