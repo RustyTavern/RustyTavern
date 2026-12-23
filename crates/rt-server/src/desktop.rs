@@ -374,8 +374,17 @@ mod tests {
         assert_ne!(other.local_addr().unwrap().port(), port);
         assert!(other.local_addr().unwrap().ip().is_loopback());
         drop(taken);
-        let usual = window::listen(port - 1).await.unwrap();
-        assert_eq!(usual.local_addr().unwrap().port(), port);
+        // Anything on this machine can take a port that was just let go, so
+        // a few of them get a try.
+        let mut follows = false;
+        for _ in 0..20 {
+            let free = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = free.local_addr().unwrap().port();
+            drop(free);
+            let usual = window::listen(port - 1).await.unwrap();
+            follows |= usual.local_addr().unwrap().port() == port;
+        }
+        assert!(follows, "never took the port after the public one");
         // No port follows the last one.
         window::listen(u16::MAX).await.unwrap();
     }

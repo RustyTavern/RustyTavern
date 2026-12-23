@@ -18,7 +18,8 @@
     /** Names of the tools this preset answers. */
     answered: string[];
     onname: (name: string) => void;
-    onsave: (tool: ToolEntry) => void;
+    /** Only the fields that changed: others may still be on their way. */
+    onsave: (change: Partial<ToolEntry>) => void;
   }
   let { name, tool, tools, answered, onname, onsave }: Props = $props();
 
@@ -31,17 +32,13 @@
 
   const resultLabel = $derived(tool.type === 'state' ? t('settings.presets.tools.state') : t('settings.presets.tools.result'));
 
-  function patch(change: Partial<ToolEntry>) {
-    onsave({ ...$state.snapshot(tool), ...change });
-  }
-
   function json(v: Record<string, unknown> | undefined): string {
     return v && Object.keys(v).length ? JSON.stringify(v, null, 2) : '';
   }
 
   function setObject(key: 'parameters' | 'arguments', text: string) {
     const v = readObject(text);
-    if (v) patch({ [key]: v });
+    if (v) onsave({ [key]: v });
     else app.toast(t('settings.presets.tools.notJson', { example: '{"place": "town"}' }), 'error');
   }
 </script>
@@ -51,12 +48,12 @@
 {#if tool.type === 'call'}
   <div class="field">
     <span class="small">{t('settings.presets.tools.tool')}</span>
-    <Select value={tool.tool} {options} label={t('settings.presets.tools.tool')} onchange={(v) => patch({ tool: v })} />
+    <Select value={tool.tool} {options} label={t('settings.presets.tools.tool')} onchange={(v) => onsave({ tool: v })} />
   </div>
   {#if !usable}<p class="muted small">{t('settings.presets.tools.offAbout')}</p>{/if}
 {:else}
-  <label><span class="small">{t('settings.presets.tools.toolName')}</span><input class="mono" maxlength="64" value={tool.tool} onchange={(e) => patch({ tool: e.currentTarget.value.trim() })} /></label>
-  <label><span class="small">{t('settings.presets.tools.description')}</span><textarea rows="2" value={tool.description ?? ''} onchange={(e) => patch({ description: e.currentTarget.value })}></textarea></label>
+  <label><span class="small">{t('settings.presets.tools.toolName')}</span><input class="mono" maxlength="64" value={tool.tool} onchange={(e) => onsave({ tool: e.currentTarget.value.trim() })} /></label>
+  <label><span class="small">{t('settings.presets.tools.description')}</span><textarea rows="2" value={tool.description ?? ''} onchange={(e) => onsave({ description: e.currentTarget.value })}></textarea></label>
 {/if}
 {#if tool.type === 'declare'}
   <label><span class="small">{t('settings.presets.tools.parameters')}</span><textarea class="mono" rows="4" value={json(tool.parameters)} onchange={(e) => setObject('parameters', e.currentTarget.value)}></textarea></label>
@@ -64,7 +61,7 @@
   <label><span class="small">{t('settings.presets.tools.arguments')}</span><textarea class="mono" rows="2" value={json(tool.arguments)} onchange={(e) => setObject('arguments', e.currentTarget.value)}></textarea></label>
 {/if}
 {#if tool.type !== 'call'}
-  <label><span class="small">{resultLabel}</span><ExpandBox label={resultLabel}><textarea rows="4" value={tool.result ?? ''} onchange={(e) => patch({ result: e.currentTarget.value })}></textarea></ExpandBox></label>
+  <label><span class="small">{resultLabel}</span><ExpandBox label={resultLabel}><textarea rows="4" value={tool.result ?? ''} onchange={(e) => onsave({ result: e.currentTarget.value })}></textarea></ExpandBox></label>
 {/if}
 
 <style>
