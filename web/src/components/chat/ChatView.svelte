@@ -3,7 +3,7 @@
   import Select from '../ui/Select.svelte';
   import { onMount, tick } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
-  import { http } from '../../lib/api/http';
+  import { ApiError, http } from '../../lib/api/http';
   import type { GenerateKind, Message } from '../../lib/api/types';
   import { chatState, textOf } from '../../lib/chat/chat.svelte';
   import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
@@ -128,23 +128,57 @@
 
   type Kind = Exclude<GenerateKind, 'summary'>;
   /** The last reply asked for here, to try again on the default connection. */
-  let lastAsk = $state<{ kind: Kind; target?: number; prompt?: string; instruction: string } | null>(null);
+  let lastAsk = $state<{ kind: Kind; target?: number; prompt?: string; instruction: string; reviseRev?: number } | null>(null);
 
   /** Asks for a reply. Buttons and slash commands both come through here.
    *  The instruction bar's text goes along unless `instruction` is given; pass '' for none. */
-  async function request(kind: Kind, target?: number, prompt?: string, connectionId?: number, instruction = guide.trim()) {
+  async function request(kind: Kind, target?: number, prompt?: string, connectionId?: number, instruction = guide.trim(), reviseRev?: number) {
     chat.genError = null;
     chat.failedGen = null;
-    lastAsk = { kind, target, prompt, instruction };
-    await queue.generate(chat.id, kind, target, prompt, connectionId, instruction);
+    lastAsk = { kind, target, prompt, instruction, reviseRev };
+    await queue.generate(chat.id, kind, target, prompt, connectionId, instruction, reviseRev);
     // Used up only once the server has it, and only if it was not rewritten meanwhile.
     if (instruction && guide.trim() === instruction) stopGuiding();
     if (kind !== 'impersonate') list?.scrollToBottom();
   }
 
-  async function ask(kind: Kind, target?: number, prompt?: string, connectionId?: number, instruction?: string) {
+  /** Asks for the shown reply again with a change (AST-07). */
+  async function revise(m: Message, instruction: string, connectionId?: number) {
     try {
-      await request(kind, target, prompt, connectionId, instruction);
+      await request('swipe', m.id, undefined, connectionId, instruction, m.rev);
+    } catch (e) {
+      // Changed on another device: show that version, so what gets revised next is what is read.
+      if (e instanceof ApiError && e.code === 'conflict' && e.current) {
+        chat.replaceMessage(e.current as Message);
+        throw new Error(t('chat.revise.changed'));
+      }
+      throw e;
+    }
+  }
+
+  async function tryRevise(m: Message, instruction: string, connectionId?: number): Promise<boolean> {
+    try {
+      await revise(m, instruction, connectionId);
+      return true;
+    } catch (e) {
+      chat.genError = errText(e);
+      void connectionInfo.load(chat.id);
+      return false;
+    }
+  }
+
+  /** Revises the original again: the failed attempt left its own swipe on top. */
+  async function retryRevision(id: number, swipe: number, instruction: string, connectionId: number) {
+    const find = () => chat.messages.find((m) => m.id === id);
+    const shown = find();
+    if (shown && shown.active_swipe !== swipe) await chat.selectSwipe(shown, swipe);
+    const m = find();
+    if (m?.active_swipe === swipe) await tryRevise(m, instruction, connectionId);
+  }
+
+  async function ask(kind: Kind, target?: number, prompt?: string, connectionId?: number, instruction?: string, reviseRev?: number) {
+    try {
+      await request(kind, target, prompt, connectionId, instruction, reviseRev);
     } catch (e) {
       chat.genError = errText(e);
       void connectionInfo.load(chat.id);
@@ -158,12 +192,14 @@
   function retryOnDefault() {
     if (!fallback) return;
     const g = chat.failedGen;
-    if (g && g.message_id !== null) {
+    if (g && g.message_id !== null && g.revised_swipe !== null) {
+      void retryRevision(g.message_id, g.revised_swipe, g.instruction ?? '', fallback.id);
+    } else if (g && g.message_id !== null) {
       void ask(g.kind === 'continue' ? 'continue' : 'swipe', g.message_id, undefined, fallback.id, g.instruction ?? '');
     } else if (g && g.kind !== 'summary') {
       void ask(g.kind, undefined, undefined, fallback.id, g.instruction ?? '');
     } else if (lastAsk) {
-      void ask(lastAsk.kind, lastAsk.target, lastAsk.prompt, fallback.id, lastAsk.instruction);
+      void ask(lastAsk.kind, lastAsk.target, lastAsk.prompt, fallback.id, lastAsk.instruction, lastAsk.reviseRev);
     }
   }
 
@@ -310,6 +346,7 @@
   const host: CommandHost = {
     generate: (kind, instruction) => request(kind, undefined, undefined, undefined, instruction),
     regenerate: () => request('swipe', lastReply().id),
+    revise: (instruction) => revise(lastReply(), instruction),
     async swipe(to) {
       const last = lastReply();
       if (to === 'new') return request('swipe', last.id);
@@ -424,6 +461,7 @@
             editing={editingId === m.id}
             onedit={(on) => (editingId = on ? m.id : null)}
             onnewswipe={() => ask('swipe', m.id)}
+            onrevise={(instruction) => tryRevise(m, instruction)}
             selecting={picked !== null}
             selected={picked?.has(m.id) ?? false}
             onselect={(extend) => pick(m.id, extend)}

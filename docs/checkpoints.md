@@ -46,6 +46,8 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] Image attachments (#114): KoboldCpp with Gemma 3 4B and its mmproj, Check again on the connection (it then says "sees images"), attach a photo, and the reply describes it. The same with no mmproj says the model cannot see images.
 - [ ] On the phone, the attach button offers the camera and a photo taken there arrives in the chat.
 - [ ] In the desktop window, dropping an image file on the chat attaches it.
+- [ ] Guide the next reply and Write my reply for me: a real model follows the instruction and does not mention it.
+- [ ] Revise with an instruction on an edited reply: a real model returns the whole reply with the change made, keeps the manual edits, and does not mention the instruction.
 
 ## JSONL destination
 

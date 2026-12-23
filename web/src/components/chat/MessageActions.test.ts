@@ -102,4 +102,16 @@ describe('message actions', () => {
     expect(t('chat.branches.one', { action: t('chat.message.branch') })).toContain(`"${t('chat.message.branch')}"`);
     expect(t('chat.message.copyChat')).not.toMatch(/branch|new chat/i);
   });
+
+  it('offers a revision for the last reply only', async () => {
+    const { on, onclose } = setup({ isLast: true });
+    await fireEvent.click(screen.getByRole('button', { name: t('chat.revise.open') }));
+    expect(on.toggle).toHaveBeenCalledWith('revise');
+    expect(onclose).toHaveBeenCalled();
+  });
+
+  it('offers no revision for your own message', () => {
+    setup({ isLast: true, hasLore: false });
+    expect(screen.queryByRole('button', { name: t('chat.revise.open') })).toBeNull();
+  });
 });

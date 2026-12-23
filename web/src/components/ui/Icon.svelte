@@ -6,6 +6,7 @@
 
   const ICONS = {
     edit: 'M4 20h4L19 9l-4-4L4 16v4zM13 7l4 4',
+    revise: 'M4 6h12M4 11h7M4 16h5M12 19l1-4 6-6 3 3-6 6z',
     copy: 'M9 9h11v11H9zM5 15V5a1 1 0 0 1 1-1h9',
     lore: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11',
     branch: `${dot(6, 5, 2)}${dot(6, 19, 2)}${dot(18, 7, 2)}M6 7v10M18 9c0 5-12 2-12 7`,
