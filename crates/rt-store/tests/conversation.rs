@@ -229,7 +229,8 @@ async fn swipes_add_select_and_delete() {
     let c = w
         .w(move |tx| conv::delete_swipe(tx, u, id, 0, rev))
         .await
-        .unwrap();
+        .unwrap()
+        .changed;
     assert_eq!(c.message.swipe_count, 1);
     assert_eq!(c.message.active_swipe, 0);
     assert_eq!(c.message.parts[0].content, "second");
@@ -360,7 +361,7 @@ async fn group_with_a_leaver(w: &World) -> (i64, i64, i64, conv::MessageView, co
         .unwrap();
     let sera = w.character;
     let chat = w
-        .w(move |tx| groups::create_group_chat(tx, u, &[sera, bram], None))
+        .w(move |tx| groups::create_group_chat(tx, u, &[sera, bram], None, &Default::default()))
         .await
         .unwrap()
         .chat_id;
@@ -928,4 +929,396 @@ async fn versions_survive_copies_and_branches() {
             [("text".into(), "draft".into())]
         );
     }
+}
+
+impl World {
+    /// A message with swipes "a", "b", "c", "d", the third edited once and
+    /// `active` on screen. Returns its id and revision.
+    async fn four_swipes(&self, chat: i64, active: i64) -> (i64, i64) {
+        let id = self.say(chat, "a").await.id;
+        let u = self.user;
+        for text in ["b", "c0", "d"] {
+            self.w(move |tx| {
+                let part = Part {
+                    kind: PartKind::Text,
+                    content: text.into(),
+                };
+                conv::add_swipe(tx, u, id, &[part])
+            })
+            .await
+            .unwrap();
+        }
+        let rev = self.edit_text(id, 4, Some(2), "c").await.message.rev;
+        let c = self
+            .w(move |tx| conv::select_swipe(tx, u, id, active, rev))
+            .await
+            .unwrap();
+        (id, c.message.rev)
+    }
+
+    async fn overview(&self, id: i64) -> conv::SwipeList {
+        let u = self.user;
+        self.store
+            .read(move |c| conv::swipes(c, u, id))
+            .await
+            .unwrap()
+    }
+
+    /// The previews in order, and which one is on screen.
+    async fn swipe_texts(&self, id: i64) -> (Vec<String>, i64) {
+        let l = self.overview(id).await;
+        (l.swipes.into_iter().map(|s| s.preview).collect(), l.active)
+    }
+}
+
+#[tokio::test]
+async fn keeping_one_swipe_can_be_undone_exactly() {
+    let w = world().await;
+    let chat = w.new_chat().await;
+    let u = w.user;
+    for (shown, keep) in [(0, 2), (3, 0), (1, 1), (2, 3)] {
+        let (id, rev) = w.four_swipes(chat, shown).await;
+        w.w(move |tx| {
+            rt_store::lore_uses::record(tx, id, 3, &[], false)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let before = w.swipe_texts(id).await;
+        let done = w
+            .w(move |tx| conv::keep_swipe(tx, u, id, keep, rev))
+            .await
+            .unwrap();
+        assert_eq!(done.changed.message.swipe_count, 1);
+        assert_eq!(done.removed.len(), 3);
+        assert_eq!(
+            w.swipe_texts(id).await,
+            (vec![before.0[keep as usize].clone()], 0)
+        );
+        assert_eq!(w.overview(id).await.removed.len(), 3);
+        assert_eq!(w.history(id, Some(0)).await.len(), usize::from(keep == 2));
+
+        let (rev, ids) = (done.changed.message.rev, done.removed);
+        w.w(move |tx| conv::restore_swipes(tx, u, id, &ids, rev))
+            .await
+            .unwrap();
+        assert_eq!(w.swipe_texts(id).await, before, "shown {shown} keep {keep}");
+        assert!(w.overview(id).await.removed.is_empty());
+        assert_eq!(
+            w.history(id, Some(2)).await,
+            [("text".to_string(), "c0".to_string())]
+        );
+        let lore = w
+            .store
+            .read(move |c| rt_store::lore_uses::for_swipe(c, u, id, Some(3)))
+            .await
+            .unwrap();
+        assert!(lore.recorded, "the lore record came back too");
+    }
+}
+
+#[tokio::test]
+async fn swipes_removed_one_by_one_come_back_in_place() {
+    let w = world().await;
+    let chat = w.new_chat().await;
+    let u = w.user;
+    let (id, mut rev) = w.four_swipes(chat, 1).await;
+    let mut ids = Vec::new();
+    // "b" (on screen), then "a", then "d".
+    for index in [1, 0, 1] {
+        let done = w
+            .w(move |tx| conv::delete_swipe(tx, u, id, index, rev))
+            .await
+            .unwrap();
+        rev = done.changed.message.rev;
+        ids.extend(done.removed);
+    }
+    assert_eq!(w.swipe_texts(id).await, (vec!["c".into()], 0));
+    // One on its own first: "a" does not take over the screen.
+    let a = ids.remove(1);
+    let c = w
+        .w(move |tx| conv::restore_swipes(tx, u, id, &[a], rev))
+        .await
+        .unwrap();
+    assert_eq!(w.swipe_texts(id).await, (vec!["a".into(), "c".into()], 1));
+    let rev = c.message.rev;
+    w.w(move |tx| conv::restore_swipes(tx, u, id, &ids, rev))
+        .await
+        .unwrap();
+    assert_eq!(
+        w.swipe_texts(id).await,
+        (["a", "b", "c", "d"].map(String::from).to_vec(), 1)
+    );
+}
+
+#[tokio::test]
+async fn swipe_changes_check_revision_owner_and_message() {
+    let w = world().await;
+    let chat = w.new_chat().await;
+    let (u, other) = (w.user, w.other);
+    let (id, rev) = w.four_swipes(chat, 0).await;
+    let stale = w.w(move |tx| conv::keep_swipe(tx, u, id, 0, rev - 1)).await;
+    assert!(matches!(stale, Err(StoreError::Conflict { .. })));
+    let missing = w.w(move |tx| conv::keep_swipe(tx, u, id, 9, rev)).await;
+    assert!(matches!(missing, Err(StoreError::NotFound(_))));
+    let theirs = w.w(move |tx| conv::keep_swipe(tx, other, id, 0, rev)).await;
+    assert!(matches!(theirs, Err(StoreError::NotFound(_))));
+    assert_eq!(w.swipe_texts(id).await.0.len(), 4, "nothing was removed");
+
+    let done = w
+        .w(move |tx| conv::keep_swipe(tx, u, id, 0, rev))
+        .await
+        .unwrap();
+    let (rev, ids) = (done.changed.message.rev, done.removed);
+    let nothing_left = w.w(move |tx| conv::keep_swipe(tx, u, id, 0, rev)).await;
+    assert!(matches!(nothing_left, Err(StoreError::Invalid(_))));
+    let again = ids.clone();
+    let stale = w
+        .w(move |tx| conv::restore_swipes(tx, u, id, &again, rev - 1))
+        .await;
+    assert!(matches!(stale, Err(StoreError::Conflict { .. })));
+    // A trash id of another message is not found, and nothing changes.
+    let second = w.say(chat, "x").await;
+    let (sid, srev, again) = (second.id, second.rev, ids.clone());
+    let wrong = w
+        .w(move |tx| conv::restore_swipes(tx, u, sid, &again, srev))
+        .await;
+    assert!(matches!(wrong, Err(StoreError::NotFound(_))));
+    assert_eq!(w.overview(id).await.removed.len(), 3);
+}
+
+#[tokio::test]
+async fn removed_swipes_expire_and_go_with_their_chat() {
+    let w = world().await;
+    let chat = w.new_chat().await;
+    let u = w.user;
+    let (id, rev) = w.four_swipes(chat, 0).await;
+    w.w(move |tx| conv::keep_swipe(tx, u, id, 0, rev))
+        .await
+        .unwrap();
+    w.w(|tx| rt_store::trash::purge_expired(tx, 60))
+        .await
+        .unwrap();
+    assert_eq!(w.overview(id).await.removed.len(), 3, "still kept");
+    w.w(move |tx| {
+        tx.execute(
+            "UPDATE removed_swipes SET removed_at = 1
+             WHERE id = (SELECT max(id) FROM removed_swipes)",
+            [],
+        )?;
+        rt_store::trash::purge_expired(tx, 60)?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(w.overview(id).await.removed.len(), 2, "one was too old");
+    let left: i64 = w
+        .w(move |tx| {
+            use rt_store::trash::{self, Kind};
+            let rev = conv::chat_rev(tx, u, chat)?;
+            trash::delete(tx, u, Kind::Chat, chat, rev)?;
+            assert!(trash::purge(tx, u, Kind::Chat, chat)?);
+            Ok(tx.query_row("SELECT count(*) FROM removed_swipes", [], |r| r.get(0))?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+#[tokio::test]
+async fn a_removed_swipe_keeps_every_character() {
+    let w = world().await;
+    let chat = w.new_chat().await;
+    let u = w.user;
+    let id = w.say(chat, "a").await.id;
+    let odd = "\u{0}nul \u{1}\u{1f} \"quoted\" \\u0041 \u{2028} \u{1f3f0}\r\n\ttab ";
+    let rev = w
+        .w(move |tx| {
+            let part = |kind, content: &str| Part {
+                kind,
+                content: content.into(),
+            };
+            let parts = [part(PartKind::Reasoning, "why"), part(PartKind::Text, odd)];
+            conv::add_swipe(tx, u, id, &parts)
+        })
+        .await
+        .unwrap()
+        .1
+        .message
+        .rev;
+    let read = |index| w.store.read(move |c| conv::swipe(c, u, id, index));
+    let before = read(1).await.unwrap();
+    let done = w
+        .w(move |tx| conv::keep_swipe(tx, u, id, 0, rev))
+        .await
+        .unwrap();
+    let rev = done.changed.message.rev;
+    w.w(move |tx| conv::restore_swipes(tx, u, id, &done.removed, rev))
+        .await
+        .unwrap();
+    assert_eq!(read(1).await.unwrap(), before);
+    assert_eq!(before[1].content, odd);
+}
+
+/// Reads a page and gives the ids, with `prev`, `next` and `rev`.
+async fn history(w: &World, chat: i64, q: conv::HistoryQuery) -> (Vec<i64>, conv::HistoryPage) {
+    let u = w.user;
+    let page = w
+        .store
+        .read(move |c| conv::page(c, u, chat, &q))
+        .await
+        .unwrap();
+    (page.messages.iter().map(|m| m.id).collect(), page)
+}
+
+fn query(from: Option<i64>, dir: conv::Direction, limit: usize) -> conv::HistoryQuery {
+    conv::HistoryQuery {
+        from,
+        dir,
+        limit,
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn history_pages_both_ways_without_gaps() {
+    use conv::Direction::{After, Before};
+    let w = world().await;
+    let chat = w.new_chat().await;
+    for text in ["1", "2", "3", "4", "5", "6"] {
+        w.say(chat, text).await;
+    }
+    let (all, page) = history(&w, chat, query(None, Before, 200)).await;
+    assert_eq!(all.len(), 7);
+    assert_eq!((page.prev, page.next), (None, None));
+
+    for size in 1..=8 {
+        let (mut back, mut at) = (Vec::new(), None);
+        loop {
+            let (ids, page) = history(&w, chat, query(at, Before, size)).await;
+            assert_eq!(page.next.is_some(), at.is_some());
+            back.splice(0..0, ids);
+            at = page.prev;
+            if at.is_none() {
+                break;
+            }
+        }
+        assert_eq!(back, all, "backwards by {size}");
+        let (mut forth, mut at) = (Vec::new(), None);
+        loop {
+            let (ids, page) = history(&w, chat, query(at, After, size)).await;
+            assert_eq!(page.prev.is_some(), at.is_some());
+            forth.extend(ids);
+            at = page.next;
+            if at.is_none() {
+                break;
+            }
+        }
+        assert_eq!(forth, all, "forwards by {size}");
+    }
+
+    // Nothing past either end.
+    let (ids, page) = history(&w, chat, query(Some(all[0]), Before, 5)).await;
+    assert_eq!((ids.len(), page.prev, page.next), (0, None, None));
+    let (ids, page) = history(&w, chat, query(all.last().copied(), After, 5)).await;
+    assert_eq!((ids.len(), page.prev, page.next), (0, None, None));
+}
+
+#[tokio::test]
+async fn history_reads_the_shown_branch_or_a_named_one() {
+    use conv::Direction::{After, Before};
+    let w = world().await;
+    let chat = w.new_chat().await;
+    let a = w.say(chat, "a").await.id;
+    let old = w.say(chat, "old way").await.id;
+    let old_end = w.say(chat, "old end").await.id;
+    let u = w.user;
+    w.w(move |tx| conv::switch_head(tx, u, chat, a, true))
+        .await
+        .unwrap();
+    let new = w.say(chat, "new way").await.id;
+
+    let (ids, _) = history(&w, chat, query(Some(a), After, 10)).await;
+    assert_eq!(ids, [new]);
+    let mut q = query(Some(a), After, 1);
+    q.head = Some(old_end);
+    let (ids, page) = history(&w, chat, q.clone()).await;
+    assert_eq!((ids, page.next), (vec![old], Some(old)));
+    q.from = page.next;
+    assert_eq!(history(&w, chat, q).await.0, [old_end]);
+
+    // A message of the other branch is refused, not read around.
+    let other_chat = w.new_chat().await;
+    let elsewhere = w.say(other_chat, "x").await.id;
+    for dir in [Before, After] {
+        for from in [old, elsewhere, 999_999] {
+            let q = query(Some(from), dir, 10);
+            let e = w.store.read(move |c| conv::page(c, u, chat, &q)).await;
+            assert!(matches!(e, Err(StoreError::Invalid(_))), "{from}: {e:?}");
+        }
+    }
+    let mut q = query(None, Before, 10);
+    q.head = Some(elsewhere);
+    let e = w.store.read(move |c| conv::page(c, u, chat, &q)).await;
+    assert!(matches!(e, Err(StoreError::Invalid(_))), "{e:?}");
+    let other = w.other;
+    let e = w
+        .store
+        .read(move |c| conv::page(c, other, chat, &query(None, Before, 10)))
+        .await;
+    assert!(matches!(e, Err(StoreError::NotFound(_))), "{e:?}");
+}
+
+#[tokio::test]
+async fn history_between_two_pages_shows_changes() {
+    use conv::Direction::{After, Before};
+    let w = world().await;
+    let chat = w.new_chat().await;
+    let a = w.say(chat, "a").await;
+    let b = w.say(chat, "b").await;
+    let c = w.say(chat, "c").await;
+    let (ids, first) = history(&w, chat, query(None, Before, 2)).await;
+    assert_eq!(ids, [b.id, c.id]);
+
+    // An edit to a message on the next page: it comes with the new text and
+    // a revision that tells the caller something changed.
+    let u = w.user;
+    let (id, rev) = (a.id, a.rev);
+    w.w(move |tx| {
+        conv::edit(
+            tx,
+            u,
+            id,
+            rev,
+            &Edit {
+                text: Some("a, edited".into()),
+                ..Default::default()
+            },
+        )
+    })
+    .await
+    .unwrap();
+    let (_, second) = history(&w, chat, query(first.prev, Before, 1)).await;
+    assert_eq!(second.messages[0].parts[0].content, "a, edited");
+    assert!(second.rev > first.rev);
+
+    // The message a page starts at may be deleted meanwhile; paging goes on.
+    let items = vec![(b.id, b.rev)];
+    w.w(move |tx| conv::delete_messages(tx, u, chat, &items))
+        .await
+        .unwrap();
+    let (ids, page) = history(&w, chat, query(first.prev, Before, 1)).await;
+    assert_eq!((ids, page.next), (vec![a.id], Some(a.id)));
+    let (ids, page) = history(&w, chat, query(Some(b.id), After, 5)).await;
+    assert_eq!((ids, page.prev), (vec![c.id], Some(c.id)));
+
+    // Trashed messages only when asked for, and marked.
+    let (ids, _) = history(&w, chat, query(Some(a.id), After, 5)).await;
+    assert_eq!(ids, [c.id]);
+    let mut q = query(Some(a.id), After, 5);
+    q.trashed = true;
+    let (ids, page) = history(&w, chat, q).await;
+    assert_eq!(ids, [b.id, c.id]);
+    assert!(page.messages[0].trashed);
+    assert!(!page.messages[1].trashed);
 }

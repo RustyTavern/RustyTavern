@@ -1,0 +1,9 @@
+# Throwaway spike, outside the workspace. See docs/spikes/own-rust-engine.md.
+[workspace]
+
+[package]
+name = "own-engine-prototype"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false

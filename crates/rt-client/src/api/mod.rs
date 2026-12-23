@@ -9,15 +9,18 @@
 //! checks the ones the server defines as structs.
 
 mod auth;
+mod chat_shelves;
 mod chats;
 mod connections;
 mod devices;
 mod endpoints;
+mod extensions;
 mod generation;
 mod library;
 mod settings;
 mod summary;
 mod sync;
+mod themes;
 mod trash;
 
 use serde::{Deserialize, Serialize};
@@ -25,16 +28,19 @@ use serde_json::Value;
 use ts_rs::TS;
 
 pub use auth::*;
+pub use chat_shelves::*;
 pub use chats::*;
 pub use connections::*;
 pub use devices::*;
 pub use endpoints::*;
+pub use extensions::*;
 pub use generation::*;
 pub use library::*;
 pub use rt_core::error_code::ErrorCode;
 pub use settings::*;
 pub use summary::*;
 pub use sync::*;
+pub use themes::*;
 pub use trash::*;
 
 /// Whether a failed request may have changed anything.
@@ -76,15 +82,18 @@ pub(crate) fn all_decls(cfg: &ts_rs::Config) -> Vec<String> {
     [
         decls(cfg),
         auth::decls(cfg),
+        chat_shelves::decls(cfg),
         chats::decls(cfg),
         connections::decls(cfg),
         devices::decls(cfg),
         endpoints::decls(cfg),
+        extensions::decls(cfg),
         generation::decls(cfg),
         library::decls(cfg),
         settings::decls(cfg),
         summary::decls(cfg),
         sync::decls(cfg),
+        themes::decls(cfg),
         trash::decls(cfg),
     ]
     .concat()

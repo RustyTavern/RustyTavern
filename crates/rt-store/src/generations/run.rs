@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 use super::queue::SHOWN_SWIPE;
 use super::summary::{Draft, auto_save, catch_up_from, next_chunk, reopen_chunk, save_auto_draft};
 use super::{
-    AutoFinish, GenKind, GenView, emit, load, message_changed, set_message_status, write_text,
+    AutoFinish, GenKind, GenView, Progress, emit, load, message_changed, set_message_status,
+    write_text, write_thinking,
 };
 use crate::conversation::{self as conv, Tree};
 use crate::error::Result;
@@ -47,10 +48,67 @@ pub fn flush(conn: &Connection, id: i64, output: &str) -> Result<()> {
             "chat_id": g.chat_id,
             "message_id": g.message_id,
             "swipe_index": g.swipe_index,
+            "kind": "text",
             "offset": g.prefix.len() + output.len() - delta.len(),
             "text": delta,
         }),
     )?;
+    Ok(())
+}
+
+/// The thinking kept with a job's swipe. A continued reply can have some
+/// from before.
+pub fn stored_thinking(conn: &Connection, g: &GenView) -> Result<String> {
+    match (g.message_id, g.swipe_index) {
+        (Some(m), Some(s)) => crate::message_versions::current(conn, m, s, "reasoning"),
+        _ => Ok(String::new()),
+    }
+}
+
+/// Saves the model's thinking so far with the reply it belongs to, like
+/// [`flush`]. `thinking` is all of the swipe's thinking, and only grows.
+/// Jobs that write no message keep none.
+pub fn flush_thinking(conn: &Connection, id: i64, thinking: &str) -> Result<()> {
+    let g = load(conn, id)?;
+    let (Some(m), Some(s), "running") = (g.message_id, g.swipe_index, g.status.as_str()) else {
+        return Ok(());
+    };
+    let old = stored_thinking(conn, &g)?;
+    let Some(delta) = thinking.strip_prefix(&old).filter(|d| !d.is_empty()) else {
+        return Ok(());
+    };
+    write_thinking(conn, m, s, thinking)?;
+    conn.execute(
+        "UPDATE generations SET rev = rev + 1 WHERE id = ?1",
+        params![id],
+    )?;
+    sync::emit(
+        conn,
+        g.user_id,
+        "generation_text",
+        &format!("generation/{id}"),
+        Some(g.rev + 1),
+        &json!({
+            "id": id,
+            "chat_id": g.chat_id,
+            "message_id": m,
+            "swipe_index": s,
+            "kind": "reasoning",
+            "offset": old.len(),
+            "text": delta,
+        }),
+    )?;
+    Ok(())
+}
+
+/// Tells readers where a running job stands at the service that will write
+/// it. Only the event is kept; see [`GenView::progress`].
+pub fn report_progress(conn: &Connection, id: i64, p: Progress) -> Result<()> {
+    let mut g = load(conn, id)?;
+    if g.status == "running" {
+        g.progress = Some(p);
+        emit(conn, &g, json!({ "op": "progress" }))?;
+    }
     Ok(())
 }
 
@@ -62,6 +120,15 @@ pub fn set_auto_finish(conn: &Connection, id: i64, a: &AutoFinish) -> Result<()>
         params![id, serde_json::to_string(a).unwrap_or_default()],
     )?;
     Ok(())
+}
+
+/// Ends a job as cancelled if it waits in the queue. False otherwise.
+pub fn cancel_queued(conn: &Connection, id: i64) -> Result<bool> {
+    if load(conn, id)?.status != "queued" {
+        return Ok(false);
+    }
+    finish(conn, id, End::Cancelled, "", None)?;
+    Ok(true)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,6 +175,7 @@ pub fn finish(
     )?;
     if let (Some(m), Some(s)) = (g.message_id, g.swipe_index) {
         let empty = output.trim().is_empty();
+        let chat_id = g.chat()?;
         match (g.kind, empty && end != End::Error) {
             (GenKind::New, true) => {
                 conn.execute(
@@ -115,8 +183,8 @@ pub fn finish(
                      WHERE id = ?1",
                     params![m, now_secs()],
                 )?;
-                let tree = Tree::load(conn, g.chat_id)?;
-                let chat = conv::chat_row(conn, g.user_id, g.chat_id)?;
+                let tree = Tree::load(conn, chat_id)?;
+                let chat = conv::chat_row(conn, g.user_id, chat_id)?;
                 let head = match chat.head {
                     Some(h) if !tree.is_live(h) => tree.live_parent(h),
                     other => other,
@@ -124,7 +192,7 @@ pub fn finish(
                 conv::touch(
                     conn,
                     g.user_id,
-                    g.chat_id,
+                    chat_id,
                     Some(head),
                     json!({ "op": "messages_deleted", "ids": [m] }),
                 )?;
@@ -149,7 +217,7 @@ pub fn finish(
                      WHERE id = ?1",
                     params![m, shown],
                 )?;
-                message_changed(conn, g.user_id, g.chat_id, m)?;
+                message_changed(conn, g.user_id, chat_id, m)?;
             }
             _ => {
                 write_text(conn, m, s, &format!("{}{output}", g.prefix))?;
@@ -159,7 +227,7 @@ pub fn finish(
                     "complete"
                 };
                 set_message_status(conn, m, status)?;
-                message_changed(conn, g.user_id, g.chat_id, m)?;
+                message_changed(conn, g.user_id, chat_id, m)?;
             }
         }
     }

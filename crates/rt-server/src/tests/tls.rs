@@ -218,12 +218,61 @@ async fn session_cookie_is_secure_with_tls() {
     let tls = Transport {
         tls: true,
         trust_proxy: false,
+        ..Transport::default()
     };
     assert!(login_cookie(tls, None).await.contains("; Secure"));
     assert!(
         !login_cookie(Transport::default(), None)
             .await
             .contains("Secure")
+    );
+}
+
+#[tokio::test]
+async fn the_windows_listener_never_marks_the_cookie_secure() {
+    // Not with a certificate on the public port, and not on the word of a
+    // proxy header, which can only reach this listener from this machine.
+    let window = Transport {
+        tls: true,
+        trust_proxy: true,
+        window: true,
+    };
+    assert!(!login_cookie(window, None).await.contains("Secure"));
+    assert!(!login_cookie(window, Some("https")).await.contains("Secure"));
+}
+
+#[tokio::test]
+async fn the_windows_listener_answers_only_to_loopback_names() {
+    // The public port takes any name once passwords are required; the
+    // window's listener has no reason to.
+    let h = harness_with(AuthMode::Required, |s| s.transport.window = true).await;
+    let (status, _, _) = send(&h.app, get_with("/api/auth/me", "host", "evil.example")).await;
+    assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    let (status, _, _) = send(&h.app, get_with("/api/auth/me", "host", "127.0.0.1:8801")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_pairing_code_made_in_the_window_uses_the_https_address() {
+    let h = harness_with(AuthMode::Required, |s| {
+        s.transport.tls = true;
+        s.transport.window = true;
+        s.listen = Some("10.0.0.5:8800".parse().unwrap());
+    })
+    .await;
+    add_user(&h.store, "rin", "pw").await;
+    let (_, rin) = login(&h.app, "rin", "pw").await;
+    let req = post_json(
+        "/api/devices/pair",
+        serde_json::json!({}),
+        true,
+        rin.as_deref(),
+    );
+    let (status, _, made) = send(&h.app, req).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        made["reach"]["origins"],
+        serde_json::json!(["https://10.0.0.5:8800"])
     );
 }
 
@@ -236,6 +285,7 @@ async fn forwarded_headers_count_only_when_trusted() {
     let trusted = Transport {
         tls: false,
         trust_proxy: true,
+        ..Transport::default()
     };
     assert!(
         login_cookie(trusted, Some("https"))
@@ -257,6 +307,7 @@ fn a_trusted_proxy_requires_passwords_even_on_localhost() {
     let trusted = Transport {
         tls: false,
         trust_proxy: true,
+        ..Transport::default()
     };
     assert_eq!(
         AuthMode::for_listener(localhost, trusted),
@@ -270,6 +321,7 @@ fn a_trusted_proxy_requires_passwords_even_on_localhost() {
     let tls = Transport {
         tls: true,
         trust_proxy: false,
+        ..Transport::default()
     };
     assert_eq!(
         AuthMode::for_listener("0.0.0.0".parse().unwrap(), tls),

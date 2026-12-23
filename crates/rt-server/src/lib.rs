@@ -7,8 +7,10 @@ pub mod admin;
 pub mod archive;
 pub mod auth;
 pub mod books;
+pub mod card_folder;
 pub mod characters;
 pub mod chat_connection;
+pub mod chat_shelves;
 pub mod chats;
 pub mod cleanup;
 pub mod connections;
@@ -19,25 +21,31 @@ pub mod engine;
 pub mod error;
 pub mod events;
 pub mod export;
+pub mod extensions;
 pub mod generate;
 pub mod images;
 pub mod inbox;
 pub mod inspector;
 pub mod interop;
 pub mod jsonl;
+pub mod logging;
 pub mod net;
+pub mod openapi;
 pub mod safemode;
 pub mod scripts;
 pub mod search;
+pub mod serve;
 pub mod settings;
 pub mod sources;
 pub mod summary;
 pub mod tags;
+pub mod themes;
 pub mod tls;
 pub mod tokens;
 pub mod trash;
 pub mod updates;
 pub mod web;
+pub mod window;
 
 use std::time::Duration;
 
@@ -70,11 +78,17 @@ pub struct AppState {
     pub search_wake: std::sync::Arc<tokio::sync::Notify>,
     /// The embedding model, loaded (and downloaded) on first use.
     pub embedder: std::sync::Arc<embed::Embedder>,
+    /// Why each account's PNG folder is behind, if something is wrong.
+    pub card_folder: std::sync::Arc<card_folder::Problems>,
+    /// Wakes the PNG folder writer when someone starts it.
+    pub card_folder_wake: std::sync::Arc<tokio::sync::Notify>,
     /// Whether this start is in safe mode (SYS-11).
     pub safe: safemode::SafeMode,
     /// The address the server is bound to, for telling a phone where to
     /// find it. `None` when the router runs without a socket (tests).
     pub listen: Option<std::net::SocketAddr>,
+    /// How this start chose the desktop window's engine.
+    pub window: window::Start,
 }
 
 impl AppState {
@@ -91,8 +105,11 @@ impl AppState {
             inbox_wake: Default::default(),
             search_wake: Default::default(),
             embedder: std::sync::Arc::new(embed::Embedder::from_env()),
+            card_folder: Default::default(),
+            card_folder_wake: Default::default(),
             safe: Default::default(),
             listen: None,
+            window: Default::default(),
         }
     }
 }
@@ -132,8 +149,9 @@ pub async fn maintain(state: &AppState) {
         .write_housekeeping(rt_store::Durability::Normal, |tx| {
             let events = rt_store::sync::prune(tx, EVENT_RETENTION_SECS)?;
             let ops = rt_store::sync::prune_ops(tx, OP_RETENTION_SECS)?;
-            let jobs = rt_store::settings::prune_ext_state(tx)?
+            let jobs = rt_store::ext_storage::prune(tx)?
                 + rt_store::inbox::prune(tx)?
+                + rt_store::generations::prune(tx)?
                 + rt_store::devices::prune(tx, devices::IDLE_SECS)?;
             let (users, trashed) =
                 rt_store::trash::purge_expired(tx, rt_store::trash::RETENTION_SECS)?;
@@ -169,20 +187,24 @@ pub fn router(state: AppState) -> Router {
         .merge(archive::routes())
         .merge(auth::routes())
         .merge(books::routes())
+        .merge(card_folder::routes())
         .merge(characters::routes())
         .merge(chat_connection::routes())
+        .merge(chat_shelves::routes())
         .merge(chats::routes())
         .merge(cleanup::routes())
         .merge(connections::routes())
         .merge(devices::routes())
         .merge(events::routes())
         .merge(export::routes())
+        .merge(extensions::routes())
         .merge(generate::routes())
         .merge(images::routes())
         .merge(inbox::routes())
         .merge(inspector::routes())
         .merge(jsonl::routes())
         .merge(net::routes())
+        .merge(openapi::routes())
         .merge(safemode::routes())
         .merge(scripts::routes())
         .merge(search::routes())
@@ -190,9 +212,11 @@ pub fn router(state: AppState) -> Router {
         .merge(sources::routes())
         .merge(summary::routes())
         .merge(tags::routes())
+        .merge(themes::routes())
         .merge(tokens::routes())
         .merge(trash::routes())
         .merge(updates::routes())
+        .merge(window::routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::authenticate,

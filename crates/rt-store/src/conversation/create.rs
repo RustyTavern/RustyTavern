@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use rt_core::card::CardJson;
 use rusqlite::{Connection, params};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::messages::{Insert, insert_message};
 use super::tree::Tree;
@@ -44,24 +44,9 @@ pub fn create_chat(
         None
     }
     .ok_or_else(|| StoreError::NotFound(format!("Character {character_id}")))?;
-    let mut greetings: Vec<String> = Vec::new();
-    if let Ok(card) = CardJson::parse(version.card_json.clone()) {
-        if let Some(first) = card.str_field("first_mes").filter(|s| !s.trim().is_empty()) {
-            greetings.push(first.to_string());
-        }
-        if let Some(alts) = card
-            .fields()
-            .get("alternate_greetings")
-            .and_then(Value::as_array)
-        {
-            greetings.extend(
-                alts.iter()
-                    .filter_map(Value::as_str)
-                    .filter(|s| !s.trim().is_empty())
-                    .map(str::to_string),
-            );
-        }
-    }
+    let greetings = CardJson::parse(version.card_json.clone())
+        .map(|card| card.greetings(false))
+        .unwrap_or_default();
     let now = now_secs();
     let title = title
         .map(str::trim)
@@ -206,6 +191,7 @@ pub fn duplicate(
     }
     copy_member_spans(conn, chat_id, new_chat, &map, prev)?;
     crate::memory::copy_summary(conn, user_id, chat_id, new_chat, &map)?;
+    crate::chat_shelves::copy(conn, chat_id, new_chat)?;
     let head = match upto {
         Some(m) => map.get(&m).copied(),
         None => row.head.and_then(|h| map.get(&h).copied()),

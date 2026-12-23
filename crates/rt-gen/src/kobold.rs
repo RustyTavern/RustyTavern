@@ -65,6 +65,7 @@ pub async fn probe(target: &Target) -> Result<Option<Caps>, BackendError> {
             .get("vision")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        service: None,
     }))
 }
 

@@ -15,5 +15,5 @@
 </span>
 
 <style>
-  .nav { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; }
+  .nav { font-size: var(--text-sm); color: var(--muted); display: inline-flex; align-items: center; }
 </style>

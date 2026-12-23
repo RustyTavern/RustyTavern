@@ -81,7 +81,11 @@ Export splices the JSON back into the PNG as a `tEXt` chunk: a byte copy plus on
 
 **Copy-paste into a folder still works.** Each user has a watched **drop folder** (`data/<user>/drop/`). Any PNG, JSON or CHARX copied there is imported automatically (same duplicate check and tag rules as any import), then moved to `drop/imported/` or deleted, per setting. Dropping a card that matches an existing character (same source id, or same name and creator) becomes a pending update for that character instead of a duplicate.
 
-Optional **PNG library folder** (off by default, since it doubles disk use): keeps a plain PNG of each character's current version in `data/<user>/characters/`, for people who want to browse or back up cards as files. Replacing a file there is picked up as a local edit and saved as a new version.
+Optional **PNG folder mirror** (LIB-14, off by default, since it doubles disk use): keeps a plain PNG of each character's current version in `data/<user>/characters/`, or in a folder an admin picks, for people who want to browse or back up cards as files. It is built like the JSONL destination (4.2): triggers log every change in the `outbox` in the same transaction, and a background writer brings the folder in line, then clears the log.
+
+- **Output only.** Nothing is read back, so the folder may not be a drop folder or lie inside one. To change a card from a file, drop it in the drop folder.
+- **Only its own files.** `card_files` holds the path and content hash of each file written, recorded before the disk is touched. A file is replaced or removed only while its contents still match; anything else is left alone and the card is written as `Name (2).png`.
+- **A missing folder is never made again by the writer**, only by pressing Start: on an unplugged drive, making it would fill the disk below.
 
 ### 4.2 Chats: SQLite, with an optional JSONL destination
 
@@ -118,7 +122,7 @@ data/
   archive/                archived old image versions (11.4)
   backups/                rotating VACUUM INTO snapshots
   <user>/drop/            watched drop folder
-  <user>/characters/      optional PNG library folder
+  <user>/characters/      optional PNG folder mirror (or a folder you choose)
   <user>/chats/           optional JSONL destination (or a folder you choose)
 config.toml
 ```
@@ -131,17 +135,19 @@ config.toml
 - `sources` (character_id, kind botbooru|chub|url|file, remote_id, url, last_checked, check_interval, remote_hash, update_mode)
 - `chats` (id, user_id, kind solo|group, card_version pins, title, rev, head_message_id, updated_at)
 - `chat_members` (chat_id, character_id, card_version_id, joined_at_message_id, left_at_message_id, muted, talk_weight)
+- `chat_folders`, `chat_collections` (id, user_id, name, rev, deleted_at), `chat_places` (chat_id, folder_id, rev) and `chat_collection_items` (chat_id, collection_id). A chat's place has its own revision, so filing it never conflicts with a reply being written and does not count as activity
 - `messages` (id, chat_id, parent_id, author kind user|character|system|narrator, author_id, rev, status draft|queued|streaming|complete|interrupted|error, active_swipe, extra JSON)
 - `message_parts` (message_id, swipe_index, idx, kind text|reasoning|tool_call|tool_result|image, content)
-- `generations` (id, chat_id, message_id, idempotency_key, connection_id, queue_position, priority, request JSON, status, timings, error)
+- `generations` (id, chat_id or null, message_id, connection_id, kind, owner, label, position, priority, request JSON, status, output, timings, error, detail JSON, used_at). `kind` and `status` have no `CHECK`: a new kind of job is a change in the engine, not a table rebuild
 - `connections` (id, user_id, kind, base_url, detected capabilities, default prompt format)
 - `tags`, `tag_aliases`, `tag_rules`, `entity_tags`, `tag_embeddings` (section 9)
 - `memory_books`, `memory_entries`, `memory_jobs` (section 7)
-- `settings` (scope, key, value JSON, rev) and `ext_state` (extension, key, value, rev)
+- `settings` (scope, key, value JSON, rev)
+- `ext_spaces` (user_id, extension, rev, bytes, deleted_at), `ext_values` (space_id, key, value, rev, expires_at), `ext_docs` (space_id, collection, key, text, meta, vector, rev) and its full-text index: extension storage (`docs/extension-storage.md`)
 - `ops` (op_id, device_id, chat_id, applied_rev) for idempotent replays
 - `outbox` (seq, kind, target, payload) for the JSONL destination and other mirrors
 
-Swipes are parts on the same message; branching uses `parent_id`, so "branch from here" is a new child, not a file copy.
+Swipes are parts on the same message; a removed one moves whole to `removed_swipes` and can be restored until the trash retention ends; branching uses `parent_id`, so "branch from here" is a new child, not a file copy.
 
 ### 4.5 Write path
 
@@ -155,7 +161,7 @@ ST today (confirmed in the source): the browser posts to `/api/backends/*/genera
 
 1. Client sends `POST /api/chats/{id}/generate {op_id, kind: new|swipe|continue|impersonate, speaker?, base_rev}`. The `op_id` makes retries attach to the same job.
 2. Server creates the message row (`status=queued`) and a `generations` row **before** anything else, bumps `chat.rev`, then puts the job in the queue for that connection.
-3. When the job starts, the server builds the prompt and calls the backend. Tokens are flushed to the message row every 250 ms or 2 KB.
+3. When the job starts, the server builds the prompt and calls the backend. Tokens are flushed to the message row every 250 ms or 2 KB. The model's thinking is saved the same way, in a part of its own before the text, and never goes back into a prompt. A place in a service's own queue (AI Horde) is only an event: the engine keeps it in memory while the job runs.
 4. Every connected device and tab gets the stream over SSE: `GET /api/chats/{id}/events?since_rev=N&offset=M`, resuming from its last offset after a reconnect. Readers leaving never cancel the job.
 5. On finish: `status=complete`, final text, token counts, timings. On error: `status=error`, partial text kept.
 6. Cancel is an explicit `POST /api/generations/{id}/cancel`.
@@ -166,6 +172,7 @@ ST today (confirmed in the source): the browser posts to `/api/backends/*/genera
 - You can send in several chats in a row; each shows "queued, position 2" and starts on its own.
 - A queue panel lists jobs across all chats: reorder, cancel, bump to the top.
 - A notification (in-app, desktop and optional web push) when a reply finishes in a chat you are not looking at, with an unread marker on its tab.
+- A text job (kind `text`, `rt_engine::text`) asks the model for text that is not a chat reply: card review, the card creator, quiet prompts, extensions. It may have no chat, never changes one, and keeps its text on the job row until it is used (deleted a day later) or for 30 days. Priority: replies 0, a text job someone waits for -1, background -10; only background ones step aside for a reply. A feature queues it from its own route, which sets the owner.
 - Background jobs (memory, tag verification, card watching with LLM checks) go in the same queue at low priority, so they never jump ahead of a chat reply.
 
 Limits carried over from Stream Keeper: max bytes per job, a hard timeout for jobs nobody is watching.
@@ -222,11 +229,12 @@ Features to cover (detail in `FEATURES.md`): scene memories from a message range
 - `memory_books` attach to a chat, a character or a group. `memory_entries` are rows with content, keywords, the message range they cover, tier, source entries, the connection and prompt used, and a content hash.
 - Memory entries feed the **same** World Info engine as lorebooks (shared activation, depth, order, budget), and can be exported as an ST lorebook.
 - Lorebooks have a scope and a priority (PRM-09). Global books are the `lorebooks` setting; a book can also be attached to a character, a group or a chat (`lorebook_links`, one row per book and scope, with its own revision) and then applies only there, and a chat can turn off a book that would otherwise apply. Each book has a priority, which an attachment can replace for its scope. When the lore budget is short, entries of higher priority books are kept first and the entry rules decide inside a book. The rules are pure functions in `rt-prompt` (`lore::resolve_books`, `lore::activate`). A card's embedded book is not a stored book and is not affected.
+- Several entries can be moved or copied to another book in one operation that carries both books' revisions (PRM-12). An entry lives inside its book's document, so a deleted one is kept whole in `lore_entry_trash` and shows in the trash like any other record.
 - "Hide summarized messages" is a prompt-builder rule ("exclude messages covered by an entry"), not a flag written into the chat.
 - The first entry kind is the chat summary (SUM-01): one running summary per chat in `memory_entries` (kind `summary`, no book yet), covering the path from the first message to `last_message_id`, with every revision kept in `memory_entry_versions`. `rt_prompt::summary::apply` leaves the covered messages out (setting `summary_hide`, on by default) and places the summary before the history or at `summary_depth` (`summary_position`), wrapped in `summary_template`. It applies only on a branch that passes through its last covered message. Editing or deleting a covered message marks it `stale`; the text never changes on its own. Copies of a chat keep it only when the copy includes that message.
 - The model writes the summary as a `summary` job in the generations queue (SUM-02). A job the user asks for runs at reply priority and beside the chat's reply, not behind it. It reads the summary so far plus the visible messages after it, oldest first, as many as fit the connection's context (`rt_prompt::summary::plan`); the job records how far it got (`summary_to`, `summary_left`) so running it again continues. Its text is a draft (`generations.draft`) the user edits, accepts with the summary's base revision (a new `generated` revision) or discards; an interrupted or stopped job keeps its partial text as a draft. Settings: `summary_prompt`, `summary_connection`, `summary_max_tokens`.
 - Catch-up (MEM-05, inspired by MemoryBooks): `generate` with `catch_up: true` keeps going until every message up to the target is covered. Each chunk is its own job; one that finishes with messages left queues the next in the same write (`summary_from` points back, later chunks run at background priority, so replies go first between chunks) and opens no draft. Each chunk reads the previous chunk's text as the summary so far, and only the last opens a draft, so the old summary stays the current revision until the user accepts. A later chunk that is stopped or fails drops its partial text and reopens the last finished chunk's draft; a restart puts a running chunk back in the queue, so nothing finished is repeated. A summary changed during the run stops it at the next chunk.
-- The summary can update by itself (MEM-03). Per-key settings `summary_auto_every` (new visible messages) and `summary_auto_idle` (quiet minutes), both off by default, are checked every 30 s and when a reply ends, only for chats whose newest message is under a day old (plus the idle delay), so turning them on or importing old chats queues nothing. The job is queued at `BACKGROUND_PRIORITY` (below replies); when a reply waits for its connection, the engine aborts the running background summary and puts it back in the queue to start over. Messages up to the last automatic job's target never count again, so a failed or discarded update waits for N more messages instead of looping. `summary_auto_save` saves the draft from the revision the job started with; if the summary changed meanwhile, the draft stays open for review.
+- The summary can update by itself (MEM-03). Per-key settings `summary_auto_every` (new visible messages) and `summary_auto_idle` (quiet minutes), both off by default, are checked every 30 s and when a reply ends, only for chats whose newest message is under a day old (plus the idle delay), so turning them on or importing old chats queues nothing. The job is queued at `BACKGROUND_PRIORITY` (below replies); when a reply waits for its connection, the engine aborts the running background summary and puts it back in the queue to start over. Messages up to the last automatic job's target never count again, so a failed or discarded update waits for N more messages instead of looping. Nothing is queued when the summary would go to NovelAI, which asks that a person starts each request; manual summaries still work there. `summary_auto_save` saves the draft from the revision the job started with; if the summary changed meanwhile, the draft stays open for review.
 - All memory work runs as low-priority jobs in the generation queue: durable, resumable after restart, cancelable, visible in the queue panel. Job state has a retention policy, so a settings file can never grow from leftover checkpoints (the problem your PR #85 fixed in MemoryBooks).
 - Catch-up runs strictly ordered chunks, builds each prompt after the previous save, checks the target's content hash before saving, and skips chunks that report insufficient data (the behavior you designed in PR #84).
 - Each memory task can use its own connection (a small local model for summaries).
@@ -236,7 +244,9 @@ Features to cover (detail in `FEATURES.md`): scene memories from a message range
 
 - A group chat has members (characters), each pinned to a card version, with per-member settings: muted, talk frequency, whether their card is in the prompt when they are not speaking.
 - Turn order: natural (mentions and activation), list order, random, or manual ("who speaks next" picker); "send as" a member.
-- Group greetings, group scenario override, per-member World Info.
+- **How a group opens (GRP-05).** The chat setting `group_greeting` picks every member's greeting, one member's, or text written for the group, told by the narrator. Alternates are swipes, and a card's `group_only_greetings` (V3) join them in groups only. While the greetings are all the chat holds, `POST /api/chats/{id}/greeting` replaces them (the old ones are soft-deleted); after that the opening is history. Greetings carry a mark in the message's `extra`, so a solo chat turned into a group is never mistaken for one.
+- **Group scenario (GRP-05).** The chat setting `group_scenario` replaces every member's card scenario in the prompt; empty uses the cards.
+- Per-member World Info.
 - **Convert a solo chat to a group, keeping history.** "Add character to this chat" turns the chat into a group in place: the existing messages stay, are already attributed to the original character and the user, and the new member records the message where they joined (`joined_at_message_id`). Members can also leave, and the chat can be branched before the change.
 - **Who was there (GRP-07).** Each message of a group chat lists the members in the chat when it was written (`message_presence`). One join and leave pair per member cannot describe branches or someone who left and came back; a list per message can, and a copy of the chat copies it. Solo chats keep no lists, and a message with no list counts as seen by everyone, so solo and imported history reads as before. When someone joins, messages without a list get one naming the members already there.
 - **What a member knows.** A per-member setting (`chat_members.history`): `all` (the default, the whole chat), `present` (only messages they were there for) or `summary` (those, plus the chat summary of what came before they joined). A message's author always counts as there. The chat summary goes in only when it covers nothing the member may not know: in `present`, only messages they saw; in `summary`, also anything before their first message on this branch, but never a gap after it. A summary left out does not hide the messages it covers. World Info scans only the messages the member gets. The rule is pure (`rt_core::knowledge`); the request inspector shows what was left out and why.
@@ -394,7 +404,7 @@ These go in CI as benchmarks. Following TauriTavern's method, CI counts work (al
 - Samplers shown are only the ones that backend accepts.
 - Connection profiles can be assigned per character, group or chat (character locks), and per background task.
 
-First backends: **KoboldCpp and Ollama**, then OpenAI-compatible, Anthropic, Gemini, OpenRouter, llama.cpp server.
+First backends: **KoboldCpp and Ollama**, then OpenAI-compatible, Anthropic, Gemini, OpenRouter, llama.cpp server. Mistral, DeepSeek, xAI, Groq, vLLM and TabbyAPI go through the OpenAI-compatible clients with a rule set each (`rt-gen/src/service.rs`: accepted settings, where the thinking is); NovelAI and the AI Horde have their own clients. The Horde cannot stream, so its client polls and cancels the job there when the reply is stopped.
 
 ### 13.1 Split view, and where Settings pages open (decided 2026-12-21)
 
@@ -511,10 +521,13 @@ crates/
   rt-gen/        model backends, capability probing, streaming
   rt-engine/     generation queue, running a job, gathering prompt parts
   rt-embed/      built-in embedding model, vector cache
+  rt-android/    the server as a library inside the Android app
+  rt-http/       the HTTP client builder every outgoing request starts from
   rt-library/    sources, watchers, inbox, drop folder, versions, archive, thumbnails
-  rt-ext/        WASM extension host, capability checks, MCP client
+  rt-ext/        extension storage, WASM extension host, capability checks, MCP client
   rt-interop/    SillyTavern import/export, JSONL destination, st-compat layer
 web/             Svelte app (PWA)
+android/         the Android app around rt-android
 sdk/             @rustytavern/sdk (TS types), wit/ interfaces
 docs/
 ```
@@ -572,6 +585,10 @@ From the owner's answers on 2026-12-21:
 - SillyTavern support is a bundled module behind one `Interop` interface, on by default and switchable off; it moves to a WASM extension at M4 only if the API carries it within the perf budgets (section 10.3).
 - Card creator (EXT-15) is a first-party extension: a best-in-class interactive flow plus an optional head-to-head mode where two drafts compete each round.
 - Release 0.3 includes all M4 extension work and the card creator, and no memory books. Extension trust, installation, SDK stability, catalog and tested ST extensions: section 10.4.
+
+From the owner's answers on 2026-12-22 and 2026-12-23:
+
+- Built-in local model: llama.cpp's own server runs as a downloaded sidecar process, started with `--cache-reuse`. No embedded engine and none of our own (`docs/spikes/local-model-engine.md`, `docs/spikes/own-rust-engine.md`). Not in 0.3.
 
 ## 19. Open questions
 

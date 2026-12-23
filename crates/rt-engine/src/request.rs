@@ -134,18 +134,24 @@ pub fn pick_speaker(
     }
 }
 
-/// Picks the connection and copies the settings a reply uses, so a queued
-/// job keeps them even if they change while it waits.
+/// Picks the connection and copies the settings a job uses, so it keeps
+/// them even if they change while it waits. Without a chat they are the
+/// user's own.
 pub fn snapshot(
     c: &rt_store::rusqlite::Connection,
     uid: i64,
-    chat_id: i64,
+    chat_id: Option<i64>,
     connection_id: Option<i64>,
     speaker: Option<i64>,
     overrides: &Map<String, Value>,
 ) -> rt_store::Result<(i64, Value)> {
-    rt_store::conversation::chat_rev(c, uid, chat_id)?;
-    let mut scopes = crate::connection::chat_scopes(c, uid, chat_id, speaker)?;
+    let mut scopes = match chat_id {
+        Some(id) => {
+            rt_store::conversation::chat_rev(c, uid, id)?;
+            crate::connection::chat_scopes(c, uid, id, speaker)?
+        }
+        None => vec![Scope::User],
+    };
     let choice = crate::connection::require(c, uid, &scopes, connection_id)?;
     let connection_id = choice.id;
     scopes.insert(1, Scope::Connection(connection_id));

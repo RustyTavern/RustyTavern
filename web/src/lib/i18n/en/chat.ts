@@ -171,6 +171,7 @@ export const chat = {
     addOnly: 'Add without asking for a reply',
     continue: 'Continue the last reply',
     impersonate: 'Write my reply for me',
+    guide: 'Guide the next reply…',
     inspect: 'See and edit the prompt…',
     quickReplies: 'Quick replies…',
     slashCommands: 'Slash commands…',
@@ -180,6 +181,19 @@ export const chat = {
     reply: 'Reply',
     run: 'Run',
     send: 'Send',
+  },
+  guide: {
+    label: 'Instruction for the next reply',
+    placeholder: 'What should happen next?',
+    hint: 'Goes with the next reply you ask for, once. It is not added to the chat.',
+    remove: 'Remove the instruction',
+  },
+  revise: {
+    open: 'Revise with an instruction',
+    label: 'What to change in this reply',
+    placeholder: 'For example: shorter, and she stays suspicious',
+    run: 'Revise',
+    changed: 'This reply was changed on another device or tab. It now shows the latest version. Check it, then revise again.',
   },
   attach: {
     button: 'Attach images',
@@ -194,6 +208,15 @@ export const chat = {
     tooMany: 'A message can carry at most {max} images.',
     noVision: '{name} cannot see images. They stay in the chat, and models that see images get them.',
     noVisionHint: 'Load a vision model (for KoboldCpp, start it with a vision projector, mmproj), then press {checkAgain} for it under Connections.',
+  },
+  progress: {
+    ahead: {
+      one: '{count} request is ahead of this one at the service.',
+      other: '{count} requests are ahead of this one at the service.',
+    },
+    writing: 'The service is writing this now.',
+    soon: 'Less than a minute left.',
+    left: { other: 'About {count} minutes left.' },
   },
   reasoning: {
     thinking: 'Thinking…',
@@ -310,6 +333,18 @@ export const chat = {
     scenario: 'Scenario for the whole group',
     scenarioPlaceholder: "Leave empty to use each character's own scenario",
   },
+  greeting: {
+    title: 'How the chat opens',
+    every: 'Everyone greets',
+    member: 'One character greets',
+    written: 'My own greeting',
+    who: 'Who greets',
+    text: 'Group greeting {n}',
+    add: 'Add an alternate greeting',
+    remove: 'Remove group greeting {n}',
+    use: 'Use this opening',
+    useHint: 'Replaces the greetings in this chat.',
+  },
   tweaks: {
     title: 'Try in this tab',
     intro:
@@ -407,6 +442,7 @@ export const chat = {
       continue: 'Continue',
       impersonate: 'Your reply',
       summary: 'Chat summary',
+      text: 'Text request',
     },
     writing: 'writing now',
     next: 'Next',

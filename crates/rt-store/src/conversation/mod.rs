@@ -10,9 +10,11 @@
 //! touching its children, so a delete can always be undone.
 
 mod create;
+mod history;
 mod list;
 mod messages;
 mod read;
+pub(crate) mod removed_swipes;
 mod swipes;
 mod tree;
 
@@ -25,6 +27,7 @@ use crate::migrate::now_secs;
 use crate::sync;
 
 pub use create::{Created, create_chat, duplicate, rename};
+pub use history::{Direction, HistoryPage, HistoryQuery, MAX_HISTORY_PAGE, page};
 pub use list::{ChatSummary, ListQuery, list};
 pub use messages::{
     Changed, Edit, Insert, NewTurn, append, delete_messages, edit, insert_message, switch_head,
@@ -34,7 +37,10 @@ pub(crate) use read::view_one;
 pub use read::{
     ChatView, MemberView, MessageView, PartView, TreeNode, chat, members, message, tree,
 };
-pub use swipes::{add_swipe, delete_swipe, select_swipe, swipe};
+pub use removed_swipes::{RemovedSwipe, restore_swipes};
+pub use swipes::{
+    Removed, SwipeItem, SwipeList, add_swipe, delete_swipe, keep_swipe, select_swipe, swipe, swipes,
+};
 pub(crate) use tree::{Tree, live_parent_of, walk_up};
 
 /// Most messages returned in one page of a chat.

@@ -463,12 +463,15 @@ async fn the_summary_jobs_migration_keeps_jobs_and_their_requests() {
                 tx,
                 u,
                 &Enqueue {
-                    chat_id: chat,
+                    chat_id: Some(chat),
                     kind: GenKind::New,
                     target: None,
                     connection_id: conn.id,
                     request: serde_json::json!({}),
                     priority: 0,
+                    revise: None,
+                    owner: "core:chat".into(),
+                    label: String::new(),
                 },
             )?;
             gens::start(tx, g.id, Some(5), None)?;

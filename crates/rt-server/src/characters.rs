@@ -482,13 +482,27 @@ pub struct ExportParams {
 }
 
 /// A plain image for cards that never had one, since a card PNG needs one.
-fn placeholder_png() -> Vec<u8> {
+pub(crate) fn placeholder_png() -> Vec<u8> {
     let img = image::RgbImage::from_pixel(400, 600, image::Rgb([96, 96, 104]));
     let mut out = std::io::Cursor::new(Vec::new());
     image::DynamicImage::ImageRgb8(img)
         .write_to(&mut out, image::ImageFormat::Png)
         .expect("encoding a PNG in memory cannot fail");
     out.into_inner()
+}
+
+/// A card as a PNG file, on a plain picture when it has no PNG image.
+pub(crate) fn card_png(
+    image: Option<Vec<u8>>,
+    card_json: Vec<u8>,
+    v2_companion: Option<Vec<u8>>,
+) -> Result<Vec<u8>, card::CardError> {
+    let card = CardJson::parse(card_json)?;
+    let companion = v2_companion.map(CardJson::parse).transpose()?;
+    let image = image
+        .filter(|b| b.starts_with(b"\x89PNG"))
+        .unwrap_or_else(placeholder_png);
+    card::export_png(&image, &card, companion.as_ref())
 }
 
 fn file_name(name: &str, ext: &str) -> String {
@@ -535,20 +549,11 @@ pub async fn export(
         if json_only {
             return Ok((v.card_json, "json", "application/json"));
         }
-        let card = CardJson::parse(v.card_json).map_err(ApiError::internal)?;
-        let companion = v
-            .v2_companion
-            .map(CardJson::parse)
-            .transpose()
-            .map_err(ApiError::internal)?;
         let image = match v.image_hash.as_deref().map(str::parse::<blobs::BlobHash>) {
             Some(Ok(h)) => blob_store.get(&h)?,
             _ => None,
-        }
-        .filter(|b| b.starts_with(b"\x89PNG"))
-        .unwrap_or_else(placeholder_png);
-        let out =
-            card::export_png(&image, &card, companion.as_ref()).map_err(ApiError::internal)?;
+        };
+        let out = card_png(image, v.card_json, v.v2_companion).map_err(ApiError::internal)?;
         Ok((out, "png", "image/png"))
     })
     .await

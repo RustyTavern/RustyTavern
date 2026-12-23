@@ -171,16 +171,16 @@
 
 <style>
   section { display: grid; gap: 6px; }
-  h2 { margin: 0 0 6px; font-size: 15px; }
-  h3 { margin: 0; font-size: 15px; }
+  h2 { margin: 0 0 6px; font-size: var(--text-base); }
+  h3 { margin: 0; font-size: var(--text-base); }
   p { margin: 0; }
   .opt { display: flex; gap: 6px; align-items: center; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; }
   .field { display: grid; gap: 4px; }
-  .field input { font-family: monospace; }
+  .field input { font-family: var(--mono); }
   code { word-break: break-all; }
-  .error { color: var(--danger, #e66); }
-  .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 35; padding: 12px; }
+  .error { color: var(--danger); }
+  .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 35; padding: 12px; }
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(520px, 100%); display: grid; gap: 10px; }
   .primary { background: var(--accent); color: var(--bg); border: none; }
 </style>

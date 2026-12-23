@@ -38,9 +38,9 @@
 
 <style>
   .backdrop { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; background: var(--bg); z-index: 50; }
-  .backdrop.over { background: rgb(0 0 0 / 0.6); }
+  .backdrop.over { background: var(--scrim); }
   form { width: min(360px, 100%); display: grid; gap: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; }
-  h1 { margin: 0; font-size: 20px; }
-  label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  h1 { margin: 0; font-size: var(--text-3xl); }
+  label { display: grid; gap: 4px; font-size: var(--text-md); color: var(--muted); }
   p { margin: 0; }
 </style>

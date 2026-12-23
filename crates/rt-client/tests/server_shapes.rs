@@ -43,6 +43,7 @@ fn message() -> MessageView {
         sibling_index: 0,
         lore_count: Some(1),
         version_count: Some(2),
+        trashed: false,
     }
 }
 
@@ -71,6 +72,42 @@ fn lore_use_parses() {
 }
 
 #[test]
+fn history_and_search_pages_parse() {
+    use rt_store::conversation::HistoryPage;
+    use rt_store::search::{Hit, SearchPage};
+    let mut trashed = message();
+    trashed.trashed = true;
+    let page: api::HistoryPage = round_trip(&HistoryPage {
+        messages: vec![message(), trashed],
+        prev: Some(7),
+        next: None,
+        rev: 9,
+    });
+    assert!(!page.messages[0].trashed);
+    assert!(page.messages[1].trashed);
+    assert_eq!((page.prev, page.next, page.rev), (Some(7), None, 9));
+
+    let found: api::SearchPage = round_trip(&SearchPage {
+        results: vec![Hit {
+            chat_id: 1,
+            chat_title: "t".into(),
+            message_id: 7,
+            swipe_index: 0,
+            active: true,
+            author_kind: "user".into(),
+            author_name: "Ava".into(),
+            created_at: 100,
+            snippet: "hello".into(),
+            trashed: false,
+            score: None,
+        }],
+        next_offset: Some(30),
+    });
+    assert_eq!(found.results[0].message_id, 7);
+    assert_eq!(found.next_offset, Some(30));
+}
+
+#[test]
 fn message_versions_parse() {
     use rt_store::message_versions::{SwipeVersions, Version};
     let server = SwipeVersions {
@@ -85,6 +122,35 @@ fn message_versions_parse() {
     let client: api::MessageVersions = round_trip(&server);
     assert_eq!(client.versions[0].kind, api::VersionKind::Reasoning);
     assert_eq!(client.swipe, 1);
+}
+
+#[test]
+fn swipe_overview_and_removal_parse() {
+    use rt_store::conversation::{Changed, Removed, RemovedSwipe, SwipeItem, SwipeList};
+    let list: api::SwipeList = round_trip(&SwipeList {
+        rev: 4,
+        active: 0,
+        swipes: vec![SwipeItem {
+            index: 0,
+            preview: "one".into(),
+            truncated: true,
+            images: 1,
+        }],
+        removed: vec![RemovedSwipe {
+            id: 9,
+            preview: "two".into(),
+            removed_at: 50,
+        }],
+    });
+    assert_eq!(list.removed[0].id, 9);
+    let gone: api::SwipesRemoved = round_trip(&Removed {
+        changed: Changed {
+            chat_rev: 7,
+            message: message(),
+        },
+        removed: vec![9],
+    });
+    assert_eq!((gone.chat_rev, gone.removed), (7, vec![9]));
 }
 
 #[test]
@@ -138,6 +204,43 @@ fn message_and_chat_views_parse() {
 }
 
 #[test]
+fn chat_index_parses() {
+    use rt_store::chat_shelves::{Index, IndexChat, Place, Shelf};
+    let shelf = |id| Shelf {
+        id,
+        name: "Shelf".into(),
+        rev: 2,
+    };
+    let index: api::ChatIndex = round_trip(&Index {
+        chats: vec![IndexChat {
+            id: 1,
+            kind: "solo".into(),
+            title: "t".into(),
+            rev: 5,
+            updated_at: 9,
+            member_ids: vec![3],
+            message_count: 4,
+            last_preview: Some("hi".into()),
+            place_rev: 1,
+            folder_id: Some(7),
+            collection_ids: vec![8],
+        }],
+        names: [(3, "Ava".to_string())].into(),
+        folders: vec![shelf(7)],
+        collections: vec![shelf(8)],
+    });
+    assert_eq!(index.names[&3], "Ava");
+    assert_eq!(index.chats[0].folder_id, Some(7));
+    let place: api::ChatPlace = round_trip(&Place {
+        chat_id: 1,
+        place_rev: 2,
+        folder_id: None,
+        collection_ids: vec![8],
+    });
+    assert_eq!(place.collection_ids, [8]);
+}
+
+#[test]
 fn trash_kinds_match() {
     for kind in rt_store::trash::Kind::ALL {
         let _: api::TrashKind = round_trip(&kind);
@@ -149,7 +252,7 @@ fn generation_view_parses() {
     use rt_store::generations::{GenKind, GenView};
     let g = GenView {
         id: 1,
-        chat_id: 2,
+        chat_id: Some(2),
         message_id: Some(3),
         swipe_index: Some(0),
         connection_id: 4,
@@ -175,13 +278,25 @@ fn generation_view_parses() {
             tokens: 6,
             finish: "sentence".into(),
         }),
+        instruction: Some("Be brief.".into()),
+        revised_swipe: Some(0),
         catch_up: None,
+        owner: "core:chat".into(),
+        label: String::new(),
+        used_at: None,
+        progress: Some(rt_store::generations::Progress {
+            queue_position: 3,
+            wait_seconds: 40,
+        }),
         user_id: 1,
     };
     let c: api::Generation = round_trip(&g);
     assert_eq!(c.status, api::GenerationStatus::Running);
     assert_eq!(c.kind, api::GenerateKind::Swipe);
     assert_eq!(c.auto_finish.map(|a| a.finish), Some("sentence".into()));
+    assert_eq!(c.instruction.as_deref(), Some("Be brief."));
+    assert_eq!(c.revised_swipe, Some(0));
+    assert_eq!(c.progress.map(|p| p.queue_position), Some(3));
     let s = GenView {
         kind: GenKind::Summary,
         message_id: None,
@@ -219,6 +334,7 @@ fn connection_view_parses() {
         max_context_length: Some(32768),
         models: vec!["a".into(), "b".into()],
         vision: true,
+        service: Some(rt_gen::Service::Vllm),
     };
     let v = rt_store::connections::ConnectionView {
         id: 1,
@@ -374,4 +490,59 @@ fn summary_parses() {
     assert!(c.cleared);
     let p: api::SummaryPosition = round_trip(&rt_prompt::summary::Position::Depth);
     assert_eq!(p, api::SummaryPosition::Depth);
+}
+
+#[test]
+fn extension_storage_parses() {
+    use rt_ext::storage::{DocChange, DocView, FullDoc, Hit, Page, Query, Revs, Usage};
+    let doc = DocView {
+        key: "n1".into(),
+        text: Some("hi".into()),
+        meta: Some(serde_json::json!({"a": 1})),
+        dims: Some(2),
+        rev: 3,
+        updated_at: 4,
+    };
+    let page: api::ExtDocPage = round_trip(&Page {
+        docs: vec![doc.clone()],
+        next: Some("n1".into()),
+    });
+    assert_eq!(page.docs[0].vector, None);
+    let full: api::ExtDoc = round_trip(&FullDoc {
+        doc,
+        vector: Some(vec![0.5, 1.0]),
+    });
+    assert_eq!(full.vector, Some(vec![0.5, 1.0]));
+    let _: api::ExtHit = round_trip(&Hit {
+        key: "n1".into(),
+        rev: 3,
+        meta: None,
+        snippet: "hi".into(),
+        score: Some(0.5),
+    });
+    let _: api::ExtUsage = round_trip(&Usage {
+        id: None,
+        rev: 0,
+        bytes: 0,
+        limit_bytes: 1,
+        values: 0,
+        docs: 0,
+    });
+    let _: api::SetResult = round_trip(&Revs { revs: vec![1] });
+
+    // And the server reads what a client sends.
+    let sent: DocChange = round_trip(&api::ExtDocChange {
+        collection: "notes".into(),
+        key: "n1".into(),
+        base_rev: 0,
+        doc: Some(api::ExtDocContent {
+            vector: Some(vec![0.5]),
+            ..Default::default()
+        }),
+    });
+    assert_eq!(sent.doc.unwrap().vector, Some(vec![0.5]));
+    let _: Query = round_trip(&api::ExtSearch {
+        text: Some("hi".into()),
+        ..Default::default()
+    });
 }

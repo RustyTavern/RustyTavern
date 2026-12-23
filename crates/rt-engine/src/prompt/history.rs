@@ -23,7 +23,7 @@ pub(super) struct Loaded {
 }
 
 pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> {
-    let mut turns = gens::history(c, cx.g.chat_id, cx.history_end)?;
+    let mut turns = gens::history(c, cx.chat_id, cx.history_end)?;
     turns.retain(|h| !h.hidden);
     let seen = match (cx.speaker.id, cx.speaker.knows) {
         (None, _) | (_, History::All) => None,

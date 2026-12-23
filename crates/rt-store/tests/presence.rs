@@ -190,7 +190,7 @@ async fn leaving_and_rejoining_leaves_a_gap() {
     let w = world().await;
     let (s, b, u) = (w.sera, w.bram, w.user);
     let chat = w
-        .w(move |tx| groups::create_group_chat(tx, u, &[s, b], None))
+        .w(move |tx| groups::create_group_chat(tx, u, &[s, b], None, &Default::default()))
         .await
         .unwrap()
         .chat_id;
@@ -281,7 +281,7 @@ async fn migration_reads_old_join_and_leave_points() {
     let w = world().await;
     let (s, b, u) = (w.sera, w.bram, w.user);
     let chat = w
-        .w(move |tx| groups::create_group_chat(tx, u, &[s, b], None))
+        .w(move |tx| groups::create_group_chat(tx, u, &[s, b], None, &Default::default()))
         .await
         .unwrap()
         .chat_id;
