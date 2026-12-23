@@ -39,6 +39,16 @@ use crate::auth::{
 use crate::error::{ApiResult, ErrorCode};
 use crate::settings::device as device_header;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/auth/pair", routing::post(claim))
+        .route("/api/devices", routing::get(list))
+        .route("/api/devices/pair", routing::post(pair))
+        .route("/api/devices/{id}/revoke", routing::post(revoke))
+}
+
 /// How long a pairing code can be claimed.
 pub const CODE_SECS: i64 = 5 * 60;
 const CODE_CHARS: usize = 32;

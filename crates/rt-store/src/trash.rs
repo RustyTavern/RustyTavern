@@ -210,9 +210,21 @@ pub fn list(conn: &Connection, user_id: i64) -> Result<Vec<Item>> {
 /// Whether something outside the trash would break if this record went.
 fn in_use(conn: &Connection, kind: Kind, id: i64) -> Result<bool> {
     let sql = match kind {
+        // A reply is still being written into it; the next pass gets it.
+        Kind::Chat => {
+            "SELECT EXISTS (SELECT 1 FROM generations
+                            WHERE chat_id = ?1 AND status IN ('queued', 'running'))"
+        }
         // Chats in the trash still count: restoring one must find its
-        // characters and group.
-        Kind::Character => "SELECT EXISTS (SELECT 1 FROM chat_members WHERE character_id = ?1)",
+        // characters and group. An author is a member too, but a message
+        // must never lose its author, so that is checked on its own.
+        Kind::Character => {
+            "SELECT EXISTS (SELECT 1 FROM chat_members WHERE character_id = ?1)
+                 OR EXISTS (SELECT 1 FROM messages WHERE author_id = ?1)
+                 OR EXISTS (SELECT 1 FROM message_presence WHERE character_id = ?1)"
+        }
+        // Every reply records the connection that wrote it.
+        Kind::Connection => "SELECT EXISTS (SELECT 1 FROM generations WHERE connection_id = ?1)",
         Kind::Group => "SELECT EXISTS (SELECT 1 FROM chats WHERE group_id = ?1)",
         _ => return Ok(false),
     };
@@ -229,6 +241,14 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
             kind.label()
         )));
     }
+    if kind == Kind::Connection {
+        // Before the check below: deleting a connection forever must drop
+        // its key even when the record itself has to stay.
+        conn.execute(
+            "DELETE FROM connection_keys WHERE connection_id = ?1",
+            params![id],
+        )?;
+    }
     if in_use(conn, kind, id)? {
         return Ok(false);
     }
@@ -236,6 +256,14 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
         Kind::Chat => {
             crate::memory::purge_chat(conn, id)?;
             crate::presence::purge_chat(conn, id)?;
+            conn.execute(
+                "DELETE FROM generation_requests WHERE chat_id = ?1",
+                params![id],
+            )?;
+            conn.execute("DELETE FROM generations WHERE chat_id = ?1", params![id])?;
+            // Only the record of the file: the file itself stays, as it
+            // does for any chat in the trash.
+            conn.execute("DELETE FROM jsonl_files WHERE chat_id = ?1", params![id])?;
             conn.execute(
                 "DELETE FROM message_parts WHERE message_id IN (SELECT id FROM messages WHERE chat_id = ?1)",
                 params![id],
@@ -262,6 +290,15 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
                 "DELETE FROM character_tags WHERE character_id = ?1",
                 params![id],
             )?;
+            conn.execute("DELETE FROM sources WHERE character_id = ?1", params![id])?;
+            conn.execute(
+                "DELETE FROM card_updates WHERE character_id = ?1",
+                params![id],
+            )?;
+            conn.execute(
+                "UPDATE inbox SET character_id = NULL WHERE character_id = ?1",
+                params![id],
+            )?;
             conn.execute(
                 "UPDATE card_versions SET parent_version_id = NULL WHERE character_id = ?1",
                 params![id],
@@ -273,10 +310,8 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
         }
         Kind::Tag => {
             conn.execute("DELETE FROM character_tags WHERE tag_id = ?1", params![id])?;
-        }
-        Kind::Connection => {
             conn.execute(
-                "DELETE FROM connection_keys WHERE connection_id = ?1",
+                "DELETE FROM tag_rules WHERE target_tag_id = ?1",
                 params![id],
             )?;
         }
@@ -293,7 +328,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
                 params![id],
             )?;
         }
-        Kind::Group | Kind::LoreEntry | Kind::Persona => {}
+        Kind::Group | Kind::LoreEntry | Kind::Persona | Kind::Connection => {}
     }
     let scope = match kind {
         Kind::Chat => Some("chat"),

@@ -39,6 +39,15 @@ use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::jsonl::prefix;
 use crate::settings::device;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/card-folder/status", routing::get(status))
+        .route("/api/card-folder/space", routing::get(space))
+        .route("/api/card-folder/start", routing::post(start))
+}
+
 /// How often the log is looked at.
 pub const TICK: Duration = Duration::from_secs(2);
 /// How long to wait after a pass that could not write everything.

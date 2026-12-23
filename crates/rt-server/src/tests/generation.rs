@@ -29,7 +29,7 @@ async fn setup_at<F>(fake: F, url: &str, extra: Value) -> Gen<F> {
     let store = Store::open(dir.path()).unwrap();
     auth::prepare(&store, AuthMode::Local).await.unwrap();
     let state = AppState::new(store.clone(), AuthMode::Local);
-    crate::generate::spawn_engine(state.clone());
+    crate::engine::spawn(&state);
     let h = Harness {
         _dir: dir,
         store: store.clone(),
@@ -244,6 +244,43 @@ async fn stopping_before_any_text_removes_the_empty_reply() {
     .await;
     g.finished(id).await;
     assert_eq!(g.texts().await, ["Welcome."]);
+}
+
+#[tokio::test]
+async fn stopping_an_empty_swipe_goes_back_to_the_one_shown_before() {
+    let g = setup(&["More"], 300).await;
+    let mut m = 0;
+    for op in ["op-gen-00010", "op-gen-00011"] {
+        let (_, j) = g.generate(op, json!({"kind": "swipe"})).await;
+        m = j["message_id"].as_i64().unwrap();
+        g.finished(j["id"].as_i64().unwrap()).await;
+    }
+    let view = g.message(m).await;
+    assert_eq!(view["swipe_count"], 3, "{view}");
+    let (status, _, body) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/messages/{m}/swipe"),
+            json!({"op_id": "op-select-0001", "base_rev": view["rev"], "index": 0}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, j) = g.generate("op-gen-00012", json!({"kind": "swipe"})).await;
+    let id = j["id"].as_i64().unwrap();
+    g.wait(id, |j| j["status"] == "running").await;
+    send(
+        &g.h.app,
+        post_local(
+            &format!("/api/generations/{id}/cancel"),
+            json!({"op_id": "op-cancel-010"}),
+        ),
+    )
+    .await;
+    g.finished(id).await;
+    let view = g.message(m).await;
+    assert_eq!(view["swipe_count"], 3, "{view}");
+    assert_eq!(view["active_swipe"], 0, "{view}");
 }
 
 #[tokio::test]

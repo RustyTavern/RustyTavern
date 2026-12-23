@@ -325,9 +325,9 @@ impl Server {
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> anyhow::Result<()> {
         rt_server::spawn_maintenance(self.state.clone());
-        rt_server::generate::spawn_engine(self.state.clone());
+        rt_server::engine::spawn(&self.state);
         rt_server::updates::spawn_watcher(self.state.clone());
-        rt_server::summary::spawn_auto(self.state.clone());
+        rt_server::engine::spawn_auto_summaries(&self.state);
         rt_server::inbox::spawn_importer(self.state.clone());
         rt_server::drop::spawn_watcher(self.state.clone());
         rt_server::jsonl::spawn_writer(self.state.clone());
