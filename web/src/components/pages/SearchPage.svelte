@@ -4,22 +4,11 @@
 <script lang="ts">
   import { app, errText } from '../../lib/app.svelte';
   import { http, qs } from '../../lib/api/http';
+  import type { SearchHit, SearchPage } from '../../lib/api/types.gen';
   import { search } from '../../lib/chat/search.svelte';
   import { highlightTerms, marks } from '../../lib/chat/searchText';
   import { around, fmt, t } from '../../lib/i18n/index.svelte';
 
-  interface Hit {
-    chat_id: number;
-    chat_title: string;
-    message_id: number;
-    swipe_index: number;
-    active: boolean;
-    author_kind: string;
-    author_name: string;
-    created_at: number;
-    snippet: string;
-    score?: number;
-  }
   interface Status {
     meaning: boolean;
     indexed: number;
@@ -30,7 +19,7 @@
 
   let q = $state('');
   let mode = $state<'words' | 'meaning'>('words');
-  let results = $state<Hit[] | null>(null);
+  let results = $state<SearchHit[] | null>(null);
   let next = $state<number | null>(null);
   let busy = $state(false);
   let error = $state('');
@@ -86,7 +75,7 @@
     busy = true;
     error = '';
     try {
-      const r = await http.get<{ results: Hit[]; next_offset: number | null }>('/api/search/messages' + params(more ? (next ?? 0) : 0));
+      const r = await http.get<SearchPage>('/api/search/messages' + params(more ? (next ?? 0) : 0));
       results = more && results ? [...results, ...r.results] : r.results;
       next = r.next_offset;
       asked = q.trim();

@@ -203,3 +203,187 @@ async fn search_by_meaning_once_indexed() {
     assert!(r[0]["snippet"].as_str().unwrap().contains("wyrm"));
     assert_eq!(r[0]["score"], 1.0);
 }
+
+#[tokio::test]
+async fn finds_chinese_japanese_and_korean_text() {
+    let h = harness(AuthMode::Local).await;
+    let me = local_user_id(&h.store).await;
+    let character = add_character(&h.store, me).await;
+    let (_, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/chats",
+            json!({"op_id": "op-chat-cjk1", "character_id": character}),
+        ),
+    )
+    .await;
+    let chat = j["chat_id"].as_i64().unwrap();
+    let mut ids = Vec::new();
+    for (i, text) in [
+        "古い城の上で巨大な竜が眠っている。Dragon 100%",
+        "我们在山洞里发现了一条巨龙，它很友好。",
+        "오래된성에서용이잠들어있다",
+        "The dragon has no other name.",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (s, _, j) = send(
+            &h.app,
+            post_local(
+                &format!("/api/chats/{chat}/messages"),
+                json!({"op_id": format!("op-say-cjk{i}"), "text": text}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        ids.push(j["message"]["id"].as_i64().unwrap());
+    }
+    let found = async |q: &str| -> Vec<i64> {
+        let q: String = q.bytes().map(|b| format!("%{b:02X}")).collect();
+        let j = search(&h, &format!("chat_id={chat}&q={q}")).await;
+        let mut ids: Vec<i64> = j["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["message_id"].as_i64().unwrap())
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+    // One and two characters, in the middle of a clause.
+    assert_eq!(found("竜").await, [ids[0]]);
+    assert_eq!(found("巨大").await, [ids[0]]);
+    assert_eq!(found("巨").await, [ids[0], ids[1]]);
+    assert_eq!(found("용이").await, [ids[2]]);
+    // Together with words from the index, and with things to leave out.
+    assert_eq!(found("dragon 城").await, [ids[0]]);
+    assert_eq!(found("dragon -城").await, [ids[3]]);
+    assert_eq!(found("巨 -dragon").await, [ids[1]]);
+    assert_eq!(found("巨 -竜").await, [ids[1]]);
+    assert_eq!(found("\"巨龙，它\"").await, [ids[1]]);
+    assert_eq!(found("\"竜%\"").await, [] as [i64; 0], "% is plain text");
+
+    // Newest first, page by page, with the match in the snippet.
+    let page = search(&h, "q=%E5%B7%A8&limit=1").await;
+    assert_eq!(page["results"][0]["message_id"], ids[1]);
+    assert_eq!(page["next_offset"], 1);
+    assert!(
+        page["results"][0]["snippet"]
+            .as_str()
+            .unwrap()
+            .contains("巨龙")
+    );
+
+    let past_end = search(&h, &format!("q=dragon&offset={}", usize::MAX)).await;
+    assert_eq!(past_end["next_offset"], Value::Null);
+    assert_eq!(past_end["results"], json!([]));
+
+    // Trashed messages only when asked for, by either way of looking.
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            &format!("/api/chats/{chat}/messages/delete"),
+            json!({"op_id": "op-del-cjk1", "items": [{"id": ids[0], "base_rev": 1}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    for q in ["q=%E7%AB%9C", "q=100"] {
+        assert_eq!(search(&h, q).await["results"], json!([]));
+        let j = search(&h, &format!("{q}&trashed=true")).await;
+        assert_eq!(j["results"][0]["message_id"], ids[0]);
+        assert_eq!(j["results"][0]["trashed"], true);
+    }
+}
+
+#[tokio::test]
+async fn reading_is_limited_to_your_own_chats() {
+    let h = harness(AuthMode::Local).await;
+    let me = local_user_id(&h.store).await;
+    // The same chat twice: once mine, once another user's.
+    let (mine, theirs) = h
+        .store
+        .write(rt_store::Durability::Full, move |tx| {
+            let other = rt_store::users::create(tx, "ben", None, rt_store::users::Role::User)?
+                .unwrap()
+                .id;
+            let mut chats = Vec::new();
+            for user in [me, other] {
+                tx.execute(
+                    "INSERT INTO chats (user_id, kind, title, created_at, updated_at)
+                     VALUES (?1, 'solo', 't', 0, 0)",
+                    [user],
+                )?;
+                let chat = tx.last_insert_rowid();
+                tx.execute(
+                    "INSERT INTO messages (chat_id, author_kind, author_name, created_at)
+                     VALUES (?1, 'user', 'Ann', 0)",
+                    [chat],
+                )?;
+                let m = tx.last_insert_rowid();
+                tx.execute(
+                    "INSERT INTO message_parts VALUES (?1, 0, 0, 'text', '秘密 lantern')",
+                    [m],
+                )?;
+                tx.execute(
+                    "UPDATE chats SET head_message_id = ?1 WHERE id = ?2",
+                    [m, chat],
+                )?;
+                chats.push(chat);
+            }
+            Ok((chats[0], chats[1]))
+        })
+        .await
+        .unwrap();
+    let history = |chat: i64| get(&format!("/api/chats/{chat}/history?trashed=true"), None);
+    let (s, _, j) = send(&h.app, history(mine)).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["messages"][0]["parts"][0]["content"], "秘密 lantern");
+    let (s, _, _) = send(&h.app, history(theirs)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    for q in ["lantern", "%E5%AF%86"] {
+        let j = search(&h, &format!("q={q}&trashed=true")).await;
+        let results = j["results"].as_array().unwrap();
+        assert_eq!(results.len(), 1, "{q}: {j}");
+        assert_eq!(results[0]["chat_id"], mine);
+        let j = search(&h, &format!("q={q}&chat_id={theirs}&trashed=true")).await;
+        assert_eq!(j["results"], json!([]), "{q}");
+    }
+}
+
+#[tokio::test]
+async fn history_has_no_write_path_and_is_documented() {
+    let h = harness(AuthMode::Local).await;
+    let me = local_user_id(&h.store).await;
+    let character = add_character(&h.store, me).await;
+    let (_, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/chats",
+            json!({"op_id": "op-chat-hist", "character_id": character}),
+        ),
+    )
+    .await;
+    let path = format!("/api/chats/{}/history", j["chat_id"]);
+    let (s, _, j) = send(&h.app, get(&format!("{path}?dir=after&limit=9999"), None)).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["prev"], Value::Null);
+    let (s, _, _) = send(&h.app, get(&format!("{path}?from=999999"), None)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _, _) = send(&h.app, post_local(&path, json!({"messages": []}))).await;
+    assert_eq!(s, StatusCode::METHOD_NOT_ALLOWED);
+
+    let (_, _, doc) = send(&h.app, get("/api/openapi.json", None)).await;
+    let get = &doc["paths"]["/api/chats/{id}/history"];
+    assert_eq!(get.as_object().unwrap().len(), 1, "only GET: {get}");
+    let names: Vec<&str> = get["get"]["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["id", "from", "dir", "limit", "head", "trashed"]);
+    assert!(doc["components"]["schemas"]["MessageView"]["properties"]["parts"].is_object());
+    assert!(doc["paths"]["/api/search/messages"]["get"].is_object());
+}

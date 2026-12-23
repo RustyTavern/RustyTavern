@@ -27,10 +27,12 @@ pub enum Kind {
     Persona,
     Preset,
     Connection,
+    /// Everything one extension stored for the user.
+    ExtensionData,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 8] = [
+    pub const ALL: [Kind; 9] = [
         Kind::Chat,
         Kind::Group,
         Kind::Character,
@@ -39,6 +41,7 @@ impl Kind {
         Kind::Persona,
         Kind::Preset,
         Kind::Connection,
+        Kind::ExtensionData,
     ];
 
     fn table(self) -> &'static str {
@@ -51,6 +54,7 @@ impl Kind {
             Kind::Persona => "personas",
             Kind::Preset => "presets",
             Kind::Connection => "connections",
+            Kind::ExtensionData => "ext_spaces",
         }
     }
 
@@ -60,6 +64,7 @@ impl Kind {
             Kind::Character => {
                 "(SELECT name FROM card_versions v WHERE v.id = t.current_version_id)"
             }
+            Kind::ExtensionData => "t.extension",
             _ => "t.name",
         }
     }
@@ -75,6 +80,7 @@ impl Kind {
             Kind::Persona => "persona",
             Kind::Preset => "preset",
             Kind::Connection => "connection",
+            Kind::ExtensionData => "extension_data",
         }
     }
 
@@ -88,6 +94,7 @@ impl Kind {
             Kind::Persona => "Persona",
             Kind::Preset => "Preset",
             Kind::Connection => "Connection",
+            Kind::ExtensionData => "Extension data",
         }
     }
 }
@@ -155,6 +162,9 @@ pub fn restore(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<i
     let (rev, deleted_at) = state(conn, user_id, kind, id)?;
     if deleted_at.is_none() {
         return Ok(rev);
+    }
+    if kind == Kind::ExtensionData {
+        crate::ext_storage::before_restore(conn, user_id, id)?;
     }
     set_deleted(conn, user_id, kind, id, None)
 }
@@ -304,6 +314,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
                 params![id],
             )?;
         }
+        Kind::ExtensionData => crate::ext_storage::purge_rows(conn, id)?,
         Kind::Group | Kind::Persona | Kind::Connection => {}
     }
     let scope = match kind {

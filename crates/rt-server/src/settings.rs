@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Settings and extension state endpoints (SYS-17, SYS-10). Clients send
+//! Settings endpoints (SYS-17). Clients send
 //! one change per key with the revision they saw; there is no endpoint that
 //! takes a whole settings object.
 
 use std::collections::BTreeMap;
 
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use rt_core::settings::{Entry, Resolved, Scope};
 use rt_store::{Durability, settings, sync};
@@ -28,7 +28,6 @@ pub fn routes() -> axum::Router<AppState> {
             "/api/quick-replies/import",
             routing::post(import_quick_replies),
         )
-        .route("/api/ext/{name}/state", routing::get(get_ext).post(set_ext))
 }
 
 /// Most changes in one request.
@@ -252,70 +251,6 @@ pub async fn import_quick_replies(
                     },
                     None,
                 ))
-            })
-        })
-        .await?;
-    if !outcome.replayed {
-        state.events.notify(user_id);
-    }
-    Ok(Json(outcome.value))
-}
-
-/// `GET /api/ext/{name}/state`
-pub async fn get_ext(
-    State(state): State<AppState>,
-    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
-    Path(name): Path<String>,
-) -> ApiResult<Json<BTreeMap<String, Entry>>> {
-    let entries = state
-        .store
-        .read(move |c| settings::ext_state(c, user.id, &name))
-        .await?;
-    Ok(Json(entries))
-}
-
-#[derive(Debug, Deserialize)]
-pub struct ExtBody {
-    pub op_id: String,
-    pub key: String,
-    #[serde(default)]
-    pub value: Option<Value>,
-    pub base_rev: i64,
-    /// Seconds until the key expires, for job state.
-    #[serde(default)]
-    pub ttl_secs: Option<i64>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct ExtResult {
-    pub rev: i64,
-}
-
-/// `POST /api/ext/{name}/state`
-pub async fn set_ext(
-    State(state): State<AppState>,
-    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
-    Path(name): Path<String>,
-    headers: HeaderMap,
-    Json(body): Json<ExtBody>,
-) -> ApiResult<Json<Value>> {
-    let device = device(&headers);
-    let user_id = user.id;
-    let target = format!("ext/{name}/{}", body.key);
-    let outcome = state
-        .store
-        .write(Durability::Full, move |tx| {
-            sync::once(tx, user_id, &body.op_id, device.as_deref(), &target, || {
-                let rev = settings::set_ext_state(
-                    tx,
-                    user_id,
-                    &name,
-                    &body.key,
-                    body.value.as_ref(),
-                    body.base_rev,
-                    body.ttl_secs,
-                )?;
-                Ok((ExtResult { rev }, Some(rev)))
             })
         })
         .await?;

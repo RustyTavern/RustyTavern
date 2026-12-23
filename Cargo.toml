@@ -16,6 +16,7 @@ publish = false
 [workspace.dependencies]
 rt-core = { path = "crates/rt-core" }
 rt-engine = { path = "crates/rt-engine" }
+rt-ext = { path = "crates/rt-ext" }
 rt-embed = { path = "crates/rt-embed" }
 rt-store = { path = "crates/rt-store" }
 rt-interop = { path = "crates/rt-interop" }
@@ -51,6 +52,7 @@ tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync"] }
 tracing = "0.1"
 url = "2"
+utoipa = "6"
 if-addrs = "0.16"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 

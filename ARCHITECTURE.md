@@ -137,7 +137,8 @@ config.toml
 - `connections` (id, user_id, kind, base_url, detected capabilities, default prompt format)
 - `tags`, `tag_aliases`, `tag_rules`, `entity_tags`, `tag_embeddings` (section 9)
 - `memory_books`, `memory_entries`, `memory_jobs` (section 7)
-- `settings` (scope, key, value JSON, rev) and `ext_state` (extension, key, value, rev)
+- `settings` (scope, key, value JSON, rev)
+- `ext_spaces` (user_id, extension, rev, bytes, deleted_at), `ext_values` (space_id, key, value, rev, expires_at), `ext_docs` (space_id, collection, key, text, meta, vector, rev) and its full-text index: extension storage (`docs/extension-storage.md`)
 - `ops` (op_id, device_id, chat_id, applied_rev) for idempotent replays
 - `outbox` (seq, kind, target, payload) for the JSONL destination and other mirrors
 
@@ -515,7 +516,7 @@ crates/
   rt-engine/     generation queue, running a job, gathering prompt parts
   rt-embed/      built-in embedding model, vector cache
   rt-library/    sources, watchers, inbox, drop folder, versions, archive, thumbnails
-  rt-ext/        WASM extension host, capability checks, MCP client
+  rt-ext/        extension storage, WASM extension host, capability checks, MCP client
   rt-interop/    SillyTavern import/export, JSONL destination, st-compat layer
 web/             Svelte app (PWA)
 sdk/             @rustytavern/sdk (TS types), wit/ interfaces

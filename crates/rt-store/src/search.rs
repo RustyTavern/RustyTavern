@@ -3,25 +3,86 @@
 //! Searching message text across all chats (CHAT-12) through the FTS5
 //! index that migration 0025 keeps up to date with triggers.
 
-use rusqlite::{Connection, OptionalExtension, params_from_iter, types::Value as Sql};
+use rusqlite::{Connection, OptionalExtension, Row, params_from_iter, types::Value as Sql};
 use serde::Serialize;
 
 use crate::error::Result;
 
-/// Turns what a user typed into an FTS5 query: words match as prefixes,
-/// `"quoted text"` as a phrase, and `-word` leaves out messages with it.
-/// `None` when nothing searchable is left.
-pub fn fts_query(input: &str) -> Option<String> {
-    let mut pos: Vec<String> = Vec::new();
-    let mut neg: Vec<String> = Vec::new();
-    let quote = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+/// What a user typed, split by how it is looked up.
+///
+/// The index splits text into words at spaces and punctuation. Chinese and
+/// Japanese have no spaces, and Korean glues words together, so for the
+/// index a whole clause is one word and only its beginning could be found.
+/// Terms with such text are therefore looked for in the messages
+/// themselves, whatever their length.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Query {
+    /// FTS5 query the message has to match.
+    index: Option<String>,
+    /// FTS5 query the message must not match.
+    index_not: Option<String>,
+    /// Text the message has to contain.
+    contains: Vec<String>,
+    /// Text the message must not contain.
+    contains_not: Vec<String>,
+    /// What to center snippets on, in lower case.
+    pub terms: Vec<String>,
+}
+
+/// Terms looked for in the text itself. More would only slow the scan and
+/// could pass SQLite's limit on the size of a condition.
+const MAX_CONTAINS: usize = 32;
+
+/// Whether the index cannot split text with this character into words.
+fn is_cjk(c: char) -> bool {
+    matches!(u32::from(c),
+        0x1100..=0x11FF        // Hangul Jamo
+        | 0x2E80..=0x2FDF      // Radicals
+        | 0x3005..=0x3007      // Iteration mark, closing mark, zero
+        | 0x3040..=0x31FF      // Kana, Bopomofo, Hangul Compatibility Jamo
+        | 0x3400..=0x4DBF      // Han extension A
+        | 0x4E00..=0x9FFF      // Han
+        | 0xA960..=0xA97F      // Hangul Jamo extended A
+        | 0xAC00..=0xD7FF      // Hangul
+        | 0xF900..=0xFAFF      // Han compatibility
+        | 0xFF66..=0xFFDC      // Half-width kana and Hangul
+        | 0x1AFF0..=0x1B16F    // Kana supplements
+        | 0x20000..=0x3FFFF    // Han extensions B and later
+    )
+}
+
+/// One term of a search box.
+struct Term<'a> {
+    negated: bool,
+    phrase: bool,
+    text: &'a str,
+    /// Its runs of letters and digits, never empty. FTS5 splits on the rest
+    /// anyway, and stray symbols would only confuse its parser.
+    words: Vec<&'a str>,
+}
+
+impl Term<'_> {
+    /// The term for the index: a word matches as a prefix, several as a
+    /// phrase.
+    fn fts(&self) -> String {
+        let star = if self.phrase || self.words.len() > 1 {
+            ""
+        } else {
+            "*"
+        };
+        format!("\"{}\"{star}", self.words.join(" "))
+    }
+}
+
+fn split(input: &str) -> Vec<Term<'_>> {
+    let mut out = Vec::new();
     let mut rest = input.trim();
     while !rest.is_empty() {
         let (negated, body) = match rest.strip_prefix('-') {
             Some(r) => (true, r),
             None => (false, rest),
         };
-        let (term, phrase, next) = if let Some(r) = body.strip_prefix('"') {
+        let (text, phrase, next) = if let Some(r) = body.strip_prefix('"') {
             let end = r.find('"').unwrap_or(r.len());
             (&r[..end], true, r.get(end + 1..).unwrap_or(""))
         } else {
@@ -29,30 +90,79 @@ pub fn fts_query(input: &str) -> Option<String> {
             (&body[..end], false, &body[end..])
         };
         rest = next.trim_start();
-        // Keep only letters and digits inside a term: FTS5 splits on the
-        // rest anyway, and stray symbols would only confuse the parser.
-        let words: Vec<&str> = term
+        let words: Vec<&str> = text
             .split(|c: char| !c.is_alphanumeric())
             .filter(|w| !w.is_empty())
             .collect();
-        if words.is_empty() {
-            continue;
+        if !words.is_empty() {
+            out.push(Term {
+                negated,
+                phrase,
+                text,
+                words,
+            });
         }
-        let q = if phrase || words.len() > 1 {
-            quote(&words.join(" "))
-        } else {
-            format!("{}*", quote(words[0]))
-        };
-        if negated { neg.push(q) } else { pos.push(q) }
     }
+    out
+}
+
+/// What a user typed as one FTS5 query, for an index searched on its own:
+/// words match as prefixes, `"quoted text"` as a phrase, and `-word` leaves
+/// out texts with it. `None` when nothing searchable is left.
+pub fn fts_query(input: &str) -> Option<String> {
+    let (neg, pos): (Vec<_>, Vec<_>) = split(input).into_iter().partition(|t| t.negated);
     if pos.is_empty() {
         return None;
     }
-    let mut q = pos.join(" ");
-    if !neg.is_empty() {
-        q = format!("{q} NOT ({})", neg.join(" OR "));
+    let join = |l: &[Term], sep: &str| l.iter().map(Term::fts).collect::<Vec<_>>().join(sep);
+    let q = join(&pos, " ");
+    Some(if neg.is_empty() {
+        q
+    } else {
+        format!("{q} NOT ({})", join(&neg, " OR "))
+    })
+}
+
+/// Reads what a user typed for [`messages`]: like [`fts_query`], but terms
+/// in Chinese, Japanese and Korean match as any part of the text. `None`
+/// when nothing searchable is left.
+pub fn parse(input: &str) -> Option<Query> {
+    let mut out = Query::default();
+    let (mut pos, mut neg): (Vec<String>, Vec<String>) = Default::default();
+    for t in split(input) {
+        if !t.negated {
+            out.terms.extend(t.words.iter().map(|w| w.to_lowercase()));
+        }
+        match (t.text.chars().any(is_cjk), t.negated) {
+            (true, true) => out.contains_not.push(t.text.trim().to_string()),
+            (true, false) if t.phrase => out.contains.push(t.text.trim().to_string()),
+            (true, false) => out.contains.extend(t.words.iter().map(|w| w.to_string())),
+            (false, true) => neg.push(t.fts()),
+            (false, false) => pos.push(t.fts()),
+        }
     }
-    Some(q)
+    if pos.is_empty() && out.contains.is_empty() {
+        return None;
+    }
+    out.contains.truncate(MAX_CONTAINS);
+    out.contains_not.truncate(MAX_CONTAINS);
+    out.index = (!pos.is_empty()).then(|| pos.join(" "));
+    out.index_not = (!neg.is_empty()).then(|| neg.join(" OR "));
+    Some(out)
+}
+
+/// A `LIKE` pattern for text that contains `s`.
+fn like(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('%');
+    for c in s.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('%');
+    out
 }
 
 #[derive(Debug, Clone, Default)]
@@ -60,11 +170,14 @@ pub struct Filter {
     pub chat_id: Option<i64>,
     /// Chats this character is (or was) a member of.
     pub character_id: Option<i64>,
+    /// Trashed messages too. Trashed chats are never searched.
+    pub trashed: bool,
     pub limit: usize,
     pub offset: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Hit {
     pub chat_id: i64,
     pub chat_title: String,
@@ -77,80 +190,122 @@ pub struct Hit {
     pub created_at: i64,
     /// The message text around the first match.
     pub snippet: String,
+    /// Whether the message is in the trash.
+    pub trashed: bool,
+    /// How close in meaning, 0 to 1. Only for a search by meaning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score: Option<f64>,
 }
 
-/// Best matches first. `query` is an FTS5 query from [`fts_query`].
-pub fn messages(
-    conn: &Connection,
-    user_id: i64,
-    query: &str,
-    terms: &[String],
-    f: &Filter,
-) -> Result<Vec<Hit>> {
-    let mut sql = String::from(
-        "SELECT msg.chat_id, c.title, m.message_id, m.swipe_index, msg.active_swipe = m.swipe_index,
-                msg.author_kind, msg.author_name, msg.created_at, p.content
-         FROM message_fts f
-         JOIN search_map m ON m.id = f.rowid
-         JOIN messages msg ON msg.id = m.message_id AND msg.deleted_at IS NULL
-         JOIN chats c ON c.id = msg.chat_id AND c.deleted_at IS NULL AND c.user_id = ?1
-         JOIN message_parts p
-           ON p.message_id = m.message_id AND p.swipe_index = m.swipe_index AND p.idx = m.idx
-         WHERE message_fts MATCH ?2",
-    );
-    let mut args: Vec<Sql> = vec![Sql::Integer(user_id), Sql::Text(query.to_string())];
+/// One page of search results.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SearchPage {
+    pub results: Vec<Hit>,
+    /// The `offset` of the next page. `null` when this is the last one.
+    pub next_offset: Option<usize>,
+}
+
+const HIT_COLUMNS: &str = "msg.chat_id, c.title, p.message_id, p.swipe_index,
+    msg.active_swipe = p.swipe_index, msg.author_kind, msg.author_name, msg.created_at,
+    p.content, msg.deleted_at IS NOT NULL";
+
+fn hit(r: &Row<'_>, terms: &[String]) -> rusqlite::Result<Hit> {
+    let content: String = r.get(8)?;
+    Ok(Hit {
+        chat_id: r.get(0)?,
+        chat_title: r.get(1)?,
+        message_id: r.get(2)?,
+        swipe_index: r.get(3)?,
+        active: r.get(4)?,
+        author_kind: r.get(5)?,
+        author_name: r.get(6)?,
+        created_at: r.get(7)?,
+        snippet: snippet(&content, terms, 90),
+        trashed: r.get(9)?,
+        score: None,
+    })
+}
+
+/// Best matches first when the index ranks them, otherwise newest first.
+pub fn messages(conn: &Connection, user_id: i64, q: &Query, f: &Filter) -> Result<Vec<Hit>> {
+    let mut args: Vec<Sql> = vec![Sql::Integer(user_id)];
+    let mut arg = |v: Sql| {
+        args.push(v);
+        format!("?{}", args.len())
+    };
+    let mut sql = format!("SELECT {HIT_COLUMNS} FROM ");
+    let order = if let Some(index) = &q.index {
+        // NOT inside the index query is cheaper than a second lookup.
+        let query = match &q.index_not {
+            Some(not) => format!("{index} NOT ({not})"),
+            None => index.clone(),
+        };
+        sql.push_str(&format!(
+            "message_fts f
+             JOIN search_map m ON m.id = f.rowid
+             JOIN message_parts p
+               ON p.message_id = m.message_id AND p.swipe_index = m.swipe_index AND p.idx = m.idx
+             JOIN messages msg ON msg.id = p.message_id
+             JOIN chats c ON c.id = msg.chat_id
+             WHERE message_fts MATCH {}",
+            arg(Sql::Text(query))
+        ));
+        "bm25(message_fts), "
+    } else {
+        sql.push_str(
+            "chats c
+             JOIN messages msg ON msg.chat_id = c.id
+             JOIN message_parts p ON p.message_id = msg.id
+             WHERE p.kind = 'text'",
+        );
+        if let Some(not) = &q.index_not {
+            sql.push_str(&format!(
+                " AND NOT EXISTS (
+                     SELECT 1 FROM search_map m
+                     WHERE m.message_id = p.message_id AND m.swipe_index = p.swipe_index
+                       AND m.idx = p.idx
+                       AND m.id IN (SELECT rowid FROM message_fts WHERE message_fts MATCH {}))",
+                arg(Sql::Text(not.clone()))
+            ));
+        }
+        ""
+    };
+    sql.push_str(" AND c.user_id = ?1 AND c.deleted_at IS NULL");
+    if !f.trashed {
+        sql.push_str(" AND msg.deleted_at IS NULL");
+    }
     if let Some(chat) = f.chat_id {
-        args.push(Sql::Integer(chat));
-        sql.push_str(&format!(" AND msg.chat_id = ?{}", args.len()));
+        sql.push_str(&format!(" AND c.id = {}", arg(Sql::Integer(chat))));
     }
     if let Some(ch) = f.character_id {
-        args.push(Sql::Integer(ch));
         sql.push_str(&format!(
-            " AND EXISTS (SELECT 1 FROM chat_members cm WHERE cm.chat_id = msg.chat_id AND cm.character_id = ?{})",
-            args.len()
+            " AND EXISTS (SELECT 1 FROM chat_members cm WHERE cm.chat_id = c.id AND cm.character_id = {})",
+            arg(Sql::Integer(ch))
         ));
     }
-    args.push(Sql::Integer(f.limit as i64));
-    args.push(Sql::Integer(f.offset as i64));
+    for (list, not) in [(&q.contains, ""), (&q.contains_not, "NOT ")] {
+        for text in list {
+            sql.push_str(&format!(
+                " AND p.content {not}LIKE {} ESCAPE '\\'",
+                arg(Sql::Text(like(text)))
+            ));
+        }
+    }
     sql.push_str(&format!(
-        " ORDER BY bm25(message_fts), msg.created_at DESC LIMIT ?{} OFFSET ?{}",
-        args.len() - 1,
-        args.len()
+        " ORDER BY {order}msg.created_at DESC, p.message_id DESC, p.swipe_index, p.idx
+          LIMIT {} OFFSET {}",
+        arg(Sql::Integer(f.limit as i64)),
+        arg(Sql::Integer(f.offset as i64)),
     ));
     let mut st = conn.prepare(&sql)?;
-    let rows = st.query_map(params_from_iter(args), |r| {
-        let content: String = r.get(8)?;
-        Ok(Hit {
-            chat_id: r.get(0)?,
-            chat_title: r.get(1)?,
-            message_id: r.get(2)?,
-            swipe_index: r.get(3)?,
-            active: r.get(4)?,
-            author_kind: r.get(5)?,
-            author_name: r.get(6)?,
-            created_at: r.get(7)?,
-            snippet: snippet(&content, terms, 90),
-        })
-    })?;
+    let rows = st.query_map(params_from_iter(args), |r| hit(r, &q.terms))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// The words of a query that should show in a snippet.
-pub fn terms(input: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for raw in input.split_whitespace() {
-        if raw.starts_with('-') {
-            continue;
-        }
-        for w in raw
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-        {
-            out.push(w.to_lowercase());
-        }
-    }
-    out
-}
+/// How far a snippet's edge moves to avoid cutting a word. Text without
+/// spaces is cut where it is.
+const MAX_WORD: usize = 24;
 
 /// About `around` characters either side of the first term found, cut at
 /// word boundaries, with `…` where text was left out.
@@ -171,11 +326,16 @@ pub fn snippet(text: &str, terms: &[String], around: usize) -> String {
     let pos = chars.iter().position(|(b, _)| *b >= at).unwrap_or(0);
     let mut start = pos.saturating_sub(around);
     let mut end = (pos + around).min(chars.len());
-    while start > 0 && start < pos && !chars[start - 1].1.is_whitespace() {
-        start += 1;
+    if start > 0 {
+        start = (start..=pos.min(start + MAX_WORD))
+            .find(|&i| chars[i - 1].1.is_whitespace())
+            .unwrap_or(start);
     }
-    while end < chars.len() && end > pos && !chars[end].1.is_whitespace() {
-        end -= 1;
+    if end < chars.len() {
+        end = (pos.max(end.saturating_sub(MAX_WORD)) + 1..=end)
+            .rev()
+            .find(|&i| chars[i].1.is_whitespace())
+            .unwrap_or(end);
     }
     let body: String = chars[start..end].iter().map(|(_, c)| *c).collect();
     let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -287,37 +447,27 @@ pub fn hits_by_id(
     ids: &[i64],
     terms: &[String],
 ) -> Result<Vec<Option<Hit>>> {
-    let mut st = conn.prepare_cached(
-        "SELECT msg.chat_id, c.title, m.message_id, m.swipe_index, msg.active_swipe = m.swipe_index,
-                msg.author_kind, msg.author_name, msg.created_at, p.content
-         FROM search_map m
+    let mut st = conn.prepare_cached(&format!(
+        "SELECT {HIT_COLUMNS} FROM search_map m
          JOIN messages msg ON msg.id = m.message_id AND msg.deleted_at IS NULL
          JOIN chats c ON c.id = msg.chat_id AND c.deleted_at IS NULL AND c.user_id = ?1
          JOIN message_parts p
            ON p.message_id = m.message_id AND p.swipe_index = m.swipe_index AND p.idx = m.idx
-         WHERE m.id = ?2",
-    )?;
+         WHERE m.id = ?2"
+    ))?;
     let mut out = Vec::new();
     for id in ids {
-        let hit = st
-            .query_row(rusqlite::params![user_id, id], |r| {
-                let content: String = r.get(8)?;
-                Ok(Hit {
-                    chat_id: r.get(0)?,
-                    chat_title: r.get(1)?,
-                    message_id: r.get(2)?,
-                    swipe_index: r.get(3)?,
-                    active: r.get(4)?,
-                    author_kind: r.get(5)?,
-                    author_name: r.get(6)?,
-                    created_at: r.get(7)?,
-                    snippet: snippet(&content, terms, 90),
-                })
-            })
-            .optional()?;
-        out.push(hit);
+        out.push(
+            st.query_row(rusqlite::params![user_id, id], |r| hit(r, terms))
+                .optional()?,
+        );
     }
     Ok(out)
+}
+
+/// The words of a query that should show in a snippet.
+pub fn terms(input: &str) -> Vec<String> {
+    parse(input).map(|q| q.terms).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -326,15 +476,51 @@ mod tests {
 
     #[test]
     fn queries_from_user_text() {
-        assert_eq!(fts_query("dragon cave").unwrap(), r#""dragon"* "cave"*"#);
+        let index = |s: &str| parse(s).unwrap().index.unwrap();
+        assert_eq!(index("dragon cave"), r#""dragon"* "cave"*"#);
+        assert_eq!(index("it's"), r#""it s""#);
+        assert_eq!(index(r#"say "hi"#), r#""say"* "hi""#);
+        let q = parse(r#""old oak" -storm -rain"#).unwrap();
+        assert_eq!(q.index.unwrap(), r#""old oak""#);
+        assert_eq!(q.index_not.unwrap(), r#""storm"* OR "rain"*"#);
+        assert_eq!(q.terms, ["old", "oak"]);
+        assert!(parse("-only -negative").is_none());
+        assert!(parse("-\u{9f8d}").is_none());
+        assert!(parse("  *** ").is_none());
+    }
+
+    #[test]
+    fn one_query_for_an_index_on_its_own() {
         assert_eq!(
-            fts_query(r#""old oak" -storm"#).unwrap(),
-            r#""old oak" NOT ("storm"*)"#
+            fts_query(r#""old oak" cave -storm -rain"#).unwrap(),
+            r#""old oak" "cave"* NOT ("storm"* OR "rain"*)"#
         );
-        assert_eq!(fts_query("it's").unwrap(), r#""it s""#);
-        assert_eq!(fts_query(r#"say "hi"#).unwrap(), r#""say"* "hi""#);
+        assert_eq!(fts_query("\u{9f8d}").unwrap(), "\"\u{9f8d}\"*");
         assert!(fts_query("-only -negative").is_none());
         assert!(fts_query("  *** ").is_none());
+    }
+
+    #[test]
+    fn cjk_terms_are_looked_for_in_the_text() {
+        let q = parse("龍、城 Dragon -海 -storm").unwrap();
+        assert_eq!(q.contains, ["龍", "城"]);
+        assert_eq!(q.contains_not, ["海"]);
+        assert_eq!(q.index.unwrap(), r#""Dragon"*"#);
+        assert_eq!(q.index_not.unwrap(), r#""storm"*"#);
+        assert_eq!(q.terms, ["龍", "城", "dragon"]);
+        let q = parse("\"你好,世界\"").unwrap();
+        assert_eq!(q.contains, ["你好,世界"], "a phrase keeps its punctuation");
+        for word in ["カ", "ひ", "한", "ｶ", "𠮷", "々"] {
+            assert_eq!(parse(word).unwrap().contains, [word]);
+        }
+        assert_eq!(like("a%b_c\\"), "%a\\%b\\_c\\\\%");
+    }
+
+    #[test]
+    fn snippets_of_text_without_spaces_keep_their_context() {
+        let text = format!("{}龍{}", "山".repeat(200), "海".repeat(200));
+        let s = snippet(&text, &["龍".into()], 20);
+        assert_eq!(s, format!("…{}龍{}…", "山".repeat(20), "海".repeat(19)));
     }
 
     #[test]

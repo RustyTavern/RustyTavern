@@ -23,10 +23,11 @@ rt-desktop = { workspace = true, optional = true }
 rt-core.workspace = true
 rt-embed.workspace = true
 rt-engine.workspace = true
+rt-ext.workspace = true
 rt-gen.workspace = true
 rt-library.workspace = true
 rt-prompt.workspace = true
-rt-store.workspace = true
+rt-store = { workspace = true, features = ["openapi"] }
 rt-interop.workspace = true
 anyhow.workspace = true
 argon2.workspace = true
@@ -49,6 +50,7 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true
+utoipa.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_System_Console"] }
