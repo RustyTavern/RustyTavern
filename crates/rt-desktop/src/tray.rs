@@ -13,35 +13,42 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 pub(crate) enum Action {
     ShowWindow,
     OpenInBrowser,
+    ChooseServer,
     Quit,
     /// A menu item the tray does not own.
     Other,
 }
 
 pub(crate) struct Tray {
-    _icon: TrayIcon,
+    icon: TrayIcon,
     show: MenuId,
     browser: MenuId,
+    server: MenuId,
     quit: MenuId,
 }
 
 impl Tray {
     /// Creates the icon. On macOS this must run once the event loop is
     /// running; both engines call it from their first loop event.
-    pub(crate) fn create(title: &str) -> Result<Tray, String> {
+    pub(crate) fn create(title: &str, tooltip: &str) -> Result<Tray, String> {
         let show = MenuItem::new(format!("Open {title}"), true, None);
         let browser = MenuItem::new("Open in browser", true, None);
+        let server = MenuItem::new("Change server...", true, None);
         let quit = MenuItem::new(format!("Quit {title}"), true, None);
         let menu = Menu::new();
-        menu.append_items(&[&show, &browser, &PredefinedMenuItem::separator(), &quit])
-            .map_err(|e| e.to_string())?;
+        menu.append_items(&[
+            &show,
+            &browser,
+            &server,
+            &PredefinedMenuItem::separator(),
+            &quit,
+        ])
+        .map_err(|e| e.to_string())?;
 
         let icon = Icon::from_rgba(crate::icon::rgba(), crate::icon::SIZE, crate::icon::SIZE)
             .map_err(|e| e.to_string())?;
         let tray = TrayIconBuilder::new()
-            .with_tooltip(format!(
-                "{title}: the server keeps running while this icon is here"
-            ))
+            .with_tooltip(tooltip)
             .with_icon(icon)
             .with_menu(Box::new(menu))
             // macOS convention is a menu on any click; elsewhere a left click
@@ -50,11 +57,18 @@ impl Tray {
             .build()
             .map_err(|e| e.to_string())?;
         Ok(Tray {
-            _icon: tray,
+            icon: tray,
             show: show.id().clone(),
             browser: browser.id().clone(),
+            server: server.id().clone(),
             quit: quit.id().clone(),
         })
+    }
+
+    pub(crate) fn set_tooltip(&self, text: &str) {
+        if let Err(e) = self.icon.set_tooltip(Some(text)) {
+            tracing::debug!(error = %e, "could not change the tray icon's text");
+        }
     }
 
     pub(crate) fn action_for(&self, id: MenuId) -> Action {
@@ -62,6 +76,8 @@ impl Tray {
             Action::ShowWindow
         } else if id == self.browser {
             Action::OpenInBrowser
+        } else if id == self.server {
+            Action::ChooseServer
         } else if id == self.quit {
             Action::Quit
         } else {

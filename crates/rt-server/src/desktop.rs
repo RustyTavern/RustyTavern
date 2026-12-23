@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Runs the server behind the desktop window (UI-01, UI-15).
+//! Runs the desktop window (UI-01, UI-15) and the server behind it, unless
+//! the window shows a server on another computer (OPS-15).
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::Context;
-use rt_desktop::{Engine, Options, QuitHandle, Url};
+use rt_desktop::{Engine, Kind, Options, Page, Url, WindowHandle};
+use rt_server::connect::{self, ChoosePage, Problem, Saved, Status, Using};
+use rt_server::safemode::SafeMode;
 use rt_server::window::{self, Override, Source};
 use rt_store::Store;
 
@@ -19,6 +24,21 @@ pub struct WindowArgs {
     /// in Settings.
     #[arg(long, env = "RUSTYTAVERN_WEBVIEW", value_parser = parse_engine)]
     webview: Option<Engine>,
+
+    /// Open the window on the RustyTavern server at this address, and start
+    /// none on this computer. For this start only; "Change server..." in the
+    /// tray menu saves a choice.
+    #[arg(
+        long,
+        env = "RUSTYTAVERN_CONNECT",
+        value_name = "ADDRESS",
+        value_parser = parse_server
+    )]
+    connect: Option<Url>,
+
+    /// Ask which server to open, as "Change server..." in the tray menu does.
+    #[arg(long)]
+    choose_server: bool,
 
     /// Start with only the tray icon; open the window from there.
     #[arg(long)]
@@ -71,72 +91,347 @@ fn engine_for(start: &window::Start) -> Option<Engine> {
     }
 }
 
+fn parse_server(s: &str) -> Result<Url, String> {
+    connect::parse_address(s).map_err(|p| match p {
+        Problem::Credentials => {
+            "leave the user name and password out; sign in inside the window".to_string()
+        }
+        _ => "use an address such as http://192.168.1.20:8800".to_string(),
+    })
+}
+
 fn parse_engine(s: &str) -> Result<Engine, String> {
     s.parse()
 }
 
-pub fn run(
-    rt: &tokio::runtime::Runtime,
-    store: Store,
-    listen: &Listen,
-    data_dir: &Path,
-    args: WindowArgs,
-    start: window::Start,
-    safe: rt_server::safemode::SafeMode,
-) -> anyhow::Result<()> {
-    let (server, addr) = rt.block_on(async {
-        let mut server = Server::bind(store, listen, start, safe).await?;
-        let addr = server.open_for_window().await?;
-        anyhow::Ok((server, addr))
-    })?;
-    let engine = engine_for(server.window());
-    let url = window_url(addr);
-    let quit = QuitHandle::new();
+/// How to start this computer's own server.
+pub struct Local {
+    pub data_dir: PathBuf,
+    pub listen: Listen,
+    pub window: window::Start,
+    pub safe_mode: bool,
+}
 
-    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
-    let mut serving = {
-        let quit = quit.clone();
-        rt.spawn(async move {
+/// This computer's server while it runs.
+struct Running {
+    url: Url,
+    store: Store,
+    stop: tokio::sync::oneshot::Sender<()>,
+    serving: tokio::task::JoinHandle<anyhow::Result<()>>,
+}
+
+impl Running {
+    async fn stop(self) -> anyhow::Result<()> {
+        let _ = self.stop.send(());
+        self.serving.await.context("the server task failed")?
+    }
+}
+
+/// Decides what the window shows: this computer's server, another one, or
+/// the page that asks.
+struct Shell {
+    local: Local,
+    handle: WindowHandle,
+    /// Kept running when the window moves to another server, so phones and
+    /// replies being written are not cut off. The next start leaves it off.
+    /// The lock also makes choices wait for each other.
+    running: tokio::sync::Mutex<Option<Running>>,
+    /// Whether the window shows `running` and so is useless without it.
+    shows_local: AtomicBool,
+    chosen: Mutex<Chosen>,
+    /// The page that asks, once it was needed.
+    asking: tokio::sync::Mutex<Option<Url>>,
+}
+
+struct Chosen {
+    saved: Saved,
+    /// The other server in use or tried by this start, which `--connect`
+    /// can make differ from the saved one.
+    server: Option<Url>,
+    problem: Option<Problem>,
+}
+
+impl Shell {
+    fn new(local: Local, handle: WindowHandle) -> Arc<Shell> {
+        let saved = Saved::load(&local.data_dir);
+        Arc::new(Shell {
+            local,
+            handle,
+            running: Default::default(),
+            shows_local: AtomicBool::new(false),
+            chosen: Mutex::new(Chosen {
+                saved,
+                server: None,
+                problem: None,
+            }),
+            asking: Default::default(),
+        })
+    }
+
+    fn chosen(&self) -> MutexGuard<'_, Chosen> {
+        self.chosen.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The first page. Only fails when this computer's server cannot start.
+    async fn first_page(self: &Arc<Self>, args: &WindowArgs) -> anyhow::Result<Page> {
+        if args.choose_server {
+            return self.ask_page().await;
+        }
+        let server = args
+            .connect
+            .clone()
+            .or_else(|| self.chosen().saved.server());
+        let Some(server) = server else {
+            return self.local_page().await;
+        };
+        let checked = connect::check(&server).await;
+        self.chosen().server = Some(server.clone());
+        match checked {
+            Ok(()) => Ok(self.server_page(&server)),
+            Err(problem) => {
+                tracing::warn!(?problem, "the chosen server cannot be used; asking again");
+                self.chosen().problem = Some(problem);
+                self.ask_page().await
+            }
+        }
+    }
+
+    fn server_page(&self, server: &Url) -> Page {
+        self.shows_local.store(false, Ordering::SeqCst);
+        let origin = server.origin().ascii_serialization();
+        let id = blake3::hash(origin.as_bytes()).to_hex();
+        Page {
+            url: server.clone(),
+            kind: Kind::Remote,
+            profile_dir: self.profiles().join("servers").join(&id[..16]),
+        }
+    }
+
+    fn profiles(&self) -> PathBuf {
+        self.local.data_dir.join("desktop")
+    }
+
+    /// Starts this computer's server unless it runs already.
+    async fn local_page(self: &Arc<Self>) -> anyhow::Result<Page> {
+        let mut running = self.running.lock().await;
+        if let Some(ended) = running.take_if(|r| r.serving.is_finished())
+            && let Err(e) = ended.stop().await
+        {
+            tracing::warn!(error = %e, "this computer's server had stopped; starting it again");
+        }
+        let url = match &*running {
+            Some(r) => r.url.clone(),
+            None => {
+                let r = self.start_local().await?;
+                running.insert(r).url.clone()
+            }
+        };
+        self.shows_local.store(true, Ordering::SeqCst);
+        Ok(Page {
+            url,
+            kind: Kind::Local,
+            profile_dir: self.profiles(),
+        })
+    }
+
+    async fn start_local(self: &Arc<Self>) -> anyhow::Result<Running> {
+        let Local {
+            data_dir,
+            listen,
+            window,
+            safe_mode,
+        } = &self.local;
+        // Counted before the database opens, so a start that fails there
+        // still counts toward safe mode.
+        let safe = SafeMode::begin(data_dir, *safe_mode);
+        let dir = data_dir.clone();
+        // Migrations can take a while.
+        let store = tokio::task::spawn_blocking(move || Store::open(&dir))
+            .await
+            .context("could not open the database")?
+            .with_context(|| format!("could not open the database in {}", data_dir.display()))?;
+        let mut server = Server::bind(store.clone(), listen, *window, safe).await?;
+        let url = window_url(server.open_for_window().await?);
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let shell = Arc::downgrade(self);
+        let serving = tokio::spawn(async move {
             let result = server
                 .serve(async {
-                    let _ = stop_rx.await;
+                    let _ = stopped.await;
                 })
                 .await;
-            // The window shows nothing without the server.
-            quit.quit();
+            // The window shows nothing without its server.
+            if let Some(s) = shell.upgrade()
+                && s.shows_local.load(Ordering::SeqCst)
+            {
+                s.handle.quit();
+            }
             result
+        });
+        Ok(Running {
+            url,
+            store,
+            stop,
+            serving,
         })
-    };
+    }
+
+    /// The page that asks which server to use.
+    async fn ask_page(self: &Arc<Self>) -> anyhow::Result<Page> {
+        let mut asking = self.asking.lock().await;
+        let url = match &*asking {
+            Some(url) => url.clone(),
+            None => {
+                let page = ChoosePage::bind()
+                    .await
+                    .context("could not open a local port to ask for the server address")?;
+                let url = page.url.clone();
+                tokio::spawn(page.serve(self.clone()));
+                asking.insert(url).clone()
+            }
+        };
+        Ok(Page {
+            url,
+            kind: Kind::Choose,
+            profile_dir: self.profiles().join("choose"),
+        })
+    }
+
+    /// The user asked to choose, from the tray or a page.
+    async fn ask(self: &Arc<Self>) {
+        self.chosen().problem = None;
+        match self.ask_page().await {
+            Ok(page) => self.handle.open(page),
+            Err(e) => tracing::error!(error = %e, "could not show the server choice"),
+        }
+    }
+
+    fn save(&self, change: impl FnOnce(&mut Saved)) -> Result<(), Problem> {
+        let mut chosen = self.chosen();
+        let mut saved = chosen.saved.clone();
+        change(&mut saved);
+        saved
+            .save(&self.local.data_dir)
+            .map_err(|e| Problem::NotSaved {
+                reason: e.to_string(),
+            })?;
+        chosen.saved = saved;
+        Ok(())
+    }
+}
+
+impl connect::Desktop for Shell {
+    fn status(&self) -> Status {
+        let chosen = self.chosen();
+        let tried = chosen
+            .server
+            .as_ref()
+            .map(|u| u.origin().ascii_serialization());
+        Status {
+            address: tried.or_else(|| chosen.saved.address.clone()),
+            using: if chosen.server.is_some() {
+                Using::Remote
+            } else {
+                Using::Local
+            },
+            problem: chosen.problem.clone(),
+        }
+    }
+
+    async fn use_server(self: Arc<Self>, server: Url) -> Result<(), Problem> {
+        let running = self.running.lock().await;
+        // Starts without a database cannot read the engine setting, so they
+        // use this copy.
+        let engine = match &*running {
+            Some(r) => window::stored(&r.store).await.ok().map(|(e, _)| e),
+            None => None,
+        };
+        self.save(|s| {
+            s.connect = true;
+            s.address = Some(server.origin().ascii_serialization());
+            if let Some(engine) = engine {
+                s.engine = engine;
+            }
+        })?;
+        {
+            let mut chosen = self.chosen();
+            chosen.server = Some(server.clone());
+            chosen.problem = None;
+        }
+        self.handle.open(self.server_page(&server));
+        Ok(())
+    }
+
+    async fn use_local(self: Arc<Self>) -> Result<(), Problem> {
+        let page = self.local_page().await.map_err(|e| Problem::LocalFailed {
+            reason: format!("{e:#}"),
+        })?;
+        self.save(|s| s.connect = false)?;
+        {
+            let mut chosen = self.chosen();
+            chosen.server = None;
+            chosen.problem = None;
+        }
+        self.handle.open(page);
+        Ok(())
+    }
+}
+
+pub fn run(rt: &tokio::runtime::Runtime, local: Local, args: WindowArgs) -> anyhow::Result<()> {
+    let handle = WindowHandle::new();
+    let shell = Shell::new(local, handle.clone());
     {
-        let quit = quit.clone();
+        let (shell, rt) = (Arc::downgrade(&shell), rt.handle().clone());
+        handle.on_choose_server(move || {
+            if let Some(shell) = shell.upgrade() {
+                rt.spawn(async move { shell.ask().await });
+            }
+        });
+    }
+    let page = rt.block_on(shell.first_page(&args))?;
+    let engine = rt.block_on(async {
+        let mut start = shell.local.window;
+        start.setting = match &*shell.running.lock().await {
+            Some(r) => window::stored(&r.store).await?.0,
+            None => shell.chosen().saved.engine,
+        };
+        anyhow::Ok(engine_for(&start))
+    })?;
+    {
+        let handle = handle.clone();
         rt.spawn(async move {
             if tokio::signal::ctrl_c().await.is_ok() {
-                quit.quit();
+                handle.quit();
             }
         });
     }
 
     let options = Options {
-        url: url.clone(),
+        page,
         engine,
         title: "RustyTavern".into(),
-        profile_dir: data_dir.join("desktop"),
         start_hidden: args.start_hidden,
         no_focus: args.no_focus,
         screenshot: args.screenshot,
     };
-    match rt_desktop::run(&options, &quit) {
-        Ok(()) => {}
-        Err(e @ rt_desktop::Error::NotInstalled(_)) => {
-            let _ = stop_tx.send(());
-            let _ = rt.block_on(serving);
-            return Err(e.into());
+    let result = rt_desktop::run(&options, &handle);
+    let running = rt.block_on(async { shell.running.lock().await.take() });
+    match (result, running) {
+        (Ok(()), None) => Ok(()),
+        (Ok(()), Some(r)) => rt.block_on(r.stop()),
+        (Err(e @ rt_desktop::Error::NotInstalled(_)), running) => {
+            if let Some(r) = running {
+                let _ = rt.block_on(r.stop());
+            }
+            Err(e.into())
         }
-        Err(e) if quit.is_requested() => {
+        (Err(e), running) if handle.is_requested() => {
             tracing::warn!(error = %e, "the desktop window ended while shutting down");
+            running.map_or(Ok(()), |r| rt.block_on(r.stop()))
         }
-        Err(e) => {
+        (Err(e), Some(mut r)) => {
             // The browser is always the fallback: keep serving.
+            let url = &r.url;
             tracing::error!(error = %e, %url, "no desktop window; still serving for browsers");
             rt_desktop::show_message(&format!(
                 "{e}\n\nRustyTavern is still running: open {url} in a browser. \
@@ -145,21 +440,20 @@ pub fn run(
             let ended = rt.block_on(async {
                 tokio::select! {
                     _ = tokio::signal::ctrl_c() => None,
-                    r = &mut serving => Some(r),
+                    r = &mut r.serving => Some(r),
                 }
             });
-            if let Some(r) = ended {
-                return joined(r);
+            match ended {
+                Some(result) => result.context("the server task failed")?,
+                None => rt.block_on(r.stop()),
             }
         }
+        (Err(e), None) => {
+            // Nothing runs here, so there is nothing to stay for.
+            rt_desktop::show_message(&e.to_string());
+            Err(e.into())
+        }
     }
-
-    let _ = stop_tx.send(());
-    joined(rt.block_on(serving))
-}
-
-fn joined(r: Result<anyhow::Result<()>, tokio::task::JoinError>) -> anyhow::Result<()> {
-    r.context("the server task failed")?
 }
 
 /// The address the window loads. A server listening on every interface is
@@ -176,7 +470,9 @@ fn window_url(addr: SocketAddr) -> Url {
 
 #[cfg(test)]
 mod tests {
-    use clap::{CommandFactory, FromArgMatches};
+    use std::path::Path;
+
+    use clap::{CommandFactory, FromArgMatches, Parser};
 
     use super::*;
 
@@ -253,6 +549,153 @@ mod tests {
         assert_eq!(u("0.0.0.0:8800"), "http://127.0.0.1:8800/");
         assert_eq!(u("[::]:9000"), "http://[::1]:9000/");
         assert_eq!(u("192.168.1.20:8800"), "http://192.168.1.20:8800/");
+    }
+
+    fn shell(data_dir: &Path) -> Arc<Shell> {
+        let local = Local {
+            data_dir: data_dir.to_path_buf(),
+            listen: Listen {
+                host: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                port: 0,
+                tls: None,
+                trust_proxy: false,
+            },
+            window: Default::default(),
+            safe_mode: false,
+        };
+        Shell::new(local, WindowHandle::new())
+    }
+
+    fn args(line: &[&str]) -> WindowArgs {
+        let argv = std::iter::once("rustytavern").chain(line.iter().copied());
+        crate::Args::parse_from(argv).window
+    }
+
+    async fn answers(url: &Url) -> bool {
+        connect::check(url).await.is_ok()
+    }
+
+    async fn stop(shell: &Shell) {
+        let running = shell.running.lock().await.take();
+        running.expect("the server runs").stop().await.unwrap();
+    }
+
+    /// The choice in full: this computer, another server, a start with that
+    /// server, one without it, and back.
+    #[tokio::test]
+    async fn another_server_is_used_until_the_user_goes_back() {
+        use connect::Desktop;
+        let (here, there) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let other = shell(there.path());
+        let server = other.first_page(&args(&[])).await.unwrap().url;
+
+        let first = shell(here.path());
+        let page = first.first_page(&args(&[])).await.unwrap();
+        assert_eq!(page.kind, Kind::Local);
+        assert_eq!(first.status().using, Using::Local);
+        let mine = page.url;
+        {
+            let running = first.running.lock().await;
+            let engine = Some(serde_json::json!("system"));
+            let store = &running.as_ref().unwrap().store;
+            store
+                .write(rt_store::Durability::Full, move |tx| {
+                    let key = rt_store::server_settings::WINDOW_ENGINE;
+                    rt_store::server_settings::set(tx, key, engine.as_ref(), 0)
+                })
+                .await
+                .unwrap();
+        }
+        first.clone().use_server(server.clone()).await.unwrap();
+        // Phones may still be using it.
+        assert!(answers(&mine).await);
+        assert!(!first.shows_local.load(Ordering::SeqCst));
+        stop(&first).await;
+
+        // A start with the server chosen leaves this computer's data alone.
+        let database = here.path().join("rustytavern.db");
+        assert!(database.exists(), "the test looks for the wrong file");
+        std::fs::remove_file(&database).unwrap();
+        let second = shell(here.path());
+        let page = second.first_page(&args(&[])).await.unwrap();
+        assert_eq!((page.kind, &page.url), (Kind::Remote, &server));
+        assert!(
+            page.profile_dir
+                .starts_with(here.path().join("desktop/servers"))
+        );
+        assert!(second.running.lock().await.is_none());
+        assert!(!database.exists());
+        assert_eq!(second.chosen().saved.engine, Some(window::Engine::System));
+
+        stop(&other).await;
+        let third = shell(here.path());
+        let page = third.first_page(&args(&[])).await.unwrap();
+        assert_eq!(page.kind, Kind::Choose);
+        assert!(!database.exists());
+        let status = third.status();
+        assert_eq!(status.using, Using::Remote);
+        assert_eq!(status.address, Some(server.origin().ascii_serialization()));
+        assert!(matches!(status.problem, Some(Problem::Unreachable { .. })));
+
+        third.clone().use_local().await.unwrap();
+        assert!(third.shows_local.load(Ordering::SeqCst));
+        assert!(third.status().problem.is_none());
+        stop(&third).await;
+        let fourth = shell(here.path());
+        let page = fourth.first_page(&args(&[])).await.unwrap();
+        assert_eq!(page.kind, Kind::Local);
+        // Going back keeps the address for next time.
+        assert_eq!(fourth.status().address, status.address);
+        stop(&fourth).await;
+    }
+
+    #[tokio::test]
+    async fn options_decide_for_one_start() {
+        let (here, there) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let other = shell(there.path());
+        let server = other.first_page(&args(&[])).await.unwrap().url;
+
+        let flagged = shell(here.path());
+        let page = flagged
+            .first_page(&args(&["--connect", server.as_str()]))
+            .await
+            .unwrap();
+        assert_eq!(page.kind, Kind::Remote);
+        assert_eq!(Saved::load(here.path()), Saved::default());
+
+        let asked = shell(here.path());
+        let page = asked.first_page(&args(&["--choose-server"])).await.unwrap();
+        assert_eq!(page.kind, Kind::Choose);
+        assert!(asked.running.lock().await.is_none());
+        stop(&other).await;
+
+        let bad = ["rustytavern", "--connect", "file:///etc/passwd"];
+        assert!(crate::Args::try_parse_from(bad).is_err());
+    }
+
+    #[tokio::test]
+    async fn each_server_gets_its_own_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = shell(dir.path());
+        let profile = |a: &str| {
+            shell
+                .server_page(&connect::parse_address(a).unwrap())
+                .profile_dir
+        };
+        // Cookies ignore ports, so these would share a sign-in.
+        assert_ne!(
+            profile("http://127.0.0.1:9000"),
+            profile("http://127.0.0.1:9001")
+        );
+        assert_eq!(
+            profile("https://a.example"),
+            profile("https://a.example:443/x")
+        );
+        assert!(
+            !shell
+                .profiles()
+                .starts_with(profile("http://127.0.0.1:9000"))
+        );
     }
 
     /// A running server with a certificate and a window, as `run` starts it.

@@ -17,6 +17,25 @@ If Servo fails to start, or stops within 30 seconds of starting, the window swit
 
 **Why Servo is a separate program.** Servo links its own, older SQLite, and Cargo allows only one SQLite per program, so Servo cannot be built into the server binary. Running it as its own process has two side benefits: a Servo crash never takes the server down, and Servo upgrades never have to agree with the server's dependency versions. `rustytavern` starts it, talks to it over standard input and output (`crates/rt-servo-host/src/main.rs` describes the protocol), and it quits when its standard input closes, so it never outlives the server.
 
+## Using a server on another computer
+
+The window can show a RustyTavern server that runs somewhere else, such as a home server. Pick **Change server...** in the tray menu, or **Change server** in Settings, enter the address and connect. The choice is remembered: from the next start only the window opens, with no server, no listening port and no database on this computer. The same page goes back to this computer's own server.
+
+- An address with a port and no `http://` or `https://` is read as http, one without a port as https. Only the server's own address is kept, never a path, a user name or a password.
+- The address is checked before it is saved and at every start: it has to answer as a RustyTavern server. When it does not, the page opens with the reason and the address filled in.
+- `--connect <address>` (or `RUSTYTAVERN_CONNECT`) opens a server for one start without saving it. `--choose-server` opens the page at start, for desktops without a tray icon. `--headless` ignores the saved choice.
+- A server already running on this computer when you switch keeps running until you quit, so phones and replies being written are not cut off.
+- The engine setting is in this computer's database, which is not opened when another server is shown. The window uses the engine that was set when you connected; `--webview` still wins.
+- The choice is stored in `data/desktop/connect.json`.
+
+**Security.** The other server is not trusted with this computer:
+
+- The window stays on that server's address. Links to anywhere else open in your browser.
+- Each server has its own browser profile, so it cannot read the sign-in of this computer's server or of another one, even through an SSH tunnel on `localhost`.
+- The page that asks for the address runs on its own loopback port and needs a random token, so a server cannot read or change the choice. The most it can do is open that page.
+- The certificate must be one this computer trusts; there is no way to skip a bad one when connecting. For a private authority, install it in the operating system's certificate store. See [https.md](https.md).
+- An `http://` address is not encrypted. Use one only at home or over a VPN.
+
 ## Tray icon and closing
 
 Closing the window hides it; the server keeps running so phones and browsers stay connected. The tray icon brings the window back (left click, or "Open RustyTavern"), opens the same address in your browser, or quits. Where no tray is available, closing the window quits.
@@ -30,7 +49,7 @@ If the window cannot open at all, RustyTavern keeps serving and shows the addres
 
 ## Where window data lives
 
-Each engine keeps its cache, cookies and local storage under `data/desktop/` (`servo/` and `system/`), never next to the executable or in a browser profile.
+Each engine keeps its cache, cookies and local storage under `data/desktop/` (`servo/` and `system/`; `servers/` holds a pair for each other server), never next to the executable or in a browser profile.
 
 ## Building
 

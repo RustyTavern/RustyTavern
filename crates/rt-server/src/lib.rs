@@ -14,6 +14,7 @@ pub mod chat_connection;
 pub mod chat_shelves;
 pub mod chats;
 pub mod cleanup;
+pub mod connect;
 pub mod connections;
 pub mod copy;
 pub mod devices;

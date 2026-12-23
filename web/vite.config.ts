@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { defineConfig } from 'vitest/config';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { connectPage } from './src/connect/build';
 import { stHost } from './src/st-host/build';
 import { svelteTesting } from '@testing-library/svelte/vite';
 
@@ -14,7 +15,7 @@ const target = ['safari15', 'chrome100', 'firefox100'];
 export default defineConfig({
   // svelteTesting only acts under vitest: it resolves Svelte's browser build
   // for component tests and cleans up the DOM after each one.
-  plugins: [svelte(), svelteTesting(), stHost(target)],
+  plugins: [svelte(), svelteTesting(), stHost(target), connectPage(target)],
   build: {
     target,
     // Mobile WebViews do badly with modulepreload (ARCHITECTURE.md 2.1).
