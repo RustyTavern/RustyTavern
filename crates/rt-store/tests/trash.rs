@@ -625,7 +625,7 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
                     ('chats', 'chat_groups', 'characters', 'tags', 'lorebooks', 'personas',
                      'presets', 'connections', 'messages', 'card_versions', 'generations',
                      'ext_spaces', 'chat_folders', 'chat_collections',
-                     'character_collections')
+                     'character_collections', 'mcp_servers', 'skills')
                  ORDER BY 1",
             )?;
             let rows = st.query_map([], |r| r.get::<_, String>(0))?;
