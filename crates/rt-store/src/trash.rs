@@ -32,10 +32,11 @@ pub enum Kind {
     Connection,
     ChatFolder,
     ChatCollection,
+    CharacterCollection,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 11] = [
+    pub const ALL: [Kind; 12] = [
         Kind::Chat,
         Kind::Group,
         Kind::Character,
@@ -47,6 +48,7 @@ impl Kind {
         Kind::Connection,
         Kind::ChatFolder,
         Kind::ChatCollection,
+        Kind::CharacterCollection,
     ];
 
     fn table(self) -> &'static str {
@@ -62,6 +64,7 @@ impl Kind {
             Kind::Connection => "connections",
             Kind::ChatFolder => "chat_folders",
             Kind::ChatCollection => "chat_collections",
+            Kind::CharacterCollection => "character_collections",
         }
     }
 
@@ -93,6 +96,7 @@ impl Kind {
             Kind::Connection => "connection",
             Kind::ChatFolder => "chat_folder",
             Kind::ChatCollection => "chat_collection",
+            Kind::CharacterCollection => "character_collection",
         }
     }
 
@@ -109,6 +113,7 @@ impl Kind {
             Kind::Connection => "Connection",
             Kind::ChatFolder => "Chat folder",
             Kind::ChatCollection => "Chat collection",
+            Kind::CharacterCollection => "Character collection",
         }
     }
 }
@@ -298,6 +303,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
             conn.execute("DELETE FROM chat_members WHERE chat_id = ?1", params![id])?;
         }
         Kind::Character => {
+            crate::character_shelves::purge_character(conn, id)?;
             conn.execute(
                 "DELETE FROM character_tags WHERE character_id = ?1",
                 params![id],
@@ -345,6 +351,9 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
         }
         Kind::ChatCollection => {
             crate::chat_shelves::purge_shelf(conn, ShelfKind::Collection, id)?;
+        }
+        Kind::CharacterCollection => {
+            crate::chat_shelves::purge_shelf(conn, ShelfKind::CharacterCollection, id)?;
         }
         Kind::Group | Kind::LoreEntry | Kind::Persona | Kind::Connection => {}
     }

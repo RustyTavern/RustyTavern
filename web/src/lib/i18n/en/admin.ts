@@ -108,6 +108,7 @@ export const admin = {
       connection: 'connection',
       chatFolder: 'chat folder',
       chatCollection: 'chat collection',
+      characterCollection: 'character collection',
     },
   },
   cleanup: {

@@ -14,10 +14,12 @@ export interface Filter {
   /** None of these tags may be on the character. */
   notTags: number[];
   favorites: boolean;
+  /** Only characters in this collection. */
+  collection: number | null;
   sort: SortKey;
 }
 
-export const emptyFilter = (): Filter => ({ q: '', tags: [], notTags: [], favorites: false, sort: 'name' });
+export const emptyFilter = (): Filter => ({ q: '', tags: [], notTags: [], favorites: false, collection: null, sort: 'name' });
 
 export function words(q: string): string[] {
   return q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -46,12 +48,17 @@ function compare(sort: SortKey): (a: CharacterEntry, b: CharacterEntry) => numbe
   }
 }
 
-/** Favorites first, then the chosen order. */
-export function apply(all: CharacterEntry[], f: Filter): CharacterEntry[] {
+/**
+ * Favorites first, then the chosen order. `members` are the characters of
+ * `f.collection`; without them that part of the filter is off, as when the
+ * collection is gone.
+ */
+export function apply(all: CharacterEntry[], f: Filter, members?: ReadonlySet<number>): CharacterEntry[] {
   const ws = words(f.q);
   const out = all.filter(
     (c) =>
       (!f.favorites || c.favorite) &&
+      (!members || members.has(c.id)) &&
       f.tags.every((t) => c.tags.includes(t)) &&
       !(f.notTags ?? []).some((t) => c.tags.includes(t)) &&
       matchesText(c, ws),

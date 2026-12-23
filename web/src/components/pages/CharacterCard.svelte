@@ -4,9 +4,12 @@
   import { search } from '../../lib/chat/search.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { t } from '../../lib/i18n/index.svelte';
-  import type { CharacterEntry, TagInfo } from '../../lib/api/types';
+  import { http } from '../../lib/api/http';
+  import type { CharacterEntry, CharacterNote, TagInfo } from '../../lib/api/types';
   import { type ChatSort, searchChats, sortChats } from '../../lib/chat/chatList';
   import { avatarUrl, library } from '../../lib/library/library.svelte';
+  import { star } from '../../lib/library/actions';
+  import CollectionPicker from '../library/CollectionPicker.svelte';
   import Select from '../ui/Select.svelte';
   import VirtualList from '../ui/VirtualList.svelte';
 
@@ -14,11 +17,12 @@
     character: CharacterEntry;
     tagById: Map<number, TagInfo>;
     onclose: () => void;
-    onstar: () => void;
+    /** The creator page this is already on. */
+    creatorShown?: boolean;
     /** Shown for a random pick: picks the next one. */
     onanother?: () => void;
   }
-  let { character: c, tagById, onclose, onstar, onanother }: Props = $props();
+  let { character: c, tagById, onclose, creatorShown = false, onanother }: Props = $props();
 
   const SORTS = [
     { value: 'recent', label: 'library.card.sort.recent' },
@@ -31,6 +35,19 @@
   let busy = $state(false);
   const chats = $derived(app.chats.filter((ch) => ch.member_ids.includes(c.id)));
   const shown = $derived(sortChats(searchChats(chats, q), sort));
+
+  let note = $state('');
+  $effect(() => {
+    http.get<CharacterNote>(`/api/characters/${c.id}/note`).then(
+      (n) => (note = n.text),
+      () => undefined,
+    );
+  });
+
+  function openCreator(name: string) {
+    app.open({ kind: 'creator', name });
+    onclose();
+  }
 
   async function start() {
     busy = true;
@@ -63,7 +80,11 @@
       {#if avatarUrl(c.image, 'medium')}<img src={avatarUrl(c.image, 'medium')} alt="" />{/if}
       <div class="info">
         <h2 id="cc-name">{c.name}</h2>
-        {#if c.creator}<div class="muted small">{t('library.card.by', { creator: c.creator })}</div>{/if}
+        {#if c.creator}
+          {const creator = $derived(c.creator)}
+          {#if creatorShown}<div class="muted small">{t('library.card.by', { creator })}</div>
+          {:else}<button class="by" title={t('collections.creator.open', { creator })} onclick={() => openCreator(creator)}>{t('library.card.by', { creator })}</button>{/if}
+        {/if}
         {#if c.tags.length}
           <div class="tags">
             {#each c.tags as id (id)}
@@ -71,16 +92,22 @@
             {/each}
           </div>
         {/if}
+        <CollectionPicker characterId={c.id} />
         <div class="actions">
           <button class="primary" disabled={busy} onclick={start}>{t('library.card.start')}</button>
           <button onclick={() => { app.open({ kind: 'character', id: c.id }); onclose(); }}>{t('common.action.edit')}</button>
           <button onclick={() => { search.open({ kind: 'character', id: c.id, name: c.name }); onclose(); }}>{t('library.card.searchChats')}</button>
-          <button aria-pressed={c.favorite} onclick={onstar}>{c.favorite ? t('library.favorite') : t('library.notFavorite')}</button>
+          <button aria-pressed={c.favorite} onclick={() => void star(c)}>{c.favorite ? t('library.favorite') : t('library.notFavorite')}</button>
           {#if onanother}<button onclick={onanother}>{t('library.card.another')}</button>{/if}
           <button onclick={onclose}>{t('common.action.close')}</button>
         </div>
       </div>
     </div>
+
+    {#if note.trim()}
+      <h3>{t('collections.note.label')}</h3>
+      <p class="note">{note}</p>
+    {/if}
 
     <h3>{t('library.card.chats')}</h3>
     {#if !app.chatsLoaded}
@@ -121,6 +148,8 @@
   h2 { margin: 0; font-size: 20px; }
   h3 { margin: 0; font-size: 14px; }
   .small { font-size: 12px; }
+  .by { justify-self: start; background: none; border: none; padding: 0; min-height: 28px; font-size: 12px; color: var(--accent); text-align: left; overflow-wrap: anywhere; }
+  .note { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; max-height: 20vh; overflow-y: auto; }
   .tags { display: flex; gap: 4px; flex-wrap: wrap; }
   .chip { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--chip, var(--border)); }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
