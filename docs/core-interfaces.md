@@ -141,6 +141,8 @@ pub trait Tools: Send + Sync + 'static {
 
 A new tool implements `rt_ext::tools::Tool` and joins the `Toolbox` in `AppState`. Its permission is the user setting `tool.<name>`: `always`, `ask` or `off`. Unset is off, so an update never changes a prompt.
 
+Tools that differ per user come from an `rt_ext::tools::Source`, joined with `Toolbox::with`: MCP servers (#123) and skills are two of them. A source answers from the database and never waits for another computer, because it is asked while a prompt is built. `Tool::fixed` gives a tool a permission that is no setting (`load_skill` is always allowed). See [mcp-and-skills.md](mcp-and-skills.md).
+
 - Only a new reply or an alternate one may call tools. Continue, impersonate, revisions, summaries and text jobs do not.
 - Each round builds the prompt again with the results at its end, so the history makes room. `tool_rounds` (5 by default, 20 at most) is the limit; the request after the last round tells the model to finish.
 - OpenAI-compatible chat, Anthropic and Gemini use their own tool fields. KoboldCpp, Ollama, llama.cpp, text completion and AI Horde get the tools described in the prompt and answer with `<tool_call>` tags, which `rt_gen::tools` reads out of the text.

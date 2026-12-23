@@ -129,6 +129,13 @@ Settings, Tools: set Roll dice to **Ask first**. In a chat, write "Roll 2d6 for 
 - [ ] Gemini 3: the reply goes on after the tool call, without an error about a thought signature.
 - [ ] Leave a question open, restart RustyTavern, then press **Allow**: the reply goes on.
 
+## MCP servers and skills (0.3)
+
+- [ ] Settings, Tools, Add MCP server, a program: `npx` with `-y` and `@modelcontextprotocol/server-everything`. It is added with its tools. Set one to **Ask first** and have a model call it.
+- [ ] The same on Windows from the desktop app: no console window opens, and Task Manager shows no `node` left after the server is turned off for a minute, or after RustyTavern is closed.
+- [ ] A hosted MCP server with an API key: it is added, and a model calls one of its tools.
+- [ ] Add the folder of a real skill, then ask a model of 8B or more for something it covers: the reply shows **Load skill** and follows the instructions.
+
 ## File drop in the Servo window
 
 - [ ] In the Servo window, dragging two PNGs from Explorer onto an open chat attaches both. With two chats side by side, they land in the one under the pointer.
