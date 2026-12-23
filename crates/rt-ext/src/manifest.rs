@@ -107,7 +107,7 @@ pub struct Manifest {
 }
 
 /// The part that runs in the server.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Server {
     /// The file with the WASM component. The client reads it.
@@ -234,14 +234,80 @@ fn needs_of(m: &Manifest) -> Result<Vec<String>> {
         .collect())
 }
 
+/// What a checked manifest says about its extension.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct About {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub author: String,
+    /// What it needs, or just [`FULL_ACCESS`].
+    pub needs: Vec<String>,
+    /// The file with its module; empty for one with only a server part.
+    pub main: String,
+    pub server: Option<Server>,
+}
+
+const SERVER_FILE: &str = "server.file must name the WASM file that comes with it";
+
 /// Checks a manifest with the module for the browser (empty for none) and
-/// the component for the server. That the component works is up to
-/// [`crate::wasm::Runner::check`].
+/// the component for the server.
 pub fn check(
     manifest: serde_json::Value,
     code: String,
     server: Option<Vec<u8>>,
 ) -> Result<NewExtension> {
+    with_code(about(manifest)?, code, server)
+}
+
+/// Checks the files that go with a checked manifest. That the component
+/// works is up to [`crate::wasm::Runner::check`].
+pub fn with_code(m: About, code: String, server: Option<Vec<u8>>) -> Result<NewExtension> {
+    let main = !m.main.is_empty();
+    if !main && !code.is_empty() {
+        return invalid("there is a module, and main does not name it".into());
+    }
+    match (&m.server, &server) {
+        (None, None) => {}
+        (Some(s), Some(bytes)) => {
+            if bytes.len() > MAX_SERVER_BYTES {
+                return Err(StoreError::Invalid(format!(
+                    "{} is {} MB; the file for the server can be at most {} MB",
+                    s.file,
+                    bytes.len().div_ceil(1 << 20),
+                    MAX_SERVER_BYTES >> 20
+                )));
+            }
+        }
+        _ => return invalid(SERVER_FILE.into()),
+    }
+    if main && code.trim().is_empty() {
+        return Err(StoreError::Invalid(format!("{} is empty", m.main)));
+    }
+    if code.len() > MAX_CODE_BYTES {
+        return Err(StoreError::Invalid(format!(
+            "{} is {} KB; a module can be at most {} KB",
+            m.main,
+            code.len().div_ceil(1024),
+            MAX_CODE_BYTES / 1024
+        )));
+    }
+    Ok(NewExtension {
+        id: m.id,
+        name: m.name,
+        version: m.version,
+        description: m.description,
+        author: m.author,
+        needs: m.needs,
+        code,
+        server,
+        every_minutes: m.server.and_then(|s| s.every_minutes),
+    })
+}
+
+/// Checks a manifest on its own, before its files are downloaded.
+pub fn about(manifest: serde_json::Value) -> Result<About> {
     let m: Manifest = match serde_json::from_value(manifest) {
         Ok(m) => m,
         Err(e) => return invalid(e.to_string()),
@@ -282,33 +348,8 @@ pub fn check(
             "main must name the module, such as main.js, or server the file for the server".into(),
         );
     }
-    if !main && !code.is_empty() {
-        return invalid("there is a module, and main does not name it".into());
-    }
-    match (&m.server, &server) {
-        (None, None) => {}
-        (Some(s), Some(bytes)) if !s.file.trim().is_empty() => {
-            if bytes.len() > MAX_SERVER_BYTES {
-                return Err(StoreError::Invalid(format!(
-                    "{} is {} MB; the file for the server can be at most {} MB",
-                    s.file,
-                    bytes.len().div_ceil(1 << 20),
-                    MAX_SERVER_BYTES >> 20
-                )));
-            }
-        }
-        _ => return invalid("server.file must name the WASM file that comes with it".into()),
-    }
-    if main && code.trim().is_empty() {
-        return Err(StoreError::Invalid(format!("{} is empty", m.main)));
-    }
-    if code.len() > MAX_CODE_BYTES {
-        return Err(StoreError::Invalid(format!(
-            "{} is {} KB; a module can be at most {} KB",
-            m.main,
-            code.len().div_ceil(1024),
-            MAX_CODE_BYTES / 1024
-        )));
+    if m.server.as_ref().is_some_and(|s| s.file.trim().is_empty()) {
+        return invalid(SERVER_FILE.into());
     }
     let needs = match m.kind {
         Kind::Trusted if m.server.is_some() => {
@@ -324,16 +365,15 @@ pub fn check(
         }
         Kind::Sandboxed => needs_of(&m)?,
     };
-    Ok(NewExtension {
+    Ok(About {
         id: m.id,
         name,
         version: m.version,
         description: line("description", &m.description, MAX_DESCRIPTION_CHARS)?,
         author: line("author", &m.author, MAX_NAME_CHARS)?,
         needs,
-        code,
-        server,
-        every_minutes: m.server.and_then(|s| s.every_minutes),
+        main: if main { m.main } else { String::new() },
+        server: m.server,
     })
 }
 

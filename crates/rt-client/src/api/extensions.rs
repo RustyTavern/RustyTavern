@@ -44,6 +44,9 @@ pub struct Extension {
     pub paused: bool,
     /// The last thing that went wrong in its server part for this user.
     pub problem: Option<ExtensionProblem>,
+    /// Where it was downloaded from, for admins; `None` for one installed
+    /// from files.
+    pub source: Option<ExtensionSource>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -67,6 +70,86 @@ pub enum ExtensionProblemKind {
     BadAnswer,
     Said,
     Interrupted,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ExtensionSource {
+    /// The address of its manifest; `None` for one from the catalog.
+    pub url: Option<String>,
+    pub checked_at: i64,
+    /// The source does not have it any more.
+    pub gone: bool,
+    /// Why the last check failed.
+    pub error: Option<String>,
+    /// The version waiting there.
+    pub update: Option<ExtensionUpdate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ExtensionUpdate {
+    pub version: String,
+    /// What it needs that the installed version does not.
+    pub adds: Vec<String>,
+}
+
+/// An extension from the catalog or an address, before it is installed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ExtensionOffer {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub author: String,
+    pub full_access: bool,
+    pub needs: Vec<String>,
+    /// Stands for all of this and the module; goes back when installing.
+    pub pin: String,
+    /// The site its module comes from.
+    pub site: String,
+    /// A web page about it.
+    pub page: Option<String>,
+}
+
+/// A catalog entry this server cannot install.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct UnusableExtension {
+    pub id: String,
+    pub name: String,
+    pub reason: String,
+}
+
+/// `GET /api/extension-catalog`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ExtensionCatalog {
+    /// Whoever runs the server turned the catalog off.
+    pub off: bool,
+    pub offers: Vec<ExtensionOffer>,
+    pub unusable: Vec<UnusableExtension>,
+}
+
+/// Which extension: a catalog entry by its id, or what is at an address.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtensionFrom {
+    Catalog(String),
+    Url(String),
+}
+
+/// `POST /api/extension-offers`, answered with an [`ExtensionOffer`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct LookAtExtension {
+    pub from: ExtensionFrom,
+}
+
+/// `POST /api/extension-offers/install`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct InstallExtensionOffer {
+    pub op_id: String,
+    pub from: ExtensionFrom,
+    /// The pin of the offer that was on screen.
+    pub pin: String,
+    /// The installed revision this replaces; 0 for a new extension.
+    pub base_rev: i64,
 }
 
 /// `POST /api/extensions`
@@ -255,5 +338,5 @@ pub struct ExtDocsEvent {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; Extension, ExtensionProblem, ExtensionProblemKind, InstallExtension, CallExtension, EnableExtension, TrustExtension, ExtensionCode, ExtUsage, SetExtValue, ExtDocContent, ExtDocChange, SetExtDocs, ExtDoc, ExtDocPage, ExtSearch, ExtHit, ExtStateEvent, ExtDocRef, ExtDocsEvent]
+    crate::typescript::decls![cfg; Extension, ExtensionProblem, ExtensionProblemKind, CallExtension, ExtensionSource, ExtensionUpdate, ExtensionOffer, UnusableExtension, ExtensionCatalog, ExtensionFrom, LookAtExtension, InstallExtensionOffer, InstallExtension, EnableExtension, TrustExtension, ExtensionCode, ExtUsage, SetExtValue, ExtDocContent, ExtDocChange, SetExtDocs, ExtDoc, ExtDocPage, ExtSearch, ExtHit, ExtStateEvent, ExtDocRef, ExtDocsEvent]
 }

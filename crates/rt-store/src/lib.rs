@@ -25,6 +25,7 @@ pub mod embeddings;
 pub mod endpoints;
 mod error;
 pub mod ext_storage;
+pub mod extension_sources;
 pub mod extensions;
 pub mod generations;
 pub mod groups;

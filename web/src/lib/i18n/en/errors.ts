@@ -65,6 +65,11 @@ const server = {
     busy: '{extension} is waiting for other extensions. Try again in a moment.',
     sentTwice: '{extension} already got this request, and its answer is not known. Reload to see whether it worked.',
   },
+  extensionDownload: {
+    default: 'Could not get the extension from {site}: {reason}.',
+    catalog: 'Could not load the extension catalog from {site}: {reason}. Try again later.',
+    hash: '{name} was not installed: the file at {site} is not the one that was reviewed for the catalog. Try again later.',
+  },
   extensionRefused: {
     default: '{extension} is not turned on for your account. Turn it on in Settings, Extensions.',
     notGranted: '{extension} does not have the permission {permission}, so this was refused.',

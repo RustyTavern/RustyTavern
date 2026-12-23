@@ -4,10 +4,10 @@ import { expect, test } from 'vitest';
 import { hostsOf, permissionText, readsContent } from './permissions';
 
 test('a part in the server reads more than the chat on screen, and says so', () => {
-  expect(permissionText('chat:read', { server: false })).toBe('Read the chat you have open');
-  expect(permissionText('chat:read', { server: true })).toContain('each one it runs for');
-  expect(permissionText('net:api.example.com', { server: true })).toBe('Send data to api.example.com and receive data from it');
-  expect(permissionText('constructor', { server: true })).toContain('constructor');
+  expect(permissionText('chat:read', [])).toBe('Read the chat you have open');
+  expect(permissionText('chat:read', ['server'])).toContain('each one it runs for');
+  expect(permissionText('net:api.example.com', ['server'])).toBe('Send data to api.example.com and receive data from it');
+  expect(permissionText('constructor', ['server'])).toContain('constructor');
 });
 
 test('hosts change what the sandbox promises', () => {

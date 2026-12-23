@@ -54,6 +54,10 @@ pub enum ErrorCode {
     /// The address did not resolve. `name`, `reason`; `variant`
     /// `no_address` when it resolved to nothing.
     EndpointUnresolved,
+    /// An extension could not be downloaded. `site`, `reason`; `variant`
+    /// `hash` with `name` when the file is not the reviewed one, `catalog`
+    /// when it was the catalog itself.
+    ExtensionDownload,
     /// An extension may not do this for this user. `extension`; `variant`
     /// `not_granted` with `permission`, `too_many_jobs` with `max`, or
     /// `safe_mode`.
@@ -125,6 +129,7 @@ impl ErrorCode {
         ErrorCode::EndpointInternal,
         ErrorCode::EndpointNotApproved,
         ErrorCode::EndpointUnresolved,
+        ErrorCode::ExtensionDownload,
         ErrorCode::ExtensionRefused,
         ErrorCode::ExtensionFailed,
         ErrorCode::HostNotAllowed,
@@ -172,6 +177,7 @@ impl ErrorCode {
             ErrorCode::EndpointInternal => "endpoint_internal",
             ErrorCode::EndpointNotApproved => "endpoint_not_approved",
             ErrorCode::EndpointUnresolved => "endpoint_unresolved",
+            ErrorCode::ExtensionDownload => "extension_download",
             ErrorCode::ExtensionRefused => "extension_refused",
             ErrorCode::ExtensionFailed => "extension_failed",
             ErrorCode::HostNotAllowed => "host_not_allowed",

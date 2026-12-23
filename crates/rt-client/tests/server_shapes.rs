@@ -661,9 +661,21 @@ fn extensions_parse() {
             detail: "x".into(),
             at: 5,
         }),
+        source: Some(rt_store::extension_sources::SourceView {
+            url: None,
+            checked_at: 5,
+            gone: false,
+            error: None,
+            update: Some(rt_store::extension_sources::UpdateView {
+                version: "1.1.0".into(),
+                adds: vec!["chat:read".into()],
+            }),
+        }),
     };
     let client: api::Extension = round_trip(&server);
     assert_eq!(client.missing, ["storage"]);
+    let update = client.source.unwrap().update.unwrap();
+    assert_eq!(update.adds, ["chat:read"]);
     assert_eq!((client.rev, client.user_rev), (3, 4));
     let problem = client.problem.unwrap();
     assert_eq!(problem.kind, api::ExtensionProblemKind::BadAnswer);

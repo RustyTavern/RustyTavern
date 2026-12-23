@@ -29,10 +29,10 @@ const ON_SERVER: Partial<Record<string, 'extensions.permission.chatReadServer' |
 
 const NET = 'net:';
 
-/** What a permission allows, in the user's words. A newer server's shows by its name. */
-export function permissionText(name: string, e: Pick<Extension, 'server'>): string {
+/** What a permission allows an extension that has all of `needs`, in the user's words. A newer server's shows by its name. */
+export function permissionText(name: string, needs: readonly string[]): string {
   if (name.startsWith(NET)) return t('extensions.permission.net', { host: name.slice(NET.length) });
-  const wider = e.server && Object.hasOwn(ON_SERVER, name) ? ON_SERVER[name] : undefined;
+  const wider = needs.includes('server') && Object.hasOwn(ON_SERVER, name) ? ON_SERVER[name] : undefined;
   if (wider) return t(wider);
   return Object.hasOwn(TEXT, name) ? t(TEXT[name as keyof typeof TEXT]) : t('extensions.permission.unknown', { name });
 }
@@ -42,3 +42,6 @@ export const hostsOf = (e: Pick<Extension, 'needs'>) => e.needs.filter((n) => n.
 
 /** Whether what it reads is the user's own writing, which it could then send to a host. */
 export const readsContent = (e: Pick<Extension, 'needs'>) => e.needs.includes('chat:read') || e.needs.includes('characters:read');
+
+/** Every permission this page has a text for. */
+export const KNOWN = Object.keys(TEXT);

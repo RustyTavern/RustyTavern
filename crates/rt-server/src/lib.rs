@@ -24,6 +24,7 @@ pub mod error;
 pub mod events;
 pub mod export;
 pub mod ext_calls;
+pub mod ext_catalog;
 pub mod ext_install;
 pub mod ext_server;
 pub mod extensions;
@@ -87,6 +88,8 @@ pub struct AppState {
     pub wasm: Option<std::sync::Arc<rt_ext::wasm::Runner>>,
     /// Wakes the workers that run waiting hooks.
     pub wasm_wake: std::sync::Arc<tokio::sync::Notify>,
+    /// The extension catalog (EXT-06).
+    pub catalog: std::sync::Arc<ext_catalog::Catalog>,
     /// Card sites (Botbooru, Chub, RisuRealm), shared so pacing is global.
     pub fetcher: std::sync::Arc<rt_library::Fetcher>,
     pub sites: std::sync::Arc<rt_library::sites::Sites>,
@@ -129,6 +132,7 @@ impl AppState {
             tokens: Default::default(),
             tools: std::sync::Arc::new(tools),
             mcp,
+            catalog: std::sync::Arc::new(ext_catalog::Catalog::from_env()),
             fetcher: Default::default(),
             sites: Default::default(),
             inbox_wake: Default::default(),
@@ -232,6 +236,7 @@ pub fn router(state: AppState) -> Router {
         .merge(events::routes())
         .merge(export::routes())
         .merge(ext_calls::routes())
+        .merge(ext_catalog::routes())
         .merge(ext_install::routes())
         .merge(ext_server::routes())
         .merge(extensions::routes())

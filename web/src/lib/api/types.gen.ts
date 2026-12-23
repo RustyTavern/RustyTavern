@@ -4,7 +4,7 @@
 
 export type Scope = string;
 
-export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "copy_code_invalid" | "copy_unreachable" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "extension_refused" | "extension_failed" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "mcp_failed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "storage_full" | "unavailable";
+export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "copy_code_invalid" | "copy_unreachable" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "extension_download" | "extension_refused" | "extension_failed" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "mcp_failed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "storage_full" | "unavailable";
 
 export type Outcome = "not_applied" | "may_have_run";
 
@@ -564,7 +564,12 @@ paused: boolean,
 /**
  * The last thing that went wrong in its server part for this user.
  */
-problem: ExtensionProblem | null, };
+problem: ExtensionProblem | null, 
+/**
+ * Where it was downloaded from, for admins; `None` for one installed
+ * from files.
+ */
+source: ExtensionSource | null, };
 
 export type ExtensionProblem = { kind: ExtensionProblemKind, 
 /**
@@ -579,6 +584,72 @@ detail: string, at: number, };
 
 export type ExtensionProblemKind = "timeout" | "memory" | "crashed" | "unusable" | "bad_answer" | "said" | "interrupted";
 
+export type CallExtension = { op_id: string, input: unknown, 
+/**
+ * The chat the call is about.
+ */
+chat_id?: number, };
+
+export type ExtensionSource = { 
+/**
+ * The address of its manifest; `None` for one from the catalog.
+ */
+url: string | null, checked_at: number, 
+/**
+ * The source does not have it any more.
+ */
+gone: boolean, 
+/**
+ * Why the last check failed.
+ */
+error: string | null, 
+/**
+ * The version waiting there.
+ */
+update: ExtensionUpdate | null, };
+
+export type ExtensionUpdate = { version: string, 
+/**
+ * What it needs that the installed version does not.
+ */
+adds: Array<string>, };
+
+export type ExtensionOffer = { id: string, name: string, version: string, description: string, author: string, full_access: boolean, needs: Array<string>, 
+/**
+ * Stands for all of this and the module; goes back when installing.
+ */
+pin: string, 
+/**
+ * The site its module comes from.
+ */
+site: string, 
+/**
+ * A web page about it.
+ */
+page: string | null, };
+
+export type UnusableExtension = { id: string, name: string, reason: string, };
+
+export type ExtensionCatalog = { 
+/**
+ * Whoever runs the server turned the catalog off.
+ */
+off: boolean, offers: Array<ExtensionOffer>, unusable: Array<UnusableExtension>, };
+
+export type ExtensionFrom = { "catalog": string } | { "url": string };
+
+export type LookAtExtension = { from: ExtensionFrom, };
+
+export type InstallExtensionOffer = { op_id: string, from: ExtensionFrom, 
+/**
+ * The pin of the offer that was on screen.
+ */
+pin: string, 
+/**
+ * The installed revision this replaces; 0 for a new extension.
+ */
+base_rev: number, };
+
 export type InstallExtension = { op_id: string, manifest: unknown, 
 /**
  * The text of the file `main` names; empty when it names none.
@@ -592,12 +663,6 @@ server?: string,
  * The installed revision this replaces; 0 for a new extension.
  */
 base_rev: number, };
-
-export type CallExtension = { op_id: string, input: unknown, 
-/**
- * The chat the call is about.
- */
-chat_id?: number, };
 
 export type EnableExtension = { op_id: string, enabled: boolean, 
 /**

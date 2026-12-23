@@ -45,9 +45,9 @@ pub fn routes() -> axum::Router<AppState> {
         .route("/api/extensions/{id}/module.js", get(module))
 }
 
-type CurrentUserExt = axum::Extension<CurrentUser>;
+pub(crate) type CurrentUserExt = axum::Extension<CurrentUser>;
 
-fn admin_only(user: &User) -> ApiResult<()> {
+pub(crate) fn admin_only(user: &User) -> ApiResult<()> {
     if user.role == Role::Admin {
         return Ok(());
     }
@@ -60,7 +60,7 @@ fn admin_only(user: &User) -> ApiResult<()> {
 }
 
 /// Runs a change that every user's clients hear about.
-async fn change<T, F>(
+pub(crate) async fn change<T, F>(
     state: &AppState,
     uid: i64,
     headers: &HeaderMap,
@@ -97,7 +97,18 @@ pub async fn list(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): CurrentUserExt,
 ) -> ApiResult<Json<Vec<ext::ExtensionView>>> {
-    Ok(Json(state.store.read(move |c| ext::all(c, user.id)).await?))
+    let mut all = state.store.read(move |c| ext::all(c, user.id)).await?;
+    for e in &mut all {
+        hide_source(&user, e);
+    }
+    Ok(Json(all))
+}
+
+/// Where it came from is for admins: an address can hold a key.
+fn hide_source(user: &User, e: &mut ext::ExtensionView) {
+    if user.role != Role::Admin {
+        e.source = None;
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -211,7 +222,8 @@ pub async fn set_enabled(
     let uid = user.id;
     let target = format!("extension/{id}/enabled");
     op(&state, uid, &headers, b.op_id, target, move |tx| {
-        let e = ext::set_enabled(tx, uid, &id, b.enabled, &b.granted, b.base_rev)?;
+        let mut e = ext::set_enabled(tx, uid, &id, b.enabled, &b.granted, b.base_rev)?;
+        hide_source(&user, &mut e);
         let rev = e.user_rev;
         Ok((e, Some(rev)))
     })
