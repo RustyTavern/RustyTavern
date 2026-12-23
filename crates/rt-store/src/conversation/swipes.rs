@@ -1,15 +1,70 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Alternate replies: reading, picking, adding and deleting them.
+//! Alternate replies: reading, picking, adding and removing them.
 
 use rusqlite::{Connection, params};
+use serde::Serialize;
 
 use super::messages::{Changed, changed, ensure_idle};
 use super::read::PartView;
+use super::removed_swipes::{PER_SWIPE, RemovedSwipe, keep_copy};
 use super::{check_text, message_row, part_kind, part_str};
 use crate::chats::Part;
 use crate::error::{Result, StoreError};
 use crate::sync;
+
+/// How much of each swipe's text the overview shows.
+pub(super) const PREVIEW_CHARS: i64 = 400;
+
+/// One swipe in a message's overview.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SwipeItem {
+    pub index: i64,
+    /// The start of its text.
+    pub preview: String,
+    /// The text goes on after the preview.
+    pub truncated: bool,
+    pub images: i64,
+}
+
+/// Every swipe of a message, and the removed ones that can come back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SwipeList {
+    pub rev: i64,
+    pub active: i64,
+    pub swipes: Vec<SwipeItem>,
+    pub removed: Vec<RemovedSwipe>,
+}
+
+/// The overview of a message's swipes, in order.
+pub fn swipes(conn: &Connection, user_id: i64, message_id: i64) -> Result<SwipeList> {
+    let row = message_row(conn, user_id, message_id)?;
+    let mut st = conn.prepare_cached(
+        "SELECT swipe_index, substr(text, 1, ?2), length(text) > ?2, images FROM (
+             SELECT swipe_index,
+                    coalesce(group_concat(content, '') FILTER (WHERE kind = 'text'), '') AS text,
+                    count(*) FILTER (WHERE kind = 'image') AS images
+             FROM (SELECT * FROM message_parts WHERE message_id = ?1 ORDER BY swipe_index, idx)
+             GROUP BY swipe_index)
+         ORDER BY swipe_index",
+    )?;
+    let swipes = st
+        .query_map(params![message_id, PREVIEW_CHARS], |r| {
+            Ok(SwipeItem {
+                index: r.get(0)?,
+                preview: r.get(1)?,
+                truncated: r.get(2)?,
+                images: r.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(SwipeList {
+        rev: row.rev,
+        active: row.active_swipe,
+        swipes,
+        removed: super::removed_swipes::list(conn, message_id)?,
+    })
+}
 
 /// Parts of one swipe of a message, for swipes other than the active one.
 pub fn swipe(
@@ -113,15 +168,24 @@ pub fn add_swipe(
     Ok((index, changed(conn, user_id, row.chat_id, message_id)?))
 }
 
-/// Removes one swipe. The last remaining swipe cannot be removed; delete
-/// the message instead.
+/// What a removal did: the message now, and the trash ids that
+/// [`restore_swipes`](super::restore_swipes) takes to undo it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Removed {
+    #[serde(flatten)]
+    pub changed: Changed,
+    pub removed: Vec<i64>,
+}
+
+/// Moves one swipe to the message's trash. The last remaining swipe cannot
+/// be removed; delete the message instead.
 pub fn delete_swipe(
     conn: &Connection,
     user_id: i64,
     message_id: i64,
     index: i64,
     base_rev: i64,
-) -> Result<Changed> {
+) -> Result<Removed> {
     let row = message_row(conn, user_id, message_id)?;
     ensure_idle(conn, message_id)?;
     sync::check_rev(&format!("Message {message_id}"), base_rev, row.rev, || None)?;
@@ -131,15 +195,15 @@ pub fn delete_swipe(
             "this is the only swipe; delete the message instead".into(),
         ));
     }
-    let removed = conn.execute(
+    if !indexes(conn, message_id)?.contains(&index) {
+        return Err(no_swipe(message_id, index));
+    }
+    let shown = row.active_swipe == index;
+    let removed = keep_copy(conn, message_id, index, shown)?;
+    conn.execute(
         "DELETE FROM message_parts WHERE message_id = ?1 AND swipe_index = ?2",
         params![message_id, index],
     )?;
-    if removed == 0 {
-        return Err(StoreError::NotFound(format!(
-            "Swipe {index} of message {message_id}"
-        )));
-    }
     // Shift later swipes down in two steps, since swipe_index is part of the
     // primary key.
     conn.execute(
@@ -156,7 +220,7 @@ pub fn delete_swipe(
     crate::message_versions::remove_swipe(conn, message_id, index)?;
     let active = if row.active_swipe > index {
         row.active_swipe - 1
-    } else if row.active_swipe == index {
+    } else if shown {
         index.min(count - 2)
     } else {
         row.active_swipe
@@ -165,6 +229,78 @@ pub fn delete_swipe(
         "UPDATE messages SET active_swipe = ?2, rev = rev + 1 WHERE id = ?1",
         params![message_id, active],
     )?;
-    crate::memory::mark_stale(conn, user_id, row.chat_id, &[message_id])?;
-    changed(conn, user_id, row.chat_id, message_id)
+    if shown {
+        crate::memory::mark_stale(conn, user_id, row.chat_id, &[message_id])?;
+    }
+    Ok(Removed {
+        changed: changed(conn, user_id, row.chat_id, message_id)?,
+        removed: vec![removed],
+    })
+}
+
+/// Keeps one swipe, shows it, and moves all the others to the message's
+/// trash.
+pub fn keep_swipe(
+    conn: &Connection,
+    user_id: i64,
+    message_id: i64,
+    index: i64,
+    base_rev: i64,
+) -> Result<Removed> {
+    let row = message_row(conn, user_id, message_id)?;
+    ensure_idle(conn, message_id)?;
+    sync::check_rev(&format!("Message {message_id}"), base_rev, row.rev, || None)?;
+    let all = indexes(conn, message_id)?;
+    if !all.contains(&index) {
+        return Err(no_swipe(message_id, index));
+    }
+    if all.len() <= 1 {
+        return Err(StoreError::Invalid(
+            "this is the only swipe; there is nothing to remove".into(),
+        ));
+    }
+    // Last one first, as if they were removed one by one from the end, so
+    // each recorded place is right for the swipes still there.
+    let mut removed = Vec::new();
+    for i in all.into_iter().rev().filter(|i| *i != index) {
+        removed.push(keep_copy(conn, message_id, i, i == row.active_swipe)?);
+    }
+    for table in PER_SWIPE {
+        conn.execute(
+            &format!("DELETE FROM {table} WHERE message_id = ?1 AND swipe_index <> ?2"),
+            params![message_id, index],
+        )?;
+        conn.execute(
+            &format!(
+                "UPDATE {table} SET swipe_index = 0 WHERE message_id = ?1 AND swipe_index <> 0"
+            ),
+            params![message_id],
+        )?;
+    }
+    conn.execute(
+        "UPDATE messages SET active_swipe = 0, rev = rev + 1 WHERE id = ?1",
+        params![message_id],
+    )?;
+    if index != row.active_swipe {
+        crate::memory::mark_stale(conn, user_id, row.chat_id, &[message_id])?;
+    }
+    Ok(Removed {
+        changed: changed(conn, user_id, row.chat_id, message_id)?,
+        removed,
+    })
+}
+
+/// The indexes a message's swipes really have. They run from 0 without
+/// gaps, but a removal must never skip one because that did not hold.
+fn indexes(conn: &Connection, message_id: i64) -> Result<Vec<i64>> {
+    let mut st = conn.prepare_cached(
+        "SELECT DISTINCT swipe_index FROM message_parts WHERE message_id = ?1
+         ORDER BY swipe_index",
+    )?;
+    let rows = st.query_map(params![message_id], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn no_swipe(message_id: i64, index: i64) -> StoreError {
+    StoreError::NotFound(format!("Swipe {index} of message {message_id}"))
 }

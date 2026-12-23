@@ -141,7 +141,7 @@ config.toml
 - `ops` (op_id, device_id, chat_id, applied_rev) for idempotent replays
 - `outbox` (seq, kind, target, payload) for the JSONL destination and other mirrors
 
-Swipes are parts on the same message; branching uses `parent_id`, so "branch from here" is a new child, not a file copy.
+Swipes are parts on the same message; a removed one moves whole to `removed_swipes` and can be restored until the trash retention ends; branching uses `parent_id`, so "branch from here" is a new child, not a file copy.
 
 ### 4.5 Write path
 

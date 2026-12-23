@@ -151,6 +151,8 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
                      WHERE id = ?1",
                     params![id, index],
                 )?;
+                // An earlier reply may be in the chat summary's range.
+                crate::memory::mark_stale(conn, user_id, e.chat_id, &[id])?;
                 message_changed(conn, user_id, e.chat_id, id)?;
                 (Some(id), Some(index), String::new())
             } else {

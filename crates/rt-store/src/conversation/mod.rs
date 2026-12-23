@@ -13,6 +13,7 @@ mod create;
 mod list;
 mod messages;
 mod read;
+pub(crate) mod removed_swipes;
 mod swipes;
 mod tree;
 
@@ -34,7 +35,10 @@ pub(crate) use read::view_one;
 pub use read::{
     ChatView, MemberView, MessageView, PartView, TreeNode, chat, members, message, tree,
 };
-pub use swipes::{add_swipe, delete_swipe, select_swipe, swipe};
+pub use removed_swipes::{RemovedSwipe, restore_swipes};
+pub use swipes::{
+    Removed, SwipeItem, SwipeList, add_swipe, delete_swipe, keep_swipe, select_swipe, swipe, swipes,
+};
 pub(crate) use tree::{Tree, live_parent_of, walk_up};
 
 /// Most messages returned in one page of a chat.

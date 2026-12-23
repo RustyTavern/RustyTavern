@@ -112,8 +112,10 @@
     chat.genError = null;
     chat.failedGen = null;
     lastAsk = { kind, target, prompt };
+    // Writing an earlier reply again happens where the user is reading.
+    const earlier = kind === 'swipe' && target !== undefined && target !== lastId;
     await queue.generate(chat.id, kind, target, prompt, connectionId);
-    if (kind !== 'impersonate') list?.scrollToBottom();
+    if (kind !== 'impersonate' && !earlier) list?.scrollToBottom();
   }
 
   async function ask(kind: Kind, target?: number, prompt?: string, connectionId?: number) {
