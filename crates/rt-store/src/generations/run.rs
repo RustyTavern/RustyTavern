@@ -7,7 +7,8 @@ use serde_json::json;
 
 use super::summary::{Draft, auto_save, catch_up_from, next_chunk, reopen_chunk, save_auto_draft};
 use super::{
-    AutoFinish, GenKind, GenView, emit, load, message_changed, set_message_status, write_text,
+    AutoFinish, GenKind, GenView, Progress, emit, load, message_changed, set_message_status,
+    write_text, write_thinking,
 };
 use crate::conversation::{self as conv, Tree};
 use crate::error::Result;
@@ -46,10 +47,67 @@ pub fn flush(conn: &Connection, id: i64, output: &str) -> Result<()> {
             "chat_id": g.chat_id,
             "message_id": g.message_id,
             "swipe_index": g.swipe_index,
+            "kind": "text",
             "offset": g.prefix.len() + output.len() - delta.len(),
             "text": delta,
         }),
     )?;
+    Ok(())
+}
+
+/// The thinking kept with a job's swipe. A continued reply can have some
+/// from before.
+pub fn stored_thinking(conn: &Connection, g: &GenView) -> Result<String> {
+    match (g.message_id, g.swipe_index) {
+        (Some(m), Some(s)) => crate::message_versions::current(conn, m, s, "reasoning"),
+        _ => Ok(String::new()),
+    }
+}
+
+/// Saves the model's thinking so far with the reply it belongs to, like
+/// [`flush`]. `thinking` is all of the swipe's thinking, and only grows.
+/// Jobs that write no message keep none.
+pub fn flush_thinking(conn: &Connection, id: i64, thinking: &str) -> Result<()> {
+    let g = load(conn, id)?;
+    let (Some(m), Some(s), "running") = (g.message_id, g.swipe_index, g.status.as_str()) else {
+        return Ok(());
+    };
+    let old = stored_thinking(conn, &g)?;
+    let Some(delta) = thinking.strip_prefix(&old).filter(|d| !d.is_empty()) else {
+        return Ok(());
+    };
+    write_thinking(conn, m, s, thinking)?;
+    conn.execute(
+        "UPDATE generations SET rev = rev + 1 WHERE id = ?1",
+        params![id],
+    )?;
+    sync::emit(
+        conn,
+        g.user_id,
+        "generation_text",
+        &format!("generation/{id}"),
+        Some(g.rev + 1),
+        &json!({
+            "id": id,
+            "chat_id": g.chat_id,
+            "message_id": m,
+            "swipe_index": s,
+            "kind": "reasoning",
+            "offset": old.len(),
+            "text": delta,
+        }),
+    )?;
+    Ok(())
+}
+
+/// Tells readers where a running job stands at the service that will write
+/// it. Only the event is kept; see [`GenView::progress`].
+pub fn report_progress(conn: &Connection, id: i64, p: Progress) -> Result<()> {
+    let mut g = load(conn, id)?;
+    if g.status == "running" {
+        g.progress = Some(p);
+        emit(conn, &g, json!({ "op": "progress" }))?;
+    }
     Ok(())
 }
 

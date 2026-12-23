@@ -103,7 +103,13 @@ test('the AI Horde: a wrong key is explained, a reply arrives, and Stop cancels 
   expect(horde.requests).toHaveLength(1);
   expect(horde.aborted).toHaveLength(0);
 
+  // While it waits there, the chat says how many are ahead, also after a reload.
+  horde.setPolls(30);
   await send(page, 'Seed 001', 'And again?');
+  const place = page.getByText(/^\d+ requests are ahead of this one at the service\.$/);
+  await expect(place).toBeVisible({ timeout: 15_000 });
+  await page.reload();
+  await expect(place).toBeVisible();
   await expect.poll(() => horde.requests.length).toBe(2);
   await page.getByRole('button', { name: /^Stop/ }).first().click();
   await expect.poll(() => horde.aborted).toEqual(['job-2']);

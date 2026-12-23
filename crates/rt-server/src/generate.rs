@@ -214,6 +214,7 @@ pub async fn preview(
                 draft: None,
                 auto_finish: None,
                 catch_up: None,
+                progress: None,
                 user_id: uid,
             })
         })
@@ -345,9 +346,11 @@ pub async fn queue(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
 ) -> ApiResult<Json<Vec<GenView>>> {
-    Ok(Json(
-        state.store.read(move |c| gens::active(c, user.id)).await?,
-    ))
+    let mut jobs = state.store.read(move |c| gens::active(c, user.id)).await?;
+    for g in &mut jobs {
+        g.progress = state.engine.progress(g.id);
+    }
+    Ok(Json(jobs))
 }
 
 /// `GET /api/generations/{id}`: includes the text so far, which is how an
@@ -357,9 +360,11 @@ pub async fn get_one(
     axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<GenView>> {
-    Ok(Json(
-        state.store.read(move |c| gens::get(c, user.id, id)).await?,
-    ))
+    let mut g = state.store.read(move |c| gens::get(c, user.id, id)).await?;
+    if g.is_active() {
+        g.progress = state.engine.progress(id);
+    }
+    Ok(Json(g))
 }
 
 #[derive(Debug, Deserialize)]

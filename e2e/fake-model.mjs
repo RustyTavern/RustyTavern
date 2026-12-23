@@ -39,6 +39,8 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
  * @property {string} [reply] Text streamed back, one word at a time.
  * @property {number} [delayMs] Wait before each token.
  * @property {number} [polls] AI Horde: status requests until the reply is done.
+ * @property {string} [thinking] OpenAI: thinking streamed before the reply,
+ *   as `reasoning_content`.
  * @property {boolean} [vision] Says the model can see images (a KoboldCpp
  *   vision projector, or `image` in the OpenAI model's input modalities).
  *
@@ -50,6 +52,7 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
  *   Horde requests that were cancelled.
  * @property {(reply: string) => void} setReply
  * @property {(ms: number) => void} setDelay
+ * @property {(polls: number) => void} setPolls
  * @property {() => Promise<void>} close
  */
 
@@ -88,6 +91,8 @@ export async function startFakeModel(options = {}) {
   const kind = options.kind ?? 'kobold';
   let reply = options.reply ?? DEFAULT_REPLY;
   let delayMs = options.delayMs ?? 5;
+  let polls = options.polls ?? 3;
+  const thinking = tokens(options.thinking ?? '').map((t) => ({ reasoning_content: t }));
   const requests = [];
   const aborted = [];
   const vision = options.vision ?? false;
@@ -175,8 +180,10 @@ export async function startFakeModel(options = {}) {
       await stream(
         req,
         res,
-        (t) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: t } }] })}\n\n`,
+        (t) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: t }] })}\n\n`,
         'data: [DONE]\n\n',
+        undefined,
+        [...thinking, ...tokens(reply).map((t) => ({ content: t }))],
       );
     },
   };
@@ -202,7 +209,7 @@ export async function startFakeModel(options = {}) {
       return json(res, { done: false, generations: [] });
     }
     asked.set(id, asked.get(id) + 1);
-    const left = Math.max(0, (options.polls ?? 3) - asked.get(id));
+    const left = Math.max(0, polls - asked.get(id));
     const generations = left ? [] : [{ text: reply, state: 'ok', model: 'koboldcpp/Fake-7B', gen_metadata: [] }];
     return json(res, { done: !left, faulted: false, is_possible: true, queue_position: left, wait_time: left * 2, generations });
   }
@@ -237,6 +244,7 @@ export async function startFakeModel(options = {}) {
     aborted,
     setReply: (r) => (reply = r),
     setDelay: (ms) => (delayMs = ms),
+    setPolls: (n) => (polls = n),
     close: () =>
       new Promise((resolve) => {
         server.closeAllConnections();

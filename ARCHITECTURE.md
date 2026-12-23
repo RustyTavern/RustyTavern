@@ -155,7 +155,7 @@ ST today (confirmed in the source): the browser posts to `/api/backends/*/genera
 
 1. Client sends `POST /api/chats/{id}/generate {op_id, kind: new|swipe|continue|impersonate, speaker?, base_rev}`. The `op_id` makes retries attach to the same job.
 2. Server creates the message row (`status=queued`) and a `generations` row **before** anything else, bumps `chat.rev`, then puts the job in the queue for that connection.
-3. When the job starts, the server builds the prompt and calls the backend. Tokens are flushed to the message row every 250 ms or 2 KB.
+3. When the job starts, the server builds the prompt and calls the backend. Tokens are flushed to the message row every 250 ms or 2 KB. The model's thinking is saved the same way, in a part of its own before the text, and never goes back into a prompt. A place in a service's own queue (AI Horde) is only an event: the engine keeps it in memory while the job runs.
 4. Every connected device and tab gets the stream over SSE: `GET /api/chats/{id}/events?since_rev=N&offset=M`, resuming from its last offset after a reconnect. Readers leaving never cancel the job.
 5. On finish: `status=complete`, final text, token counts, timings. On error: `status=error`, partial text kept.
 6. Cancel is an explicit `POST /api/generations/{id}/cancel`.

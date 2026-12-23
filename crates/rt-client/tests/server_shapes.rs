@@ -176,12 +176,17 @@ fn generation_view_parses() {
             finish: "sentence".into(),
         }),
         catch_up: None,
+        progress: Some(rt_store::generations::Progress {
+            queue_position: 3,
+            wait_seconds: 40,
+        }),
         user_id: 1,
     };
     let c: api::Generation = round_trip(&g);
     assert_eq!(c.status, api::GenerationStatus::Running);
     assert_eq!(c.kind, api::GenerateKind::Swipe);
     assert_eq!(c.auto_finish.map(|a| a.finish), Some("sentence".into()));
+    assert_eq!(c.progress.map(|p| p.queue_position), Some(3));
     let s = GenView {
         kind: GenKind::Summary,
         message_id: None,

@@ -92,6 +92,19 @@ pub struct Generation {
     pub auto_finish: Option<AutoFinish>,
     /// Catch-up jobs: how far the chunked run has come.
     pub catch_up: Option<SummaryCatchUp>,
+    /// Where a running job stands at a service that queues it (the AI
+    /// Horde), once the service has said so.
+    #[serde(default)]
+    pub progress: Option<ServiceProgress>,
+}
+
+/// A running job's place at a service that writes it later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ServiceProgress {
+    /// Requests ahead of this one; 0 once it is being written.
+    pub queue_position: u32,
+    /// The service's estimate of the seconds left; 0 when it has none.
+    pub wait_seconds: u32,
 }
 
 /// The short continuation that finished a cut-off reply.
@@ -134,6 +147,8 @@ pub enum GenerationOp {
     Finished,
     Moved,
     Interrupted,
+    /// The service that writes the reply said where it stands.
+    Progress,
     /// A summary draft was edited, accepted or discarded.
     Draft,
 }
@@ -146,14 +161,17 @@ pub struct GenerationEvent {
 }
 
 /// Payload of a `generation_text` sync event: text appended to the swipe
-/// being written. `offset` is the swipe's length in UTF-8 bytes before this
-/// text, so a client that missed a piece notices and refetches.
+/// being written. `kind` is `text` for the reply and `reasoning` for the
+/// model's thinking. `offset` is the length of that kind's text in UTF-8
+/// bytes before this piece, so a client that missed one notices and
+/// refetches.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct GenerationText {
     pub id: i64,
     pub chat_id: i64,
     pub message_id: Option<i64>,
     pub swipe_index: Option<i64>,
+    pub kind: super::chats::PartKind,
     pub offset: i64,
     pub text: String,
 }
@@ -406,5 +424,5 @@ pub struct RestoreMessageVersion {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; GenerateKind, GenerateRequest, GenerationStatus, Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration, MoveGeneration, PreviewRequest, Segment, PromptMessage, PromptRole, PromptPreview, LeftOut, LoreWhy, LoreUse, MessageLore, MessageVersion, VersionKind, MessageVersions, RestoreMessageVersion, SegmentChange, SegmentDiff, SentSummary, SentRequest, DraftStatus, SummaryCatchUp, AutoFinish]
+    crate::typescript::decls![cfg; GenerateKind, GenerateRequest, GenerationStatus, Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration, MoveGeneration, PreviewRequest, Segment, PromptMessage, PromptRole, PromptPreview, LeftOut, LoreWhy, LoreUse, MessageLore, MessageVersion, VersionKind, MessageVersions, RestoreMessageVersion, SegmentChange, SegmentDiff, SentSummary, SentRequest, DraftStatus, SummaryCatchUp, AutoFinish, ServiceProgress]
 }

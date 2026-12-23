@@ -5,7 +5,8 @@
 // part of the queue and turns those events into what the chat shows.
 
 import { http, newOpId } from '../api/http';
-import type { GenerateKind, GenerateRequest, Generation, GenerationEvent } from '../api/types';
+import type { GenerateKind, GenerateRequest, Generation, GenerationEvent, ServiceProgress } from '../api/types';
+import { t } from '../i18n/index.svelte';
 import { tabOverrides } from '../settings/tabOverrides.svelte';
 
 function active(g: Generation): boolean {
@@ -15,6 +16,16 @@ function active(g: Generation): boolean {
 function order(a: Generation, b: Generation): number {
   if ((a.status === 'running') !== (b.status === 'running')) return a.status === 'running' ? -1 : 1;
   return b.priority - a.priority || a.position - b.position;
+}
+
+/** Where a job stands at a service that writes it later: its place there and
+ *  the time left. The time is null when the service gave no estimate. */
+export function progressText(p: ServiceProgress): { place: string; time: string | null } {
+  const minutes = Math.ceil(p.wait_seconds / 60);
+  return {
+    place: p.queue_position > 0 ? t('chat.progress.ahead', { count: p.queue_position }) : t('chat.progress.writing'),
+    time: minutes === 0 ? null : minutes === 1 ? t('chat.progress.soon') : t('chat.progress.left', { count: minutes }),
+  };
 }
 
 export class GenQueue {
