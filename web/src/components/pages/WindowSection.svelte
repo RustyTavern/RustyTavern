@@ -84,9 +84,9 @@
 
 <style>
   section { display: grid; gap: 6px; }
-  h2 { margin: 0 0 6px; font-size: 15px; }
+  h2 { margin: 0 0 6px; font-size: var(--text-base); }
   p { margin: 0; }
   .opt { display: flex; gap: 8px; align-items: center; min-height: 32px; }
-  .small { font-size: 12px; }
-  .error { color: var(--danger, #e66); }
+  .small { font-size: var(--text-sm); }
+  .error { color: var(--danger); }
 </style>
