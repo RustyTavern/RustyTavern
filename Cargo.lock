@@ -4179,6 +4179,7 @@ name = "rt-client"
 version = "0.2.0"
 dependencies = [
  "rt-core",
+ "rt-ext",
  "rt-gen",
  "rt-prompt",
  "rt-store",
@@ -4254,6 +4255,18 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "rt-ext"
+version = "0.2.0"
+dependencies = [
+ "rt-core",
+ "rt-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -4352,6 +4365,7 @@ dependencies = [
  "rt-desktop",
  "rt-embed",
  "rt-engine",
+ "rt-ext",
  "rt-gen",
  "rt-interop",
  "rt-library",

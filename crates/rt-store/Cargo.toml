@@ -20,6 +20,7 @@ tracing.workspace = true
 zstd.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["time"] }
 tempfile.workspace = true
 
 [lints]

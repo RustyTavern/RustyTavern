@@ -112,6 +112,7 @@ The server embeds `web/dist`, so build the web client first. Required checks: `f
 | SQLite schema, migrations, writer, blobs | `crates/rt-store` |
 | Prompt building, no I/O | `crates/rt-prompt` |
 | Generation queue, running a job, prompt parts, no HTTP | `crates/rt-engine` |
+| Extension storage, no HTTP | `crates/rt-ext` |
 | Model backends, `FakeKobold` for tests | `crates/rt-gen` |
 | SillyTavern import and export | `crates/rt-interop` (test fixtures in `tests/`) |
 | Card sources (Chub, Botbooru) | `crates/rt-library` |
@@ -124,6 +125,7 @@ The server embeds `web/dist`, so build the web client first. Required checks: `f
 | Setup, scratch data, seeding, headless server | `docs/development.md` |
 | Design decisions and reasons | `ARCHITECTURE.md` (sections: 4 storage, 5 generation, 6 sync, 9 tags, 11 library, 12 perf, 16 layout, 18 decided) |
 | Shared shapes (jobs, prompt parts, tools, message row) and which issue owns which files | `docs/core-interfaces.md` |
+| Extension storage: API, limits, trash | `docs/extension-storage.md` |
 | Feature list and priorities | `FEATURES.md` |
 | UI strings and the i18n ratchet | `docs/i18n.md` |
 | What SillyTavern data carries over | `docs/interop.md` |

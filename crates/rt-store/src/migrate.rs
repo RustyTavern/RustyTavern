@@ -341,4 +341,46 @@ mod tests {
             .unwrap();
         assert_eq!(c_exists, 0, "a failed migration must roll back completely");
     }
+
+    /// Migration 45 replaced the table extension state was in.
+    #[test]
+    fn extension_state_moves_into_spaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let backups = dir.path().join("b");
+        let mut conn = Connection::open(dir.path().join("t.db")).unwrap();
+        let at = MIGRATIONS
+            .iter()
+            .position(|m| m.name == "extension_storage")
+            .unwrap();
+        run_list(&mut conn, &backups, &MIGRATIONS[..at]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, handle, role, created_at)
+             VALUES (7, 'alice', 'user', 1), (8, 'bob', 'user', 1);
+             INSERT INTO ext_state (user_id, extension, key, value, rev, updated_at, expires_at)
+             VALUES (7, 'memory', 'a', '1', 3, 10, NULL),
+                    (7, 'memory', 'b', '\"é\"', 9, 11, 4102444800),
+                    (7, 'dice', 'a', '2', 1, 12, NULL),
+                    (8, 'memory', 'a', '4', 2, 13, NULL);",
+        )
+        .unwrap();
+        run_list(&mut conn, &backups, MIGRATIONS).unwrap();
+
+        let space = crate::ext_storage::live(&conn, 7, "memory")
+            .unwrap()
+            .unwrap();
+        let values = crate::ext_storage::values(&conn, &space, "").unwrap();
+        assert_eq!(values.len(), 2);
+        assert_eq!((&values["a"].value, values["a"].rev), (&1.into(), 3));
+        assert_eq!((&values["b"].value, values["b"].rev), (&"é".into(), 9));
+        let usage = crate::ext_storage::usage(&conn, &space).unwrap();
+        assert_eq!(usage.rev, 9);
+        assert_eq!(usage.bytes, (1 + 1 + 100) + (1 + 4 + 100));
+        let bob = crate::ext_storage::live(&conn, 8, "memory")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            crate::ext_storage::values(&conn, &bob, "").unwrap().len(),
+            1
+        );
+    }
 }
