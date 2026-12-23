@@ -32,7 +32,8 @@ import { isReply, queue } from './chat/generation.svelte';
 import { unread } from './chat/unread.svelte';
 import { library, type TagRuleEvent } from './library/library.svelte';
 import { EventClient, type ConnState } from './sync/events';
-import { outbox } from './sync/outbox';
+import { messageChat, outbox } from './sync/outbox';
+import { unsent } from './chat/unsent.svelte';
 import { BannerTimer } from './sync/banner';
 import type { OutsideMode } from './ui/modal.svelte';
 import { outsideMode } from './ui/modal.svelte';
@@ -102,6 +103,8 @@ class App {
   userSettings = $state<Record<string, Entry>>({});
   toasts = $state<{ id: number; text: string; kind: 'info' | 'error'; action?: { label: string; run: () => void } }[]>([]);
   pendingOps = $state(0);
+  /** The list of messages not on the server yet is open. */
+  unsentOpen = $state(false);
   /** Set when the page shows a single chat in browser-tab mode. */
   soloTarget = $state<TabTarget | null>(null);
   /** The page in the side pane next to `soloTarget` in browser-tab mode. */
@@ -151,15 +154,29 @@ class App {
     return { main: tabs.activeTarget(this.tabSet), side: this.wide ? tabs.sideTarget(this.tabSet) : undefined };
   }
 
-  async start(): Promise<void> {
-    setDevice(deviceId());
+  private listening = false;
+
+  /** Once per page: `start` runs again after every failed try. */
+  private listen(): void {
+    if (this.listening) return;
+    this.listening = true;
     onAuthRequired(() => {
       if (this.phase === 'ready') this.phase = 'login';
     });
-    outbox.onChange(() => (this.pendingOps = outbox.queue.length));
+    outbox.onChange(() => (this.pendingOps = outbox.length));
     outbox.onSettled((s) => {
-      if (s.disposition.kind === 'refused' && s.error) this.toast(s.error.message, 'error');
+      if (s.disposition.kind === 'done' || !s.error) return;
+      if (messageChat(s.op) !== null || s.op.otherwise) {
+        // The chat may not be open, or not exist any more, so the way to the kept text comes along.
+        this.toast(t('chat.unsent.refusedToast'), 'error', { label: t('chat.unsent.show'), run: () => (this.unsentOpen = true) });
+      } else if (s.disposition.kind === 'refused') this.toast(s.error.message, 'error');
     });
+    unsent.start((e) => this.toast(errText(e), 'error'));
+  }
+
+  async start(): Promise<void> {
+    setDevice(deviceId());
+    this.listen();
     if (await this.claimPairing()) return;
     try {
       this.me = await http.get<Me>('/api/auth/me', { quietAuth: true });
@@ -171,8 +188,9 @@ class App {
         this.phase = 'login';
         return;
       }
+      // A proxy in front of a stopped server answers with its own error.
       this.phase = 'offline';
-      if (e instanceof NetworkError) setTimeout(() => void this.start(), 3000);
+      setTimeout(() => void this.start(), 3000);
       return;
     }
     // Already signed in here, so there is no login screen to show the reason on.
@@ -215,6 +233,7 @@ class App {
   async login(handle: string, password: string): Promise<void> {
     this.me = await http.post<Me>('/api/auth/login', { handle, password }, { quietAuth: true });
     this.loginNote = '';
+    await outbox.setUser(this.me.id);
     if (this.events) {
       this.events.reconnect();
       outbox.wake();
@@ -232,6 +251,7 @@ class App {
 
   /** Shell first, data after (UI-13): the frame is already on screen. */
   private async enter(): Promise<void> {
+    if (this.me) await outbox.setUser(this.me.id);
     // The seq is read before any data, so nothing changed between the two
     // is missed: the stream starts from it.
     const since = await EventClient.latest().catch(() => 0);

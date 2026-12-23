@@ -42,6 +42,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] Imported chats open at the last page with swipes and branches intact; a 5,000-message chat opens without loading it all.
 - [ ] With KoboldCpp or Ollama: a reply streams, and it still completes and is saved when the phone drops off the network mid-reply.
 - [ ] Three chats queued on one backend run in order; cancel stops the backend itself.
+- [ ] On the phone, in airplane mode: send two messages, close the browser, open it again and turn the network back on. Both arrive once, in order, with one reply. Repeat on a weak connection (lift, train).
 - [ ] An edit from a stale phone or tab gets the conflict choice and never overwrites newer text.
 - [ ] Image attachments (#114): KoboldCpp with Gemma 3 4B and its mmproj, Check again on the connection (it then says "sees images"), attach a photo, and the reply describes it. The same with no mmproj says the model cannot see images.
 - [ ] On the phone, the attach button offers the camera and a photo taken there arrives in the chat.

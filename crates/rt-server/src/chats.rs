@@ -102,6 +102,26 @@ where
     T: Serialize + Send + 'static,
     F: FnOnce(&Transaction<'_>) -> rt_store::Result<(T, Option<i64>)> + Send + 'static,
 {
+    Ok(Json(
+        op_outcome(state, user_id, headers, op_id, target, apply)
+            .await?
+            .value,
+    ))
+}
+
+/// [`op`], for a caller that needs to know whether this was a retry.
+async fn op_outcome<T, F>(
+    state: &AppState,
+    user_id: i64,
+    headers: &HeaderMap,
+    op_id: String,
+    target: String,
+    apply: F,
+) -> ApiResult<sync::Outcome>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(&Transaction<'_>) -> rt_store::Result<(T, Option<i64>)> + Send + 'static,
+{
     let device = device(headers);
     let outcome = state
         .store
@@ -114,7 +134,7 @@ where
     if !outcome.replayed {
         state.events.notify(user_id);
     }
-    Ok(Json(outcome.value))
+    Ok(outcome)
 }
 
 #[derive(Debug, Deserialize)]
@@ -350,7 +370,7 @@ pub async fn send(
             skipped = out.skipped;
         }
     }
-    let mut res = op(
+    let mut res = op_outcome(
         &state,
         uid,
         &headers,
@@ -411,11 +431,18 @@ pub async fn send(
     // Scripts that were stopped are named in the reply, so the client can
     // say why the text was not changed.
     if !skipped.is_empty()
-        && let Some(o) = res.0.as_object_mut()
+        && let Some(o) = res.value.as_object_mut()
     {
         o.insert("regex_skipped".into(), serde_json::json!(skipped));
     }
-    Ok(res)
+    // The message was stored by an earlier try, maybe with other text: a
+    // client that changed a waiting message in between has to edit it now.
+    if res.replayed
+        && let Some(o) = res.value.as_object_mut()
+    {
+        o.insert("replayed".into(), json!(true));
+    }
+    Ok(Json(res.value))
 }
 
 #[derive(Debug, Deserialize)]

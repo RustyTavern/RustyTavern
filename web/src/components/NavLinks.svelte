@@ -9,10 +9,11 @@
   interface Props {
     queued: number;
     unsent: number;
+    onunsent: () => void;
     onpage: (page: NavPage) => void;
     onsearch: () => void;
   }
-  let { queued, unsent, onpage, onsearch }: Props = $props();
+  let { queued, unsent, onunsent, onpage, onsearch }: Props = $props();
 </script>
 
 <nav class="side-foot" aria-label={t('shell.nav.label')}>
@@ -24,7 +25,7 @@
   {#if queued}
     <IconButton icon="queue" label={t('shell.nav.queue', { count: queued })} hint={t('shell.nav.queueHint')} onclick={() => onpage('queue')}>{queued}</IconButton>
   {/if}
-  {#if unsent > 0}<span class="pending" title={t('shell.nav.unsentHint')}>{t('shell.nav.unsent', { count: unsent })}</span>{/if}
+  {#if unsent > 0}<button class="pending" title={t('shell.nav.unsentHint')} onclick={onunsent}>{t('shell.nav.unsent', { count: unsent })}</button>{/if}
 </nav>
 
 <style>
