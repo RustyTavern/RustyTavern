@@ -11,10 +11,14 @@ import { ROWS, type Batch, rows } from './rows.svelte';
 const msg = (id: number, more: Partial<Message> = {}) => ({ id, chat_id: 1, status: 'complete', ...more }) as Message;
 const text = (t: string) => ({ view: 1, nodes: [{ type: 'text' as const, text: t }] });
 
+/** How long the page takes to draw a frame. */
+let frameMs = 16;
 let sent: { extension: string; mount: number[]; update: number[]; unmount: number[] }[] = [];
 
 beforeEach(() => {
   vi.useFakeTimers();
+  frameMs = 16;
+  vi.stubGlobal('requestAnimationFrame', (fn: () => void) => setTimeout(fn, frameMs));
   sent = [];
   rows.send = (extension: string, b: Batch) => sent.push({ extension, mount: b.mount.map((s) => s.id), update: b.update.map((s) => s.id), unmount: b.unmount });
 });
@@ -24,7 +28,7 @@ afterEach(() => {
   if (vi.isFakeTimers()) vi.runAllTimers();
   vi.useRealTimers();
 });
-const settle = () => vi.advanceTimersByTime(ROWS.settleMs);
+const settle = () => vi.advanceTimersByTime(Math.max(ROWS.settleMs, ROWS.settleFrames * frameMs) + frameMs);
 
 test('a row is mounted, updated and unmounted once each, and rows passed in a scroll never are', () => {
   const stays = rows.open('a', 'r', msg(1));
@@ -48,10 +52,12 @@ test('a row is mounted, updated and unmounted once each, and rows passed in a sc
   ]);
 });
 
-test('a fast scroll mounts only where it stops', () => {
+// 150 ms a frame: a slow phone, where a row that passes stays for longer than `settleMs`.
+test.each([16, 150])('a fast scroll mounts only where it stops, at %i ms a frame', (ms) => {
+  frameMs = ms;
   let last = rows.open('a', 'r', msg(1));
   for (let i = 2; i < 100; i++) {
-    vi.advanceTimersByTime(16);
+    vi.advanceTimersByTime(2 * ms);
     const next = rows.open('a', 'r', msg(i));
     rows.close(last);
     last = next;
