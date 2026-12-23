@@ -5,6 +5,7 @@
 
 import { expect, test } from '@playwright/test';
 import { opId } from '../lib/api.ts';
+import { enable, extension, install } from '../lib/extensions.ts';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
 
@@ -12,6 +13,8 @@ let env: Env;
 
 test.beforeAll(async () => {
   env = await seededServer('extension-data', { cards: 1, chats: 1, quickReplies: false });
+  await install(env.api, extension('memory', 'export default () => {};', { permissions: ['storage'] }));
+  await enable(env.api, 'memory');
 });
 
 test.afterAll(async () => {

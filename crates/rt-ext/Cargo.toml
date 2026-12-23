@@ -1,6 +1,6 @@
 [package]
 name = "rt-ext"
-description = "Extensions: the storage each one gets, and the tools a model can call. No HTTP."
+description = "Extensions: manifests, permissions, the storage each one gets, and the tools a model can call. No HTTP."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,6 +13,7 @@ futures-util.workspace = true
 rt-core.workspace = true
 rt-gen.workspace = true
 rt-store.workspace = true
+semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

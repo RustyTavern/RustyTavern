@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// What running extensions added to the app: panels, message actions and
+// slash commands. Small on purpose, because the chat reads it on every
+// start; the host that fills it loads only when an extension is on.
+
+import type { IconName } from '../../components/ui/Icon.svelte';
+import type { CommandSpec } from '../chat/commands';
+import type { Node } from './validate';
+
+export interface Owner {
+  /** The extension's id. */
+  extension: string;
+  /** Its name, for people. */
+  by: string;
+}
+
+export interface Panel extends Owner {
+  id: string;
+  title: string;
+  /** Which render this is; goes back with every press. */
+  view: number;
+  nodes: Node[];
+}
+
+export interface Action extends Owner {
+  id: string;
+  label: string;
+  icon: IconName;
+}
+
+export interface Command extends Owner, CommandSpec {}
+
+/** `reload`: a full access extension that was turned off or updated still runs until the page is loaded again. */
+export type Status = { state: 'starting' | 'running' | 'reload' } | { state: 'stopped'; why: string };
+
+type Run = (extension: string, target: string, data: Record<string, unknown>) => Promise<void>;
+
+class Registry {
+  panels = $state.raw<Panel[]>([]);
+  actions = $state.raw<Action[]>([]);
+  commands = $state.raw<Command[]>([]);
+  status = $state.raw<Record<string, Status>>({});
+  /** Hands a press to the extension; rejects with its error. Set by the host. */
+  run: Run = () => Promise.resolve();
+  /** Starts an extension that stopped. Set by the host. */
+  restart: (id: string) => void = () => undefined;
+
+  panel(extension: string, id: string): Panel | undefined {
+    return this.panels.find((p) => p.extension === extension && p.id === id);
+  }
+
+  setStatus(id: string, s: Status | null): void {
+    const { [id]: _, ...rest } = this.status;
+    this.status = s ? { ...rest, [id]: s } : rest;
+  }
+
+  /** Forgets everything an extension added. */
+  clear(extension: string): void {
+    const others = (x: Owner) => x.extension !== extension;
+    this.panels = this.panels.filter(others);
+    this.actions = this.actions.filter(others);
+    this.commands = this.commands.filter(others);
+  }
+}
+
+export const registry = new Registry();

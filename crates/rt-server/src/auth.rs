@@ -245,10 +245,13 @@ pub(crate) fn session_token(headers: &HeaderMap) -> Option<&str> {
         .filter(|v| !v.is_empty())
 }
 
+/// `Strict`: no request another site starts carries the session, a followed
+/// link included. The page itself loads without a login and its own requests
+/// count as same-site, so a link to RustyTavern still opens signed in.
 pub(crate) fn session_cookie(token: &str, max_age: i64, secure: bool) -> HeaderValue {
     let secure = if secure { "; Secure" } else { "" };
     HeaderValue::from_str(&format!(
-        "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
+        "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}"
     ))
     .expect("tokens are hex with an ASCII prefix")
 }

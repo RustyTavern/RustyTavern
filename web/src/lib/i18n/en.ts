@@ -10,6 +10,7 @@ import { commands } from './en/commands';
 import { common } from './en/common';
 import { copy } from './en/copy';
 import { errors } from './en/errors';
+import { extensions } from './en/extensions';
 import { library } from './en/library';
 import { lorebooks } from './en/lorebooks';
 import { search } from './en/search';
@@ -22,6 +23,7 @@ import { terms } from './en/terms';
 export const en = {
   common,
   errors,
+  extensions,
   terms,
   shell,
   chat,

@@ -2,7 +2,8 @@
 
 //! Extension storage endpoints (EXT-10, docs/extension-storage.md). The
 //! storage itself is in `rt-ext`; every route is bound to the signed-in user
-//! and the extension named in the path.
+//! and the extension named in the path, and refused unless that user turned
+//! the extension on and granted it `storage`.
 
 use std::collections::BTreeMap;
 
@@ -41,7 +42,8 @@ pub fn routes() -> axum::Router<AppState> {
 type User = axum::Extension<CurrentUser>;
 
 fn storage(state: &AppState, user: &User, name: &str) -> ApiResult<Storage> {
-    Ok(Storage::new(state.store.clone(), user.0.0.id, name)?)
+    crate::ext_calls::not_in_safe_mode(state)?;
+    Ok(Storage::for_call(state.store.clone(), user.0.0.id, name)?)
 }
 
 fn done(state: &AppState, user: &User, outcome: Outcome) -> Json<Value> {
@@ -51,13 +53,15 @@ fn done(state: &AppState, user: &User, outcome: Outcome) -> Json<Value> {
     Json(outcome.value)
 }
 
-/// `GET /api/ext/{name}/storage`: how much it stores and its limit.
+/// `GET /api/ext/{name}/storage`: how much it stores and its limit. For the
+/// user's own pages, so it also answers for an extension that is off.
 pub async fn usage(
     State(state): State<AppState>,
     user: User,
     Path(name): Path<String>,
 ) -> ApiResult<Json<Usage>> {
-    Ok(Json(storage(&state, &user, &name)?.usage().await?))
+    let storage = Storage::new(state.store.clone(), user.0.0.id, &name)?;
+    Ok(Json(storage.usage().await?))
 }
 
 #[derive(Debug, Deserialize)]

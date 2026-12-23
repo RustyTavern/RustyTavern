@@ -6,7 +6,7 @@ Each extension gets its own storage per user (EXT-10, #190), in the main databas
 - **Saved first.** A write is on disk before it is answered. It carries an `op_id`, so it can be sent again after a lost connection.
 - **Revisions.** Every write names the revision it is based on (`base_rev`, 0 for something new). If the record changed since, the answer is 409 `conflict` with `current_rev`, and nothing is saved. A revision is never used twice, also not after a key is removed and made again.
 
-The routes check who is signed in. Checking that the user turned the extension on and granted `storage` comes with the extension SDK (#120).
+The routes check who is signed in. They also check, in the same transaction as the read or write, that the user turned the extension on and granted `storage` ([extensions.md](extensions.md)). `GET /api/ext/{name}/storage` is for the user's own pages and answers without that.
 
 ## Names
 

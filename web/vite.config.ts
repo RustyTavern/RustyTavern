@@ -20,6 +20,8 @@ export default defineConfig({
     assetsInlineLimit: 0,
   },
   server: {
+    // The extension runtime is in sdk/ui, beside this folder.
+    fs: { allow: ['..'] },
     proxy: { '/api': { target: server, changeOrigin: false } },
   },
   test: {

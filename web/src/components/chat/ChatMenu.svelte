@@ -10,6 +10,7 @@
   import type { ChatState } from '../../lib/chat/chat.svelte';
   import { tabOverrides } from '../../lib/settings/tabOverrides.svelte';
   import { search } from '../../lib/chat/search.svelte';
+  import { type Panel, registry } from '../../lib/ext/registry.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { trashChat } from '../../lib/chat/trashChat';
   import BranchTree from './BranchTree.svelte';
@@ -82,6 +83,13 @@
       app.toast(errText(e), 'error');
     }
   }
+
+  function openPanel(p: Panel, e: MouseEvent) {
+    // First, because closing the menu takes the button out of its pane.
+    void app.openSettingsPage({ kind: 'extension', extension: p.extension, panel: p.id }, e);
+    open = false;
+  }
+
   async function trash() {
     open = false;
     await trashChat(chat.id, chat.rev, chat.title);
@@ -117,6 +125,9 @@
       <button role="menuitem" onclick={() => ((open = false), (showTree = true))}>{t('chat.branches.menu')}</button>
       <button role="menuitem" onclick={() => ((open = false), (showTweaks = true))}>{t('chat.menu.tryInTab')}</button>
       <button role="menuitem" onclick={() => ((open = false), (showBooks = true))}>{t('lorebooks.menu')}</button>
+      {#each registry.panels as p (`${p.extension}/${p.id}`)}
+        <button role="menuitem" class="with-icon" title={t('extensions.from', { name: p.by })} onclick={(e) => openPanel(p, e)}><Icon name="extension" size={16} />{p.title}</button>
+      {/each}
       {#if app.stEnabled}<a role="menuitem" href="/api/chats/{chat.id}/export?format=st-jsonl" download onclick={() => (open = false)} title={t('terms.swipe.exportHint')}>{t('chat.menu.exportSt')}</a>{/if}
       <a role="menuitem" href="/api/chats/{chat.id}/export?format=json" download onclick={() => (open = false)}>{t('chat.menu.exportJson')}</a>
     </div>
