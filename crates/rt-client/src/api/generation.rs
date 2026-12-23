@@ -37,6 +37,11 @@ pub struct GenerateRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub prompt: Option<String>,
+    /// What this one reply should do. Used once: it is kept with the job,
+    /// never as a message or a setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub instruction: Option<String>,
     /// This tab's own overrides of reply settings (`sampler.temperature`,
     /// `max_tokens`, ...). Used for this request only, never saved.
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
@@ -90,6 +95,9 @@ pub struct Generation {
     /// sentence end.
     #[serde(default)]
     pub auto_finish: Option<AutoFinish>,
+    /// What the user asked of this one reply.
+    #[serde(default)]
+    pub instruction: Option<String>,
     /// Catch-up jobs: how far the chunked run has come.
     pub catch_up: Option<SummaryCatchUp>,
 }
@@ -187,6 +195,10 @@ pub struct PreviewRequest {
     /// Ask the backend's tokenizer for the exact count (one extra request).
     #[serde(default)]
     pub exact: bool,
+    /// The instruction the reply would be given, as for a generation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub instruction: Option<String>,
     /// This tab's own overrides, as for a generation.
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
     #[ts(optional, type = "Record<string, unknown>")]

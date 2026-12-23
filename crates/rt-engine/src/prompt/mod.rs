@@ -9,6 +9,7 @@
 mod card;
 mod history;
 mod images;
+mod instruction;
 mod job;
 mod lore;
 mod macros;
@@ -121,6 +122,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     reply::add(reply, &cx, &mut input);
     let history = history::add(history, &mut summary, &cx, &mut input);
     note::add(&cx, &mut input);
+    instruction::add(&cx, &mut input);
     let mut lore = Some(lore::add(books, &cx, &mut input));
     summary::add(summary, &history.shown, &cx, &mut input);
 

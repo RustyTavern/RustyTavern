@@ -175,6 +175,7 @@ fn generation_view_parses() {
             tokens: 6,
             finish: "sentence".into(),
         }),
+        instruction: Some("Be brief.".into()),
         catch_up: None,
         user_id: 1,
     };
@@ -182,6 +183,7 @@ fn generation_view_parses() {
     assert_eq!(c.status, api::GenerationStatus::Running);
     assert_eq!(c.kind, api::GenerateKind::Swipe);
     assert_eq!(c.auto_finish.map(|a| a.finish), Some("sentence".into()));
+    assert_eq!(c.instruction.as_deref(), Some("Be brief."));
     let s = GenView {
         kind: GenKind::Summary,
         message_id: None,
