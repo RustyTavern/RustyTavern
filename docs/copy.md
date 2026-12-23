@@ -18,7 +18,7 @@ A link looks like `http://192.168.1.20:8800/#/copy/ABCD-EFGH-JKMN`. It works for
 - The lorebooks, personas and presets that the chats and characters use, and your defaults for those three. A default is only taken over where the other server has none.
 - The settings of those characters, groups, chats and presets.
 
-Never: connections and their keys, settings that choose a connection, accounts, passwords, paired devices, approved addresses, your other settings.
+Never: connections and their keys, settings that choose a connection, accounts, passwords, paired devices, approved addresses, extension data, your other settings.
 
 ## Copying again
 
