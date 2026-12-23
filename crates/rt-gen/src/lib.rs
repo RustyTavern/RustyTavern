@@ -22,6 +22,7 @@ pub mod ollama;
 pub mod openai;
 pub mod service;
 pub mod sse;
+pub mod tools;
 
 use std::pin::Pin;
 use std::time::Duration;
@@ -154,6 +155,18 @@ impl Kind {
         )
     }
 
+    /// Whether the API has fields for tools. The others get them in the
+    /// prompt and write their calls as text.
+    pub fn native_tools(self) -> bool {
+        matches!(self, Kind::OpenaiChat | Kind::Anthropic | Kind::Gemini)
+    }
+
+    /// Whether the backend can call tools at all. NovelAI documents no way,
+    /// and each round after the first would start without a person.
+    pub fn can_call_tools(self) -> bool {
+        !matches!(self, Kind::Novelai)
+    }
+
     /// Whether the service asks that a person starts each request, so jobs
     /// that start by themselves must not use it.
     pub fn needs_a_person(self) -> bool {
@@ -187,9 +200,18 @@ pub struct Caps {
     /// before this existed read as false until refreshed.
     #[serde(default)]
     pub vision: bool,
+    /// Whether the model can call tools (EXT-03). Only false when the
+    /// backend says it cannot; connections probed before this existed read
+    /// as true.
+    #[serde(default = "yes")]
+    pub tools: bool,
     /// The OpenAI-compatible service this is, when it has its own rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<Service>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -296,6 +318,17 @@ pub struct TextRequest {
     /// its own reference.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<Image>,
+    /// The tools the model can call. For a backend without fields for them
+    /// ([`Kind::native_tools`]) they only turn on reading calls from the
+    /// reply; `prompt` must explain them and hold the rounds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<tools::ToolSpec>,
+    /// The model may not call the tools any more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tools_closed: bool,
+    /// The calls this reply made so far, after `messages`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rounds: Vec<tools::Round>,
 }
 
 /// An image for a vision model.
@@ -409,6 +442,8 @@ pub enum Chunk {
     /// The model's thinking, from services that send it apart from the
     /// reply.
     Reasoning(String),
+    /// Part of a tool call.
+    ToolCall(tools::CallPiece),
     /// Where a reply that is written elsewhere stands, from backends that
     /// cannot stream (the AI Horde).
     Progress(Progress),
@@ -507,7 +542,7 @@ pub async fn stream(
     kind: Kind,
     req: &TextRequest,
 ) -> Result<TokenStream, BackendError> {
-    match kind {
+    let stream = match kind {
         Kind::Koboldcpp => kobold::stream(target, req).await,
         Kind::Ollama => ollama::stream(target, req).await,
         Kind::Llamacpp => llamacpp::stream(target, req).await,
@@ -517,7 +552,12 @@ pub async fn stream(
         Kind::Gemini => gemini::stream(target, req).await,
         Kind::Novelai => novelai::stream(target, req).await,
         Kind::Horde => horde::stream(target, req).await,
-    }
+    }?;
+    Ok(if req.tools.is_empty() || kind.native_tools() {
+        stream
+    } else {
+        tools::read_text(stream)
+    })
 }
 
 /// The JSON body [`stream`] sends, for the inspector.

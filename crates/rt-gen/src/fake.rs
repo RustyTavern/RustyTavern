@@ -175,17 +175,28 @@ async fn generate(
 #[derive(Clone)]
 pub struct FakeOllama {
     pub addr: SocketAddr,
-    tokens: Arc<Vec<String>>,
+    replies: Arc<Vec<Vec<String>>>,
     delay: Duration,
     inner: Arc<Mutex<Inner>>,
 }
 
 impl FakeOllama {
     pub async fn start(tokens: &[&str], delay: Duration) -> FakeOllama {
+        Self::start_script(&[tokens], delay).await
+    }
+
+    /// The first generate request gets `replies[0]` and so on; the last
+    /// reply repeats.
+    pub async fn start_script(replies: &[&[&str]], delay: Duration) -> FakeOllama {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let fake = FakeOllama {
             addr: listener.local_addr().unwrap(),
-            tokens: Arc::new(tokens.iter().map(|t| t.to_string()).collect()),
+            replies: Arc::new(
+                replies
+                    .iter()
+                    .map(|r| r.iter().map(|t| t.to_string()).collect())
+                    .collect(),
+            ),
             delay,
             inner: Arc::default(),
         };
@@ -251,18 +262,23 @@ impl Drop for DropFlag {
 }
 
 async fn ollama_generate(State(f): State<FakeOllama>, Json(b): Json<Value>) -> axum::body::Body {
-    f.inner.lock().unwrap().requests.push(b);
+    let nth = {
+        let mut inner = f.inner.lock().unwrap();
+        inner.requests.push(b);
+        (inner.requests.len() - 1).min(f.replies.len() - 1)
+    };
     let flag = DropFlag(f.inner.clone(), false);
-    let lines = stream::unfold((f, 0usize, flag), |(f, i, mut flag)| async move {
-        if i > f.tokens.len() {
+    let lines = stream::unfold((f, 0usize, flag), move |(f, i, mut flag)| async move {
+        let tokens = &f.replies[nth];
+        if i > tokens.len() {
             flag.finished();
             return None;
         }
         tokio::time::sleep(f.delay).await;
-        let line = if i == f.tokens.len() {
+        let line = if i == tokens.len() {
             json!({"response": "", "done": true, "done_reason": "stop"})
         } else {
-            json!({"response": f.tokens[i], "done": false})
+            json!({"response": tokens[i], "done": false})
         };
         Some((
             Ok::<_, std::convert::Infallible>(format!("{line}\n")),

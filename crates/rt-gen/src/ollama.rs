@@ -96,6 +96,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         parallel: 1,
         models,
         vision,
+        tools: true,
         service: None,
     }))
 }
@@ -228,6 +229,7 @@ mod tests {
             key: "k".into(),
             messages: vec![],
             images: vec![],
+            ..TextRequest::default()
         });
         assert_eq!(body["raw"], true);
         assert_eq!(body["model"], "llama3.2");

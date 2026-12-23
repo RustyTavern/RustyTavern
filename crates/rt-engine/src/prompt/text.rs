@@ -87,5 +87,6 @@ pub(crate) async fn prepare_alone(
         regex_skipped: Vec::new(),
         summary: None,
         left_out: None,
+        tools: None,
     })
 }

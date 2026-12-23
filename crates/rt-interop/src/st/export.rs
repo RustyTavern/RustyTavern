@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExportPart {
-    /// `text` or `reasoning`.
+    /// `text`, `reasoning`, `image`, `tool_call` or `tool_result`.
     pub kind: String,
     pub content: String,
 }
@@ -81,6 +81,34 @@ fn reasoning_of(parts: &[ExportPart]) -> Option<String> {
     (!r.is_empty()).then(|| r.join("\n\n"))
 }
 
+/// Where the tool calls of a swipe go in its `extra` (EXT-03).
+/// SillyTavern keeps its own in `tool_invocations`, but only on a message
+/// without text: it leaves the text of one that has them out of the prompt.
+pub(super) const TOOLS_KEY: &str = "rustytavern_tools";
+
+fn tools_of(parts: &[ExportPart]) -> Vec<Value> {
+    parts
+        .iter()
+        .filter(|p| matches!(p.kind.as_str(), "tool_call" | "tool_result"))
+        .filter_map(|p| {
+            let content: Value = serde_json::from_str(&p.content).ok()?;
+            Some(json!({ "kind": p.kind, "content": content }))
+        })
+        .collect()
+}
+
+fn extra_of(parts: &[ExportPart]) -> Map<String, Value> {
+    let mut extra = Map::new();
+    if let Some(r) = reasoning_of(parts) {
+        extra.insert("reasoning".into(), json!(r));
+    }
+    let tools = tools_of(parts);
+    if !tools.is_empty() {
+        extra.insert(TOOLS_KEY.into(), json!(tools));
+    }
+    extra
+}
+
 fn header(chat: &ExportChat) -> Value {
     let mut h = chat
         .metadata
@@ -99,10 +127,7 @@ fn header(chat: &ExportChat) -> Value {
 fn st_message(m: &ExportMessage) -> Value {
     let empty = Vec::new();
     let active = m.swipes.get(m.active_swipe).unwrap_or(&empty);
-    let mut extra = Map::new();
-    if let Some(r) = reasoning_of(active) {
-        extra.insert("reasoning".into(), json!(r));
-    }
+    let mut extra = extra_of(active);
     match m.author_kind.as_str() {
         "narrator" => {
             extra.insert("type".into(), json!("narrator"));
@@ -132,13 +157,7 @@ fn st_message(m: &ExportMessage) -> Value {
             json!(
                 m.swipes
                     .iter()
-                    .map(|s| {
-                        let mut extra = Map::new();
-                        if let Some(r) = reasoning_of(s) {
-                            extra.insert("reasoning".into(), json!(r));
-                        }
-                        json!({ "send_date": date, "extra": extra })
-                    })
+                    .map(|s| json!({ "send_date": date, "extra": extra_of(s) }))
                     .collect::<Vec<_>>()
             ),
         );
@@ -272,6 +291,35 @@ mod tests {
         assert_eq!(parsed.messages[1].active_swipe, 1);
         assert_eq!(parsed.messages[1].swipes.len(), 2);
         assert_eq!(parsed.messages[0].created_at, Some(1_709_208_000));
+    }
+
+    #[test]
+    fn tool_calls_come_back_on_the_swipe_that_made_them() {
+        let call = r#"{"id":"c","state":"done","step":7,"tool":"roll_dice"}"#;
+        let result = r#"{"id":"c","step":7,"text":"1d20: 4","tool":"roll_dice"}"#;
+        let mut c = sample();
+        c.messages[1].swipes[0].push(part("tool_call", call));
+        c.messages[1].swipes[0].push(part("tool_result", result));
+        let text = to_st_jsonl(&c);
+        assert!(!text.contains("tool_invocations"));
+        let parsed = chats::parse_chat(&text);
+        let kinds = |i: usize| -> Vec<(rt_store::chats::PartKind, String)> {
+            let s = &parsed.messages[1].swipes[i];
+            s.iter().map(|p| (p.kind, p.content.clone())).collect()
+        };
+        use rt_store::chats::PartKind::{Reasoning, Text, ToolCall, ToolResult};
+        assert_eq!(
+            kinds(0),
+            [
+                (Text, "First.".to_string()),
+                (ToolCall, call.into()),
+                (ToolResult, result.into())
+            ]
+        );
+        assert_eq!(
+            kinds(1),
+            [(Reasoning, "hmm".to_string()), (Text, "Second.".into())]
+        );
     }
 
     #[test]

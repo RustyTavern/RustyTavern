@@ -11,6 +11,7 @@ mod queue;
 mod requests;
 mod review;
 mod run;
+mod steps;
 mod summary;
 mod text;
 
@@ -32,6 +33,9 @@ pub use review::{Review, finished_review, review, save_review, supersede_review}
 pub use run::{
     End, cancel_queued, finish, flush, flush_thinking, report_progress, set_auto_finish,
     stored_thinking,
+};
+pub use steps::{
+    NewStep, Step, StepState, UNKNOWN, add_steps, answer_step, begin_step, end_step, steps,
 };
 pub use summary::{
     CatchUp, Draft, accept_draft, catch_up_from, catch_up_successor, discard_draft, edit_draft,

@@ -24,6 +24,7 @@
     inbox: 'shell.page.inbox',
     world_info: 'shell.page.worldInfo',
     generation: 'shell.page.generation',
+    tools: 'shell.page.tools',
     prompt_format: 'shell.page.promptFormat',
     personas: 'shell.page.personas',
     regex: 'shell.page.regex',

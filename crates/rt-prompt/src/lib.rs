@@ -105,12 +105,28 @@ pub struct Input {
     pub history: Vec<Turn>,
     pub injections: Vec<Injection>,
     pub reply: Reply,
+    /// Explains the tools the model can call (EXT-03), after the card and
+    /// always kept. Chat backends get the tools apart from the messages;
+    /// for them this only counts toward the size. Blank for none.
+    pub tools: String,
+    /// The tool calls this reply made so far, after the start of the reply
+    /// and always kept.
+    pub rounds: Vec<Round>,
     pub context_length: usize,
     pub max_tokens: usize,
     pub macros: MacroEnv,
     /// Also build the prompt as messages, for chat-completion backends.
     /// Use [`Format::chat`] with it.
     pub chat: bool,
+}
+
+/// One time the model stopped its reply to call tools.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Round {
+    /// The model's words and calls, exactly as it wrote them.
+    pub said: String,
+    /// What came back.
+    pub results: String,
 }
 
 /// What macros can see besides the names (PRM-03).
@@ -156,6 +172,10 @@ fn messages(segments: &[Segment], input: &Input) -> Vec<Message> {
         }
     };
     for s in segments {
+        // Chat backends take these in fields of their own.
+        if [TOOLS_SOURCE, CALLS_SOURCE, RESULTS_SOURCE].contains(&s.source.as_str()) {
+            continue;
+        }
         if s.source != "reply start" {
             push(s.role, &s.text);
             continue;
@@ -183,6 +203,30 @@ pub const REVISE_SOURCE: &str = "reply being revised";
 
 /// The inspector's label for [`Input::request`].
 pub const REQUEST_SOURCE: &str = "request";
+
+/// The inspector's label for [`Input::tools`].
+pub const TOOLS_SOURCE: &str = "tools";
+/// The inspector's labels for [`Input::rounds`].
+pub const CALLS_SOURCE: &str = "tool calls";
+pub const RESULTS_SOURCE: &str = "tool results";
+
+/// The rounds of [`Input::rounds`], to go right after the start of the
+/// reply: what the model wrote ends that turn, the results follow in one of
+/// their own, and the reply starts again. Nothing before it changes, so a
+/// backend's prompt cache still holds the rest. Macros are left alone.
+pub fn rounds(input: &Input, count: &dyn Fn(&str) -> usize) -> Vec<Segment> {
+    let f = &input.format;
+    let mut out = Vec::new();
+    for r in &input.rounds {
+        let said = format!("{}{}", r.said, f.char_suffix);
+        out.push(seg(CALLS_SOURCE, Role::Character, said, count));
+        let results = f.wrap(Role::System, "", &r.results, false);
+        out.push(seg(RESULTS_SOURCE, Role::System, results, count));
+        let start = f.open(Role::Character, &input.char_name);
+        out.push(seg("reply start", Role::Character, start, count));
+    }
+    out
+}
 
 /// The message to rewrite, marked as a draft: as a turn of its own the
 /// model would answer it instead.
@@ -416,6 +460,10 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
         }
     }
     lore(&input.lore_after, &mut head);
+    if !input.tools.trim().is_empty() {
+        let text = f.wrap(Role::System, "", &input.tools, false);
+        head.push(seg(TOOLS_SOURCE, Role::System, text, count));
+    }
 
     // The tail after the history: what the model continues from.
     let tail_text = match &input.reply {
@@ -449,6 +497,7 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
         Reply::Continue { role, .. } => *role,
     };
     tail.push(seg("reply start", reply_role, tail_text, count));
+    tail.extend(rounds(input, count));
 
     // Before the history and kept like the head, since it stands in for
     // messages that are no longer there.
@@ -589,6 +638,33 @@ fn seg(source: &str, role: Role, text: String, count: &dyn Fn(&str) -> usize) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tools_and_their_results_end_the_prompt() {
+        let mut i = input(40);
+        i.context_length = 700;
+        let count = |t: &str| estimate_tokens(t);
+        let plain = build(&i, &count);
+        i.tools = "Call {{char}} tools.".into();
+        i.rounds = vec![Round {
+            said: " I roll.<tool_call>".into(),
+            results: "nat 20 ".repeat(100),
+        }];
+        let b = build(&i, &count);
+        assert!(b.dropped > plain.dropped, "the history makes room");
+        assert!(b.tokens + i.max_tokens <= i.context_length);
+        assert!(b.prompt.contains("Call {{char}} tools."), "sent as written");
+        let end = format!(
+            "<|im_start|>assistant\nSera: I roll.<tool_call><|im_end|>\n<|im_start|>system\n{}<|im_end|>\n<|im_start|>assistant\nSera:",
+            "nat 20 ".repeat(100).trim_end()
+        );
+        assert!(b.prompt.ends_with(&end), "{}", b.prompt);
+
+        i.chat = true;
+        i.format = Format::chat(false);
+        let text = format!("{:?}", build(&i, &count).messages);
+        assert!(!text.contains("tool") && !text.contains("nat 20"), "{text}");
+    }
 
     fn input(history: usize) -> Input {
         Input {
@@ -898,6 +974,8 @@ mod story_tests {
             max_tokens: 100,
             macros: MacroEnv::default(),
             chat: false,
+            tools: String::new(),
+            rounds: vec![],
         };
         let built = build(&input, &estimate_tokens);
         assert!(
@@ -950,6 +1028,8 @@ mod macro_tests {
                 globals: Default::default(),
             },
             chat: false,
+            tools: String::new(),
+            rounds: vec![],
         };
         let built = build(&input, &estimate_tokens);
         assert!(

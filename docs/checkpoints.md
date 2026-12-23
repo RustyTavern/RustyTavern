@@ -120,6 +120,16 @@ The spike in `spikes/extension-sandbox/` ran Chromium, WebKitGTK and Servo on Li
 - [ ] The extension host itself, in the Windows app window (WebView2), the Servo window, and Safari or an iPhone: install `sdk/ui/examples/word-count` from Settings, Extensions, turn it on, open its panel from the chat menu, press "Count only my messages" and reload. Pass when the panel shows numbers and the setting stays.
 - [ ] Safari or WKWebView (macOS or iPhone): `node spikes/extension-sandbox/run.mjs url`, open the printed address in Safari on the same machine; the run ends by itself.
 
+## Tool calling (0.3)
+
+Settings, Tools: set Roll dice to **Ask first**. In a chat, write "Roll 2d6 for me with your tool."
+
+- [ ] KoboldCpp and Ollama with a model of 8B or more: the reply asks, **Allow** runs it, and the reply goes on with the number rolled.
+- [ ] One hosted chat service (OpenAI, OpenRouter, Anthropic or Gemini): the same.
+- [ ] DeepSeek with thinking: a second message after a reply that used a tool gets an answer, not an error about `reasoning_content`.
+- [ ] Gemini 3: the reply goes on after the tool call, without an error about a thought signature.
+- [ ] Leave a question open, restart RustyTavern, then press **Allow**: the reply goes on.
+
 ## File drop in the Servo window
 
 - [ ] In the Servo window, dragging two PNGs from Explorer onto an open chat attaches both. With two chats side by side, they land in the one under the pointer.

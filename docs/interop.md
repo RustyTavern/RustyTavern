@@ -56,6 +56,7 @@ What a theme is and how to import one is in [themes.md](themes.md).
 - Files RustyTavern did not write are never overwritten. A chat whose file name is taken gets another name.
 - "Export for SillyTavern (.jsonl)" in a chat's menu exports the branch you are on, with every swipe.
 - A message's earlier versions from edits stay in RustyTavern. Both exports and the JSONL destination write what each message says now.
+- Tool calls: the SillyTavern export and the JSONL destination write them to `extra.rustytavern_tools` of the message and of each swipe, and an import reads them back. SillyTavern ignores that field. Its own `tool_invocations` is not used, because SillyTavern leaves the text of a message that has it out of the prompt.
 - Images attached to messages stay out of SillyTavern exports and the JSONL destination: the message text is written without them. RustyTavern's own chat JSON keeps them as `image` parts holding the image's content hash.
 - The Summarize extension's text (`extra.memory` on a message) becomes the chat's summary, covering through the newest message that carries one. Earlier texts are kept as versions. It applies only on a branch through that message. Importing again gives a chat that has no summary row one, and never replaces a summary that was written, edited or cleared in RustyTavern. The original `extra` stays on the message, so export carries it unchanged.
 

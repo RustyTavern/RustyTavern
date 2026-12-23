@@ -47,6 +47,7 @@ pub mod tags;
 pub mod themes;
 pub mod tls;
 pub mod tokens;
+pub mod tools;
 pub mod trash;
 pub mod updates;
 pub mod web;
@@ -74,6 +75,8 @@ pub struct AppState {
     pub events: EventHub,
     pub engine: std::sync::Arc<rt_engine::Queue>,
     pub tokens: std::sync::Arc<tokens::TokenCache>,
+    /// The tools a model can call (EXT-03).
+    pub tools: std::sync::Arc<rt_ext::tools::Toolbox>,
     /// Card sites (Botbooru, Chub, RisuRealm), shared so pacing is global.
     pub fetcher: std::sync::Arc<rt_library::Fetcher>,
     pub sites: std::sync::Arc<rt_library::sites::Sites>,
@@ -107,6 +110,7 @@ impl AppState {
             events: EventHub::default(),
             engine: Default::default(),
             tokens: Default::default(),
+            tools: Default::default(),
             fetcher: Default::default(),
             sites: Default::default(),
             inbox_wake: Default::default(),
@@ -229,6 +233,7 @@ pub fn router(state: AppState) -> Router {
         .merge(tags::routes())
         .merge(themes::routes())
         .merge(tokens::routes())
+        .merge(tools::routes())
         .merge(trash::routes())
         .merge(updates::routes())
         .merge(window::routes())

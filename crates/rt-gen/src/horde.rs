@@ -123,6 +123,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         parallel: 1,
         models,
         vision: false,
+        tools: true,
         service: None,
     }))
 }

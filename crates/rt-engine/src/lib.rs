@@ -16,6 +16,7 @@ pub mod scripts;
 pub mod sent;
 pub mod summary;
 pub mod text;
+pub mod tools;
 
 use std::sync::Arc;
 
@@ -45,11 +46,22 @@ pub struct Engine {
     store: Store,
     queue: Arc<Queue>,
     host: Arc<dyn Host>,
+    tools: Arc<dyn tools::Tools>,
 }
 
 impl Engine {
-    pub fn new(store: Store, queue: Arc<Queue>, host: Arc<dyn Host>) -> Engine {
-        Engine { store, queue, host }
+    pub fn new(
+        store: Store,
+        queue: Arc<Queue>,
+        host: Arc<dyn Host>,
+        tools: Arc<dyn tools::Tools>,
+    ) -> Engine {
+        Engine {
+            store,
+            queue,
+            host,
+            tools,
+        }
     }
 
     /// Everything a reply would send, without queuing or storing it.

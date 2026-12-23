@@ -38,6 +38,10 @@ pub enum BackendService {
     Tabbyapi,
 }
 
+fn yes() -> bool {
+    true
+}
+
 /// What a backend can do, found by probing it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Caps {
@@ -62,6 +66,10 @@ pub struct Caps {
     #[serde(default)]
     #[ts(as = "Option<bool>", optional)]
     pub vision: bool,
+    /// Whether the model can call tools. True unless the backend says no.
+    #[serde(default = "yes")]
+    #[ts(as = "Option<bool>", optional)]
+    pub tools: bool,
     /// The OpenAI-compatible service it is, for one with its own rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

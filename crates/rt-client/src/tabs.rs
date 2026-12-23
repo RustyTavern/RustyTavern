@@ -45,6 +45,8 @@ pub enum TabTarget {
     Inbox,
     WorldInfo,
     Generation,
+    /// What a model may do while it writes a reply.
+    Tools,
     PromptFormat,
     Personas,
     /// Find and replace scripts on input, output and the prompt.
@@ -81,6 +83,7 @@ impl TabTarget {
             TabTarget::Connections
                 | TabTarget::Endpoints
                 | TabTarget::Generation
+                | TabTarget::Tools
                 | TabTarget::Presets
                 | TabTarget::PromptFormat
                 | TabTarget::WorldInfo
@@ -113,6 +116,7 @@ impl TabTarget {
             TabTarget::Inbox => "inbox".into(),
             TabTarget::WorldInfo => "world_info".into(),
             TabTarget::Generation => "generation".into(),
+            TabTarget::Tools => "tools".into(),
             TabTarget::PromptFormat => "prompt_format".into(),
             TabTarget::Personas => "personas".into(),
             TabTarget::Regex => "regex".into(),

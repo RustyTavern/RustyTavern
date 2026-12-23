@@ -40,6 +40,8 @@
         return import('./settings/WorldInfoPage.svelte');
       case 'generation':
         return import('./settings/GenerationPage.svelte');
+      case 'tools':
+        return import('./settings/ToolsPage.svelte');
       case 'prompt_format':
         return import('./settings/PromptFormatPage.svelte');
       case 'presets':
