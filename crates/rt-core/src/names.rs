@@ -9,18 +9,26 @@
 use std::borrow::Cow;
 
 /// The variable `text` starts with: its length and whether it is the user.
+/// Looks no further than the variable, so a text full of `{` or `<` stays
+/// cheap.
 fn at_start(text: &str) -> Option<(usize, bool)> {
-    let is = |s: &str, name: &str| s.eq_ignore_ascii_case(name);
+    let starts = |s: &str, with: &str| {
+        s.get(..with.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(with))
+    };
     if let Some(rest) = text.strip_prefix("{{") {
-        let inner = &rest[..rest.find("}}")?];
-        let name = inner.trim();
-        let user = is(name, "user");
-        return (user || is(name, "char")).then_some((inner.len() + 4, user));
+        let name = rest.trim_start();
+        let user = starts(name, "user");
+        if !user && !starts(name, "char") {
+            return None;
+        }
+        let after = name.get(4..)?.trim_start().strip_prefix("}}")?;
+        return Some((text.len() - after.len(), user));
     }
-    let len = text.find('>')? + 1;
-    let tag = &text[..len];
-    let user = is(tag, "<user>");
-    (user || is(tag, "<bot>")).then_some((len, user))
+    if starts(text, "<user>") {
+        return Some((6, true));
+    }
+    starts(text, "<bot>").then_some((5, false))
 }
 
 /// `text` with the names filled in. Borrowed when it has no variable.
@@ -74,6 +82,7 @@ mod tests {
             assert!(!has(t), "{t}");
             assert!(matches!(fill(t, "A", "B"), Cow::Borrowed(s) if s == t));
         }
+        assert!(!has(&"<{{".repeat(300_000)), "linear, or this never ends");
         assert!(has("x {{USER}}"));
         assert_eq!(fill("{{user}}{{char}}", "C", "{{char}}"), "{{char}}C");
     }
