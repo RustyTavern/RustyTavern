@@ -433,6 +433,7 @@ async fn a_call_cut_off_by_a_crash_may_have_run_and_is_not_retried() {
                     signature: None,
                     state: StepState::Allowed,
                     result: None,
+                    question: None,
                 };
                 gens::add_steps(tx, job.id, "", "", &[call("a"), call("b")])?;
                 let first = gens::steps(tx, job.id)?[0].id;
@@ -610,9 +611,127 @@ async fn the_list_shows_the_permission_of_each_tool() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(
         j,
-        json!([{"name": "probe", "label": "Probe", "description": "Counts.", "permission": "off"}])
+        json!([{"name": "probe", "label": "Probe", "description": "Counts.", "permission": "off", "question": false}])
     );
     g.allow_tool("ask").await;
     let (_, _, j) = send(&g.h.app, get("/api/tools", None)).await;
     assert_eq!(j[0]["permission"], "ask");
+}
+
+const QUESTION: &str = r#"<tool_call>{"name":"ask_user","arguments":{"question":"Which door?","choices":["Left","Right"]}}</tool_call>"#;
+
+/// A model that asks which door, and the built-in tools with questions on.
+async fn asking(first: &[&str]) -> Gen {
+    let fake = FakeKobold::start_script(&[first, &["Creak."]], Duration::from_millis(1)).await;
+    let url = fake.url();
+    let g = setup_tools(fake, &url, json!({}), Toolbox::default()).await;
+    g.user_setting("tool.ask_user", json!("always")).await;
+    g
+}
+
+async fn reply_on(app: &axum::Router, op: &str, step: &Value, body: Value) -> (StatusCode, Value) {
+    let mut b = json!({ "op_id": op, "allow": true });
+    b.as_object_mut()
+        .unwrap()
+        .extend(body.as_object().unwrap().clone());
+    let (s, _, j) = send(
+        app,
+        post_local(&format!("/api/tools/calls/{step}/answer"), b),
+    )
+    .await;
+    (s, j)
+}
+
+#[tokio::test]
+async fn a_question_waits_across_a_restart_and_the_answer_reaches_the_model() {
+    let g = asking(&["Hm.", QUESTION]).await;
+    let (j, step) = g.waiting("op-ask-00001").await;
+    let parts = g.tool_parts(&j["message_id"]).await;
+    assert_eq!(
+        parts[0].1["question"],
+        json!({"text": "Which door?", "choices": ["Left", "Right"]})
+    );
+
+    g.h.store
+        .write(Durability::Full, |tx| gens::recover(tx))
+        .await
+        .unwrap();
+    let mut state = AppState::new(g.h.store.clone(), AuthMode::Local);
+    state.tools = g.h.state.tools.clone();
+    crate::engine::spawn(&state);
+    let app = router(state);
+    assert_eq!(g.job(j["id"].as_i64().unwrap()).await["status"], "waiting");
+
+    // Leave to run, no words and far too many are not answers.
+    for (op, body) in [
+        ("op-ask-bad01", json!({})),
+        ("op-ask-bad02", json!({"answer": " \n"})),
+        (
+            "op-ask-bad03",
+            json!({"answer": "x".repeat(gens::MAX_ANSWER_BYTES + 1)}),
+        ),
+    ] {
+        let (s, e) = reply_on(&app, op, &step, body).await;
+        assert!(s.is_client_error(), "{op}: {s} {e}");
+    }
+    assert_eq!(g.state_of(&j["message_id"]).await, ["asking"]);
+
+    let own = json!({"answer": " The window \n"});
+    let (s, a) = reply_on(&app, "op-ask-yes01", &step, own.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{a}");
+    let done = g.ended(&j["id"]).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["output"], "Hm.\n\nCreak.");
+    let parts = g.tool_parts(&j["message_id"]).await;
+    assert_eq!(parts[0].1["state"], "done");
+    assert_eq!(parts[1].1["text"], "The window");
+    let sent = g.fake.requests();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[1]["prompt"].as_str().unwrap().contains("The window"));
+
+    // A retry and the same answer change nothing; another answer, or a
+    // skip from a second device, is a conflict.
+    let (s, _) = reply_on(&app, "op-ask-yes01", &step, own.clone()).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _) = reply_on(&app, "op-ask-yes02", &step, own).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _) = reply_on(&app, "op-ask-other", &step, json!({"answer": "Left"})).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, _) = reply_on(&app, "op-ask-skip1", &step, json!({"allow": false})).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(g.fake.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn a_skipped_question_lets_the_reply_go_on() {
+    let g = asking(&[QUESTION]).await;
+    let (j, step) = g.waiting("op-ask-00001").await;
+    let (s, a) = reply_on(&g.h.app, "op-ask-skip1", &step, json!({"allow": false})).await;
+    assert_eq!(s, StatusCode::OK, "{a}");
+    let done = g.ended(&j["id"]).await;
+    assert_eq!(done["output"], "Creak.", "{done}");
+    assert_eq!(g.state_of(&j["message_id"]).await, ["refused"]);
+    let prompt = g.fake.requests()[1]["prompt"].to_string();
+    assert!(prompt.contains("skipped this question"), "{prompt}");
+}
+
+#[tokio::test]
+async fn a_call_without_a_question_goes_back_to_the_model() {
+    let g = asking(&[r#"<tool_call>{"name":"ask_user","arguments":{}}</tool_call>"#]).await;
+    let (_, j) = g.generate("op-ask-00001", json!({"kind": "new"})).await;
+    let done = g.ended(&j["id"]).await;
+    assert_eq!(done["output"], "Creak.", "{done}");
+    assert_eq!(g.state_of(&j["message_id"]).await, ["failed"]);
+}
+
+/// Only a question takes words: nobody can make up another tool's result.
+#[tokio::test]
+async fn words_do_not_answer_a_permission() {
+    let (g, ran) = kobold(&[&[CALL], &["Good."]], Does::Answer).await;
+    g.allow_tool("ask").await;
+    let (j, step) = g.waiting("op-tool-0001").await;
+    let (s, e) = reply_on(&g.h.app, "op-ask-words", &step, json!({"answer": "20"})).await;
+    assert!(s.is_client_error(), "{e}");
+    assert_eq!(g.state_of(&j["message_id"]).await, ["asking"]);
+    assert_eq!(ran.load(SeqCst), 0);
 }

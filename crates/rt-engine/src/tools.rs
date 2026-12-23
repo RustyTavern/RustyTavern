@@ -11,7 +11,7 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use rt_gen::tools::{Round, ToolCall, ToolSpec};
 use rt_store::Durability;
-use rt_store::generations::{self as gens, GenKind, GenView, NewStep, Step, StepState};
+use rt_store::generations::{self as gens, GenKind, GenView, NewStep, Question, Step, StepState};
 use serde_json::{Map, Value};
 use tokio::sync::watch;
 
@@ -41,8 +41,17 @@ pub struct Offer {
     pub spec: ToolSpec,
     /// The name people read.
     pub label: String,
-    /// Each call needs the user's answer first.
-    pub ask: bool,
+    pub asks: Asks,
+}
+
+/// What a call needs from the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asks {
+    Nothing,
+    /// Leave to run.
+    Permission,
+    /// The call is a question, and the user's answer is its result (EXT-05).
+    Question,
 }
 
 #[derive(Debug, Clone)]
@@ -60,6 +69,36 @@ pub enum ToolOutcome {
     Failed(String),
     /// It may have happened. Never tried again.
     Unknown(String),
+}
+
+/// The question in a call's arguments. Models write choices as text, numbers
+/// or objects with a label; anything else is left out, since the user can
+/// write an answer anyway.
+fn question(arguments: &Map<String, Value>) -> Option<Question> {
+    let text = arguments.get("question")?.as_str()?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let mut choices: Vec<String> = Vec::new();
+    for c in arguments
+        .get("choices")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let c = match c.get("label").unwrap_or(c) {
+            Value::String(s) => s.trim().to_string(),
+            Value::Number(n) => n.to_string(),
+            _ => continue,
+        };
+        if !c.is_empty() && !choices.contains(&c) {
+            choices.push(c);
+        }
+    }
+    Some(Question {
+        text: text.to_string(),
+        choices,
+    })
 }
 
 /// Whether a job may call tools: only one that writes a character's whole
@@ -133,8 +172,13 @@ pub(crate) async fn record(
         .enumerate()
         .map(|(i, c)| {
             let offer = offers.iter().find(|o| o.spec.name == c.name);
+            let arguments = c.object();
+            let asked = match (offer, &arguments) {
+                (Some(o), Some(a)) if o.asks == Asks::Question => question(a),
+                _ => None,
+            };
             let (state, result) = match offer {
-                _ if c.object().is_none() => (
+                _ if arguments.is_none() => (
                     StepState::Failed,
                     Some(
                         "This call could not be read. The arguments must be one JSON object."
@@ -145,8 +189,14 @@ pub(crate) async fn record(
                     StepState::Failed,
                     Some(format!("There is no tool named {:?} to call.", c.name)),
                 ),
-                Some(o) if o.ask => (StepState::Asking, None),
-                Some(_) => (StepState::Allowed, None),
+                Some(o) => match o.asks {
+                    Asks::Question if asked.is_none() => (
+                        StepState::Failed,
+                        Some("There was no question. Put it in \"question\" as text.".into()),
+                    ),
+                    Asks::Question | Asks::Permission => (StepState::Asking, None),
+                    Asks::Nothing => (StepState::Allowed, None),
+                },
             };
             NewStep {
                 call_id: if c.id.is_empty() {
@@ -160,6 +210,7 @@ pub(crate) async fn record(
                 signature: c.signature,
                 state,
                 result,
+                question: asked,
             }
         })
         .collect();
@@ -254,6 +305,27 @@ pub(crate) async fn stored(engine: &Engine, id: i64) -> Result<Vec<Step>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn questions_are_read_as_models_write_them() {
+        let read = |v: Value| question(v.as_object().unwrap());
+        let q = read(serde_json::json!({
+            "question": " Which door? ",
+            "choices": ["Left ", "", "Left", 3, {"label": "Right"}, null, ["x"]],
+        }))
+        .unwrap();
+        assert_eq!(q.text, "Which door?");
+        assert_eq!(q.choices, ["Left", "3", "Right"]);
+        let open = read(serde_json::json!({"question": "Why?", "choices": "a, b"})).unwrap();
+        assert!(open.choices.is_empty());
+        for bad in [
+            serde_json::json!({}),
+            serde_json::json!({"question": " "}),
+            serde_json::json!({"question": ["Why?"]}),
+        ] {
+            assert_eq!(read(bad), None);
+        }
+    }
 
     #[test]
     fn results_are_cut_between_characters() {

@@ -130,6 +130,14 @@ Settings, Tools: set Roll dice to **Ask first**. In a chat, write "Roll 2d6 for 
 - [ ] Gemini 3: the reply goes on after the tool call, without an error about a thought signature.
 - [ ] Leave a question open, restart RustyTavern, then press **Allow**: the reply goes on.
 
+## Questions from the model (0.3)
+
+Settings, Tools: set Ask you questions to **On**. In a chat, write "Ask me with your tool which door I take, with two choices."
+
+- [ ] The question shows with its choices and a box for another answer, on a small local model and on one hosted service.
+- [ ] Lock the phone while it waits, then answer from the desktop. The reply goes on and uses the answer.
+- [ ] Over a few normal messages the model does not ask more than you like.
+
 ## File drop in the Servo window
 
 - [ ] In the Servo window, dragging two PNGs from Explorer onto an open chat attaches both. With two chats side by side, they land in the one under the pointer.
