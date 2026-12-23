@@ -586,7 +586,7 @@ class App {
     const title = this.chatTitle(g.chat_id);
     const preview = g.output.trim().replace(/\s+/g, ' ').slice(0, 140);
     if (unread.pageVisible) {
-      this.toast(t('shell.chats.replyIn', { title }), 'info', { label: t('shell.phone.open'), run: () => this.open({ kind: 'chat', id: g.chat_id }) });
+      this.replyNotice(g.chat_id);
     } else if (unread.notify && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
       // The tag keeps one notification per chat when several pages are open.
       const n = new Notification(t('shell.chats.replyIn', { title }), { body: preview, tag: `rt-chat-${g.chat_id}` });
@@ -596,6 +596,26 @@ class App {
         n.close();
       };
     }
+  }
+
+  /** The new reply notice on screen and the chats it stands for. */
+  private replies: { toast: number; chats: number[] } = { toast: 0, chats: [] };
+
+  /**
+   * One notice for all new replies. A page that slept gets every reply it
+   * missed at once, and a notice for each would cover the screen (#736).
+   */
+  private replyNotice(chatId: number): void {
+    const shown = this.toasts.some((x) => x.id === this.replies.toast);
+    // Chats opened since the notice appeared are no longer news.
+    const before = shown ? this.replies.chats.filter((id) => id !== chatId && unread.has(id)) : [];
+    const chats = [...before, chatId];
+    this.dismissToast(this.replies.toast);
+    const toast =
+      chats.length === 1
+        ? this.toast(t('shell.chats.replyIn', { title: this.chatTitle(chatId) }), 'info', { label: t('shell.phone.open'), run: () => this.open({ kind: 'chat', id: chatId }) })
+        : this.toast(t('shell.chats.repliesIn', { count: chats.length }));
+    this.replies = { toast, chats };
   }
 
   private lastMessage = new Map<number, number>();

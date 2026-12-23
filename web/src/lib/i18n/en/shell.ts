@@ -84,6 +84,7 @@ export const shell = {
     none: 'No chats yet. Import from SillyTavern with {command}, or start one from a character.',
     noneCore: 'No chats yet. Start one from a character.',
     replyIn: 'New reply in {title}',
+    repliesIn: { one: 'New replies in {count} chat', other: 'New replies in {count} chats' },
     select: 'Select chats',
     pick: 'Select {title}',
     groupBy: 'Group chats by',
