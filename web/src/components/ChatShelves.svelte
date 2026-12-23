@@ -54,15 +54,15 @@
 </div>
 
 <style>
-  .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 30; padding: 12px; }
+  .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; padding: 12px; }
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(440px, 100%); max-height: 90%; overflow-y: auto; display: grid; gap: 14px; }
-  h2 { margin: 0; font-size: 18px; }
-  h3 { margin: 0; font-size: 14px; flex: 1; }
-  .small { font-size: 12px; margin: 0; }
+  h2 { margin: 0; font-size: var(--text-2xl); }
+  h3 { margin: 0; font-size: var(--text-lg); flex: 1; }
+  .small { font-size: var(--text-sm); margin: 0; }
   section { display: grid; gap: 6px; }
   .bar, li { display: flex; align-items: center; gap: 8px; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-  li { background: var(--bg-2); border-radius: 8px; padding: 2px 4px 2px 10px; }
+  li { background: var(--bg-2); border-radius: var(--radius-md); padding: 2px 4px 2px 10px; }
   .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .end { display: flex; justify-content: flex-end; }
 </style>

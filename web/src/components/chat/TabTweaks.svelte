@@ -91,13 +91,13 @@
 </div>
 
 <style>
-  .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 30; padding: 12px; }
+  .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; padding: 12px; }
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(480px, 100%); max-height: 90%; overflow-y: auto; display: grid; gap: 10px; }
   header { display: flex; align-items: center; }
-  h2 { margin: 0; font-size: 16px; flex: 1; }
-  .small { font-size: 12px; margin: 0; }
+  h2 { margin: 0; font-size: var(--text-xl); flex: 1; }
+  .small { font-size: var(--text-sm); margin: 0; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
-  label { display: grid; gap: 2px; font-size: 13px; }
+  label { display: grid; gap: 2px; font-size: var(--text-md); }
   .row { display: flex; gap: 8px; }
   .grow { flex: 1; }
 </style>

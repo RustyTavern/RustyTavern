@@ -43,7 +43,7 @@
 {/if}
 
 <style>
-  .modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; z-index: 40; padding: 12px; padding-bottom: calc(12px + var(--kb, 0px)); }
+  .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 40; padding: 12px; padding-bottom: calc(12px + var(--kb, 0px)); }
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(440px, 100%); display: grid; gap: 12px; margin: 0; box-sizing: border-box; }
   p { margin: 0; white-space: pre-line; }
   label { display: grid; gap: 4px; }

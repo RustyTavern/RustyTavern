@@ -169,18 +169,18 @@
   .head { padding: 12px; display: grid; gap: 8px; flex: none; max-width: 900px; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .row input[type='search'] { flex: 1; min-width: 160px; }
-  .small { font-size: 12px; }
+  .small { font-size: var(--text-sm); }
   .list { flex: 1; min-height: 0; }
   .item { padding: 8px 12px; border-bottom: 1px solid var(--border); display: grid; gap: 6px; }
   .me { display: flex; gap: 8px; align-items: center; min-height: 32px; }
-  .me img, .ph { width: 32px; height: 32px; border-radius: 6px; object-fit: cover; flex: none; background: var(--border); }
+  .me img, .ph { width: 32px; height: 32px; border-radius: var(--radius-sm); object-fit: cover; flex: none; background: var(--border); }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .matches { list-style: none; margin: 0 0 0 40px; padding: 0; display: grid; gap: 6px; }
-  .matches li { display: flex; gap: 8px; align-items: center; border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; }
+  .matches li { display: flex; gap: 8px; align-items: center; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 6px 8px; }
   .minfo { flex: 1; min-width: 0; }
   .tagline { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .badges { display: flex; gap: 6px; align-items: center; margin-top: 2px; }
-  .badge { padding: 0 6px; border-radius: 999px; border: 1px solid var(--border); }
+  .badge { padding: 0 6px; border-radius: var(--radius-pill); border: 1px solid var(--border); }
   .badge.good { border-color: var(--accent); }
   .primary { background: var(--accent); color: var(--bg); border: none; }
   .spin { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: -1px; }

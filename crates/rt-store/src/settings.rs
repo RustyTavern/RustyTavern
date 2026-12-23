@@ -151,6 +151,19 @@ pub fn set_latest(
     set(conn, user_id, scope, key, Some(value), rev)
 }
 
+/// The user-scope keys of dialogue colors (UI-05): this, then the
+/// character's id.
+pub const DIALOGUE_COLOR_PREFIX: &str = "dialogue.color.";
+
+/// Removes a key if it is there, whatever its revision: for a record that
+/// is gone for good.
+pub fn forget(conn: &Connection, user_id: i64, scope: Scope, key: &str) -> Result<()> {
+    if let Some(e) = current(conn, user_id, scope, key)? {
+        set(conn, user_id, scope, key, None, e.rev)?;
+    }
+    Ok(())
+}
+
 /// Users whose own (`user` scope) value for `key` is exactly `value`.
 pub fn users_with(conn: &Connection, key: &str, value: &Value) -> Result<Vec<i64>> {
     let mut st = conn.prepare_cached(

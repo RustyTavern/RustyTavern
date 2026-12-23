@@ -372,30 +372,30 @@
 
 <style>
   .admin { padding: 16px; max-width: 760px; display: grid; gap: 22px; padding-bottom: calc(16px + var(--kb, 0px)); }
-  h1 { margin: 0; font-size: 22px; }
-  h2 { margin: 0 0 6px; font-size: 15px; }
-  h3 { margin: 0; font-size: 13px; }
+  h1 { margin: 0; font-size: var(--text-4xl); }
+  h2 { margin: 0 0 6px; font-size: var(--text-base); }
+  h3 { margin: 0; font-size: var(--text-md); }
   p { margin: 0; }
   section { display: grid; gap: 6px; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .grow { flex: 1; }
-  .small { font-size: 12px; }
+  .small { font-size: var(--text-sm); }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
   .users li { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; display: grid; gap: 4px; }
   .users li.off { opacity: 0.7; }
-  .tag { font-size: 11px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--border); }
+  .tag { font-size: var(--text-xs); padding: 0 6px; border-radius: var(--radius-pill); border: 1px solid var(--border); }
   .tag.warn { border-color: var(--accent); color: var(--accent); }
   .add { display: grid; gap: 6px; border-top: 1px solid var(--border); padding-top: 8px; }
   .add input:not([type='checkbox']) { flex: 1; min-width: 160px; }
-  dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 16px; margin: 0; font-size: 13px; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 16px; margin: 0; font-size: var(--text-md); }
   dt { color: var(--muted); }
   dd { margin: 0; }
   dd.zero { color: var(--muted); }
   .keep { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; display: grid; gap: 6px; margin: 0; }
-  .keep legend { font-size: 13px; padding: 0 4px; }
+  .keep legend { font-size: var(--text-md); padding: 0 4px; }
   .keep label { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
   .keep input { width: 7em; }
-  .backups li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 13px; }
+  .backups li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: var(--text-md); }
   code { word-break: break-all; }
-  .error { color: var(--danger, #e66); }
+  .error { color: var(--danger); }
 </style>

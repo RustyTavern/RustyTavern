@@ -129,12 +129,12 @@
 {#if showBooks}<ChatLorebooks {chat} onclose={() => (showBooks = false)} />{/if}
 
 <style>
-  .persona { display: flex; gap: 4px; align-items: center; font-size: 12px; }
-  .persona :global(.select) { max-width: 140px; font-size: 12px; }
+  .persona { display: flex; gap: 4px; align-items: center; font-size: var(--text-sm); }
+  .persona :global(.select) { max-width: 140px; font-size: var(--text-sm); }
   .wrap { position: relative; }
-  .tweak { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--accent); background: none; color: var(--accent); }
-  .menu { position: absolute; right: 0; top: 100%; z-index: 10; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 4px; display: grid; min-width: 150px; }
-  .menu button, .menu a { text-align: left; color: inherit; text-decoration: none; font-size: 13px; background: none; border: none; padding: 6px 8px; border-radius: 4px; }
+  .tweak { font-size: var(--text-sm); padding: 2px 8px; border-radius: var(--radius-pill); border: 1px solid var(--accent); background: none; color: var(--accent); }
+  .menu { position: absolute; right: 0; top: 100%; z-index: 10; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 4px; display: grid; min-width: 150px; }
+  .menu button, .menu a { text-align: left; color: inherit; text-decoration: none; font-size: var(--text-md); background: none; border: none; padding: 6px 8px; border-radius: var(--radius-xs); }
   .menu .with-icon { display: flex; align-items: center; gap: 6px; }
   .menu .danger { color: var(--danger); }
   .menu button:hover, .menu a:hover { background: var(--bg-2); }

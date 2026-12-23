@@ -247,6 +247,34 @@ async fn expired_trash_purges_chat_then_character() {
 }
 
 #[tokio::test]
+async fn purging_a_character_forgets_its_dialogue_color() {
+    use rt_core::settings::Scope;
+    let w = world().await;
+    let (user, chat, character) = (w.user, w.chat, w.character);
+    let keys = w
+        .store
+        .write(Durability::Full, move |tx| {
+            for id in [character, character + 1] {
+                let key = format!("dialogue.color.{id}");
+                let color = serde_json::json!("#d02040");
+                rt_store::settings::set(tx, user, Scope::User, &key, Some(&color), 0)?;
+            }
+            trash::delete(tx, user, Kind::Chat, chat, rev(tx, "chats", chat))?;
+            trash::purge(tx, user, Kind::Chat, chat)?;
+            let base = rev(tx, "characters", character);
+            trash::delete(tx, user, Kind::Character, character, base)?;
+            let kept = rt_store::settings::scope(tx, user, Scope::User)?.len();
+            assert_eq!(kept, 2, "it can still be restored");
+            assert!(trash::purge(tx, user, Kind::Character, character)?);
+            let left = rt_store::settings::scope(tx, user, Scope::User)?;
+            Ok(left.into_keys().collect::<Vec<_>>())
+        })
+        .await
+        .unwrap();
+    assert_eq!(keys, [format!("dialogue.color.{}", character + 1)]);
+}
+
+#[tokio::test]
 async fn recent_trash_is_kept_and_purge_needs_trash_first() {
     let w = world().await;
     let (user, chat) = (w.user, w.chat);

@@ -38,6 +38,6 @@
 </div>
 
 <style>
-  .bulk { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; background: var(--panel); border-radius: 8px; padding: 6px 10px; font-size: 14px; }
+  .bulk { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; background: var(--panel); border-radius: var(--radius-md); padding: 6px 10px; font-size: var(--text-lg); }
   .danger { color: var(--danger); }
 </style>

@@ -1240,5 +1240,6 @@ mod safemode;
 mod search;
 mod sources;
 mod tags;
+mod themes;
 mod tls;
 mod updates;

@@ -39,7 +39,7 @@ beforeEach(async () => {
     const folder = (body as { folder: string }).folder || off.default_folder;
     return { ...off, enabled: true, folder } as never;
   });
-  vi.spyOn(app, 'setUserSetting').mockResolvedValue();
+  vi.spyOn(app, 'setUserSetting').mockResolvedValue(true);
   page = mount(JsonlSection, { target: document.body });
   await tick();
 });

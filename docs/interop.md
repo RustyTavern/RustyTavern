@@ -6,7 +6,7 @@ RustyTavern reads and writes SillyTavern's data formats; it does not run SillyTa
 
 SillyTavern support is a bundled module, on by default. Settings, SillyTavern, "SillyTavern support" turns it off for your account. While it is off:
 
-- Every SillyTavern control is hidden: preset, World Info, Quick Reply and regex imports, "Export for SillyTavern" on chats, presets and lorebooks, and the JSONL destination.
+- Every SillyTavern control is hidden: preset, World Info, Quick Reply, regex and theme imports, "Export for SillyTavern" on chats, presets and lorebooks, and the JSONL destination.
 - The server answers its routes with `module_off` (HTTP 403), which says where to turn it back on, and `rustytavern import-st` refuses that account.
 - The JSONL destination pauses without changing its own setting. Turning the module back on writes every chat changed in the meantime.
 - Everything already imported stays and keeps working. PNG card import and export (`chara`/`ccv3`), card-embedded lorebooks and regex scripts, and RustyTavern's own chat JSON are core and work either way.
@@ -33,6 +33,15 @@ How they run is in [regex-scripts.md](regex-scripts.md).
 - "Run on edit", minimum and maximum depth, and macros in the pattern ("Substitute regex") are stored with the script and not used.
 - SillyTavern's list of characters whose card scripts were allowed is not read; allow them again on the character's page.
 - Preset-scoped scripts are not imported.
+
+## Themes
+
+What a theme is and how to import one is in [themes.md](themes.md).
+
+- Seven colors carry over: `main_text_color`, `italics_text_color`, `quote_text_color`, `chat_tint_color` (the page), `blur_tint_color` (panels), `user_mes_blur_tint_color` and `border_color`. Colors with no field there (muted text, links, errors) come from the built-in dark or light theme and are moved toward the text color when they would be hard to read.
+- See-through colors are made solid over the built-in theme.
+- Everything else is ignored: underline, shadow and model message colors, blur, font scale, chat width, layout switches and `custom_css`, whose selectors are SillyTavern's own. The import lists each ignored field, and the file is stored whole with the theme.
+- `import-st` does not read the `themes` folder; import the files you want one at a time.
 
 ## Presets
 

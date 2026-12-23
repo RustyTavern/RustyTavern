@@ -1,0 +1,20 @@
+{
+  "name": "Harbor Paper",
+  "blur_strength": 10,
+  "main_text_color": "rgba(35, 32, 28, 1)",
+  "italics_text_color": "rgba(98, 50, 120, 1)",
+  "underline_text_color": "rgba(40, 90, 60, 1)",
+  "quote_text_color": "rgba(140, 60, 10, 1)",
+  "blur_tint_color": "rgba(250, 244, 230, 1)",
+  "chat_tint_color": "rgba(240, 230, 210, 1)",
+  "user_mes_blur_tint_color": "rgba(222, 208, 180, 1)",
+  "bot_mes_blur_tint_color": "rgba(240, 230, 210, 0.9)",
+  "shadow_color": "rgba(0, 0, 0, 0.3)",
+  "shadow_width": 2,
+  "border_color": "rgba(180, 165, 135, 1)",
+  "font_scale": 1,
+  "waifuMode": false,
+  "chat_display": 0,
+  "chat_width": 55,
+  "custom_css": "#chat { letter-spacing: 1px; }"
+}

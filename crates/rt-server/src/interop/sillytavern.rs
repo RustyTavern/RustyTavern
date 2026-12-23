@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The bundled SillyTavern module: its folder importer, chat JSONL,
-//! preset, World Info, Quick Reply and regex formats, and the JSONL
+//! preset, World Info, Quick Reply, regex and theme formats, and the JSONL
 //! destination. The parsing lives in `rt-interop`; this is where the server
 //! reaches it, so switching the module off switches all of it off.
 
@@ -211,6 +211,14 @@ impl ImportSource for SillyTavern {
                     return Err(format!("Nothing was imported: {}.", skipped.join("; ")));
                 }
                 Ok(Document::RegexScripts { scripts, skipped })
+            }
+            DocKind::Theme => {
+                let theme = st::themes::parse(&value)
+                    .map_err(|e| format!("This is not a SillyTavern theme: {e}."))?;
+                Ok(Document::Theme {
+                    name: theme.name.clone().or_else(|| name.map(str::to_string)),
+                    theme,
+                })
             }
         }
     }

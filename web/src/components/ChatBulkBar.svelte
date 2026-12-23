@@ -86,7 +86,7 @@
 </div>
 
 <style>
-  .bulk { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--border); background: var(--panel); font-size: 13px; }
+  .bulk { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--border); background: var(--panel); font-size: var(--text-md); }
   .bulk :global(.select) { flex: 1 1 120px; min-width: 0; }
   .line { flex: 1 0 100%; display: flex; align-items: center; gap: 6px; }
   .all { display: flex; align-items: center; gap: 6px; min-height: 36px; }

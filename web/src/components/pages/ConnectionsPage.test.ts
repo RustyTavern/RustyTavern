@@ -53,7 +53,7 @@ beforeEach(async () => {
     }
     return undefined as never;
   });
-  vi.spyOn(app, 'setUserSetting').mockResolvedValue();
+  vi.spyOn(app, 'setUserSetting').mockResolvedValue(true);
   page = mount(ConnectionsPage, { target: document.body });
   await tick();
 });

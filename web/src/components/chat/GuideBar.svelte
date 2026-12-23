@@ -60,7 +60,7 @@
 <style>
   .guide { display: grid; gap: 4px; padding: 8px; border-top: 1px solid var(--border); background: var(--bg-2); }
   .row { display: flex; gap: 6px; align-items: flex-start; }
-  .foot { align-items: center; font-size: 12px; }
+  .foot { align-items: center; font-size: var(--text-sm); }
   .foot span { flex: 1; }
   textarea { width: 100%; font: inherit; resize: none; }
 </style>

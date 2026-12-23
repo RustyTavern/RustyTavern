@@ -301,23 +301,23 @@
 </div>
 
 <style>
-  .note { border-left: 3px solid var(--accent); padding: 4px 8px; background: var(--bg-2); border-radius: 4px; }
+  .note { border-left: 3px solid var(--accent); padding: 4px 8px; background: var(--bg-2); border-radius: var(--radius-xs); }
   .pf { padding: 16px; max-width: 760px; display: grid; gap: 18px; padding-bottom: calc(16px + var(--kb)); }
-  h1 { margin: 0; font-size: 22px; }
-  h2 { margin: 0 0 6px; font-size: 15px; }
+  h1 { margin: 0; font-size: var(--text-4xl); }
+  h2 { margin: 0 0 6px; font-size: var(--text-base); }
   p { margin: 0; }
   section { display: grid; gap: 8px; }
   ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
-  li { display: flex; gap: 10px; align-items: center; background: var(--panel); border-radius: 8px; padding: 6px 10px; flex-wrap: wrap; }
+  li { display: flex; gap: 10px; align-items: center; background: var(--panel); border-radius: var(--radius-md); padding: 6px 10px; flex-wrap: wrap; }
   .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .row input { flex: 1; min-width: 140px; }
-  .editor { display: grid; gap: 8px; background: var(--panel); border-radius: 8px; padding: 10px; }
+  .editor { display: grid; gap: 8px; background: var(--panel); border-radius: var(--radius-md); padding: 10px; }
   .editor label { display: grid; gap: 3px; }
   .editor .check { display: flex; gap: 8px; align-items: center; }
-  .editor span { font-size: 13px; }
-  textarea { width: 100%; font-family: var(--mono); font-size: 13px; }
-  small { font-size: 11px; }
+  .editor span { font-size: var(--text-md); }
+  textarea { width: 100%; font-family: var(--mono); font-size: var(--code-box-size); }
+  small { font-size: var(--text-xs); }
   .danger { color: var(--danger); }
   .current { overflow-wrap: anywhere; white-space: pre-wrap; }
 </style>

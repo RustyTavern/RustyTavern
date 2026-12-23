@@ -37,6 +37,7 @@ pub mod settings;
 pub mod sources;
 pub mod summary;
 pub mod tags;
+pub mod themes;
 pub mod tls;
 pub mod tokens;
 pub mod trash;
@@ -205,6 +206,7 @@ pub fn router(state: AppState) -> Router {
         .merge(sources::routes())
         .merge(summary::routes())
         .merge(tags::routes())
+        .merge(themes::routes())
         .merge(tokens::routes())
         .merge(trash::routes())
         .merge(updates::routes())

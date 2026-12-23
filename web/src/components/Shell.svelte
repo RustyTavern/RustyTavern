@@ -321,22 +321,22 @@
   .split .pane.focused { box-shadow: inset 0 2px 0 var(--accent); }
   .divider { grid-row: 1; grid-column: 2; cursor: col-resize; background: var(--border); touch-action: none; }
   .divider:hover, .divider:focus-visible { background: var(--accent); }
-  .side-close { position: absolute; top: 6px; right: 8px; z-index: 4; font-size: 18px; }
+  .side-close { position: absolute; top: 6px; right: 8px; z-index: 4; font-size: var(--text-2xl); }
   .dropzone {
     position: absolute; top: 0; right: 0; bottom: 0; width: 30%; z-index: 5; display: grid; place-content: center;
     border: 2px dashed var(--accent); background: color-mix(in srgb, var(--bg-2) 85%, transparent); color: var(--text);
   }
   .empty { height: 100%; display: grid; place-content: center; text-align: center; }
   .empty p { margin: 4px; }
-  .safe { font-size: 13px; padding: 4px 10px; background: #4a2323; color: var(--quote); }
+  .safe { font-size: var(--text-md); padding: 4px 10px; background: var(--danger-bg); color: var(--text); }
   .safe .link { background: none; border: none; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
-  .conn { font-size: 13px; padding: 4px 10px; background: #3b2f1b; color: var(--quote); }
+  .conn { font-size: var(--text-md); padding: 4px 10px; background: var(--warn-bg); color: var(--text); }
   .bottom { display: flex; border-top: 1px solid var(--border); background: var(--bg-2); padding-bottom: var(--safe-b); }
   .bottom button { flex: 1; border: 0; border-radius: 0; background: transparent; min-height: 48px; color: var(--muted); }
   .bottom button { position: relative; display: grid; place-content: center; }
   .bottom button.on { color: var(--accent); }
   .bottom .badge { position: absolute; top: 4px; left: calc(50% + 6px); margin: 0; }
-  .bottom .count { position: absolute; top: 4px; left: calc(50% + 8px); font-size: 11px; line-height: 14px; color: var(--muted); }
-  .badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: var(--accent); color: var(--bg); font-size: 11px; line-height: 18px; }
+  .bottom .count { position: absolute; top: 4px; left: calc(50% + 8px); font-size: var(--text-xs); line-height: 14px; color: var(--muted); }
+  .badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: var(--radius-pill); background: var(--accent); color: var(--bg); font-size: var(--text-xs); line-height: 18px; }
   :global(.kb-open) .bottom { display: none; }
 </style>

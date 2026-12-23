@@ -82,7 +82,7 @@
   li { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   li.running { font-weight: 600; }
   .grow { flex: 1; }
-  .small { font-size: 12px; }
+  .small { font-size: var(--text-sm); }
   .link { background: none; border: none; color: var(--accent); cursor: pointer; padding: 0; font: inherit; }
-  .danger { color: var(--danger, #e06c6c); }
+  .danger { color: var(--danger); }
 </style>

@@ -19,7 +19,7 @@
 {/each}
 
 <style>
-  .tag { font-size: 11px; padding: 0 6px; border-radius: 6px; background: var(--panel-2); color: var(--muted); }
+  .tag { font-size: var(--text-xs); padding: 0 6px; border-radius: var(--radius-sm); background: var(--panel-2); color: var(--muted); }
   .tag.warn { color: var(--quote); }
   .tag.err { color: var(--danger); }
   button.tag { border: none; cursor: pointer; font-style: normal; line-height: inherit; min-height: 0; }

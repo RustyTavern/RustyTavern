@@ -5,6 +5,7 @@
 //! empties the trash. A record still used by something outside the trash
 //! (a character with chats) is never purged.
 
+use rt_core::settings::Scope;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -373,6 +374,12 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
             "DELETE FROM settings WHERE user_id = ?1 AND scope = ?2",
             params![user_id, format!("{scope}:{id}")],
         )?;
+    }
+    if kind == Kind::Character {
+        // SQLite may give the id to a new character, which must not start
+        // with this one's dialogue color.
+        let key = format!("{}{id}", crate::settings::DIALOGUE_COLOR_PREFIX);
+        crate::settings::forget(conn, user_id, Scope::User, &key)?;
     }
     // Forget the import record too, so purging is final: a later import of
     // the same source creates a new record the user can delete again.
