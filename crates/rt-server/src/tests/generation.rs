@@ -2693,3 +2693,37 @@ async fn a_picked_service_keeps_its_rules() {
     assert_eq!(done["status"], "done", "{done}");
     assert_eq!(done["output"], "Hi Rin");
 }
+
+/// Core rule 4 (#690): a client that leaves while its request is being
+/// stored still gets the reply right away, not at the queue's next check.
+#[tokio::test]
+async fn a_reply_starts_when_the_client_leaves_while_asking_for_it() {
+    let g = setup(&["Hello", " there."], 1).await;
+    g.say("op-leave-0001", "Hi.").await;
+
+    // Hold the writer, so the client leaves before the job is stored.
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let store = g.h.store.clone();
+    let holding = tokio::spawn(async move {
+        store
+            .write(rt_store::Durability::Normal, move |_| {
+                let _ = held.recv();
+                Ok(())
+            })
+            .await
+    });
+    let asked = g.generate("op-leave-0002", json!({"kind": "new"}));
+    let left = tokio::time::timeout(Duration::from_millis(500), asked).await;
+    assert!(left.is_err(), "the request ended while the writer was held");
+    release.send(()).unwrap();
+    holding.await.unwrap().unwrap();
+
+    // Well under the 15 seconds between the queue's own checks.
+    for _ in 0..500 {
+        if g.texts().await.last().is_some_and(|t| t == "Hello there.") {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the reply did not start: {:?}", g.texts().await);
+}
