@@ -10,6 +10,8 @@ import type { Api } from './api.ts';
 export interface TestExtension {
   manifest: Record<string, unknown>;
   code: string;
+  /** The WASM file for the server, as base64. */
+  server?: string;
 }
 
 export function extension(id: string, code: string, more: Record<string, unknown> = {}): TestExtension {
@@ -20,6 +22,18 @@ export function extension(id: string, code: string, more: Record<string, unknown
 export const sampleDir = join(import.meta.dirname, '..', '..', 'sdk', 'ui', 'examples', 'word-count');
 export function sample(): TestExtension {
   return { manifest: JSON.parse(readFileSync(join(sampleDir, 'manifest.json'), 'utf8')), code: readFileSync(join(sampleDir, 'main.js'), 'utf8') };
+}
+
+/** The sample with a part in the server. */
+export const clockDir = join(import.meta.dirname, '..', '..', 'sdk', 'server', 'examples', 'story-clock');
+
+/**
+ * An extension with only a server part: the guest of the Rust tests. In a
+ * hook it does what the value under the hook's name in its storage says.
+ */
+export function serverGuest(id: string, more: Record<string, unknown> = {}): TestExtension {
+  const wasm = readFileSync(join(import.meta.dirname, '..', '..', 'crates', 'rt-ext', 'tests', 'guest', 'guest.wasm'));
+  return { manifest: { id, name: id, version: '1.0.0', sdk: '^0.1.1', server: { file: 'guest.wasm' }, ...more }, code: '', server: wasm.toString('base64') };
 }
 
 export async function find(api: Api, id: string): Promise<any> {

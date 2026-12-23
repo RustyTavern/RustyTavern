@@ -124,7 +124,8 @@ class Host {
   private sync(): void {
     if (!this.on) return;
     const all = this.installed ?? [];
-    const may = new Map(all.filter((e) => e.allowed).map((e) => [e.id, e]));
+    // One with only a server part has nothing to run here.
+    const may = new Map(all.filter((e) => e.allowed && e.ui).map((e) => [e.id, e]));
     for (const [id, r] of [...this.running]) {
       const now = may.get(id);
       if (now?.hash === r.extension.hash && now.version === r.extension.version && now.needs.join() === r.extension.needs.join()) continue;

@@ -130,11 +130,21 @@ Host rules, every one tested in the spike:
 | `storage` | Its own storage (EXT-10) | Per user and extension |
 | `chat:read` | Messages of a chat on screen | Copies |
 | `chat:write` | Append, edit with base revision | Through the normal op path, `op_id` and revisions |
+| `server`, `hook:...`, `characters:read`, `net:<host>` | The part on the server (0.4, below) | `server` is added for every extension that has one |
 | `generate` | Model requests, behind chat replies | At most 4 waiting; with the chat's prompt it needs `chat:read` too |
 
-- Not in 0.3: `characters:read` (it comes with the first extension that needs it, the card creator) and `net:<host>`. The rules for `net:<host>` when it comes:
-  - Grants that combine into an exfiltration path are shown together in plain words: "can read your open chat and send data to example.com".
-  - It goes through the server: HTTPS only, exact host match, the server resolves the name and refuses loopback, private and link-local addresses unless an admin approved the endpoint (the same rules as connections, `rt_core::net`), checks again on every redirect, caps size and time, and never forwards cookies or the app's credentials.
+## Server parts (0.4, #121)
+
+They run as WASM components in wasmtime, inside the server's process (`crates/rt-ext/src/wasm/`).
+
+- **Memory.** Each call gets a new instance, so a crash ends one call and nothing stays for the next user. 64 MB over all its memories.
+- **Time.** Running code gives way every 10 ms and is dropped at its limit. The clock for that is a thread of its own, so it works while every worker of the server is busy. Hooks nobody waits for have separate slots from prompts and routes.
+- **Traps.** wasmtime checks memory and arithmetic in the code instead of with signal handlers, which would be shared with the desktop's web view and Android's runtime. It costs some speed.
+- **System.** The WASI interface that languages need is there without files, variables, arguments or sockets.
+- **Grants.** Every host function looks up the grant in the same transaction as its work, so turning an extension off also stops what it is doing. Chat functions reach only the chat the call is about.
+- **Network** (`net:<host>`). Exact host match; HTTPS only; the server resolves the name, refuses loopback, private and link-local addresses unless an admin approved that address (`net::guard_granted`), and connects to what it checked. Redirects are not followed: the extension has to ask for the next address itself. No cookies or credentials of the app go along. When an extension reads chats or characters and names a host, the consent screen says that it can send what it reads there.
+- **Answers of routes** are always sent as JSON, so an extension cannot put a page or script on the app's address.
+- **Residual risk.** A bug in wasmtime's compiler or runtime could let a component out. Only an admin installs one, and `wasmtime` stays on a line that gets security fixes.
 
 ## Server requirements found by the spike
 

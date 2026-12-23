@@ -25,6 +25,7 @@ pub mod events;
 pub mod export;
 pub mod ext_calls;
 pub mod ext_install;
+pub mod ext_server;
 pub mod extensions;
 pub mod generate;
 pub mod images;
@@ -81,6 +82,11 @@ pub struct AppState {
     pub tools: std::sync::Arc<rt_ext::tools::Toolbox>,
     /// Connections to MCP servers (EXT-04).
     pub mcp: std::sync::Arc<rt_ext::mcp::Hub>,
+    /// Runs the server parts of extensions (EXT-02); `None` when this
+    /// computer cannot.
+    pub wasm: Option<std::sync::Arc<rt_ext::wasm::Runner>>,
+    /// Wakes the workers that run waiting hooks.
+    pub wasm_wake: std::sync::Arc<tokio::sync::Notify>,
     /// Card sites (Botbooru, Chub, RisuRealm), shared so pacing is global.
     pub fetcher: std::sync::Arc<rt_library::Fetcher>,
     pub sites: std::sync::Arc<rt_library::sites::Sites>,
@@ -111,11 +117,14 @@ impl AppState {
         let tools = rt_ext::tools::Toolbox::default()
             .with(std::sync::Arc::new(rt_ext::mcp::McpTools(mcp.clone())))
             .with(std::sync::Arc::new(rt_ext::skills::Skills));
+        let events = EventHub::default();
         AppState {
+            wasm: ext_server::runner(&store, &events),
+            wasm_wake: Default::default(),
             store,
             auth,
             transport: Transport::default(),
-            events: EventHub::default(),
+            events,
             engine: Default::default(),
             tokens: Default::default(),
             tools: std::sync::Arc::new(tools),
@@ -224,6 +233,7 @@ pub fn router(state: AppState) -> Router {
         .merge(export::routes())
         .merge(ext_calls::routes())
         .merge(ext_install::routes())
+        .merge(ext_server::routes())
         .merge(extensions::routes())
         .merge(generate::routes())
         .merge(images::routes())

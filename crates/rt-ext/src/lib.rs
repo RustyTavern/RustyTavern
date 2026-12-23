@@ -10,3 +10,4 @@ pub mod mcp;
 pub mod skills;
 pub mod storage;
 pub mod tools;
+pub mod wasm;

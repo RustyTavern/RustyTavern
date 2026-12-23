@@ -195,6 +195,12 @@ export function start(port, info, load) {
     onChange: (fn) => on('chat.change', fn),
   };
 
+  // ---- its server part ----
+
+  const server = {
+    call: (name, input = null, options = {}) => call('server.call', { name, input, ...options }),
+  };
+
   // ---- the model ----
 
   const ended = (job) => !['queued', 'running', 'waiting'].includes(job.status);
@@ -217,7 +223,7 @@ export function start(port, info, load) {
     used: (id) => call('model.used', { id }),
   };
 
-  const rt = { extension: { id: info.id, version: info.version }, sdk: info.sdk, ui, storage, chat, model };
+  const rt = { extension: { id: info.id, version: info.version }, sdk: info.sdk, ui, storage, chat, server, model };
 
   (async () => {
     try {

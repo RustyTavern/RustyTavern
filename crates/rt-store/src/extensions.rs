@@ -12,6 +12,7 @@ use serde_json::json;
 
 use crate::error::{Refusal, Result, StoreError};
 use crate::migrate::now_secs;
+use crate::server_extensions::Problem;
 use crate::{ext_storage, sync, users};
 
 /// The only entry in the needs of an extension that runs in the app page.
@@ -29,7 +30,12 @@ pub struct NewExtension {
     pub author: String,
     /// What it needs, or just [`FULL_ACCESS`].
     pub needs: Vec<String>,
+    /// The module for the browser; empty when it only runs in the server.
     pub code: String,
+    /// The WASM component that runs in the server (EXT-02).
+    pub server: Option<Vec<u8>>,
+    /// How often its schedule hook runs.
+    pub every_minutes: Option<i64>,
 }
 
 /// An installed extension as one user sees it.
@@ -56,11 +62,24 @@ pub struct ExtensionView {
     pub user_rev: i64,
     /// Whether it may run for this user. Safe mode is not known here.
     pub allowed: bool,
+    /// It has a part that runs in the browser.
+    pub ui: bool,
+    /// It has a part that runs in the server (EXT-02).
+    pub server: bool,
+    /// Which version of that part.
+    #[serde(skip)]
+    pub server_hash: Option<String>,
+    pub every_minutes: Option<i64>,
+    /// The server part failed too often and waits for the user.
+    pub paused: bool,
+    /// What went wrong last in the server part, for this user.
+    pub problem: Option<Problem>,
 }
 
 const VIEW: &str = "SELECT e.id, e.name, e.version, e.description, e.author, e.full_access,
         e.trusted, e.needs, e.hash, e.rev, e.installed_at, e.updated_at,
-        coalesce(u.enabled, 0), coalesce(u.granted, '[]'), coalesce(u.rev, 0)
+        coalesce(u.enabled, 0), coalesce(u.granted, '[]'), coalesce(u.rev, 0),
+        e.server_hash, e.every_minutes, coalesce(u.paused, 0), u.problem
      FROM extensions e
      LEFT JOIN extension_users u ON u.extension = e.id AND u.user_id = ?1";
 
@@ -79,6 +98,8 @@ fn view(r: &Row<'_>) -> rusqlite::Result<ExtensionView> {
     let full_access = r.get(5)?;
     let trusted = r.get(6)?;
     let enabled = r.get(12)?;
+    let hash: String = r.get(8)?;
+    let server_hash: Option<String> = r.get(15)?;
     Ok(ExtensionView {
         id: r.get(0)?,
         name: r.get(1)?,
@@ -87,7 +108,8 @@ fn view(r: &Row<'_>) -> rusqlite::Result<ExtensionView> {
         author: r.get(4)?,
         full_access,
         trusted,
-        hash: r.get(8)?,
+        ui: !hash.is_empty(),
+        hash,
         rev: r.get(9)?,
         installed_at: r.get(10)?,
         updated_at: r.get(11)?,
@@ -96,6 +118,13 @@ fn view(r: &Row<'_>) -> rusqlite::Result<ExtensionView> {
         needs,
         missing,
         user_rev: r.get(14)?,
+        server: server_hash.is_some(),
+        server_hash,
+        every_minutes: r.get(16)?,
+        paused: r.get(17)?,
+        problem: r
+            .get::<_, Option<String>>(18)?
+            .and_then(|p| serde_json::from_str(&p).ok()),
     })
 }
 
@@ -148,6 +177,9 @@ pub fn require(
 /// The extension's module, for running it.
 pub fn code(conn: &Connection, user_id: i64, id: &str) -> Result<(ExtensionView, String)> {
     let e = require(conn, user_id, id, None)?;
+    if !e.ui {
+        return Err(StoreError::NotFound(format!("A module of {}", e.name)));
+    }
     let code = conn.query_row(
         "SELECT code FROM extensions WHERE id = ?1",
         params![id],
@@ -197,10 +229,15 @@ pub fn install(
     }
     let full_access = new.needs.iter().any(|n| n == FULL_ACCESS);
     let rev = next_rev(old.map_or(0, |e| e.rev));
+    let hash = |bytes: &[u8]| blake3::hash(bytes).to_hex().to_string();
+    let ui_hash = match new.code.as_str() {
+        "" => String::new(),
+        code => hash(code.as_bytes()),
+    };
     conn.execute(
         "INSERT INTO extensions (id, name, version, description, author, full_access, needs,
-             code, hash, rev, installed_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)
+             code, hash, rev, installed_at, updated_at, server_hash, every_minutes, server_code)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14)
          ON CONFLICT (id) DO UPDATE SET
              name = excluded.name, version = excluded.version,
              description = excluded.description, author = excluded.author,
@@ -209,7 +246,8 @@ pub fn install(
              trusted = trusted AND full_access AND excluded.full_access,
              full_access = excluded.full_access, needs = excluded.needs,
              code = excluded.code, hash = excluded.hash, rev = excluded.rev,
-             updated_at = excluded.updated_at",
+             updated_at = excluded.updated_at, server_hash = excluded.server_hash,
+             every_minutes = excluded.every_minutes, server_code = excluded.server_code",
         params![
             new.id,
             new.name,
@@ -219,10 +257,20 @@ pub fn install(
             full_access,
             json!(new.needs).to_string(),
             new.code,
-            blake3::hash(new.code.as_bytes()).to_hex().as_str(),
+            ui_hash,
             rev,
-            now_secs()
+            now_secs(),
+            new.server.as_deref().map(hash),
+            new.every_minutes,
+            new.server
         ],
+    )?;
+    // A new version starts without the failures of the old one.
+    conn.execute(
+        "UPDATE extension_users SET failures = 0, problem = NULL, paused = 0,
+             next_run_at = ?2 + ?3 * 60
+         WHERE extension = ?1",
+        params![new.id, now_secs(), new.every_minutes],
     )?;
     let users = announce(conn, &new.id, rev)?;
     Ok((get(conn, user_id, &new.id)?, users))
@@ -298,18 +346,21 @@ pub fn set_enabled(
     };
     let rev = next_rev(e.user_rev);
     conn.execute(
-        "INSERT INTO extension_users (extension, user_id, enabled, granted, rev, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        "INSERT INTO extension_users (extension, user_id, enabled, granted, rev, updated_at,
+             next_run_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6 + ?7 * 60)
          ON CONFLICT (extension, user_id) DO UPDATE SET
              enabled = excluded.enabled, granted = excluded.granted, rev = excluded.rev,
-             updated_at = excluded.updated_at",
+             updated_at = excluded.updated_at, next_run_at = excluded.next_run_at,
+             failures = 0, problem = NULL, paused = 0",
         params![
             id,
             user_id,
             enabled,
             json!(granted).to_string(),
             rev,
-            now_secs()
+            now_secs(),
+            e.every_minutes
         ],
     )?;
     sync::emit(conn, user_id, "extension", id, None, &json!({ "id": id }))?;

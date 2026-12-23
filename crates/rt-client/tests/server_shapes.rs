@@ -650,8 +650,21 @@ fn extensions_parse() {
         missing: vec!["storage".into()],
         user_rev: 4,
         allowed: false,
+        ui: false,
+        server: true,
+        server_hash: Some("cd".into()),
+        every_minutes: Some(60),
+        paused: true,
+        problem: Some(rt_store::server_extensions::Problem {
+            kind: rt_store::server_extensions::ProblemKind::BadAnswer,
+            event: "route".into(),
+            detail: "x".into(),
+            at: 5,
+        }),
     };
     let client: api::Extension = round_trip(&server);
     assert_eq!(client.missing, ["storage"]);
     assert_eq!((client.rev, client.user_rev), (3, 4));
+    let problem = client.problem.unwrap();
+    assert_eq!(problem.kind, api::ExtensionProblemKind::BadAnswer);
 }

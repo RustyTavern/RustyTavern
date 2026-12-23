@@ -58,6 +58,10 @@ pub enum ErrorCode {
     /// `not_granted` with `permission`, `too_many_jobs` with `max`, or
     /// `safe_mode`.
     ExtensionRefused,
+    /// The server part of an extension did not answer a call. `extension`,
+    /// `reason`; `variant` `said` (`reason` is its own message), `timeout`,
+    /// `memory`, `busy`, `sent_twice` or `crashed`.
+    ExtensionFailed,
     /// The inbox is full. `max`.
     InboxFull,
     InboxTokenInvalid,
@@ -122,6 +126,7 @@ impl ErrorCode {
         ErrorCode::EndpointNotApproved,
         ErrorCode::EndpointUnresolved,
         ErrorCode::ExtensionRefused,
+        ErrorCode::ExtensionFailed,
         ErrorCode::HostNotAllowed,
         ErrorCode::InboxFull,
         ErrorCode::InboxTokenInvalid,
@@ -168,6 +173,7 @@ impl ErrorCode {
             ErrorCode::EndpointNotApproved => "endpoint_not_approved",
             ErrorCode::EndpointUnresolved => "endpoint_unresolved",
             ErrorCode::ExtensionRefused => "extension_refused",
+            ErrorCode::ExtensionFailed => "extension_failed",
             ErrorCode::HostNotAllowed => "host_not_allowed",
             ErrorCode::InboxFull => "inbox_full",
             ErrorCode::InboxTokenInvalid => "inbox_token_invalid",

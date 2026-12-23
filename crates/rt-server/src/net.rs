@@ -184,14 +184,36 @@ pub async fn guard(state: &AppState, user: &User, raw: &str) -> ApiResult<Guarde
     guard_for(&state.store, user.id, raw).await
 }
 
+/// Who allowed an origin for a user: `None` for nobody, else whether it was
+/// an administrator.
+async fn approval(store: &Store, user_id: i64, origin: &str) -> ApiResult<Option<bool>> {
+    let origin = origin.to_string();
+    Ok(store
+        .read(move |c| endpoints::approval(c, user_id, &origin))
+        .await?)
+}
+
+/// For an address the user granted an extension by its host (EXT-02), which
+/// takes the place of the approval. Addresses on this machine or the local
+/// network still need an administrator's, and so does plain HTTP.
+pub async fn guard_granted(store: &Store, user_id: i64, raw: &str) -> ApiResult<Guarded> {
+    let (url, origin) = origin_of(raw)?;
+    let by_admin = approval(store, user_id, &origin).await? == Some(true);
+    if url.scheme() != "https" && !by_admin {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            ErrorCode::EndpointNotApproved,
+            format!("{origin} is not encrypted. Use https, or have an administrator allow it."),
+        )
+        .with_details(json!({ "origin": origin })));
+    }
+    pinned(url, origin, by_admin).await
+}
+
 /// [`guard`] for work that runs without a request.
 pub async fn guard_for(store: &Store, user_id: i64, raw: &str) -> ApiResult<Guarded> {
     let (url, origin) = origin_of(raw)?;
-    let lookup = origin.clone();
-    let approval = store
-        .read(move |c| endpoints::approval(c, user_id, &lookup))
-        .await?;
-    let Some(by_admin) = approval else {
+    let Some(by_admin) = approval(store, user_id, &origin).await? else {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             ErrorCode::EndpointNotApproved,
@@ -199,6 +221,12 @@ pub async fn guard_for(store: &Store, user_id: i64, raw: &str) -> ApiResult<Guar
         )
         .with_details(json!({ "origin": origin })));
     };
+    pinned(url, origin, by_admin).await
+}
+
+/// A client that reaches only the addresses `url` has now, once they are
+/// checked.
+async fn pinned(url: Url, origin: String, by_admin: bool) -> ApiResult<Guarded> {
     let addrs = resolve(&url).await?;
     check_addrs(&origin, &addrs, by_admin)?;
     let mut builder = rt_http::client_builder()

@@ -43,6 +43,8 @@ const none = obj({});
 
 /** The error an extension gets for something that failed outside it. */
 export function explain(e: unknown): { code: string; message: string; currentRev?: number } {
+  // The words of its own server part, without its name in front.
+  if (e instanceof ApiError && e.code === 'extension_failed' && e.details?.variant === 'said') return { code: e.code, message: String(e.details.reason) };
   if (e instanceof ApiError) return { code: e.code, message: e.serverMessage, ...(e.currentRev === undefined ? {} : { currentRev: e.currentRev }) };
   if (e instanceof NetworkError) return { code: 'offline', message: 'the server could not be reached' };
   return { code: 'failed', message: 'the app could not do this' };
@@ -234,6 +236,17 @@ export const METHODS = new Map<string, Method<Context>>([
       if (chat === undefined) throw new Refused('no_chat', 'this message is not in a chat on screen');
       chatFor(chat);
       await change(`${base(c)}/messages/${p.id}/edit`, { base_rev: p.rev, text: p.text });
+    }),
+  ],
+
+  // ---- its server part ----
+  [
+    'server.call',
+    method('server', obj({ name: str(64, /^[a-z0-9][a-z0-9-]*$/), input: json(MAX_JSON) }, { chatId: int(1) }), (c: Context, p) => {
+      // The open chat goes along on its own only for one that could ask for it.
+      const reads = c.extension.needs.includes('chat:read');
+      const chat = p.chatId === undefined && (!reads || currentChat() === null) ? {} : { chat_id: chatFor(p.chatId) };
+      return change<unknown>(`${base(c)}/server/${p.name}`, { input: p.input, ...chat });
     }),
   ],
 

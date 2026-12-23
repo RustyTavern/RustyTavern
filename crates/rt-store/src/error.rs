@@ -70,6 +70,8 @@ pub enum Refusal {
     NotGranted(String),
     /// It has this many model requests waiting already.
     TooManyJobs(usize),
+    /// Its server part failed too often and waits for the user.
+    Paused,
 }
 
 pub type Result<T, E = StoreError> = std::result::Result<T, E>;
@@ -105,6 +107,10 @@ impl StoreError {
                 ),
                 Refusal::NotGranted(permission) => format!(
                     "{extension} does not have the permission {permission}, so this was refused."
+                ),
+                Refusal::Paused => format!(
+                    "{extension} was stopped because it kept failing. Start it again in \
+                     Settings, Extensions."
                 ),
                 Refusal::TooManyJobs(max) => format!(
                     "{extension} already has {max} model requests waiting. Try again when one \

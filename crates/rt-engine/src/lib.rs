@@ -24,7 +24,7 @@ use futures_util::future::BoxFuture;
 use rt_gen::Target;
 use rt_store::Store;
 use rt_store::connections::ConnectionView;
-use rt_store::generations::GenView;
+use rt_store::generations::{GenKind, GenView};
 use rt_store::users::User;
 
 pub use error::{JobError, Result};
@@ -38,6 +38,33 @@ pub trait Host: Send + Sync + 'static {
     -> BoxFuture<'a, Result<Target>>;
     /// Wakes the user's event streams after a committed write.
     fn notify(&self, user_id: i64);
+    /// Text that server extensions add to a prompt. One that fails or takes
+    /// too long is left out, so this always comes back in a few seconds.
+    fn before_prompt(&self, ask: PromptAsk) -> BoxFuture<'_, Vec<ExtensionText>>;
+    /// A reply ended, and hooks may wait for that.
+    fn replied(&self);
+}
+
+/// What server extensions are told about a prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptAsk {
+    pub user_id: i64,
+    pub chat_id: i64,
+    /// Who writes the reply.
+    pub character_id: Option<i64>,
+    pub kind: GenKind,
+    /// The prompt is only shown, not sent.
+    pub preview: bool,
+}
+
+/// Text an extension adds to a prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtensionText {
+    /// The name the user knows it by.
+    pub extension: String,
+    pub text: String,
+    /// Messages from the end of the history.
+    pub depth: usize,
 }
 
 /// Handle to the engine. Cheap to clone; clones share one queue.

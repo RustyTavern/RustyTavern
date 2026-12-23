@@ -10,8 +10,9 @@
   import { host } from '../../lib/ext/host.svelte';
   import { extensionsOff } from '../../lib/ext/off';
   import { permissionText } from '../../lib/ext/permissions';
+  import { problemText } from '../../lib/ext/problems';
   import { type Panel, type Status, registry } from '../../lib/ext/registry.svelte';
-  import { t } from '../../lib/i18n/index.svelte';
+  import { fmt, t } from '../../lib/i18n/index.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
   import ExtensionConsent from './ExtensionConsent.svelte';
 
@@ -61,10 +62,10 @@
     error = '';
     let body: Omit<InstallExtension, 'op_id'>;
     try {
-      const { manifest, code } = await readPackage(files);
+      const { manifest, ...parts } = await readPackage(files);
       const old = installed?.find((x) => x.id === manifest.id);
       if (old && !(await askConfirm(t('extensions.install.updateConfirm', { name: old.name, from: old.version, to: String(manifest.version) }), { confirm: t('extensions.install.update') }))) return;
-      body = { manifest, code, base_rev: old?.rev ?? 0 };
+      body = { manifest, ...parts, base_rev: old?.rev ?? 0 };
     } catch (e) {
       error = errText(e);
       return;
@@ -74,6 +75,11 @@
     app.toast(t('extensions.install.done', { name: e.name, version: e.version }));
     // The next step, unless an admin has to allow it first.
     if (!e.allowed && (!e.full_access || e.trusted)) ask(e);
+  }
+
+  function serverText(minutes: number | null): string {
+    if (minutes === null) return t('extensions.server.on');
+    return minutes % 60 === 0 ? t('extensions.server.everyHours', { count: minutes / 60 }) : t('extensions.server.everyMinutes', { count: minutes });
   }
 
   function ask(e: Extension) {
@@ -143,7 +149,7 @@
         <button disabled={busy} onclick={() => filesInput?.click()}>{t('extensions.install.files')}</button>
       </div>
       <input bind:this={folderInput} data-testid="extension-folder" class="file" type="file" webkitdirectory multiple onchange={(e) => install(e.currentTarget)} />
-      <input bind:this={filesInput} data-testid="extension-files" class="file" type="file" multiple accept=".json,.js,.mjs" onchange={(e) => install(e.currentTarget)} />
+      <input bind:this={filesInput} data-testid="extension-files" class="file" type="file" multiple accept=".json,.js,.mjs,.wasm" onchange={(e) => install(e.currentTarget)} />
     {:else}
       <p class="muted">{t('extensions.install.adminOnly')}</p>
     {/if}
@@ -190,7 +196,7 @@
     {#if e.needs.length}
       <div class="small">
         <span class="muted">{t('extensions.needs')}</span>
-        <ul>{#each e.needs as p (p)}<li>{permissionText(p)}</li>{/each}</ul>
+        <ul>{#each e.needs as p (p)}<li>{permissionText(p, e)}</li>{/each}</ul>
       </div>
     {:else}
       <p class="muted small">{t('extensions.needsNothing')}</p>
@@ -207,6 +213,18 @@
       <p class="note" role="status">{t('extensions.status.reload')} <button onclick={() => location.reload()}>{t('extensions.reload')}</button></p>
     {:else if s}
       <p class="muted small" role="status">{s.state === 'starting' ? t('extensions.status.starting') : t('extensions.status.running')}</p>
+    {/if}
+
+    {#if e.server && e.allowed && !safe}
+      {#if e.paused}
+        <p class="error" role="status">
+          {t('extensions.server.paused', { problem: e.problem ? problemText(e.problem) : '' })}
+          <button disabled={busy} onclick={() => change(`/api/extensions/${e.id}/restart`, {})}>{t('extensions.startAgain')}</button>
+        </p>
+      {:else}
+        <p class="muted small">{serverText(e.every_minutes)}</p>
+        {#if e.problem}<p class="note" role="status">{t('extensions.server.problem', { when: fmt.dateTime(e.problem.at * 1000), problem: problemText(e.problem) })}</p>{/if}
+      {/if}
     {/if}
 
     {#if panels.length}
