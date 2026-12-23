@@ -7,6 +7,7 @@
   import type { Generation, Message } from '../../lib/api/types';
   import { chatState, textOf } from '../../lib/chat/chat.svelte';
   import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
+  import { runCommand } from '../../lib/ext/press';
   import { execute, matchPersona, type CommandHost } from '../../lib/chat/commands';
   import { progressText, queue, type ReplyKind } from '../../lib/chat/generation.svelte';
   import type { Button } from '../../lib/chat/quickReplies';
@@ -420,6 +421,7 @@
       for (const m of picked) if (!(await chat.setHidden(m, hidden))) throw new Error(chat.error ?? '');
     },
     help: () => (showHelp = true),
+    extension: (name, arg) => runCommand(name, arg, id),
   };
 
   const command = (text: string) => execute(text, host);

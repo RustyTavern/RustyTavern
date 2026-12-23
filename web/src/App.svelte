@@ -6,6 +6,7 @@
   import { t } from './lib/i18n/index.svelte';
   import { applyCustomCss, applyLook, customCssOff } from './lib/theme/look.svelte';
   import { CSS_KEY, lookOf } from './lib/theme/themes';
+  import { extensionsOff } from './lib/ext/off';
   import Login from './components/Login.svelte';
   import UnsentList from './components/chat/UnsentList.svelte';
   import { unsent } from './lib/chat/unsent.svelte';
@@ -20,6 +21,10 @@
   // Settings events from other tabs land in userSettings, so both follow them.
   $effect(() => {
     if (app.settingsLoaded) applyLook(lookOf(app.userSettings));
+  });
+  // Extensions come after everything else, and not at all in safe mode.
+  $effect(() => {
+    if (app.phase === 'ready' && app.customCssAllowed && !extensionsOff) void import('./lib/ext/host.svelte').then((m) => m.host.start());
   });
   $effect(() => {
     const css = app.userSettings[CSS_KEY]?.value;

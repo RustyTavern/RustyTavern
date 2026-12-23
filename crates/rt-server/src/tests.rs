@@ -337,7 +337,7 @@ async fn session_cookie_is_http_only() {
     .await;
     assert_eq!(status, StatusCode::OK);
     let cookie = headers[header::SET_COOKIE].to_str().unwrap();
-    assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Lax"));
+    assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"));
 }
 
 #[tokio::test]
@@ -615,23 +615,6 @@ async fn a_failed_change_applies_none_of_the_batch() {
     assert_eq!(s, StatusCode::CONFLICT);
     let (_, _, j) = send(&h.app, get("/api/settings?scope=user", None)).await;
     assert_eq!(j["entries"], serde_json::json!({}));
-}
-
-#[tokio::test]
-async fn extension_state_round_trips() {
-    let h = harness(AuthMode::Local).await;
-    let (s, _, j) = send(
-        &h.app,
-        post_local(
-            "/api/ext/memory/state",
-            serde_json::json!({"op_id": "op-ext-0001", "key": "job.1", "value": {"chunk": 3}, "base_rev": 0, "ttl_secs": 3600}),
-        ),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(j["rev"], 1);
-    let (_, _, j) = send(&h.app, get("/api/ext/memory/state", None)).await;
-    assert_eq!(j["job.1"]["value"]["chunk"], 3);
 }
 
 #[tokio::test]

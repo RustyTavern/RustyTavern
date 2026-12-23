@@ -117,6 +117,7 @@ The spike in `spikes/extension-sandbox/` ran Chromium, WebKitGTK and Servo on Li
 
 - [x] WebView2 (Windows), passed 2026-12-22, same verdicts as Chromium: `cargo build --release --manifest-path spikes/desktop-engine/host-wry/Cargo.toml`, then `$env:LABEL="webview2"; node spikes/extension-sandbox/run.mjs cmd spikes/desktop-engine/host-wry/target/release/host-wry.exe`.
 - [ ] Servo on Windows: the same with `LABEL=servo-windows` and `spikes/desktop-engine/host-servo` (Servo 0.9.0, takes the URL as its argument).
+- [ ] The extension host itself, in the Windows app window (WebView2), the Servo window, and Safari or an iPhone: install `sdk/ui/examples/word-count` from Settings, Extensions, turn it on, open its panel from the chat menu, press "Count only my messages" and reload. Pass when the panel shows numbers and the setting stays.
 - [ ] Safari or WKWebView (macOS or iPhone): `node spikes/extension-sandbox/run.mjs url`, open the printed address in Safari on the same machine; the run ends by itself.
 
 ## Tool calling (0.3)

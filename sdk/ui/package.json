@@ -1,0 +1,9 @@
+{
+  "name": "@rustytavern/sdk",
+  "version": "0.1.0",
+  "description": "Types for RustyTavern UI extensions",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "types": "./index.d.ts",
+  "repository": { "type": "git", "url": "git+https://github.com/RustyTavern/RustyTavern.git", "directory": "sdk/ui" }
+}

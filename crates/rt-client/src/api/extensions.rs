@@ -1,10 +1,75 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Wire types: extension storage (docs/extension-storage.md).
+//! Wire types: extensions (docs/extensions.md) and their storage
+//! (docs/extension-storage.md).
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
+
+/// An installed extension with this user's choices, from
+/// `GET /api/extensions`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Extension {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub author: String,
+    /// Runs in the app page with everything the user can do.
+    pub full_access: bool,
+    /// For full access: an admin turned it on for this server.
+    pub trusted: bool,
+    /// The permissions it needs; `["full"]` for full access.
+    pub needs: Vec<String>,
+    pub hash: String,
+    pub rev: i64,
+    pub installed_at: i64,
+    pub updated_at: i64,
+    pub enabled: bool,
+    /// What it needs that this user has not agreed to.
+    pub missing: Vec<String>,
+    /// Base revision for this user's next change.
+    pub user_rev: i64,
+    /// Whether it may run for this user, outside safe mode.
+    pub allowed: bool,
+}
+
+/// `POST /api/extensions`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct InstallExtension {
+    pub op_id: String,
+    #[ts(type = "unknown")]
+    pub manifest: Value,
+    pub code: String,
+    /// The installed revision this replaces; 0 for a new extension.
+    pub base_rev: i64,
+}
+
+/// `POST /api/extensions/{id}/enabled`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct EnableExtension {
+    pub op_id: String,
+    pub enabled: bool,
+    /// The permissions the user was shown.
+    pub granted: Vec<String>,
+    pub base_rev: i64,
+}
+
+/// `POST /api/extensions/{id}/trusted`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct TrustExtension {
+    pub op_id: String,
+    pub trusted: bool,
+    pub base_rev: i64,
+}
+
+/// `GET /api/extensions/{id}/code`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ExtensionCode {
+    pub code: String,
+    pub hash: String,
+}
 
 /// `GET /api/ext/{name}/storage`
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -139,5 +204,5 @@ pub struct ExtDocsEvent {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; ExtUsage, SetExtValue, ExtDocContent, ExtDocChange, SetExtDocs, ExtDoc, ExtDocPage, ExtSearch, ExtHit, ExtStateEvent, ExtDocRef, ExtDocsEvent]
+    crate::typescript::decls![cfg; Extension, InstallExtension, EnableExtension, TrustExtension, ExtensionCode, ExtUsage, SetExtValue, ExtDocContent, ExtDocChange, SetExtDocs, ExtDoc, ExtDocPage, ExtSearch, ExtHit, ExtStateEvent, ExtDocRef, ExtDocsEvent]
 }

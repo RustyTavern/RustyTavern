@@ -4,7 +4,7 @@
 
 export type Scope = string;
 
-export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "copy_code_invalid" | "copy_unreachable" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "mcp_failed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "storage_full" | "unavailable";
+export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "copy_code_invalid" | "copy_unreachable" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "extension_refused" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "mcp_failed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "storage_full" | "unavailable";
 
 export type Outcome = "not_applied" | "may_have_run";
 
@@ -518,6 +518,48 @@ export type DeviceEvent = {
 op: string, id: number, name?: string, };
 
 export type Approval = { origin: string, all_users: boolean, by_admin: boolean, created_at: number, };
+
+export type Extension = { id: string, name: string, version: string, description: string, author: string, 
+/**
+ * Runs in the app page with everything the user can do.
+ */
+full_access: boolean, 
+/**
+ * For full access: an admin turned it on for this server.
+ */
+trusted: boolean, 
+/**
+ * The permissions it needs; `["full"]` for full access.
+ */
+needs: Array<string>, hash: string, rev: number, installed_at: number, updated_at: number, enabled: boolean, 
+/**
+ * What it needs that this user has not agreed to.
+ */
+missing: Array<string>, 
+/**
+ * Base revision for this user's next change.
+ */
+user_rev: number, 
+/**
+ * Whether it may run for this user, outside safe mode.
+ */
+allowed: boolean, };
+
+export type InstallExtension = { op_id: string, manifest: unknown, code: string, 
+/**
+ * The installed revision this replaces; 0 for a new extension.
+ */
+base_rev: number, };
+
+export type EnableExtension = { op_id: string, enabled: boolean, 
+/**
+ * The permissions the user was shown.
+ */
+granted: Array<string>, base_rev: number, };
+
+export type TrustExtension = { op_id: string, trusted: boolean, base_rev: number, };
+
+export type ExtensionCode = { code: string, hash: string, };
 
 export type ExtUsage = { 
 /**
@@ -1421,7 +1463,7 @@ export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at:
 
 export type TrashTarget = { op_id: string, kind: TrashKind, id: number, base_rev?: number, };
 
-export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "creator", name: string, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "tools" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" } | { "kind": "copy" } | { "kind": "appearance" };
+export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "creator", name: string, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "tools" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" } | { "kind": "copy" } | { "kind": "appearance" } | { "kind": "extensions" } | { "kind": "extension", extension: string, panel: string, };
 
 export type Pane = "main" | "side";
 

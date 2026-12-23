@@ -241,7 +241,7 @@ fn be_a_program() {
     }
     // The variables of the server are not a program's business.
     assert!(std::env::var("CARGO_MANIFEST_DIR").is_err());
-    let mut helper = (mode == "helper").then(|| {
+    let mut helper = mode.ends_with("helper").then(|| {
         std::process::Command::new("sleep")
             .arg("600")
             .spawn()
@@ -254,7 +254,7 @@ fn be_a_program() {
             match mode.as_str() {
                 "crash" => std::process::exit(1),
                 "hang" => a = None,
-                "helper" => {
+                "helper" | "polite helper" => {
                     let id = helper.as_mut().unwrap().id().to_string();
                     a = Some(json!({ "jsonrpc": "2.0", "id": m["id"], "result": {
                         "content": [{ "type": "text", "text": id }] } }));
@@ -469,24 +469,28 @@ async fn programs_end_when_idle_changed_or_no_longer_allowed() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn what_a_program_started_ends_with_it() {
-    let w = world().await;
-    let (target, secrets) = program("helper");
-    let s = w.add(target, secrets).await;
-    let Outcome::Done(pid) = w.call(&format!("mcp{}_getweather", s.id)).await else {
-        panic!("it says the id of its helper");
-    };
-    let stat = std::path::PathBuf::from(format!("/proc/{pid}/stat"));
-    // A process that ended but was not collected yet is a zombie.
-    let runs = || std::fs::read_to_string(&stat).is_ok_and(|s| !s.contains(") Z "));
-    assert!(runs());
-    w.hub.sweep(Duration::ZERO).await;
-    for _ in 0..100 {
-        if !runs() {
-            return;
+    // One that has to be stopped, and one that ends by itself when asked.
+    for mode in ["helper", "polite helper"] {
+        let w = world().await;
+        let (target, secrets) = program(mode);
+        let s = w.add(target, secrets).await;
+        let Outcome::Done(pid) = w.call(&format!("mcp{}_getweather", s.id)).await else {
+            panic!("it says the id of its helper");
+        };
+        let stat = std::path::PathBuf::from(format!("/proc/{pid}/stat"));
+        // A process that ended but was not collected yet is a zombie.
+        let runs = || std::fs::read_to_string(&stat).is_ok_and(|s| !s.contains(") Z "));
+        assert!(runs());
+        w.hub.sweep(Duration::ZERO).await;
+        let gave_up = Instant::now() + Duration::from_secs(10);
+        while runs() {
+            assert!(
+                Instant::now() < gave_up,
+                "the helper of {mode:?} still runs"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    panic!("the helper is still running");
 }
 
 #[test]

@@ -7,6 +7,7 @@
   import { closable } from '../lib/ui/back.svelte';
   import type { TabTarget } from '../lib/api/types';
   import { knownChat } from '../lib/chat/chat.svelte';
+  import { registry } from '../lib/ext/registry.svelte';
   import { library } from '../lib/library/library.svelte';
 
   import type { shell } from '../lib/i18n/en/shell';
@@ -34,11 +35,13 @@
     devices: 'shell.page.devices',
     copy: 'shell.page.copy',
     appearance: 'shell.page.appearance',
+    extensions: 'shell.page.extensions',
   };
 
   function title(tab: TabTarget): string {
     if (tab.kind === 'chat') return app.chatTitle(tab.id);
     if (tab.kind === 'character') return library.byId(tab.id)?.name ?? t('shell.page.character');
+    if (tab.kind === 'extension') return registry.panel(tab.extension, tab.panel)?.title ?? tab.extension;
     if (tab.kind === 'creator') return tab.name;
     const key = PAGE_TITLES[tab.kind];
     return key ? t(key) : tab.kind;

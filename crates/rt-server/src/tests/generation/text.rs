@@ -549,3 +549,164 @@ fn only_replies_count_as_replies() {
         assert_eq!(kind.is_reply(), reply, "{kind:?}");
     }
 }
+
+/// Installs `id` for the local user, turned on with these permissions.
+async fn extension(g: &Gen, id: &'static str, needs: &'static [&'static str]) {
+    let me = g.me;
+    g.h.store
+        .write(Durability::Full, move |c| {
+            let new = rt_store::extensions::NewExtension {
+                id: id.into(),
+                name: id.to_uppercase(),
+                version: "1.0.0".into(),
+                description: String::new(),
+                author: String::new(),
+                needs: needs.iter().map(|n| n.to_string()).collect(),
+                code: "export default () => {};".into(),
+            };
+            let (e, _) = rt_store::extensions::install(c, me, &new, 0)?;
+            rt_store::extensions::set_enabled(c, me, id, true, &e.needs, 0)
+        })
+        .await
+        .unwrap();
+}
+
+async fn call(g: &Gen, path: &str, body: Value) -> (StatusCode, Value) {
+    let (s, _, j) = send(&g.h.app, post_local(path, body)).await;
+    (s, j)
+}
+
+fn question(op: &str) -> Value {
+    json!({"op_id": op, "label": "Topics", "messages": [{"role": "user", "content": "Topics?"}]})
+}
+
+#[tokio::test]
+async fn an_extension_asks_the_model_and_sees_only_its_own_jobs() {
+    let g = setup(&["One", " two"], 1).await;
+    extension(&g, "memo", &["generate"]).await;
+    extension(&g, "other", &["generate"]).await;
+    let core = ask(&g, "op-text-x001", json!({})).await;
+
+    let (s, j) = call(&g, "/api/ext/memo/generate", question("op-ext-g001")).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(
+        (&j["owner"], &j["label"]),
+        (&json!("ext:memo"), &json!("MEMO: Topics"))
+    );
+    let (_, again) = call(&g, "/api/ext/memo/generate", question("op-ext-g001")).await;
+    assert_eq!(again["id"], j["id"], "a retry asks once");
+    let id = j["id"].as_i64().unwrap();
+    assert_eq!(g.finished(id).await["output"], "One two");
+
+    let list = |ext: &str| get(&format!("/api/ext/{ext}/generations"), None);
+    let (_, _, j) = send(&g.h.app, list("memo")).await;
+    assert_eq!(j.as_array().unwrap().len(), 1, "{j}");
+    let (_, _, j) = send(&g.h.app, list("other")).await;
+    assert_eq!(j, json!([]));
+    // Neither another extension's job nor one of the app itself.
+    for (ext, job) in [("other", id), ("memo", core)] {
+        let path = format!("/api/ext/{ext}/generations/{job}");
+        assert_eq!(
+            send(&g.h.app, get(&path, None)).await.0,
+            StatusCode::NOT_FOUND
+        );
+        for act in ["cancel", "used"] {
+            let op = json!({"op_id": format!("op-ext-{act}-{job}")});
+            assert_eq!(
+                call(&g, &format!("{path}/{act}"), op).await.0,
+                StatusCode::NOT_FOUND
+            );
+        }
+    }
+    let used = format!("/api/ext/memo/generations/{id}/used");
+    assert_eq!(
+        call(&g, &used, json!({"op_id": "op-ext-g002"})).await.0,
+        StatusCode::OK
+    );
+    let (_, _, j) = send(&g.h.app, list("memo")).await;
+    assert_eq!(j, json!([]));
+}
+
+#[tokio::test]
+async fn an_extension_does_only_what_it_was_granted() {
+    let g = setup(&["One"], 1).await;
+    extension(&g, "memo", &["generate"]).await;
+    let m = g.say("op-say-x001", "secret").await;
+    let mut about_chat = question("op-ext-p001");
+    about_chat["chat_id"] = json!(g.chat);
+    about_chat["context"] = json!("chat");
+    let send_body = json!({"op_id": "op-ext-p002", "text": "x"});
+    let edit = json!({"op_id": "op-ext-p003", "base_rev": m["rev"], "text": "x"});
+    let value = json!({"op_id": "op-ext-p004", "key": "k", "value": 1, "base_rev": 0});
+    let mut refused = vec![
+        // The answer could repeat the chat, so it takes chat:read too.
+        call(&g, "/api/ext/memo/generate", about_chat).await,
+        call(
+            &g,
+            &format!("/api/ext/memo/chats/{}/messages", g.chat),
+            send_body,
+        )
+        .await,
+        call(
+            &g,
+            &format!("/api/ext/memo/messages/{}/edit", m["id"]),
+            edit,
+        )
+        .await,
+        call(&g, "/api/ext/memo/state", value).await,
+    ];
+    let history = get(&format!("/api/ext/memo/chats/{}/history", g.chat), None);
+    let (s, _, j) = send(&g.h.app, history).await;
+    refused.push((s, j));
+    for (s, j) in refused {
+        assert_eq!(s, StatusCode::FORBIDDEN, "{j}");
+        assert_eq!(j["error"], "extension_refused");
+        assert_eq!(j["details"]["variant"], "not_granted");
+    }
+    assert_eq!(g.texts().await.last().unwrap(), "secret");
+
+    extension(&g, "writer", &["chat:read", "chat:write"]).await;
+    let path = format!("/api/ext/writer/chats/{}/messages", g.chat);
+    let body = json!({"op_id": "op-ext-p005", "text": "from it", "send_as": "narrator"});
+    let (s, j) = call(&g, &path, body.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (_, again) = call(&g, &path, body).await;
+    assert_eq!(again["replayed"], true);
+    assert_eq!(again["message"], j["message"], "a retry sends once");
+    let path = format!("/api/ext/writer/messages/{}/edit", m["id"]);
+    let edit = |op: &str, rev: &Value| json!({"op_id": op, "base_rev": rev, "text": "edited"});
+    let (s, _) = call(&g, &path, edit("op-ext-p006", &m["rev"])).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, j) = call(&g, &path, edit("op-ext-p007", &m["rev"])).await;
+    assert_eq!((s, &j["error"]), (StatusCode::CONFLICT, &json!("conflict")));
+    let texts = g.texts().await;
+    assert_eq!(texts[texts.len() - 2..], ["edited", "from it"]);
+}
+
+#[tokio::test]
+async fn an_extension_cannot_fill_the_queue() {
+    let g = setup(&["One", " two", " three", " four"], 400).await;
+    extension(&g, "memo", &["generate"]).await;
+    let mut ids = Vec::new();
+    for i in 0..crate::ext_calls::MAX_JOBS {
+        let (s, j) = call(
+            &g,
+            "/api/ext/memo/generate",
+            question(&format!("op-ext-q00{i}")),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        ids.push(j["id"].as_i64().unwrap());
+    }
+    let (s, j) = call(&g, "/api/ext/memo/generate", question("op-ext-q100")).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{j}");
+    assert_eq!(j["details"]["variant"], "too_many_jobs");
+    let path = format!("/api/ext/memo/generations/{}/cancel", ids.pop().unwrap());
+    assert_eq!(
+        call(&g, &path, json!({"op_id": "op-ext-q101"})).await.0,
+        StatusCode::OK
+    );
+    // The refused request was not recorded, so the same one can go through now.
+    let (s, j) = call(&g, "/api/ext/memo/generate", question("op-ext-q100")).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+}

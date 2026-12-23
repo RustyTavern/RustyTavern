@@ -7,6 +7,8 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
+# The web client runs extensions with the SDK's runtime.
+COPY sdk/ui/ /sdk/ui/
 RUN npm run build
 
 # Dependencies are built as a layer of their own (cargo-chef), keyed on the

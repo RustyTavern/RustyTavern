@@ -23,6 +23,8 @@ pub mod engine;
 pub mod error;
 pub mod events;
 pub mod export;
+pub mod ext_calls;
+pub mod ext_install;
 pub mod extensions;
 pub mod generate;
 pub mod images;
@@ -220,6 +222,8 @@ pub fn router(state: AppState) -> Router {
         .merge(devices::routes())
         .merge(events::routes())
         .merge(export::routes())
+        .merge(ext_calls::routes())
+        .merge(ext_install::routes())
         .merge(extensions::routes())
         .merge(generate::routes())
         .merge(images::routes())
@@ -254,6 +258,7 @@ pub fn router(state: AppState) -> Router {
     ));
     Router::new()
         .route("/api/health", get(health))
+        .merge(ext_install::frame_route())
         .merge(api)
         .merge(inbox_api)
         .merge(copy::code_routes())
@@ -280,10 +285,14 @@ async fn security_headers(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    h.insert(
-        header::X_FRAME_OPTIONS,
-        HeaderValue::from_static("SAMEORIGIN"),
-    );
+    // The extension frame has an opaque origin, which is never the same
+    // origin; its own policy says who may show it.
+    if !h.contains_key(ext_install::FRAME_HEADER) {
+        h.insert(
+            header::X_FRAME_OPTIONS,
+            HeaderValue::from_static("SAMEORIGIN"),
+        );
+    }
     res
 }
 

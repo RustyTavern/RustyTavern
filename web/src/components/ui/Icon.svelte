@@ -32,6 +32,7 @@
     chevron: 'M9 6l6 6-6 6',
     expand: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
     collapse: 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5',
+    extension: 'M10 5a2 2 0 1 1 4 0v2h5v5h-2a2 2 0 1 0 0 4h2v5H5v-5h2a2 2 0 1 0 0-4H5V7h5z',
     info: `${dot(12, 12, 9)}M12 11v5M12 8v.01`,
     grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
     gallery: 'M4 4h7v16H4zM13 4h7v16h-7z',

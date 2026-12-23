@@ -625,3 +625,28 @@ fn extension_storage_parses() {
         ..Default::default()
     });
 }
+
+#[test]
+fn extensions_parse() {
+    let server = rt_store::extensions::ExtensionView {
+        id: "word-count".into(),
+        name: "Word count".into(),
+        version: "1.0.0".into(),
+        description: String::new(),
+        author: "Ada".into(),
+        full_access: false,
+        trusted: false,
+        needs: vec!["storage".into()],
+        hash: "ab".into(),
+        rev: 3,
+        installed_at: 1,
+        updated_at: 2,
+        enabled: true,
+        missing: vec!["storage".into()],
+        user_rev: 4,
+        allowed: false,
+    };
+    let client: api::Extension = round_trip(&server);
+    assert_eq!(client.missing, ["storage"]);
+    assert_eq!((client.rev, client.user_rev), (3, 4));
+}

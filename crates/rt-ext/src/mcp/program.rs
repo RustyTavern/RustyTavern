@@ -208,17 +208,19 @@ fn start(command: &str, args: &[String], env: &BTreeMap<String, String>) -> Resu
 /// Waits until the program ends or is no longer wanted, and then makes sure
 /// that nothing it started stays behind.
 async fn watch(mut child: Box<dyn ChildWrapper>, stopped: oneshot::Receiver<()>) {
-    tokio::select! {
-        _ = child.wait() => return,
-        _ = stopped => {}
+    let ended = tokio::select! {
+        _ = child.wait() => true,
+        // Its input is closed by now, which asks it to end.
+        _ = stopped => tokio::time::timeout(GRACE, child.wait()).await.is_ok(),
+    };
+    // Also when it ended by itself: what it started may still run.
+    match child.start_kill() {
+        // Usually because there is nothing left.
+        Err(_) if ended => return,
+        Err(e) => tracing::warn!(error = %e, "could not end the program of an MCP server"),
+        Ok(()) => {}
     }
-    // Its input is closed by now, which asks it to end.
-    if tokio::time::timeout(GRACE, child.wait()).await.is_err() {
-        if let Err(e) = child.start_kill() {
-            tracing::warn!(error = %e, "could not end the program of an MCP server");
-        }
-        let _ = child.wait().await;
-    }
+    let _ = child.wait().await;
 }
 
 /// Hands each answer to whoever waits for it, until the output ends.
