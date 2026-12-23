@@ -1,11 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
   import Select from '../ui/Select.svelte';
-  import { tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
   import type { GenerateKind, Message } from '../../lib/api/types';
   import { chatState, textOf } from '../../lib/chat/chat.svelte';
+  import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
   import { execute, matchPersona, type CommandHost } from '../../lib/chat/commands';
   import { queue } from '../../lib/chat/generation.svelte';
   import type { Button } from '../../lib/chat/quickReplies';
@@ -15,6 +16,7 @@
   import VirtualList from '../ui/VirtualList.svelte';
   import CommandHelp from './CommandHelp.svelte';
   import Composer from './Composer.svelte';
+  import GuideBar from './GuideBar.svelte';
   import MessageImages from './MessageImages.svelte';
   import MessageBody from './MessageBody.svelte';
   import MessageRow from './MessageRow.svelte';
@@ -103,24 +105,48 @@
     }
   });
 
+  // ---- an instruction for the next reply (AST-01) --------------------------
+
+  /** What the next reply asked for here should do. Kept here so it outlives the bar while a message is edited. */
+  let guide = $state('');
+  let guiding = $state(false);
+  const guideKey = $derived(`guide:${id}`);
+
+  onMount(async () => {
+    const saved = await loadDraft(guideKey);
+    if (saved && !guide) {
+      guide = saved;
+      guiding = true;
+    }
+  });
+
+  function stopGuiding() {
+    guide = '';
+    guiding = false;
+    clearDraft(guideKey);
+  }
+
   type Kind = Exclude<GenerateKind, 'summary'>;
   /** The last reply asked for here, to try again on the default connection. */
-  let lastAsk = $state<{ kind: Kind; target?: number; prompt?: string } | null>(null);
+  let lastAsk = $state<{ kind: Kind; target?: number; prompt?: string; instruction: string } | null>(null);
 
-  /** Asks for a reply. Buttons and slash commands both come through here. */
-  async function request(kind: Kind, target?: number, prompt?: string, connectionId?: number) {
+  /** Asks for a reply. Buttons and slash commands both come through here.
+   *  The instruction bar's text goes along unless `instruction` is given; pass '' for none. */
+  async function request(kind: Kind, target?: number, prompt?: string, connectionId?: number, instruction = guide.trim()) {
     chat.genError = null;
     chat.failedGen = null;
-    lastAsk = { kind, target, prompt };
+    lastAsk = { kind, target, prompt, instruction };
     // Writing an earlier reply again happens where the user is reading.
     const earlier = kind === 'swipe' && target !== undefined && target !== lastId;
-    await queue.generate(chat.id, kind, target, prompt, connectionId);
+    await queue.generate(chat.id, kind, target, prompt, connectionId, instruction);
+    // Used up only once the server has it, and only if it was not rewritten meanwhile.
+    if (instruction && guide.trim() === instruction) stopGuiding();
     if (kind !== 'impersonate' && !earlier) list?.scrollToBottom();
   }
 
-  async function ask(kind: Kind, target?: number, prompt?: string, connectionId?: number) {
+  async function ask(kind: Kind, target?: number, prompt?: string, connectionId?: number, instruction?: string) {
     try {
-      await request(kind, target, prompt, connectionId);
+      await request(kind, target, prompt, connectionId, instruction);
     } catch (e) {
       chat.genError = errText(e);
       void connectionInfo.load(chat.id);
@@ -135,11 +161,11 @@
     if (!fallback) return;
     const g = chat.failedGen;
     if (g && g.message_id !== null) {
-      void ask(g.kind === 'continue' ? 'continue' : 'swipe', g.message_id, undefined, fallback.id);
+      void ask(g.kind === 'continue' ? 'continue' : 'swipe', g.message_id, undefined, fallback.id, g.instruction ?? '');
     } else if (g && g.kind !== 'summary') {
-      void ask(g.kind, undefined, undefined, fallback.id);
+      void ask(g.kind, undefined, undefined, fallback.id, g.instruction ?? '');
     } else if (lastAsk) {
-      void ask(lastAsk.kind, lastAsk.target, lastAsk.prompt, fallback.id);
+      void ask(lastAsk.kind, lastAsk.target, lastAsk.prompt, fallback.id, lastAsk.instruction);
     }
   }
 
@@ -284,7 +310,7 @@
   // Each command calls what its button calls. Nothing here changes state
   // any other way.
   const host: CommandHost = {
-    generate: (kind) => request(kind),
+    generate: (kind, instruction) => request(kind, undefined, undefined, undefined, instruction),
     regenerate: () => request('swipe', lastReply().id),
     async swipe(to) {
       const last = lastReply();
@@ -490,7 +516,17 @@
       {#if replyButtons.length > 0}
         <QuickReplyBar buttons={replyButtons} onrun={(b) => void quickReply(b)} onedit={() => (editingReplies = true)} />
       {/if}
-      <Composer bind:this={composer} chatId={id} draftKey={`chat:${id}`} onsend={send} onadd={add} ongenerate={(k) => ask(k)} onstop={stop} oninspect={() => (inspecting = true)} oncommand={command} onquickreplies={() => (editingReplies = true)} busy={!!gen} onarrow={arrow} {blindModel} />
+      {#if guiding}
+        <GuideBar
+          bind:value={guide}
+          busy={!!gen}
+          oninput={(v) => saveDraft(guideKey, v)}
+          onenter={() => composer?.submit()}
+          onimpersonate={() => ask('impersonate')}
+          onclose={stopGuiding}
+        />
+      {/if}
+      <Composer bind:this={composer} chatId={id} draftKey={`chat:${id}`} onsend={send} onadd={add} ongenerate={(k) => ask(k)} onstop={stop} onguide={() => (guiding = true)} oninspect={() => (inspecting = true)} oncommand={command} onquickreplies={() => (editingReplies = true)} busy={!!gen} onarrow={arrow} {blindModel} />
     </div>
   {/if}
 
@@ -507,7 +543,7 @@
   {/if}
 
   {#if inspecting}
-    <PromptInspector chatId={id} onclose={() => (inspecting = false)} onsend={(k, p) => ((inspecting = false), ask(k, undefined, p))} />
+    <PromptInspector chatId={id} instruction={guide.trim()} onclose={() => (inspecting = false)} onsend={(k, p) => ((inspecting = false), ask(k, undefined, p))} />
   {/if}
 
   {#if conflict}

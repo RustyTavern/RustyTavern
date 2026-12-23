@@ -171,6 +171,7 @@ export const chat = {
     addOnly: 'Add without asking for a reply',
     continue: 'Continue the last reply',
     impersonate: 'Write my reply for me',
+    guide: 'Guide the next reply…',
     inspect: 'See and edit the prompt…',
     quickReplies: 'Quick replies…',
     slashCommands: 'Slash commands…',
@@ -180,6 +181,12 @@ export const chat = {
     reply: 'Reply',
     run: 'Run',
     send: 'Send',
+  },
+  guide: {
+    label: 'Instruction for the next reply',
+    placeholder: 'What should happen next?',
+    hint: 'Goes with the next reply you ask for, once. It is not added to the chat.',
+    remove: 'Remove the instruction',
   },
   attach: {
     button: 'Attach images',

@@ -78,6 +78,9 @@ pub struct Input {
     pub examples: String,
     /// The card's post-history instructions (V2 `post_history_instructions`).
     pub post_history: String,
+    /// What the user asked of this one reply (AST-01), as they typed it.
+    /// Always kept, last before the reply. Blank for none.
+    pub instruction: String,
     /// World Info placed before and after the card, as `(source, text)`.
     /// Entries placed at a depth go in `injections`.
     pub lore_before: Vec<(String, String)>,
@@ -159,6 +162,30 @@ fn messages(segments: &[Segment], input: &Input) -> Vec<Message> {
         }
     }
     out
+}
+
+/// The inspector's label for [`Input::instruction`].
+pub const INSTRUCTION_SOURCE: &str = "instruction for this reply";
+
+/// Words the user's instruction for whoever writes the reply. `None` when
+/// there is none. The brackets and the name keep a model from reading it as
+/// part of the story or as something a character said.
+fn instruction(input: &Input) -> Option<String> {
+    let text = input.instruction.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let what = match &input.reply {
+        Reply::Character => format!("{}'s next message", input.char_name),
+        Reply::User => format!("{}'s next message", input.user_name),
+        Reply::Continue { name, .. } if !name.is_empty() => {
+            format!("the rest of {name}'s message")
+        }
+        Reply::Continue { .. } => "the rest of the message".to_string(),
+    };
+    Some(format!(
+        "[Direction for {what}. Follow it without mentioning it: {text}]"
+    ))
 }
 
 /// One labeled piece of the prompt, for the inspector.
@@ -362,6 +389,10 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
     if !input.post_history.trim().is_empty() {
         let text = f.wrap(Role::System, "", &m(&input.post_history), false);
         tail.push(seg("post-history instructions", Role::System, text, count));
+    }
+    if let Some(text) = instruction(input) {
+        let text = f.wrap(Role::System, "", &m(&text), false);
+        tail.push(seg(INSTRUCTION_SOURCE, Role::System, text, count));
     }
     let reply_role = match &input.reply {
         Reply::Character => Role::Character,
@@ -632,6 +663,69 @@ mod tests {
     }
 
     #[test]
+    fn an_instruction_comes_last_and_survives_a_full_context() {
+        let mut i = input(200);
+        i.context_length = 600;
+        i.post_history = "Stay in character.".into();
+        i.instruction = "  {{char}} refuses. ".into();
+        let b = build(&i, &estimate_tokens);
+        let sources: Vec<&str> = b.segments.iter().map(|s| s.source.as_str()).collect();
+        assert_eq!(
+            sources[sources.len() - 3..],
+            [
+                "post-history instructions",
+                INSTRUCTION_SOURCE,
+                "reply start"
+            ]
+        );
+        assert!(b.dropped > 0 && b.tokens <= 600 - 256);
+        assert!(
+            b.prompt
+                .contains("[Direction for Sera's next message. Follow it without mentioning it: Sera refuses.]"),
+            "{}",
+            b.prompt
+        );
+        assert!(b.prompt.ends_with("<|im_start|>assistant\nSera:"));
+
+        i.instruction = " \n ".into();
+        let b = build(&i, &estimate_tokens);
+        assert!(b.segments.iter().all(|s| s.source != INSTRUCTION_SOURCE));
+    }
+
+    #[test]
+    fn an_instruction_names_who_writes() {
+        let mut i = input(2);
+        i.format = Format::chat(false);
+        i.chat = true;
+        i.instruction = "Be brief.".into();
+        i.reply = Reply::User;
+        let b = build(&i, &estimate_tokens);
+        let last = b.messages.last().unwrap();
+        assert_eq!(last.role, Role::System);
+        assert!(
+            last.content
+                .starts_with("[Direction for Rin's next message.")
+        );
+        assert!(last.content.contains("Write Rin's next message"));
+
+        i.reply = Reply::Continue {
+            role: Role::Character,
+            name: "Sera".into(),
+            text: "And then".into(),
+        };
+        let b = build(&i, &estimate_tokens);
+        let [.., direction, start] = b.messages.as_slice() else {
+            panic!("{:?}", b.messages);
+        };
+        assert!(
+            direction
+                .content
+                .contains("[Direction for the rest of Sera's message.")
+        );
+        assert_eq!(start.content, "And then");
+    }
+
+    #[test]
     fn continue_and_impersonate() {
         let mut i = input(2);
         i.reply = Reply::Continue {
@@ -703,6 +797,7 @@ mod story_tests {
             persona: "A traveler.".into(),
             examples: String::new(),
             post_history: String::new(),
+            instruction: String::new(),
             lore_before: vec![],
             lore_after: vec![],
             members: vec![],
@@ -746,6 +841,7 @@ mod macro_tests {
             persona: String::new(),
             examples: String::new(),
             post_history: String::new(),
+            instruction: String::new(),
             lore_before: vec![],
             lore_after: vec![],
             members: vec![],

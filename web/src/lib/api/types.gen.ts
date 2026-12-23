@@ -339,6 +339,11 @@ target?: number, connection_id?: number,
  */
 prompt?: string, 
 /**
+ * What this one reply should do. Used once: it is kept with the job,
+ * never as a message or a setting.
+ */
+instruction?: string, 
+/**
  * This tab's own overrides of reply settings (`sampler.temperature`,
  * `max_tokens`, ...). Used for this request only, never saved.
  */
@@ -376,6 +381,10 @@ draft: DraftStatus | null,
  */
 auto_finish: AutoFinish | null, 
 /**
+ * What the user asked of this one reply.
+ */
+instruction: string | null, 
+/**
  * Catch-up jobs: how far the chunked run has come.
  */
 catch_up: SummaryCatchUp | null, };
@@ -399,6 +408,10 @@ export type PreviewRequest = { kind: GenerateKind, target?: number, connection_i
  * Ask the backend's tokenizer for the exact count (one extra request).
  */
 exact: boolean, 
+/**
+ * The instruction the reply would be given, as for a generation.
+ */
+instruction?: string, 
 /**
  * This tab's own overrides, as for a generation.
  */

@@ -41,7 +41,8 @@ export const COMMANDS: CommandSpec[] = [
   spec('regenerate', ['regen'], 'none', () => t('terms.swipe.regenerateHelp')),
   spec('swipe', [], 'optional', () => t('terms.swipe.commandHelp'), () => t('terms.swipe.commandUsage')),
   spec('reply', ['trigger'], 'none', () => t('commands.reply.help')),
-  spec('impersonate', [], 'none', () => t('commands.impersonate.help')),
+  spec('guide', [], 'required', () => t('commands.guide.help'), () => t('commands.guide.usage')),
+  spec('impersonate', [], 'optional', () => t('commands.impersonate.help'), () => t('commands.impersonate.usage')),
   spec('stop', [], 'none', () => t('commands.stop.help')),
   spec('persona', [], 'optional', () => t('commands.persona.help'), () => t('commands.persona.usage')),
   spec('narrator', ['nar'], 'required', () => t('commands.narrator.help'), () => t('commands.narrator.usage')),
@@ -203,7 +204,8 @@ export function checkQuickReply(text: string): Runnable {
  * do its job.
  */
 export interface CommandHost {
-  generate(kind: 'new' | 'continue' | 'impersonate'): Promise<void>;
+  /** `instruction` says what this one reply should do. */
+  generate(kind: 'new' | 'continue' | 'impersonate', instruction?: string): Promise<void>;
   regenerate(): Promise<void>;
   /** `next` writes a new swipe when the last one is showing. `index` counts from 0. */
   swipe(to: 'left' | 'next' | 'new' | { index: number }): Promise<void>;
@@ -228,7 +230,10 @@ export async function runCommands(calls: Call[], host: CommandHost): Promise<voi
         await host.generate('new');
         break;
       case 'impersonate':
-        await host.generate('impersonate');
+        await host.generate('impersonate', c.arg || undefined);
+        break;
+      case 'guide':
+        await host.generate('new', c.arg);
         break;
       case 'regenerate':
         await host.regenerate();

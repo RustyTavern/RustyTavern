@@ -12,7 +12,8 @@ Type `/` in the message box to open the list, keep typing to filter it, and pick
 | `/regenerate` | `/regen` | Write the last reply again as a new swipe. |
 | `/swipe [left\|right\|new\|number]` | | Show another swipe of the last reply. With nothing after it, the next one. |
 | `/reply` | `/trigger` | Ask for a new reply without sending a message. |
-| `/impersonate` | | Write my reply for me, into the message box. |
+| `/guide text` | | Ask for a new reply that follows this instruction. It is used once and is not added to the chat. |
+| `/impersonate [instruction]` | | Write my reply for me, into the message box, following the instruction if there is one. |
 | `/stop` | | Stop the reply being written. |
 | `/persona [name]` | | Speak as this persona in this chat. With no name, go back to your default. |
 | `/narrator text` | `/nar` | Send the text as the narrator. |

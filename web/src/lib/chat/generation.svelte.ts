@@ -63,12 +63,14 @@ export class GenQueue {
   }
 
   /** `prompt` sends that exact text instead of building one (the inspector).
-   *  `connectionId` uses that connection for this reply only. */
-  async generate(chatId: number, kind: GenerateKind, target?: number, prompt?: string, connectionId?: number): Promise<Generation> {
+   *  `connectionId` uses that connection for this reply only.
+   *  `instruction` says what this one reply should do (AST-01). */
+  async generate(chatId: number, kind: GenerateKind, target?: number, prompt?: string, connectionId?: number, instruction?: string): Promise<Generation> {
     const body: GenerateRequest = { op_id: newOpId(), kind };
     if (target !== undefined) body.target = target;
     if (prompt !== undefined) body.prompt = prompt;
     if (connectionId !== undefined) body.connection_id = connectionId;
+    if (instruction) body.instruction = instruction;
     const overrides = tabOverrides.forRequest(chatId);
     if (overrides) body.overrides = overrides;
     const g = await http.post<Generation>(`/api/chats/${chatId}/generate`, body);

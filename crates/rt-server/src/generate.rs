@@ -46,6 +46,10 @@ pub struct GenerateBody {
     pub connection_id: Option<i64>,
     /// Send this prompt instead of building one (edited in the inspector).
     pub prompt: Option<String>,
+    /// What this one reply should do (AST-01). Kept with the job, never as
+    /// a message or a setting. An edited `prompt` is sent as written, so
+    /// the instruction is not added to it again.
+    pub instruction: Option<String>,
     /// This tab's own overrides (the tab scope, ARCHITECTURE.md 6.4).
     #[serde(default)]
     pub overrides: Map<String, Value>,
@@ -53,6 +57,23 @@ pub struct GenerateBody {
 
 /// Longest prompt accepted from the inspector.
 pub const MAX_EDITED_PROMPT: usize = 8 << 20;
+
+/// Longest instruction for one reply, in characters. It is never dropped
+/// to fit the context, so it must not be able to fill it.
+pub const MAX_INSTRUCTION_CHARS: usize = 4000;
+
+/// The instruction as it is kept with a job: trimmed, `None` when blank.
+fn clean_instruction(text: Option<&str>) -> ApiResult<Option<String>> {
+    let Some(text) = text.map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    if text.chars().count() > MAX_INSTRUCTION_CHARS {
+        return Err(ApiError::bad_request(format!(
+            "An instruction for a reply can be at most {MAX_INSTRUCTION_CHARS} characters. Shorten it and try again."
+        )));
+    }
+    Ok(Some(text.to_string()))
+}
 
 #[derive(Debug, Deserialize)]
 pub struct PreviewBody {
@@ -62,6 +83,8 @@ pub struct PreviewBody {
     /// Ask the backend for the exact token count (one extra request).
     #[serde(default)]
     pub exact: bool,
+    /// The instruction the reply would be given, as for a generation.
+    pub instruction: Option<String>,
     /// This tab's own overrides, as for a generation.
     #[serde(default)]
     pub overrides: Map<String, Value>,
@@ -144,6 +167,7 @@ pub async fn preview(
     Json(b): Json<PreviewBody>,
 ) -> ApiResult<Json<Preview>> {
     let uid = user.id;
+    let instruction = clean_instruction(b.instruction.as_deref())?;
     let g = state
         .store
         .read(move |c| {
@@ -213,6 +237,7 @@ pub async fn preview(
                 summary_rev: None,
                 draft: None,
                 auto_finish: None,
+                instruction,
                 catch_up: None,
                 user_id: uid,
             })
@@ -296,6 +321,7 @@ pub async fn generate(
     if b.kind == GenKind::Summary {
         return Err(ApiError::bad_request(SUMMARY_ELSEWHERE));
     }
+    let instruction = clean_instruction(b.instruction.as_deref())?;
     let uid = user.id;
     let result = op(
         &state,
@@ -318,6 +344,9 @@ pub async fn generate(
             )?;
             if let Some(p) = &b.prompt {
                 request["prompt"] = json!(p);
+            }
+            if let Some(i) = &instruction {
+                request["instruction"] = json!(i);
             }
             let g = gens::enqueue(
                 tx,

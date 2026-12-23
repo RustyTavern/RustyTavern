@@ -2422,6 +2422,7 @@ async fn a_regex_script_past_its_bound_is_skipped_and_recorded() {
 }
 
 mod finish;
+mod instruction;
 mod knowledge;
 mod locks;
 mod summary;
