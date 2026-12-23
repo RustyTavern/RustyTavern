@@ -93,6 +93,33 @@ test('tool entries are added, edited and switched on the Presets page', { tag: '
   await expect(page.getByText('Updated from another tab.')).toHaveCount(0);
 });
 
+test('fields filled in while the save before is on its way are all kept', { tag: '@phone' }, async ({ page }) => {
+  const { id } = await env.api.post('/api/presets', { op_id: `op-slow-${test.info().project.name}`, name: 'Slow' });
+  const stored = async () => (await env.api.get(`/api/presets/${id}`)).data;
+  await page.route('**/api/presets/*/edit', async (r) => {
+    await new Promise((ok) => setTimeout(ok, 300));
+    await r.continue();
+  });
+  await openPreset(page, 'Slow');
+  const add = page.getByRole('combobox', { name: 'Add an entry' });
+  await choose(add, 'Tool the preset answers');
+  await fill(page, 'Tool name', 'weather');
+  await fill(page, 'What the model reads about it', 'Tells the weather.');
+  await fill(page, 'Entry name', 'Weather');
+  await fill(page, 'Parameters (JSON Schema)', '{"type": "object"}');
+  await fill(page, 'Answer', 'Rain.');
+  await expect
+    .poll(async () => (await stored()).prompts?.[0])
+    .toMatchObject({ name: 'Weather', rustytavern_tool: { tool: 'weather', description: 'Tells the weather.', parameters: { type: 'object' }, result: 'Rain.' } });
+
+  await choose(add, 'State as a tool result');
+  await expect(entries(page)).toHaveCount(2);
+  // Two switches, one right after the other, both change the prompt order.
+  for (const i of [0, 1]) await entries(page).nth(i).getByRole('checkbox').click();
+  await expect.poll(async () => (await stored()).prompt_order[0].order.map((o: any) => o.enabled)).toEqual([false, false]);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
 test('the inspector shows them and a reply uses them', { tag: '@phone' }, async ({ page }) => {
   await page.goto(env.server.url);
   await page.locator('.list button.row').filter({ hasText: 'Seed 000' }).click();

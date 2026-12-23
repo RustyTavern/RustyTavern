@@ -45,6 +45,8 @@ async function say(page: Page, text: string) {
   await row.click();
   await page.getByRole('textbox', { name: 'Message' }).fill(text);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
+  // Until it shows, the last message is the reply before, which may read the same.
+  await expect(page.locator('article.msg.user').filter({ hasText: text })).toBeVisible();
 }
 
 /** The call name of a server's tool, as the model writes it. */
