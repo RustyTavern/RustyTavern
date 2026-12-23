@@ -35,7 +35,8 @@ pub use run::{
     stored_thinking,
 };
 pub use steps::{
-    NewStep, Step, StepState, UNKNOWN, add_steps, answer_step, begin_step, end_step, steps,
+    Answer, MAX_ANSWER_BYTES, NewStep, Question, Step, StepState, UNKNOWN, add_steps, answer_step,
+    begin_step, end_step, steps,
 };
 pub use summary::{
     CatchUp, Draft, accept_draft, catch_up_from, catch_up_successor, discard_draft, edit_draft,

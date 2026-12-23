@@ -130,7 +130,7 @@ export const chat = {
     switchToIt: 'Switch to it',
     sending: 'Sending…',
     starting: 'Starting the reply…',
-    needsAnswer: 'The reply goes on when you answer the tool call.',
+    needsAnswer: 'The reply goes on when you answer.',
     waiting: {
       one: 'Waiting for {count} other reply to finish first.',
       other: 'Waiting for {count} other replies to finish first.',
@@ -243,10 +243,12 @@ export const chat = {
     name: {
       rollDice: 'Roll dice',
       currentTime: 'Current time',
+      askUser: 'Ask you questions',
     },
     about: {
       rollDice: 'Rolls dice, so chance decides and not the model.',
       currentTime: 'Tells the model the real date and time.',
+      askUser: 'Lets the model stop to ask you something. The reply waits for your answer.',
     },
     asks: 'The model wants to use {name}.',
     allow: 'Allow',
@@ -265,6 +267,16 @@ export const chat = {
       failed: 'failed',
       mayHaveRun: 'may have run',
     },
+  },
+  question: {
+    label: 'Question from the model',
+    answer: 'Your answer',
+    ownAnswer: 'Or write another answer',
+    send: 'Answer',
+    skip: 'Skip',
+    skipHint: 'The reply goes on without an answer',
+    answered: 'You answered:',
+    unanswered: 'Not answered',
   },
   versions: {
     region: 'Earlier versions of this message',

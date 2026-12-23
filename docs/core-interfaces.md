@@ -132,7 +132,8 @@ One reply can take several rounds. The loop is in `rt-engine`; which tools exist
 
 ```rust
 pub trait Tools: Send + Sync + 'static {
-    /// Name, description, parameters, label and whether each call asks first.
+    /// Name, description, parameters, label and what each call needs from
+    /// the user: nothing, permission, or an answer.
     fn offered(&self, user_id: i64, chat_id: i64) -> BoxFuture<'_, Result<Vec<Offer>>>;
     /// `Done`, `Failed` (it did not happen) or `Unknown` (it may have).
     fn call(&self, call: ToolUse) -> BoxFuture<'_, ToolOutcome>;
@@ -151,7 +152,8 @@ A new tool implements `rt_ext::tools::Tool` and joins the `Toolbox` in `AppState
 - After a restart a step that was `running` becomes `may_have_run` and is never retried. A `waiting` job stays `waiting`.
 - A `waiting` job gives its connection slot back, so other chats go on. Its message stays `streaming`, so the `messages` table does not change.
 - Calls and results are message parts of kind `tool_call` and `tool_result`, which the schema already allows.
-- A question to the user (#124) is a built-in tool whose call always waits. It uses the same table and states.
+- A question to the user (#124) is the built-in tool `ask_user` (`Tool::is_question`). Its call always waits and never runs: the user's words become the result, in the same write that moves it to `done`. Skipping it is `refused`. The question and its choices are read once, into `generation_steps.question` and the `tool_call` part, so clients never parse the model's arguments.
+- `POST /api/tools/calls/{step}/answer` takes `allow`, and `answer` for a question. The same answer again changes nothing; another one is a conflict.
 
 ## 6. Reading chats (#181)
 
