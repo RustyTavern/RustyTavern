@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Every reply being written or waiting, across chats (GEN-02). Order is
+<!-- Every job being written or waiting, across chats (GEN-02). Order is
      the server's: running first, then priority, then position. -->
 <script lang="ts">
   import { onMount } from 'svelte';
@@ -18,6 +18,7 @@
     continue: () => t('chat.queue.kind.continue'),
     impersonate: () => t('chat.queue.kind.impersonate'),
     summary: () => t('chat.queue.kind.summary'),
+    text: () => t('chat.queue.kind.text'),
   };
 
   const waiting = $derived(queue.items.filter((g) => g.status === 'queued'));
@@ -28,6 +29,10 @@
     } catch (e) {
       app.toast(errText(e), 'error');
     }
+  }
+
+  function openChat(g: Generation) {
+    if (g.chat_id !== null) app.open({ kind: 'chat', id: g.chat_id });
   }
 
   function up(g: Generation) {
@@ -52,7 +57,10 @@
     <ol>
       {#each queue.items as g (g.id)}
         <li class={{ running: g.status !== 'queued' }}>
-          <button class="link" onclick={() => app.open({ kind: 'chat', id: g.chat_id })}>{app.chatTitle(g.chat_id)}</button>
+          {#if g.label}<span>{g.label}</span>{/if}
+          {#if g.chat_id !== null}
+            <button class="link" onclick={() => openChat(g)}>{app.chatTitle(g.chat_id)}</button>
+          {/if}
           <span class="muted small">{KIND[g.kind]?.() ?? g.kind}{g.status === 'queued' ? '' : ` · ${g.status === 'running' ? t('chat.queue.writing') : g.status}`}</span>
           <span class="grow"></span>
           {#if g.status === 'queued'}

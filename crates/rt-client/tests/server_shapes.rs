@@ -178,7 +178,7 @@ fn generation_view_parses() {
     use rt_store::generations::{GenKind, GenView};
     let g = GenView {
         id: 1,
-        chat_id: 2,
+        chat_id: Some(2),
         message_id: Some(3),
         swipe_index: Some(0),
         connection_id: 4,
@@ -207,6 +207,9 @@ fn generation_view_parses() {
         instruction: Some("Be brief.".into()),
         revised_swipe: Some(0),
         catch_up: None,
+        owner: "core:chat".into(),
+        label: String::new(),
+        used_at: None,
         user_id: 1,
     };
     let c: api::Generation = round_trip(&g);

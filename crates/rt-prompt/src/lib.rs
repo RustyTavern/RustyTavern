@@ -28,6 +28,8 @@ pub enum Role {
     #[default]
     System,
     User,
+    /// Also read as `assistant`, the name most APIs use.
+    #[serde(alias = "assistant")]
     Character,
 }
 
@@ -62,6 +64,9 @@ pub enum Reply {
         name: String,
         text: String,
     },
+    /// Not a turn in the chat: the model answers [`Input::request`] as
+    /// itself.
+    Text,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -84,6 +89,9 @@ pub struct Input {
     /// The message to rewrite as `instruction` asks (AST-07), always kept,
     /// right before it. Blank when the reply is a new one.
     pub revise: String,
+    /// What a text job asks, after everything else and always kept. Sent as
+    /// written: it may hold a card or a chat whose macros must stay.
+    pub request: Vec<Message>,
     /// World Info placed before and after the card, as `(source, text)`.
     /// Entries placed at a depth go in `injections`.
     pub lore_before: Vec<(String, String)>,
@@ -153,7 +161,7 @@ fn messages(segments: &[Segment], input: &Input) -> Vec<Message> {
             continue;
         }
         match &input.reply {
-            Reply::Character => {}
+            Reply::Character | Reply::Text => {}
             Reply::User => push(
                 Role::System,
                 &format!(
@@ -172,6 +180,9 @@ pub const INSTRUCTION_SOURCE: &str = "instruction for this reply";
 
 /// The inspector's label for [`Input::revise`].
 pub const REVISE_SOURCE: &str = "reply being revised";
+
+/// The inspector's label for [`Input::request`].
+pub const REQUEST_SOURCE: &str = "request";
 
 /// The message to rewrite, marked as a draft: as a turn of its own the
 /// model would answer it instead.
@@ -208,6 +219,7 @@ fn instruction(input: &Input) -> Option<String> {
             format!("the rest of {name}'s message")
         }
         Reply::Continue { .. } => "the rest of the message".to_string(),
+        Reply::Text => "your answer".to_string(),
     };
     Some(format!(
         "[Direction for {what}. Follow it without mentioning it: {text}]"
@@ -410,6 +422,7 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
         Reply::Character => f.open(Role::Character, &input.char_name),
         Reply::User => f.open(Role::User, &input.user_name),
         Reply::Continue { role, name, text } => f.resume(*role, name, &m(text)),
+        Reply::Text => f.open(Role::Character, ""),
     };
     let mut tail = Vec::new();
     if !input.post_history.trim().is_empty() {
@@ -424,8 +437,14 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
         let text = f.wrap(Role::System, "", &m(&text), false);
         tail.push(seg(INSTRUCTION_SOURCE, Role::System, text, count));
     }
+    for r in &input.request {
+        if !r.content.trim().is_empty() {
+            let text = f.wrap(r.role, "", &r.content, false);
+            tail.push(seg(REQUEST_SOURCE, r.role, text, count));
+        }
+    }
     let reply_role = match &input.reply {
-        Reply::Character => Role::Character,
+        Reply::Character | Reply::Text => Role::Character,
         Reply::User => Role::User,
         Reply::Continue { role, .. } => *role,
     };
@@ -534,10 +553,12 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
         .chain(tail)
         .collect();
     let prompt: String = segments.iter().map(|s| s.text.as_str()).collect();
-    let mut stop = f.stop(&input.user_name, &input.char_name);
-    if matches!(input.reply, Reply::User) {
-        stop = f.stop(&input.char_name, &input.user_name);
-    }
+    let stop = match &input.reply {
+        Reply::User => f.stop(&input.char_name, &input.user_name),
+        // A line that starts with a name is part of the answer.
+        Reply::Text => f.stop("", ""),
+        _ => f.stop(&input.user_name, &input.char_name),
+    };
     let messages = if input.chat {
         messages(&segments, input)
     } else {
@@ -865,6 +886,7 @@ mod story_tests {
             post_history: String::new(),
             instruction: String::new(),
             revise: String::new(),
+            request: Vec::new(),
             lore_before: vec![],
             lore_after: vec![],
             members: vec![],
@@ -910,6 +932,7 @@ mod macro_tests {
             post_history: String::new(),
             instruction: String::new(),
             revise: String::new(),
+            request: Vec::new(),
             lore_before: vec![],
             lore_after: vec![],
             members: vec![],
@@ -937,5 +960,83 @@ mod macro_tests {
         assert!(built.prompt.contains("Sera rolls 1."));
         assert_eq!(built.vars.unwrap()["visits"], "3");
         assert!(built.globals.is_none());
+    }
+}
+
+#[cfg(test)]
+mod request_tests {
+    use super::*;
+
+    fn message(role: Role, content: &str) -> Message {
+        Message {
+            role,
+            content: content.into(),
+        }
+    }
+
+    #[test]
+    fn a_request_alone_is_sent_as_written() {
+        let input = Input {
+            format: Format::chatml(),
+            char_name: "Sera".into(),
+            user_name: "Rin".into(),
+            reply: Reply::Text,
+            request: vec![
+                message(Role::System, "Review the card."),
+                message(Role::User, "{{char}} greets {{user}}."),
+            ],
+            context_length: 4096,
+            max_tokens: 100,
+            ..Input::default()
+        };
+        let built = build(&input, &estimate_tokens);
+        assert_eq!(
+            built.prompt,
+            "<|im_start|>system\nReview the card.<|im_end|>\n\
+             <|im_start|>user\n{{char}} greets {{user}}.<|im_end|>\n\
+             <|im_start|>assistant\n"
+        );
+        // An answer that starts a line with a name is not cut off there.
+        assert!(built.stop.iter().all(|s| !s.contains("Rin")));
+    }
+
+    #[test]
+    fn a_request_comes_after_the_history_and_is_never_dropped() {
+        let input = Input {
+            format: Format::chat(false),
+            chat: true,
+            char_name: "Sera".into(),
+            user_name: "Rin".into(),
+            history: vec![
+                Turn {
+                    role: Role::Character,
+                    name: "Sera".into(),
+                    text: "long ".repeat(400),
+                },
+                Turn {
+                    role: Role::User,
+                    name: "Rin".into(),
+                    text: "Hi.".into(),
+                },
+            ],
+            reply: Reply::Text,
+            request: vec![message(Role::System, "List the objects in the scene.")],
+            context_length: 200,
+            max_tokens: 100,
+            ..Input::default()
+        };
+        let built = build(&input, &estimate_tokens);
+        assert_eq!(built.dropped, 1);
+        let last = built.messages.last().unwrap();
+        assert_eq!(
+            (last.role, last.content.as_str()),
+            (Role::System, "List the objects in the scene.")
+        );
+    }
+
+    #[test]
+    fn assistant_is_another_name_for_the_character_role() {
+        let m: Message = serde_json::from_str(r#"{"role":"assistant","content":"x"}"#).unwrap();
+        assert_eq!(m.role, Role::Character);
     }
 }

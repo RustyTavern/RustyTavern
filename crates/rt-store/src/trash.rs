@@ -192,7 +192,7 @@ fn in_use(conn: &Connection, kind: Kind, id: i64) -> Result<bool> {
         // A reply is still being written into it; the next pass gets it.
         Kind::Chat => {
             "SELECT EXISTS (SELECT 1 FROM generations
-                            WHERE chat_id = ?1 AND status IN ('queued', 'running'))"
+                            WHERE chat_id = ?1 AND status IN ('queued', 'running', 'waiting'))"
         }
         // Chats in the trash still count: restoring one must find its
         // characters and group. An author is a member too, but a message

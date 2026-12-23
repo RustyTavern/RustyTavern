@@ -4,11 +4,11 @@
   import { onMount, tick } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http } from '../../lib/api/http';
-  import type { GenerateKind, Generation, Message } from '../../lib/api/types';
+  import type { Generation, Message } from '../../lib/api/types';
   import { chatState, textOf } from '../../lib/chat/chat.svelte';
   import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
   import { execute, matchPersona, type CommandHost } from '../../lib/chat/commands';
-  import { queue } from '../../lib/chat/generation.svelte';
+  import { queue, type ReplyKind } from '../../lib/chat/generation.svelte';
   import type { Button } from '../../lib/chat/quickReplies';
   import { ChatQuickReplies } from '../../lib/chat/quickReplies.svelte';
   import { search } from '../../lib/chat/search.svelte';
@@ -126,13 +126,12 @@
     clearDraft(guideKey);
   }
 
-  type Kind = Exclude<GenerateKind, 'summary'>;
   /** The last reply asked for here, to try again on the default connection. */
-  let lastAsk = $state<{ kind: Kind; target?: number; prompt?: string; instruction: string; reviseRev?: number } | null>(null);
+  let lastAsk = $state<{ kind: ReplyKind; target?: number; prompt?: string; instruction: string; reviseRev?: number } | null>(null);
 
   /** Asks for a reply. Buttons and slash commands both come through here.
    *  The instruction bar's text goes along unless `instruction` is given; pass '' for none. */
-  async function request(kind: Kind, target?: number, prompt?: string, connectionId?: number, instruction = guide.trim(), reviseRev?: number) {
+  async function request(kind: ReplyKind, target?: number, prompt?: string, connectionId?: number, instruction = guide.trim(), reviseRev?: number) {
     chat.genError = null;
     chat.failedGen = null;
     lastAsk = { kind, target, prompt, instruction, reviseRev };
@@ -184,7 +183,7 @@
     if (m) await tryRevise(m, g.instruction ?? '', connectionId);
   }
 
-  async function ask(kind: Kind, target?: number, prompt?: string, connectionId?: number, instruction?: string, reviseRev?: number) {
+  async function ask(kind: ReplyKind, target?: number, prompt?: string, connectionId?: number, instruction?: string, reviseRev?: number) {
     try {
       await request(kind, target, prompt, connectionId, instruction, reviseRev);
     } catch (e) {
@@ -204,7 +203,7 @@
       void retryRevision(g, fallback.id);
     } else if (g && g.message_id !== null) {
       void ask(g.kind === 'continue' ? 'continue' : 'swipe', g.message_id, undefined, fallback.id, g.instruction ?? '');
-    } else if (g && g.kind !== 'summary') {
+    } else if (g) {
       void ask(g.kind, undefined, undefined, fallback.id, g.instruction ?? '');
     } else if (lastAsk) {
       void ask(lastAsk.kind, lastAsk.target, lastAsk.prompt, fallback.id, lastAsk.instruction, lastAsk.reviseRev);

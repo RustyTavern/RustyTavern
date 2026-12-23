@@ -28,7 +28,7 @@ import type {
   TabTarget,
 } from './api/types';
 import { allChats, chatState, chatsWithCharacter, forgetChat, knownChat } from './chat/chat.svelte';
-import { queue } from './chat/generation.svelte';
+import { isReply, queue } from './chat/generation.svelte';
 import { unread } from './chat/unread.svelte';
 import { library, type TagRuleEvent } from './library/library.svelte';
 import { EventClient, type ConnState } from './sync/events';
@@ -404,10 +404,12 @@ class App {
       case 'generation': {
         const p = e.payload as GenerationEvent;
         queue.apply(p);
-        if (p.generation.kind === 'summary') knownChat(p.generation.chat_id)?.summary.applyJob(p.generation);
+        const g = p.generation;
+        const chat = g.chat_id === null ? undefined : knownChat(g.chat_id);
+        if (g.kind === 'summary') chat?.summary.applyJob(g);
         if (p.op === 'finished') {
-          knownChat(p.generation.chat_id)?.applyFinished(p.generation);
-          this.replyFinished(p.generation);
+          chat?.applyFinished(g);
+          this.replyFinished(g);
         }
         break;
       }
@@ -423,7 +425,8 @@ class App {
       }
       case 'generation_text': {
         const p = e.payload as GenerationText;
-        knownChat(p.chat_id)?.applyText(p);
+        // Text without a message is not shown in the chat.
+        if (p.chat_id !== null) knownChat(p.chat_id)?.applyText(p);
         break;
       }
       case 'trash': {
@@ -462,9 +465,9 @@ class App {
 
   /** A reply you are not looking at: mark it unread and tell you (GEN-08). */
   private replyFinished(g: Generation): void {
-    // An impersonation lands in the input box of the page that asked; a
-    // summary is a draft for the summary panel, not a reply.
-    if (g.kind === 'impersonate' || g.kind === 'summary' || g.status !== 'done' || this.lookingAt(g.chat_id)) return;
+    // An impersonation lands in the input box of the page that asked;
+    // summary and text jobs are not replies.
+    if (!isReply(g) || g.kind === 'impersonate' || g.status !== 'done' || this.lookingAt(g.chat_id)) return;
     unread.mark(g.chat_id);
     const title = this.chatTitle(g.chat_id);
     const preview = g.output.trim().replace(/\s+/g, ' ').slice(0, 140);

@@ -7,7 +7,9 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::queue::{Enqueue, enqueue};
-use super::{BACKGROUND_PRIORITY, COLUMNS, GenKind, GenView, emit, get, load, row};
+use super::{
+    ACTIVE, BACKGROUND_PRIORITY, COLUMNS, GenKind, GenView, OWNER_SUMMARY, emit, get, load, row,
+};
 use crate::conversation as conv;
 use crate::error::{Result, StoreError};
 use crate::sync;
@@ -84,7 +86,7 @@ pub fn summary_job(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Opti
             &format!(
                 "SELECT {COLUMNS} FROM generations
                  WHERE chat_id = ?1 AND kind = 'summary'
-                   AND (status IN ('queued', 'running') OR draft = 'open')
+                   AND ({ACTIVE} OR draft = 'open')
                  ORDER BY id DESC LIMIT 1"
             ),
             params![chat_id],
@@ -135,6 +137,8 @@ pub(super) fn next_chunk(conn: &Connection, g: GenView) -> Result<GenView> {
             request,
             priority: BACKGROUND_PRIORITY,
             revise: None,
+            owner: OWNER_SUMMARY.into(),
+            label: String::new(),
         },
     );
     match queued {
@@ -153,7 +157,7 @@ pub fn catch_up_successor(conn: &Connection, user_id: i64, id: i64) -> Result<Op
     if g.catch_up.is_none() || g.is_active() || g.draft.is_some() {
         return Ok(None);
     }
-    let Some(n) = summary_job(conn, user_id, g.chat_id)?.filter(GenView::is_active) else {
+    let Some(n) = summary_job(conn, user_id, g.chat()?)?.filter(GenView::is_active) else {
         return Ok(None);
     };
     // Only a chunk of the same run: walk its hand-overs back to `id`.
@@ -197,7 +201,7 @@ pub(super) fn auto_save(g: &GenView) -> bool {
 /// for review instead: an edit is never overwritten.
 pub(super) fn save_auto_draft(conn: &Connection, g: GenView) -> Result<GenView> {
     let base = g.summary_rev.unwrap_or(0);
-    match accept_draft(conn, g.user_id, g.chat_id, g.id, base, None) {
+    match accept_draft(conn, g.user_id, g.chat()?, g.id, base, None) {
         Ok(_) => load(conn, g.id),
         Err(StoreError::Conflict { .. } | StoreError::Invalid(_)) => Ok(g),
         Err(e) => Err(e),
@@ -258,7 +262,7 @@ pub(super) fn open_draft(
     id: i64,
 ) -> Result<GenView> {
     let g = get(conn, user_id, id)?;
-    if g.kind != GenKind::Summary || g.chat_id != chat_id {
+    if g.kind != GenKind::Summary || g.chat_id != Some(chat_id) {
         return Err(StoreError::NotFound(format!(
             "Summary job {id} in chat {chat_id}"
         )));

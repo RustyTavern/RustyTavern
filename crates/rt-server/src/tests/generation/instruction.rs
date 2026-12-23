@@ -173,13 +173,15 @@ async fn a_waiting_job_keeps_its_instruction_over_a_restart() {
                 tx,
                 me,
                 &Enqueue {
-                    chat_id: chat,
+                    chat_id: Some(chat),
                     kind: GenKind::New,
                     target: None,
                     connection_id: conn.id,
                     request: json!({"instruction": "Mention rain."}),
                     priority: 0,
                     revise: None,
+                    owner: "core:chat".into(),
+                    label: String::new(),
                 },
             )?
             .id)

@@ -450,13 +450,15 @@ async fn restart_marks_running_replies_interrupted_and_requeues_waiting_ones() {
             let a = rt_store::conversation::create_chat(tx, me, character, None)?.chat_id;
             let b = rt_store::conversation::create_chat(tx, me, character, None)?.chat_id;
             let job = |chat| Enqueue {
-                chat_id: chat,
+                chat_id: Some(chat),
                 kind: GenKind::New,
                 target: None,
                 connection_id: conn.id,
                 request: json!({}),
                 priority: 0,
                 revise: None,
+                owner: "core:chat".into(),
+                label: String::new(),
             };
             let running = gens::enqueue(tx, me, &job(a))?;
             gens::start(tx, running.id, None, None)?;
@@ -2432,6 +2434,7 @@ mod summary_auto;
 mod summary_catch_up;
 mod summary_job;
 mod swipes;
+mod text;
 
 fn png_bytes(w: u32, h: u32) -> Vec<u8> {
     let img = image::RgbImage::from_pixel(w, h, image::Rgb([10, 120, 200]));

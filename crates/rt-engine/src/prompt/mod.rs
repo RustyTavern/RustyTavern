@@ -21,16 +21,18 @@ mod reply;
 mod revise;
 mod speaker;
 mod summary;
+mod text;
 
 pub use job::LeftOut;
 pub use job::{Job, SummaryRange};
 pub use options::format_from;
 pub use options::{DEFAULT_CONTEXT, setting};
+pub(crate) use text::{asked, prepare_alone};
 
 use options::Limits;
 use rt_gen::{Kind, TextRequest};
 use rt_prompt::{Built, Format, Input, Role};
-use rt_store::generations::{self as gens, GenView};
+use rt_store::generations::{self as gens, GenKind, GenView};
 use rt_store::{connections, users};
 use serde_json::{Map, Value};
 
@@ -39,6 +41,7 @@ use crate::{Engine, JobError};
 /// What a part can use while it reads.
 struct JobContext {
     g: GenView,
+    chat_id: i64,
     /// The last message the job may see.
     history_end: Option<i64>,
     speaker: speaker::Speaker,
@@ -47,6 +50,7 @@ struct JobContext {
 /// What a part can use while it adds to the prompt.
 struct PromptContext<'a> {
     g: &'a GenView,
+    chat_id: i64,
     speaker: &'a speaker::Speaker,
     members: &'a [members::Member],
     scripts: &'a [rt_prompt::scripts::Keyed],
@@ -57,6 +61,7 @@ struct PromptContext<'a> {
 
 pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobError> {
     let gc = g.clone();
+    let chat_id = g.chat()?;
     let (
         (conn_view, user, speaker, scripts),
         (history, mut summary, persona, books, members, vars, reply),
@@ -68,7 +73,8 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
                 .ok_or_else(|| rt_store::StoreError::NotFound(format!("User {}", gc.user_id)))?;
             let cx = JobContext {
                 history_end: gens::history_end(c, &gc)?,
-                speaker: speaker::load(c, &gc)?,
+                speaker: speaker::load(c, &gc, chat_id)?,
+                chat_id,
                 g: gc,
             };
             let parts = (
@@ -94,6 +100,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     }
     let cx = PromptContext {
         g,
+        chat_id,
         speaker: &speaker,
         members: &members,
         scripts: &scripts,
@@ -128,6 +135,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     note::add(&cx, &mut input);
     revise::add(&cx, &mut input);
     instruction::add(&cx, &mut input);
+    text::add(&cx, &mut input)?;
     let mut lore = Some(lore::add(books, &cx, &mut input));
     summary::add(summary, &history.shown, &cx, &mut input);
 
@@ -142,36 +150,14 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         Vec::new()
     };
     let mut stop = built.stop.clone();
-    stop.extend(members.iter().map(|m| format!("\n{}:", m.name)));
+    if g.kind != GenKind::Text {
+        stop.extend(members.iter().map(|m| format!("\n{}:", m.name)));
+    }
     Ok(Job {
         kind,
         target,
         prompt_tokens: built.tokens,
-        request: TextRequest {
-            prompt: built.prompt.clone(),
-            max_tokens: limits.max_tokens as u32,
-            context_length: limits.context_length as u32,
-            model: limits.model,
-            samplers: setting(req, "samplers")
-                .and_then(Value::as_object)
-                .cloned()
-                .unwrap_or_else(Map::new),
-            stop,
-            key: format!("rustytavern-{}", g.id),
-            messages: built
-                .messages
-                .iter()
-                .map(|m| rt_gen::chat::Message {
-                    role: match m.role {
-                        Role::System => rt_gen::chat::Role::System,
-                        Role::User => rt_gen::chat::Role::User,
-                        Role::Character => rt_gen::chat::Role::Assistant,
-                    },
-                    content: m.content.clone(),
-                })
-                .collect(),
-            images,
-        },
+        request: request_for(g, &built, limits, stop, images),
         built,
         lore,
         scripts,
@@ -179,6 +165,41 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         summary: None,
         left_out: history.left_out,
     })
+}
+
+/// The request for the backend, from a built prompt.
+fn request_for(
+    g: &GenView,
+    built: &Built,
+    limits: Limits,
+    stop: Vec<String>,
+    images: Vec<rt_gen::Image>,
+) -> TextRequest {
+    TextRequest {
+        prompt: built.prompt.clone(),
+        max_tokens: limits.max_tokens as u32,
+        context_length: limits.context_length as u32,
+        model: limits.model,
+        samplers: setting(&g.request, "samplers")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_else(Map::new),
+        stop,
+        key: format!("rustytavern-{}", g.id),
+        messages: built
+            .messages
+            .iter()
+            .map(|m| rt_gen::chat::Message {
+                role: match m.role {
+                    Role::System => rt_gen::chat::Role::System,
+                    Role::User => rt_gen::chat::Role::User,
+                    Role::Character => rt_gen::chat::Role::Assistant,
+                },
+                content: m.content.clone(),
+            })
+            .collect(),
+        images,
+    }
 }
 
 /// A prompt the user edited in the inspector is sent exactly as written.

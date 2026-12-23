@@ -421,6 +421,7 @@ export const chat = {
       continue: 'Continue',
       impersonate: 'Your reply',
       summary: 'Chat summary',
+      text: 'Text request',
     },
     writing: 'writing now',
     next: 'Next',
