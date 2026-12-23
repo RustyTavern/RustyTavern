@@ -106,6 +106,7 @@ export const REASONS = {
   restore: 'library.editor.reason.restore',
   image: 'library.editor.reason.image',
   update: 'library.editor.reason.update',
+  review: 'library.editor.reason.review',
 } as const satisfies Record<string, Key>;
 
 /** The catalog key for a version's reason, if it is one this client knows. */

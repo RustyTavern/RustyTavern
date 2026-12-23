@@ -269,6 +269,7 @@ async fn a_restart_keeps_the_thinking_so_far() {
                         revise: None,
                         owner: gens::OWNER_CHAT.into(),
                         label: String::new(),
+                        detail: serde_json::Value::Null,
                     },
                 )?;
                 gens::start(tx, job.id, None, None)?;

@@ -46,6 +46,12 @@ describe('tabs', () => {
     expect(t.active).toBe(0);
   });
 
+  it('a creator has one tab however it is spelled', () => {
+    const t = emptyTabs();
+    for (const name of ['Mira', ' MIRA ', 'Bo']) open(t, { kind: 'creator', name });
+    expect(t.tabs).toEqual([{ kind: 'creator', name: 'Mira' }, { kind: 'creator', name: 'Bo' }]);
+  });
+
   it('opens next to the active tab', () => {
     const t = emptyTabs();
     open(t, chat(1));

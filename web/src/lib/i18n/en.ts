@@ -5,6 +5,7 @@
 import type { Tree } from './types';
 import { admin } from './en/admin';
 import { chat } from './en/chat';
+import { collections } from './en/collections';
 import { commands } from './en/commands';
 import { common } from './en/common';
 import { errors } from './en/errors';
@@ -25,6 +26,7 @@ export const en = {
   chat,
   commands,
   library,
+  collections,
   settings,
   tags,
   admin,

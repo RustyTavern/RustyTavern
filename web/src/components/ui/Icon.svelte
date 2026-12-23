@@ -33,6 +33,8 @@
     expand: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
     collapse: 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5',
     info: `${dot(12, 12, 9)}M12 11v5M12 8v.01`,
+    grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+    gallery: 'M4 4h7v16H4zM13 4h7v16h-7z',
     image: `M4 5h16v14H4z${dot(9, 10, 1.5)}M4 17l5-5 4 4 3-3 4 4`,
   } as const;
 

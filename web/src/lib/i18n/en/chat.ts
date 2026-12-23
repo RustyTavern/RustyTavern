@@ -457,6 +457,7 @@ export const chat = {
       impersonate: 'Your reply',
       summary: 'Chat summary',
       text: 'Text request',
+      cardReview: 'Card review',
     },
     writing: 'writing now',
     next: 'Next',

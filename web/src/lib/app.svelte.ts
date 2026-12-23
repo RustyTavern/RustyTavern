@@ -484,6 +484,7 @@ class App {
         const g = p.generation;
         const chat = g.chat_id === null ? undefined : knownChat(g.chat_id);
         if (g.kind === 'summary') chat?.summary.applyJob(g);
+        if (g.character_id !== null) library.reviews[g.character_id] = (library.reviews[g.character_id] ?? 0) + 1;
         if (p.op === 'finished') {
           chat?.applyFinished(g);
           this.replyFinished(g);
@@ -494,6 +495,12 @@ class App {
         const p = e.payload as CharacterEvent;
         library.applyEvent(p);
         if (p.op === 'edited') for (const c of chatsWithCharacter(p.id)) void c.reload();
+        break;
+      }
+      case 'character_places':
+      case 'character_collection':
+      case 'character_note': {
+        library.shelvesEvent(e);
         break;
       }
       case 'tag': {
@@ -517,8 +524,12 @@ class App {
             library.characters = library.characters.filter((c) => c.id !== p.id);
             tabs.retain(this.tabSet, (t) => !(t.kind === 'character' && t.id === p.id));
             this.saveTabs();
-          } else void library.refresh(p.id);
+          } else {
+            void library.refresh(p.id);
+            void library.loadShelves().catch(() => undefined);
+          }
         }
+        if (p.kind === 'character_collection' && library.loaded) void library.loadShelves().catch(() => undefined);
         if (p.kind === 'chat_folder' || p.kind === 'chat_collection') void this.loadChats();
         if (p.kind === 'chat') {
           void this.loadChats().then(() => {
