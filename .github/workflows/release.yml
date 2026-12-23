@@ -131,7 +131,8 @@ jobs:
         run: |
           mkdir unpacked
           case "$ARCHIVE" in
-            *.zip) unzip -q "$ARCHIVE" -d unpacked ;;
+            # Windows' own tar reads zip files; Git Bash has no unzip.
+            *.zip) /c/Windows/System32/tar.exe -xf "$ARCHIVE" -C unpacked ;;
             *) tar xzf "$ARCHIVE" -C unpacked ;;
           esac
           mv unpacked/*/* unpacked/
