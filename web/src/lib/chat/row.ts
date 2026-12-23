@@ -22,6 +22,8 @@ export interface RowContext {
   /** Text is on its way: the message is queued or streaming. */
   readonly streaming: boolean;
   startEdit(): void;
+  /** Asks for another alternate reply to this message. */
+  newSwipe(): void;
   /** Starts picking several messages, with this one picked. */
   startSelect(): void;
   /** Whether a tag's panel is open under the header, and opening it. */

@@ -156,6 +156,8 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
                      WHERE id = ?1",
                     params![id, index],
                 )?;
+                // An earlier reply may be in the chat summary's range.
+                crate::memory::mark_stale(conn, user_id, e.chat_id, &[id])?;
                 message_changed(conn, user_id, e.chat_id, id)?;
                 // Where to go back to if the job ends without any text.
                 if let Some(r) = request.as_object_mut() {
