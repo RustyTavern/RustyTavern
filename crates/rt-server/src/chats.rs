@@ -20,6 +20,63 @@ use crate::auth::CurrentUser;
 use crate::error::{ApiError, ApiResult};
 use crate::settings::device;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/chats", routing::get(list).post(create))
+        .route("/api/chats/group", routing::post(create_group))
+        .route("/api/chats/{id}", routing::get(get))
+        .route("/api/chats/{id}/members", routing::post(add_member))
+        .route(
+            "/api/chats/{id}/members/remove",
+            routing::post(remove_member),
+        )
+        .route(
+            "/api/chats/{id}/members/update",
+            routing::post(update_member),
+        )
+        .route("/api/chats/{id}/members/pin", routing::post(pin_member))
+        .route("/api/chats/{id}/tree", routing::get(tree))
+        .route("/api/chats/{id}/rename", routing::post(rename))
+        .route("/api/chats/{id}/duplicate", routing::post(duplicate))
+        .route("/api/chats/{id}/messages", routing::post(send))
+        .route(
+            "/api/chats/{id}/messages/delete",
+            routing::post(delete_messages),
+        )
+        .route(
+            "/api/chats/{id}/messages/restore",
+            routing::post(restore_messages),
+        )
+        .route("/api/chats/{id}/head", routing::post(head))
+        .route("/api/chats/{id}/persona", routing::get(chat_persona))
+        .route("/api/messages/{id}", routing::get(get_message))
+        .route("/api/messages/{id}/edit", routing::post(edit))
+        .route("/api/messages/{id}/versions", routing::get(versions))
+        .route(
+            "/api/messages/{id}/versions/{version}/restore",
+            routing::post(restore_version),
+        )
+        .route("/api/messages/{id}/swipe", routing::post(select_swipe))
+        .route("/api/messages/{id}/swipes", routing::post(add_swipe))
+        .route(
+            "/api/messages/{id}/swipes/delete",
+            routing::post(delete_swipe),
+        )
+        .route("/api/messages/{id}/swipes/{index}", routing::get(get_swipe))
+        .route(
+            "/api/personas",
+            routing::get(list_personas).post(create_persona),
+        )
+        .route("/api/personas/{id}/update", routing::post(update_persona))
+        .route(
+            "/api/personas/{id}/avatar",
+            routing::post(persona_avatar)
+                .layer(axum::extract::DefaultBodyLimit::max(MAX_AVATAR_BYTES)),
+        )
+}
+
 type User = axum::Extension<CurrentUser>;
 
 /// Runs one idempotent write and wakes the user's other tabs.
@@ -256,8 +313,8 @@ pub async fn send(
         let scripts = state
             .store
             .read(move |c| {
-                let who = crate::scripts::input_character(c, id)?;
-                crate::scripts::load(c, uid, who)
+                let who = rt_engine::scripts::input_character(c, id)?;
+                rt_engine::scripts::load(c, uid, who)
             })
             .await?;
         if scripts.iter().any(|k| {
@@ -278,7 +335,7 @@ pub async fn send(
             })
             .await
             .map_err(ApiError::internal)?;
-            crate::scripts::log_skipped(&out.skipped, "input");
+            rt_engine::scripts::log_skipped(&out.skipped, "input");
             b.text = out.text;
             skipped = out.skipped;
         }

@@ -18,6 +18,19 @@ use crate::auth::CurrentUser;
 use crate::error::{ApiError, ApiResult};
 use crate::{AppState, DEVICE_HEADER};
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/settings", routing::get(get_scope).post(set))
+        .route("/api/settings/resolve", routing::get(resolve))
+        .route(
+            "/api/quick-replies/import",
+            routing::post(import_quick_replies),
+        )
+        .route("/api/ext/{name}/state", routing::get(get_ext).post(set_ext))
+}
+
 /// Most changes in one request.
 const MAX_CHANGES: usize = 200;
 

@@ -19,6 +19,25 @@ use crate::auth::{CurrentUser, hash_password, valid_handle};
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::settings::device;
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route(
+            "/api/admin/users",
+            routing::get(list_users).post(create_user),
+        )
+        .route("/api/admin/users/{id}/update", routing::post(update_user))
+        .route(
+            "/api/admin/users/{id}/password",
+            routing::post(set_password),
+        )
+        .route("/api/admin/storage", routing::get(storage))
+        .route("/api/admin/backups", routing::get(backups).post(backup_now))
+        .route("/api/admin/backups/settings", routing::post(set_retention))
+        .route("/api/admin/jobs", routing::get(jobs))
+}
+
 /// Shortest password an admin may set for someone.
 pub const MIN_PASSWORD: usize = 8;
 

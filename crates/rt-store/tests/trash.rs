@@ -297,3 +297,225 @@ async fn rotating_snapshot_only_when_something_changed() {
     let snap = Connection::open(&plain).unwrap();
     assert_eq!(count(&snap, "SELECT count(*) FROM tags"), 2);
 }
+
+/// Everything that can point at a trashed record, filled in as a used
+/// library has it. Returns the connection the chat's reply used.
+fn used_everywhere(tx: &Connection, w: (i64, i64, i64, i64)) -> rt_store::Result<i64> {
+    let (user, character, chat, tag) = w;
+    tx.execute(
+        "INSERT INTO connections (user_id, name, kind, base_url, caps, probed_at, created_at, updated_at)
+         VALUES (?1, 'Kobold', 'koboldcpp', 'http://127.0.0.1:5001', '{}', 1, 1, 1)",
+        [user],
+    )?;
+    let connection = tx.last_insert_rowid();
+    tx.execute(
+        "INSERT INTO connection_keys (connection_id, key, updated_at) VALUES (?1, 'secret', 1)",
+        [connection],
+    )?;
+    tx.execute(
+        "INSERT INTO generations (user_id, chat_id, message_id, connection_id, kind, status,
+                                  position, request, summary_to, created_at)
+         SELECT ?1, ?2, max(id), ?3, 'new', 'done', 1.0, '{}', max(id), 1
+         FROM messages WHERE chat_id = ?2",
+        [user, chat, connection],
+    )?;
+    tx.execute(
+        "INSERT INTO generation_requests (generation_id, chat_id, sent, created_at)
+         VALUES (?1, ?2, x'00', 1)",
+        [tx.last_insert_rowid(), chat],
+    )?;
+    tx.execute(
+        "INSERT INTO jsonl_files (chat_id, path, written_at) VALUES (?1, '/tmp/a.jsonl', 1)",
+        [chat],
+    )?;
+    tx.execute(
+        "INSERT INTO sources (character_id, kind, remote_id, url, created_at)
+         VALUES (?1, 'chub', 'a/b', 'https://example.com/a/b', 1)",
+        [character],
+    )?;
+    tx.execute(
+        "INSERT INTO card_updates (character_id, spec, name, card_json, remote_hash, found_at,
+                                   status, version_id)
+         SELECT ?1, 'v2', 'Seraphina', x'00', 'h', 1, 'accepted', current_version_id
+         FROM characters WHERE id = ?1",
+        [character],
+    )?;
+    tx.execute(
+        "INSERT INTO inbox (user_id, url, kind, remote_id, status, character_id, created_at,
+                            updated_at)
+         VALUES (?1, 'https://example.com/a/b', 'chub', 'a/b', 'imported', ?2, 1, 1)",
+        [user, character],
+    )?;
+    tx.execute(
+        "INSERT INTO tag_rules (user_id, key, name, action, target_tag_id, created_at)
+         VALUES (?1, 'fantasies', 'Fantasies', 'merge', ?2, 1)",
+        [user, tag],
+    )?;
+    Ok(connection)
+}
+
+#[tokio::test]
+async fn records_that_were_used_expire_too() {
+    let w = world().await;
+    let ids = (w.user, w.character, w.chat, w.tag);
+    let left = w
+        .store
+        .write(Durability::Full, move |tx| {
+            let (user, character, chat, tag) = ids;
+            let connection = used_everywhere(tx, ids)?;
+            for (kind, table, id) in [
+                (Kind::Chat, "chats", chat),
+                (Kind::Character, "characters", character),
+                (Kind::Tag, "tags", tag),
+                (Kind::Connection, "connections", connection),
+            ] {
+                trash::delete(tx, user, kind, id, rev(tx, table, id))?;
+                tx.execute(&format!("UPDATE {table} SET deleted_at = 1"), [])?;
+            }
+            assert_eq!(trash::purge_expired(tx, 60)?.1, 4);
+            assert_eq!(
+                count(tx, "SELECT count(*) FROM inbox WHERE character_id IS NULL"),
+                1,
+                "the inbox keeps its history"
+            );
+            Ok([
+                "chats",
+                "generations",
+                "generation_requests",
+                "jsonl_files",
+                "characters",
+                "sources",
+                "card_updates",
+                "tags",
+                "tag_rules",
+                "connections",
+                "connection_keys",
+            ]
+            .map(|t| count(tx, &format!("SELECT count(*) FROM {t}"))))
+        })
+        .await
+        .unwrap();
+    assert_eq!(left, [0; 11]);
+}
+
+#[tokio::test]
+async fn a_used_connection_is_kept_without_its_key() {
+    let w = world().await;
+    let ids = (w.user, w.character, w.chat, w.tag);
+    w.store
+        .write(Durability::Full, move |tx| {
+            let id = used_everywhere(tx, ids)?;
+            trash::delete(tx, ids.0, Kind::Connection, id, 1)?;
+            assert!(!trash::purge(tx, ids.0, Kind::Connection, id)?);
+            assert_eq!(count(tx, "SELECT count(*) FROM connections"), 1);
+            assert_eq!(count(tx, "SELECT count(*) FROM connection_keys"), 0);
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_chat_with_a_reply_still_being_written_is_kept() {
+    let w = world().await;
+    let ids = (w.user, w.character, w.chat, w.tag);
+    w.store
+        .write(Durability::Full, move |tx| {
+            let (user, _, chat, _) = ids;
+            used_everywhere(tx, ids)?;
+            trash::delete(tx, user, Kind::Chat, chat, rev(tx, "chats", chat))?;
+            for status in ["queued", "running"] {
+                tx.execute("UPDATE generations SET status = ?1", [status])?;
+                assert!(!trash::purge(tx, user, Kind::Chat, chat)?, "{status}");
+            }
+            tx.execute("UPDATE generations SET status = 'interrupted'", [])?;
+            assert!(trash::purge(tx, user, Kind::Chat, chat)?);
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_attached_lorebook_can_be_purged() {
+    use rt_core::settings::Scope;
+    use rt_store::books::{self, LinkMode};
+
+    let w = world().await;
+    let (user, character) = (w.user, w.character);
+    w.store
+        .write(Durability::Full, move |tx| {
+            let book = books::create_book(tx, user, "Isles", None)?.id;
+            let scope = Scope::Character(character);
+            books::set_link(tx, user, book, scope, 0, LinkMode::On, None)?;
+            trash::delete(tx, user, Kind::Lorebook, book, 1)?;
+            assert!(trash::purge(tx, user, Kind::Lorebook, book)?);
+            assert_eq!(count(tx, "SELECT count(*) FROM lorebook_links"), 0);
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+/// A new table that points at a record in the trash makes purging it fail,
+/// and with it the whole cleanup pass, unless `trash::purge` knows about it.
+#[tokio::test]
+async fn purge_knows_every_reference_to_what_it_deletes() {
+    const HANDLED: &[&str] = &[
+        "card_updates.character_id",
+        "card_updates.version_id",
+        "card_versions.character_id",
+        "card_versions.parent_version_id",
+        "character_tags.character_id",
+        "character_tags.tag_id",
+        "chat_members.card_version_id",
+        "chat_members.character_id",
+        "chat_members.chat_id",
+        "chats.group_id",
+        "connection_keys.connection_id",
+        "generation_requests.chat_id",
+        "generation_requests.generation_id",
+        "generations.chat_id",
+        "generations.connection_id",
+        "generations.message_id",
+        "generations.summary_to",
+        "inbox.character_id",
+        "jsonl_files.chat_id",
+        "lorebook_links.lorebook_id",
+        "memory_entries.chat_id",
+        "memory_entries.first_message_id",
+        "memory_entries.last_message_id",
+        "message_lore.message_id",
+        "message_parts.message_id",
+        "message_presence.character_id",
+        "message_presence.message_id",
+        "message_versions.message_id",
+        "messages.author_id",
+        "messages.chat_id",
+        "messages.parent_id",
+        "preset_keys.preset_id",
+        "sources.character_id",
+        "tag_rules.target_tag_id",
+    ];
+    let w = world().await;
+    let found = w
+        .store
+        .read(|c| {
+            let mut st = c.prepare(
+                "SELECT m.name || '.' || f.\"from\"
+                 FROM sqlite_schema m JOIN pragma_foreign_key_list(m.name) f
+                 WHERE m.type = 'table' AND f.on_delete = 'NO ACTION' AND f.\"table\" IN
+                    ('chats', 'chat_groups', 'characters', 'tags', 'lorebooks', 'personas',
+                     'presets', 'connections', 'messages', 'card_versions', 'generations')
+                 ORDER BY 1",
+            )?;
+            let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+            Ok(rows.collect::<rt_store::rusqlite::Result<Vec<_>>>()?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        found, HANDLED,
+        "handle the new reference in trash::purge, test it, then list it here"
+    );
+}
