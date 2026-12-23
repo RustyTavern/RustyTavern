@@ -47,6 +47,15 @@ use serde::{Deserialize, Serialize};
 use crate::AppState;
 use crate::error::{ApiError, ErrorCode};
 
+/// This area's routes, for signed-in users.
+pub fn routes() -> axum::Router<AppState> {
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/auth/login", routing::post(login))
+        .route("/api/auth/logout", routing::post(logout))
+        .route("/api/auth/me", routing::get(me))
+}
+
 pub const LOCAL_USER: &str = "default";
 pub const SESSION_COOKIE: &str = "rt_session";
 pub const CSRF_HEADER: &str = "x-rt-csrf";

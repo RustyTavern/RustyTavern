@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Generated from crates/rt-client/src/api.rs. Do not edit by hand:
+// Generated from crates/rt-client/src/api/. Do not edit by hand:
 // run `RT_BLESS=1 cargo test -p rt-client typescript` instead.
 
 export type Scope = string;
@@ -22,210 +22,6 @@ message: string, outcome: Outcome, current_rev?: number, current?: unknown, deta
 export type Login = { handle: string, password: string, };
 
 export type Me = { id: number, handle: string, admin: boolean, };
-
-export type Event = { seq: number, 
-/**
- * `setting`, `trash`, `endpoint`, `chat`, `message`, ...
- */
-kind: string, target: string, rev?: number, payload: unknown, };
-
-export type Since = { events: Array<Event>, 
-/**
- * The client's seq was pruned from the log: reload everything.
- */
-resync: boolean, latest: number, more: boolean, };
-
-export type Entry = { value: unknown, rev: number, };
-
-export type ScopeView = { scope: string, entries: { [key in string]: Entry }, };
-
-export type Resolved = { value: unknown, from: string, rev: number, };
-
-export type SettingChange = { scope: string, key: string, 
-/**
- * `null` removes the key.
- */
-value: unknown, 
-/**
- * The revision the client saw; 0 for a key it believes is unset.
- */
-base_rev: number, };
-
-export type SetSettings = { op_id: string, changes: Array<SettingChange>, };
-
-export type SetResult = { revs: Array<number>, };
-
-export type SettingEvent = { scope: string, key: string, value: unknown, rev: number, };
-
-export type QuickReply = { label: string, 
-/**
- * What the button sends, or a slash command when it starts with `/`.
- */
-text: string, 
-/**
- * Hover text.
- */
-title?: string, 
-/**
- * Position among the buttons of its scope, lowest first.
- */
-order: number, 
-/**
- * False puts the text in the message box instead of sending it.
- */
-send: boolean, 
-/**
- * Kept, but not shown by the message box.
- */
-hidden?: boolean, 
-/**
- * `st` for an entry imported from a SillyTavern Quick Reply set.
- */
-origin?: string, 
-/**
- * The set an imported entry came from.
- */
-set?: string, 
-/**
- * SillyTavern fields with no equivalent here (run on startup and the
- * like). Kept for export; never acted on.
- */
-st?: Record<string, unknown>, };
-
-export type ImportQuickReplies = { op_id: string, scope: string, 
-/**
- * The set as SillyTavern exported it.
- */
-set: unknown, name?: string, };
-
-export type QuickRepliesImported = { name: string, imported: number, unchanged: number, 
-/**
- * Imported entries that start with a slash command.
- */
-commands: number, skipped: Array<string>, };
-
-export type RegexScript = { name: string, pattern: string, 
-/**
- * `g` every match, `i` ignore case, `m` multi-line, `s` dot matches
- * newline, `u` accepted.
- */
-flags: string, replacement: string, 
-/**
- * Strings removed from the match before it goes into the replacement.
- */
-trim?: Array<string>, on_input: boolean, on_output: boolean, prompt_only: boolean, enabled: boolean, order: number, 
-/**
- * `st` from SillyTavern settings, `card` from a character card.
- */
-origin?: string, 
-/**
- * SillyTavern fields with no equivalent here. Kept for export.
- */
-st?: Record<string, unknown>, };
-
-export type RegexSkipped = { key: string, name: string, reason: string, };
-
-export type RegexTest = { pattern: string, flags: string, replacement: string, trim: Array<string>, text: string, };
-
-export type RegexTestResult = { text?: string, error?: string, };
-
-export type ImportRegex = { op_id: string, scope: string, 
-/**
- * One SillyTavern script, a list, or SillyTavern's `settings.json`.
- */
-scripts: unknown, };
-
-export type RegexImported = { imported: number, unchanged: number, skipped: Array<string>, };
-
-export type CardRegexScript = { key: string, 
-/**
- * Already allowed and among the character's scripts.
- */
-added: boolean, name: string, pattern: string, 
-/**
- * `g` every match, `i` ignore case, `m` multi-line, `s` dot matches
- * newline, `u` accepted.
- */
-flags: string, replacement: string, 
-/**
- * Strings removed from the match before it goes into the replacement.
- */
-trim?: Array<string>, on_input: boolean, on_output: boolean, prompt_only: boolean, enabled: boolean, order: number, 
-/**
- * `st` from SillyTavern settings, `card` from a character card.
- */
-origin?: string, 
-/**
- * SillyTavern fields with no equivalent here. Kept for export.
- */
-st?: Record<string, unknown>, };
-
-export type CardRegexScripts = { scripts: Array<CardRegexScript>, skipped: Array<string>, };
-
-export type AllowCardRegex = { op_id: string, };
-
-export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "persona" | "preset" | "connection";
-
-export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };
-
-export type TrashTarget = { op_id: string, kind: TrashKind, id: number, base_rev?: number, };
-
-export type Approval = { origin: string, all_users: boolean, by_admin: boolean, created_at: number, };
-
-export type ApproveEndpoint = { op_id: string, url: string, all_users: boolean, };
-
-export type RevokeEndpoint = { op_id: string, origin: string, all_users: boolean, };
-
-export type Device = { id: number, name: string, created_at: number, last_seen_at: number, 
-/**
- * The device this request came from.
- */
-current: boolean, };
-
-export type NetKind = "lan" | "vpn" | "virtual";
-
-export type ReachAddress = { url: string, 
-/**
- * Such as `Wi-Fi` or `vEthernet (WSL)`, when known.
- */
-interface: string | null, kind: NetKind, };
-
-export type Reach = { 
-/**
- * The server only listens on this computer, so no phone can open it.
- */
-loopback_only: boolean, 
-/**
- * Network addresses such as `http://192.168.1.20:8800`, likeliest
- * first. May be empty.
- */
-origins: Array<string>, 
-/**
- * The same addresses with the adapter each belongs to.
- */
-addresses: Array<ReachAddress>, };
-
-export type DeviceList = { devices: Array<Device>, reach: Reach, };
-
-export type PairingCode = { code: string, expires_at: number, 
-/**
- * Seconds until it expires, by the server's clock.
- */
-expires_in: number, reach: Reach, };
-
-export type ClaimPairing = { code: string, 
-/**
- * What to call the device in the list.
- */
-name: string, };
-
-export type RevokeDevice = { op_id: string, };
-
-export type DeviceEvent = { 
-/**
- * `paired` or `revoked`.
- */
-op: string, id: number, name?: string, };
 
 export type ChatKind = "solo" | "group";
 
@@ -346,110 +142,11 @@ base_rev: number, character_id: number, muted?: boolean, talk_weight?: number, i
 
 export type Rev = { rev: number, };
 
-export type CharacterEntry = { id: number, name: string, creator: string | null, 
-/**
- * Avatar content hash; lists use `/api/images/{image}/small`.
- */
-image: string | null, animated: boolean, favorite: boolean, tags: Array<number>, chats: number, last_chat_at: number | null, created_at: number, updated_at: number, rev: number, };
-
-export type TagKind = "normal" | "folder";
-
-export type TagInfo = { id: number, name: string, kind: TagKind, color: string | null, color2: string | null, rev: number, 
-/**
- * `pending` (shown) or `hidden` while a tag from an imported card
- * waits for review; null once approved.
- */
-review: string | null, };
-
-export type CharacterList = { total: number, characters: Array<CharacterEntry>, tags: Array<TagInfo>, };
-
-export type SetFavorite = { op_id: string, base_rev: number, favorite: boolean, };
-
-export type FollowPolicy = "pin" | "latest";
-
-export type SetFollowPolicy = { op_id: string, base_rev: number, policy: FollowPolicy | null, };
-
 export type PinMember = { op_id: string, 
 /**
  * The chat's revision.
  */
 base_rev: number, character_id: number, version_id: number | null, };
-
-export type SourceInfo = { 
-/**
- * `botbooru`, `chub`, `risu` or `url`.
- */
-kind: string, remote_id: string, 
-/**
- * The card's page.
- */
-url: string, last_checked: number | null, check_interval: number | null, watch: boolean | null, update_mode: string | null, 
-/**
- * Set when the link stopped working; it is flagged, never removed.
- */
-broken_since: number | null, last_error: string | null, 
-/**
- * An update from the source waiting for you
- * (`GET /api/characters/{id}/remote-update`).
- */
-update_id: number | null, };
-
-export type ImportUrl = { op_id: string, url: string, 
-/**
- * Import again even when a character already comes from this card.
- */
-allow_duplicate?: boolean, };
-
-export type ImportedByUrl = { id: number, existing: boolean, rev?: number, name?: string, };
-
-export type SourceLookup = { kind: string, remote_id: string, character_id: number | null, };
-
-export type UpdateCheck = { 
-/**
- * `unchanged`, `update` or `gone`.
- */
-status: string, };
-
-export type FieldUpdate = { field: string, 
-/**
- * `added`, `removed` or `changed`.
- */
-change: string, current: unknown, new: unknown, };
-
-export type FieldChange = { field: string, change: string, };
-
-export type RemoteUpdate = { id: number, found_at: number, remote_updated: string | null, name: unknown, 
-/**
- * What changed at the source, with your current value and the new one.
- */
-changes: Array<FieldUpdate>, 
-/**
- * What you changed since the last sync.
- */
-yours: Array<FieldChange>, 
-/**
- * Fields both sides changed: offer to keep yours.
- */
-conflicts: Array<string>, image_changed: boolean, image_hash: string | null, };
-
-export type RemoteUpdateView = { update: RemoteUpdate | null, };
-
-export type AcceptUpdate = { op_id: string, base_rev: number, update_id: number, 
-/**
- * Fields to keep as they are now.
- */
-keep: Array<string>, keep_image: boolean, };
-
-export type DismissUpdate = { op_id: string, update_id: number, };
-
-export type PendingUpdate = { character_id: number, update_id: number, found_at: number, };
-
-export type SetWatch = { op_id: string, watch: boolean, 
-/**
- * Days between checks, at least 1; `None` uses
- * `library.check_interval_days` (7 unless set).
- */
-check_interval_days: number | null, };
 
 export type InboxItem = { id: number, url: string, kind: string, remote_id: string, 
 /**
@@ -469,108 +166,6 @@ token_created: number | null,
 drop_folder: string | null, };
 
 export type InboxToken = { token: string, };
-
-export type CharacterEvent = { "op": "created", id: number, } | { "op": "edited", id: number, } | { "op": "favorite", id: number, favorite: boolean, } | { "op": "update_available", id: number, update_id: number, };
-
-export type TagEvent = { "op": "created", tag: TagInfo, } | { "op": "updated", tag: TagInfo, } | { "op": "assigned", tag_id: number, characters: Array<number>, } | { "op": "unassigned", tag_id: number, characters: Array<number>, };
-
-export type VersionInfo = { id: number, name: string, image: string | null, 
-/**
- * Why it was saved: import, create, edit, restore, image.
- */
-reason: string, created_at: number, };
-
-export type CharacterView = { id: number, rev: number, favorite: boolean, version_id: number, spec: string, image: string | null, animated: boolean, 
-/**
- * The card's character fields (`data` for V2 and V3).
- */
-fields: Record<string, unknown>, tags: Array<number>, versions: Array<VersionInfo>, follow_policy: FollowPolicy | null, 
-/**
- * Where the character came from, when it was imported from a site.
- */
-source: SourceInfo | null, };
-
-export type EditCharacter = { op_id: string, base_rev: number, fields: Record<string, unknown>, };
-
-export type NewCharacter = { op_id: string, fields: Record<string, unknown>, };
-
-export type RestoreVersion = { op_id: string, base_rev: number, version_id: number, };
-
-export type CharacterCreated = { id: number, rev: number, name?: string, };
-
-export type NewTag = { op_id: string, name: string, folder: boolean, color: string | null, color2: string | null, };
-
-export type UpdateTag = { op_id: string, base_rev: number, name?: string, folder?: boolean, color?: string | null, color2?: string | null, };
-
-export type AssignTag = { op_id: string, tag_id: number, character_ids: Array<number>, add: boolean, };
-
-export type GenerateKind = "new" | "swipe" | "continue" | "impersonate" | "summary";
-
-export type GenerateRequest = { op_id: string, kind: GenerateKind, 
-/**
- * The message to regenerate or continue (the head by default), or for a
- * new reply the character who should speak.
- */
-target?: number, connection_id?: number, 
-/**
- * Send this prompt instead of building one (edited in the inspector).
- */
-prompt?: string, 
-/**
- * This tab's own overrides of reply settings (`sampler.temperature`,
- * `max_tokens`, ...). Used for this request only, never saved.
- */
-overrides?: Record<string, unknown>, };
-
-export type GenerationStatus = "queued" | "running" | "done" | "error" | "cancelled" | "interrupted";
-
-export type Generation = { id: number, chat_id: number, message_id: number | null, swipe_index: number | null, connection_id: number, kind: GenerateKind, status: GenerationStatus, priority: number, position: number, 
-/**
- * The text so far. For an impersonation this is what goes into the
- * input box.
- */
-output: string, error: string | null, prompt_tokens: number | null, rev: number, created_at: number, started_at: number | null, finished_at: number | null, 
-/**
- * Summary jobs: the last message the draft covers, known once the job
- * starts. Short of the target when not every message fit the context.
- */
-summary_to: number | null, 
-/**
- * Summary jobs: messages up to the target that did not fit. Accept,
- * then generate again to cover them.
- */
-summary_left: number | null, 
-/**
- * Summary jobs: the summary revision the draft was written from.
- */
-summary_rev: number | null, 
-/**
- * Summary jobs: the draft left for review.
- */
-draft: DraftStatus | null, 
-/**
- * Set when a reply cut off by the token limit was finished to a
- * sentence end.
- */
-auto_finish: AutoFinish | null, 
-/**
- * Catch-up jobs: how far the chunked run has come.
- */
-catch_up: SummaryCatchUp | null, };
-
-export type GenerationOp = "queued" | "started" | "finished" | "moved" | "interrupted" | "draft";
-
-export type GenerationEvent = { op: GenerationOp, generation: Generation, };
-
-export type GenerationText = { id: number, chat_id: number, message_id: number | null, swipe_index: number | null, offset: number, text: string, };
-
-export type CancelGeneration = { op_id: string, };
-
-export type MoveGeneration = { op_id: string, 
-/**
- * Run just before this job; leave out to move to the front.
- */
-before?: number, };
 
 export type BackendKind = "koboldcpp" | "ollama" | "llamacpp" | "openai" | "openai_chat" | "anthropic" | "gemini" | "novelai" | "horde";
 
@@ -667,6 +262,133 @@ api_key?: string,
  * OpenAI-compatible service through chat completions.
  */
 kind?: BackendKind, };
+
+export type Typing = { name: string, active: boolean, };
+
+export type ApproveEndpoint = { op_id: string, url: string, all_users: boolean, };
+
+export type RevokeEndpoint = { op_id: string, origin: string, all_users: boolean, };
+
+export type Device = { id: number, name: string, created_at: number, last_seen_at: number, 
+/**
+ * The device this request came from.
+ */
+current: boolean, };
+
+export type NetKind = "lan" | "vpn" | "virtual";
+
+export type ReachAddress = { url: string, 
+/**
+ * Such as `Wi-Fi` or `vEthernet (WSL)`, when known.
+ */
+interface: string | null, kind: NetKind, };
+
+export type Reach = { 
+/**
+ * The server only listens on this computer, so no phone can open it.
+ */
+loopback_only: boolean, 
+/**
+ * Network addresses such as `http://192.168.1.20:8800`, likeliest
+ * first. May be empty.
+ */
+origins: Array<string>, 
+/**
+ * The same addresses with the adapter each belongs to.
+ */
+addresses: Array<ReachAddress>, };
+
+export type DeviceList = { devices: Array<Device>, reach: Reach, };
+
+export type PairingCode = { code: string, expires_at: number, 
+/**
+ * Seconds until it expires, by the server's clock.
+ */
+expires_in: number, reach: Reach, };
+
+export type ClaimPairing = { code: string, 
+/**
+ * What to call the device in the list.
+ */
+name: string, };
+
+export type RevokeDevice = { op_id: string, };
+
+export type DeviceEvent = { 
+/**
+ * `paired` or `revoked`.
+ */
+op: string, id: number, name?: string, };
+
+export type Approval = { origin: string, all_users: boolean, by_admin: boolean, created_at: number, };
+
+export type GenerateKind = "new" | "swipe" | "continue" | "impersonate" | "summary";
+
+export type GenerateRequest = { op_id: string, kind: GenerateKind, 
+/**
+ * The message to regenerate or continue (the head by default), or for a
+ * new reply the character who should speak.
+ */
+target?: number, connection_id?: number, 
+/**
+ * Send this prompt instead of building one (edited in the inspector).
+ */
+prompt?: string, 
+/**
+ * This tab's own overrides of reply settings (`sampler.temperature`,
+ * `max_tokens`, ...). Used for this request only, never saved.
+ */
+overrides?: Record<string, unknown>, };
+
+export type GenerationStatus = "queued" | "running" | "done" | "error" | "cancelled" | "interrupted";
+
+export type Generation = { id: number, chat_id: number, message_id: number | null, swipe_index: number | null, connection_id: number, kind: GenerateKind, status: GenerationStatus, priority: number, position: number, 
+/**
+ * The text so far. For an impersonation this is what goes into the
+ * input box.
+ */
+output: string, error: string | null, prompt_tokens: number | null, rev: number, created_at: number, started_at: number | null, finished_at: number | null, 
+/**
+ * Summary jobs: the last message the draft covers, known once the job
+ * starts. Short of the target when not every message fit the context.
+ */
+summary_to: number | null, 
+/**
+ * Summary jobs: messages up to the target that did not fit. Accept,
+ * then generate again to cover them.
+ */
+summary_left: number | null, 
+/**
+ * Summary jobs: the summary revision the draft was written from.
+ */
+summary_rev: number | null, 
+/**
+ * Summary jobs: the draft left for review.
+ */
+draft: DraftStatus | null, 
+/**
+ * Set when a reply cut off by the token limit was finished to a
+ * sentence end.
+ */
+auto_finish: AutoFinish | null, 
+/**
+ * Catch-up jobs: how far the chunked run has come.
+ */
+catch_up: SummaryCatchUp | null, };
+
+export type GenerationOp = "queued" | "started" | "finished" | "moved" | "interrupted" | "draft";
+
+export type GenerationEvent = { op: GenerationOp, generation: Generation, };
+
+export type GenerationText = { id: number, chat_id: number, message_id: number | null, swipe_index: number | null, offset: number, text: string, };
+
+export type CancelGeneration = { op_id: string, };
+
+export type MoveGeneration = { op_id: string, 
+/**
+ * Run just before this job; leave out to move to the front.
+ */
+before?: number, };
 
 export type PreviewRequest = { kind: GenerateKind, target?: number, connection_id?: number, 
 /**
@@ -811,6 +533,298 @@ export type SentRequest = { generation_id: number, chat_id: number, message_id: 
  */
 sent_at: number, request: PromptPreview, };
 
+export type DraftStatus = "open" | "accepted" | "discarded";
+
+export type SummaryCatchUp = { 
+/**
+ * Which chunk this job is, from 1.
+ */
+chunk: number, 
+/**
+ * Messages covered by finished chunks.
+ */
+done: number, 
+/**
+ * Messages the run set out to cover.
+ */
+total: number, };
+
+export type AutoFinish = { 
+/**
+ * The most tokens it could write.
+ */
+budget: number, 
+/**
+ * Pieces the backend streamed, about one token each.
+ */
+tokens: number, 
+/**
+ * `sentence`, `length`, `stop`, `other`, `cancelled` or `error`.
+ */
+finish: string, };
+
+export type CharacterEntry = { id: number, name: string, creator: string | null, 
+/**
+ * Avatar content hash; lists use `/api/images/{image}/small`.
+ */
+image: string | null, animated: boolean, favorite: boolean, tags: Array<number>, chats: number, last_chat_at: number | null, created_at: number, updated_at: number, rev: number, };
+
+export type TagKind = "normal" | "folder";
+
+export type TagInfo = { id: number, name: string, kind: TagKind, color: string | null, color2: string | null, rev: number, 
+/**
+ * `pending` (shown) or `hidden` while a tag from an imported card
+ * waits for review; null once approved.
+ */
+review: string | null, };
+
+export type CharacterList = { total: number, characters: Array<CharacterEntry>, tags: Array<TagInfo>, };
+
+export type SetFavorite = { op_id: string, base_rev: number, favorite: boolean, };
+
+export type FollowPolicy = "pin" | "latest";
+
+export type SetFollowPolicy = { op_id: string, base_rev: number, policy: FollowPolicy | null, };
+
+export type SourceInfo = { 
+/**
+ * `botbooru`, `chub`, `risu` or `url`.
+ */
+kind: string, remote_id: string, 
+/**
+ * The card's page.
+ */
+url: string, last_checked: number | null, check_interval: number | null, watch: boolean | null, update_mode: string | null, 
+/**
+ * Set when the link stopped working; it is flagged, never removed.
+ */
+broken_since: number | null, last_error: string | null, 
+/**
+ * An update from the source waiting for you
+ * (`GET /api/characters/{id}/remote-update`).
+ */
+update_id: number | null, };
+
+export type ImportUrl = { op_id: string, url: string, 
+/**
+ * Import again even when a character already comes from this card.
+ */
+allow_duplicate?: boolean, };
+
+export type ImportedByUrl = { id: number, existing: boolean, rev?: number, name?: string, };
+
+export type SourceLookup = { kind: string, remote_id: string, character_id: number | null, };
+
+export type UpdateCheck = { 
+/**
+ * `unchanged`, `update` or `gone`.
+ */
+status: string, };
+
+export type FieldUpdate = { field: string, 
+/**
+ * `added`, `removed` or `changed`.
+ */
+change: string, current: unknown, new: unknown, };
+
+export type FieldChange = { field: string, change: string, };
+
+export type RemoteUpdate = { id: number, found_at: number, remote_updated: string | null, name: unknown, 
+/**
+ * What changed at the source, with your current value and the new one.
+ */
+changes: Array<FieldUpdate>, 
+/**
+ * What you changed since the last sync.
+ */
+yours: Array<FieldChange>, 
+/**
+ * Fields both sides changed: offer to keep yours.
+ */
+conflicts: Array<string>, image_changed: boolean, image_hash: string | null, };
+
+export type RemoteUpdateView = { update: RemoteUpdate | null, };
+
+export type AcceptUpdate = { op_id: string, base_rev: number, update_id: number, 
+/**
+ * Fields to keep as they are now.
+ */
+keep: Array<string>, keep_image: boolean, };
+
+export type DismissUpdate = { op_id: string, update_id: number, };
+
+export type PendingUpdate = { character_id: number, update_id: number, found_at: number, };
+
+export type SetWatch = { op_id: string, watch: boolean, 
+/**
+ * Days between checks, at least 1; `None` uses
+ * `library.check_interval_days` (7 unless set).
+ */
+check_interval_days: number | null, };
+
+export type CharacterEvent = { "op": "created", id: number, } | { "op": "edited", id: number, } | { "op": "favorite", id: number, favorite: boolean, } | { "op": "update_available", id: number, update_id: number, };
+
+export type TagEvent = { "op": "created", tag: TagInfo, } | { "op": "updated", tag: TagInfo, } | { "op": "assigned", tag_id: number, characters: Array<number>, } | { "op": "unassigned", tag_id: number, characters: Array<number>, };
+
+export type VersionInfo = { id: number, name: string, image: string | null, 
+/**
+ * Why it was saved: import, create, edit, restore, image.
+ */
+reason: string, created_at: number, };
+
+export type CharacterView = { id: number, rev: number, favorite: boolean, version_id: number, spec: string, image: string | null, animated: boolean, 
+/**
+ * The card's character fields (`data` for V2 and V3).
+ */
+fields: Record<string, unknown>, tags: Array<number>, versions: Array<VersionInfo>, follow_policy: FollowPolicy | null, 
+/**
+ * Where the character came from, when it was imported from a site.
+ */
+source: SourceInfo | null, };
+
+export type EditCharacter = { op_id: string, base_rev: number, fields: Record<string, unknown>, };
+
+export type NewCharacter = { op_id: string, fields: Record<string, unknown>, };
+
+export type RestoreVersion = { op_id: string, base_rev: number, version_id: number, };
+
+export type CharacterCreated = { id: number, rev: number, name?: string, };
+
+export type NewTag = { op_id: string, name: string, folder: boolean, color: string | null, color2: string | null, };
+
+export type UpdateTag = { op_id: string, base_rev: number, name?: string, folder?: boolean, color?: string | null, color2?: string | null, };
+
+export type AssignTag = { op_id: string, tag_id: number, character_ids: Array<number>, add: boolean, };
+
+export type Entry = { value: unknown, rev: number, };
+
+export type ScopeView = { scope: string, entries: { [key in string]: Entry }, };
+
+export type Resolved = { value: unknown, from: string, rev: number, };
+
+export type SettingChange = { scope: string, key: string, 
+/**
+ * `null` removes the key.
+ */
+value: unknown, 
+/**
+ * The revision the client saw; 0 for a key it believes is unset.
+ */
+base_rev: number, };
+
+export type SetSettings = { op_id: string, changes: Array<SettingChange>, };
+
+export type SetResult = { revs: Array<number>, };
+
+export type SettingEvent = { scope: string, key: string, value: unknown, rev: number, };
+
+export type QuickReply = { label: string, 
+/**
+ * What the button sends, or a slash command when it starts with `/`.
+ */
+text: string, 
+/**
+ * Hover text.
+ */
+title?: string, 
+/**
+ * Position among the buttons of its scope, lowest first.
+ */
+order: number, 
+/**
+ * False puts the text in the message box instead of sending it.
+ */
+send: boolean, 
+/**
+ * Kept, but not shown by the message box.
+ */
+hidden?: boolean, 
+/**
+ * `st` for an entry imported from a SillyTavern Quick Reply set.
+ */
+origin?: string, 
+/**
+ * The set an imported entry came from.
+ */
+set?: string, 
+/**
+ * SillyTavern fields with no equivalent here (run on startup and the
+ * like). Kept for export; never acted on.
+ */
+st?: Record<string, unknown>, };
+
+export type ImportQuickReplies = { op_id: string, scope: string, 
+/**
+ * The set as SillyTavern exported it.
+ */
+set: unknown, name?: string, };
+
+export type QuickRepliesImported = { name: string, imported: number, unchanged: number, 
+/**
+ * Imported entries that start with a slash command.
+ */
+commands: number, skipped: Array<string>, };
+
+export type RegexScript = { name: string, pattern: string, 
+/**
+ * `g` every match, `i` ignore case, `m` multi-line, `s` dot matches
+ * newline, `u` accepted.
+ */
+flags: string, replacement: string, 
+/**
+ * Strings removed from the match before it goes into the replacement.
+ */
+trim?: Array<string>, on_input: boolean, on_output: boolean, prompt_only: boolean, enabled: boolean, order: number, 
+/**
+ * `st` from SillyTavern settings, `card` from a character card.
+ */
+origin?: string, 
+/**
+ * SillyTavern fields with no equivalent here. Kept for export.
+ */
+st?: Record<string, unknown>, };
+
+export type RegexSkipped = { key: string, name: string, reason: string, };
+
+export type RegexTest = { pattern: string, flags: string, replacement: string, trim: Array<string>, text: string, };
+
+export type RegexTestResult = { text?: string, error?: string, };
+
+export type ImportRegex = { op_id: string, scope: string, 
+/**
+ * One SillyTavern script, a list, or SillyTavern's `settings.json`.
+ */
+scripts: unknown, };
+
+export type RegexImported = { imported: number, unchanged: number, skipped: Array<string>, };
+
+export type CardRegexScript = { key: string, 
+/**
+ * Already allowed and among the character's scripts.
+ */
+added: boolean, name: string, pattern: string, 
+/**
+ * `g` every match, `i` ignore case, `m` multi-line, `s` dot matches
+ * newline, `u` accepted.
+ */
+flags: string, replacement: string, 
+/**
+ * Strings removed from the match before it goes into the replacement.
+ */
+trim?: Array<string>, on_input: boolean, on_output: boolean, prompt_only: boolean, enabled: boolean, order: number, 
+/**
+ * `st` from SillyTavern settings, `card` from a character card.
+ */
+origin?: string, 
+/**
+ * SillyTavern fields with no equivalent here. Kept for export.
+ */
+st?: Record<string, unknown>, };
+
+export type CardRegexScripts = { scripts: Array<CardRegexScript>, skipped: Array<string>, };
+
+export type AllowCardRegex = { op_id: string, };
+
 export type SummarySource = "manual" | "generated";
 
 export type StoredSummary = { id: number, chat_id: number, content: string, last_message_id: number, content_hash: string, source: SummarySource, connection_id: number | null, prompt: string | null, 
@@ -888,37 +902,23 @@ content?: string, };
 
 export type DiscardSummaryDraft = { op_id: string, generation_id: number, };
 
-export type DraftStatus = "open" | "accepted" | "discarded";
+export type Event = { seq: number, 
+/**
+ * `setting`, `trash`, `endpoint`, `chat`, `message`, ...
+ */
+kind: string, target: string, rev?: number, payload: unknown, };
 
-export type SummaryCatchUp = { 
+export type Since = { events: Array<Event>, 
 /**
- * Which chunk this job is, from 1.
+ * The client's seq was pruned from the log: reload everything.
  */
-chunk: number, 
-/**
- * Messages covered by finished chunks.
- */
-done: number, 
-/**
- * Messages the run set out to cover.
- */
-total: number, };
+resync: boolean, latest: number, more: boolean, };
 
-export type AutoFinish = { 
-/**
- * The most tokens it could write.
- */
-budget: number, 
-/**
- * Pieces the backend streamed, about one token each.
- */
-tokens: number, 
-/**
- * `sentence`, `length`, `stop`, `other`, `cancelled` or `error`.
- */
-finish: string, };
+export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "persona" | "preset" | "connection";
 
-export type Typing = { name: string, active: boolean, };
+export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };
+
+export type TrashTarget = { op_id: string, kind: TrashKind, id: number, base_rev?: number, };
 
 export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" };
 

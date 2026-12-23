@@ -31,7 +31,7 @@ async function openChat(page: Page, n: number): Promise<void> {
 const box = (page: Page) => page.locator('.pane:not(.hidden) textarea[aria-label="Message"]');
 
 // #357: a draft restored into a hidden tab measured 0 px and collapsed the box.
-test('the message box fits a draft restored into a hidden tab', async ({ page }) => {
+test('the message box fits a draft restored into a hidden tab', { tag: '@phone' }, async ({ page }) => {
   await page.goto(env.server.url);
   await openChat(page, 0);
   await box(page).fill(draft);
@@ -55,7 +55,7 @@ test('the message box fits a draft restored into a hidden tab', async ({ page })
 
 // #358: the stream was restarted two seconds after it opened, which showed
 // the banner while the server was up.
-test('no reconnect banner on load while the server is up', async ({ page }) => {
+test('no reconnect banner on load while the server is up', { tag: '@phone' }, async ({ page }) => {
   await page.addInitScript(() => {
     const w = window as unknown as { bannerSeen: boolean };
     w.bannerSeen = false;
@@ -73,7 +73,7 @@ test('no reconnect banner on load while the server is up', async ({ page }) => {
 // #495: a stream that drops and comes back within a moment (here the
 // `online` event, which replaces the stream at once) flashed the banner for a
 // few frames, too fast to read.
-test('no reconnect banner when the stream is replaced at once', async ({ page }) => {
+test('no reconnect banner when the stream is replaced at once', { tag: '@phone' }, async ({ page }) => {
   await page.addInitScript(() => {
     const w = window as unknown as { bannerSeen: boolean };
     w.bannerSeen = false;
@@ -96,7 +96,7 @@ test('no reconnect banner when the stream is replaced at once', async ({ page })
 // #437: some proxies and tunnels hold a response until its first body bytes,
 // so a stream that only sent headers never opened and the banner showed on
 // every load. This proxy does the same.
-test('no reconnect banner behind a proxy that holds responses until body bytes', async ({ page }) => {
+test('no reconnect banner behind a proxy that holds responses until body bytes', { tag: '@phone' }, async ({ page }) => {
   const target = new URL(env.server.url);
   const sockets = new Set<Socket>();
   const proxy: Server = createServer((req, res) => {
@@ -159,7 +159,7 @@ test('no reconnect banner behind a proxy that holds responses until body bytes',
   }
 });
 
-test('the reconnect banner shows when the stream is down', async ({ page }) => {
+test('the reconnect banner shows when the stream is down', { tag: '@phone' }, async ({ page }) => {
   await page.route('**/api/events**', (route) => route.abort());
   await page.addInitScript(() => {
     // The shared worker's requests are not routed; use the page's own stream.
@@ -172,7 +172,7 @@ test('the reconnect banner shows when the stream is down', async ({ page }) => {
 
 // Desktop window keys: a browser keeps Ctrl+W and Ctrl+Tab, so the test sends
 // them to the page the way the desktop webview does.
-test('Ctrl+Tab steps through tabs, Ctrl+W closes one, Ctrl+Shift+W closes all', async ({ page }, info) => {
+test('Ctrl+Tab steps through tabs, Ctrl+W closes one, Ctrl+Shift+W closes all', { tag: '@phone' }, async ({ page }, info) => {
   test.skip(info.project.name === 'phone', 'desktop keys');
   await page.goto(env.server.url);
   await openChat(page, 0);
@@ -192,7 +192,7 @@ test('Ctrl+Tab steps through tabs, Ctrl+W closes one, Ctrl+Shift+W closes all', 
   await expect(tabs).toHaveCount(0);
 });
 
-test('the Tags icon in the page links opens the tag manager', async ({ page }) => {
+test('the Tags icon in the page links opens the tag manager', { tag: '@phone' }, async ({ page }) => {
   await page.goto(env.server.url);
   // The phone shows the bottom bar; the desktop the links under the chat list.
   const tags = page.getByRole('navigation', { name: 'Pages' }).getByRole('button', { name: 'Tags' }).last();

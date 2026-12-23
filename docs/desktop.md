@@ -37,6 +37,12 @@ cargo build --release --manifest-path crates/rt-servo-host/Cargo.toml --target-d
 
 The second command builds `rustytavern-servo` (a first build takes a long time; Servo is large). Put it next to `rustytavern`, or point `RUSTYTAVERN_SERVO_HOST` at it, to use Servo in a dev build. Linux needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` to build the system webview.
 
+Pull requests do not compile this program, so test a change to it by hand. On Linux without a display (needs `xvfb` and `libxkbcommon-x11-0`), this also opens the window, quits it and checks that the sign-in survives:
+
+```
+cd crates/rt-servo-host && xvfb-run -a cargo test --locked --target-dir ../../target/servo-host -- --include-ignored
+```
+
 ## Console and logs on Windows
 
 `rustytavern.exe` is a GUI-subsystem program, so starting it from Explorer opens no console window. Started from a terminal it attaches to that terminal, and `--help`, `--headless` and the subcommands print and prompt there. A terminal does not wait for a GUI-subsystem program: in `cmd` use `start /wait rustytavern.exe ...` when a script needs the exit code. A launch with the desktop window also writes `<data>/logs/rustytavern.log` (moved to `rustytavern.log.1` at the next start once past 5 MB).

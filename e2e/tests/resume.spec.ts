@@ -74,7 +74,7 @@ async function flakyProxy() {
   };
 }
 
-test('the reconnect banner clears when the page comes back after a dropped stream', async ({ page }) => {
+test('the reconnect banner clears when the page comes back after a dropped stream', { tag: '@phone' }, async ({ page }) => {
   const p = await flakyProxy();
   try {
     await page.addInitScript(() => {

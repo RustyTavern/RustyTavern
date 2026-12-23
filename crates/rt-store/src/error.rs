@@ -54,3 +54,30 @@ pub enum StoreError {
 }
 
 pub type Result<T, E = StoreError> = std::result::Result<T, E>;
+
+/// What the user sees when the cause is only in the server log.
+pub const INTERNAL_MESSAGE: &str =
+    "Something went wrong on the server. Check the server log for details.";
+
+impl StoreError {
+    /// What happened and what to do, for the user.
+    pub fn user_message(&self) -> String {
+        match self {
+            StoreError::Conflict { what, .. } => format!(
+                "{what} was changed on another device or tab. Compare with the current \
+                 version, then keep one or merge by hand."
+            ),
+            StoreError::NotFound(what) => {
+                format!("{what} was not found. It may have been deleted; reload to see the latest.")
+            }
+            StoreError::Invalid(message) => message.clone(),
+            StoreError::OpReused(op) => format!(
+                "The operation id {op} was already used for a different change. Send a new id."
+            ),
+            StoreError::WriterGone => "The server is shutting down. Try again once it is back; \
+                 your change may already be saved."
+                .into(),
+            _ => INTERNAL_MESSAGE.into(),
+        }
+    }
+}

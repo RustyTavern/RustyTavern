@@ -29,7 +29,7 @@ async fn setup_at<F>(fake: F, url: &str, extra: Value) -> Gen<F> {
     let store = Store::open(dir.path()).unwrap();
     auth::prepare(&store, AuthMode::Local).await.unwrap();
     let state = AppState::new(store.clone(), AuthMode::Local);
-    crate::generate::spawn_engine(state.clone());
+    crate::engine::spawn(&state);
     let h = Harness {
         _dir: dir,
         store: store.clone(),

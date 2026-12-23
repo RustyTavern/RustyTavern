@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Builds the prompt for a job, one file per part (docs/core-interfaces.md,
+//! section 3). A part has up to two functions: `load` reads what it needs,
+//! in the one read transaction all parts share, and `add` puts it in the
+//! prompt without I/O. A new part is a file here and one line in each half
+//! of [`prepare`].
+
+mod card;
+mod history;
+mod images;
+mod job;
+mod lore;
+mod macros;
+mod members;
+mod note;
+mod options;
+mod persona;
+mod reply;
+mod speaker;
+mod summary;
+
+pub use job::LeftOut;
+pub use job::{Job, SummaryRange};
+pub use options::format_from;
+pub use options::{DEFAULT_CONTEXT, setting};
+
+use options::Limits;
+use rt_gen::{Kind, TextRequest};
+use rt_prompt::{Built, Format, Input, Role};
+use rt_store::generations::{self as gens, GenView};
+use rt_store::{connections, users};
+use serde_json::{Map, Value};
+
+use crate::{Engine, JobError};
+
+/// What a part can use while it reads.
+struct JobContext {
+    g: GenView,
+    /// The last message the job may see.
+    history_end: Option<i64>,
+    speaker: speaker::Speaker,
+}
+
+/// What a part can use while it adds to the prompt.
+struct PromptContext<'a> {
+    g: &'a GenView,
+    speaker: &'a speaker::Speaker,
+    members: &'a [members::Member],
+    scripts: &'a [rt_prompt::scripts::Keyed],
+    limits: &'a Limits,
+    /// The model sees images.
+    vision: bool,
+}
+
+pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobError> {
+    let gc = g.clone();
+    let (
+        (conn_view, user, speaker, scripts),
+        (history, mut summary, persona, books, members, vars, reply),
+    ) = engine
+        .store
+        .read(move |c| {
+            let conn_view = connections::get(c, gc.user_id, gc.connection_id)?;
+            let user = users::by_id(c, gc.user_id)?
+                .ok_or_else(|| rt_store::StoreError::NotFound(format!("User {}", gc.user_id)))?;
+            let cx = JobContext {
+                history_end: gens::history_end(c, &gc)?,
+                speaker: speaker::load(c, &gc)?,
+                g: gc,
+            };
+            let parts = (
+                history::load(c, &cx)?,
+                summary::load(c, &cx)?,
+                persona::load(c, &cx)?,
+                lore::load(c, &cx)?,
+                members::load(c, &cx)?,
+                macros::load(c, &cx)?,
+                reply::load(c, &cx)?,
+            );
+            let scripts = crate::scripts::load(c, cx.g.user_id, cx.speaker.id)?;
+            Ok(((conn_view, user, cx.speaker, scripts), parts))
+        })
+        .await?;
+    let kind = crate::connection::kind_of(&conn_view)?;
+    let target = engine.host.target(&user, &conn_view).await?;
+
+    let req = &g.request;
+    let limits = Limits::of(req, &conn_view.caps);
+    let cx = PromptContext {
+        g,
+        speaker: &speaker,
+        members: &members,
+        scripts: &scripts,
+        limits: &limits,
+        vision: conn_view
+            .caps
+            .get("vision")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    };
+    let mut input = Input {
+        // Chat backends apply the model's own template; names tell group
+        // members apart.
+        format: if kind.is_chat() {
+            Format::chat(!members.is_empty())
+        } else {
+            format_from(req, limits.model.as_deref())
+        },
+        chat: kind.is_chat(),
+        context_length: limits.context_length as usize,
+        max_tokens: limits.max_tokens as usize,
+        ..Input::default()
+    };
+    // The order here is the order parts depend on each other; where each
+    // one lands in the prompt is up to `rt_prompt::build`.
+    card::add(&cx, &mut input);
+    persona::add(persona, &mut input);
+    members::add(&cx, &mut input);
+    macros::add(vars, &cx, &mut input);
+    reply::add(reply, &cx, &mut input);
+    let history = history::add(history, &mut summary, &cx, &mut input);
+    note::add(&cx, &mut input);
+    let mut lore = Some(lore::add(books, &cx, &mut input));
+    summary::add(summary, &history.shown, &cx, &mut input);
+
+    let mut built = rt_prompt::build(&input, &images::count_with_images);
+    if let Some(edited) = req.get("prompt").and_then(Value::as_str) {
+        lore = None;
+        use_edited(&mut built, edited, kind);
+    }
+    let images = if cx.vision {
+        images::load(engine, &built).await?
+    } else {
+        Vec::new()
+    };
+    let mut stop = built.stop.clone();
+    stop.extend(members.iter().map(|m| format!("\n{}:", m.name)));
+    Ok(Job {
+        kind,
+        target,
+        prompt_tokens: built.tokens,
+        request: TextRequest {
+            prompt: built.prompt.clone(),
+            max_tokens: limits.max_tokens as u32,
+            context_length: limits.context_length as u32,
+            model: limits.model,
+            samplers: setting(req, "samplers")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_else(Map::new),
+            stop,
+            key: format!("rustytavern-{}", g.id),
+            messages: built
+                .messages
+                .iter()
+                .map(|m| rt_gen::chat::Message {
+                    role: match m.role {
+                        Role::System => rt_gen::chat::Role::System,
+                        Role::User => rt_gen::chat::Role::User,
+                        Role::Character => rt_gen::chat::Role::Assistant,
+                    },
+                    content: m.content.clone(),
+                })
+                .collect(),
+            images,
+        },
+        built,
+        lore,
+        scripts,
+        regex_skipped: history.skipped,
+        summary: None,
+        left_out: history.left_out,
+    })
+}
+
+/// A prompt the user edited in the inspector is sent exactly as written.
+fn use_edited(built: &mut Built, edited: &str, kind: Kind) {
+    let tokens = rt_prompt::estimate_tokens(edited);
+    built.segments = vec![rt_prompt::Segment {
+        role: Role::User,
+        source: "edited in the inspector".into(),
+        text: edited.to_string(),
+        tokens,
+    }];
+    built.prompt = edited.to_string();
+    if kind.is_chat() {
+        built.messages = vec![rt_prompt::Message {
+            role: Role::User,
+            content: edited.to_string(),
+        }];
+    }
+    built.tokens = tokens;
+    built.dropped = 0;
+}
+
+/// A number in `[0, 100)` for World Info probability rolls. Not for
+/// anything security related.
+pub fn rand_percent() -> f64 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos()),
+    );
+    (h.finish() % 10_000) as f64 / 100.0
+}

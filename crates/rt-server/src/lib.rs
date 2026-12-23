@@ -15,6 +15,7 @@ pub mod connections;
 pub mod devices;
 pub mod drop;
 pub mod embed;
+pub mod engine;
 pub mod error;
 pub mod events;
 pub mod export;
@@ -40,7 +41,7 @@ pub mod web;
 
 use std::time::Duration;
 
-use axum::routing::{get, post};
+use axum::routing::get;
 use axum::{Json, Router, middleware};
 use rt_store::Store;
 use serde::Serialize;
@@ -58,7 +59,7 @@ pub struct AppState {
     /// Whether the server speaks HTTPS and whether proxy headers count.
     pub transport: Transport,
     pub events: EventHub,
-    pub engine: generate::SharedEngine,
+    pub engine: std::sync::Arc<rt_engine::Queue>,
     pub tokens: std::sync::Arc<tokens::TokenCache>,
     /// Card sites (Botbooru, Chub, RisuRealm), shared so pacing is global.
     pub fetcher: std::sync::Arc<rt_library::Fetcher>,
@@ -159,284 +160,47 @@ pub struct Health {
     pub safe_mode: bool,
 }
 
-/// Builds the API router. Kept separate from `main` so tests can call it
+/// Builds the API router. Each area lists its own routes in `routes()`; a new
+/// route goes there, not here. Kept separate from `main` so tests can call it
 /// without binding a socket.
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
-        .route("/api/auth/login", post(auth::login))
-        .route("/api/auth/logout", post(auth::logout))
-        .route("/api/auth/me", get(auth::me))
-        .route("/api/auth/pair", post(devices::claim))
-        .route("/api/devices", get(devices::list))
-        .route("/api/devices/pair", post(devices::pair))
-        .route("/api/devices/{id}/revoke", post(devices::revoke))
-        .route("/api/sync", get(events::catch_up))
-        .route("/api/events", get(events::stream))
-        .route(
-            "/api/settings",
-            get(settings::get_scope).post(settings::set),
-        )
-        .route("/api/settings/resolve", get(settings::resolve))
-        .route("/api/regex/test", post(scripts::test))
-        .route("/api/regex/import", post(scripts::import))
-        .route("/api/regex/card/{id}", get(scripts::card))
-        .route("/api/regex/card/{id}/allow", post(scripts::allow_card))
-        .route(
-            "/api/quick-replies/import",
-            post(settings::import_quick_replies),
-        )
-        .route(
-            "/api/settings/snapshots",
-            get(safemode::list_snapshots).post(safemode::take_snapshot),
-        )
-        .route(
-            "/api/settings/snapshots/{id}/restore",
-            post(safemode::restore_snapshot),
-        )
-        .route("/api/safe-mode", get(safemode::status))
-        .route("/api/safe-mode/leave", post(safemode::leave))
-        .route("/api/endpoints", get(net::list))
-        .route("/api/endpoints/approve", post(net::approve))
-        .route("/api/endpoints/revoke", post(net::revoke))
-        .route("/api/chats", get(chats::list).post(chats::create))
-        .route("/api/chats/group", post(chats::create_group))
-        .route("/api/chats/{id}", get(chats::get))
-        .route("/api/chats/{id}/members", post(chats::add_member))
-        .route("/api/chats/{id}/members/remove", post(chats::remove_member))
-        .route("/api/chats/{id}/members/update", post(chats::update_member))
-        .route("/api/chats/{id}/members/pin", post(chats::pin_member))
-        .route("/api/chats/{id}/tree", get(chats::tree))
-        .route(
-            "/api/chats/{id}/summary",
-            get(summary::get).post(summary::save),
-        )
-        .route("/api/chats/{id}/summary/versions", get(summary::versions))
-        .route("/api/chats/{id}/summary/clear", post(summary::clear))
-        .route("/api/chats/{id}/summary/restore", post(summary::restore))
-        .route("/api/chats/{id}/summary/generate", post(summary::generate))
-        .route(
-            "/api/chats/{id}/summary/draft",
-            get(summary::draft).post(summary::edit_draft),
-        )
-        .route(
-            "/api/chats/{id}/summary/draft/accept",
-            post(summary::accept_draft),
-        )
-        .route(
-            "/api/chats/{id}/summary/draft/discard",
-            post(summary::discard_draft),
-        )
-        .route("/api/chats/{id}/rename", post(chats::rename))
-        .route("/api/chats/{id}/duplicate", post(chats::duplicate))
-        .route("/api/chats/{id}/messages", post(chats::send))
-        .route(
-            "/api/chats/{id}/messages/delete",
-            post(chats::delete_messages),
-        )
-        .route(
-            "/api/chats/{id}/messages/restore",
-            post(chats::restore_messages),
-        )
-        .route("/api/chats/{id}/head", post(chats::head))
-        .route("/api/chats/{id}/persona", get(chats::chat_persona))
-        .route("/api/chats/{id}/connection", get(chat_connection::get))
-        .route("/api/messages/{id}", get(chats::get_message))
-        .route("/api/messages/{id}/lore", get(generate::message_lore))
-        .route("/api/messages/{id}/edit", post(chats::edit))
-        .route("/api/messages/{id}/versions", get(chats::versions))
-        .route(
-            "/api/messages/{id}/versions/{version}/restore",
-            post(chats::restore_version),
-        )
-        .route("/api/messages/{id}/swipe", post(chats::select_swipe))
-        .route("/api/messages/{id}/swipes", post(chats::add_swipe))
-        .route(
-            "/api/messages/{id}/swipes/delete",
-            post(chats::delete_swipe),
-        )
-        .route("/api/messages/{id}/swipes/{index}", get(chats::get_swipe))
-        .route(
-            "/api/personas",
-            get(chats::list_personas).post(chats::create_persona),
-        )
-        .route("/api/personas/{id}/update", post(chats::update_persona))
-        .route(
-            "/api/personas/{id}/avatar",
-            post(chats::persona_avatar).layer(axum::extract::DefaultBodyLimit::max(
-                chats::MAX_AVATAR_BYTES,
-            )),
-        )
-        .route(
-            "/api/connections",
-            get(connections::list).post(connections::create),
-        )
-        .route("/api/connections/probe", post(connections::probe))
-        .route("/api/connections/{id}/update", post(connections::update))
-        .route("/api/connections/{id}/refresh", post(connections::refresh))
-        .route(
-            "/api/connections/{id}/tokens",
-            post(connections::count_tokens),
-        )
-        .route("/api/chats/{id}/generate", post(generate::generate))
-        .route("/api/chats/{id}/prompt", post(generate::preview))
-        .route("/api/chats/{id}/requests", get(inspector::list))
-        .route("/api/chats/{id}/tokens", get(tokens::chat_tokens))
-        .route("/api/chats/{id}/export", get(export::chat_export))
-        .route("/api/formats", get(generate::formats))
-        .route("/api/generations", get(generate::queue))
-        .route("/api/generations/{id}", get(generate::get_one))
-        .route("/api/generations/{id}/request", get(inspector::sent))
-        .route("/api/generations/{id}/cancel", post(generate::cancel))
-        .route("/api/generations/{id}/move", post(generate::reorder))
-        .route(
-            "/api/characters",
-            get(characters::list).post(characters::create),
-        )
-        .route(
-            "/api/characters/import",
-            post(characters::import).layer(axum::extract::DefaultBodyLimit::max(
-                characters::MAX_CARD_BYTES,
-            )),
-        )
-        .route("/api/characters/{id}", get(characters::get_one))
-        .route("/api/characters/{id}/update", post(characters::update))
-        .route("/api/characters/{id}/restore", post(characters::restore))
-        .route(
-            "/api/characters/{id}/image",
-            post(characters::set_image).layer(axum::extract::DefaultBodyLimit::max(
-                characters::MAX_CARD_BYTES,
-            )),
-        )
-        .route("/api/characters/{id}/export", get(characters::export))
-        .route("/api/characters/{id}/favorite", post(characters::favorite))
-        .route("/api/characters/{id}/follow", post(characters::follow))
-        .route("/api/characters/import-url", post(sources::import_url))
-        .route("/api/sources/lookup", get(sources::lookup))
-        .route("/api/inbox", get(inbox::list))
-        .route("/api/inbox/token", post(inbox::new_inbox_token))
-        .route("/api/sources/suggest", get(sources::suggest))
-        .route("/api/sources/link", post(sources::link))
-        .route("/api/characters/{id}/source-matches", get(sources::matches))
-        .route("/api/characters/{id}/check", post(updates::check))
-        .route("/api/characters/{id}/remote-update", get(updates::get_one))
-        .route(
-            "/api/characters/{id}/remote-update/accept",
-            post(updates::accept),
-        )
-        .route(
-            "/api/characters/{id}/remote-update/dismiss",
-            post(updates::dismiss),
-        )
-        .route("/api/remote-updates", get(updates::list))
-        .route("/api/characters/{id}/watch", post(updates::set_watch))
-        .route("/api/lorebooks", get(books::list).post(books::create))
-        .route(
-            "/api/lorebooks/import",
-            post(books::import).layer(axum::extract::DefaultBodyLimit::max(
-                rt_store::books::MAX_BOOK_BYTES,
-            )),
-        )
-        .route("/api/lorebooks/attachments", get(books::attachments))
-        .route("/api/lorebooks/{id}/attach", post(books::attach))
-        .route("/api/chats/{id}/lorebooks", get(books::chat_books))
-        .route("/api/lorebooks/{id}", get(books::get_one))
-        .route(
-            "/api/lorebooks/{id}/update",
-            post(books::update).layer(axum::extract::DefaultBodyLimit::max(
-                rt_store::books::MAX_BOOK_BYTES,
-            )),
-        )
-        .route("/api/lorebooks/{id}/export", get(books::export))
-        .route(
-            "/api/presets",
-            get(books::presets).post(books::create_preset),
-        )
-        .route("/api/presets/{id}/rename", post(books::rename_preset))
-        .route("/api/presets/{id}/adopt", post(books::adopt))
-        .route(
-            "/api/presets/import",
-            post(books::import_preset).layer(axum::extract::DefaultBodyLimit::max(
-                rt_core::settings::MAX_VALUE_BYTES * 8,
-            )),
-        )
-        .route("/api/presets/{id}", get(books::preset_one))
-        .route(
-            "/api/presets/{id}/edit",
-            post(books::edit_preset).layer(axum::extract::DefaultBodyLimit::max(
-                rt_core::settings::MAX_VALUE_BYTES * 2,
-            )),
-        )
-        .route("/api/presets/{id}/section", post(books::preset_section))
-        .route("/api/presets/{id}/export", get(books::export_preset))
-        .route("/api/tags", post(characters::create_tag))
-        .route("/api/tags/assign", post(characters::assign))
-        .route("/api/tags/merge", post(tags::merge))
-        .route("/api/tags/delete", post(tags::delete))
-        .route("/api/tags/rules", get(tags::rules))
-        .route("/api/tags/suggestions", get(tags::suggestions))
-        .route("/api/tags/review", get(tags::review))
-        .route("/api/tags/find", get(tags::find))
-        .route("/api/search/messages", get(search::messages))
-        .route("/api/search/status", get(search::status))
-        .route("/api/tags/review/approve", post(tags::approve))
-        .route("/api/tags/suggestions/reject", post(tags::reject))
-        .route("/api/tags/rules/{id}/remove", post(tags::remove_rule))
-        .route("/api/tags/{id}/update", post(characters::update_tag))
-        .route(
-            "/api/attachments",
-            // A little over the limit, so the handler can answer with a
-            // message that names it.
-            post(images::upload).layer(axum::extract::DefaultBodyLimit::max(
-                images::MAX_ATTACHMENT_BYTES + (64 << 10),
-            )),
-        )
-        .route("/api/images/{hash}", get(images::original))
-        .route("/api/images/{hash}/{size}", get(images::thumb))
-        .route("/api/cleanup", get(cleanup::find))
-        .route("/api/cleanup/trash", post(cleanup::trash_many))
-        .route("/api/archive", get(archive::status))
-        .route("/api/archive/run", post(archive::run))
-        .route("/api/archive/restore", post(archive::restore))
-        .route("/api/jsonl/status", get(jsonl::status))
-        .route("/api/jsonl/start", post(jsonl::start))
-        .route(
-            "/api/admin/users",
-            get(admin::list_users).post(admin::create_user),
-        )
-        .route("/api/admin/users/{id}/update", post(admin::update_user))
-        .route("/api/admin/users/{id}/password", post(admin::set_password))
-        .route("/api/admin/storage", get(admin::storage))
-        .route(
-            "/api/admin/backups",
-            get(admin::backups).post(admin::backup_now),
-        )
-        .route("/api/admin/backups/settings", post(admin::set_retention))
-        .route("/api/admin/jobs", get(admin::jobs))
-        .route("/api/trash", get(trash::list))
-        .route("/api/trash/delete", post(trash::delete))
-        .route("/api/trash/restore", post(trash::restore))
-        .route("/api/trash/purge", post(trash::purge))
-        .route(
-            "/api/ext/{name}/state",
-            get(settings::get_ext).post(settings::set_ext),
-        )
+        .merge(admin::routes())
+        .merge(archive::routes())
+        .merge(auth::routes())
+        .merge(books::routes())
+        .merge(characters::routes())
+        .merge(chat_connection::routes())
+        .merge(chats::routes())
+        .merge(cleanup::routes())
+        .merge(connections::routes())
+        .merge(devices::routes())
+        .merge(events::routes())
+        .merge(export::routes())
+        .merge(generate::routes())
+        .merge(images::routes())
+        .merge(inbox::routes())
+        .merge(inspector::routes())
+        .merge(jsonl::routes())
+        .merge(net::routes())
+        .merge(safemode::routes())
+        .merge(scripts::routes())
+        .merge(search::routes())
+        .merge(settings::routes())
+        .merge(sources::routes())
+        .merge(summary::routes())
+        .merge(tags::routes())
+        .merge(tokens::routes())
+        .merge(trash::routes())
+        .merge(updates::routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::authenticate,
         ));
-    let inbox_api = Router::new()
-        .route(
-            "/api/inbox/add",
-            post(inbox::add).layer(axum::extract::DefaultBodyLimit::max(
-                characters::MAX_CARD_BYTES * 4 / 3 + 4096,
-            )),
-        )
-        .route("/api/inbox/items/{id}", get(inbox::item))
-        .route("/api/inbox/have", post(inbox::have))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            inbox::authenticate,
-        ));
+    let inbox_api = inbox::token_routes().layer(middleware::from_fn_with_state(
+        state.clone(),
+        inbox::authenticate,
+    ));
     Router::new()
         .route("/api/health", get(health))
         .merge(api)
