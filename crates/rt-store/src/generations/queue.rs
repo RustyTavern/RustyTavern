@@ -16,6 +16,10 @@ use crate::error::{Result, StoreError};
 use crate::lore_uses::{self, LoreUse};
 use crate::migrate::now_secs;
 
+/// The request key holding the swipe that was shown when a new one was
+/// queued.
+pub(super) const SHOWN_SWIPE: &str = "shown_swipe";
+
 pub struct Enqueue {
     pub chat_id: i64,
     pub kind: GenKind,
@@ -68,6 +72,7 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
             busy.id
         )));
     }
+    let mut request = e.request.clone();
     let (message_id, swipe, prefix) = match e.kind {
         GenKind::New => {
             let (character, name): (i64, String) = conn
@@ -154,6 +159,10 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
                 // An earlier reply may be in the chat summary's range.
                 crate::memory::mark_stale(conn, user_id, e.chat_id, &[id])?;
                 message_changed(conn, user_id, e.chat_id, id)?;
+                // Where to go back to if the job ends without any text.
+                if let Some(r) = request.as_object_mut() {
+                    r.insert(SHOWN_SWIPE.into(), json!(m.active_swipe));
+                }
                 (Some(id), Some(index), String::new())
             } else {
                 let prefix = active_text(conn, id, m.active_swipe)?;
@@ -182,7 +191,7 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
             e.kind.as_str(),
             e.priority,
             position,
-            e.request.to_string(),
+            request.to_string(),
             prefix,
             now_secs()
         ],

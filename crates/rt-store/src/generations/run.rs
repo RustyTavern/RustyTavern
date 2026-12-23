@@ -3,8 +3,9 @@
 //! What a running job writes: its text as it streams, and how it ended.
 
 use rusqlite::{Connection, params};
-use serde_json::json;
+use serde_json::{Value, json};
 
+use super::queue::SHOWN_SWIPE;
 use super::summary::{Draft, auto_save, catch_up_from, next_chunk, reopen_chunk, save_auto_draft};
 use super::{
     AutoFinish, GenKind, GenView, emit, load, message_changed, set_message_status, write_text,
@@ -135,12 +136,18 @@ pub fn finish(
                 )?;
                 lore_uses::remove_swipe(conn, m, s)?;
                 crate::message_versions::remove_swipe(conn, m, s)?;
-                // The empty swipe was the last one, so the previous is now.
+                // Back to the swipe shown before this one. Jobs queued by an
+                // older version did not record it: use the last swipe left.
+                let shown = g
+                    .request
+                    .get(SHOWN_SWIPE)
+                    .and_then(Value::as_i64)
+                    .filter(|i| (0..s).contains(i))
+                    .unwrap_or((s - 1).max(0));
                 conn.execute(
-                    "UPDATE messages SET active_swipe = max(?2 - 1, 0), status = 'complete',
-                        rev = rev + 1
+                    "UPDATE messages SET active_swipe = ?2, status = 'complete', rev = rev + 1
                      WHERE id = ?1",
-                    params![m, s],
+                    params![m, shown],
                 )?;
                 message_changed(conn, g.user_id, g.chat_id, m)?;
             }
