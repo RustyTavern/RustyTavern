@@ -545,7 +545,8 @@ user_rev: number,
  */
 allowed: boolean, 
 /**
- * Where it was downloaded from; `None` for one installed from files.
+ * Where it was downloaded from, for admins; `None` for one installed
+ * from files.
  */
 source: ExtensionSource | null, };
 
