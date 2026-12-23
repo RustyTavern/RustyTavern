@@ -116,6 +116,7 @@ export const extensions = {
   permission: {
     uiPanel: 'Add panels, opened from the chat menu',
     uiMessageAction: 'Add buttons to messages',
+    uiMessageRenderer: 'Show things under messages',
     uiSlashCommand: 'Add slash commands',
     storage: 'Store its own data on this server',
     chatRead: 'Read the chat you have open',

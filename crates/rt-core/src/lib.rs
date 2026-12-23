@@ -15,6 +15,7 @@ pub mod knowledge;
 pub mod net;
 pub mod png;
 pub mod preset;
+pub mod preset_tools;
 pub mod retention;
 pub mod settings;
 pub mod tag_adapter;

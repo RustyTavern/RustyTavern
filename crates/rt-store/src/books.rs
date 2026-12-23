@@ -619,7 +619,7 @@ fn emit_preset(conn: &Connection, user_id: i64, p: &PresetView, op: &str) -> Res
 }
 
 /// A new generation preset. With `copy_from`, it starts with that preset's
-/// settings.
+/// settings, and with its entries when it is one of RustyTavern's own.
 pub fn create_preset(
     conn: &Connection,
     user_id: i64,
@@ -647,6 +647,13 @@ pub fn create_preset(
                 format!("preset:{id}"),
                 now_secs()
             ],
+        )?;
+        conn.execute(
+            "UPDATE presets SET (data, layout) =
+                 (SELECT data, layout FROM presets WHERE id = ?1)
+             WHERE id = ?2
+               AND (SELECT kind FROM presets WHERE id = ?1) = 'generation'",
+            params![src, id],
         )?;
     }
     let p = preset(conn, user_id, id)?;
@@ -839,6 +846,76 @@ pub fn import_preset(
     let p = preset(conn, user_id, conn.last_insert_rowid())?;
     emit_preset(conn, user_id, &p, "created")?;
     Ok(p)
+}
+
+/// Marks a file that holds one of RustyTavern's own presets, and has what
+/// the document itself does not: the preset's settings.
+pub const OWN_FIELD: &str = "rustytavern_preset";
+
+/// Settings of a preset that mean the same on another server. Others, such
+/// as lorebooks, are ids there.
+fn portable(key: &str) -> bool {
+    key.starts_with("sampler.")
+        || matches!(
+            key,
+            "samplers"
+                | "max_tokens"
+                | "context_length"
+                | "finish_sentences"
+                | "finish_sentences_tokens"
+                | "lore_scan_depth"
+                | "lore_budget"
+        )
+}
+
+/// One of RustyTavern's own presets as a file: its document (the tool
+/// entries, PRM-16) and its settings.
+pub fn export_own_preset(conn: &Connection, user_id: i64, p: &PresetView) -> Result<Value> {
+    let mut doc = p.data.as_object().cloned().unwrap_or_default();
+    let values: Map<String, Value> =
+        crate::settings::scope(conn, user_id, rt_core::settings::Scope::Preset(p.id))?
+            .into_iter()
+            .filter(|(k, e)| portable(k) && !e.value.is_null())
+            .map(|(k, e)| (k, e.value))
+            .collect();
+    doc.insert(
+        OWN_FIELD.into(),
+        json!({ "version": 1, "settings": values }),
+    );
+    Ok(Value::Object(doc))
+}
+
+/// A file made by [`export_own_preset`] as a new preset. Of the document
+/// only the entries and their order are taken.
+pub fn import_own_preset(
+    conn: &Connection,
+    user_id: i64,
+    name: &str,
+    section: &str,
+    file: &Value,
+) -> Result<PresetView> {
+    let made = create_preset(conn, user_id, name, None)?;
+    let data: Map<String, Value> = ["prompts", "prompt_order"]
+        .into_iter()
+        .filter_map(|k| Some((k.to_string(), file.get(k).filter(|v| v.is_array())?.clone())))
+        .collect();
+    conn.execute(
+        "UPDATE presets SET data = ?2, section = ?3 WHERE id = ?1",
+        params![made.id, Value::Object(data).to_string(), section.trim()],
+    )?;
+    let values = file.get(OWN_FIELD).and_then(|o| o.get("settings"));
+    for (k, v) in values.and_then(Value::as_object).into_iter().flatten() {
+        let fits = if k == "samplers" {
+            v.is_object()
+        } else {
+            v.is_number() || v.is_boolean()
+        };
+        if portable(k) && fits {
+            let scope = rt_core::settings::Scope::Preset(made.id);
+            crate::settings::set_latest(conn, user_id, scope, k, v)?;
+        }
+    }
+    preset(conn, user_id, made.id)
 }
 
 /// SillyTavern text-completion preset fields and the settings they become

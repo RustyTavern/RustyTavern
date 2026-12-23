@@ -876,7 +876,12 @@ regex_skipped?: Array<RegexSkipped>,
  * What the speaker's group setting kept out. Absent when they know
  * the whole chat.
  */
-left_out?: LeftOut, };
+left_out?: LeftOut, 
+/**
+ * The tool calls the preset starts the reply with. Only in a preview:
+ * a sent request has them with their results.
+ */
+first_calls?: Array<FirstCall>, };
 
 export type LeftOut = { 
 /**
@@ -892,6 +897,12 @@ messages: number,
  * know.
  */
 summary: boolean, };
+
+export type FirstCall = { 
+/**
+ * The name of the preset's entry.
+ */
+label: string, tool: string, arguments: Record<string, unknown>, };
 
 export type LoreWhy = "keyword" | "constant" | "recursion";
 

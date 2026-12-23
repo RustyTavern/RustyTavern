@@ -10,10 +10,11 @@ use serde::Deserialize;
 
 /// The SDK this server runs extensions with. The same number is in
 /// `sdk/ui/package.json`.
-pub const SDK_VERSION: &str = "0.1.0";
+pub const SDK_VERSION: &str = "0.1.1";
 
 pub const UI_PANEL: &str = "ui:panel";
 pub const UI_MESSAGE_ACTION: &str = "ui:message-action";
+pub const UI_MESSAGE_RENDERER: &str = "ui:message-renderer";
 pub const UI_SLASH_COMMAND: &str = "ui:slash-command";
 /// Its own storage (docs/extension-storage.md).
 pub const STORAGE: &str = "storage";
@@ -25,9 +26,10 @@ pub const CHAT_WRITE: &str = "chat:write";
 pub const GENERATE: &str = "generate";
 
 /// Every permission a sandboxed extension can ask for.
-pub const PERMISSIONS: [&str; 7] = [
+pub const PERMISSIONS: [&str; 8] = [
     UI_PANEL,
     UI_MESSAGE_ACTION,
+    UI_MESSAGE_RENDERER,
     UI_SLASH_COMMAND,
     STORAGE,
     CHAT_READ,

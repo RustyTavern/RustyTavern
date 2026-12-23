@@ -6,6 +6,7 @@ const TEXT = {
   full: 'extensions.permission.full',
   'ui:panel': 'extensions.permission.uiPanel',
   'ui:message-action': 'extensions.permission.uiMessageAction',
+  'ui:message-renderer': 'extensions.permission.uiMessageRenderer',
   'ui:slash-command': 'extensions.permission.uiSlashCommand',
   storage: 'extensions.permission.storage',
   'chat:read': 'extensions.permission.chatRead',
@@ -17,3 +18,6 @@ const TEXT = {
 export function permissionText(name: string): string {
   return Object.hasOwn(TEXT, name) ? t(TEXT[name as keyof typeof TEXT]) : t('extensions.permission.unknown', { name });
 }
+
+/** Every permission this page has a text for. */
+export const KNOWN = Object.keys(TEXT);

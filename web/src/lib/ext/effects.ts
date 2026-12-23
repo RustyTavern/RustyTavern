@@ -13,7 +13,7 @@ export interface Effects {
 }
 
 /** Sandboxed extensions have no network, so none of these contacts a server. */
-const HARMLESS = ['ui:panel', 'ui:message-action', 'ui:slash-command', 'storage', 'chat:read'];
+const HARMLESS = ['ui:panel', 'ui:message-action', 'ui:message-renderer', 'ui:slash-command', 'storage', 'chat:read'];
 
 export function effects(needs: readonly string[]): Effects {
   const e: Effects = { servers: 'no', money: 'no', chats: 'no' };
