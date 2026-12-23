@@ -17,6 +17,7 @@ pub mod chats;
 pub mod cleanup;
 pub mod connections;
 pub mod conversation;
+pub mod copy;
 pub mod devices;
 pub mod documents;
 pub mod embeddings;

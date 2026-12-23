@@ -91,7 +91,7 @@ pub struct Place {
     pub collection_ids: Vec<i64>,
 }
 
-fn clean_name(name: &str) -> Result<&str> {
+pub(crate) fn clean_name(name: &str) -> Result<&str> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > MAX_NAME {
         return Err(StoreError::Invalid(format!(
