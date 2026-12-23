@@ -43,6 +43,7 @@ fn message() -> MessageView {
         sibling_index: 0,
         lore_count: Some(1),
         version_count: Some(2),
+        trashed: false,
     }
 }
 
@@ -68,6 +69,42 @@ fn lore_use_parses() {
     let m: api::Message = round_trip(&message());
     assert_eq!(m.lore_count, Some(1));
     assert_eq!(m.version_count, Some(2));
+}
+
+#[test]
+fn history_and_search_pages_parse() {
+    use rt_store::conversation::HistoryPage;
+    use rt_store::search::{Hit, SearchPage};
+    let mut trashed = message();
+    trashed.trashed = true;
+    let page: api::HistoryPage = round_trip(&HistoryPage {
+        messages: vec![message(), trashed],
+        prev: Some(7),
+        next: None,
+        rev: 9,
+    });
+    assert!(!page.messages[0].trashed);
+    assert!(page.messages[1].trashed);
+    assert_eq!((page.prev, page.next, page.rev), (Some(7), None, 9));
+
+    let found: api::SearchPage = round_trip(&SearchPage {
+        results: vec![Hit {
+            chat_id: 1,
+            chat_title: "t".into(),
+            message_id: 7,
+            swipe_index: 0,
+            active: true,
+            author_kind: "user".into(),
+            author_name: "Ava".into(),
+            created_at: 100,
+            snippet: "hello".into(),
+            trashed: false,
+            score: None,
+        }],
+        next_offset: Some(30),
+    });
+    assert_eq!(found.results[0].message_id, 7);
+    assert_eq!(found.next_offset, Some(30));
 }
 
 #[test]

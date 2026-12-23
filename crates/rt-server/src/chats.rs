@@ -37,6 +37,7 @@ pub fn routes() -> axum::Router<AppState> {
             routing::post(update_member),
         )
         .route("/api/chats/{id}/members/pin", routing::post(pin_member))
+        .route("/api/chats/{id}/history", routing::get(history))
         .route("/api/chats/{id}/tree", routing::get(tree))
         .route("/api/chats/{id}/rename", routing::post(rename))
         .route("/api/chats/{id}/duplicate", routing::post(duplicate))
@@ -184,6 +185,75 @@ pub async fn get(
         state
             .store
             .read(move |c| conv::chat(c, user.id, id, limit, p.before))
+            .await?,
+    ))
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Default, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryDir {
+    #[default]
+    Before,
+    After,
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct HistoryParams {
+    /// The page starts next to this message and leaves it out. Without it,
+    /// `before` starts at the end of the branch and `after` at its first
+    /// message.
+    pub from: Option<i64>,
+    /// `before` (the default) reads older messages, `after` newer ones.
+    #[serde(default)]
+    #[param(inline)]
+    pub dir: HistoryDir,
+    /// 1 to 200, 50 when left out.
+    pub limit: Option<usize>,
+    /// The last message of the branch to read. Without it, the branch shown.
+    pub head: Option<i64>,
+    /// Trashed messages of the branch too; they carry `trashed`.
+    #[serde(default)]
+    pub trashed: bool,
+}
+
+/// Read a page of a chat
+///
+/// Messages of one branch, oldest first in both directions. Changes
+/// nothing. `prev` and `next` are the `from` of the page before and after.
+/// When `rev` differs between two pages the chat changed in between: start
+/// again, or read what changed from the event log.
+#[utoipa::path(
+    get,
+    path = "/api/chats/{id}/history",
+    tag = "chats",
+    params(("id" = i64, Path, description = "The chat"), HistoryParams),
+    responses(
+        (status = 200, body = conv::HistoryPage),
+        (status = 400, description = "`from` is not on the branch, or `head` is not in the chat"),
+        (status = 404, description = "You have no such chat"),
+    )
+)]
+pub async fn history(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    Query(p): Query<HistoryParams>,
+) -> ApiResult<Json<conv::HistoryPage>> {
+    let q = conv::HistoryQuery {
+        from: p.from,
+        dir: match p.dir {
+            HistoryDir::Before => conv::Direction::Before,
+            HistoryDir::After => conv::Direction::After,
+        },
+        limit: p.limit.unwrap_or(50),
+        head: p.head,
+        trashed: p.trashed,
+    };
+    Ok(Json(
+        state
+            .store
+            .read(move |c| conv::page(c, user.id, id, &q))
             .await?,
     ))
 }

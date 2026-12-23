@@ -4,6 +4,7 @@
 
 use axum::Json;
 use axum::extract::{Query, State};
+use rt_store::search::SearchPage;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -19,15 +20,24 @@ pub fn routes() -> axum::Router<AppState> {
         .route("/api/search/status", routing::get(status))
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct Params {
+    /// Words match as prefixes, `"quoted text"` as a phrase, `-word`
+    /// excludes. Chinese, Japanese and Korean words match anywhere in the
+    /// text, however short they are.
     pub q: String,
     pub chat_id: Option<i64>,
+    /// Only chats this character is or was a member of.
     pub character_id: Option<i64>,
+    /// 1 to 100, 30 when left out.
     pub limit: Option<usize>,
     pub offset: Option<usize>,
     /// `words` (the default) or `meaning`.
     pub mode: Option<String>,
+    /// Trashed messages too. Only for a search by words.
+    #[serde(default)]
+    pub trashed: bool,
 }
 
 /// The user setting that turns on search by meaning: the server then
@@ -41,50 +51,63 @@ const EMBED_CHARS: usize = 2000;
 const INDEX_BATCH: usize = 16;
 
 const MAX_LIMIT: usize = 100;
+/// Far past any library, and small enough to add a page to.
+const MAX_OFFSET: usize = 1 << 30;
 
-/// `GET /api/search/messages?q=&chat_id=&character_id=&limit=&offset=`:
-/// messages whose text matches, best first, with a snippet around the
-/// match: `{results: [{chat_id, chat_title, message_id, swipe_index,
-/// active, author_kind, author_name, created_at, snippet}], next_offset}`.
-/// Words match as prefixes, `"quoted text"` as a phrase, `-word` excludes.
-/// Every swipe is searched; `active` says whether it is the one shown.
+/// Search message text
+///
+/// Messages whose text matches, best first, with a snippet around the
+/// match. A search with only Chinese, Japanese or Korean words has no
+/// ranking and lists the newest first. Every swipe is searched; `active`
+/// says whether it is the one shown.
+#[utoipa::path(
+    get,
+    path = "/api/search/messages",
+    tag = "search",
+    params(Params),
+    responses(
+        (status = 200, body = SearchPage),
+        (status = 400, description = "Nothing to search for in `q`"),
+        (status = 503, description = "The model for a search by meaning is not available"),
+    )
+)]
 pub async fn messages(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
     Query(p): Query<Params>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<SearchPage>> {
     if p.mode.as_deref() == Some("meaning") {
         return by_meaning(&state, user.id, p).await;
     }
-    let Some(query) = rt_store::search::fts_query(&p.q) else {
+    let Some(query) = rt_store::search::parse(&p.q) else {
         return Err(ApiError::bad_request(
             "Type at least one word to search for (words starting with - only leave things out).",
         ));
     };
-    let terms = rt_store::search::terms(&p.q);
     let limit = p.limit.unwrap_or(30).clamp(1, MAX_LIMIT);
-    let offset = p.offset.unwrap_or(0);
+    let offset = p.offset.unwrap_or(0).min(MAX_OFFSET);
     let filter = rt_store::search::Filter {
         chat_id: p.chat_id,
         character_id: p.character_id,
+        trashed: p.trashed,
         // One extra row says whether there is a next page.
         limit: limit + 1,
         offset,
     };
     let uid = user.id;
-    let mut hits = state
+    let mut results = state
         .store
-        .read(move |c| rt_store::search::messages(c, uid, &query, &terms, &filter))
+        .read(move |c| rt_store::search::messages(c, uid, &query, &filter))
         .await?;
-    let more = hits.len() > limit;
-    hits.truncate(limit);
-    Ok(Json(json!({
-        "results": hits,
-        "next_offset": more.then_some(offset + limit),
-    })))
+    let more = results.len() > limit;
+    results.truncate(limit);
+    Ok(Json(SearchPage {
+        results,
+        next_offset: more.then_some(offset + limit),
+    }))
 }
 
-async fn by_meaning(state: &AppState, uid: i64, p: Params) -> ApiResult<Json<Value>> {
+async fn by_meaning(state: &AppState, uid: i64, p: Params) -> ApiResult<Json<SearchPage>> {
     let text = p.q.trim().to_string();
     if text.is_empty() {
         return Err(ApiError::bad_request("Type what you are looking for."));
@@ -134,7 +157,7 @@ async fn by_meaning(state: &AppState, uid: i64, p: Params) -> ApiResult<Json<Val
         })
         .await?;
     let limit = p.limit.unwrap_or(30).clamp(1, MAX_LIMIT);
-    let offset = p.offset.unwrap_or(0);
+    let offset = p.offset.unwrap_or(0).min(MAX_OFFSET);
     let mut scored: Vec<(f32, i64)> = tokio::task::spawn_blocking(move || {
         rows.iter()
             .map(|(sid, v)| {
@@ -155,20 +178,19 @@ async fn by_meaning(state: &AppState, uid: i64, p: Params) -> ApiResult<Json<Val
         .store
         .read(move |c| rt_store::search::hits_by_id(c, uid, &ids, &terms))
         .await?;
-    let results: Vec<Value> = hits
+    let results = hits
         .into_iter()
         .zip(page.iter())
         .filter_map(|(h, s)| Some((h?, s)))
-        .map(|(h, (score, _))| {
-            let mut v = serde_json::to_value(h).unwrap_or_default();
-            v["score"] = json!((*score * 100.0).round() / 100.0);
-            v
+        .map(|(mut h, (score, _))| {
+            h.score = Some((f64::from(*score) * 100.0).round() / 100.0);
+            h
         })
         .collect();
-    Ok(Json(json!({
-        "results": results,
-        "next_offset": more.then_some(offset + limit),
-    })))
+    Ok(Json(SearchPage {
+        results,
+        next_offset: more.then_some(offset + limit),
+    }))
 }
 
 /// `GET /api/search/status`: whether search by meaning is on for you and

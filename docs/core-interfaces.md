@@ -146,8 +146,12 @@ pub trait Tools: Send + Sync + 'static {
 `GET /api/chats/{id}/history?from=<message id>&dir=before|after&limit=<1..200>&head=<message id>&trashed=<bool>` returns `{ messages, next, prev, rev }`.
 
 - Without `head` it reads the shown branch. `from` is left out of the page, so pages never overlap.
+- Messages are oldest first in both directions. `prev` is the `from` for older messages (`dir=before`) and `next` the one for newer messages (`dir=after`); each is null when there are none.
+- A `from` that was trashed since still works. One that is not on the branch is a 400.
 - `rev` is the chat's revision. If it changed between two pages, the caller starts again or reads the event log.
-- `rt-store` does it with `conversation::page`, which walks from `from` and never loads the whole chat. Extensions and `st-compat` read chats only this way.
+- `rt-store` does it with `conversation::page`, which walks only the ids of the branch and loads one page of messages. Extensions and `st-compat` read chats only this way.
+- `GET /api/search/messages` finds messages. Words come from the full-text index; Chinese, Japanese and Korean words of any length are looked for in the text itself.
+- Both are described in `GET /api/openapi.json`.
 
 ## 7. The message row (#10, #187, #192, then #122, #126)
 

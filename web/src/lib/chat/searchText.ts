@@ -14,7 +14,10 @@ export function highlightTerms(q: string): string[] {
   return out.filter((t) => t.length > 0);
 }
 
-/** Splits text into plain and matched pieces; words match as prefixes, case ignored. */
+/** Text the server finds anywhere, not only at the start of a word. */
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}]/u;
+
+/** Splits text into plain and matched pieces; words match as prefixes (anywhere in Chinese, Japanese and Korean), case ignored. */
 export function marks(text: string, terms: string[]): { text: string; hit: boolean }[] {
   if (!terms.length) return [{ text, hit: false }];
   const esc = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).sort((a, b) => b.length - a.length);
@@ -24,7 +27,7 @@ export function marks(text: string, terms: string[]): { text: string; hit: boole
   for (const m of text.matchAll(re)) {
     const i = m.index ?? 0;
     // Prefix match: only at the start of a word.
-    if (i > 0 && /[\p{L}\p{N}]/u.test(text[i - 1]!)) continue;
+    if (i > 0 && !CJK.test(m[0]) && /[\p{L}\p{N}]/u.test(text[i - 1]!)) continue;
     if (i > last) out.push({ text: text.slice(last, i), hit: false });
     out.push({ text: m[0], hit: true });
     last = i + m[0].length;

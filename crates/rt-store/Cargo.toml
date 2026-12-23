@@ -17,7 +17,12 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+utoipa = { workspace = true, optional = true }
 zstd.workspace = true
+
+[features]
+# Schemas for the API description (rt-server's `openapi.rs`).
+openapi = ["dep:utoipa"]
 
 [dev-dependencies]
 tempfile.workspace = true

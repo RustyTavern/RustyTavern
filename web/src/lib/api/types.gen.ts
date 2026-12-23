@@ -74,7 +74,46 @@ lore_count?: number,
  * Earlier versions of the active swipe kept by edits. Absent when it
  * was never edited.
  */
-version_count?: number, };
+version_count?: number, 
+/**
+ * In the trash. Absent for live messages.
+ */
+trashed?: boolean, };
+
+export type HistoryPage = { messages: Array<Message>, 
+/**
+ * Older messages exist: ask with `dir=before` and this `from`.
+ */
+prev: number | null, 
+/**
+ * Newer messages exist: ask with `dir=after` and this `from`.
+ */
+next: number | null, 
+/**
+ * The chat's revision. It differs between two pages when the chat
+ * changed in between.
+ */
+rev: number, };
+
+export type SearchHit = { chat_id: number, chat_title: string, message_id: number, swipe_index: number, 
+/**
+ * Whether this swipe is the one shown.
+ */
+active: boolean, author_kind: AuthorKind, author_name: string, created_at: number, snippet: string, 
+/**
+ * Whether the message is in the trash.
+ */
+trashed: boolean, 
+/**
+ * How close in meaning, 0 to 1. Only for a search by meaning.
+ */
+score?: number, };
+
+export type SearchPage = { results: Array<SearchHit>, 
+/**
+ * The `offset` of the next page. `null` when this is the last one.
+ */
+next_offset: number | null, };
 
 export type ChatView = { id: number, kind: ChatKind, group_id: number | null, title: string, rev: number, head_message_id: number | null, created_at: number, updated_at: number, members: Array<Member>, messages: Array<Message>, 
 /**

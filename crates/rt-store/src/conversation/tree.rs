@@ -164,6 +164,16 @@ pub(crate) fn walk_up(
     head: Option<i64>,
     mut visit: impl FnMut(i64) -> bool,
 ) -> Result<()> {
+    walk_up_all(conn, chat_id, head, |id, dead| dead || visit(id))
+}
+
+/// [`walk_up`] with trashed messages too: `visit(id, trashed)`.
+pub(super) fn walk_up_all(
+    conn: &Connection,
+    chat_id: i64,
+    head: Option<i64>,
+    mut visit: impl FnMut(i64, bool) -> bool,
+) -> Result<()> {
     let Some(head) = head else { return Ok(()) };
     let mut st = conn.prepare_cached(
         "WITH RECURSIVE up(id, parent_id, dead) AS (
@@ -177,8 +187,7 @@ pub(crate) fn walk_up(
     )?;
     let mut rows = st.query(params![head, chat_id])?;
     while let Some(r) = rows.next()? {
-        let dead: bool = r.get(1)?;
-        if !dead && !visit(r.get(0)?) {
+        if !visit(r.get(0)?, r.get(1)?) {
             break;
         }
     }
