@@ -673,6 +673,10 @@ impl Apply<'_> {
                 self.ids.insert((kind, s.meta.id), id);
             } else if known.is_none() {
                 let made = chat_shelves::create(self.conn, self.user_id, table, name)?;
+                self.conn.execute(
+                    &format!("UPDATE {} SET created_at = ?2 WHERE id = ?1", table.table()),
+                    params![made.id, s.meta.created_at],
+                )?;
                 self.note_as(kind, made.id, s.meta.id, &s.meta.uid, s.meta.rev)?;
                 self.conn.execute(
                     "UPDATE copied_records SET local_rev = 1 WHERE kind = ?1 AND local_id = ?2",
