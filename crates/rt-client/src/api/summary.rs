@@ -103,7 +103,8 @@ pub struct GenerateSummary {
     /// The summary revision this tab saw, 0 when there is none; stale is a
     /// 409.
     pub base_rev: i64,
-    /// The last message to cover; the newest message by default.
+    /// The last message to cover; by default the newest one that the
+    /// `summary_keep_recent` setting does not leave out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub to_message_id: Option<i64>,

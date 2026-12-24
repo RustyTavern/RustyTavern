@@ -234,6 +234,11 @@
         <span>{t('summary.hide')}</span>
       </label>
       <p class="muted small">{t('summary.hideHint')}</p>
+      <label class="field">
+        <span>{t('summary.keepRecent')}</span>
+        <input type="number" min="0" max="10000" value={sum.keepRecent} onchange={(e) => setting('summary_keep_recent', Math.max(0, Math.floor(Number(e.currentTarget.value) || 0)) || null)} />
+      </label>
+      <p class="muted small">{t('summary.keepRecentHint')}</p>
       <div class="field">
         <span>{t('summary.position')}</span>
         <Select
