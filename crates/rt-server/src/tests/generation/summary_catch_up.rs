@@ -493,4 +493,6 @@ async fn an_empty_later_chunk_keeps_the_finished_ones() {
     assert_eq!(jobs[1].draft, None);
     assert_eq!(jobs[0].draft, Some(gens::Draft::Open));
     assert_eq!(jobs[0].output, "The road began.");
+    let d = draft(&g).await;
+    assert!(d["error"].as_str().unwrap().contains("accept it"), "{d}");
 }
