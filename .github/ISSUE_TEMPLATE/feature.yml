@@ -14,6 +14,12 @@ body:
     attributes:
       label: How it could work
   - type: textarea
+    id: criteria
+    attributes:
+      label: Acceptance criteria
+      description: What must be true when this is done. Leave it empty if you are not sure.
+      placeholder: "- [ ] ..."
+  - type: textarea
     id: notes
     attributes:
       label: Anything else

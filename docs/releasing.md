@@ -4,7 +4,7 @@ A release takes two runs of the **Cut release** workflow. The first builds and t
 
 1. **Choose the branch.**
    - A planned release comes from its integration branch, `release/<version>`. If `main` has anything the branch does not, the run merges it in first (see [Merging main into a release branch](#merging-main-into-a-release-branch)).
-   - A patch release comes from `main`.
+   - A patch comes from `release/X.Y` as well, cut again from `main` after the old branch is deleted: 0.4.1 comes from `release/0.4`. It takes fixes only, because a feature would raise the minor version. Only the newest released version gets patches.
 2. **Build it.** Actions, **Cut release**, Run workflow. Leave "Use workflow from" on `main`, put the branch to release in the *branch* field and choose the mode `release`. It opens a draft pull request to `main`, titled `chore(release): X.Y.Z`. This is the release's pull request to `main`; do not open another one.
 3. **Planned release: list the issues it closes.** Add their `Closes #n` lines to the draft pull request.
 4. **The run stops** when every platform is built and tested. Its summary has its run ID. The files wait for up to 90 days.
@@ -31,7 +31,7 @@ The second run:
 |---|---|
 | `verify` | Reads the first run and stops unless every job in it ran and passed. A skipped job does not count. The first run must also have been started on `main`, from a commit on `main`; only a dry run may come from another branch. The files must still be there, and the pull request must still point at the tested commit. The list of jobs is in `scripts/release/check-run.mjs`. |
 | `approve` | Waits up to 30 days for the reviewer of the `release` environment. Rejecting it ends the run with nothing changed. Another release cannot run while it waits. |
-| `merge` | Merges the pull request into `main` through the merge queue. A merge commit keeps the tested commit and its SHA in `main`'s history. |
+| `merge` | Merges the pull request into `main`. A merge commit keeps the tested commit and its SHA in `main`'s history. |
 | `publish` | Tags that SHA, points `ghcr.io/rustytavern/rustytavern` `:vX.Y.Z` and `:latest` at the images from the first run, and creates a **draft** GitHub release with its archives and their SHA-256 files. |
 | `dockerhub` | Copies the image to `rustytavern/rustytavern` on Docker Hub, once that is set up. |
 

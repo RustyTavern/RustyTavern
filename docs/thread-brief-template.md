@@ -9,6 +9,6 @@ Issue #<n>. Follow CLAUDE.md and the issue-to-pr skill.
 Add a line only when it applies:
 
 - **Model:** `claude-sonnet-5-5` for routine work (tests, docs, small fixes, mechanical moves). Omit for storage, sync and generation work, which keeps the project default.
-- **Base:** "Base branch release/0.3-steering." when the issue belongs to a release branch (`CLAUDE.md`).
-- **Sequencing:** "Start after PR #<n> merges" when another open PR touches the same area.
+- **Base:** "Base branch release/0.4." only when it is not the open release branch `CLAUDE.md` names, for example a patch.
+- **Sequencing:** "Start after PR #<n> merges" when another open PR touches the same area or also adds a migration.
 - **Files to avoid:** paths another open PR is changing, to prevent conflicts.
