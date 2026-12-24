@@ -2,14 +2,14 @@ name: CI
 
 on:
   pull_request:
-  # The merge queue tests each PR on top of main and the PRs ahead of it
-  # before merging, so the required checks run here too.
+  # Only for as long as main's ruleset still has a merge queue. Without this
+  # its required checks would never report and nothing could merge.
   merge_group:
   push:
-    # release/<version>-<theme> branches collect a release's pull requests.
-    # Pull requests into them skip Windows and macOS; a push to one runs them
-    # without blocking, so a platform break shows early. The release/vX.Y.Z
-    # branches semantic-release makes start with a v and do not match.
+    # Work pull requests need not be up to date with release/X.Y, so two can
+    # each pass and still break it together. The run on the push shows that.
+    # The release/vX.Y.Z branches Cut release makes start with a v and do not
+    # match.
     branches: [main, "release/[0-9]*"]
 
 # A newer push replaces a pull request's run. Runs on main always finish:
@@ -54,27 +54,21 @@ jobs:
       - run: cargo fmt --manifest-path crates/rt-servo-host/Cargo.toml --check
       - name: Script tests
         run: node --test scripts/*.test.mjs scripts/release/*.test.mjs
+      # The title becomes the squash commit, so the commits in the branch are
+      # not checked: without force-pushes a bad message could not be fixed.
       # Here and not in a job of its own so that a required check enforces it
       # without a ruleset change. The title is read from the API, so re-running
       # this job after fixing it passes.
-      - name: Conventional commits and branch name
+      - name: Pull request title and branch name
         if: github.event_name == 'pull_request'
         env:
-          TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           NUMBER: ${{ github.event.pull_request.number }}
           BRANCH: ${{ github.head_ref }}
-          BASE: ${{ github.base_ref }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           node scripts/conventions.mjs branch "$BRANCH"
           node scripts/conventions.mjs title "$(gh api "repos/$REPO/pulls/$NUMBER" --jq .title)"
-          git fetch -q "https://x-access-token:${TOKEN}@github.com/${REPO}" \
-            "+refs/pull/${NUMBER}/head:refs/remotes/check/head" \
-            "+refs/heads/${BASE}:refs/remotes/check/base" \
-            "+refs/heads/main:refs/remotes/check/main"
-          node scripts/conventions.mjs commits "$HEAD_SHA" check/base check/main
 
   # The web client's type check and unit tests (formatting, sync, drafts).
   # Not a required check yet; see #356.
@@ -127,12 +121,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-  # Pull requests test on Linux only; the merge queue adds Windows (#499).
-  # macOS runs after the merge, on main: GitHub often has no macOS runner to
-  # give, and a job that never starts fails the queue run and takes a good
-  # pull request out (#490).
-  # On a push to a release/<version>-<theme> branch Windows and macOS run but
-  # never fail the run (continue-on-error).
+  # Linux and Windows test every pull request and every push. macOS does not:
+  # GitHub often has no macOS runner to give (#490). It runs in the release
+  # build (release.yml) and on the rare fix that goes straight to main.
+  # The release pull request (release/vX.Y.Z) skips it, because Cut release
+  # tests that same commit on macOS. The skip counts as passed here, so what
+  # guards a release is Cut release checking its own build run.
   # The three are separate jobs with the old matrix names because a job
   # skipped by its `if` reports success under its own name, which satisfies
   # the required check; a skipped matrix job would report as plain `test`
@@ -182,16 +176,13 @@ jobs:
 
   test-windows:
     name: test (windows-latest)
-    if: github.event_name != 'pull_request'
-    continue-on-error: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' }}
     runs-on: windows-latest
     env: *test-env
     steps: *test-steps
 
   test-macos:
     name: test (macos-latest)
-    if: github.event_name == 'push'
-    continue-on-error: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' }}
+    if: github.event_name == 'pull_request' && github.base_ref == 'main' && !startsWith(github.head_ref, 'release/v')
     runs-on: macos-latest
     env: *test-env
     steps: *test-steps
