@@ -59,3 +59,19 @@ test('the message box opens full screen with its text and closes again', { tag: 
   await expect(full).toBeHidden();
   await expect(box).toHaveValue(`${text} End.`);
 });
+
+test('the corner button clears the scrollbar of a card text box', { tag: '@phone' }, async ({ page }) => {
+  await env.api.post('/api/characters', { fields: { name: 'Longtext', description: text, first_mes: 'Halt.' } });
+  await page.goto(env.server.url);
+  await page.getByRole('button', { name: 'Characters', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Open Longtext' }).click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  const box = page.getByRole('textbox', { name: 'Description' });
+  await expect(box).toBeVisible();
+  const button = page.getByRole('button', { name: 'Open Description full screen' });
+  // The box scrolls, so a classic scrollbar (if the browser draws one) sits at its right edge.
+  const bar = await box.evaluate((el) => el.offsetWidth - el.clientWidth);
+  const b = (await box.boundingBox())!;
+  const r = (await button.boundingBox())!;
+  expect(r.x + r.width).toBeLessThanOrEqual(b.x + b.width - bar + 0.5);
+});
