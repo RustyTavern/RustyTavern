@@ -6,6 +6,7 @@
 //
 //   node scripts/release/check-run.mjs gate                the approval it will wait for
 //   node scripts/release/check-run.mjs jobs <run id>       the run and its jobs
+//   node scripts/release/check-run.mjs origin <run id>     the branch and commit it ran from
 //   node scripts/release/check-run.mjs pr <tag> <sha>      its pull request
 import { execFileSync } from "node:child_process";
 import { appendFileSync, realpathSync } from "node:fs";
@@ -51,6 +52,24 @@ export function runProblems(run, jobs) {
   return found;
 }
 
+/**
+ * Why a run's word cannot be trusted for a real release: another branch can
+ * hold a changed copy of the workflow that tests less. `compared` is GitHub's
+ * status for main against the run's commit.
+ *
+ * Both are needed. A merged branch leaves its commits in main's history, so the
+ * commit alone does not tell; and a tag can also be called `main`.
+ */
+export function originProblems(run, compared) {
+  if (run.head_branch !== "main") {
+    return [`Run ${run.id} was started from ${run.head_branch}, not main. Run Cut release again on main.`];
+  }
+  if (compared !== "ahead" && compared !== "identical") {
+    return [`Run ${run.id} used the workflow at ${run.head_sha}, which is not on main. Run Cut release again on main.`];
+  }
+  return [];
+}
+
 /** Why the `approve` job would not stop for anyone. `env` is undefined when there is no such environment. */
 export function gateProblems(env) {
   const rule = env?.protection_rules?.find((r) => r.type === "required_reviewers");
@@ -77,6 +96,9 @@ function main([command, ...args]) {
     const [id] = args;
     if (!/^\d+$/.test(id ?? "")) found = ["Give the ID of the Cut release run to publish: the number in its address."];
     else found = runProblems(api(`actions/runs/${id}`), api(`actions/runs/${id}/jobs?filter=latest&per_page=100`).jobs);
+  } else if (command === "origin") {
+    const run = api(`actions/runs/${args[0]}`);
+    found = originProblems(run, api(`compare/${run.head_sha}...main?per_page=1`).status);
   } else if (command === "pr") {
     const [tag, sha] = args;
     const owner = repo.split("/")[0];
@@ -85,7 +107,7 @@ function main([command, ...args]) {
     found = prProblems(pr, tag, sha);
     if (!found.length && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `pr=${pr.html_url}\n`);
   } else {
-    found = ["usage: check-run.mjs gate | jobs <run id> | pr <tag> <sha>"];
+    found = ["usage: check-run.mjs gate | jobs <run id> | origin <run id> | pr <tag> <sha>"];
   }
   for (const problem of found) console.log(`::error::${problem}`);
   if (found.length) process.exit(1);
