@@ -5,6 +5,7 @@
 import type { Attachment } from 'svelte/attachments';
 import { app } from '../app.svelte';
 import { closable } from './back.svelte';
+import { trapFocus } from './focusTrap';
 
 export type OutsideMode = 'smart' | 'always' | 'never';
 
@@ -36,10 +37,13 @@ export function closesOnOutside(mode: OutsideMode, root: Element): boolean {
  * `{@attach modal(close)}` on a modal's full-screen overlay: Esc and back close it,
  * and so does a click on the overlay itself when the setting allows. A press
  * that starts inside the dialog (a text selection drag) and ends outside never counts.
+ * It also moves focus into the dialog, keeps Tab inside and gives focus back
+ * to the opener on close (`fallback` when the opener is gone).
  */
-export function modal(close: () => void): Attachment<HTMLElement> {
+export function modal(close: () => void, fallback?: () => HTMLElement | null | undefined): Attachment<HTMLElement> {
   return (el) => {
     const stop = closable(close)(el);
+    const release = trapFocus(fallback)(el);
     let pressedOutside = false;
     const down = (e: PointerEvent) => {
       pressedOutside = e.target === el;
@@ -55,6 +59,7 @@ export function modal(close: () => void): Attachment<HTMLElement> {
       el.removeEventListener('pointerdown', down);
       el.removeEventListener('click', click);
       stop?.();
+      release?.();
     };
   };
 }

@@ -189,6 +189,25 @@ test('settings: covered messages can be shown to the model again', { tag: '@phon
   await expect(marked(page)).toHaveCount(0);
 });
 
+test('messages after the summary carry no marker when it ends before the loaded ones', { tag: '@phone' }, async ({ page }) => {
+  const title = 'long';
+  const id = await chatWithMessages(title);
+  const last = (await messages(id))[2].id;
+  await env.api.post(`/api/chats/${id}/summary`, { base_rev: 0, content: 'Short.', last_message_id: last });
+  // More than one page, so the summary's last message is not loaded.
+  for (let i = 0; i < 70; i++) await env.api.post(`/api/chats/${id}/messages`, { text: `filler ${i}` });
+  await env.api.post(`/api/chats/${id}/messages`, { text: `echo ${title}, again` });
+  await page.goto(env.server.url);
+  const chats = page.getByRole('button', { name: /^Chats/ });
+  if (await chats.isVisible()) await chats.click();
+  await page.locator('.list .row').first().click();
+  await expect(page.getByText(`echo ${title}, again`, { exact: true })).toBeVisible();
+  await openPanel(page);
+  await expect(panel(page).getByTestId('summary-reach')).toHaveText('Covers the earlier messages in this chat');
+  await panel(page).getByRole('button', { name: 'Close summary' }).click();
+  await expect(marked(page)).toHaveCount(0);
+});
+
 test('the panel fits the screen width', { tag: '@phone' }, async ({ page }) => {
   const title = 'fit';
   await chatWithMessages(title);

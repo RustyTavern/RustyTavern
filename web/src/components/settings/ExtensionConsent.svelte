@@ -4,7 +4,6 @@
   import type { Extension } from '../../lib/api/types';
   import { hostsOf, permissionText, readsContent } from '../../lib/ext/permissions';
   import { t } from '../../lib/i18n/index.svelte';
-  import { trapFocus } from '../../lib/ui/focusTrap';
   import { modal } from '../../lib/ui/modal.svelte';
   import ExtensionEffects from './ExtensionEffects.svelte';
 
@@ -22,7 +21,6 @@
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="ec-title" aria-describedby="ec-what" {@attach modal(onclose)}>
   <form
     class="dialog"
-    {@attach trapFocus()}
     onsubmit={(ev) => {
       ev.preventDefault();
       onagree();

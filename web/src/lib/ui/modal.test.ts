@@ -31,3 +31,24 @@ describe('click outside a modal', () => {
     expect(closesOnOutside('never', ro)).toBe(false);
   });
 });
+
+describe('modal focus', () => {
+  it('moves focus into the dialog and gives it back to the opener on close', async () => {
+    const { modal } = await import('./modal.svelte');
+    const opener = document.createElement('button');
+    document.body.append(opener);
+    opener.focus();
+    const overlay = document.createElement('div');
+    overlay.innerHTML = '<div><button id="a">A</button><button id="b">B</button></div>';
+    document.body.append(overlay);
+    const release = modal(() => {})(overlay) as () => void;
+    expect(document.activeElement?.id).toBe('a');
+    overlay.querySelector<HTMLElement>('#b')!.focus();
+    overlay.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    expect(document.activeElement?.id).toBe('a');
+    release();
+    expect(document.activeElement).toBe(opener);
+    overlay.remove();
+    opener.remove();
+  });
+});
