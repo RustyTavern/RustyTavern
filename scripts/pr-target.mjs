@@ -19,7 +19,7 @@ function main([base, head]) {
   console.error(
     [
       `Pull request from ${head} into main: only hotfix/... and release/v... branches go there.`,
-      "Change its base to the open release branch.",
+      "Change its base to the open release branch, then merge that branch in and push: the push clears this result.",
       "If it has to go straight to main, the owner has to agree first, and it needs a hotfix/... branch.",
     ].join("\n"),
   );
