@@ -31,8 +31,7 @@ export type Reach =
 
 /**
  * Where the summary ends on the messages loaded here. `hasMore` says older
- * messages exist that are not loaded: a summary that ends before the first
- * loaded one still covers everything shown.
+ * messages exist that are not loaded: the summary may end among those.
  */
 export function reach(path: readonly Pick<Message, 'id'>[], last: number, hasMore: boolean): Reach {
   const at = path.findIndex((m) => m.id === last);
@@ -42,15 +41,24 @@ export function reach(path: readonly Pick<Message, 'id'>[], last: number, hasMor
   return { kind: 'none' };
 }
 
-/** Whether the message at `index` is inside the summary's reach. */
-export function covers(path: readonly Pick<Message, 'id'>[], index: number, last: number, hasMore: boolean): boolean {
-  const r = reach(path, last, hasMore);
-  if (r.kind === 'none') return false;
-  if (r.kind === 'earlier') {
-    const at = path.findIndex((m) => m.id === last);
-    return at < 0 || index <= at;
-  }
-  return index < r.count;
+/**
+ * Whether the message at `index` is inside the summary's reach. When its last
+ * message is not loaded, it ends before every loaded one or is on another
+ * branch, so none of them are (#813).
+ */
+export function covers(path: readonly Pick<Message, 'id'>[], index: number, last: number): boolean {
+  return index <= path.findIndex((m) => m.id === last);
+}
+
+/**
+ * The last message a first summary written by hand covers: the newest one
+ * that is not among the `keep` to leave out. It has to cover something, so
+ * the oldest loaded message is the least; null when the newest will do.
+ */
+export function lastToCover(path: readonly Pick<Message, 'id' | 'hidden'>[], keep: number): number | null {
+  if (keep === 0) return null;
+  const visible = path.filter((m) => !m.hidden);
+  return visible[Math.max(0, visible.length - keep - 1)]?.id ?? null;
 }
 
 function ended(g: Generation): boolean {
@@ -67,6 +75,8 @@ export class SummaryState {
   versions = $state<SummaryVersion[]>([]);
   job = $state<Generation | null>(null);
   loaded = $state(false);
+  /** The job whose notice in the chat was dismissed. Here, so the notice stays gone when it is drawn again. */
+  dismissed = $state(0);
   /** The panel is showing. */
   open = $state(false);
   /** A hand save that lost to another tab's, with what that tab saved. */
@@ -83,6 +93,12 @@ export class SummaryState {
     return this.chat.settings.summary_hide?.value !== false;
   }
 
+  /** How many of the newest messages a summary leaves alone (#815). */
+  get keepRecent(): number {
+    const v = this.chat.settings.summary_keep_recent?.value;
+    return typeof v === 'number' && v > 0 ? Math.floor(v) : 0;
+  }
+
   get active(): boolean {
     return !!this.summary && !this.summary.cleared;
   }
@@ -90,8 +106,8 @@ export class SummaryState {
   /** Whether the message at `index` of the chat's path is in the summary. */
   covered(index: number): boolean {
     const s = this.summary;
-    if (!s || s.cleared || !this.hides) return false;
-    return covers(this.chat.messages, index, s.last_message_id, this.chat.hasMore);
+    if (!s || s.cleared || !this.hides || index < 0) return false;
+    return covers(this.chat.messages, index, s.last_message_id);
   }
 
   get reach(): Reach | null {
@@ -183,7 +199,7 @@ export class SummaryState {
    * here, or null when nothing was saved.
    */
   async save(content: string, seen: number, force = false): Promise<StoredSummary | null> {
-    const last = this.summary?.last_message_id ?? this.chat.head;
+    const last = this.summary?.last_message_id ?? lastToCover(this.chat.messages, this.keepRecent) ?? this.chat.head;
     if (last === null) return null;
     const base = force ? (this.conflict?.theirs.rev ?? this.summary?.rev ?? 0) : seen;
     const body: SaveSummary = { op_id: newOpId(), base_rev: base, content, last_message_id: last };

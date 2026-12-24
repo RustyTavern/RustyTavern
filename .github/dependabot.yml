@@ -1,4 +1,5 @@
 version: 2
+# No target-branch: updates go to main, like all work.
 updates:
   - package-ecosystem: cargo
     commit-message:

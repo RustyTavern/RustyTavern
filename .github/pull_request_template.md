@@ -12,4 +12,8 @@ Closes #
 
 ## How to test
 
-<!-- Commands you ran and their results (scripts/preflight output is enough for checks). Measured numbers when performance is involved. Say what needs a real phone, real model or the owner's library. -->
+<!-- Commands you ran and their results (scripts/preflight output is enough for checks). Measured numbers when performance is involved. -->
+
+## Not tested
+
+<!-- What nobody has run yet, and what needs a real phone, real model or the owner's library. -->

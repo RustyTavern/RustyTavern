@@ -1,48 +1,41 @@
 name: Cut release
 
-# Run by hand, always on main. A release takes two runs, with a stop between
-# them for the owner. Both use one commit.
+# Run by hand, always on main, with the release branch in the `branch` field.
+# One run makes the release and stops once, for the owner:
 #
-# First run, mode `release`:
-#   cut      semantic-release picks the version of `branch` from its commits;
-#            the version bump is committed on top of it, and a draft pull
-#            request to main opens
+#   cut      semantic-release picks the version of `branch` from its commits,
+#            and the version bump is committed on top of it. The commit goes to
+#            refs/cut/<run id>, which is not a branch
 #   build    that commit is built and tested on every platform (release.yml)
-#   ready    checks the files and prints this run's ID. It stops here
-#
-# Second run, mode `publish`, with the first run's ID:
-#   verify   every job of that run ran and passed, and the pull request still
-#            points at the tested commit
+#   ready    checks the files
 #   approve  waits until the reviewer of the `release` environment approves it
 #            on the run's page
-#   merge    the pull request merges into main, which keeps the commit's SHA
-#   publish  that SHA is tagged, and the first run's files become the draft
-#            release and the image tags. Nothing is built again
+#   publish  the release app tags that commit and publishes the same files.
+#            Nothing is built again
 #
-# If a job fails or gets no runner, re-run the failed jobs of that run. Both
-# steps are in this file because the release app trusts only this workflow.
+# main is not touched and does not have to be green: merge-up.yml brings the
+# tag to main afterwards. If a job fails or gets no runner, re-run the failed
+# jobs of the same run.
+#
+# The release app trusts this file and merge-up.yml, on main only.
 # See docs/releasing.md.
 
 on:
   workflow_dispatch:
     inputs:
       branch:
-        description: Branch to release, main or release/<version>
+        description: Branch to release, release/<major.minor>
         type: string
-        default: main
+        required: true
       mode:
-        description: release builds, tests and stops; publish finishes that run; dry-run opens and publishes nothing
+        description: release publishes after your approval; dry-run does the same but tags and publishes nothing; version-only prints the version and its notes
         type: choice
-        options: [release, publish, dry-run, version-only]
+        options: [release, dry-run, version-only]
         default: release
-      run_id:
-        description: Only for publish, the ID of the run to publish
-        type: string
-        default: ""
 
-# Dry runs never wait for a release or hold one up.
+# The other modes never wait for a release or hold one up.
 concurrency:
-  group: cut-release-${{ (inputs.mode == 'release' || inputs.mode == 'publish') && 'release' || github.run_id }}
+  group: cut-release-${{ inputs.mode == 'release' && 'release' || github.run_id }}
   cancel-in-progress: false
 
 permissions:
@@ -50,25 +43,35 @@ permissions:
 
 jobs:
   cut:
-    if: inputs.mode != 'publish'
     runs-on: ubuntu-latest
     permissions:
-      contents: write # the release/vX.Y.Z branch
-      id-token: write # to get the release app's token without a stored key
+      contents: write # refs/cut/<run id>
+      actions: read # the release environment's rules
+      pull-requests: read # who wrote what is in the release
     outputs:
       sha: ${{ steps.cut.outputs.sha }}
       tag: ${{ steps.cut.outputs.tag }}
     steps:
-      - name: Releases are cut from main's copy of this workflow
-        if: github.ref != 'refs/heads/main' && inputs.mode == 'release'
+      # Anyone with write access can start a workflow. A changed copy on another
+      # branch can drop this step, but gets no app token and no approval.
+      - name: Only the owner releases, from main's copy of this workflow
+        env:
+          STARTED_BY: ${{ github.actor }}
+          RUN_BY: ${{ github.triggering_actor }}
+          MODE: ${{ inputs.mode }}
+          APP: ${{ vars.RELEASE_APP_CLIENT_ID }}
         run: |
-          echo "::error::Run this workflow on main and name the branch to release in its branch field."
-          exit 1
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$STARTED_BY" == Rihoj && "$RUN_BY" == Rihoj ]] || fail "Only Rihoj can start or re-run this."
+          if [[ "$MODE" == release ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main ]] || fail "Run this workflow on main and name the branch to release in its branch field."
+            [[ -n "$APP" ]] || fail "Only the release app can tag. Set it up as docs/releasing.md says."
+          fi
       # actions/checkout cannot fetch SHA-256 repositories yet
       # (actions/checkout#1843), and this repository uses SHA-256.
       # The whole history and the tags are needed to find the last release.
-      # The branch gets a folder of its own, so the release tools that run
-      # with the app's token are always this workflow's own version.
+      # The branch gets a folder of its own, so the release tools are always
+      # this workflow's own version.
       - name: Checkout
         shell: bash
         env:
@@ -86,32 +89,38 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: scripts/release/package-lock.json
-      # No install scripts: this job can ask for the app's token.
+      # GitHub creates a missing environment by itself, with no reviewer, and
+      # `approve` would then pass without asking anyone.
+      - name: The release environment asks for approval
+        if: inputs.mode != 'version-only'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/check-gate.mjs
       - run: npm --prefix scripts/release ci --ignore-scripts
-      # Optional: with it the pull request opens here and merges in `publish`.
-      # The app has no private key; it trusts this workflow file on main.
-      - name: Release app token
-        id: app
-        # A dry run on main asks too, so the setup can be checked without releasing.
-        if: vars.RELEASE_APP_CLIENT_ID != '' && github.ref == 'refs/heads/main'
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
-        with:
-          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          permission-contents: write
-          permission-pull-requests: write
-      - name: Version, changelog and pull request
+      - name: Version and changelog
         id: cut
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TOKEN: ${{ steps.app.outputs.token }}
           BRANCH: ${{ inputs.branch }}
           MODE: ${{ inputs.mode }}
+          NOTES: ${{ runner.temp }}/notes.md
           GIT_AUTHOR_NAME: github-actions[bot]
           GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
           GIT_COMMITTER_NAME: github-actions[bot]
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
         run: node scripts/release/cut.mjs "$RUNNER_TEMP/tree" "$BRANCH" "$MODE"
+      - name: What to look at before approving
+        if: steps.cut.outputs.sha != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/review.mjs "$RUNNER_TEMP/tree"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.cut.outputs.sha != ''
+        with:
+          name: notes
+          path: ${{ runner.temp }}/notes.md
+          overwrite: true
+          if-no-files-found: error
 
   build:
     needs: cut
@@ -125,8 +134,6 @@ jobs:
       tag: ${{ needs.cut.outputs.tag }}
       push: ${{ inputs.mode == 'release' }}
 
-  # The last job of the first run. It stops here until the owner starts the
-  # second one.
   ready:
     needs: [cut, build]
     runs-on: ubuntu-latest
@@ -147,196 +154,75 @@ jobs:
             [[ -f "rustytavern-$TAG-$target" ]] || { echo "::error::No archive for $target"; exit 1; }
           done
           {
-            echo "## $TAG is commit $SHA"
+            echo "## $TAG is built and tested, from commit $SHA"
             echo '```'
             cat ./*.sha256
             echo '```'
+            echo "The archives are under Artifacts, to try before approving."
           } >> "$GITHUB_STEP_SUMMARY"
-      # What the second run needs to know: outputs do not cross runs.
-      - name: Write down what was built
-        env:
-          MODE: ${{ inputs.mode }}
-        run: |
-          jq -n --arg sha "$SHA" --arg tag "$TAG" --arg mode "$MODE" '{sha: $sha, tag: $tag, mode: $mode}' > release.json
-          next="To publish"
-          [[ "$MODE" == release ]] || next="To try the second step, which publishes nothing after a dry run"
-          echo "Every platform is built and tested. $next, run **Cut release** with mode \`publish\` and run ID \`$GITHUB_RUN_ID\`." >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-info
-          path: release.json
-          overwrite: true
 
-  verify:
-    if: inputs.mode == 'publish'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-    env:
-      GH_TOKEN: ${{ github.token }}
-      RUN_ID: ${{ inputs.run_id }}
-    outputs:
-      sha: ${{ steps.info.outputs.sha }}
-      tag: ${{ steps.info.outputs.tag }}
-      mode: ${{ steps.info.outputs.mode }}
-      pr: ${{ steps.pr.outputs.pr }}
-    steps:
-      # actions/checkout cannot fetch SHA-256 repositories yet
-      # (actions/checkout#1843), and this repository uses SHA-256.
-      - name: Checkout
-        shell: bash
-        env:
-          TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          git init -q --object-format=sha256 .
-          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "$GITHUB_SHA"
-          git checkout -q FETCH_HEAD
-      # GitHub creates a missing environment by itself, with no reviewer, and
-      # `approve` would then pass without asking anyone.
-      - name: The release environment asks for approval
-        run: node scripts/release/check-run.mjs gate
-      - name: Every job of that run ran and passed
-        run: node scripts/release/check-run.mjs jobs "$RUN_ID"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-info
-          path: info
-          run-id: ${{ inputs.run_id }}
-          github-token: ${{ github.token }}
-      - name: What it built
-        id: info
-        run: |
-          jq -r '"sha=\(.sha)", "tag=\(.tag)", "mode=\(.mode)"' info/release.json | tee -a "$GITHUB_OUTPUT"
-      - name: Releases are published from main's copy of this workflow
-        if: github.ref != 'refs/heads/main' && steps.info.outputs.mode == 'release'
-        run: |
-          echo "::error::Run this workflow on main."
-          exit 1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          path: dist
-          pattern: rustytavern-*
-          merge-multiple: true
-          run-id: ${{ inputs.run_id }}
-          github-token: ${{ github.token }}
-      - name: Its files are still there
-        working-directory: dist
-        run: sha256sum -c ./*.sha256
-      - name: The pull request still points at the tested commit
-        id: pr
-        if: steps.info.outputs.mode == 'release'
-        env:
-          SHA: ${{ steps.info.outputs.sha }}
-          TAG: ${{ steps.info.outputs.tag }}
-        run: node scripts/release/check-run.mjs pr "$TAG" "$SHA"
-      - name: A dry run is never published
-        if: steps.info.outputs.mode != 'release'
-        run: echo "Run $RUN_ID was a dry run and passed every check. Nothing is merged, tagged or published, also after an approval." >> "$GITHUB_STEP_SUMMARY"
-
-  # The gate. It runs after a dry run too, so it can be tried without a
-  # release. It is a job of its own because naming an environment changes the
-  # identity a job shows to other services, and the release app has to
-  # recognize `merge`.
+  # The gate. It runs in a dry run too, so it can be tried without a release.
+  # It is a job of its own because naming an environment changes the identity a
+  # job shows to other services, and the release app has to recognize `publish`.
   approve:
-    needs: verify
+    needs: ready
     runs-on: ubuntu-latest
     environment: release
     permissions: {}
     steps:
       - run: echo "Approved."
 
-  merge:
-    needs: [verify, approve]
-    if: needs.verify.outputs.mode == 'release'
+  publish:
+    needs: [cut, approve]
     runs-on: ubuntu-latest
     permissions:
+      contents: read
+      packages: write # the image tags
       id-token: write # the release app's token
     env:
-      PR: ${{ needs.verify.outputs.pr }}
-      SHA: ${{ needs.verify.outputs.sha }}
-    steps:
-      - name: Release app token
-        id: app
-        if: vars.RELEASE_APP_CLIENT_ID != ''
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
-        with:
-          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          permission-contents: write
-          permission-pull-requests: write
-      - name: Without the app, merge by hand
-        if: vars.RELEASE_APP_CLIENT_ID == ''
-        run: echo "::notice::Mark $PR ready and merge it now, with a merge commit. The next job waits for it."
-      - name: Merge the release pull request
-        if: vars.RELEASE_APP_CLIENT_ID != ''
-        env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-        run: |
-          read -r state mergeable < <(gh pr view "$PR" --json state,mergeable --jq '"\(.state) \(.mergeable)"')
-          [[ "$state" != MERGED ]] || exit 0
-          [[ "$mergeable" != CONFLICTING ]] || { echo "::error::$PR conflicts with main. Merge main into the release branch and run Cut release again."; exit 1; }
-          gh pr ready "$PR"
-          # Refused if the branch moved since `verify`.
-          gh pr merge "$PR" --auto --merge --match-head-commit "$SHA"
-
-  publish:
-    needs: [verify, merge]
-    runs-on: ubuntu-latest
-    timeout-minutes: 150
-    permissions:
-      actions: read # the first run's files
-      contents: write # the tag and the draft release
-      packages: write # the image tags
-      pull-requests: read
-    env:
-      GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      SHA: ${{ needs.verify.outputs.sha }}
-      TAG: ${{ needs.verify.outputs.tag }}
+      SHA: ${{ needs.cut.outputs.sha }}
+      TAG: ${{ needs.cut.outputs.tag }}
     steps:
+      # Checked again, because failed jobs can be re-run by someone else.
+      - name: Only the owner releases
+        env:
+          RUN_BY: ${{ github.triggering_actor }}
+        run: |
+          [[ "$RUN_BY" == Rihoj ]] || { echo "::error::Only Rihoj can start or re-run this."; exit 1; }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           pattern: rustytavern-*
           merge-multiple: true
-          run-id: ${{ inputs.run_id }}
-          github-token: ${{ github.token }}
       - name: Check the archives
         working-directory: dist
         run: sha256sum -c ./*.sha256
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: /tmp/digests
-          pattern: digests-*
-          merge-multiple: true
-          run-id: ${{ inputs.run_id }}
-          github-token: ${{ github.token }}
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+          name: notes
+          path: notes
+      # The app has no private key: it trusts this workflow file on main. Only
+      # the app may create v* tags. A dry run on main asks for the token too, so
+      # the setup can be tried without releasing.
+      - name: Release app token
+        id: app
+        if: vars.RELEASE_APP_CLIENT_ID != '' && github.ref == 'refs/heads/main'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - name: Wait until the commit is on main
-        env:
-          PR: ${{ needs.verify.outputs.pr }}
-        run: |
-          for _ in $(seq 240); do
-            case "$(gh api "repos/$GH_REPO/compare/$SHA...main" --jq .status || true)" in
-              ahead|identical) exit 0 ;;
-            esac
-            if [[ "$(gh pr view "$PR" --json state --jq .state || true)" == CLOSED ]]; then
-              echo "::error::$PR was closed without merging. Nothing was tagged."
-              exit 1
-            fi
-            sleep 30
-          done
-          echo "::error::$SHA is not on main after two hours. Nothing was tagged. Merge the release pull request with a merge commit, then re-run the failed jobs."
-          exit 1
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          permission-contents: write
+          # GitHub can refuse a tag without it when the commit's workflow files
+          # are not the ones on main, and main is usually ahead.
+          permission-workflows: write
+      - name: A dry run stops here
+        if: inputs.mode != 'release'
+        run: echo "Every step up to the tag worked. Nothing is tagged or published." >> "$GITHUB_STEP_SUMMARY"
       # Each step below can run again after a failure halfway.
       - name: Tag
+        if: inputs.mode == 'release'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           at="$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")"
           if [[ -z "$at" ]]; then
@@ -345,47 +231,70 @@ jobs:
             echo "::error::$TAG already exists at $at"
             exit 1
           fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.mode == 'release'
+        with:
+          path: /tmp/digests
+          pattern: digests-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: inputs.mode == 'release'
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: inputs.mode == 'release'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
       - name: Point the image tags at the built images
+        if: inputs.mode == 'release'
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           refs=()
           for d in /tmp/digests/*; do refs+=("${image}@sha256:$(basename "$d")"); done
           [[ "${#refs[@]}" == 2 ]] || { echo "::error::Expected two images, found ${#refs[@]}"; exit 1; }
           docker buildx imagetools create -t "${image}:$TAG" -t "${image}:latest" "${refs[@]}"
-      - name: Draft release
+      # A draft first, so that every file is there when it is published: after
+      # that an immutable release takes no more files. The app's token also lets
+      # announce.yml start; the workflow's own token would not.
+      - name: Publish the release
+        if: inputs.mode == 'release'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true)"
           if [[ "$draft" == false ]]; then
-            echo "::error::$TAG is already published. Its files were left alone."
-            exit 1
+            echo "$TAG is already published."
+            exit 0
           elif [[ "$draft" == true ]]; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --draft --verify-tag \
-              --title "RustyTavern $TAG" \
-              --notes "Draft: review the notes and test each platform before publishing."
+            gh release create "$TAG" dist/* --draft --verify-tag --title "RustyTavern $TAG" --notes-file notes/notes.md
           fi
+          gh release edit "$TAG" --draft=false --latest
+          echo "Published: $GITHUB_SERVER_URL/$GH_REPO/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
 
-  # Last, so a Docker Hub failure does not hold the draft.
+  # Last, so a Docker Hub failure does not hold the release.
   dockerhub:
-    needs: [verify, publish]
+    needs: [cut, publish]
+    if: inputs.mode == 'release'
     permissions:
       contents: read
       packages: read
       id-token: write
     uses: ./.github/workflows/dockerhub.yml
     with:
-      tag: ${{ needs.verify.outputs.tag }}
+      tag: ${{ needs.cut.outputs.tag }}
     secrets: inherit
 
+  # Not after a failure, in a dry run either: re-running the failed jobs needs
+  # the commit.
   cleanup:
-    needs: [cut, ready]
-    if: always() && inputs.mode == 'dry-run'
+    needs: publish
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Delete the dry run's commit
+      - name: Delete the ref; a release's tag keeps its commit
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/dry-run/$GITHUB_RUN_ID" || true
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/cut/$GITHUB_RUN_ID" || true

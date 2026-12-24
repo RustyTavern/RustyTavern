@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Brings this branch up to date with main (or, with --base, the integration
-# branch it will merge into) and fixes what parallel branches
-# keep colliding on, then runs scripts/preflight:
+# Brings this branch up to date with main (or, with --base, the release branch
+# it will merge into) and fixes what parallel branches keep colliding on, then
+# runs scripts/preflight:
 #
 # - Migrations: a migration this branch adds is renumbered to follow main's
 #   last one (crates/rt-store/build.rs refuses gaps and repeats).
 #
 #   scripts/sync-main [--base <branch>] [--no-check]
 #
-# An issue branch of an integration branch uses --base, so its migration
-# follows the ones already there. Only the integration branch itself is synced
-# with main (no --base), which renumbers all of the theme's migrations.
+# Do not use it on a merge-up/X.Y branch: it would renumber the release
+# branch's migrations, and those keep their numbers (CLAUDE.md).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 

@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { commitVersion, nextPatch, ownCommits, problems } from "./cut-steps.mjs";
+import { commitVersion, nextPatch, ownCommits, problems, versionProblems } from "./cut-steps.mjs";
 
 /** A repository at 0.1.0, tagged, with `origin/main` at the tag. */
 function repo(t) {
@@ -41,32 +41,54 @@ function repo(t) {
   return { root, git, commit, mainIs };
 }
 
-test("a release branch that has everything on main can be released", (t) => {
-  const { root, git, commit } = repo(t);
+test("a release branch can be released while main is ahead of it", (t) => {
+  const { root, git, commit, mainIs } = repo(t);
   git("checkout", "-q", "-b", "release/0.2");
   commit("feat: a");
+  git("checkout", "-q", "main");
+  commit("feat: for the version after");
+  mainIs("HEAD");
+  git("checkout", "-q", "release/0.2");
   assert.deepEqual(problems(git, root, "release/0.2"), []);
 });
 
-test("a release branch behind main is refused", (t) => {
-  const { root, git, commit, mainIs } = repo(t);
-  commit("fix: only on main");
-  mainIs("HEAD");
+test("only release branches are released", (t) => {
+  const { root, git } = repo(t);
+  for (const branch of ["main", "feat/x", "release/v0.2.0", "release/0.2-old"]) {
+    assert.match(problems(git, root, branch).join(), /Releases come from a release\//, branch);
+  }
+});
+
+test("a branch without the last release in it is refused", (t) => {
+  const { root, git, commit } = repo(t);
+  git("checkout", "-q", "-b", "patch");
+  commit("fix: shipped as a patch");
+  commitVersion(git, root, "0.1.1", "");
+  git("tag", "v0.1.1");
   git("checkout", "-q", "-b", "release/0.2", "v0.1.0");
   commit("feat: a");
-  assert.match(problems(git, root, "release/0.2").join(), /does not have everything on main/);
+  const found = problems(git, root, "release/0.2");
+  assert.equal(found.length, 1);
+  assert.match(found[0], /v0\.1\.1 is not in release\/0\.2/);
+  git("merge", "-q", "--no-ff", "-m", "chore: merge 0.1 into main (#3)", "v0.1.1");
+  assert.deepEqual(problems(git, root, "release/0.2"), []);
 });
 
-test("other branches are refused", (t) => {
+test("a version changed by hand is refused", (t) => {
   const { root, git } = repo(t);
-  assert.match(problems(git, root, "feat/x").join(), /not feat\/x/);
+  commitVersion(git, root, "0.2.0", "");
+  assert.match(problems(git, root, "release/0.2").join(), /is at 0\.2\.0 but the last tag is v0\.1\.0/);
 });
 
-test("a version that was merged but never tagged is finished, not cut again", (t) => {
-  const { root, git, mainIs } = repo(t);
-  commitVersion(git, root, "0.2.0", "");
-  mainIs("HEAD");
-  assert.match(problems(git, root, "main").join(), /already at 0\.2\.0 but the last tag is v0\.1\.0/);
+test("the version has to belong to the branch", () => {
+  assert.deepEqual(versionProblems("release/0.5", "0.5.0"), []);
+  assert.deepEqual(versionProblems("release/0.5", "0.5.12"), []);
+  // Only fixes on a branch for a new minor, and a feature on a patch branch.
+  assert.match(versionProblems("release/0.5", "0.4.1")[0], /make this 0\.4\.1, which does not belong to release\/0\.5/);
+  assert.match(versionProblems("release/0.4", "0.5.0")[0], /0\.5\.0/);
+  assert.match(versionProblems("release/0.5", "0.50.0")[0], /0\.50\.0/);
+  // A dry run on main has nothing to compare with.
+  assert.deepEqual(versionProblems("main", "0.5.0"), []);
 });
 
 test("the version commit sits on the released commit and keeps its SHA through a merge commit", (t) => {

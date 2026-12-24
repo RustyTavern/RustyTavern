@@ -35,6 +35,9 @@ async function openChat(page: Page, name: string): Promise<number> {
   await page.goto(env.server.url);
   await page.locator('.list .row').filter({ hasText: name }).first().click();
   await expect(box(page)).toBeVisible();
+  // The box shows before the messages do, and a server stopped in between
+  // leaves the chat loading, without the list the waiting messages are in.
+  await expect(page.locator('article.msg').first()).toBeVisible();
   return id;
 }
 

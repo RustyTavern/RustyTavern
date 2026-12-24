@@ -117,6 +117,9 @@ test('a file that is not the reviewed one is not installed', async ({ page }) =>
   await openExtensions(page);
   await page.getByRole('button', { name: 'Browse the catalog…' }).click();
   await page.getByRole('button', { name: 'Refresh' }).click();
+  // The version the test before this one listed can be looked at until the
+  // refresh is done.
+  await expect(page.getByRole('region', { name: 'Catalog' })).toContainText('Version 1.0.0 by Ada');
   await page.getByRole('button', { name: 'Look at Notes' }).click();
   const offer = page.getByRole('dialog', { name: 'Install Notes?' });
   await offer.getByRole('button', { name: 'Install' }).click();

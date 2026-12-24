@@ -29,6 +29,7 @@
   import PromptInspector from './PromptInspector.svelte';
   import QuickReplyBar from './QuickReplyBar.svelte';
   import QuickReplyEditor from './QuickReplyEditor.svelte';
+  import SummaryNotice from './SummaryNotice.svelte';
   import TypingIndicator from './TypingIndicator.svelte';
   import IconButton from '../ui/IconButton.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
@@ -49,6 +50,16 @@
       void chat.ensureLoaded();
       chat.syncPending();
     }
+  });
+
+  // Showing a tab puts the cursor back in its message box, on a desktop only:
+  // on a phone it would raise the keyboard.
+  $effect(() => {
+    if (!active || window.matchMedia('(pointer: coarse)').matches) return;
+    queueMicrotask(() => {
+      const a = document.activeElement;
+      if (!a || a === document.body || !a.closest('input, textarea, [contenteditable]')) composer?.focusBox();
+    });
   });
 
   const conflict = $derived(chat.conflict);
@@ -547,6 +558,7 @@
     </div>
   {:else if editingId === null}
     <div class="composer-wrap">
+      <SummaryNotice {chat} />
       {#if chat.genError}
         <div class="gen-error error" role="alert">
           {chat.genError}
