@@ -19,7 +19,7 @@ name: Cut release
 #   publish  that SHA is tagged, and the first run's files become the draft
 #            release and the image tags. Nothing is built again
 #
-# If a job fails or gets no runner, re-run the failed jobs of that run. Both
+# (merge test) If a job fails, re-run the failed jobs of that run. Both
 # steps are in this file because the release app trusts only this workflow.
 # See docs/releasing.md.
 
