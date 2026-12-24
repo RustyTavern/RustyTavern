@@ -31,8 +31,7 @@ export type Reach =
 
 /**
  * Where the summary ends on the messages loaded here. `hasMore` says older
- * messages exist that are not loaded: a summary that ends before the first
- * loaded one still covers everything shown.
+ * messages exist that are not loaded: the summary may end among those.
  */
 export function reach(path: readonly Pick<Message, 'id'>[], last: number, hasMore: boolean): Reach {
   const at = path.findIndex((m) => m.id === last);
@@ -42,15 +41,13 @@ export function reach(path: readonly Pick<Message, 'id'>[], last: number, hasMor
   return { kind: 'none' };
 }
 
-/** Whether the message at `index` is inside the summary's reach. */
-export function covers(path: readonly Pick<Message, 'id'>[], index: number, last: number, hasMore: boolean): boolean {
-  const r = reach(path, last, hasMore);
-  if (r.kind === 'none') return false;
-  if (r.kind === 'earlier') {
-    const at = path.findIndex((m) => m.id === last);
-    return at < 0 || index <= at;
-  }
-  return index < r.count;
+/**
+ * Whether the message at `index` is inside the summary's reach. When its last
+ * message is not loaded, it ends before every loaded one or is on another
+ * branch, so none of them are (#813).
+ */
+export function covers(path: readonly Pick<Message, 'id'>[], index: number, last: number): boolean {
+  return index <= path.findIndex((m) => m.id === last);
 }
 
 /**
@@ -107,8 +104,8 @@ export class SummaryState {
   /** Whether the message at `index` of the chat's path is in the summary. */
   covered(index: number): boolean {
     const s = this.summary;
-    if (!s || s.cleared || !this.hides) return false;
-    return covers(this.chat.messages, index, s.last_message_id, this.chat.hasMore);
+    if (!s || s.cleared || !this.hides || index < 0) return false;
+    return covers(this.chat.messages, index, s.last_message_id);
   }
 
   get reach(): Reach | null {
