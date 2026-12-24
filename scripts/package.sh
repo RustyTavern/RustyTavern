@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Builds one release archive: rustytavern (with the web UI built into it),
-# the rustytavern-servo window program next to it, the license and the docs.
+# the rustytavern-servo window program in lib/, the license and the docs. The
+# top folder holds one program, so it is clear which one to open.
 # Needs Node.js and npm for the web UI.
 #
 #   scripts/package.sh [target-triple] [version]
@@ -41,8 +42,9 @@ name="rustytavern-$version-$triple"
 dist="target/dist"
 out="$dist/$name"
 rm -rf "$out"
-mkdir -p "$out/docs"
-cp "$server_dir/rustytavern$exe" "$servo_dir/rustytavern-servo$exe" "$out/"
+mkdir -p "$out/docs" "$out/lib"
+cp "$server_dir/rustytavern$exe" "$out/"
+cp "$servo_dir/rustytavern-servo$exe" "$out/lib/"
 cp LICENSE README.md "$out/"
 cp docs/desktop.md docs/docker.md "$out/docs/"
 

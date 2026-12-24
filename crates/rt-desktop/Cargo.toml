@@ -23,6 +23,9 @@ image.workspace = true
 wry = "0.58"
 tao = "0.38"
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
 

@@ -74,7 +74,7 @@ export const settings = {
     flag: 'RustyTavern was started with --webview={engine}, which wins over this setting. Start it without that option to use your choice.',
     variable: 'The RUSTYTAVERN_WEBVIEW variable is set to {engine}, which wins over this setting. Remove the variable to use your choice.',
     notInstalled:
-      'The built-in engine is not installed with this copy, so the system engine draws the window. To use the built-in engine, put rustytavern-servo next to rustytavern.',
+      'The built-in engine is not installed with this copy, so the system engine draws the window. To use the built-in engine, put rustytavern-servo in a folder named lib next to rustytavern.',
     fellBack: 'The built-in engine could not start, so the system engine draws this window. RustyTavern tries the built-in engine again at the next start.',
     saved: 'Window engine saved.',
     conflict: 'The window engine was changed somewhere else. The current choice is shown now.',
