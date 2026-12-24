@@ -11,8 +11,8 @@ name: Cut release
 #   ready    checks the files and prints this run's ID. It stops here
 #
 # Second run, mode `publish`, with the first run's ID:
-#   verify   every job of that run ran and passed, and the pull request still
-#            points at the tested commit
+#   verify   that run was started on main, every job of it ran and passed, and
+#            the pull request still points at the tested commit
 #   approve  waits until the reviewer of the `release` environment approves it
 #            on the run's page
 #   merge    the pull request merges into main, which keeps the commit's SHA
@@ -240,11 +240,12 @@ jobs:
         id: info
         run: |
           jq -r '"sha=\(.sha)", "tag=\(.tag)", "mode=\(.mode)"' info/release.json | tee -a "$GITHUB_OUTPUT"
-      - name: Releases are published from main's copy of this workflow
-        if: github.ref != 'refs/heads/main' && steps.info.outputs.mode == 'release'
+      # A dry run may come from another branch, because it publishes nothing.
+      - name: Both runs used main's copy of this workflow
+        if: steps.info.outputs.mode == 'release'
         run: |
-          echo "::error::Run this workflow on main."
-          exit 1
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "::error::Run this workflow on main."; exit 1; }
+          node scripts/release/check-run.mjs origin "$RUN_ID"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist

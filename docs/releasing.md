@@ -29,7 +29,7 @@ The second run:
 
 | Job | |
 |---|---|
-| `verify` | Reads the first run and stops unless every job in it ran and passed. A skipped job does not count. The files must still be there, and the pull request must still point at the tested commit. The list of jobs is in `scripts/release/check-run.mjs`. |
+| `verify` | Reads the first run and stops unless every job in it ran and passed. A skipped job does not count. The first run must also have been started on `main`, from a commit on `main`; only a dry run may come from another branch. The files must still be there, and the pull request must still point at the tested commit. The list of jobs is in `scripts/release/check-run.mjs`. |
 | `approve` | Waits up to 30 days for the reviewer of the `release` environment. Rejecting it ends the run with nothing changed. Another release cannot run while it waits. |
 | `merge` | Merges the pull request into `main`. A merge commit keeps the tested commit and its SHA in `main`'s history. |
 | `publish` | Tags that SHA, points `ghcr.io/rustytavern/rustytavern` `:vX.Y.Z` and `:latest` at the images from the first run, and creates a **draft** GitHub release with its archives and their SHA-256 files. |
