@@ -59,7 +59,7 @@
 </div>
 
 <style>
-  .xb { position: relative; min-width: 0; }
+  .xb { --sb: 0px; position: relative; min-width: 0; }
   .xb.beside { display: flex; align-items: flex-end; gap: 2px; flex: 1; }
   .xb.beside .body { flex: 1; min-width: 0; }
   .xb.corner .btn { position: absolute; right: calc(2px + var(--sb, 0px)); bottom: 2px; }
