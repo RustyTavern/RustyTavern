@@ -209,14 +209,17 @@ pub(super) fn save_auto_draft(conn: &Connection, g: GenView) -> Result<GenView> 
     }
 }
 
-/// The last message the chat's newest automatic summary job was queued to
-/// cover, whatever became of it. Messages up to there do not count toward
-/// the next automatic job, so a failed or discarded one is not retried
-/// until enough new messages arrive.
+/// The message after which the next automatic summary job starts counting.
+/// It is the one the newest automatic job was queued to cover, so a failed
+/// or discarded one is not retried until enough new messages arrive. An
+/// accepted one counts from where it got to: the messages that did not fit
+/// in its request are still to do (#814).
 pub fn last_auto_target(conn: &Connection, chat_id: i64) -> Result<Option<i64>> {
     Ok(conn
         .query_row(
-            "SELECT json_extract(request, '$.summary_to') FROM generations
+            "SELECT coalesce(CASE WHEN draft = 'accepted' THEN summary_to END,
+                    json_extract(request, '$.summary_to'))
+             FROM generations
              WHERE chat_id = ?1 AND kind = 'summary'
                AND json_extract(request, '$.summary_auto') = 1
              ORDER BY id DESC LIMIT 1",
