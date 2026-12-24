@@ -94,17 +94,17 @@ fn keep_recent(
         .map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX))
 }
 
-/// What a job the user asks for would read: up to message `to` exactly, or
-/// up to the newest message the chat's settings let a summary cover.
-pub fn to_cover(
+/// Takes the newest messages the chat's settings keep out of the summary
+/// from what a job the user asked for would read. An error when that leaves
+/// nothing.
+pub fn leave_out_recent(
     tx: &rt_store::rusqlite::Connection,
     uid: i64,
     chat_id: i64,
-    to: Option<i64>,
-) -> rt_store::Result<memory::Pending> {
-    let mut pending = memory::pending(tx, uid, chat_id, to)?;
-    if to.is_some() || pending.messages.is_empty() {
-        return Ok(pending);
+    pending: &mut memory::Pending,
+) -> rt_store::Result<()> {
+    if pending.messages.is_empty() {
+        return Ok(());
     }
     let scopes = crate::connection::chat_scopes(tx, uid, chat_id, None)?;
     let keep = keep_recent(&settings::resolve(tx, uid, &scopes)?);
@@ -114,7 +114,7 @@ pub fn to_cover(
             "there is nothing new to summarize: this chat's settings leave the newest {keep} messages out of the summary. Lower that number, or use \"Summarize up to here\" on a message"
         )));
     }
-    Ok(pending)
+    Ok(())
 }
 
 /// How often the server looks for chats whose summary is due.

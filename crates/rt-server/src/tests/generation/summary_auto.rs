@@ -496,6 +496,14 @@ async fn summarize_leaves_the_newest_out_unless_one_is_picked() {
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
     assert!(j["message"].as_str().unwrap().contains("newest 3"), "{j}");
+    // A stale tab hears that first, so it reloads.
+    let (s, j) = post(
+        &g,
+        "/generate",
+        json!({"op_id": "op-sa-m-stale", "base_rev": 7, "catch_up": true}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{j}");
     let (s, j) = post(
         &g,
         "/generate",
