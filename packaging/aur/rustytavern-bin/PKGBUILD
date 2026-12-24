@@ -19,9 +19,12 @@ sha256sums_aarch64=('039db3ce6f9e5ce5bbb0f9202aea5c9494c525faa91d891f9ab66b31392
 
 package() {
   cd "$_name-v$pkgver-$CARCH-unknown-linux-gnu"
-  # rustytavern looks for rustytavern-servo next to itself, so both go in /usr/bin.
+  # Archives up to 0.4 keep rustytavern-servo at the top, later ones in lib.
+  # rustytavern also looks for it next to itself, so both go in /usr/bin.
+  local servo=lib/rustytavern-servo
+  [[ -f $servo ]] || servo=rustytavern-servo
   install -Dm755 rustytavern -t "$pkgdir/usr/bin"
-  install -Dm755 rustytavern-servo -t "$pkgdir/usr/bin"
+  install -Dm755 "$servo" -t "$pkgdir/usr/bin"
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
   install -Dm644 README.md -t "$pkgdir/usr/share/doc/$pkgname"
   install -Dm644 docs/*.md -t "$pkgdir/usr/share/doc/$pkgname/docs"

@@ -136,6 +136,11 @@ jobs:
             *) tar xzf "$ARCHIVE" -C unpacked ;;
           esac
           mv unpacked/*/* unpacked/
+          # One program to open at the top; the window program is in lib.
+          exe="${{ runner.os == 'Windows' && '.exe' || '' }}"
+          ls -R unpacked
+          [[ "$(cd unpacked && echo rustytavern*)" == "rustytavern$exe" ]] || { echo "::error::The top folder must hold one program, rustytavern$exe"; exit 1; }
+          [[ -x "unpacked/lib/rustytavern-servo$exe" ]] || { echo "::error::lib/rustytavern-servo$exe is missing"; exit 1; }
           version="$(unpacked/rustytavern --version)"
           echo "$version"
           [[ -z "$TAG" || "$version" == *"${TAG#v}"* ]] || { echo "::error::The archive for $TAG says: $version"; exit 1; }

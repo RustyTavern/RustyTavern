@@ -3,8 +3,8 @@
 
 //! `rustytavern-servo`: the Servo window of RustyTavern's desktop shell.
 //!
-//! `rustytavern` starts this program next to itself and talks to it over
-//! standard input and output, one word per line:
+//! `rustytavern` starts this program from its `lib` folder and talks to it
+//! over standard input and output, one word per line:
 //!
 //! - to this program: `show` (bring the window back), `quit`;
 //! - from it: `ready` (the window is up), `closed` (the user closed the
@@ -20,6 +20,9 @@ mod drop;
 #[path = "../../rt-desktop/src/icon.rs"]
 mod icon;
 mod input;
+mod launch;
+#[path = "../../rt-desktop/src/layout.rs"]
+mod layout;
 #[path = "../../rt-desktop/src/nav.rs"]
 mod nav;
 #[cfg(windows)]
@@ -131,6 +134,20 @@ fn main() {
             }),
         )
         .init();
+
+    // Opened by hand: the shell always passes the address to show.
+    if std::env::args_os().len() <= 1 {
+        if let Err(why) = launch::start_app() {
+            tracing::error!(%why, "could not start RustyTavern");
+            rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Error)
+                .set_title("RustyTavern")
+                .set_description(why)
+                .show();
+            std::process::exit(1);
+        }
+        return;
+    }
 
     let args = match parse_args(std::env::args().skip(1)) {
         Ok(a) => a,
