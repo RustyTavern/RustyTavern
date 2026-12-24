@@ -54,6 +54,12 @@ test("the build has no job that can be skipped, because a skipped job counts as 
   for (const [name, job] of Object.entries(jobs("release.yml"))) assert.doesNotMatch(job, /^    (if|continue-on-error):/m, name);
 });
 
+test("the tested commit is kept until it is published, so that failed jobs can be re-run", () => {
+  const { cleanup } = jobs("semantic-release.yml");
+  assert.deepEqual(needs(cleanup), ["publish"]);
+  assert.doesNotMatch(cleanup, /^    if:/m);
+});
+
 test("macOS is built and tested last", () => {
   const all = jobs("release.yml");
   const mac = Object.keys(all).filter((name) => /macos-/.test(all[name]));
