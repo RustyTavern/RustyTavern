@@ -50,6 +50,17 @@ export function covers(path: readonly Pick<Message, 'id'>[], index: number, last
   return index <= path.findIndex((m) => m.id === last);
 }
 
+/**
+ * The last message a first summary written by hand covers: the newest one
+ * that is not among the `keep` to leave out. It has to cover something, so
+ * the oldest loaded message is the least; null when the newest will do.
+ */
+export function lastToCover(path: readonly Pick<Message, 'id' | 'hidden'>[], keep: number): number | null {
+  if (keep === 0) return null;
+  const visible = path.filter((m) => !m.hidden);
+  return visible[Math.max(0, visible.length - keep - 1)]?.id ?? null;
+}
+
 function ended(g: Generation): boolean {
   return g.status !== 'queued' && g.status !== 'running';
 }
@@ -78,6 +89,12 @@ export class SummaryState {
   /** The covered messages are left out of requests. */
   get hides(): boolean {
     return this.chat.settings.summary_hide?.value !== false;
+  }
+
+  /** How many of the newest messages a summary leaves alone (#815). */
+  get keepRecent(): number {
+    const v = this.chat.settings.summary_keep_recent?.value;
+    return typeof v === 'number' && v > 0 ? Math.floor(v) : 0;
   }
 
   get active(): boolean {
@@ -180,7 +197,7 @@ export class SummaryState {
    * here, or null when nothing was saved.
    */
   async save(content: string, seen: number, force = false): Promise<StoredSummary | null> {
-    const last = this.summary?.last_message_id ?? this.chat.head;
+    const last = this.summary?.last_message_id ?? lastToCover(this.chat.messages, this.keepRecent) ?? this.chat.head;
     if (last === null) return null;
     const base = force ? (this.conflict?.theirs.rev ?? this.summary?.rev ?? 0) : seen;
     const body: SaveSummary = { op_id: newOpId(), base_rev: base, content, last_message_id: last };

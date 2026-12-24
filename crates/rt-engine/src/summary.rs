@@ -83,6 +83,40 @@ pub fn queue_job(
     )
 }
 
+/// How many of the newest messages a summary leaves alone
+/// (`summary_keep_recent`), so the model still gets them in full.
+fn keep_recent(
+    resolved: &std::collections::BTreeMap<String, rt_core::settings::Resolved>,
+) -> usize {
+    resolved
+        .get("summary_keep_recent")
+        .and_then(|r| r.value.as_u64())
+        .map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX))
+}
+
+/// Takes the newest messages the chat's settings keep out of the summary
+/// from what a job the user asked for would read. An error when that leaves
+/// nothing.
+pub fn leave_out_recent(
+    tx: &rt_store::rusqlite::Connection,
+    uid: i64,
+    chat_id: i64,
+    pending: &mut memory::Pending,
+) -> rt_store::Result<()> {
+    if pending.messages.is_empty() {
+        return Ok(());
+    }
+    let scopes = crate::connection::chat_scopes(tx, uid, chat_id, None)?;
+    let keep = keep_recent(&settings::resolve(tx, uid, &scopes)?);
+    pending.leave_out_newest(keep);
+    if pending.messages.is_empty() {
+        return Err(rt_store::StoreError::Invalid(format!(
+            "there is nothing new to summarize: this chat's settings leave the newest {keep} messages out of the summary. Lower that number, or use \"Summarize up to here\" on a message"
+        )));
+    }
+    Ok(())
+}
+
 /// How often the server looks for chats whose summary is due.
 pub const AUTO_TICK: Duration = Duration::from_secs(30);
 
@@ -131,16 +165,17 @@ pub fn auto_one(
         return Ok(None);
     }
     // No messages, or the summary already covers the newest one.
-    let Ok(pending) = memory::pending(tx, uid, chat_id, None) else {
+    let Ok(mut pending) = memory::pending(tx, uid, chat_id, None) else {
         return Ok(None);
     };
-    let after = gens::last_auto_target(tx, chat_id)?.unwrap_or(0);
-    let new = pending.messages.iter().filter(|m| m.id > after).count() as u64;
     let newest: i64 = tx.query_row(
         "SELECT created_at FROM messages WHERE id = ?1",
         [pending.to],
         |r| r.get(0),
     )?;
+    pending.leave_out_newest(keep_recent(&resolved));
+    let after = gens::last_auto_target(tx, chat_id)?.unwrap_or(0);
+    let new = pending.messages.iter().filter(|m| m.id > after).count() as u64;
     let quiet = (now - newest).max(0) as u64;
     if auto.due(new, quiet).is_none() {
         return Ok(None);
