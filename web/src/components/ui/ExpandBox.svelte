@@ -22,6 +22,22 @@
   let full = $state(false);
   let root: HTMLDivElement | undefined = $state();
 
+  // A classic scrollbar sits at the right edge of the box, where the corner
+  // button floats. Measure it so the button and the text padding clear it.
+  function trackScrollbar(node: HTMLElement) {
+    const area = node.querySelector('textarea');
+    if (!area) return;
+    const measure = () => node.style.setProperty('--sb', `${Math.max(0, area.offsetWidth - area.clientWidth - 2)}px`);
+    const ro = new ResizeObserver(measure);
+    ro.observe(area);
+    area.addEventListener('input', measure);
+    measure();
+    return () => {
+      ro.disconnect();
+      area.removeEventListener('input', measure);
+    };
+  }
+
   function toggle() {
     full = !full;
     // The button that was pressed is gone or moved; put the caret back in the box.
@@ -29,7 +45,7 @@
   }
 </script>
 
-<div class={['xb', placement, { full }]} bind:this={root} role={full ? 'dialog' : undefined} aria-modal={full ? 'true' : undefined} aria-label={full ? label : undefined} {@attach full ? closable(() => (full = false)) : undefined} {@attach full ? trapFocus() : undefined}>
+<div class={['xb', placement, { full }]} bind:this={root} role={full ? 'dialog' : undefined} aria-modal={full ? 'true' : undefined} aria-label={full ? label : undefined} {@attach trackScrollbar} {@attach full ? closable(() => (full = false)) : undefined} {@attach full ? trapFocus() : undefined}>
   {#if full}
     <div class="head">
       <strong>{label}</strong>
@@ -43,10 +59,10 @@
 </div>
 
 <style>
-  .xb { position: relative; min-width: 0; }
+  .xb { --sb: 0px; position: relative; min-width: 0; }
   .xb.beside { display: flex; align-items: flex-end; gap: 2px; flex: 1; }
   .xb.beside .body { flex: 1; min-width: 0; }
-  .xb.corner .btn { position: absolute; right: 2px; bottom: 2px; }
+  .xb.corner .btn { position: absolute; right: calc(2px + var(--sb, 0px)); bottom: 2px; }
   .xb.corner .btn :global(.ib) { min-width: 32px; min-height: 32px; padding: 0 4px; }
   .xb.corner:not(.full) .body :global(textarea) { padding-right: 34px; }
   .xb.full { position: fixed; align-items: stretch; flex: none; inset: 0 0 var(--kb, 0px) 0; z-index: 80; display: flex; flex-direction: column; background: var(--bg); padding: 8px; gap: 8px; }
