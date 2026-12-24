@@ -4,6 +4,7 @@
 // that waited together get one reply, after the last, as if typed in one go.
 
 import type { Changed } from '../api/types';
+import { registry } from '../ext/registry.svelte';
 import { messageChat, outbox, type Settled, type UnsentMessage } from '../sync/outbox';
 import { knownChat } from './chat.svelte';
 import { clearDraft, loadDraft } from './drafts';
@@ -35,7 +36,11 @@ export class Unsent {
     if (id === null || s.disposition.kind !== 'done') return;
     knownChat(id)?.delivered(s.result as Changed);
     // Another tab with the same queue may have delivered it; that one asks.
-    if (s.op.reply && s.mine) this.owed.add(id);
+    if (!s.mine) return;
+    // Before the reply is asked for: what extensions add to its prompt depends
+    // on this message, and its event may still be on its way (#774).
+    if (s.op.body.send_as === undefined) registry.sent?.((s.result as Changed).message);
+    if (s.op.reply) this.owed.add(id);
   }
 
   /** Asks in every chat where nothing typed earlier is still on its way. */
