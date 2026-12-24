@@ -46,6 +46,7 @@ impl From<BackendError> for ApiError {
             BackendError::BadResponse(reason) => {
                 (ErrorCode::BackendBadResponse, json!({ "reason": reason }))
             }
+            BackendError::Stale => (ErrorCode::BackendBadResponse, json!({})),
             BackendError::Unknown(url) => (ErrorCode::BackendUnknown, json!({ "url": url })),
         };
         ApiError::new(StatusCode::BAD_GATEWAY, code, e.user_message()).with_details(details)

@@ -226,6 +226,10 @@ pub enum BackendError {
         "no supported backend answered at {0}; check the address (for OpenAI-compatible services, the API root such as https://host/v1), the API key, and that the backend is running"
     )]
     Unknown(String),
+    #[error(
+        "KoboldCpp kept sending an earlier reply instead of a new one, so nothing was saved. Regenerate to try again, and restart KoboldCpp if this keeps happening."
+    )]
+    Stale,
 }
 
 impl BackendError {
