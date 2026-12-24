@@ -1,26 +1,37 @@
 name: Pull request target
 
-# The fmt job in ci.yml refuses a wrong pull request into main, but it does not
-# run when an open pull request is moved to main. This does. Adding "edited" to
-# ci.yml instead would cancel the run in progress on every title change, or
-# replace its failed jobs with skipped ones, which count as passed.
+# Work goes to a release branch, so main takes pull requests only from
+# hotfix/ and release/v branches (scripts/pr-target.mjs).
+#
+# Not a step in ci.yml: "edited" is what reports a changed base, and there it
+# would cancel the run in progress on every title change, or replace its failed
+# jobs with skipped ones, which count as passed.
 on:
   pull_request:
-    types: [edited]
+    types: [opened, synchronize, reopened, edited]
+  # Only for as long as main's ruleset still has a merge queue. A pull request
+  # passed the check to get in, so it passes here.
+  merge_group:
 
 permissions:
   contents: read
-  pull-requests: read
 
 jobs:
-  # No "if" on what was edited: a skipped run would hide an earlier failure.
   pr-target:
+    # GitHub ties a result to the commit and not to the base, so a result from
+    # a release branch would still count after a switch to main. main requires a
+    # name that only a run for main can report. Do not rename it without
+    # changing main's ruleset.
+    name: ${{ (github.event_name == 'merge_group' || github.base_ref == 'main') && 'pr-target (main)' || 'pr-target' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # The conditions are on the steps and not on the job, because a skipped job
+    # hides an earlier failure.
     steps:
       # actions/checkout cannot fetch SHA-256 repositories yet
       # (actions/checkout#1843), and this repository uses SHA-256.
       - name: Checkout
+        if: github.event_name == 'pull_request'
         env:
           TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -29,11 +40,11 @@ jobs:
           git init -q --object-format=sha256 .
           git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
           git checkout -q FETCH_HEAD
+      # The base comes from the event, like the job's name, so that re-running
+      # an old run cannot put an answer for one base under the other's name.
       - name: Only hotfix/ and release/v branches go to main
+        if: github.event_name == 'pull_request'
         env:
-          GH_TOKEN: ${{ github.token }}
-          PULL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
-        run: |
-          base=$(gh api "$PULL" --jq .base.ref)
-          head=$(gh api "$PULL" --jq .head.ref)
-          node scripts/pr-target.mjs "$base" "$head"
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+        run: node scripts/pr-target.mjs "$BASE" "$HEAD"
