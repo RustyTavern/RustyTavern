@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// The extension catalog, installing from an address, and updates (EXT-06),
+// against a site on this machine.
+
+import { createHash } from 'node:crypto';
+import { type Server as HttpServer, createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { expect, test, type Page } from '@playwright/test';
+import { type TestExtension, extension, find, uninstall } from '../lib/extensions.ts';
+import { type Env, seededServer } from '../lib/fixtures.ts';
+import { cleanScratch } from '../lib/server.ts';
+
+let env: Env;
+let site: HttpServer;
+let origin: string;
+const files = new Map<string, string>();
+
+/** Puts these extensions in the catalog, each with its module. */
+function list(...all: TestExtension[]) {
+  const extensions = all.map((e) => {
+    files.set(`/${e.manifest.id}.js`, e.code);
+    return { manifest: e.manifest, module: `${e.manifest.id}.js`, sha256: createHash('sha256').update(e.code).digest('hex') };
+  });
+  files.set('/index.json', JSON.stringify({ format: 1, extensions }));
+}
+
+const notes = (version: string, permissions: string[]) =>
+  extension('notes', `export default (rt) => rt.ui.panel({ id: 'p', title: 'Notes' }).render([{ type: 'text', text: '${version}' }]);`, {
+    name: 'Notes',
+    version,
+    author: 'Ada',
+    permissions,
+  });
+
+test.beforeAll(async () => {
+  site = createServer((req, res) => {
+    const file = files.get(req.url ?? '');
+    res.writeHead(file === undefined ? 404 : 200).end(file);
+  });
+  await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
+  origin = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+  env = await seededServer('catalog', { cards: 1, chats: 1, quickReplies: false }, { env: { RT_EXTENSION_CATALOG: `${origin}/index.json` } });
+});
+
+test.afterEach(async () => {
+  for (const e of await env.api.get<any[]>('/api/extensions')) await uninstall(env.api, e.id);
+  files.clear();
+});
+
+test.afterAll(async () => {
+  await env?.server.stop();
+  site?.close();
+  cleanScratch();
+});
+
+/** `waiting`: what Settings says about updates on the way there. */
+async function openExtensions(page: Page, waiting?: string) {
+  await page.goto('about:blank');
+  await page.goto(env.server.url);
+  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
+  if (waiting) await expect(page.getByText(waiting)).toBeVisible();
+  await page.getByRole('button', { name: 'Extensions…', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Extensions', level: 1 })).toBeVisible();
+}
+
+const card = (page: Page, name: string) => page.getByRole('article', { name });
+
+test('browse, install, and an update that needs more', { tag: '@phone' }, async ({ page }) => {
+  const later = extension('later', 'export default 1;', { name: 'Later', sdk: '^9' });
+  const deep = extension('deep', 'export default 1;', { name: 'Deep', kind: 'trusted' });
+  list(notes('1.0.0', ['ui:panel']), later, deep);
+  await openExtensions(page);
+  await page.getByRole('button', { name: 'Browse the catalog…' }).click();
+  const catalog = page.getByRole('region', { name: 'Catalog' });
+  const entry = catalog.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Notes' }) });
+  await expect(entry).toContainText('Version 1.0.0 by Ada');
+  await expect(entry).toContainText('Contacts other servers: no');
+  await expect(entry).toContainText('Can cost money: no');
+  await expect(entry).toContainText('Changes chats: no');
+  await expect(entry).toContainText('Add panels, opened from the chat menu');
+  await expect(catalog.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Deep' }) })).toContainText('Contacts other servers: it could');
+  await expect(catalog).toContainText('Later cannot be installed here:');
+
+  await entry.getByRole('button', { name: 'Look at Notes' }).click();
+  await page.getByRole('dialog', { name: 'Install Notes?' }).getByRole('button', { name: 'Install' }).click();
+  await page.getByRole('dialog', { name: 'Turn on Notes?' }).getByRole('button', { name: 'Turn on' }).click();
+  await expect(card(page, 'Notes').getByText('Running')).toBeVisible();
+  await expect(card(page, 'Notes')).toContainText('From the catalog');
+  await page.getByRole('button', { name: 'Check for updates' }).click();
+  await expect(page.getByText('No updates found')).toBeVisible();
+
+  list(notes('1.1.0', ['ui:panel', 'chat:write']));
+  await page.getByRole('button', { name: 'Check for updates' }).click();
+  await expect(card(page, 'Notes')).toContainText('Version 1.1.0 is available. It asks for more access.');
+  // Found, not installed: the old version goes on.
+  expect(await find(env.api, 'notes')).toMatchObject({ version: '1.0.0', allowed: true });
+
+  await openExtensions(page, '1 update available');
+  await card(page, 'Notes').getByRole('button', { name: 'Look at the update of Notes' }).click();
+  const offer = page.getByRole('dialog', { name: 'Update Notes to 1.1.0?' });
+  await expect(offer.getByTestId('offer-adds')).toContainText('Add messages to the chat you have open and change them');
+  await expect(offer).toContainText('Changes chats: yes');
+  await offer.getByRole('button', { name: 'Update' }).click();
+  const consent = page.getByRole('dialog', { name: 'Turn on Notes?' });
+  await consent.getByRole('button', { name: 'Cancel' }).click();
+  await expect(card(page, 'Notes')).toContainText('Off until you agree to what this version needs.');
+  await card(page, 'Notes').getByRole('button', { name: 'Review…' }).click();
+  await consent.getByRole('button', { name: 'Turn on' }).click();
+  await expect(card(page, 'Notes').getByText('Running')).toBeVisible();
+  expect(await find(env.api, 'notes')).toMatchObject({ version: '1.1.0', allowed: true });
+});
+
+test('a file that is not the reviewed one is not installed', async ({ page }) => {
+  list(notes('1.0.0', []));
+  files.set('/notes.js', 'export default "other";');
+  await openExtensions(page);
+  await page.getByRole('button', { name: 'Browse the catalog…' }).click();
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await page.getByRole('button', { name: 'Look at Notes' }).click();
+  const offer = page.getByRole('dialog', { name: 'Install Notes?' });
+  await offer.getByRole('button', { name: 'Install' }).click();
+  await expect(offer.getByRole('alert')).toContainText('is not the one that was reviewed for the catalog');
+  expect(await find(env.api, 'notes')).toBeUndefined();
+});
+
+test('install from an address, after allowing it', { tag: '@phone' }, async ({ page }) => {
+  const e = notes('1.0.0', ['generate']);
+  files.set('/mine/manifest.json', JSON.stringify(e.manifest));
+  files.set('/mine/main.js', e.code);
+  await openExtensions(page);
+  const address = page.getByRole('textbox', { name: 'Address of an extension' });
+  await address.fill(`${origin}/nothing/`);
+  await address.press('Enter');
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: `Allow ${origin}` }).click();
+  await expect(dialog.getByRole('alert')).toContainText('the file is not there');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  await address.fill(`${origin}/mine/`);
+  await address.press('Enter');
+  await expect(dialog).toContainText('Can cost money: yes');
+  // It changes while the admin reads.
+  files.set('/mine/main.js', `${e.code}\n`);
+  await dialog.getByRole('button', { name: 'Install' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('changed while you were reading');
+  await dialog.getByRole('button', { name: 'Install' }).click();
+  await page.getByRole('dialog', { name: 'Turn on Notes?' }).getByRole('button', { name: 'Cancel' }).click();
+  await expect(card(page, 'Notes')).toContainText(`From ${origin}/mine/manifest.json`);
+});

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Builds the server extensions that are kept in the repository as WASM: the
+# SDK's sample and the one the tests run. Run it after changing one of them
+# or the interface in sdk/server/wit, and commit what it writes. The .sources
+# file next to each holds the hash of what it was built from;
+# scripts/guests.test.mjs fails when that is out of date.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+rustup target list --installed | grep -qx wasm32-wasip2 || rustup target add wasm32-wasip2
+target=${CARGO_TARGET_DIR:-$PWD/target}/guests
+
+build() {
+  local dir=$1 name=$2 out=$3
+  # Paths of this machine would make every build different.
+  RUSTFLAGS="--remap-path-prefix=$PWD=. --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo" \
+    CARGO_TARGET_DIR=$target cargo build --release --target wasm32-wasip2 --manifest-path "$dir/Cargo.toml"
+  cp "$target/wasm32-wasip2/release/$name.wasm" "$dir/$out"
+  node scripts/guests.mjs "$dir" >"$dir/$out.sources"
+}
+
+build sdk/server/examples/story-clock story_clock server.wasm
+build crates/rt-ext/tests/guest test_guest guest.wasm

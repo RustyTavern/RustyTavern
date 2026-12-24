@@ -5,15 +5,19 @@
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http, newOpId } from '../../lib/api/http';
-  import type { EnableExtension, Extension, InstallExtension, TrustExtension } from '../../lib/api/types';
+  import type { EnableExtension, Extension, ExtensionFrom, ExtensionOffer, InstallExtension, TrustExtension } from '../../lib/api/types';
   import { readPackage } from '../../lib/ext/files';
   import { host } from '../../lib/ext/host.svelte';
   import { extensionsOff } from '../../lib/ext/off';
   import { permissionText } from '../../lib/ext/permissions';
+  import { problemText } from '../../lib/ext/problems';
   import { type Panel, type Status, registry } from '../../lib/ext/registry.svelte';
-  import { t } from '../../lib/i18n/index.svelte';
+  import { fmt, t } from '../../lib/i18n/index.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
+  import ExtensionCatalog from './ExtensionCatalog.svelte';
   import ExtensionConsent from './ExtensionConsent.svelte';
+  import ExtensionOfferDialog from './ExtensionOffer.svelte';
+  import StExtensions from './StExtensions.svelte';
 
   let busy = $state(false);
   let error = $state('');
@@ -21,15 +25,24 @@
   /** The extension whose permissions are on screen. */
   let asking = $state.raw<Extension | null>(null);
   let askError = $state('');
+  let browsing = $state(false);
+  let address = $state('');
+  /** The extension someone is looking at before installing it. */
+  let looking = $state.raw<{ from: ExtensionFrom; known?: ExtensionOffer } | null>(null);
   let folderInput: HTMLInputElement | undefined = $state();
   let filesInput: HTMLInputElement | undefined = $state();
 
+  /** The ones that come with RustyTavern. */
+  let included = $state.raw<ExtensionOffer[]>([]);
+
   const installed = $derived(host.installed);
   const admin = $derived(app.me?.admin === true);
+  const missing = $derived(installed ? included.filter((o) => !installed.some((e) => e.id === o.id)) : []);
   const safe = $derived(app.safeMode?.active === true);
 
   onMount(() => {
     void load();
+    if (admin) void http.get<ExtensionOffer[]>('/api/extension-offers').then((all) => (included = all), (e: unknown) => (error = errText(e)));
     // The host listens on its own when it runs; in safe mode it does not.
     return app.onAnyEvent((e) => e.kind === 'extension' && void load());
   });
@@ -61,19 +74,48 @@
     error = '';
     let body: Omit<InstallExtension, 'op_id'>;
     try {
-      const { manifest, code } = await readPackage(files);
+      const { manifest, ...parts } = await readPackage(files);
       const old = installed?.find((x) => x.id === manifest.id);
       if (old && !(await askConfirm(t('extensions.install.updateConfirm', { name: old.name, from: old.version, to: String(manifest.version) }), { confirm: t('extensions.install.update') }))) return;
-      body = { manifest, code, base_rev: old?.rev ?? 0 };
+      body = { manifest, ...parts, base_rev: old?.rev ?? 0 };
     } catch (e) {
       error = errText(e);
       return;
     }
     const e = await change<Extension>('/api/extensions', body);
-    if (!e) return;
+    if (e) isInstalled(e);
+  }
+
+  async function offerTaken(e: Extension) {
+    looking = null;
+    address = '';
+    await load();
+    isInstalled(e);
+  }
+
+  /** Looks for updates of everything that was downloaded. Installs nothing. */
+  async function checkUpdates() {
+    const all = await change<Extension[]>('/api/extension-updates/check', {});
+    if (all && !all.some((e) => e.source?.update || e.source?.error || e.source?.gone)) app.toast(t('extensions.source.none'));
+  }
+
+  function lookAtUpdate(e: Extension) {
+    looking = { from: e.source?.url ? { url: e.source.url } : { catalog: e.id } };
+  }
+
+  function isInstalled(e: Extension) {
     app.toast(t('extensions.install.done', { name: e.name, version: e.version }));
+    next(e);
+  }
+
+  function next(e: Extension) {
     // The next step, unless an admin has to allow it first.
     if (!e.allowed && (!e.full_access || e.trusted)) ask(e);
+  }
+
+  function serverText(minutes: number | null): string {
+    if (minutes === null) return t('extensions.server.on');
+    return minutes % 60 === 0 ? t('extensions.server.everyHours', { count: minutes / 60 }) : t('extensions.server.everyMinutes', { count: minutes });
   }
 
   function ask(e: Extension) {
@@ -137,18 +179,53 @@
   <section>
     <h2>{t('extensions.install.title')}</h2>
     {#if admin}
+      {#if missing.length}
+        <h3>{t('extensions.included.title')}</h3>
+        {#each missing as o (o.id)}
+          <div class="included">
+            <p><b>{o.name}</b> <span class="muted">{o.description}</span></p>
+            <button aria-label={t('extensions.included.installHint', { name: o.name })} onclick={() => (looking = { from: { catalog: o.id }, known: o })}>{t('extensions.included.install')}</button>
+          </div>
+        {/each}
+      {/if}
+      <div class="row">
+        <button disabled={browsing} onclick={() => (browsing = true)}>{t('extensions.install.browse')}</button>
+        {#if installed?.some((e) => e.source)}
+          <button disabled={busy} onclick={checkUpdates}>{t('extensions.source.check')}</button>
+        {/if}
+      </div>
+      {#if browsing}
+        <ExtensionCatalog installed={installed ?? []} onlook={(o) => (looking = { from: { catalog: o.id }, known: o })} onclose={() => (browsing = false)} />
+      {/if}
+      <form
+        class="address"
+        onsubmit={(ev) => {
+          ev.preventDefault();
+          looking = { from: { url: address.trim() } };
+        }}
+      >
+        <label for="ext-address">{t('extensions.install.address')}</label>
+        <div class="row">
+          <input id="ext-address" type="url" bind:value={address} required autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="ext-address-about" />
+          <button type="submit">{t('extensions.install.look')}</button>
+        </div>
+        <p id="ext-address-about" class="muted small">{t('extensions.install.addressAbout')}</p>
+      </form>
+      <h3>{t('extensions.install.filesTitle')}</h3>
       <p class="muted">{t('extensions.install.about')}</p>
       <div class="row">
         <button disabled={busy} onclick={() => folderInput?.click()}>{t('extensions.install.folder')}</button>
         <button disabled={busy} onclick={() => filesInput?.click()}>{t('extensions.install.files')}</button>
       </div>
       <input bind:this={folderInput} data-testid="extension-folder" class="file" type="file" webkitdirectory multiple onchange={(e) => install(e.currentTarget)} />
-      <input bind:this={filesInput} data-testid="extension-files" class="file" type="file" multiple accept=".json,.js,.mjs" onchange={(e) => install(e.currentTarget)} />
+      <input bind:this={filesInput} data-testid="extension-files" class="file" type="file" multiple accept=".json,.js,.mjs,.wasm" onchange={(e) => install(e.currentTarget)} />
     {:else}
       <p class="muted">{t('extensions.install.adminOnly')}</p>
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   </section>
+
+  <StExtensions {installed} oninstall={next} />
 
   {#if loadError}<p class="error" role="alert">{t('extensions.loadFailed', { error: loadError })}</p>{/if}
   {#if installed === null}
@@ -190,10 +267,25 @@
     {#if e.needs.length}
       <div class="small">
         <span class="muted">{t('extensions.needs')}</span>
-        <ul>{#each e.needs as p (p)}<li>{permissionText(p)}</li>{/each}</ul>
+        <ul>{#each e.needs as p (p)}<li>{permissionText(p, e.needs)}</li>{/each}</ul>
       </div>
     {:else}
       <p class="muted small">{t('extensions.needsNothing')}</p>
+    {/if}
+
+    {#if admin && e.source}
+      <p class="muted small">
+        {e.source.url ? t('extensions.source.url', { url: e.source.url }) : included.some((o) => o.id === e.id) ? t('extensions.included.title') : t('extensions.source.catalog')},
+        {t('extensions.source.checked', { when: fmt.relative(e.source.checked_at * 1000) })}
+      </p>
+      {#if e.source.update}
+        <p class="note">
+          {t(e.source.update.adds.length ? 'extensions.source.updateAdds' : 'extensions.source.update', { version: e.source.update.version })}
+          <button disabled={busy} aria-label={t('extensions.source.lookHint', { name: e.name })} onclick={() => lookAtUpdate(e)}>{t('extensions.source.look')}</button>
+        </p>
+      {/if}
+      {#if e.source.gone}<p class="note">{t('extensions.source.gone')}</p>{/if}
+      {#if e.source.error}<p class="muted small">{t('extensions.source.failed', { error: e.source.error })}</p>{/if}
     {/if}
 
     {#if e.full_access && !e.trusted}
@@ -207,6 +299,18 @@
       <p class="note" role="status">{t('extensions.status.reload')} <button onclick={() => location.reload()}>{t('extensions.reload')}</button></p>
     {:else if s}
       <p class="muted small" role="status">{s.state === 'starting' ? t('extensions.status.starting') : t('extensions.status.running')}</p>
+    {/if}
+
+    {#if e.server && e.allowed && !safe}
+      {#if e.paused}
+        <p class="error" role="status">
+          {t('extensions.server.paused', { problem: e.problem ? problemText(e.problem) : '' })}
+          <button disabled={busy} onclick={() => change(`/api/extensions/${e.id}/restart`, {})}>{t('extensions.startAgain')}</button>
+        </p>
+      {:else}
+        <p class="muted small">{serverText(e.every_minutes)}</p>
+        {#if e.problem}<p class="note" role="status">{t('extensions.server.problem', { when: fmt.dateTime(e.problem.at * 1000), problem: problemText(e.problem) })}</p>{/if}
+      {/if}
     {/if}
 
     {#if panels.length}
@@ -241,14 +345,22 @@
   </article>
 {/snippet}
 
+{#if looking}
+  <ExtensionOfferDialog from={looking.from} known={looking.known} installed={installed ?? []} ondone={(e) => void offerTaken(e)} onclose={() => (looking = null)} />
+{/if}
 {#if asking}<ExtensionConsent extension={asking} {busy} error={askError} onagree={agree} onclose={() => (asking = null)} />{/if}
 
 <style>
   .extensions { padding: 16px; max-width: 640px; display: grid; gap: 14px; padding-bottom: calc(16px + var(--kb)); }
   h1 { margin: 0; font-size: var(--text-4xl); }
   h2 { margin: 0; font-size: var(--text-base); overflow-wrap: anywhere; }
-  p { margin: 0; }
+  h3 { margin: 6px 0 0; font-size: var(--text-base); }
+  p { margin: 0; overflow-wrap: anywhere; }
+  .address { display: grid; gap: 4px; margin: 6px 0 0; }
+  .address input { flex: 1; min-width: 0; }
   section { display: grid; gap: 6px; }
+  .included { display: flex; gap: 8px; align-items: start; justify-content: space-between; }
+  .included button { flex: none; }
   article { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); }
   header { display: flex; gap: 8px; align-items: start; justify-content: space-between; }
   .name { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }

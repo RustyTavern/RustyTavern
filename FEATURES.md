@@ -202,7 +202,7 @@ Memory features are inspired by **MemoryBooks by Aiko Hanasaki**, and by Message
 | EXT-04 | MCP servers and skills | P2 | M4 | VB |
 | EXT-05 | Model asks the user questions mid-reply | P2 | M4 | VB |
 | EXT-06 | Extension catalog with capability disclosure and updates | P2 | M4 | VB |
-| EXT-07 | Versioned ST interop layer (`getContext()` subset, events, quiet prompts) with a tested list | P2 | M4 | OWN request |
+| EXT-07 | SillyTavern extensions Dice, Objective and WTracker run unmodified in sandboxed islands, with a tested list of what is supported (`docs/st-extensions.md`) | P2 | M4 | OWN request |
 | EXT-08 | Scripting: variables, events, interactive HTML in messages | P3 | Later | EXT JS-Slash-Runner (Tavern Helper), EXT Script Events, RA triggers |
 | EXT-09 | Web search tool | P3 | Later | EXT Web Search |
 
@@ -290,7 +290,7 @@ TauriTavern keeps SillyTavern's frontend on a Rust backend. These ideas came fro
 | EXT-12 | Message renderer lifecycle contract so a virtualized chat list never breaks extensions | P2 | M4 | TT, TT issues #235, #341 |
 | EXT-13 | Agent runs: sub-agents, run timeline, per-swipe workspace state, sandboxed script runtime for skills | P3 | Later | TT |
 | EXT-14 | Skills carried by cards and presets, scoped global, preset or character | P3 | Later | TT |
-| EXT-15 | Interactive card creator, built as a first-party extension (see section 17, #409) | P2 | Later | OWN request, EXT Character Creator, EXT CharCardStudio |
+| EXT-15 | Interactive card creator, built as a first-party extension (see section 17, #409; built, `docs/card-creator.md`) | P2 | 0.4 | OWN request, EXT Character Creator, EXT CharCardStudio |
 | UI-12 | Mobile keyboard and viewport handling: apply keyboard height once, hide the input bar while editing, exact values for sliders | P0 | M1 | TT, TT issue #277 |
 | UI-13 | Staged startup: shell first, heavy panels and extensions after ready | P1 | M1 | TT |
 | UI-14 | Thumbnails keep transparency | P1 | M1 | TT issue #404 |
@@ -311,6 +311,7 @@ TauriTavern keeps SillyTavern's frontend on a Rust backend. These ideas came fro
 | UI-17 | Split view: two panes on wide screens, any tab docked beside another; Settings pages open beside the current tab (#412) | P1 | M2 | OWN request |
 | OPS-13 | SillyTavern support as a bundled module behind one `Interop` interface, on by default, switchable off; RisuAI and Agnai use the same interface (#413) | P1 | M2 | OWN request |
 | OPS-14 | Copy chosen characters and chats to another RustyTavern server, such as a phone, as a file or straight over the network (#545); pushing changes back and staying in sync come later | P1 | v0.3.0 | OWN request |
+| OPS-15 | Use the desktop window with a RustyTavern server on another computer, with no server on this one; the address is asked for and changed in the app, or given with `--connect` (#727) | P1 | v0.4.0 | OWN request |
 
 ## 17. Extension candidates
 
@@ -319,4 +320,4 @@ Features planned as first-party extensions on the SDK (EXT-01, EXT-02) rather th
 | ID | Extension | What it does | Why an extension |
 |---|---|---|---|
 | EXT-15 | Card creator | Interactive card building: a short interview (concept, tone, setting, POV), LLM drafts per field with accept, edit or regenerate, a live card preview with token counts, a test chat against the draft that is never saved to the library, and a review pass (contradictions, missing fields, LIB-17). Exports a normal V3 PNG card. Competitive in both senses (decided 2026-12-21): aims to match or beat the best existing creators, and has an optional head-to-head mode where two drafts compete and you pick the winner each round | Uses only public pieces (quiet prompts, card write, declarative panels), so it is a good first real test of the SDK |
-| EXT-07 | SillyTavern extension compatibility (`st-compat`) | Runs ST UI extensions that stay inside a tested subset | It is JavaScript against an emulated ST surface; off by default (ARCHITECTURE.md section 10.3) |
+| EXT-07 | SillyTavern extension compatibility (`st-compat`) | Runs ST UI extensions that stay inside a tested subset | It is JavaScript against an emulated ST surface; off by default (ARCHITECTURE.md section 10.4, `docs/st-extensions.md`) |

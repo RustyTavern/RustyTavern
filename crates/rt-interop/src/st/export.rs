@@ -4,6 +4,7 @@
 //! own JSON. Pure: the caller gathers the chat, this only writes it. Only
 //! the current branch is written; other branches stay in RustyTavern.
 
+use rt_core::names;
 use serde_json::{Map, Value, json};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -124,7 +125,16 @@ fn header(chat: &ExportChat) -> Value {
     h
 }
 
-fn st_message(m: &ExportMessage) -> Value {
+/// `text_of` with the names filled in, as SillyTavern stores a greeting.
+fn mes_of(parts: &[ExportPart], m: &ExportMessage, chat: &ExportChat) -> String {
+    let who = match m.author_kind.as_str() {
+        "character" => &m.name,
+        _ => chat.members.first().unwrap_or(&chat.character_name),
+    };
+    names::fill(&text_of(parts), who, &chat.user_name).into_owned()
+}
+
+fn st_message(m: &ExportMessage, chat: &ExportChat) -> Value {
     let empty = Vec::new();
     let active = m.swipes.get(m.active_swipe).unwrap_or(&empty);
     let mut extra = extra_of(active);
@@ -144,12 +154,17 @@ fn st_message(m: &ExportMessage) -> Value {
     // SillyTavern's `is_system` hides a message from the prompt.
     o.insert("is_system".into(), json!(m.hidden));
     o.insert("send_date".into(), json!(date));
-    o.insert("mes".into(), json!(text_of(active)));
+    o.insert("mes".into(), json!(mes_of(active, m, chat)));
     o.insert("extra".into(), Value::Object(extra));
     if m.swipes.len() > 1 {
         o.insert(
             "swipes".into(),
-            json!(m.swipes.iter().map(|s| text_of(s)).collect::<Vec<_>>()),
+            json!(
+                m.swipes
+                    .iter()
+                    .map(|s| mes_of(s, m, chat))
+                    .collect::<Vec<_>>()
+            ),
         );
         o.insert("swipe_id".into(), json!(m.active_swipe));
         o.insert(
@@ -171,7 +186,7 @@ pub fn to_st_jsonl(chat: &ExportChat) -> String {
     let mut out = header(chat).to_string();
     for m in &chat.messages {
         out.push('\n');
-        out.push_str(&st_message(m).to_string());
+        out.push_str(&st_message(m, chat).to_string());
     }
     out.push('\n');
     out
@@ -265,6 +280,20 @@ mod tests {
             chats::parse_send_date(&iso_date(1_766_000_123).into()),
             Some(1_766_000_123)
         );
+    }
+
+    #[test]
+    fn jsonl_has_the_names_and_our_own_export_the_variables() {
+        let mut c = sample();
+        c.messages[1].swipes[0] = vec![part("text", "Hi {{User}}, I am {{char}}.")];
+        c.messages[2].swipes = vec![vec![part("text", "<BOT> waits.")]];
+        let lines: Vec<Value> = to_st_jsonl(&c)
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines[2]["swipes"][0], "Hi Rowan, I am Mira.");
+        assert_eq!(lines[3]["mes"], "Mira waits.");
+        assert!(to_native(&c).to_string().contains("Hi {{User}}"));
     }
 
     #[test]

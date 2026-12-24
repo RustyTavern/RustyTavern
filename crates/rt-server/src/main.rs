@@ -137,16 +137,6 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .build()
         .context("could not start the async runtime")?;
-    // Counted before the database opens, so a start that fails there
-    // still counts toward safe mode. Commands are not starts.
-    let safe = if args.command.is_none() {
-        rt_server::safemode::SafeMode::begin(&args.data_dir, args.safe_mode)
-    } else {
-        Default::default()
-    };
-    let store = Store::open(&args.data_dir)
-        .with_context(|| format!("could not open the database in {}", args.data_dir.display()))?;
-
     let listen = Listen {
         host: args.host,
         port: args.port,
@@ -159,19 +149,35 @@ fn main() -> anyhow::Result<()> {
     #[cfg(not(feature = "desktop"))]
     let window = rt_server::window::Start::default();
 
+    // Opens the database itself, and only if the window shows this
+    // computer's server.
+    #[cfg(feature = "desktop")]
+    if args.command.is_none() && !args.headless {
+        return desktop::run(
+            &rt,
+            desktop::Local {
+                data_dir: args.data_dir,
+                listen,
+                window,
+                safe_mode: args.safe_mode,
+            },
+            args.window,
+        );
+    }
+
+    // Counted before the database opens, so a start that fails there
+    // still counts toward safe mode. Commands are not starts.
+    let safe = if args.command.is_none() {
+        rt_server::safemode::SafeMode::begin(&args.data_dir, args.safe_mode)
+    } else {
+        Default::default()
+    };
+    let store = Store::open(&args.data_dir)
+        .with_context(|| format!("could not open the database in {}", args.data_dir.display()))?;
+
     match args.command {
         Some(Command::User(cmd)) => rt.block_on(user_command(&store, cmd)),
         Some(Command::ImportSt { path, user }) => rt.block_on(import_st(&store, &path, &user)),
-        #[cfg(feature = "desktop")]
-        None if !args.headless => desktop::run(
-            &rt,
-            store,
-            &listen,
-            &args.data_dir,
-            args.window,
-            window,
-            safe,
-        ),
         None => rt.block_on(async {
             let server = Server::bind(store, &listen, window, safe).await?;
             server

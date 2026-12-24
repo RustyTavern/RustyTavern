@@ -231,6 +231,7 @@ async fn dispatch(engine: &Engine) -> Result<()> {
             st.queue.wake();
             // New messages may make the chat's summary due (MEM-03).
             if let Some(chat) = replied_in {
+                st.host.replied();
                 crate::summary::auto_chat(&st, user, chat).await;
             }
         });

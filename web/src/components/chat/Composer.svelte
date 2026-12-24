@@ -116,6 +116,11 @@
 
   let box: LiveTextarea | undefined = $state();
 
+  /** Puts the cursor in the message box (a tab that was just shown). */
+  export function focusBox() {
+    box?.focus();
+  }
+
   // ---- image attachments (MED-01) ------------------------------------------
 
   /** Uploaded images waiting to go with the next message. */
@@ -203,6 +208,11 @@
     onsend(line, []);
     text = '';
     clearDraft(draftKey);
+  }
+
+  /** A tap on Send or Stop must not pull the cursor out of the box. */
+  function keepFocus(e: PointerEvent) {
+    e.preventDefault();
   }
 
   function keydown(e: KeyboardEvent) {
@@ -304,9 +314,9 @@
     onkeydown={keydown}
   /></ExpandBox>
   {#if busy && !text.trim()}
-    <button class="danger send" onclick={onstop}>{t('chat.composer.stop')}</button>
+    <button class="danger send" onpointerdown={keepFocus} onclick={onstop}>{t('chat.composer.stop')}</button>
   {:else}
-    <button class="primary send" disabled={running || uploading > 0} onclick={send}>{!text.trim() && !images.length ? t('chat.composer.reply') : isCommand(text) ? t('chat.composer.run') : t('chat.composer.send')}</button>
+    <button class="primary send" disabled={running || uploading > 0} onpointerdown={keepFocus} onclick={send}>{!text.trim() && !images.length ? t('chat.composer.reply') : isCommand(text) ? t('chat.composer.run') : t('chat.composer.send')}</button>
   {/if}
 </div>
 

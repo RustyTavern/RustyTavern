@@ -25,6 +25,9 @@ pub const BACKUPS_MAX_GB: &str = "backups.max_gb";
 /// What draws the desktop window on this computer: "servo" or "system".
 /// Unset means Servo wherever it is installed.
 pub const WINDOW_ENGINE: &str = "window.engine";
+/// Whether SillyTavern extensions may run on this server (EXT-07). Off
+/// unless it is `true`.
+pub const ST_COMPAT: &str = "st_compat.enabled";
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
@@ -53,7 +56,8 @@ pub fn all(conn: &Connection) -> Result<BTreeMap<String, Entry>> {
     Ok(out)
 }
 
-fn current(conn: &Connection, key: &str) -> Result<Option<Entry>> {
+/// One key, or `None` when nobody set it.
+pub fn get(conn: &Connection, key: &str) -> Result<Option<Entry>> {
     Ok(conn
         .query_row(
             "SELECT value, rev FROM server_settings WHERE key = ?1",
@@ -73,7 +77,7 @@ fn current(conn: &Connection, key: &str) -> Result<Option<Entry>> {
 /// client saw, 0 if the key did not exist; a mismatch is a conflict.
 /// Returns the new revision, 0 after a removal.
 pub fn set(conn: &Connection, key: &str, value: Option<&Value>, base_rev: i64) -> Result<i64> {
-    let existing = current(conn, key)?;
+    let existing = get(conn, key)?;
     let current_rev = existing.as_ref().map_or(0, |e| e.rev);
     sync::check_rev(
         &format!("Server setting {key}"),

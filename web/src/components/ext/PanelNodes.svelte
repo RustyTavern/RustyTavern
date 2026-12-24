@@ -79,6 +79,10 @@
   p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   section { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }
+  .row:empty { display: none; }
+  /* Sections in a row stand side by side where there is room, to compare them. */
+  .row > :global(section) { flex: 1 1 240px; min-width: 0; align-self: stretch; align-content: start; }
+  .row > :global(.field) { flex: 1 1 100%; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
   li { display: grid; gap: 4px; overflow-wrap: anywhere; }
   .badge { font-size: var(--text-sm); padding: 1px 8px; border: 1px solid var(--border); border-radius: var(--radius-pill); justify-self: start; }

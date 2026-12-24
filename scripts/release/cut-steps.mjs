@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { currentVersion, setVersion, updateChangelog } from "./set-version.mjs";
 
-const isAncestor = (git, a, b) => {
+export const isAncestor = (git, a, b) => {
   try {
     git("merge-base", "--is-ancestor", a, b);
     return true;
@@ -29,7 +29,7 @@ export function problems(git, root, branch) {
   }
   // The tested commit is what ships, so whatever main has must already be in it.
   if (!isAncestor(git, "origin/main", "HEAD")) {
-    found.push(`${branch} does not have everything on main. Merge main into it through a pull request, then run this again.`);
+    found.push(`${branch} does not have everything on main. Run Cut release in merge-main mode, then run this again.`);
   }
   const tag = lastTag(git);
   if (tag) {

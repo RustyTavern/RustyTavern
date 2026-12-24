@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::tree::{siblings_of, walk_up};
 use super::{MAX_PAGE, chat_row, message_row, part_kind};
 use crate::error::{Result, StoreError};
+use crate::names::{Filler, cut};
 
 pub(super) const PREVIEW_CHARS: usize = 120;
 
@@ -156,9 +157,8 @@ pub(super) fn load_messages(
         })?;
         view.parts = parts
             .query_map(params![id, view.active_swipe], |r| {
-                let kind: String = r.get(0)?;
                 Ok(PartView {
-                    kind: part_kind(&kind),
+                    kind: part_kind(r.get_ref(0)?.as_str()?),
                     content: r.get(1)?,
                 })
             })?
@@ -291,7 +291,6 @@ pub fn tree(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Vec<TreeNod
          FROM messages m WHERE m.chat_id = ?1 ORDER BY m.id",
     )?;
     let rows = stmt.query_map(params![chat_id], |r| {
-        let text: Option<String> = r.get(6)?;
         Ok(TreeNode {
             id: r.get(0)?,
             parent_id: r.get(1)?,
@@ -299,12 +298,16 @@ pub fn tree(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Vec<TreeNod
             author_name: r.get(3)?,
             created_at: r.get(4)?,
             deleted: r.get(5)?,
-            preview: text
-                .unwrap_or_default()
-                .chars()
-                .take(PREVIEW_CHARS)
-                .collect(),
+            preview: r.get::<_, Option<String>>(6)?.unwrap_or_default(),
         })
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut names = Filler::new(conn, user_id);
+    let mut out = Vec::new();
+    for node in rows {
+        let mut n = node?;
+        let text = names.fill(chat_id, &n.author_kind, &n.author_name, n.preview)?;
+        n.preview = cut(&text, PREVIEW_CHARS);
+        out.push(n);
+    }
+    Ok(out)
 }

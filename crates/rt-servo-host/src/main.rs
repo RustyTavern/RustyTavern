@@ -8,7 +8,8 @@
 //!
 //! - to this program: `show` (bring the window back), `quit`;
 //! - from it: `ready` (the window is up), `closed` (the user closed the
-//!   window), `failed <reason>` (Servo could not start; the shell falls back
+//!   window), `choose-server` (the page asked for the page that changes the
+//!   server), `failed <reason>` (Servo could not start; the shell falls back
 //!   to the system webview).
 //!
 //! Standard input closing also quits, so the window never outlives the
@@ -731,7 +732,7 @@ impl WebViewDelegate for Shell {
             self.close_popup(&webview);
             return;
         }
-        if nav::allow_in_window(&self.app_url, &request.url) {
+        if nav::allow_in_window(&self.app_url, &request.url, || send("choose-server")) {
             request.allow();
         } else {
             request.deny();

@@ -337,7 +337,13 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         .map(|h| rt_prompt::summary::Line {
             id: h.id,
             name: h.name.clone(),
-            text: h.text.clone(),
+            text: {
+                let who = match h.author_kind.as_str() {
+                    "character" => &h.name,
+                    _ => &char_name,
+                };
+                rt_core::names::fill(&h.text, who, &user_name).into_owned()
+            },
         })
         .collect();
     let instructions = req
@@ -378,6 +384,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         kind,
         target,
         prompt_tokens: built.tokens,
+        shown: Vec::new(),
         request: TextRequest {
             prompt: built.prompt.clone(),
             model,

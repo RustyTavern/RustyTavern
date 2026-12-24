@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "extensions": [
+    {
+      "manifest": {
+        "id": "word-count",
+        "name": "Word count",
+        "version": "1.0.0",
+        "sdk": "^0.1",
+        "main": "main.js",
+        "description": "Counts the words in a chat and asks your model for the main topics.",
+        "author": "RustyTavern",
+        "permissions": ["ui:panel", "ui:message-action", "ui:slash-command", "storage", "chat:read", "generate"]
+      },
+      "module": "../sdk/ui/examples/word-count/main.js",
+      "sha256": "ece52f0e998b9c713d7931435e126c9f958d22b9c3861b77832d8f8367d18e70",
+      "page": "https://github.com/RustyTavern/RustyTavern/tree/main/sdk/ui/examples/word-count"
+    }
+  ]
+}

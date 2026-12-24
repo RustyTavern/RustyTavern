@@ -10,7 +10,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use rt_engine::text::{Context, TextJob};
-use rt_ext::manifest::{CHAT_READ, CHAT_WRITE, GENERATE};
+use rt_ext::manifest::{CHAT_READ, CHAT_WRITE, CONNECTIONS_READ, GENERATE, GENERATE_CHAT};
 use rt_prompt::Message;
 use rt_store::conversation::HistoryPage;
 use rt_store::extensions::{self as ext, ExtensionView};
@@ -60,7 +60,7 @@ pub(crate) fn not_in_safe_mode(state: &AppState) -> ApiResult<()> {
 }
 
 /// Refuses unless the user granted the extension `permission`.
-async fn check(
+pub(crate) async fn check(
     state: &AppState,
     user: &User,
     id: &str,
@@ -171,8 +171,11 @@ pub struct AskBody {
     pub op_id: String,
     /// The chat whose connection and settings are used.
     pub chat_id: Option<i64>,
-    /// `chat` puts the chat's normal prompt first. It needs `chat:read`,
-    /// because the answer can repeat what is in it.
+    /// The connection to use instead of the chat's. It needs
+    /// `connections:read`.
+    pub connection_id: Option<i64>,
+    /// `chat` puts the chat's normal prompt first. It needs `chat:read` or
+    /// `generate:chat`, because the answer can repeat what is in it.
     #[serde(default)]
     pub context: Context,
     pub messages: Vec<Message>,
@@ -207,8 +210,11 @@ pub async fn ask(
         format!("text/{owner}"),
         move |tx| {
             let e = ext::require(tx, uid, &id, Some(GENERATE))?;
-            if b.context == Context::Chat {
+            if b.context == Context::Chat && !e.needs.iter().any(|n| n == GENERATE_CHAT) {
                 ext::require(tx, uid, &id, Some(CHAT_READ))?;
+            }
+            if b.connection_id.is_some() {
+                ext::require(tx, uid, &id, Some(CONNECTIONS_READ))?;
             }
             if gens::active_of(tx, uid, &owner)? >= MAX_JOBS {
                 return Err(StoreError::ExtensionRefused {
@@ -223,7 +229,7 @@ pub async fn ask(
             };
             let job = TextJob {
                 chat_id: b.chat_id,
-                connection_id: None,
+                connection_id: b.connection_id,
                 context: b.context,
                 messages: b.messages,
                 max_tokens: b.max_tokens,

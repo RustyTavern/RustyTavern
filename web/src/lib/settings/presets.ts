@@ -5,6 +5,8 @@
 // RustyTavern's layout (`layout/prompt_sections`), each starting at one
 // entry and running to the next section.
 
+import type { Key } from '../i18n/index.svelte';
+
 export interface PresetSummary {
   id: number;
   kind: string;
@@ -245,4 +247,58 @@ export function plainFields(doc: Record<string, unknown>): [string, string | num
     const [k, v] = e;
     return k !== 'name' && (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean');
   });
+}
+
+/** Where a prompt entry keeps its tool (PRM-16, `rt_core::preset_tools`). */
+export const TOOL_FIELD = 'rustytavern_tool';
+
+/** `declare`: a tool the preset answers. `state`: a call already answered
+ *  when the reply starts. `call`: a call every reply starts with. */
+export type ToolEntryType = 'declare' | 'state' | 'call';
+
+export interface ToolEntry {
+  type: ToolEntryType;
+  tool: string;
+  description?: string;
+  parameters?: Record<string, unknown>;
+  arguments?: Record<string, unknown>;
+  result?: string;
+}
+
+export function toolOf(entry: PromptEntry | undefined): ToolEntry | null {
+  const v = entry?.[TOOL_FIELD] as ToolEntry | undefined;
+  return v && typeof v === 'object' && ['declare', 'state', 'call'].includes(v.type) ? v : null;
+}
+
+export const TOOL_TEXT: Record<ToolEntryType, { title: Key; about: Key }> = {
+  declare: { title: 'settings.presets.tools.type.declare', about: 'settings.presets.tools.about.declare' },
+  state: { title: 'settings.presets.tools.type.state', about: 'settings.presets.tools.about.state' },
+  call: { title: 'settings.presets.tools.type.call', about: 'settings.presets.tools.about.call' },
+};
+
+/** The tools this preset answers itself, by name. */
+export function answeredTools(doc: Record<string, unknown>): string[] {
+  const list = Array.isArray(doc.prompts) ? (doc.prompts as PromptEntry[]) : [];
+  const names = list.map(toolOf).filter((x) => x !== null && x.type !== 'call').map((x) => x!.tool);
+  return [...new Set(names)];
+}
+
+/** A tool name no entry of the preset has yet. */
+export function freeToolName(doc: Record<string, unknown>, base: string): string {
+  const taken = answeredTools(doc);
+  let name = base;
+  for (let n = 2; taken.includes(name); n++) name = `${base}_${n}`;
+  return name;
+}
+
+/** Reads a JSON object someone typed; empty text is an empty object. `null`
+ *  when it is something else. */
+export function readObject(text: string): Record<string, unknown> | null {
+  if (!text.trim()) return {};
+  try {
+    const v: unknown = JSON.parse(text);
+    return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
 }

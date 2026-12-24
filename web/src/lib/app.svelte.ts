@@ -32,6 +32,7 @@ import type {
   TabTarget,
 } from './api/types';
 import { allChats, chatState, chatsWithCharacter, forgetChat, knownChat } from './chat/chat.svelte';
+import { fillNames } from './chat/names';
 import { applyPlaces, applyShelf, type ChatRow, fromIndex } from './chat/chatList';
 import { isReply, queue } from './chat/generation.svelte';
 import { unread } from './chat/unread.svelte';
@@ -495,6 +496,7 @@ class App {
       }
       case 'persona': {
         for (const c of allChats()) void c.refreshUserName();
+        void this.loadChats();
         break;
       }
       case 'summary': {
@@ -662,7 +664,13 @@ class App {
       s.member_ids = here.map((m) => m.character_id);
       if (s.members.length > 1) s.kind = 'group';
     }
-    const preview = (m: Message) => (m.parts.find((x) => x.kind === 'text')?.content ?? '').slice(0, 120);
+    const preview = (m: Message) => {
+      const text = m.parts.find((x) => x.kind === 'text')?.content ?? '';
+      const shown = knownChat(p.chat_id)?.fillNames(text, m);
+      // Only the server knows the names of a chat this page has not opened.
+      if (shown === undefined && fillNames(text, '', '') !== text) void this.loadChats();
+      return (shown ?? text).slice(0, 120);
+    };
     if (p.op === 'message_added') {
       s.message_count += 1;
       s.last_preview = preview(p.message);

@@ -163,9 +163,7 @@ pub fn plan(u: &Update<'_>, count: &dyn Fn(&str) -> usize) -> Option<Planned> {
     } else {
         u.instructions
     };
-    let instructions = instructions
-        .replace("{{char}}", u.char_name)
-        .replace("{{user}}", u.user_name);
+    let instructions = rt_core::names::fill(instructions, u.char_name, u.user_name).into_owned();
     let budget = u.context_length.saturating_sub(u.max_tokens);
     let mut head = Vec::new();
     if let Some(current) = u.current.filter(|c| !c.trim().is_empty()) {

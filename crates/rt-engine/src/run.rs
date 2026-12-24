@@ -134,11 +134,36 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
         }
     }
     let mut written = Written::new(engine, &g, resumed).await;
-    let limit = crate::tools::round_limit(&g);
+    // The preset can start the reply with calls (PRM-16). They are recorded
+    // like the model's own, so a restart never makes them twice.
+    if steps.is_empty() {
+        let calls = job.prefill();
+        if !calls.is_empty() {
+            let set = job.tools.as_ref();
+            let made = match crate::tools::record(engine, &g, set, "", "", calls, 0).await {
+                Ok(Some(now)) if now.status == "running" => crate::tools::stored(engine, id).await,
+                // Waiting for the user, or ended meanwhile.
+                Ok(_) => return,
+                Err(e) => Err(e),
+            };
+            steps = match made {
+                Ok(s) => s,
+                Err(e) => {
+                    end(engine, id, End::Error, "", "", Some(&e.message())).await;
+                    return;
+                }
+            };
+        }
+    }
+    // Calls the model did not make do not use up one of its rounds.
+    let prefilled = steps
+        .first()
+        .is_some_and(|s| crate::prompt::from_preset(&s.call_id));
+    let limit = crate::tools::round_limit(&g) + usize::from(prefilled);
     let mut outcome: (End, Option<String>) = loop {
         let round = steps.last().map_or(0, |s| s.round as usize + 1);
         if round > 0 {
-            match crate::tools::run_allowed(engine, &g, steps, &mut stop).await {
+            match crate::tools::run_allowed(engine, &g, steps.clone(), &mut stop).await {
                 Ok(true) => {}
                 Ok(false) => break (End::Cancelled, None),
                 Err(e) => break (End::Error, Some(e.message())),
@@ -189,7 +214,8 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
             written.flush(engine, &g).await;
             let calls = written.calls.take();
             let (said, thinking) = written.this_round();
-            match crate::tools::record(engine, &g, said, thinking, calls, round).await {
+            let set = job.tools.as_ref();
+            match crate::tools::record(engine, &g, set, said, thinking, calls, round).await {
                 Ok(Some(now)) if now.status == "running" => {}
                 // Waiting for the user, or ended meanwhile.
                 Ok(_) => return,
@@ -220,7 +246,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
     // the user just watched would go with it.
     if outcome.0 == End::Done && text.is_empty() && written.thought {
         outcome = (End::Error, Some(ONLY_THOUGHT.into()));
-    } else if outcome.0 == End::Done && text.is_empty() && !job.request.rounds.is_empty() {
+    } else if outcome.0 == End::Done && text.is_empty() && !steps.is_empty() {
         outcome = (End::Error, Some(ONLY_CALLED.into()));
     }
     // Output scripts change the stored reply, so they run on the final

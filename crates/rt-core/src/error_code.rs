@@ -54,10 +54,18 @@ pub enum ErrorCode {
     /// The address did not resolve. `name`, `reason`; `variant`
     /// `no_address` when it resolved to nothing.
     EndpointUnresolved,
+    /// An extension could not be downloaded. `site`, `reason`; `variant`
+    /// `hash` with `name` when the file is not the reviewed one, `catalog`
+    /// when it was the catalog itself.
+    ExtensionDownload,
     /// An extension may not do this for this user. `extension`; `variant`
     /// `not_granted` with `permission`, `too_many_jobs` with `max`, or
     /// `safe_mode`.
     ExtensionRefused,
+    /// The server part of an extension did not answer a call. `extension`,
+    /// `reason`; `variant` `said` (`reason` is its own message), `timeout`,
+    /// `memory`, `busy`, `sent_twice` or `crashed`.
+    ExtensionFailed,
     /// The inbox is full. `max`.
     InboxFull,
     InboxTokenInvalid,
@@ -83,7 +91,8 @@ pub enum ErrorCode {
     PairCodeInvalid,
     PairCodeUsed,
     ProxyUntrusted,
-    /// A card download failed. `site`, `reason`.
+    /// A card download failed. `site`, `reason`; `variant` `media` when it
+    /// was an image or video in a message.
     SourceFailed,
     /// The source sends something that is not a card. `reason`.
     SourceNotACard,
@@ -121,7 +130,9 @@ impl ErrorCode {
         ErrorCode::EndpointInternal,
         ErrorCode::EndpointNotApproved,
         ErrorCode::EndpointUnresolved,
+        ErrorCode::ExtensionDownload,
         ErrorCode::ExtensionRefused,
+        ErrorCode::ExtensionFailed,
         ErrorCode::HostNotAllowed,
         ErrorCode::InboxFull,
         ErrorCode::InboxTokenInvalid,
@@ -167,7 +178,9 @@ impl ErrorCode {
             ErrorCode::EndpointInternal => "endpoint_internal",
             ErrorCode::EndpointNotApproved => "endpoint_not_approved",
             ErrorCode::EndpointUnresolved => "endpoint_unresolved",
+            ErrorCode::ExtensionDownload => "extension_download",
             ErrorCode::ExtensionRefused => "extension_refused",
+            ErrorCode::ExtensionFailed => "extension_failed",
             ErrorCode::HostNotAllowed => "host_not_allowed",
             ErrorCode::InboxFull => "inbox_full",
             ErrorCode::InboxTokenInvalid => "inbox_token_invalid",

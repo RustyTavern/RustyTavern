@@ -119,7 +119,7 @@ const strip = (html: string) => {
   return d.textContent ?? '';
 };
 
-const streamed = (src: string) => splitBlocks(src).map(renderBlock).join('');
+const streamed = (src: string) => splitBlocks(src).map((b) => renderBlock(b)).join('');
 
 describe('message formatting table', () => {
   for (const c of CASES) {

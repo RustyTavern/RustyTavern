@@ -1,0 +1,10 @@
+{
+  "id": "message-marks",
+  "name": "Message marks",
+  "version": "1.0.0",
+  "sdk": "^0.1.1",
+  "main": "main.js",
+  "description": "Shows the length of each message and lets you mark the ones to come back to.",
+  "author": "RustyTavern",
+  "permissions": ["ui:message-renderer", "chat:read", "storage"]
+}

@@ -92,6 +92,17 @@ The owner asked for an option without one (2026-12-22). None isolates as well: a
 - Stopping removes the iframe, which ends the frame and all its workers.
 - Watchdog: `rt-ping` every 500 ms; six in a row without a `pong` (3 s) stop the extension. Pings are counted, not time, so a page that slept does not blame the extension; before the first answer it gets 20. A `for(;;){}` in the worker was stopped in 3.0 s in every engine, with at most 4 ms of delay on the app's thread.
 
+### Islands
+
+A SillyTavern extension (EXT-07, [st-extensions.md](st-extensions.md)) needs a page, because it is written against SillyTavern's. So it runs in the frame's document and not in a worker, and gets a frame of its own, an "island".
+
+- `GET /st/{id}/{hash}/island.html` serves the page with `sandbox allow-scripts` in its policy, so its origin is opaque even when it is opened by hand. The policy lets it load from its own path only: our stand-ins and the extension's files from the database. `connect-src` covers only the extension's own files.
+- `script-src` has `'unsafe-eval'`, because WTracker compiles its templates. What keeps an island apart from the app is its origin and not what its scripts may do.
+- The port, the strikes, the watchdog and the two permission checks are those of other extensions. The calls are its own list (`islandMethods.ts`), and none of them takes the key it writes: the server uses the one in its catalog.
+- It is visible, unlike the frame of other extensions, and labelled with the extension's name around it. It never covers the rest of the app, and popups stay inside it.
+- **Not kept off the network for certain.** The policy stops requests, sockets, beacons and pictures, and the hostile test proves that in Chromium. WebRTC in Chromium and prefetch or navigation in Servo are ways out that no policy closes. So an island is only told what its permissions cover, and the question before it is turned on says that it could pass that on.
+- Only extensions in the catalog (`crates/rt-ext/src/st.rs`) can be installed, each file checked against its hash. The server checks nothing else about their code.
+
 ## Message protocol (v0)
 
 All messages are structured-clone data on the extension's port. JSON-compatible values only; the host rejects anything else.
@@ -102,10 +113,11 @@ All messages are structured-clone data on the extension's port. JSON-compatible 
 | host to ext | `{ id, ok: true, r }` | Result |
 | host to ext | `{ id, ok: false, e: { code, message } }` | Error |
 | host to ext | `{ ev, d }` | Event (`chat.change`, `storage.change`, `model.end` and so on) |
+| host to ext | `{ ev: 'messages', d: { unmount, update, mount } }` | Messages that left view, changed or came into view, for message renderers; the SDK answers with the method `ui.messageViews` |
 | host to ext | `{ ev: 'run', d: { run, target, ... } }` | The user pressed something the extension added; the SDK answers with the method `ext.done` |
 | host to ext | `{ ev: 'rt-ping', d: n }` | Watchdog; the SDK answers `{ pong: n }` |
 
-Error codes: `bad_request` (unknown field), `unknown_method`, `bad_params`, `too_large`, `not_granted`, `rate_limited`, `failed`, `no_chat`, `name_taken`, `offline`, and the codes of the server's API.
+Error codes: `bad_request` (unknown field), `unknown_method`, `bad_params`, `too_large`, `not_granted`, `rate_limited`, `failed`, `no_chat`, `name_taken`, `not_pressed`, `offline`, and the codes of the server's API.
 
 Host rules, every one tested in the spike:
 
@@ -127,14 +139,26 @@ Host rules, every one tested in the spike:
 |---|---|---|
 | (none) | `ui.toast` | With the extension's name, three in five seconds |
 | `ui:panel`, `ui:message-action`, `ui:slash-command` | Declarative UI pieces the host draws | Labelled with the extension's name |
+| `ui:message-renderer` (0.4) | The same under messages, while they are in view | Labelled; needs `chat:read` too, and only for chats on screen |
 | `storage` | Its own storage (EXT-10) | Per user and extension |
 | `chat:read` | Messages of a chat on screen | Copies |
 | `chat:write` | Append, edit with base revision | Through the normal op path, `op_id` and revisions |
+| `characters:create` (0.4) | Show a card in a dialog of the app | The user adds or downloads it there; only during a press (`not_pressed`), text fields only |
+| `server`, `hook:...`, `characters:read`, `net:<host>` | The part on the server (0.4, below) | `server` is added for every extension that has one |
 | `generate` | Model requests, behind chat replies | At most 4 waiting; with the chat's prompt it needs `chat:read` too |
 
-- Not in 0.3: `characters:read` (it comes with the first extension that needs it, the card creator) and `net:<host>`. The rules for `net:<host>` when it comes:
-  - Grants that combine into an exfiltration path are shown together in plain words: "can read your open chat and send data to example.com".
-  - It goes through the server: HTTPS only, exact host match, the server resolves the name and refuses loopback, private and link-local addresses unless an admin approved the endpoint (the same rules as connections, `rt_core::net`), checks again on every redirect, caps size and time, and never forwards cookies or the app's credentials.
+## Server parts (0.4, #121)
+
+They run as WASM components in wasmtime, inside the server's process (`crates/rt-ext/src/wasm/`).
+
+- **Memory.** Each call gets a new instance, so a crash ends one call and nothing stays for the next user. 64 MB over all its memories.
+- **Time.** Running code gives way every 10 ms and is dropped at its limit. The clock for that is a thread of its own, so it works while every worker of the server is busy. Hooks nobody waits for have separate slots from prompts and routes.
+- **Traps.** wasmtime checks memory and arithmetic in the code instead of with signal handlers, which would be shared with the desktop's web view and Android's runtime. It costs some speed.
+- **System.** The WASI interface that languages need is there without files, variables, arguments or sockets.
+- **Grants.** Every host function looks up the grant in the same transaction as its work, so turning an extension off also stops what it is doing. Chat functions reach only the chat the call is about.
+- **Network** (`net:<host>`). Exact host match; HTTPS only; the server resolves the name, refuses loopback, private and link-local addresses unless an admin approved that address (`net::guard_granted`), and connects to what it checked. Redirects are not followed: the extension has to ask for the next address itself. No cookies or credentials of the app go along. When an extension reads chats or characters and names a host, the consent screen says that it can send what it reads there.
+- **Answers of routes** are always sent as JSON, so an extension cannot put a page or script on the app's address.
+- **Residual risk.** A bug in wasmtime's compiler or runtime could let a component out. Only an admin installs one, and `wasmtime` stays on a line that gets security fixes.
 
 ## Server requirements found by the spike
 

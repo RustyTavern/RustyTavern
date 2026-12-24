@@ -52,10 +52,10 @@ Rust stable, edition 2024: tokio, axum, rusqlite (bundled, WAL, one writer task,
 - `Part of #n`, not `Closes #n`: GitHub closes issues only on merges to `main`, so the release PR lists `Closes #n` for each.
 - Linux and Windows tests run on every work PR and on every push to the release branch. macOS does not run on work PRs; do not add it. It runs in the release build and on fixes that go straight to `main`.
 - Only a fix to a file that takes effect from `main` goes straight to `main`: the release and review workflows, `dependabot.yml`, and workflows started by issues, a schedule or by hand. Name its branch `hotfix/...`: the `pr-target` check refuses a pull request into `main` from any branch but `hotfix/...` and the release workflow's `release/v...`. Open it as a draft, wait for the owner, and merge it with a merge commit (`merge_method=merge`).
-- Until the release app can merge `main` into the release branch, do not open a direct fix unless Rihoj also allows a one-time merge. For that merge, Rihoj allows merge commits on the release branch, every other merge into it pauses, `main` goes in with a merge commit, and Rihoj sets the branch back to squash only.
+- After a direct fix, `main` reaches the release branch as a merge commit pushed by the release app, because a squash would leave the branch behind: the owner runs Cut release in `merge-main` mode, and mode `release` does it first if the branch is behind. If the run stops on a conflict or on migrations, resolve it in a PR into the release branch with auto-merge off (`scripts/sync-main`, no `--base`); `docs/releasing.md` has the steps. Check that no migration from the two sides rebuilds the same table: the later rebuild would drop the other's columns.
 - A patch comes from `release/X.Y` too, cut again from `main` after the old branch is deleted: 0.4.1 comes from `release/0.4`. It takes fixes only.
 - Dependabot targets the open release branch. If a security update opens against `main`, redo it on the release branch.
-- The release PR to `main` belongs to the Cut release workflow (`docs/releasing.md`). Never open, mark ready, merge or turn on auto-merge for one by hand. The publish run waits for the owner's approval on GitHub; never approve it for them. `main` has to be in the release branch before the release, as a merge commit: a squash leaves the branch behind. When merging it, check that no migration from the two sides rebuilds the same table: the later rebuild would drop the other's columns.
+- The release PR to `main` belongs to the Cut release workflow (`docs/releasing.md`). Never open, mark ready, merge or turn on auto-merge for one by hand. The publish run waits for the owner's approval on GitHub; never approve it for them.
 
 Repo: `RustyTavern/RustyTavern`. `main` takes changes only through PRs merged with a merge commit; `v*` tags never move. Work is tracked in GitHub issues and the RustyTavern GitHub Project. The website repo (`rustytavern.github.io`) has no releases, so its PRs go to `main`.
 
@@ -119,6 +119,7 @@ The server embeds `web/dist`, so build the web client first. Required checks: `f
 | Extension storage, no HTTP | `crates/rt-ext` |
 | Model backends, `FakeKobold` for tests | `crates/rt-gen` |
 | SillyTavern import and export | `crates/rt-interop` (test fixtures in `tests/`) |
+| Extensions that come with the program (card creator) | `extensions/` |
 | Card sources (Chub, Botbooru) | `crates/rt-library` |
 | HTTP routes, one file per area; server tests | `crates/rt-server/src/*.rs`, `crates/rt-server/src/tests/` |
 | Web client | `web/src/components` (UI), `web/src/lib` (api, sync, chat, i18n) |
@@ -131,6 +132,8 @@ The server embeds `web/dist`, so build the web client first. Required checks: `f
 | Shared shapes (jobs, prompt parts, tools, message row) and which issue owns which files | `docs/core-interfaces.md` |
 | Extensions: using, writing, SDK, how to add a call | `docs/extensions.md`, `docs/extension-sandbox.md` |
 | MCP servers and skills: use, limits, security | `docs/mcp-and-skills.md` |
+| SillyTavern extensions (Dice, Objective, WTracker): islands, supported list | `docs/st-extensions.md` |
+| Card creator: use, how it works | `docs/card-creator.md` |
 | Extension storage: API, limits, trash | `docs/extension-storage.md` |
 | Feature list and priorities | `FEATURES.md` |
 | UI strings and the i18n ratchet | `docs/i18n.md` |

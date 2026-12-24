@@ -51,6 +51,16 @@
     }
   });
 
+  // Showing a tab puts the cursor back in its message box, on a desktop only:
+  // on a phone it would raise the keyboard.
+  $effect(() => {
+    if (!active || window.matchMedia('(pointer: coarse)').matches) return;
+    queueMicrotask(() => {
+      const a = document.activeElement;
+      if (!a || a === document.body || !a.closest('input, textarea, [contenteditable]')) composer?.focusBox();
+    });
+  });
+
   const conflict = $derived(chat.conflict);
   const lastId = $derived(chat.messages[chat.messages.length - 1]?.id);
 

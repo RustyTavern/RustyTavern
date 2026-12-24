@@ -87,18 +87,67 @@ impl FromStr for Engine {
     }
 }
 
-/// What to show and how.
+/// Whose page the window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// The server this program runs.
+    Local,
+    /// A server somewhere else. It is not trusted with anything that belongs
+    /// to this computer.
+    Remote,
+    /// The page that asks which server to use.
+    Choose,
+}
+
+/// What the window shows. The window never leaves the origin of `url`.
 #[derive(Debug, Clone)]
-pub struct Options {
-    /// The page to load, normally the local server's root.
+pub struct Page {
     pub url: Url,
-    /// `None` picks [`Engine::preferred`].
-    pub engine: Option<Engine>,
-    pub title: String,
+    pub kind: Kind,
     /// Where the engines keep cache, cookies and local storage. Kept inside
     /// RustyTavern's data folder so the app never writes next to the
     /// executable (WebView2's default) or into a shared browser profile.
+    /// Each server needs its own: cookies ignore ports, so two servers
+    /// behind the same host would otherwise read each other's sign-in.
     pub profile_dir: PathBuf,
+}
+
+impl Page {
+    /// The address for a window drawn by `engine`. The app reads `window`
+    /// to offer window settings only inside the window, and to know which
+    /// engine really drew it after a fallback. Another computer's server
+    /// learns only that it is in a window: the engine setting it would
+    /// offer is its own computer's.
+    pub(crate) fn address(&self, engine: Engine) -> Url {
+        let mut url = self.url.clone();
+        match self.kind {
+            Kind::Local => url.query_pairs_mut().append_pair("window", engine.name()),
+            Kind::Remote => url.query_pairs_mut().append_pair("window", "remote"),
+            Kind::Choose => return url,
+        };
+        url
+    }
+
+    pub(crate) fn tooltip(&self, title: &str) -> String {
+        match self.kind {
+            Kind::Local => format!("{title}: the server keeps running while this icon is here"),
+            Kind::Remote => format!(
+                "{title}: connected to {}",
+                self.url.host_str().unwrap_or_default()
+            ),
+            Kind::Choose => title.to_string(),
+        }
+    }
+}
+
+/// How to show the window.
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// The first page. [`WindowHandle::open`] shows another.
+    pub page: Page,
+    /// `None` picks [`Engine::preferred`].
+    pub engine: Option<Engine>,
+    pub title: String,
     /// Start with only the tray icon, for example when launched at login.
     pub start_hidden: bool,
     /// Show the window without activating it, so scripted runs never take
@@ -108,17 +157,6 @@ pub struct Options {
     /// Servo only: save a PNG of the page once it has loaded. For smoke
     /// tests.
     pub screenshot: Option<PathBuf>,
-}
-
-impl Options {
-    /// The first page for a window drawn by `engine`. The page reads the
-    /// name to offer window settings only inside the window, and to know
-    /// which engine really drew it after a fallback.
-    pub(crate) fn page(&self, engine: Engine) -> Url {
-        let mut url = self.url.clone();
-        url.query_pairs_mut().append_pair("window", engine.name());
-        url
-    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -136,53 +174,83 @@ pub enum Error {
     Start(String),
 }
 
-/// Asks the window to close and [`run`] to return. Clone it into a Ctrl-C
+/// Controls the window from other threads: [`quit`](Self::quit) makes [`run`]
+/// return, [`open`](Self::open) shows another page. Clone it into a Ctrl-C
 /// handler or the server task; it works before the window exists too.
 #[derive(Clone, Default)]
-pub struct QuitHandle(Arc<Mutex<QuitState>>);
+pub struct WindowHandle(Arc<Mutex<WindowState>>);
 
 #[derive(Default)]
-struct QuitState {
-    requested: bool,
+struct WindowState {
+    quit: bool,
+    next: Option<Page>,
     waker: Option<Box<dyn Fn() + Send>>,
+    choose: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
-impl QuitHandle {
+impl WindowHandle {
     pub fn new() -> Self {
         Self::default()
     }
 
     pub fn quit(&self) {
-        let state = self.lock_and_request();
-        if let Some(wake) = &state.waker {
-            wake();
+        let mut state = self.lock();
+        state.quit = true;
+        state.wake();
+    }
+
+    /// Replaces what the window shows, and brings the window up.
+    pub fn open(&self, page: Page) {
+        let mut state = self.lock();
+        state.next = Some(page);
+        state.wake();
+    }
+
+    /// Sets what happens when the user asks to choose a server, from the
+    /// tray or from a page. Runs on the UI thread, so it must not block. The
+    /// page may be another computer's, so all this may do is ask the user.
+    pub fn on_choose_server(&self, f: impl Fn() + Send + Sync + 'static) {
+        self.lock().choose = Some(Arc::new(f));
+    }
+
+    pub(crate) fn choose_server(&self) {
+        // Called without the lock, which `open` needs.
+        let f = self.lock().choose.clone();
+        if let Some(f) = f {
+            f();
         }
     }
 
     pub fn is_requested(&self) -> bool {
-        self.lock().requested
+        self.lock().quit
+    }
+
+    pub(crate) fn take_page(&self) -> Option<Page> {
+        self.lock().next.take()
     }
 
     /// Called by the shell once its event loop exists. Wakes it at once if a
-    /// quit came in while it was starting.
+    /// request came in while it was starting.
     pub(crate) fn set_waker(&self, wake: impl Fn() + Send + 'static) {
         let mut state = self.lock();
-        if state.requested {
+        state.waker = Some(Box::new(wake));
+        if state.quit || state.next.is_some() {
+            state.wake();
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, WindowState> {
+        // A panic while holding this lock leaves every field valid, so a
+        // poisoned lock is safe to reuse.
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl WindowState {
+    fn wake(&self) {
+        if let Some(wake) = &self.waker {
             wake();
         }
-        state.waker = Some(Box::new(wake));
-    }
-
-    fn lock_and_request(&self) -> std::sync::MutexGuard<'_, QuitState> {
-        let mut state = self.lock();
-        state.requested = true;
-        state
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, QuitState> {
-        // A panic while holding this lock leaves only a bool and a waker
-        // behind, both still valid, so a poisoned lock is safe to reuse.
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -193,17 +261,19 @@ pub fn show_message(text: &str) {
 }
 
 /// Opens the window and blocks until the user quits from the tray (or the
-/// window, when there is no tray), or `quit` is triggered.
+/// window, when there is no tray), or `handle` asks to.
 ///
 /// Must run on the main thread: macOS only allows windows there.
-pub fn run(options: &Options, quit: &QuitHandle) -> Result<(), Error> {
+pub fn run(options: &Options, handle: &WindowHandle) -> Result<(), Error> {
     let engine = match options.engine {
         Some(e) if !e.is_installed() => return Err(Error::NotInstalled(e)),
         Some(e) => e,
         None => Engine::preferred(),
     };
-    tracing::info!(%engine, url = %options.url, "opening the desktop window");
-    shell::run(engine, options, quit).map_err(Error::Start)
+    // Only the origin: the address of the page that asks for a server holds
+    // its token.
+    tracing::info!(%engine, url = %options.page.url.origin().ascii_serialization(), "opening the desktop window");
+    shell::run(engine, options, handle).map_err(Error::Start)
 }
 
 #[cfg(test)]
@@ -227,7 +297,7 @@ mod tests {
     #[test]
     fn quit_before_the_window_exists_wakes_it_on_start() {
         use std::sync::atomic::{AtomicUsize, Ordering};
-        let quit = QuitHandle::new();
+        let quit = WindowHandle::new();
         quit.quit();
         let woken = Arc::new(AtomicUsize::new(0));
         let w = woken.clone();
@@ -238,6 +308,48 @@ mod tests {
         quit.quit();
         assert_eq!(woken.load(Ordering::SeqCst), 2);
         assert!(quit.is_requested());
+    }
+
+    fn page(kind: Kind) -> Page {
+        Page {
+            url: Url::parse("https://home.example/").unwrap(),
+            kind,
+            profile_dir: PathBuf::new(),
+        }
+    }
+
+    #[test]
+    fn only_the_local_server_learns_the_engine() {
+        let address = |kind| page(kind).address(Engine::Servo).to_string();
+        assert_eq!(address(Kind::Local), "https://home.example/?window=servo");
+        assert_eq!(address(Kind::Remote), "https://home.example/?window=remote");
+        assert_eq!(address(Kind::Choose), "https://home.example/");
+    }
+
+    #[test]
+    fn a_page_opened_early_waits_for_the_window() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let handle = WindowHandle::new();
+        handle.open(page(Kind::Choose));
+        handle.open(page(Kind::Remote));
+        let woken = Arc::new(AtomicUsize::new(0));
+        let w = woken.clone();
+        handle.set_waker(move || {
+            w.fetch_add(1, Ordering::SeqCst);
+        });
+        assert_eq!(woken.load(Ordering::SeqCst), 1);
+        assert_eq!(handle.take_page().unwrap().kind, Kind::Remote);
+        assert!(handle.take_page().is_none());
+        assert!(!handle.is_requested());
+    }
+
+    #[test]
+    fn choosing_a_server_may_open_a_page_at_once() {
+        let handle = WindowHandle::new();
+        let h = handle.clone();
+        handle.on_choose_server(move || h.open(page(Kind::Choose)));
+        handle.choose_server();
+        assert!(handle.take_page().is_some());
     }
 
     #[test]

@@ -16,12 +16,16 @@ export type Activate = (rt: RustyTavern) => void | Promise<void>;
 
 export interface RustyTavern {
   readonly extension: { readonly id: string; readonly version: string };
-  /** The SDK version of this RustyTavern, such as `0.1.0`. */
+  /** The SDK version of this RustyTavern, such as `0.1.2`. */
   readonly sdk: string;
   readonly ui: Ui;
   /** Needs `storage`. */
   readonly storage: Storage;
   readonly chat: ChatApi;
+  /** For an extension with a part that runs in the server. */
+  readonly server: ServerPart;
+  /** Needs `characters:create`. */
+  readonly characters: Characters;
   /** Needs `generate`. */
   readonly model: ModelApi;
 }
@@ -41,16 +45,67 @@ export interface ExtensionError extends Error {
 export interface Ui {
   /** Shows a short note with the extension's name. */
   toast(text: string): Promise<void>;
-  /** Adds a panel, opened from the chat menu. Needs `ui:panel`. */
-  panel(options: { id: string; title: string }): Panel;
+  /**
+   * Adds a panel, opened from the chat menu and from Settings, Extensions.
+   * With `library` the character library has a button for it too (SDK 0.1.2).
+   * Needs `ui:panel`.
+   */
+  panel(options: { id: string; title: string; library?: boolean }): Panel;
   /** Adds a button to every message. Needs `ui:message-action`. */
   messageAction(options: MessageAction): Promise<void>;
+  /** Draws something under messages. Needs `ui:message-renderer` and `chat:read`. */
+  messageRenderer(renderer: MessageRenderer): Promise<void>;
   /** Adds a command to the message box. Needs `ui:slash-command`. */
   slashCommand(options: SlashCommand): Promise<void>;
 }
 
 export interface Panel {
   /** Replaces what the panel shows. */
+  render(view: ViewNode[]): Promise<void>;
+}
+
+/**
+ * Draws something under the text of messages.
+ *
+ * A chat can be thousands of messages long, and only the ones near the
+ * screen exist. So a message is mounted when it comes into view and
+ * unmounted when it leaves, as often as the user scrolls past it:
+ *
+ *     mount, then update any number of times, then unmount
+ *
+ * The app may do that at any moment, for example when a tab is hidden, and
+ * nothing is called when the page closes. `mount` must therefore be able to
+ * draw a message from `slot.message` and stored data alone. Keep nothing in
+ * a slot that you cannot build again.
+ *
+ * Needs the SDK 0.1.1: write `"sdk": "^0.1.1"` in the manifest.
+ */
+export interface MessageRenderer {
+  id: string;
+  /** The message came into view. Draw nothing to leave it as it is. */
+  mount(slot: MessageSlot): void | Promise<void>;
+  /**
+   * `slot.message` changed: edited, another alternate reply, hidden, or more
+   * text while it is written, a few times per second at most. What was drawn
+   * stays until the next `render`. Without this function `mount` is called
+   * again.
+   */
+  update?(slot: MessageSlot): void | Promise<void>;
+  /** The message left view. Stop timers and forget the slot. */
+  unmount?(slot: MessageSlot): void | Promise<void>;
+}
+
+/** One message in view, for one renderer. The same object in every call. */
+export interface MessageSlot {
+  readonly chatId: number;
+  /** The message as it is now. */
+  readonly message: ChatMessage;
+  /** `false` once the message left view. */
+  readonly mounted: boolean;
+  /**
+   * Replaces what is under the message; `[]` removes it. At most 200 nodes.
+   * Can be called at any time while mounted, and does nothing afterwards.
+   */
   render(view: ViewNode[]): Promise<void>;
 }
 
@@ -78,7 +133,7 @@ export interface SlashCommand {
 export type Icon = 'extension' | 'edit' | 'copy' | 'lore' | 'reroll' | 'show' | 'summary' | 'tags' | 'search' | 'image' | 'info';
 
 /**
- * What a panel shows. The app draws it, so it follows the user's theme and
+ * What a panel or a message renderer shows. The app draws it, so it follows the user's theme and
  * works on a phone. Text is always plain text.
  *
  * `key` keeps a control the same one when things around it change; without
@@ -94,8 +149,13 @@ export type ViewNode =
   | { type: 'button'; key?: string; label: string; tone?: 'normal' | 'primary' | 'danger'; disabled?: boolean; onClick: () => void | Promise<void> }
   | { type: 'toggle'; key?: string; label: string; value: boolean; disabled?: boolean; onChange: (value: boolean) => void | Promise<void> }
   | { type: 'slider'; key?: string; label: string; value: number; min: number; max: number; step?: number; disabled?: boolean; onChange: (value: number) => void | Promise<void> }
-  /** `onChange` runs when the user leaves the box or presses Enter. */
-  | { type: 'input'; key?: string; label: string; value: string; placeholder?: string; multiline?: boolean; disabled?: boolean; onChange: (value: string) => void | Promise<void> }
+  /**
+   * `onChange` runs when the user leaves the box or presses Enter. With
+   * `live` it also runs when they stop typing for a moment, so a closed tab
+   * loses nothing. `rows` is the height of a `multiline` box, 2 to 30. Both
+   * are from SDK 0.1.2.
+   */
+  | { type: 'input'; key?: string; label: string; value: string; placeholder?: string; multiline?: boolean; rows?: number; live?: boolean; disabled?: boolean; onChange: (value: string) => void | Promise<void> }
   | { type: 'select'; key?: string; label: string; value: string; options: { value: string; label: string }[]; disabled?: boolean; onChange: (value: string) => void | Promise<void> };
 
 // ---- storage ---------------------------------------------------------------
@@ -195,6 +255,51 @@ export interface ChatMessage {
   writing: boolean;
 }
 
+// ---- its server part -------------------------------------------------------
+
+export interface ServerPart {
+  /**
+   * Calls the extension's own server part with the event `route` and returns
+   * its answer. Rejects with `extension_failed`, and the message the server
+   * part gave when it refused. With `chat:read` the open chat goes along
+   * unless `chatId` names another one on screen. It gets 30 seconds.
+   *
+   * `name` is lowercase letters, digits and `-`.
+   */
+  call(name: string, input?: Json, options?: { chatId?: number }): Promise<any>;
+}
+
+// ---- characters ------------------------------------------------------------
+
+/** SDK 0.1.2. */
+export interface Characters {
+  /**
+   * Hands a finished card to the user, who can add a picture, put the
+   * character in the library or download it as a PNG card (V3). Resolves to
+   * what they did, or `null` when they closed the question. Only works while
+   * something the user pressed is running; otherwise it rejects with
+   * `not_pressed`.
+   */
+  save(card: CharacterCard): Promise<'added' | 'downloaded' | null>;
+}
+
+/** The text of a character card, named as in the card format. */
+export interface CharacterCard {
+  name: string;
+  description?: string;
+  personality?: string;
+  scenario?: string;
+  first_mes?: string;
+  mes_example?: string;
+  alternate_greetings?: string[];
+  creator_notes?: string;
+  system_prompt?: string;
+  post_history_instructions?: string;
+  tags?: string[];
+  creator?: string;
+  character_version?: string;
+}
+
 // ---- the model -------------------------------------------------------------
 
 /**
@@ -204,6 +309,11 @@ export interface ChatMessage {
  * finished meanwhile. At most 4 requests can wait at a time.
  */
 export interface ModelApi {
+  /**
+   * About how many tokens a text is, by the same guess the app shows
+   * elsewhere. Asks nobody and needs no permission. SDK 0.1.2.
+   */
+  estimateTokens(text: string): number;
   ask(request: ModelRequest): Promise<ModelJob>;
   /** Resolves when the job has ended, whatever its status. */
   wait(id: number): Promise<ModelJob>;

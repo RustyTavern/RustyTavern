@@ -5,14 +5,15 @@
 
 import { app } from '../app.svelte';
 import { ApiError, NetworkError, http, newOpId, qs } from '../api/http';
-import type { Entry, ExtDoc, ExtDocPage, ExtHit, Extension, Generation, HistoryPage, Message } from '../api/types';
+import type { CardFields, Entry, ExtDoc, ExtDocPage, ExtHit, Extension, Generation, HistoryPage, Message } from '../api/types';
 import { knownChat, textOf } from '../chat/chat.svelte';
 import { findCommand } from '../chat/commands';
 import { t } from '../i18n/index.svelte';
 import { type Connection, type Method, method } from './connection';
 import { chatsInReach, currentChat } from './current';
 import { type Action, type Command, type Panel, registry } from './registry.svelte';
-import { Refused, bool, icon, int, json, list, num, obj, oneOf, orNull, str, view } from './validate';
+import { rows } from './rows.svelte';
+import { type Check, Refused, bool, icon, int, json, list, messageView, num, obj, oneOf, orNull, str, unchecked, view } from './validate';
 
 export interface Context {
   readonly extension: Extension;
@@ -27,6 +28,7 @@ export interface Context {
 
 const MAX_PANELS = 8;
 const MAX_ACTIONS = 8;
+const MAX_RENDERERS = 4;
 const MAX_COMMANDS = 20;
 /** At most this many toasts in `TOAST_WINDOW` ms. */
 const MAX_TOASTS = 3;
@@ -41,8 +43,22 @@ const name = str(200);
 
 const none = obj({});
 
+const cardText = str(MAX_TEXT);
+const cardFields: Check<CardFields> = (v, at) => {
+  const lists = { alternate_greetings: list(cardText, 100), tags: list(name, 200) };
+  const texts = { description: cardText, personality: cardText, scenario: cardText, first_mes: cardText, mes_example: cardText, creator_notes: cardText, system_prompt: cardText, post_history_instructions: cardText, creator: name, character_version: name };
+  const card = obj({ name: str(200, /\S/) }, { ...texts, ...lists })(v, at);
+  return {
+    description: '', personality: '', scenario: '', first_mes: '', mes_example: '', creator_notes: '', system_prompt: '', post_history_instructions: '', creator: '', character_version: '',
+    alternate_greetings: [], tags: [],
+    ...card,
+  };
+};
+
 /** The error an extension gets for something that failed outside it. */
 export function explain(e: unknown): { code: string; message: string; currentRev?: number } {
+  // The words of its own server part, without its name in front.
+  if (e instanceof ApiError && e.code === 'extension_failed' && e.details?.variant === 'said') return { code: e.code, message: String(e.details.reason) };
   if (e instanceof ApiError) return { code: e.code, message: e.serverMessage, ...(e.currentRev === undefined ? {} : { currentRev: e.currentRev }) };
   if (e instanceof NetworkError) return { code: 'offline', message: 'the server could not be reached' };
   return { code: 'failed', message: 'the app could not do this' };
@@ -51,7 +67,7 @@ export function explain(e: unknown): { code: string; message: string; currentRev
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Sends a change, again with the same op_id when it is unclear whether it arrived. */
-async function change<T>(path: string, body: Record<string, unknown>): Promise<T> {
+export async function change<T>(path: string, body: Record<string, unknown>): Promise<T> {
   const sent = { op_id: newOpId(), ...body };
   for (const pause of [500, 3000]) {
     try {
@@ -63,6 +79,9 @@ async function change<T>(path: string, body: Record<string, unknown>): Promise<T
   }
   return http.post<T>(path, sent);
 }
+
+/** Whether the user agreed to it. */
+export const may = (e: Extension, permission: string) => e.full_access || e.needs.includes(permission);
 
 const base = (c: Context) => `/api/ext/${c.extension.id}`;
 
@@ -108,6 +127,15 @@ export function modelJob(c: Pick<Context, 'extension'>, g: Generation) {
   };
 }
 
+/** Shows a short note with the extension's name, a few at a time. */
+export function toast(c: Pick<Context, 'extension' | 'toasts'>, text: string, kind: 'info' | 'error' = 'info'): void {
+  const now = Date.now();
+  c.toasts = c.toasts.filter((at) => now - at < TOAST_WINDOW);
+  if (c.toasts.length >= MAX_TOASTS) throw new Refused('rate_limited', 'too many toasts');
+  c.toasts.push(now);
+  app.toast(t('extensions.says', { name: c.extension.name, text }), kind);
+}
+
 const doc = ({ key, text, meta, rev, vector }: ExtDoc) => ({ key, text, meta, rev, ...(vector === undefined ? {} : { vector }) });
 
 export const METHODS = new Map<string, Method<Context>>([
@@ -119,19 +147,35 @@ export const METHODS = new Map<string, Method<Context>>([
   // ---- interface ----
   [
     'ui.toast',
-    method(null, obj({ text: str(300) }), (c: Context, p) => {
-      const now = Date.now();
-      c.toasts = c.toasts.filter((at) => now - at < TOAST_WINDOW);
-      if (c.toasts.length >= MAX_TOASTS) throw new Refused('rate_limited', 'too many toasts');
-      c.toasts.push(now);
-      app.toast(t('extensions.says', { name: c.extension.name, text: p.text }));
-    }),
+    method(null, obj({ text: str(300) }), (c: Context, p) => toast(c, p.text)),
   ],
   [
     'ui.panel',
-    method('ui:panel', obj({ id, title: label, view: int(1), nodes: view }), (c: Context, p) => {
+    method('ui:panel', obj({ id, title: label, view: int(1), nodes: view }, { library: bool }), (c: Context, p) => {
       const panel: Panel = { ...p, extension: c.extension.id, by: c.extension.name };
       registry.panels = put(registry.panels, panel, MAX_PANELS, 'panels');
+    }),
+  ],
+  [
+    'ui.messageRenderer',
+    method('ui:message-renderer', obj({ id }), (c: Context, p) => {
+      if (!may(c.extension, 'chat:read')) throw new Refused('not_granted', 'a message renderer also needs the permission chat:read; add it to manifest.json');
+      registry.renderers = put(registry.renderers, { id: p.id, extension: c.extension.id, by: c.extension.name }, MAX_RENDERERS, 'message renderers');
+    }),
+  ],
+  [
+    'ui.messageViews',
+    method('ui:message-renderer', obj({ views: list(obj({ slot: int(1), view: int(1), nodes: unchecked }), 50) }), (c: Context, p) => {
+      const refused: { slot: number; code: string; message: string }[] = [];
+      for (const v of p.views) {
+        try {
+          rows.draw(c.extension.id, v.slot, { view: v.view, nodes: messageView(v.nodes, 'view') });
+        } catch (e) {
+          if (!(e instanceof Refused)) throw e;
+          refused.push({ slot: v.slot, code: e.code, message: e.message });
+        }
+      }
+      return refused;
     }),
   ],
   [
@@ -234,6 +278,30 @@ export const METHODS = new Map<string, Method<Context>>([
       if (chat === undefined) throw new Refused('no_chat', 'this message is not in a chat on screen');
       chatFor(chat);
       await change(`${base(c)}/messages/${p.id}/edit`, { base_rev: p.rev, text: p.text });
+    }),
+  ],
+
+  // ---- its server part ----
+  [
+    'server.call',
+    method('server', obj({ name: str(64, /^[a-z0-9][a-z0-9-]*$/), input: json(MAX_JSON) }, { chatId: int(1) }), (c: Context, p) => {
+      // The open chat goes along on its own only for one that could ask for it.
+      const reads = c.extension.needs.includes('chat:read');
+      const chat = p.chatId === undefined && (!reads || currentChat() === null) ? {} : { chat_id: chatFor(p.chatId) };
+      return change<unknown>(`${base(c)}/server/${p.name}`, { input: p.input, ...chat });
+    }),
+  ],
+
+  // ---- characters ----
+  [
+    'characters.save',
+    method('characters:create', obj({ card: cardFields }), (c: Context, p) => {
+      // The dialog covers the app, so it only answers something the user did.
+      if (!c.connection.pressed) throw new Refused('not_pressed', 'a card can only be handed over when the user pressed something of the extension');
+      if (registry.handover) throw new Refused('rate_limited', 'another card is waiting for the user');
+      return new Promise<'added' | 'downloaded' | null>((done) => {
+        registry.handover = { extension: c.extension.id, by: c.extension.name, card: p.card, done };
+      });
     }),
   ],
 
