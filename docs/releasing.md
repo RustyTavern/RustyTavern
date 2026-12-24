@@ -67,6 +67,7 @@ Major updates of the release tools are done by hand: semantic-release 26 needs N
 1. Repository settings, Environments, New environment, named `release`.
 2. Tick **Required reviewers** and add the owner. Leave **Prevent self-review** off: the owner starts the run too, and could not approve it.
 3. Untick **Allow administrators to bypass configured protection rules**. Save protection rules.
+4. Under **Deployment branches and tags**, choose **Selected branches and tags** and allow the branch `main`. Trying `publish` from another branch then fails at `approve`.
 
 It stops this workflow only. Someone who can change the workflow on `main`, or who is signed in to GitHub as the reviewer, can get past it.
 
