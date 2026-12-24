@@ -116,7 +116,8 @@
     /* One line at least, whatever a measurement said. */
     min-height: calc(1.45em + 18px);
   }
-  textarea::placeholder { color: var(--muted); }
+  /* One line, cut with an ellipsis, so a narrow box never hides a second line. */
+  textarea::placeholder { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   textarea::selection { color: transparent; background: color-mix(in srgb, var(--accent) 35%, transparent); }
   .mirror { position: absolute; inset: 0; overflow: hidden; color: var(--text); pointer-events: none; background: var(--bg-2); }
 </style>
