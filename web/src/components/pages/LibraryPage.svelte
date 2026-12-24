@@ -414,7 +414,7 @@
 {/if}
 
 <style>
-  .url { display: flex; gap: 6px; }
+  .url { display: flex; gap: 6px; padding: 0 8px 6px; }
   .url textarea { flex: 1; min-width: 0; resize: vertical; field-sizing: content; max-height: 40vh; }
   .url button { align-self: flex-start; }
   .link-results { list-style: none; margin: 4px 0 0; padding: 0; font-size: var(--text-sm); display: flex; flex-direction: column; gap: 2px; }
