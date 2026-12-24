@@ -3,7 +3,10 @@
 //! KoboldCpp (GEN-04), through its native API: streamed generation, abort by
 //! key, and exact token counts from the loaded model's tokenizer.
 
-use futures_util::StreamExt;
+use std::collections::VecDeque;
+use std::time::Duration;
+
+use reqwest::Response;
 use serde_json::{Map, Value, json};
 
 use crate::sse::SseReader;
@@ -127,7 +130,38 @@ pub fn request_body(req: &TextRequest) -> Value {
     Value::Object(body)
 }
 
+/// How long KoboldCpp gets to close the connection after a reply that
+/// arrived in one piece. It closes right after a real one.
+const CLOSE_AFTER: Duration = Duration::from_millis(500);
+/// How often it is told again to stop a reply whose text cannot be read.
+const ABORT_EVERY: Duration = Duration::from_secs(1);
+/// How many times one reply is asked for before giving up.
+const TRIES: u32 = 3;
+
+/// Streams a reply, without the previous one KoboldCpp may send instead.
+///
+/// All its replies go through one buffer, and it starts reading a fixed
+/// time after the request. When the new reply is slower to begin than that,
+/// it sends the whole previous reply, perhaps another chat's, as if it were
+/// finished. It then writes the real one without sending it, so the
+/// connection stays open; that is how the two are told apart.
 pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, BackendError> {
+    let reply = Reply {
+        res: request(target, req).await?,
+        target: target.clone(),
+        req: req.clone(),
+        reader: SseReader::default(),
+        ready: VecDeque::new(),
+        begun: false,
+        tries: 1,
+    };
+    Ok(Box::pin(futures_util::stream::try_unfold(
+        reply,
+        |mut r| async move { Ok(r.next().await?.map(|c| (c, r))) },
+    )))
+}
+
+async fn request(target: &Target, req: &TextRequest) -> Result<Response, BackendError> {
     let url = target.url("api/extra/generate/stream");
     let res = target
         .client
@@ -144,26 +178,90 @@ pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, B
             body: body.chars().take(500).collect(),
         });
     }
-    let mut reader = SseReader::default();
-    let bytes = res.bytes_stream();
-    let tokens = bytes.flat_map(move |chunk| {
-        let items: Vec<Result<Chunk, BackendError>> = match chunk {
-            Err(e) => vec![Err(BackendError::from_reqwest(&url, e))],
-            Ok(chunk) => reader
-                .push(&chunk)
-                .into_iter()
-                .flat_map(|ev| {
-                    let Ok(v) = serde_json::from_str::<Value>(&ev.data) else {
-                        return Vec::new();
-                    };
-                    chunks(&v)
-                })
-                .map(Ok)
-                .collect(),
+    Ok(res)
+}
+
+/// A reply being read.
+struct Reply {
+    target: Target,
+    req: TextRequest,
+    res: Response,
+    reader: SseReader,
+    /// Read but not handed on yet.
+    ready: VecDeque<Chunk>,
+    /// The first event is known to belong to this reply.
+    begun: bool,
+    tries: u32,
+}
+
+impl Reply {
+    async fn next(&mut self) -> Result<Option<Chunk>, BackendError> {
+        loop {
+            if let Some(c) = self.ready.pop_front() {
+                return Ok(Some(c));
+            }
+            let Some(bytes) = self.read().await? else {
+                return Ok(None);
+            };
+            for ev in self.reader.push(&bytes) {
+                let Ok(v) = serde_json::from_str::<Value>(&ev.data) else {
+                    continue;
+                };
+                let new = chunks(&v);
+                let whole = new.iter().any(|c| matches!(c, Chunk::Finish(_)));
+                if !self.begun && whole && !self.closes().await? {
+                    self.ask_again().await?;
+                    break;
+                }
+                self.begun = true;
+                self.ready.extend(new);
+            }
+        }
+    }
+
+    async fn read(&mut self) -> Result<Option<Vec<u8>>, BackendError> {
+        match self.res.chunk().await {
+            Ok(b) => Ok(b.map(|b| b.to_vec())),
+            Err(e) => Err(BackendError::from_reqwest(
+                &self.target.url("api/extra/generate/stream"),
+                e,
+            )),
+        }
+    }
+
+    /// Whether KoboldCpp ends the response now, as it does after a reply it
+    /// really finished.
+    async fn closes(&mut self) -> Result<bool, BackendError> {
+        let end = async {
+            while self.read().await?.is_some() {}
+            Ok(())
         };
-        futures_util::stream::iter(items)
-    });
-    Ok(Box::pin(tokens))
+        match tokio::time::timeout(CLOSE_AFTER, end).await {
+            Ok(ended) => ended.map(|()| true),
+            Err(_) => Ok(false),
+        }
+    }
+
+    /// Stops the reply that is being written unseen, then asks for it again.
+    async fn ask_again(&mut self) -> Result<(), BackendError> {
+        // An abort that arrives before the reply has begun is lost, so it is
+        // repeated until the connection closes. Only then is the next
+        // request safe from it, as both use the same key.
+        loop {
+            let _ = abort(&self.target, &self.req.key).await;
+            let end = async { while let Ok(Some(_)) = self.read().await {} };
+            if tokio::time::timeout(ABORT_EVERY, end).await.is_ok() {
+                break;
+            }
+        }
+        if self.tries == TRIES {
+            return Err(BackendError::Stale);
+        }
+        self.tries += 1;
+        self.res = request(&self.target, &self.req).await?;
+        self.reader = SseReader::default();
+        Ok(())
+    }
 }
 
 /// The text and finish reason in one streamed event. KoboldCpp sends
@@ -319,6 +417,49 @@ mod live_tests {
 
         super::abort(&t, "key-2").await.unwrap();
         assert_eq!(f.aborted(), ["key-2"]);
+    }
+
+    async fn reply(f: &FakeKobold) -> Result<String, crate::BackendError> {
+        let req = TextRequest {
+            max_tokens: 10,
+            key: "key-1".into(),
+            ..TextRequest::default()
+        };
+        let mut text = String::new();
+        let mut s = super::stream(&target(f), &req).await?;
+        while let Some(c) = s.next().await {
+            if let crate::Chunk::Text(t) = c? {
+                text.push_str(&t);
+            }
+        }
+        Ok(text)
+    }
+
+    #[tokio::test]
+    async fn the_previous_reply_is_not_taken_for_this_one() {
+        let f =
+            FakeKobold::start_script(&[&["Old", " one"], &["New"]], Duration::from_millis(1)).await;
+        assert_eq!(reply(&f).await.unwrap(), "Old one");
+        f.send_previous(2);
+        assert_eq!(reply(&f).await.unwrap(), "New");
+        assert_eq!(f.aborted(), ["key-1", "key-1"]);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_only_sends_old_replies_is_an_error() {
+        let f = FakeKobold::start(&["Old"], Duration::from_millis(1)).await;
+        reply(&f).await.unwrap();
+        f.send_previous(3);
+        let err = reply(&f).await.unwrap_err();
+        assert!(matches!(err, crate::BackendError::Stale), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_reply_in_one_piece_is_kept() {
+        let f = FakeKobold::start(&["Yes."], Duration::from_millis(1)).await;
+        f.send_whole();
+        assert_eq!(reply(&f).await.unwrap(), "Yes.");
+        assert_eq!(f.requests().len(), 1);
     }
 
     #[tokio::test]

@@ -8,7 +8,6 @@
   import { type Handover, registry } from '../../lib/ext/registry.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { library } from '../../lib/library/library.svelte';
-  import { trapFocus } from '../../lib/ui/focusTrap';
   import { modal } from '../../lib/ui/modal.svelte';
 
   let { from }: { from: Handover } = $props();
@@ -83,7 +82,6 @@
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="sc-title" {@attach modal(close)}>
   <form
     class="dialog"
-    {@attach trapFocus()}
     onsubmit={(e) => {
       e.preventDefault();
       void add();

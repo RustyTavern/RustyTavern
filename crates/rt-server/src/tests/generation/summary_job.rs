@@ -397,3 +397,26 @@ async fn restart_marks_a_running_summary_interrupted_with_its_partial_draft() {
     assert_eq!(g.draft, Some(Draft::Open));
     assert!(g.summary_to.is_some());
 }
+
+/// #819: a summary with no text is a failure the user hears about.
+#[tokio::test]
+async fn a_summary_the_model_leaves_empty_is_an_error() {
+    let g = setup(&["  ", "\n"], 1).await;
+    g.say("op-sj-empty-1", "one").await;
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{}/summary/generate", g.chat),
+            json!({"op_id": "op-sj-empty-gen", "base_rev": 0}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let done = g.finished(j["id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "error", "{done}");
+    assert!(done["draft"].is_null(), "{done}");
+    assert!(
+        done["error"].as_str().unwrap().contains("no summary"),
+        "{done}"
+    );
+}

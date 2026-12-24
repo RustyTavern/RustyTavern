@@ -35,6 +35,7 @@ import { allChats, chatState, chatsWithCharacter, forgetChat, knownChat } from '
 import { fillNames } from './chat/names';
 import { applyPlaces, applyShelf, type ChatRow, fromIndex } from './chat/chatList';
 import { isReply, queue } from './chat/generation.svelte';
+import { SummaryReady } from './chat/summaryReady.svelte';
 import { unread } from './chat/unread.svelte';
 import { library, type TagRuleEvent } from './library/library.svelte';
 import { EventClient, type ConnState } from './sync/events';
@@ -77,6 +78,8 @@ export function paneOf(e: MouseEvent): Pane {
   return (el?.closest('[data-pane]') as HTMLElement | null)?.dataset.pane === 'side' ? 'side' : 'main';
 }
 const DEVICE_KEY = 'rt.device';
+/** A chat's address, with its summary open when that is asked for. */
+const CHAT_HASH = /^#\/chat\/(\d+)(\/summary)?$/;
 
 function deviceId(): string {
   let id = localStorage.getItem(DEVICE_KEY);
@@ -181,6 +184,11 @@ class App {
         // The chat may not be open, or not exist any more, so the way to the kept text comes along.
         this.toast(t('chat.unsent.refusedToast'), 'error', { label: t('chat.unsent.show'), run: () => (this.unsentOpen = true) });
       } else if (s.disposition.kind === 'refused') this.toast(s.error.message, 'error');
+    });
+    // The summary toast can point the tab a chat already has at its summary.
+    addEventListener('hashchange', () => {
+      const hash = location.hash.match(CHAT_HASH);
+      if (this.phase === 'ready' && hash?.[2]) this.showLinkedSummary(Number(hash[1]));
     });
     unsent.start((e) => this.toast(errText(e), 'error'));
   }
@@ -363,7 +371,10 @@ class App {
   private async reloadAll(): Promise<void> {
     for (const fn of this.reloadListeners) fn();
     await Promise.all([this.loadSettings(), this.loadChats(), this.loadQueue(), this.customCssAllowed === null ? this.loadSafeMode() : undefined]);
-    for (const c of allChats()) void c.reload();
+    for (const c of allChats()) {
+      void c.reload();
+      if (c.summary.loaded) void c.summary.load();
+    }
     if (library.loaded) void library.load().catch(() => undefined);
   }
 
@@ -517,6 +528,7 @@ class App {
           chat?.applyFinished(g);
           this.replyFinished(g);
         }
+        this.summaryReady.apply(p);
         break;
       }
       case 'character': {
@@ -622,6 +634,17 @@ class App {
     this.replies = { toast, chats };
   }
 
+  /** The toast for summary drafts that wait for review (#820). */
+  readonly summaryReady = new SummaryReady({
+    toast: (text, kind, action) => this.toast(text, kind, action),
+    dismissToast: (id) => this.dismissToast(id),
+    toastShown: (id) => this.toasts.some((x) => x.id === id),
+    pageVisible: () => unread.pageVisible,
+    reviewing: (id) => this.lookingAt(id) && knownChat(id)?.summary.open === true,
+    chatTitle: (id) => this.chatTitle(id),
+    openSummary: (id) => this.openSummary(id),
+  });
+
   private lastMessage = new Map<number, number>();
 
   private chatsEvent(e: Event): void {
@@ -690,7 +713,8 @@ class App {
   // ---- tabs ---------------------------------------------------------------
 
   private restoreTabs(): void {
-    const hash = location.hash.match(/^#\/chat\/(\d+)$/);
+    const hash = location.hash.match(CHAT_HASH);
+    if (hash?.[2]) this.showLinkedSummary(Number(hash[1]));
     if (this.tabMode === 'browser' && hash) {
       this.soloTarget = { kind: 'chat', id: Number(hash[1]) };
       return;
@@ -709,9 +733,31 @@ class App {
     localStorage.setItem(TABS_KEY, JSON.stringify($state.snapshot(this.tabSet)));
   }
 
+  /** Shows a chat with its summary panel open. */
+  openSummary(id: number): void {
+    if (this.opensWindow({ kind: 'chat', id })) {
+      window.open(`${location.pathname}#/chat/${id}/summary`, `rt-chat-${id}`);
+      return;
+    }
+    // Its new reply is on screen too now, so that notice only covers it.
+    if (this.replies.chats.every((c) => c === id)) this.dismissToast(this.replies.toast);
+    this.open({ kind: 'chat', id });
+    void chatState(id).summary.show();
+  }
+
+  /** The address asked for the summary. It is asked for once, so a reload does not open it again. */
+  private showLinkedSummary(id: number): void {
+    history.replaceState(history.state, '', `#/chat/${id}`);
+    void chatState(id).summary.show();
+  }
+
+  /** Browser-tab mode: each chat in its own real tab. */
+  private opensWindow(target: TabTarget): boolean {
+    return this.tabMode === 'browser' && target.kind === 'chat' && this.soloTarget?.kind !== 'chat';
+  }
+
   open(target: TabTarget): void {
-    if (this.tabMode === 'browser' && target.kind === 'chat' && this.soloTarget?.kind !== 'chat') {
-      // Browser-tab mode: each chat in its own real tab.
+    if (target.kind === 'chat' && this.opensWindow(target)) {
       window.open(`${location.pathname}#/chat/${target.id}`, `rt-chat-${target.id}`);
       return;
     }

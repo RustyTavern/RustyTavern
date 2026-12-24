@@ -22,6 +22,11 @@ struct Inner {
     aborted: Vec<String>,
     requests: Vec<Value>,
     counts: usize,
+    /// The last whole reply, and how many requests get it first.
+    previous: String,
+    stale: usize,
+    /// Replies arrive in one event.
+    whole: bool,
 }
 
 #[derive(Clone)]
@@ -121,6 +126,20 @@ impl FakeKobold {
         self.inner.lock().unwrap().requests.clone()
     }
 
+    /// The next `n` generate requests get the previous reply as if it were
+    /// theirs, then nothing until they are aborted or, after 3 seconds, the
+    /// unsent real one is written: what KoboldCpp does when a reply is slow
+    /// to begin.
+    pub fn send_previous(&self, n: usize) {
+        self.inner.lock().unwrap().stale = n;
+    }
+
+    /// Sends each reply in one event, as KoboldCpp does with one written
+    /// before it starts reading.
+    pub fn send_whole(&self) {
+        self.inner.lock().unwrap().whole = true;
+    }
+
     /// How many token counts were asked for.
     pub fn counts(&self) -> usize {
         self.inner.lock().unwrap().counts
@@ -141,31 +160,58 @@ async fn generate(
     let limit = b["max_length"].as_u64().map_or(usize::MAX, |n| n as usize);
     // An abort stops the streams already running under the key, not a
     // later request that reuses it (a job put back in the queue).
-    let (tokens, seen) = {
+    let (tokens, seen, stale, whole) = {
         let mut inner = f.inner.lock().unwrap();
+        let stale = (inner.stale > 0).then(|| inner.previous.clone());
+        inner.stale = inner.stale.saturating_sub(1);
         let n = inner.requests.len().min(f.replies.len().saturating_sub(1));
         inner.requests.push(b);
         (
             f.replies.get(n).cloned().unwrap_or_default(),
             inner.aborted.len(),
+            stale,
+            inner.whole,
         )
     };
     // Like a real model, reaching the limit counts as cut off.
     let cut = tokens.len() >= limit;
     let tokens: Vec<String> = tokens.into_iter().take(limit).collect();
-    let state = (f, key, tokens, 0usize);
-    let events = stream::unfold(state, move |(f, key, tokens, i)| async move {
-        if i > tokens.len() || f.inner.lock().unwrap().aborted[seen..].contains(&key) {
-            return None;
+    let end = if cut { "length" } else { "stop" };
+    let written = stale
+        .is_some()
+        .then(|| tokio::time::Instant::now() + Duration::from_secs(3));
+    let sent: Vec<Value> = if let Some(old) = stale {
+        vec![json!({"token": old, "finish_reason": "stop"})]
+    } else {
+        f.inner.lock().unwrap().previous = tokens.concat();
+        if whole {
+            vec![json!({"token": tokens.concat(), "finish_reason": end})]
+        } else {
+            let mut all: Vec<Value> = tokens
+                .iter()
+                .map(|t| json!({"token": t, "finish_reason": null}))
+                .collect();
+            all.push(json!({"token": "", "finish_reason": end}));
+            all
+        }
+    };
+    let state = (f, key, sent, 0usize);
+    let events = stream::unfold(state, move |(f, key, sent, i)| async move {
+        loop {
+            if f.inner.lock().unwrap().aborted[seen..].contains(&key) {
+                return None;
+            }
+            if i < sent.len() {
+                break;
+            }
+            if written.is_none_or(|at| tokio::time::Instant::now() >= at) {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
         tokio::time::sleep(f.delay).await;
-        let data = if i == tokens.len() {
-            json!({"token": "", "finish_reason": if cut { "length" } else { "stop" }})
-        } else {
-            json!({"token": tokens[i], "finish_reason": null})
-        };
-        let ev = Event::default().event("message").data(data.to_string());
-        Some((Ok(ev), (f, key, tokens, i + 1)))
+        let ev = Event::default().event("message").data(sent[i].to_string());
+        Some((Ok(ev), (f, key, sent, i + 1)))
     });
     Sse::new(events)
 }

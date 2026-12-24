@@ -7,7 +7,6 @@
   import { backendName, canSwitchStyle } from '../../lib/api/backends';
   import type { BackendKind, Probed } from '../../lib/api/types';
   import { modal } from '../../lib/ui/modal.svelte';
-  import { trapFocus } from '../../lib/ui/focusTrap';
   import ModelPicker from '../ui/ModelPicker.svelte';
 
   interface Props {
@@ -28,10 +27,9 @@
   const caps = $derived(probed.caps);
 </script>
 
-<div class="modal" {@attach modal(onclose)} role="dialog" aria-modal="true" aria-labelledby="ac-title" aria-describedby={caps.kind === 'novelai' ? 'ac-warn ac-next' : 'ac-next'}>
+<div class="modal" {@attach modal(onclose, returnFocus)} role="dialog" aria-modal="true" aria-labelledby="ac-title" aria-describedby={caps.kind === 'novelai' ? 'ac-warn ac-next' : 'ac-next'}>
   <form
     class="dialog"
-    {@attach trapFocus(returnFocus)}
     onsubmit={(e) => {
       e.preventDefault();
       onadd();
