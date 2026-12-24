@@ -7,7 +7,6 @@
   import type { ApproveEndpoint, Extension, ExtensionFrom, ExtensionOffer, InstallExtensionOffer, LookAtExtension } from '../../lib/api/types';
   import { permissionText } from '../../lib/ext/permissions';
   import { t } from '../../lib/i18n/index.svelte';
-  import { trapFocus } from '../../lib/ui/focusTrap';
   import { modal } from '../../lib/ui/modal.svelte';
   import ExtensionEffects from './ExtensionEffects.svelte';
 
@@ -88,7 +87,6 @@
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="eo-title" {@attach modal(onclose)}>
   <form
     class="dialog"
-    {@attach trapFocus()}
     onsubmit={(ev) => {
       ev.preventDefault();
       void install();
