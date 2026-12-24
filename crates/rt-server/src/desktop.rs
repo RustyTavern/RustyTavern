@@ -118,12 +118,59 @@ struct Running {
     store: Store,
     stop: tokio::sync::oneshot::Sender<()>,
     serving: tokio::task::JoinHandle<anyhow::Result<()>>,
+    runtime: ServerRuntime,
 }
 
 impl Running {
+    /// Returns once nothing of the server runs and its database is closed.
     async fn stop(self) -> anyhow::Result<()> {
         let _ = self.stop.send(());
-        self.serving.await.context("the server task failed")?
+        let result = self.serving.await.context("the server task failed");
+        drop(self.store);
+        self.runtime.end().await;
+        result?
+    }
+}
+
+/// The server's own runtime. The reply queue, the watchers and what they
+/// start run until their runtime ends, so on the window's runtime they would
+/// outlive the server, keep its database open and work next to a second
+/// server started later (#734).
+struct ServerRuntime(Option<tokio::runtime::Runtime>);
+
+impl ServerRuntime {
+    fn new() -> anyhow::Result<ServerRuntime> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .thread_name("rt-server")
+            .enable_all()
+            .build()
+            .context("could not start the server's threads")?;
+        Ok(ServerRuntime(Some(runtime)))
+    }
+
+    fn spawn<F>(&self, task: F) -> tokio::task::JoinHandle<F::Output>
+    where
+        F: Future<Output: Send> + Send + 'static,
+    {
+        let runtime = self.0.as_ref().expect("only `end` and drop take it");
+        runtime.spawn(task)
+    }
+
+    /// Drops every task and waits until they are gone.
+    async fn end(mut self) {
+        let runtime = self.0.take();
+        // Dropping a runtime blocks, which async code must not do.
+        let _ = tokio::task::spawn_blocking(move || drop(runtime)).await;
+    }
+}
+
+impl Drop for ServerRuntime {
+    fn drop(&mut self) {
+        // After a failed start this drops in async code, where waiting for
+        // the threads panics.
+        if let Some(runtime) = self.0.take() {
+            runtime.shutdown_background();
+        }
     }
 }
 
@@ -237,9 +284,8 @@ impl Shell {
     async fn start_local(self: &Arc<Self>) -> anyhow::Result<Running> {
         let Local {
             data_dir,
-            listen,
-            window,
             safe_mode,
+            ..
         } = &self.local;
         // Counted before the database opens, so a start that fails there
         // still counts toward safe mode.
@@ -250,11 +296,21 @@ impl Shell {
             .await
             .context("could not open the database")?
             .with_context(|| format!("could not open the database in {}", data_dir.display()))?;
-        let mut server = Server::bind(store.clone(), listen, *window, safe).await?;
-        let url = window_url(server.open_for_window().await?);
+        let runtime = ServerRuntime::new()?;
+        // Bound there too: a listener stops with the runtime it was made on.
+        let bound = runtime.spawn({
+            let (shell, store) = (self.clone(), store.clone());
+            async move {
+                let Local { listen, window, .. } = &shell.local;
+                let mut server = Server::bind(store, listen, *window, safe).await?;
+                let addr = server.open_for_window().await?;
+                anyhow::Ok((server, window_url(addr)))
+            }
+        });
+        let (server, url) = bound.await.context("the server task failed")??;
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let shell = Arc::downgrade(self);
-        let serving = tokio::spawn(async move {
+        let serving = runtime.spawn(async move {
             let result = server
                 .serve(async {
                     let _ = stopped.await;
@@ -273,6 +329,7 @@ impl Shell {
             store,
             stop,
             serving,
+            runtime,
         })
     }
 
@@ -578,6 +635,18 @@ mod tests {
     async fn stop(shell: &Shell) {
         let running = shell.running.lock().await.take();
         running.expect("the server runs").stop().await.unwrap();
+        assert!(closed(&shell.local.data_dir), "the database is still open");
+    }
+
+    /// Whether no connection to the database is left. Only Windows refuses
+    /// to delete an open file, but SQLite refuses to leave WAL mode on every
+    /// system while another connection exists.
+    fn closed(data_dir: &Path) -> bool {
+        let path = data_dir.join(rt_store::DB_FILE);
+        let conn = rt_store::rusqlite::Connection::open(path).unwrap();
+        conn.busy_timeout(std::time::Duration::ZERO).unwrap();
+        conn.pragma_update_and_check(None, "journal_mode", "delete", |r| r.get::<_, String>(0))
+            .is_ok_and(|mode| mode == "delete")
     }
 
     /// The choice in full: this computer, another server, a start with that
