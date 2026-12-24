@@ -4,6 +4,7 @@
 //! their cards and books can join the prompt.
 
 use rt_core::card::CardJson;
+use rt_core::names;
 use rt_prompt::Input;
 use rt_store::library;
 use rt_store::rusqlite::Connection;
@@ -46,6 +47,11 @@ pub(super) fn add(cx: &PromptContext, input: &mut Input) {
         .members
         .iter()
         .filter(|m| m.include_card)
-        .map(|m| (m.name.clone(), card_text(&m.card, "description")))
+        .map(|m| {
+            // The prompt's own macros would name the speaker (#704).
+            let text = card_text(&m.card, "description");
+            let text = names::fill(&text, &m.name, &input.user_name).into_owned();
+            (m.name.clone(), text)
+        })
         .collect();
 }

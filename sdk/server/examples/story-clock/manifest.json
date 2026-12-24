@@ -1,0 +1,11 @@
+{
+  "id": "story-clock",
+  "name": "Story clock",
+  "version": "1.0.0",
+  "sdk": "^0.1.1",
+  "main": "main.js",
+  "server": { "file": "server.wasm" },
+  "description": "Keeps the time in a story. Each reply takes ten minutes, and the model always knows what time it is.",
+  "author": "RustyTavern",
+  "permissions": ["ui:panel", "storage", "chat:read", "hook:before-prompt", "hook:after-reply"]
+}

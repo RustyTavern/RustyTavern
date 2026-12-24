@@ -17,6 +17,9 @@ pub struct Job {
     pub target: rt_gen::Target,
     pub request: TextRequest,
     pub prompt_tokens: usize,
+    /// The messages the history was built from, oldest first, whether or
+    /// not they fit.
+    pub shown: Vec<i64>,
     pub built: rt_prompt::Built,
     /// The lore entries in the prompt; `None` when the prompt was edited by
     /// hand, since nothing says which entries the edit kept.

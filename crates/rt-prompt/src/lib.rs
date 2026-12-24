@@ -127,6 +127,8 @@ pub struct Round {
     pub said: String,
     /// What came back.
     pub results: String,
+    /// The preset put it there, not the model (PRM-16).
+    pub preset: bool,
 }
 
 /// What macros can see besides the names (PRM-03).
@@ -173,7 +175,7 @@ fn messages(segments: &[Segment], input: &Input) -> Vec<Message> {
     };
     for s in segments {
         // Chat backends take these in fields of their own.
-        if [TOOLS_SOURCE, CALLS_SOURCE, RESULTS_SOURCE].contains(&s.source.as_str()) {
+        if TOOL_SOURCES.contains(&s.source.as_str()) {
             continue;
         }
         if s.source != "reply start" {
@@ -209,6 +211,51 @@ pub const TOOLS_SOURCE: &str = "tools";
 /// The inspector's labels for [`Input::rounds`].
 pub const CALLS_SOURCE: &str = "tool calls";
 pub const RESULTS_SOURCE: &str = "tool results";
+/// The same for a round the preset put there (PRM-16).
+pub const PRESET_CALLS_SOURCE: &str = "tool calls from the preset";
+pub const PRESET_RESULTS_SOURCE: &str = "tool results from the preset";
+
+const TOOL_SOURCES: [&str; 5] = [
+    TOOLS_SOURCE,
+    CALLS_SOURCE,
+    RESULTS_SOURCE,
+    PRESET_CALLS_SOURCE,
+    PRESET_RESULTS_SOURCE,
+];
+
+/// Runs the macros of a text that is not part of the prompt itself, such as
+/// a tool's answer. Variables it sets are not kept. `nonce` tells one text's
+/// dice from another's.
+pub fn expand(input: &Input, text: &str, nonce: u64) -> String {
+    let mut random = dice(input.macros.seed ^ nonce.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    macros::expand(text, &mut macro_ctx(input, &mut random))
+}
+
+/// A small xorshift: macros need cheap, seedable randomness, not anything
+/// secure.
+fn dice(seed: u64) -> impl FnMut() -> f64 {
+    let mut state = seed | 1;
+    move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+fn macro_ctx<'a>(input: &'a Input, random: &'a mut dyn FnMut() -> f64) -> macros::Ctx<'a> {
+    macros::Ctx {
+        char_name: &input.char_name,
+        user_name: &input.user_name,
+        clock: input.macros.clock,
+        random,
+        pick_seed: input.macros.pick_seed,
+        vars: input.macros.vars.clone(),
+        globals: input.macros.globals.clone(),
+        vars_changed: false,
+        globals_changed: false,
+    }
+}
 
 /// The rounds of [`Input::rounds`], to go right after the start of the
 /// reply: what the model wrote ends that turn, the results follow in one of
@@ -219,9 +266,14 @@ pub fn rounds(input: &Input, count: &dyn Fn(&str) -> usize) -> Vec<Segment> {
     let mut out = Vec::new();
     for r in &input.rounds {
         let said = format!("{}{}", r.said, f.char_suffix);
-        out.push(seg(CALLS_SOURCE, Role::Character, said, count));
+        let (calls, answers) = if r.preset {
+            (PRESET_CALLS_SOURCE, PRESET_RESULTS_SOURCE)
+        } else {
+            (CALLS_SOURCE, RESULTS_SOURCE)
+        };
+        out.push(seg(calls, Role::Character, said, count));
         let results = f.wrap(Role::System, "", &r.results, false);
-        out.push(seg(RESULTS_SOURCE, Role::System, results, count));
+        out.push(seg(answers, Role::System, results, count));
         let start = f.open(Role::Character, &input.char_name);
         out.push(seg("reply start", Role::Character, start, count));
     }
@@ -395,26 +447,8 @@ fn example_blocks(examples: &str) -> Vec<String> {
 /// Builds the prompt. `count` returns the token count of a piece of text.
 pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
     let f = &input.format;
-    // A small xorshift: macros need cheap, seedable randomness, not
-    // anything secure.
-    let mut state = input.macros.seed | 1;
-    let mut random = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state >> 11) as f64 / (1u64 << 53) as f64
-    };
-    let ctx = std::cell::RefCell::new(macros::Ctx {
-        char_name: &input.char_name,
-        user_name: &input.user_name,
-        clock: input.macros.clock,
-        random: &mut random,
-        pick_seed: input.macros.pick_seed,
-        vars: input.macros.vars.clone(),
-        globals: input.macros.globals.clone(),
-        vars_changed: false,
-        globals_changed: false,
-    });
+    let mut random = dice(input.macros.seed);
+    let ctx = std::cell::RefCell::new(macro_ctx(input, &mut random));
     let m = |t: &str| macros::expand(t, &mut ctx.borrow_mut());
     let budget = input.context_length.saturating_sub(input.max_tokens);
 
@@ -649,6 +683,7 @@ mod tests {
         i.rounds = vec![Round {
             said: " I roll.<tool_call>".into(),
             results: "nat 20 ".repeat(100),
+            preset: false,
         }];
         let b = build(&i, &count);
         assert!(b.dropped > plain.dropped, "the history makes room");

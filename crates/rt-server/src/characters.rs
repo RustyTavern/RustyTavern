@@ -10,6 +10,7 @@ use axum::response::{IntoResponse, Response};
 use rt_core::card::{self, CardJson};
 use rt_store::blobs;
 use rt_store::library::{self, CharacterView, ListEntry, TagView};
+use rt_store::server_extensions;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -447,6 +448,12 @@ pub async fn import_card(
         // Every import path (file, link, inbox) lands here; other open
         // apps learn of the card from this event.
         library::emit_character(tx, uid, id, "created")?;
+        server_extensions::queue(
+            tx,
+            uid,
+            server_extensions::IMPORT,
+            &json!({ "character_id": id }),
+        )?;
         if let Some(s) = &source {
             rt_store::sources::link(
                 tx,
@@ -471,6 +478,7 @@ pub async fn import_card(
         ))
     })
     .await
+    .inspect(|_| state.wake.wasm.notify_one())
 }
 
 #[derive(Debug, Deserialize)]

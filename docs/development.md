@@ -45,7 +45,7 @@ npm --prefix e2e ci && npm --prefix e2e test
 
 A first `cargo test --workspace` takes about 8 minutes of CPU on a cold cache. After a failure, rerun only the failing tests.
 
-CI runs `cargo test` on Linux for a pull request; the Windows and macOS test jobs show as skipped there. The merge queue adds Windows, so a Windows failure takes the PR out of the queue. macOS runs on `main` after the merge, because GitHub often has no macOS runner to give (#490); a macOS failure there needs a fix right away. A PR into a `release/<version>-<theme>` branch has no queue; pushes to that branch run Windows and macOS without failing the run, so check them before the release PR to `main` (`CLAUDE.md`, release branches). Keep paths, line endings and process handling portable even when the PR's own checks are green.
+CI runs `cargo test` on Linux and Windows for every pull request and for every push to `main` or a `release/X.Y` branch. macOS runs only in the release build and on a pull request straight to `main`, because GitHub often has no macOS runner to give (#490), so a macOS break in ordinary work shows up at release time. Keep paths, line endings and process handling portable even when the PR's own checks are green.
 
 Tests never call a real model or a real card site. Generation tests use the stand-in KoboldCpp in `crates/rt-gen/src/fake.rs` (`rt_gen::fake::FakeKobold`), and source tests serve cards from a local listener (`crates/rt-server/src/tests/sources.rs`). Use the same helpers in new tests.
 
@@ -169,3 +169,7 @@ Say so in the PR under "How to test" when a change touches one of these, and add
 ## Working rules
 
 The standing rules (branches and PRs, merging, bugs as issues, processes, style, git identity) are in `CLAUDE.md`. Contributors who are not agents follow the same rules.
+
+## README pictures
+
+`node scripts/readme-media.mjs` rewrites `docs/images/chat-desktop.png`, `chat-phone.png` and `handoff.gif` from synthetic cards, one scratch chat and the fake model server. It needs the web build, `cargo build -p rt-server`, `npm --prefix e2e ci` and Python 3 with Pillow. Run it after a visual change to the chat and commit the new files.

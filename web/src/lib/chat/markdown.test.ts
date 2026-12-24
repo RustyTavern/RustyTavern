@@ -53,7 +53,7 @@ describe('renderBlock', () => {
     expect(html).toContain('<q class="dq">&quot;Hello there,&quot;</q>');
   });
 
-  it('opens links safely and drops remote images', () => {
+  it('opens links safely and asks before remote images', () => {
     const html = renderBlock('see https://example.com and ![x](https://t.example/p.png)');
     expect(html).toContain('rel="noopener noreferrer nofollow"');
     expect(html).not.toContain('<img');

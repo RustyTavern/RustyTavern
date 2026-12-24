@@ -47,7 +47,7 @@ export interface Options<C> {
   onstop: (why: 'unresponsive' | 'misbehaved' | 'boot') => void;
 }
 
-type Waiting = { resolve: () => void; reject: (e: Error) => void };
+type Waiting = { resolve: (value?: unknown) => void; reject: (e: Error) => void };
 
 export class Connection<C> {
   private closed = false;
@@ -91,8 +91,8 @@ export class Connection<C> {
     if (!this.closed) this.port.postMessage({ ev: event, d: data });
   }
 
-  /** The user pressed something the extension added. Settles when it is done with it. */
-  run(target: string, data: Record<string, unknown>): Promise<void> {
+  /** Has the extension do something, such as what a button of its is for. Settles when it is done, with what it answered. */
+  run(target: string, data: Record<string, unknown>): Promise<unknown> {
     if (this.closed) return Promise.resolve();
     const run = ++this.lastRun;
     return new Promise((resolve, reject) => {
@@ -101,11 +101,16 @@ export class Connection<C> {
     });
   }
 
+  /** Whether the user pressed something it has not finished yet. */
+  get pressed(): boolean {
+    return this.runs.size > 0;
+  }
+
   /** Answer to `run`, from the `ext.done` method. */
-  finished(run: number, error: string | null): void {
+  finished(run: number, error: string | null, value?: unknown): void {
     const w = this.runs.get(run);
     this.runs.delete(run);
-    if (error === null) w?.resolve();
+    if (error === null) w?.resolve(value);
     else w?.reject(new Error(error));
   }
 

@@ -15,6 +15,7 @@ use serde_json::json;
 
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
+use crate::names::{Filler, SPARE, cut};
 use crate::sync;
 use crate::trash::{self, Kind};
 
@@ -439,31 +440,46 @@ pub fn index(conn: &Connection, user_id: i64) -> Result<Index> {
                    JOIN message_parts p ON p.message_id = m.id AND p.swipe_index = m.active_swipe
                         AND p.kind = 'text'
                    WHERE m.id = c.head_message_id ORDER BY p.idx LIMIT 1),
-                coalesce(p.rev, 0), f.id
+                coalesce(p.rev, 0), f.id,
+                (SELECT author_kind FROM messages WHERE id = c.head_message_id),
+                (SELECT author_name FROM messages WHERE id = c.head_message_id)
          FROM chats c
          LEFT JOIN chat_places p ON p.chat_id = c.id
          LEFT JOIN chat_folders f ON f.id = p.folder_id AND f.deleted_at IS NULL
          WHERE c.user_id = ?1 AND c.deleted_at IS NULL
          ORDER BY c.updated_at DESC, c.id DESC",
     )?;
-    let chats = st
-        .query_map(params![user_id, PREVIEW_CHARS], |r| {
-            let id = r.get(0)?;
-            Ok(IndexChat {
-                id,
-                kind: r.get(1)?,
-                title: r.get(2)?,
-                rev: r.get(3)?,
-                updated_at: r.get(4)?,
-                member_ids: members.remove(&id).unwrap_or_default(),
-                message_count: r.get(5)?,
-                last_preview: r.get(6)?,
-                place_rev: r.get(7)?,
-                folder_id: r.get(8)?,
-                collection_ids: collected.remove(&id).unwrap_or_default(),
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
+    let mut fill = Filler::new(conn, user_id);
+    let mut chats = Vec::new();
+    let mut rows = st.query(params![user_id, PREVIEW_CHARS * SPARE])?;
+    while let Some(r) = rows.next()? {
+        let id = r.get(0)?;
+        let text: Option<String> = r.get(6)?;
+        // Unwritten chats have no last message.
+        let last_preview = match text {
+            Some(t) => {
+                let (kind, name): (String, String) = (r.get(9)?, r.get(10)?);
+                Some(cut(
+                    &fill.fill(id, &kind, &name, t)?,
+                    PREVIEW_CHARS as usize,
+                ))
+            }
+            None => None,
+        };
+        chats.push(IndexChat {
+            id,
+            kind: r.get(1)?,
+            title: r.get(2)?,
+            rev: r.get(3)?,
+            updated_at: r.get(4)?,
+            member_ids: members.remove(&id).unwrap_or_default(),
+            message_count: r.get(5)?,
+            last_preview,
+            place_rev: r.get(7)?,
+            folder_id: r.get(8)?,
+            collection_ids: collected.remove(&id).unwrap_or_default(),
+        });
+    }
     Ok(Index {
         chats,
         names,

@@ -133,6 +133,7 @@ impl From<StoreError> for ApiError {
                     Refusal::NotGranted(p) => e
                         .with_variant("not_granted")
                         .with_details(json!({ "permission": p })),
+                    Refusal::Paused => e.with_variant("paused"),
                     Refusal::TooManyJobs(max) => ApiError {
                         status: StatusCode::TOO_MANY_REQUESTS,
                         ..e.with_variant("too_many_jobs")

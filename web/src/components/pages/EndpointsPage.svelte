@@ -4,7 +4,14 @@
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http, newOpId } from '../../lib/api/http';
   import type { Approval, ApproveEndpoint, RevokeEndpoint } from '../../lib/api/types';
+  import { SITE_PREFIX, siteName } from '../../lib/chat/media';
   import { t } from '../../lib/i18n/index.svelte';
+
+  const sites = $derived(
+    Object.keys(app.userSettings)
+      .filter((k) => k.startsWith(SITE_PREFIX) && app.userSettings[k]?.value === true)
+      .sort(),
+  );
 
   let list = $state<Approval[]>([]);
   let url = $state('');
@@ -69,11 +76,24 @@
       <li class="muted">{t('settings.endpoints.empty')}</li>
     {/each}
   </ul>
+  <h2>{t('settings.endpoints.media')}</h2>
+  <p class="muted">{t('settings.endpoints.mediaIntro')}</p>
+  <ul>
+    {#each sites as key (key)}
+      <li>
+        <code>{siteName(key)}</code>
+        <button class="danger" onclick={() => app.setUserSetting(key, null)}>{t('settings.endpoints.remove')}</button>
+      </li>
+    {:else}
+      <li class="muted">{t('settings.endpoints.mediaEmpty')}</li>
+    {/each}
+  </ul>
 </div>
 
 <style>
   .ep { padding: 16px; max-width: 720px; }
   h1 { margin: 0 0 4px; font-size: var(--text-4xl); }
+  h2 { margin: 24px 0 4px; font-size: var(--text-xl); }
   form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 12px 0; }
   form input[type='url'] { flex: 1; min-width: 220px; }
   ul { list-style: none; padding: 0; display: grid; gap: 6px; }

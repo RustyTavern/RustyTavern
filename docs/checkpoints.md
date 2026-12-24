@@ -118,7 +118,19 @@ The spike in `spikes/extension-sandbox/` ran Chromium, WebKitGTK and Servo on Li
 - [x] WebView2 (Windows), passed 2026-12-22, same verdicts as Chromium: `cargo build --release --manifest-path spikes/desktop-engine/host-wry/Cargo.toml`, then `$env:LABEL="webview2"; node spikes/extension-sandbox/run.mjs cmd spikes/desktop-engine/host-wry/target/release/host-wry.exe`.
 - [ ] Servo on Windows: the same with `LABEL=servo-windows` and `spikes/desktop-engine/host-servo` (Servo 0.9.0, takes the URL as its argument).
 - [ ] The extension host itself, in the Windows app window (WebView2), the Servo window, and Safari or an iPhone: install `sdk/ui/examples/word-count` from Settings, Extensions, turn it on, open its panel from the chat menu, press "Count only my messages" and reload. Pass when the panel shows numbers and the setting stays.
+- [ ] Message renderers in the same places (0.4): install `sdk/ui/examples/message-marks`, open a long chat and flick through it with a finger. Pass when every message on screen gets its word count and the chat neither jumps nor stops mid-flick.
 - [ ] Safari or WKWebView (macOS or iPhone): `node spikes/extension-sandbox/run.mjs url`, open the printed address in Safari on the same machine; the run ends by itself.
+
+## Server extensions (0.4)
+
+- [ ] On Windows, macOS and the Android app: install the folder `sdk/server/examples/story-clock` from Settings, Extensions, turn it on, and send a message. Pass when the prompt inspector shows "It is 08:00 in the story." and the panel "Story clock" in the chat menu shows 08:10 after the reply.
+
+## Card creator (0.4)
+
+The tests use a fake model.
+
+- [ ] With your usual model: install Card creator from Settings, Extensions, turn it on, open it from the character library and make a card from one sentence. Pass when the questions, the card, a test chat reply and the check are readable and no step says that the answer could not be read. Try a small local model too.
+- [ ] In the Windows app window (WebView2), the Servo window and on a phone: **Download PNG card** saves a file, and importing it gives the same character.
 
 ## Tool calling (0.3)
 
@@ -128,6 +140,7 @@ Settings, Tools: set Roll dice to **Ask first**. In a chat, write "Roll 2d6 for 
 - [ ] One hosted chat service (OpenAI, OpenRouter, Anthropic or Gemini): the same.
 - [ ] DeepSeek with thinking: a second message after a reply that used a tool gets an answer, not an error about `reasoning_content`.
 - [ ] Gemini 3: the reply goes on after the tool call, without an error about a thought signature.
+- [ ] Settings, Presets: give your active preset a "State as a tool result" and a "Call every reply starts with" entry. A reply on Gemini 3 and on Claude uses both, without an error.
 - [ ] Leave a question open, restart RustyTavern, then press **Allow**: the reply goes on.
 
 ## MCP servers and skills (0.3)
@@ -137,6 +150,17 @@ Settings, Tools: set Roll dice to **Ask first**. In a chat, write "Roll 2d6 for 
 - [ ] A hosted MCP server with an API key: it is added, and a model calls one of its tools.
 - [ ] Add the folder of a real skill, then ask a model of 8B or more for something it covers: the reply shows **Load skill** and follows the instructions.
 
+## SillyTavern extensions (0.4)
+
+Settings, Extensions: allow SillyTavern extensions, install all three and turn them on.
+
+- [ ] Their panels open from the chat menu and look right in the Servo window, the system webview on Windows, and on the phone. Text can be typed and lists picked in them.
+- [ ] Dice: set its tool to **On** in Settings, Tools and ask a real model to roll. It calls the tool and uses the result.
+- [ ] Objective: generate tasks with your usual model, then play a few messages with a check every message. A finished task gets checked off.
+- [ ] WTracker: make a tracker with your usual model in a chat you know. It fits the schema, and the next reply takes it into account.
+- [ ] A chat from SillyTavern that already had Objective tasks or trackers shows them.
+- [ ] With all three on, replies start as fast as before.
+
 ## Questions from the model (0.3)
 
 Settings, Tools: set Ask you questions to **On**. In a chat, write "Ask me with your tool which door I take, with two choices."
@@ -144,6 +168,11 @@ Settings, Tools: set Ask you questions to **On**. In a chat, write "Ask me with 
 - [ ] The question shows with its choices and a box for another answer, on a small local model and on one hosted service.
 - [ ] Lock the phone while it waits, then answer from the desktop. The reply goes on and uses the answer.
 - [ ] Over a few normal messages the model does not ask more than you like.
+
+## Images and videos in messages (0.4)
+
+- [ ] Open a card whose greeting has images and one with a video. Allow the site: both show, in the browser, the Servo window and on the phone.
+- [ ] On the phone, the video plays and can be moved to a later point.
 
 ## File drop in the Servo window
 
@@ -154,7 +183,22 @@ Settings, Tools: set Ask you questions to **On**. In a chat, write "Ask me with 
 
 - [ ] In the Servo window, Settings, Desktop window: pick the system engine, quit from the tray and start again. The window opens with the system webview, the setting shows it as picked, and the restart note is gone. Pick the built-in engine and restart to go back.
 
+## Window on another server (0.4)
+
+On Windows, with a server on another machine:
+
+- [ ] **Change server...** in the tray menu asks for an address. Connecting to the other machine shows its login, and links in Settings lead back to the same page. Try both engines.
+- [ ] Quit and start again: the window opens on the other server, and `http://127.0.0.1:8800` answers nothing on this computer.
+- [ ] Turn the other server off and start again: the page says nothing answered, and **Use this computer** opens your own library.
+
 ## Each release
 
 - [ ] The desktop window opens with Servo, falls back to the system webview when Servo is missing, and the tray keeps the server running after the window closes.
 - [ ] The phone PWA installs and reconnects after sleep without losing typed text.
+
+## Extension catalog (0.4)
+
+Needs `catalog/extensions.json` on `main`. The tests use a site on the same machine, not GitHub.
+
+- [ ] Settings, Extensions, **Browse the catalog…** lists Word count. **Look…**, **Install** and **Turn on** work, and **Check for updates** finds none.
+- [ ] Paste `https://github.com/RustyTavern/RustyTavern/tree/main/sdk/ui/examples/word-count` as the address of an extension: it shows the same extension.

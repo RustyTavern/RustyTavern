@@ -149,11 +149,16 @@ pub(super) fn siblings_of(conn: &Connection, chat_id: i64, id: i64) -> Result<(i
          )
          SELECT id FROM k WHERE NOT dead ORDER BY id",
     )?;
-    let list: Vec<i64> = st
-        .query_map(params![chat_id, live_parent], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let index = list.iter().position(|x| *x == id).unwrap_or(0);
-    Ok((list.len().max(1) as i64, index as i64))
+    // Counted as they come: this runs for every message of a page.
+    let mut rows = st.query(params![chat_id, live_parent])?;
+    let (mut count, mut index) = (0, 0);
+    while let Some(r) = rows.next()? {
+        if r.get::<_, i64>(0)? == id {
+            index = count;
+        }
+        count += 1;
+    }
+    Ok((count.max(1), index))
 }
 
 /// Live ids on the branch that ends at `head`, newest first, read lazily:

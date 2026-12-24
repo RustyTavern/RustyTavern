@@ -9,6 +9,8 @@ use axum::Json;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use rt_store::users::{Role, User};
 use rt_store::{Durability, extensions as ext, sync};
 use serde::{Deserialize, Serialize};
@@ -22,7 +24,9 @@ use crate::ext_calls::not_in_safe_mode;
 use crate::settings::device;
 
 /// A module of the largest size, with room for JSON escapes.
-const MAX_INSTALL_BODY: usize = 3 * rt_ext::manifest::MAX_CODE_BYTES;
+/// The file for the server comes as base64.
+const MAX_INSTALL_BODY: usize =
+    3 * rt_ext::manifest::MAX_CODE_BYTES + rt_ext::manifest::MAX_SERVER_BYTES / 3 * 4 + 1024;
 
 /// This area's routes, for signed-in users.
 pub fn routes() -> axum::Router<AppState> {
@@ -41,9 +45,9 @@ pub fn routes() -> axum::Router<AppState> {
         .route("/api/extensions/{id}/module.js", get(module))
 }
 
-type CurrentUserExt = axum::Extension<CurrentUser>;
+pub(crate) type CurrentUserExt = axum::Extension<CurrentUser>;
 
-fn admin_only(user: &User) -> ApiResult<()> {
+pub(crate) fn admin_only(user: &User) -> ApiResult<()> {
     if user.role == Role::Admin {
         return Ok(());
     }
@@ -56,7 +60,7 @@ fn admin_only(user: &User) -> ApiResult<()> {
 }
 
 /// Runs a change that every user's clients hear about.
-async fn change<T, F>(
+pub(crate) async fn change<T, F>(
     state: &AppState,
     uid: i64,
     headers: &HeaderMap,
@@ -93,7 +97,18 @@ pub async fn list(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): CurrentUserExt,
 ) -> ApiResult<Json<Vec<ext::ExtensionView>>> {
-    Ok(Json(state.store.read(move |c| ext::all(c, user.id)).await?))
+    let mut all = state.store.read(move |c| ext::all(c, user.id)).await?;
+    for e in &mut all {
+        hide_source(&user, e);
+    }
+    Ok(Json(all))
+}
+
+/// Where it came from is for admins: an address can hold a key.
+fn hide_source(user: &User, e: &mut ext::ExtensionView) {
+    if user.role != Role::Admin {
+        e.source = None;
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -101,8 +116,11 @@ pub struct InstallBody {
     pub op_id: String,
     /// `manifest.json`, parsed.
     pub manifest: Value,
-    /// The text of the file `main` names.
+    /// The text of the file `main` names; empty when it names none.
+    #[serde(default)]
     pub code: String,
+    /// The file `server` names, as base64.
+    pub server: Option<String>,
     /// The installed revision this replaces; 0 for a new extension.
     pub base_rev: i64,
 }
@@ -116,7 +134,15 @@ pub async fn install(
     Json(b): Json<InstallBody>,
 ) -> ApiResult<Json<Value>> {
     admin_only(&user)?;
-    let new = rt_ext::manifest::check(b.manifest, b.code)?;
+    let server = b
+        .server
+        .map(|text| STANDARD.decode(text))
+        .transpose()
+        .map_err(|e| ApiError::bad_request(format!("server is not base64: {e}")))?;
+    let new = rt_ext::manifest::check(b.manifest, b.code, server)?;
+    if let Some(wasm) = &new.server {
+        crate::ext_server::check(&state, wasm.clone()).await?;
+    }
     let uid = user.id;
     let target = format!("extension/{}/install", new.id);
     change(&state, uid, &headers, b.op_id, target, move |tx| {
@@ -196,7 +222,8 @@ pub async fn set_enabled(
     let uid = user.id;
     let target = format!("extension/{id}/enabled");
     op(&state, uid, &headers, b.op_id, target, move |tx| {
-        let e = ext::set_enabled(tx, uid, &id, b.enabled, &b.granted, b.base_rev)?;
+        let mut e = ext::set_enabled(tx, uid, &id, b.enabled, &b.granted, b.base_rev)?;
+        hide_source(&user, &mut e);
         let rev = e.user_rev;
         Ok((e, Some(rev)))
     })
@@ -271,7 +298,7 @@ pub struct FrameQuery {
 /// that is not exactly an origin, which must not reach the header. An IPv6
 /// address cannot be written in a policy; the frame then takes any parent,
 /// which gives nothing away because it holds nothing.
-fn frame_ancestors(app: &str) -> Option<String> {
+pub(crate) fn frame_ancestors(app: &str) -> Option<String> {
     let url = url::Url::parse(app).ok()?;
     if !matches!(url.scheme(), "http" | "https") || url.origin().ascii_serialization() != app {
         return None;

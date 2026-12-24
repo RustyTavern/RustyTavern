@@ -16,7 +16,7 @@ use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 
 use crate::servo_host::{self, Host, HostEvent};
 use crate::tray::{Action, Tray, TrayEvent};
-use crate::{Engine, Options, QuitHandle, nav, notice};
+use crate::{Engine, Options, Page, WindowHandle, nav, notice};
 
 /// A Servo window that dies sooner than this after starting is treated as
 /// unable to run here, and the shell falls back to the system webview
@@ -26,8 +26,11 @@ const CRASH_LOOP_WINDOW: Duration = Duration::from_secs(30);
 #[derive(Debug)]
 enum UserEvent {
     Tray(TrayEvent),
-    Host(HostEvent),
-    Quit,
+    /// From the Servo window program with this number. The one it replaced
+    /// may still have messages on the way.
+    Host(u64, HostEvent),
+    /// [`WindowHandle`] has a request.
+    Requested,
 }
 
 struct SystemWindow {
@@ -42,6 +45,8 @@ enum View {
     Servo {
         program: PathBuf,
         host: Option<Host>,
+        /// The number of the latest `host`.
+        run: u64,
     },
     // Boxed: WebKitGTK's webview is several KB inline.
     System(Option<Box<SystemWindow>>),
@@ -49,13 +54,13 @@ enum View {
 
 /// Runs until the user quits. Returns an error message if no engine could
 /// show the window.
-pub(crate) fn run(engine: Engine, options: &Options, quit: &QuitHandle) -> Result<(), String> {
+pub(crate) fn run(engine: Engine, options: &Options, handle: &WindowHandle) -> Result<(), String> {
     let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     {
         let proxy = proxy.clone();
-        quit.set_waker(move || {
-            let _ = proxy.send_event(UserEvent::Quit);
+        handle.set_waker(move || {
+            let _ = proxy.send_event(UserEvent::Requested);
         });
     }
 
@@ -64,11 +69,13 @@ pub(crate) fn run(engine: Engine, options: &Options, quit: &QuitHandle) -> Resul
             Some(program) => View::Servo {
                 program,
                 host: None,
+                run: 0,
             },
             None => return Err(crate::Error::NotInstalled(Engine::Servo).to_string()),
         },
         Engine::System => View::System(None),
     };
+    let mut page = options.page.clone();
     let mut tray: Option<Tray> = None;
     let mut error: Option<String> = None;
 
@@ -81,7 +88,7 @@ pub(crate) fn run(engine: Engine, options: &Options, quit: &QuitHandle) -> Resul
                 crate::tray::forward_events(move |e| {
                     let _ = p.send_event(UserEvent::Tray(e));
                 });
-                match Tray::create(&options.title) {
+                match Tray::create(&options.title, &page.tooltip(&options.title)) {
                     Ok(t) => tray = Some(t),
                     Err(e) => tracing::warn!(
                         error = %e,
@@ -89,14 +96,15 @@ pub(crate) fn run(engine: Engine, options: &Options, quit: &QuitHandle) -> Resul
                     ),
                 }
                 let has_tray = tray.is_some();
-                if let Err(e) = open(
-                    &mut view,
+                let cx = Context {
                     target,
-                    &proxy,
+                    proxy: &proxy,
                     options,
+                    page: &page,
+                    handle,
                     has_tray,
-                    options.start_hidden,
-                ) {
+                };
+                if let Err(e) = open(&mut view, &cx, options.start_hidden) {
                     error = Some(e);
                     exit = true;
                 }
@@ -115,8 +123,21 @@ pub(crate) fn run(engine: Engine, options: &Options, quit: &QuitHandle) -> Resul
                 }
             }
 
-            Event::UserEvent(UserEvent::Host(e)) => {
-                if let Err(e) = on_host_event(e, &mut view, target, options, tray.is_some()) {
+            Event::UserEvent(UserEvent::Host(from, e)) => {
+                // Also drops late messages from a Servo window the fallback
+                // replaced.
+                if !matches!(view, View::Servo { run, .. } if run == from) {
+                    return;
+                }
+                let cx = Context {
+                    target,
+                    proxy: &proxy,
+                    options,
+                    page: &page,
+                    handle,
+                    has_tray: tray.is_some(),
+                };
+                if let Err(e) = on_host_event(e, &mut view, &cx) {
                     error = Some(e);
                     exit = true;
                 } else if matches!(view, View::Servo { host: None, .. }) && tray.is_none() {
@@ -133,25 +154,55 @@ pub(crate) fn run(engine: Engine, options: &Options, quit: &QuitHandle) -> Resul
                 };
                 match action {
                     Action::ShowWindow => {
-                        if let Err(e) = show(&mut view, target, &proxy, options) {
+                        let cx = Context {
+                            target,
+                            proxy: &proxy,
+                            options,
+                            page: &page,
+                            handle,
+                            has_tray: tray.is_some(),
+                        };
+                        if let Err(e) = show(&mut view, &cx) {
                             error = Some(e);
                             exit = true;
                         }
                     }
-                    Action::OpenInBrowser => nav::open_externally(&options.url),
+                    Action::OpenInBrowser => nav::open_externally(&page.url),
+                    Action::ChooseServer => handle.choose_server(),
                     Action::Quit => exit = true,
                     Action::Other => {}
                 }
             }
 
-            Event::UserEvent(UserEvent::Quit) => exit = true,
+            Event::UserEvent(UserEvent::Requested) => {
+                if handle.is_requested() {
+                    exit = true;
+                } else if let Some(next) = handle.take_page() {
+                    page = next;
+                    tracing::info!(url = %page.url.origin().ascii_serialization(), "the desktop window opens another page");
+                    if let Some(t) = &tray {
+                        t.set_tooltip(&page.tooltip(&options.title));
+                    }
+                    close(&mut view);
+                    let cx = Context {
+                        target,
+                        proxy: &proxy,
+                        options,
+                        page: &page,
+                        handle,
+                        has_tray: tray.is_some(),
+                    };
+                    if let Err(e) = open(&mut view, &cx, false) {
+                        error = Some(e);
+                        exit = true;
+                    }
+                }
+            }
             _ => {}
         }
         if exit {
-            if let View::Servo { host, .. } = &mut view
-                && let Some(h) = host.take()
-            {
-                h.quit();
+            if matches!(view, View::Servo { .. }) {
+                close(&mut view);
             }
             *control_flow = ControlFlow::Exit;
         }
@@ -163,22 +214,39 @@ pub(crate) fn run(engine: Engine, options: &Options, quit: &QuitHandle) -> Resul
     }
 }
 
-fn open(
-    view: &mut View,
-    target: &EventLoopWindowTarget<UserEvent>,
-    proxy: &EventLoopProxy<UserEvent>,
-    options: &Options,
+/// What opening a window needs.
+struct Context<'a> {
+    target: &'a EventLoopWindowTarget<UserEvent>,
+    proxy: &'a EventLoopProxy<UserEvent>,
+    options: &'a Options,
+    page: &'a Page,
+    handle: &'a WindowHandle,
     has_tray: bool,
-    hidden: bool,
-) -> Result<(), String> {
+}
+
+/// Ends the window. A server gets a fresh one instead of a navigation, so it
+/// never shares a process or a profile with the page before it.
+fn close(view: &mut View) {
     match view {
-        View::Servo { program, host } => {
-            let p = proxy.clone();
+        View::Servo { host, .. } => {
+            if let Some(h) = host.take() {
+                h.quit();
+            }
+        }
+        View::System(slot) => *slot = None,
+    }
+}
+
+fn open(view: &mut View, cx: &Context<'_>, hidden: bool) -> Result<(), String> {
+    match view {
+        View::Servo { program, host, run } => {
+            *run += 1;
+            let (p, from) = (cx.proxy.clone(), *run);
             let spawned = Host::spawn(
                 program,
-                servo_host::args(options, hidden, has_tray),
+                servo_host::args(cx.options, cx.page, hidden, cx.has_tray),
                 move |e| {
-                    let _ = p.send_event(UserEvent::Host(e));
+                    let _ = p.send_event(UserEvent::Host(from, e));
                 },
             );
             match spawned {
@@ -188,14 +256,14 @@ fn open(
                 }
                 Err(e) => {
                     let reason = format!("{} could not be started: {e}", program.display());
-                    fall_back(view, target, options, &reason)
+                    fall_back(view, cx, &reason)
                 }
             }
         }
         View::System(slot) => {
-            let w = system_window(target, options)?;
+            let w = system_window(cx)?;
             if !hidden {
-                show_new_window(&w.window, options);
+                show_new_window(&w.window, cx.options);
             }
             *slot = Some(w);
             Ok(())
@@ -203,12 +271,7 @@ fn open(
     }
 }
 
-fn show(
-    view: &mut View,
-    target: &EventLoopWindowTarget<UserEvent>,
-    proxy: &EventLoopProxy<UserEvent>,
-    options: &Options,
-) -> Result<(), String> {
+fn show(view: &mut View, cx: &Context<'_>) -> Result<(), String> {
     match view {
         View::Servo { host: Some(h), .. } => {
             h.show();
@@ -216,27 +279,19 @@ fn show(
         }
         // The Servo window ended (crash, or closed without a tray); start a
         // new one.
-        View::Servo { host: None, .. } => open(view, target, proxy, options, true, false),
+        View::Servo { host: None, .. } => open(view, cx, false),
         View::System(Some(w)) => {
             w.window.set_visible(true);
             w.window.set_minimized(false);
             w.window.set_focus();
             Ok(())
         }
-        View::System(None) => open(view, target, proxy, options, true, false),
+        View::System(None) => open(view, cx, false),
     }
 }
 
-fn on_host_event(
-    event: HostEvent,
-    view: &mut View,
-    target: &EventLoopWindowTarget<UserEvent>,
-    options: &Options,
-    has_tray: bool,
-) -> Result<(), String> {
+fn on_host_event(event: HostEvent, view: &mut View, cx: &Context<'_>) -> Result<(), String> {
     let View::Servo { host, .. } = view else {
-        // A late message from a Servo window already replaced by the
-        // fallback.
         return Ok(());
     };
     match event {
@@ -246,8 +301,14 @@ fn on_host_event(
             }
             Ok(())
         }
+        HostEvent::ChooseServer => {
+            cx.handle.choose_server();
+            Ok(())
+        }
         HostEvent::Closed => {
-            if !has_tray && let Some(h) = host.take() {
+            if !cx.has_tray
+                && let Some(h) = host.take()
+            {
                 h.quit();
             }
             Ok(())
@@ -256,7 +317,7 @@ fn on_host_event(
             if let Some(h) = host.take() {
                 h.quit();
             }
-            fall_back(view, target, options, &reason)
+            fall_back(view, cx, &reason)
         }
         HostEvent::Exited => {
             let Some(h) = host.take() else {
@@ -270,7 +331,7 @@ fn on_host_event(
             tracing::error!(?status, "the Servo window stopped unexpectedly");
             if !ready || age < CRASH_LOOP_WINDOW {
                 let reason = format!("the Servo window stopped unexpectedly ({status:?})");
-                return fall_back(view, target, options, &reason);
+                return fall_back(view, cx, &reason);
             }
             // It ran fine for a while; the tray reopens it on demand.
             Ok(())
@@ -279,29 +340,22 @@ fn on_host_event(
 }
 
 /// Replaces the Servo window with the system webview and says why.
-fn fall_back(
-    view: &mut View,
-    target: &EventLoopWindowTarget<UserEvent>,
-    options: &Options,
-    reason: &str,
-) -> Result<(), String> {
+fn fall_back(view: &mut View, cx: &Context<'_>, reason: &str) -> Result<(), String> {
     tracing::warn!(%reason, "Servo could not show the window; using the system webview");
     // Scripted runs (no_focus) must not pop up a dialog that takes focus.
-    if !options.no_focus {
+    if !cx.options.no_focus {
         notice::show(&notice::fallback(Engine::Servo, Engine::System, reason));
     }
-    let w = system_window(target, options).map_err(|e| {
+    let w = system_window(cx).map_err(|e| {
         format!("Servo could not start ({reason}), and neither could the system webview: {e}")
     })?;
-    show_new_window(&w.window, options);
+    show_new_window(&w.window, cx.options);
     *view = View::System(Some(w));
     Ok(())
 }
 
-fn system_window(
-    target: &EventLoopWindowTarget<UserEvent>,
-    options: &Options,
-) -> Result<Box<SystemWindow>, String> {
+fn system_window(cx: &Context<'_>) -> Result<Box<SystemWindow>, String> {
+    let options = cx.options;
     let icon = Icon::from_rgba(crate::icon::rgba(), crate::icon::SIZE, crate::icon::SIZE).ok();
     let window = WindowBuilder::new()
         .with_title(&options.title)
@@ -310,18 +364,19 @@ fn system_window(
         .with_window_icon(icon)
         .with_visible(false)
         .with_focused(!options.no_focus)
-        .build(target)
+        .build(cx.target)
         .map_err(|e| format!("could not create the window: {e}"))?;
 
-    let mut context = WebContext::new(Some(options.profile_dir.join("system")));
-    let app = options.url.clone();
-    let popup_app = options.url.clone();
+    let mut context = WebContext::new(Some(cx.page.profile_dir.join("system")));
+    let app = cx.page.url.clone();
+    let popup_app = app.clone();
+    let handle = cx.handle.clone();
     let builder = WebViewBuilder::new_with_web_context(&mut context)
-        .with_url(options.page(Engine::System).as_str())
+        .with_url(cx.page.address(Engine::System).as_str())
         .with_focused(!options.no_focus)
         .with_devtools(cfg!(debug_assertions))
         .with_navigation_handler(move |target| match url::Url::parse(&target) {
-            Ok(u) => nav::allow_in_window(&app, &u),
+            Ok(u) => nav::allow_in_window(&app, &u, || handle.choose_server()),
             Err(_) => false,
         })
         .with_new_window_req_handler(move |target, _features| {

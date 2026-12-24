@@ -17,6 +17,11 @@ pub const MAX_CALLS: usize = 16;
 /// The most text the arguments of one reply's calls can take.
 pub const MAX_ARGUMENT_BYTES: usize = 256 * 1024;
 
+/// The [`ToolCall::signature`] of a call the model did not make. Gemini 3
+/// refuses a call without a signature and documents this value for calls it
+/// did not write; the other services never see it.
+pub const NOT_FROM_THE_MODEL: &str = "skip_thought_signature_validator";
+
 const OPEN: &str = "<tool_call>";
 const CLOSE: &str = "</tool_call>";
 

@@ -15,7 +15,7 @@ export function start(port, info, load) {
   let lastId = 0;
   /** Calls waiting for an answer. */
   const pending = new Map();
-  /** Functions the extension gave the app something to call: panels, actions, commands. */
+  /** Functions the extension gave the app something to call: panels, messages, actions, commands. */
   const handlers = new Map();
   /** Event name to its listeners. */
   const listeners = new Map();
@@ -37,6 +37,14 @@ export function start(port, info, load) {
 
   function failure(e) {
     return Object.assign(new Error(e.message), { name: 'ExtensionError', code: e.code }, e.currentRev === undefined ? {} : { currentRev: e.currentRev });
+  }
+
+  function plain(what, data) {
+    try {
+      return structuredClone(data);
+    } catch {
+      throw failure({ code: 'bad_params', message: `${what}: only plain data can be sent, no functions or class instances` });
+    }
   }
 
   function on(event, fn) {
@@ -78,22 +86,120 @@ export function start(port, info, load) {
 
   // ---- interface ----
 
-  function panel({ id, title }) {
+  /** Turns views into data for the app and leads presses back to their functions. */
+  function surface(target) {
     // An event belongs to the view the user saw, which may be one or two
     // renders old by the time it gets here.
     const views = new Map();
     let n = 0;
-    handlers.set(`panel:${id}`, (d) => views.get(d.view)?.get(d.node)?.(d.value));
-    return {
-      render(view) {
-        const actions = new Map();
-        const nodes = describe(view, '', actions);
-        views.set(++n, actions);
-        views.delete(n - 10);
-        return call('ui.panel', { id, title, view: n, nodes });
-      },
+    handlers.set(target, (d) => views.get(d.view)?.get(d.node)?.(d.value));
+    return (view) => {
+      const actions = new Map();
+      const nodes = describe(view, '', actions);
+      views.set(++n, actions);
+      views.delete(n - 10);
+      return { view: n, nodes };
     };
   }
+
+  function panel({ id, title, library }) {
+    const draw = surface(`panel:${id}`);
+    return { render: async (view) => call('ui.panel', { id, title, ...(library === undefined ? {} : { library }), ...draw(view) }) };
+  }
+
+  // ---- message renderers ----
+
+  /** Renderer id to the extension's object. */
+  const renderers = new Map();
+  /** What is mounted: the app's slot number to its state. */
+  const slots = new Map();
+  /** Slot number to its newest view that was not sent yet, and who waits for it. */
+  const unsent = new Map();
+  let sending = false;
+
+  // Many messages can come into view at once. Their views go out together,
+  // one call at a time, so a fast scroll cannot run into the call limit.
+  async function sendViews() {
+    if (sending) return;
+    sending = true;
+    await null;
+    while (unsent.size) {
+      const batch = [...unsent].slice(0, 50);
+      for (const [slot] of batch) unsent.delete(slot);
+      try {
+        const refused = await call('ui.messageViews', { views: batch.map(([slot, { view, nodes }]) => ({ slot, view, nodes })) });
+        for (const [slot, { waiting }] of batch) {
+          const e = refused.find((r) => r.slot === slot);
+          for (const w of waiting) e ? w.reject(failure(e)) : w.resolve();
+        }
+      } catch (e) {
+        for (const [, { waiting }] of batch) for (const w of waiting) w.reject(e);
+      }
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    sending = false;
+  }
+
+  function mounted({ slot: n, renderer, chatId, message }) {
+    const draw = surface(`message:${n}`);
+    const state = { renderer, message, drawn: false, live: true };
+    state.slot = {
+      chatId,
+      get message() {
+        return state.message;
+      },
+      get mounted() {
+        return state.live;
+      },
+      render: async (view) => {
+        if (!state.live) return;
+        state.drawn = true;
+        // Copied here, so data that cannot be sent fails this view alone.
+        const next = plain('render', draw(view));
+        return new Promise((resolve, reject) => {
+          // Only the newest view of a message is worth sending.
+          const waiting = unsent.get(n)?.waiting ?? [];
+          unsent.set(n, { ...next, waiting: [...waiting, { resolve, reject }] });
+          void sendViews();
+        });
+      },
+    };
+    slots.set(n, state);
+    void lifecycle(state, 'mount');
+  }
+
+  async function lifecycle(state, step) {
+    const r = renderers.get(state.renderer);
+    try {
+      await (r?.[step] ? r[step](state.slot) : step === 'update' && r?.mount(state.slot));
+    } catch (e) {
+      // One message that fails must not take the others with it.
+      console.error(e);
+    }
+    // The app still shows what it kept from the last time this message was
+    // in view. A mount that draws nothing takes that away.
+    if (step === 'mount' && !state.drawn) await state.slot.render([]).catch(() => undefined);
+  }
+
+  on('messages', ({ unmount, update, mount }) => {
+    for (const n of unmount) {
+      const state = slots.get(n);
+      if (!state) continue;
+      state.live = false;
+      slots.delete(n);
+      handlers.delete(`message:${n}`);
+      for (const w of unsent.get(n)?.waiting ?? []) w.resolve();
+      unsent.delete(n);
+      void lifecycle(state, 'unmount');
+    }
+    for (const { slot, message } of update) {
+      const state = slots.get(slot);
+      if (!state) continue;
+      state.message = message;
+      void lifecycle(state, 'update');
+    }
+    for (const m of mount) mounted(m);
+  });
 
   /** The view without its functions; those go in `actions` under each node's id. */
   function describe(nodes, path, actions) {
@@ -119,6 +225,11 @@ export function start(port, info, load) {
     messageAction({ run, ...options }) {
       handlers.set(`action:${options.id}`, (d) => run({ chatId: d.chatId, messageId: d.messageId, message: d.message }));
       return call('ui.messageAction', options);
+    },
+    messageRenderer(renderer) {
+      const { id } = renderer;
+      renderers.set(id, renderer);
+      return call('ui.messageRenderer', { id });
     },
     slashCommand({ run, ...options }) {
       handlers.set(`command:${options.name}`, (d) => run(d.arg, { chatId: d.chatId }));
@@ -195,11 +306,27 @@ export function start(port, info, load) {
     onChange: (fn) => on('chat.change', fn),
   };
 
+  // ---- its server part ----
+
+  const server = {
+    call: (name, input = null, options = {}) => call('server.call', { name, input, ...options }),
+  };
+
+  // ---- characters ----
+
+  const characters = {
+    save: (card) => call('characters.save', { card }),
+  };
+
   // ---- the model ----
 
   const ended = (job) => !['queued', 'running', 'waiting'].includes(job.status);
 
+  const bytes = new TextEncoder();
+
   const model = {
+    // The same guess as `rt_prompt::estimate_tokens`, so numbers match the app's.
+    estimateTokens: (said) => Math.ceil((bytes.encode(String(said)).length * 2) / 7),
     ask: (request) => call('model.ask', request),
     async wait(id) {
       let off;
@@ -217,7 +344,7 @@ export function start(port, info, load) {
     used: (id) => call('model.used', { id }),
   };
 
-  const rt = { extension: { id: info.id, version: info.version }, sdk: info.sdk, ui, storage, chat, model };
+  const rt = { extension: { id: info.id, version: info.version }, sdk: info.sdk, ui, storage, chat, server, characters, model };
 
   (async () => {
     try {

@@ -14,13 +14,23 @@ pub(crate) enum Navigation {
     Stay,
     /// An ordinary web or mail link: hand it to the system.
     OpenExternally,
+    /// The page's button for choosing another server ([`CHOOSE_SERVER`]).
+    ChooseServer,
     /// Anything else (`file:`, `javascript:`, custom schemes): ignore it.
     Block,
 }
 
+/// Settings, Desktop window links here. A link rather than a script call,
+/// because it looks the same to every engine. Any page may use it: it only
+/// shows the user a page where they can choose.
+pub(crate) const CHOOSE_SERVER: &str = "rustytavern:choose-server";
+
 pub(crate) fn decide(app: &Url, target: &Url) -> Navigation {
     if target.origin() == app.origin() {
         return Navigation::Stay;
+    }
+    if target.as_str() == CHOOSE_SERVER {
+        return Navigation::ChooseServer;
     }
     match target.scheme() {
         // Engines load these internally (blank frames, inline images); they
@@ -32,11 +42,15 @@ pub(crate) fn decide(app: &Url, target: &Url) -> Navigation {
 }
 
 /// Applies [`decide`]. Returns whether the window may load `url`.
-pub(crate) fn allow_in_window(app: &Url, url: &Url) -> bool {
+pub(crate) fn allow_in_window(app: &Url, url: &Url, choose_server: impl Fn()) -> bool {
     match decide(app, url) {
         Navigation::Stay => true,
         Navigation::OpenExternally => {
             open_externally(url);
+            false
+        }
+        Navigation::ChooseServer => {
+            choose_server();
             false
         }
         Navigation::Block => {
@@ -86,6 +100,16 @@ mod tests {
             Navigation::OpenExternally
         );
         assert_eq!(d("mailto:someone@example.com"), Navigation::OpenExternally);
+    }
+
+    #[test]
+    fn only_the_exact_link_chooses_a_server() {
+        assert_eq!(d(CHOOSE_SERVER), Navigation::ChooseServer);
+        // A page must not be able to pick the address for the user.
+        assert_eq!(
+            d("rustytavern:choose-server?address=http://evil.example"),
+            Navigation::Block
+        );
     }
 
     #[test]

@@ -79,7 +79,7 @@ pub async fn scan_once(state: &AppState, settle: Duration) -> usize {
         }
     }
     if queued > 0 {
-        state.inbox_wake.notify_one();
+        state.wake.inbox.notify_one();
     }
     queued
 }

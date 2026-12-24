@@ -7,6 +7,7 @@
 //! of [`prepare`].
 
 mod card;
+mod extension;
 mod history;
 mod images;
 mod instruction;
@@ -17,9 +18,11 @@ mod members;
 mod note;
 mod options;
 mod persona;
+mod preset_tools;
 mod reply;
 mod revise;
 mod speaker;
+mod st;
 mod summary;
 mod text;
 mod tools;
@@ -28,6 +31,8 @@ pub use job::LeftOut;
 pub use job::{Job, SummaryRange};
 pub use options::format_from;
 pub use options::{DEFAULT_CONTEXT, setting};
+pub(crate) use preset_tools::from_preset;
+pub use preset_tools::{FirstCall, PRESET_TOOLS};
 pub(crate) use text::{asked, prepare_alone};
 pub use tools::Toolset;
 
@@ -63,10 +68,12 @@ struct PromptContext<'a> {
 
 pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobError> {
     let gc = g.clone();
+    let extensions = engine.host.extensions_on();
+    let part = crate::text::Asked::of(&g.request).and_then(|a| a.read);
     let chat_id = g.chat()?;
     let (
-        (conn_view, user, speaker, scripts),
-        (history, mut summary, persona, books, members, vars, reply),
+        (conn_view, user, speaker, scripts, ask),
+        (mut history, mut summary, persona, books, members, vars, reply, st),
     ) = engine
         .store
         .read(move |c| {
@@ -74,7 +81,10 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
             let user = users::by_id(c, gc.user_id)?
                 .ok_or_else(|| rt_store::StoreError::NotFound(format!("User {}", gc.user_id)))?;
             let cx = JobContext {
-                history_end: gens::history_end(c, &gc)?,
+                history_end: match part {
+                    Some(p) => Some(p.to),
+                    None => gens::history_end(c, &gc)?,
+                },
                 speaker: speaker::load(c, &gc, chat_id)?,
                 chat_id,
                 g: gc,
@@ -87,18 +97,37 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
                 members::load(c, &cx)?,
                 macros::load(c, &cx)?,
                 reply::load(c, &cx)?,
+                if extensions {
+                    st::load(c, &cx)?
+                } else {
+                    Vec::new()
+                },
             );
             let scripts = crate::scripts::load(c, cx.g.user_id, cx.speaker.id)?;
-            Ok(((conn_view, user, cx.speaker, scripts), parts))
+            let ask = extension::ask(&cx);
+            Ok(((conn_view, user, cx.speaker, scripts, ask), parts))
         })
         .await?;
+    if let Some(from) = part.and_then(|p| p.from) {
+        history.start_at(from);
+        summary = None;
+    }
     let kind = crate::connection::kind_of(&conn_view)?;
     let target = engine.host.target(&user, &conn_view).await?;
+    // What is read goes into another request as messages, without images.
+    let chat = kind.is_chat() || part.is_some();
 
-    let offers = if crate::tools::wanted(g) && tools::usable(kind, &conn_view.caps) {
+    let can_call = crate::tools::wanted(g) && tools::usable(kind, &conn_view.caps);
+    let offers = if can_call {
         engine.tools.offered(g.user_id, chat_id).await?
     } else {
         Vec::new()
+    };
+
+    // Outside the read above: they can take seconds.
+    let added = match ask {
+        Some(ask) => engine.host.before_prompt(ask).await,
+        None => Vec::new(),
     };
 
     let req = &g.request;
@@ -117,17 +146,18 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
             .caps
             .get("vision")
             .and_then(Value::as_bool)
-            .unwrap_or(false),
+            .unwrap_or(false)
+            && part.is_none(),
     };
     let mut input = Input {
         // Chat backends apply the model's own template; names tell group
         // members apart.
-        format: if kind.is_chat() {
+        format: if chat {
             Format::chat(!members.is_empty())
         } else {
             format_from(req, limits.model.as_deref())
         },
-        chat: kind.is_chat(),
+        chat,
         context_length: limits.context_length as usize,
         max_tokens: limits.max_tokens as usize,
         ..Input::default()
@@ -141,15 +171,26 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     reply::add(reply, &cx, &mut input);
     let history = history::add(history, &mut summary, &cx, &mut input);
     note::add(&cx, &mut input);
+    extension::add(added, &mut input);
     revise::add(&cx, &mut input);
     instruction::add(&cx, &mut input);
     text::add(&cx, &mut input)?;
     let mut lore = Some(lore::add(books, &cx, &mut input));
     summary::add(summary, &history.shown, &cx, &mut input);
-    tools::add(&offers, &mut input);
+    // Whoever reads the prompt adds its own text.
+    if part.is_none() {
+        st::add(st, &history.shown, &mut input);
+    }
+    let edited = req.get("prompt").and_then(Value::as_str);
+    let preset = if can_call {
+        preset_tools::PresetTools::load(g, &offers, &input, edited.is_some())
+    } else {
+        preset_tools::PresetTools::default()
+    };
+    let mut toolset = tools::Toolset::new(offers, preset, edited);
+    toolset.add(&mut input);
 
     let mut built = rt_prompt::build(&input, &images::count_with_images);
-    let edited = req.get("prompt").and_then(Value::as_str);
     if let Some(edited) = edited {
         lore = None;
         use_edited(&mut built, edited, kind);
@@ -164,7 +205,9 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         stop.extend(members.iter().map(|m| format!("\n{}:", m.name)));
     }
     let mut request = request_for(g, &built, limits, stop, images);
-    request.tools = offers.iter().map(|o| o.spec.clone()).collect();
+    request.tools = toolset.specs();
+    request.rounds = toolset.state();
+    toolset.keep(input);
     Ok(Job {
         kind,
         target,
@@ -172,8 +215,9 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         request,
         // A job that called tools before they were turned off still sends
         // back what they answered.
-        tools: crate::tools::wanted(g).then(|| tools::Toolset::new(offers, input, edited)),
+        tools: crate::tools::wanted(g).then_some(toolset),
         built,
+        shown: history.shown,
         lore,
         scripts,
         regex_skipped: history.skipped,

@@ -29,7 +29,7 @@ Separate repositories were considered and rejected: a feature that crosses crate
 
 ## 1. Engine and server
 
-The engine asks the server for two things, through one trait:
+The engine asks the server for four things, through one trait:
 
 ```rust
 pub trait Host: Send + Sync + 'static {
@@ -37,6 +37,10 @@ pub trait Host: Send + Sync + 'static {
     fn target<'a>(&'a self, user: &'a User, c: &'a ConnectionView) -> BoxFuture<'a, Result<Target, JobError>>;
     /// Wakes the user's event streams after a committed write.
     fn notify(&self, user_id: i64);
+    /// Text that server extensions add to a prompt; one that fails is left out.
+    fn before_prompt(&self, ask: PromptAsk) -> BoxFuture<'_, Vec<ExtensionText>>;
+    /// A reply ended, and hooks may wait for that.
+    fn replied(&self);
 }
 ```
 
@@ -155,6 +159,7 @@ Tools that differ per user come from an `rt_ext::tools::Source`, joined with `To
 - A `waiting` job gives its connection slot back, so other chats go on. Its message stays `streaming`, so the `messages` table does not change.
 - Calls and results are message parts of kind `tool_call` and `tool_result`, which the schema already allows.
 - A question to the user (#124) is the built-in tool `ask_user` (`Tool::is_question`). Its call always waits and never runs: the user's words become the result, in the same write that moves it to `done`. Skipping it is `refused`. The question and its choices are read once, into `generation_steps.question` and the `tool_call` part, so clients never parse the model's arguments.
+- A preset can bring tool entries (PRM-16, #185). Each is an entry of the preset's `prompts` with a `rustytavern_tool` object (`rt_core::preset_tools`): `declare` is a tool the preset answers with fixed text and macros, `state` is a call already answered when the reply starts, `call` is a call every reply starts with. The active preset's entries are copied into the job (`preset_tools`), so an edit does not change a queued reply. Declared tools and state run nothing and need no permission; a `call` runs the user's tool under that tool's permission and is left out while the tool is off. A tool of the user's keeps its name when a preset declares the same one. The calls a reply starts with are recorded as steps before the first request and do not use up a round; state is sent with every request and is not a step. Everywhere tools do not go (Continue, impersonate, revisions, jobs, backends without tools), neither do the entries.
 - `POST /api/tools/calls/{step}/answer` takes `allow`, and `answer` for a question. The same answer again changes nothing; another one is a conflict.
 
 ## 6. Reading chats (#181)
