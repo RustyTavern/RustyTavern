@@ -171,7 +171,8 @@
   .row input[type='search'] { flex: 1; min-width: 160px; }
   .small { font-size: var(--text-sm); }
   .list { flex: 1; min-height: 0; }
-  .item { padding: 8px 12px; border-bottom: 1px solid var(--border); display: grid; gap: 6px; }
+  .item { padding: 8px 12px; border-bottom: 1px solid var(--border); display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .me button { flex: none; }
   .me { display: flex; gap: 8px; align-items: center; min-height: 32px; }
   .me img, .ph { width: 32px; height: 32px; border-radius: var(--radius-sm); object-fit: cover; flex: none; background: var(--border); }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

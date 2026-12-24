@@ -414,10 +414,10 @@
 {/if}
 
 <style>
-  .url { display: flex; gap: 6px; padding: 0 8px 6px; }
+  .url { display: flex; gap: 6px; padding: 0 8px 8px; }
   .url textarea { flex: 1; min-width: 0; resize: vertical; field-sizing: content; max-height: 40vh; }
   .url button { align-self: flex-start; }
-  .link-results { list-style: none; margin: 4px 0 0; padding: 0; font-size: var(--text-sm); display: flex; flex-direction: column; gap: 2px; }
+  .link-results { list-style: none; margin: 0; padding: 0 8px 8px; font-size: var(--text-sm); display: flex; flex-direction: column; gap: 2px; }
   .link-results .bad { color: var(--danger); }
   .link-results .l { font-family: var(--mono); word-break: break-all; }
   .lib.dragging { outline: 2px dashed var(--accent); outline-offset: -6px; }
@@ -428,7 +428,7 @@
   .random { display: flex; }
   .random button { border-top-right-radius: 0; border-bottom-right-radius: 0; }
   .random :global(.select) { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; }
-  .tags { display: flex; gap: 4px; padding: 0 8px 6px; flex-wrap: wrap; flex: none; max-height: 30vh; overflow-y: auto; }
+  .tags { display: flex; gap: 4px; padding: 2px 8px 6px; flex-wrap: wrap; flex: none; max-height: 30vh; overflow-y: auto; }
   @media (max-width: 720px) { .tags { max-height: 20vh; } }
   .chip { font-size: var(--text-sm); padding: 2px 8px; border-radius: var(--radius); border: 1px solid var(--chip, var(--border)); background: none; }
   .chip.on { background: var(--chip, var(--accent)); color: var(--bg); }

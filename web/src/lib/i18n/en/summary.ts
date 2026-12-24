@@ -35,6 +35,17 @@ export const summary = {
     failed: 'The last summary update failed.',
     open: 'Open summary',
   },
+  ready: {
+    one: 'Summary draft ready in {title}',
+    several: 'Summary drafts ready in {count} chats, the newest in {title}',
+    review: 'Review',
+  },
+  attention: {
+    draft: 'Draft to review',
+    failed: 'Update failed',
+    menuDraft: 'Chat menu, a summary draft is waiting for review',
+    menuFailed: 'Chat menu, the last summary update failed',
+  },
   catchUp: {
     progress: '{done} messages done, {left} to go (part {part}). Chat replies go first between parts.',
     stopped: 'Stopped after {done} of {total} messages. Accept to keep them, then Summarize to continue from there.',
