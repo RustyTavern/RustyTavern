@@ -19,8 +19,11 @@ describe('summary reach', () => {
   });
 
   it('marks exactly the covered messages', () => {
-    expect(path.map((_, i) => covers(path, i, 2, false))).toEqual([true, true, false, false, false]);
-    expect(path.map((_, i) => covers(path, i, 99, false))).toEqual([false, false, false, false, false]);
-    expect(path.map((_, i) => covers(path, i, 0, true))).toEqual([true, true, true, true, true]);
+    expect(path.map((_, i) => covers(path, i, 2))).toEqual([true, true, false, false, false]);
+    expect(path.map((_, i) => covers(path, i, 99))).toEqual([false, false, false, false, false]);
+  });
+
+  it('marks nothing when the summary ends before the oldest loaded message', () => {
+    expect(path.map((_, i) => covers(path, i, 0))).toEqual([false, false, false, false, false]);
   });
 });
