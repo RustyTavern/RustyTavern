@@ -6,7 +6,7 @@ description: Take one RustyTavern GitHub issue from its acceptance criteria to a
 # Issue to PR
 
 1. **Read the issue once**: `gh api repos/RustyTavern/RustyTavern/issues/<n> --jq '.title,.body'`. The "Acceptance criteria" list is the definition of done. A "Runs fully in the cloud" line means no owner checks block it; anything else goes in `docs/checkpoints.md`.
-2. **Set up** if this is a fresh container: `scripts/setup` (it is a no-op for steps already done). Branch from the open release branch (`origin/release/X.Y`, see `CLAUDE.md`) as `feat/<words>` or `fix/<words>` (or use the branch your session names).
+2. **Set up** if this is a fresh container: `scripts/setup` (it is a no-op for steps already done). Branch from the open release branch (`origin/release/X.Y`, see `CLAUDE.md`) as `feat/<words>` or `fix/<words>` or `claude/<words>`. The branch your session names is fine for its first pull request only; use a new one for each pull request after that.
 3. **Find the code** with the "Where things are" table in `CLAUDE.md` and `grep`. Read the one `ARCHITECTURE.md` section for the area, not the whole file. Copy the pattern of the nearest existing feature (a route file in `crates/rt-server/src/`, its tests in `src/tests/`, a page in `web/src/components/`).
 4. **Implement with tests**:
    - Storage, sync and generation rules: unit or server tests, including conflict (stale rev, 409), retry (same `op_id`) and crash paths.

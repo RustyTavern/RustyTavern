@@ -1,6 +1,7 @@
 version: 2
 # Work goes to the open release branch, never to main. This file takes effect
-# from main: change target-branch here whenever a new release/X.Y is cut.
+# from main: point target-branch at the next release/X.Y in the last pull
+# request of a release, so the change reaches main with that release.
 # Security updates ignore it and open against main; redo those on the release
 # branch.
 updates:
