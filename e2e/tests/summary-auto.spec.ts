@@ -137,10 +137,79 @@ test('with the panel closed, the chat says a draft is waiting', { tag: '@phone' 
   model.setReply('Rin came home.');
   await env.api.post(`/api/chats/${id}/messages`, { text: `more ${title}` });
   await reply(id);
-  await expect(notice).toContainText('A summary draft is waiting for your review.');
+  // First the toast, then, once it is gone, the notice: never one over the other.
+  const toast = page.locator('.toast', { hasText: 'Summary draft ready in' });
+  await expect(toast).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await expect(notice).toContainText('A summary draft is waiting for your review.', { timeout: 12_000 });
+  await expect(toast).toHaveCount(0);
   await notice.getByRole('button', { name: 'Open summary' }).click();
   await panel(page).getByRole('button', { name: 'Accept' }).click();
   await expect(panel(page).getByRole('textbox', { name: 'Summary text' })).toHaveValue('Rin came home.');
   await panel(page).getByRole('button', { name: 'Close summary' }).click();
   await expect(notice).toHaveCount(0);
+});
+
+/** Turns on automatic updates and writes enough for one, from outside the page. */
+async function draftFor(id: number, title: string, text: string) {
+  const rev = (await env.api.get<any>(`/api/settings?scope=chat:${id}`)).entries.summary_auto_every?.rev ?? 0;
+  await env.api.post('/api/settings', { changes: [{ scope: `chat:${id}`, key: 'summary_auto_every', value: 3, base_rev: rev }] });
+  model.setReply(text);
+  await env.api.post(`/api/chats/${id}/messages`, { text: `more ${title}` });
+  await reply(id);
+}
+
+test('a toast opens the summary from another page, and a dot marks the way', { tag: '@phone' }, async ({ page }) => {
+  const title = 'toast';
+  const id = await newChat(title);
+  const other = 'elsewhere';
+  await newChat(other);
+  // The other chat is on screen when the draft gets ready.
+  await open(page, other);
+  await draftFor(id, title, 'Rin found the key.');
+  const toast = page.locator('.toast', { hasText: 'Summary draft ready in' });
+  await expect(toast).toHaveCount(1);
+  await toast.getByRole('button', { name: 'Review' }).click();
+  await expect(panel(page).getByRole('textbox', { name: 'Draft summary' })).toHaveValue('Rin found the key.');
+  await expect(toast).toHaveCount(0);
+
+  // Looking is not reviewing: the dot stays, also with the notice dismissed.
+  await panel(page).getByRole('button', { name: 'Close summary' }).click();
+  await expect(page.getByText(`start ${title}`, { exact: true })).toBeVisible();
+  await page.getByTestId('summary-notice').getByRole('button', { name: 'Dismiss' }).click();
+  await expect(page.getByTestId('summary-notice')).toHaveCount(0);
+  const menu = page.getByRole('button', { name: 'Chat menu, a summary draft is waiting for review' });
+  await expect(menu.getByTestId('summary-dot')).toBeVisible();
+  await menu.click();
+  await expect(page.getByRole('menuitem', { name: 'Summary… Draft to review' })).toBeVisible();
+
+  // Dealt with from somewhere else.
+  const job = (await env.api.get<any>(`/api/chats/${id}/summary/draft`)).generation;
+  await env.api.post(`/api/chats/${id}/summary/draft/discard`, { op_id: crypto.randomUUID(), generation_id: job.id });
+  await expect(page.getByTestId('summary-dot')).toHaveCount(0);
+  await expect(page.getByRole('menuitem', { name: 'Summary…', exact: true })).toBeVisible();
+});
+
+test('the toast opens the summary in the tab of its chat when each chat has its own', async ({ page, context }) => {
+  const title = 'own tab';
+  const id = await newChat(title);
+  const rev = (await env.api.get<any>('/api/settings?scope=user')).entries['ui.tab_mode']?.rev ?? 0;
+  await env.api.post('/api/settings', { changes: [{ scope: 'user', key: 'ui.tab_mode', value: 'browser', base_rev: rev }] });
+  try {
+    await page.goto(env.server.url);
+    await expect(page.locator('.list .row').first()).toBeVisible();
+    await draftFor(id, title, 'Rin locked the door.');
+    const opened = context.waitForEvent('page');
+    await page.locator('.toast').getByRole('button', { name: 'Review' }).click();
+    const tab = await opened;
+    await expect(panel(tab).getByRole('textbox', { name: 'Draft summary' })).toHaveValue('Rin locked the door.');
+    await expect(tab).toHaveURL(new RegExp(`#/chat/${id}$`));
+    // The tab is open now: asking again reaches the same one.
+    await panel(tab).getByRole('button', { name: 'Close summary' }).click();
+    await tab.evaluate((n) => (location.hash = `#/chat/${n}/summary`), id);
+    await expect(panel(tab)).toBeVisible();
+  } finally {
+    const now = (await env.api.get<any>('/api/settings?scope=user')).entries['ui.tab_mode'].rev;
+    await env.api.post('/api/settings', { changes: [{ scope: 'user', key: 'ui.tab_mode', value: null, base_rev: now }] });
+  }
 });
