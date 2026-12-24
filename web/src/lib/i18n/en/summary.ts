@@ -30,6 +30,11 @@ export const summary = {
   discard: 'Discard',
   left: { one: '{count} message did not fit and is not covered yet. Accept, then Summarize again.', other: '{count} messages did not fit and are not covered yet. Accept, then Summarize again.' },
   failed: 'The summary job failed: {error}',
+  notice: {
+    draft: 'A summary draft is waiting for your review. Automatic updates pause until you accept or discard it.',
+    failed: 'The last summary update failed.',
+    open: 'Open summary',
+  },
   catchUp: {
     progress: '{done} messages done, {left} to go (part {part}). Chat replies go first between parts.',
     stopped: 'Stopped after {done} of {total} messages. Accept to keep them, then Summarize to continue from there.',

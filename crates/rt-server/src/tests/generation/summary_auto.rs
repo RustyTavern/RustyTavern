@@ -318,6 +318,67 @@ async fn a_failed_auto_job_shows_its_error_and_is_not_retried() {
     assert_eq!(s, StatusCode::OK, "{j}");
 }
 
+/// #814: what did not fit in one update is picked up by the next, without
+/// waiting for as many new messages again.
+#[tokio::test]
+async fn messages_an_update_left_out_count_toward_the_next() {
+    let g = setup(&["Sum."], 1).await;
+    let long = "long words ".repeat(120);
+    for i in 0..6 {
+        g.say(&format!("op-sa-l-{i}"), &long).await;
+    }
+    set_chat_setting(&g, "op-sa-l-ctx", "context_length", json!(1600)).await;
+    set_chat_setting(&g, "op-sa-l-max", "summary_max_tokens", json!(100)).await;
+    set_chat_setting(&g, "op-sa-l-save", "summary_auto_save", json!(true)).await;
+    set_chat_setting(&g, "op-sa-l-every", "summary_auto_every", json!(2)).await;
+    let engine = crate::engine::of(&g.h.state);
+    let mut reached = 0;
+    let mut runs = 0;
+    while rt_engine::summary::auto_once(&engine).await == 1 {
+        let id = summary_jobs(&g).await.last().unwrap().id;
+        let done = g.wait(id, |j| j["draft"] == "accepted").await;
+        let to = done["summary_to"].as_i64().unwrap();
+        assert!(to > reached, "each update gets further: {done}");
+        reached = to;
+        runs += 1;
+        assert!(runs < 10, "it ends");
+    }
+    assert!(runs > 1, "one update could not cover them all");
+    let last = summary_jobs(&g).await.pop().unwrap();
+    assert!(last.summary_left < Some(2), "{:?}", last.summary_left);
+}
+
+/// Clearing the summary is not undone by messages the last update left out.
+#[tokio::test]
+async fn a_cleared_summary_is_not_written_back_without_new_messages() {
+    let g = setup(&["Sum."], 1).await;
+    let long = "long words ".repeat(120);
+    for i in 0..6 {
+        g.say(&format!("op-sa-c-{i}"), &long).await;
+    }
+    set_chat_setting(&g, "op-sa-c-ctx", "context_length", json!(1600)).await;
+    set_chat_setting(&g, "op-sa-c-max", "summary_max_tokens", json!(100)).await;
+    set_chat_setting(&g, "op-sa-c-save", "summary_auto_save", json!(true)).await;
+    set_chat_setting(&g, "op-sa-c-every", "summary_auto_every", json!(2)).await;
+    let engine = crate::engine::of(&g.h.state);
+    assert_eq!(rt_engine::summary::auto_once(&engine).await, 1);
+    let id = summary_jobs(&g).await.last().unwrap().id;
+    let done = g.wait(id, |j| j["draft"] == "accepted").await;
+    assert!(done["summary_left"].as_i64() >= Some(2), "{done}");
+    let (s, j) = post(
+        &g,
+        "/clear",
+        json!({"op_id": "op-sa-c-clear", "base_rev": 1}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(rt_engine::summary::auto_once(&engine).await, 0);
+    for i in 6..8 {
+        g.say(&format!("op-sa-c-{i}"), "more").await;
+    }
+    assert_eq!(rt_engine::summary::auto_once(&engine).await, 1);
+}
+
 #[tokio::test]
 async fn a_restart_never_runs_an_auto_job_twice() {
     let tokens: Vec<String> = (0..30).map(|i| format!("r{i} ")).collect();

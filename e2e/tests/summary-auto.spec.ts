@@ -125,3 +125,22 @@ test('save without review: the summary updates by itself', async ({ page }) => {
   expect(s.source).toBe('generated');
   await expect(panel(page).getByRole('textbox', { name: 'Draft summary' })).toHaveCount(0);
 });
+
+test('with the panel closed, the chat says a draft is waiting', { tag: '@phone' }, async ({ page }) => {
+  const title = 'notice';
+  const id = await newChat(title);
+  await env.api.post('/api/settings', { changes: [{ scope: `chat:${id}`, key: 'summary_auto_every', value: 3, base_rev: 0 }] });
+  await open(page, title);
+  const notice = page.getByTestId('summary-notice');
+  await expect(notice).toHaveCount(0);
+
+  model.setReply('Rin came home.');
+  await env.api.post(`/api/chats/${id}/messages`, { text: `more ${title}` });
+  await reply(id);
+  await expect(notice).toContainText('A summary draft is waiting for your review.');
+  await notice.getByRole('button', { name: 'Open summary' }).click();
+  await panel(page).getByRole('button', { name: 'Accept' }).click();
+  await expect(panel(page).getByRole('textbox', { name: 'Summary text' })).toHaveValue('Rin came home.');
+  await panel(page).getByRole('button', { name: 'Close summary' }).click();
+  await expect(notice).toHaveCount(0);
+});
