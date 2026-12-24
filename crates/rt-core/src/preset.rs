@@ -32,6 +32,8 @@ pub enum PresetKeyError {
     BadKey(String),
     #[error("the prompt entry for {0:?} must be an object whose identifier is {0:?}")]
     BadPrompt(String),
+    #[error("{0}")]
+    BadTool(String),
 }
 
 /// Reads an edit key.
@@ -89,6 +91,9 @@ pub fn set(
         PresetKey::Prompt(id) => {
             if !value.is_null() && identifier(&value) != Some(id) {
                 return Err(PresetKeyError::BadPrompt(id.to_string()));
+            }
+            if let Some(Err(e)) = crate::preset_tools::read(&value) {
+                return Err(PresetKeyError::BadTool(e));
             }
             let list = doc
                 .entry("prompts")

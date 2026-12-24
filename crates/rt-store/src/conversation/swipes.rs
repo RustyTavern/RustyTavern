@@ -11,6 +11,7 @@ use super::removed_swipes::{PER_SWIPE, RemovedSwipe, keep_copy};
 use super::{check_text, message_row, part_kind, part_str};
 use crate::chats::Part;
 use crate::error::{Result, StoreError};
+use crate::names::{Filler, SPARE, cut};
 use crate::sync;
 
 /// How much of each swipe's text the overview shows.
@@ -36,11 +37,38 @@ pub struct SwipeList {
     pub removed: Vec<RemovedSwipe>,
 }
 
+/// Who wrote a message, to fill the names in its previews.
+pub(super) struct Author {
+    chat_id: i64,
+    kind: String,
+    name: String,
+}
+
+impl Author {
+    fn of(conn: &Connection, message_id: i64) -> Result<Author> {
+        Ok(conn.query_row(
+            "SELECT chat_id, author_kind, author_name FROM messages WHERE id = ?1",
+            params![message_id],
+            |r| {
+                Ok(Author {
+                    chat_id: r.get(0)?,
+                    kind: r.get(1)?,
+                    name: r.get(2)?,
+                })
+            },
+        )?)
+    }
+
+    pub(super) fn fill(&self, names: &mut Filler<'_>, text: String) -> Result<String> {
+        names.fill(self.chat_id, &self.kind, &self.name, text)
+    }
+}
+
 /// The overview of a message's swipes, in order.
 pub fn swipes(conn: &Connection, user_id: i64, message_id: i64) -> Result<SwipeList> {
     let row = message_row(conn, user_id, message_id)?;
     let mut st = conn.prepare_cached(
-        "SELECT swipe_index, substr(text, 1, ?2), length(text) > ?2, images FROM (
+        "SELECT swipe_index, substr(text, 1, ?2), length(text), images FROM (
              SELECT swipe_index,
                     coalesce(group_concat(content, '') FILTER (WHERE kind = 'text'), '') AS text,
                     count(*) FILTER (WHERE kind = 'image') AS images
@@ -48,21 +76,31 @@ pub fn swipes(conn: &Connection, user_id: i64, message_id: i64) -> Result<SwipeL
              GROUP BY swipe_index)
          ORDER BY swipe_index",
     )?;
-    let swipes = st
-        .query_map(params![message_id, PREVIEW_CHARS], |r| {
-            Ok(SwipeItem {
-                index: r.get(0)?,
-                preview: r.get(1)?,
-                truncated: r.get(2)?,
-                images: r.get(3)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
+    let author = Author::of(conn, message_id)?;
+    let mut names = Filler::new(conn, user_id);
+    let read = PREVIEW_CHARS * SPARE;
+    let rows = st.query_map(params![message_id, read], |r| {
+        let item = SwipeItem {
+            index: r.get(0)?,
+            preview: r.get(1)?,
+            truncated: false,
+            images: r.get(3)?,
+        };
+        Ok((item, r.get::<_, i64>(2)? > read))
+    })?;
+    let mut swipes = Vec::new();
+    for row in rows {
+        let (mut item, more) = row?;
+        let text = author.fill(&mut names, item.preview)?;
+        item.preview = cut(&text, PREVIEW_CHARS as usize);
+        item.truncated = more || item.preview.len() < text.len();
+        swipes.push(item);
+    }
     Ok(SwipeList {
         rev: row.rev,
         active: row.active_swipe,
         swipes,
-        removed: super::removed_swipes::list(conn, message_id)?,
+        removed: super::removed_swipes::list(conn, message_id, &author, &mut names)?,
     })
 }
 

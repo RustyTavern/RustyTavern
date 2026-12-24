@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::{Engine, Options};
+use crate::{Engine, Options, Page};
 
 /// The program's file name, next to `rustytavern` in every release.
 pub(crate) const PROGRAM: &str = "rustytavern-servo";
@@ -25,6 +25,8 @@ pub(crate) enum HostEvent {
     Ready,
     /// The user closed the Servo window.
     Closed,
+    /// The page's button for choosing another server.
+    ChooseServer,
     Failed(String),
     /// The program ended: quit, crash or failure.
     Exited,
@@ -36,6 +38,7 @@ pub(crate) fn parse_line(line: &str) -> Option<HostEvent> {
     match word {
         "ready" => Some(HostEvent::Ready),
         "closed" => Some(HostEvent::Closed),
+        "choose-server" => Some(HostEvent::ChooseServer),
         "failed" => Some(HostEvent::Failed(if rest.is_empty() {
             "no reason given".into()
         } else {
@@ -59,14 +62,19 @@ pub(crate) fn find() -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
-pub(crate) fn args(options: &Options, hidden: bool, hide_on_close: bool) -> Vec<OsString> {
+pub(crate) fn args(
+    options: &Options,
+    page: &Page,
+    hidden: bool,
+    hide_on_close: bool,
+) -> Vec<OsString> {
     let mut a: Vec<OsString> = vec![
         "--url".into(),
-        options.page(Engine::Servo).as_str().into(),
+        page.address(Engine::Servo).as_str().into(),
         "--title".into(),
         options.title.as_str().into(),
         "--profile-dir".into(),
-        options.profile_dir.join("servo").into(),
+        page.profile_dir.join("servo").into(),
     ];
     if hidden {
         a.push("--hidden".into());
@@ -181,6 +189,7 @@ mod tests {
     fn parses_host_lines() {
         assert_eq!(parse_line("ready"), Some(HostEvent::Ready));
         assert_eq!(parse_line("closed\r"), Some(HostEvent::Closed));
+        assert_eq!(parse_line("choose-server"), Some(HostEvent::ChooseServer));
         assert_eq!(
             parse_line("failed could not set up OpenGL drawing"),
             Some(HostEvent::Failed("could not set up OpenGL drawing".into()))
@@ -196,15 +205,18 @@ mod tests {
     #[test]
     fn passes_window_options_on() {
         let options = Options {
-            url: url::Url::parse("http://127.0.0.1:8800/").unwrap(),
+            page: Page {
+                url: url::Url::parse("http://127.0.0.1:8800/").unwrap(),
+                kind: crate::Kind::Local,
+                profile_dir: PathBuf::from("data").join("desktop"),
+            },
             engine: None,
             title: "RustyTavern".into(),
-            profile_dir: PathBuf::from("data").join("desktop"),
             start_hidden: false,
             no_focus: true,
             screenshot: None,
         };
-        let a: Vec<String> = args(&options, true, true)
+        let a: Vec<String> = args(&options, &options.page, true, true)
             .into_iter()
             .map(|s| s.into_string().unwrap())
             .collect();

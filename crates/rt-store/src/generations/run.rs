@@ -16,6 +16,7 @@ use crate::conversation::{self as conv, Tree};
 use crate::error::Result;
 use crate::lore_uses;
 use crate::migrate::now_secs;
+use crate::server_extensions;
 use crate::sync;
 
 /// Saves the text generated so far. Called every 250 ms while tokens
@@ -235,6 +236,14 @@ pub fn finish(
                 };
                 set_message_status(conn, m, status)?;
                 message_changed(conn, g.user_id, chat_id, m)?;
+                if end == End::Done && g.kind != GenKind::Impersonate {
+                    server_extensions::queue(
+                        conn,
+                        g.user_id,
+                        server_extensions::AFTER_REPLY,
+                        &json!({ "chat_id": chat_id, "message_id": m, "kind": g.kind }),
+                    )?;
+                }
             }
         }
     }

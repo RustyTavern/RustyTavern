@@ -34,6 +34,10 @@ How they run is in [regex-scripts.md](regex-scripts.md).
 - SillyTavern's list of characters whose card scripts were allowed is not read; allow them again on the character's page.
 - Preset-scoped scripts are not imported.
 
+## Extensions
+
+Dice, Objective and WTracker run without changes, each in a sandbox. What they get, how they differ from SillyTavern and the full list of supported modules, events and `getContext()` fields are in [st-extensions.md](st-extensions.md). Other SillyTavern extensions do not run.
+
 ## Themes
 
 What a theme is and how to import one is in [themes.md](themes.md).
@@ -49,6 +53,8 @@ What a theme is and how to import one is in [themes.md](themes.md).
 - The file is kept whole, fields RustyTavern has no control for included, and "Export for SillyTavern" gives it back with your edits. Fields named like a password, API key or secret are left out on import.
 - Prompt sections in a chat completion preset are RustyTavern's own and are not in the export; the order and on/off state of the entries are, in SillyTavern's `prompt_order` for character id 100001 (or the first list when that one is missing).
 - The editor shows a preset's plain fields (text, numbers, switches). Nested fields other than the prompt list are kept and exported but not shown.
+
+- RustyTavern's own presets (Settings, Generation and presets) export to a file with their settings and tool entries, and import from it, also with SillyTavern support off. The file has a `rustytavern_preset` field. Settings that name things on one server, such as lorebooks, are left out. Tool entries are entries of the `prompts` list without text, so another program that reads the list has nothing to send for them.
 
 ## Chat files (.jsonl)
 

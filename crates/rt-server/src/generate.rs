@@ -151,6 +151,10 @@ pub struct Preview {
     /// know the whole chat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub left_out: Option<LeftOut>,
+    /// The tool calls the preset starts the reply with (PRM-16). They run
+    /// when the reply starts, so their results are not in `body` yet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub first_calls: Vec<rt_engine::prompt::FirstCall>,
 }
 
 impl Preview {
@@ -178,6 +182,7 @@ impl Preview {
             lore: sent.lore,
             regex_skipped: sent.regex_skipped,
             left_out: sent.left_out,
+            first_calls: Vec::new(),
         })
     }
 }
@@ -256,39 +261,10 @@ pub async fn preview(
                 }
             };
             Ok(GenView {
-                id: 0,
-                chat_id: Some(chat_id),
                 message_id,
-                swipe_index: None,
-                connection_id,
-                kind: b.kind,
-                status: "preview".into(),
-                priority: 0,
-                position: 0.0,
-                request,
                 prefix,
-                output: String::new(),
-                error: None,
-                prompt_tokens: None,
-                rev: 0,
-                created_at: 0,
-                started_at: None,
-                finished_at: None,
-                summary_to: None,
-                summary_left: None,
-                summary_rev: None,
-                draft: None,
-                auto_finish: None,
                 instruction,
-                revised_swipe: None,
-                catch_up: None,
-                owner: gens::OWNER_CHAT.into(),
-                label: String::new(),
-                used_at: None,
-                progress: None,
-                character_id: None,
-                detail: Value::Null,
-                user_id: uid,
+                ..GenView::unqueued(uid, chat_id, connection_id, b.kind, request)
             })
         })
         .await?;
@@ -313,11 +289,9 @@ pub async fn preview(
         .store
         .read(move |c| gens::request_before(c, uid, chat_id, None))
         .await?;
-    Ok(Json(Preview::new(
-        job.sent(g.connection_id),
-        exact_tokens,
-        previous.as_ref(),
-    )?))
+    let mut preview = Preview::new(job.sent(g.connection_id), exact_tokens, previous.as_ref())?;
+    preview.first_calls = job.first_calls();
+    Ok(Json(preview))
 }
 
 #[derive(Debug, Deserialize)]

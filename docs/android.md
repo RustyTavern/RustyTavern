@@ -38,7 +38,7 @@ What the cross-compile showed:
 |---|---|
 | `rusqlite` (bundled SQLite), `zstd`, `aws-lc-rs` | Build with the NDK's clang, no changes |
 | `candle` (the built-in embedding model) | Builds in release mode. A debug build fails for arm64: `gemm-f16` emits half-precision instructions the assembler rejects unless it is optimized. `scripts/build-android` always builds release |
-| `wasmtime` | Not a dependency yet. It arrives with server extensions (#121), which must check that it builds and may run here |
+| `wasmtime` | Runs server extensions (#121). It compiles them to machine code on the phone and uses no signal handlers, so it does not touch the ones of Android's runtime. The CI builds check that it compiles; running one is an owner checkpoint |
 | Desktop window | Left out (`--no-default-features`) |
 | HTTPS requests | Needed a fix, below |
 | 16 KB memory pages (an option from Pixel 8 on) | Needed a linker flag with NDK r27, set by the script. CI checks the result |

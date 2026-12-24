@@ -8,6 +8,7 @@ use serde::Serialize;
 use super::MAX_PAGE;
 use super::read::PREVIEW_CHARS;
 use crate::error::Result;
+use crate::names::{Filler, cut};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ChatSummary {
@@ -100,17 +101,30 @@ pub fn list(conn: &Connection, user_id: i64, q: &ListQuery) -> Result<Vec<ChatSu
         },
     )?;
     let mut preview = conn.prepare_cached(
-        "SELECT group_concat(p.content, '') FROM messages m
+        "SELECT group_concat(p.content, ''), m.author_kind, m.author_name FROM messages m
          JOIN message_parts p ON p.message_id = m.id AND p.swipe_index = m.active_swipe
               AND p.kind = 'text'
          WHERE m.id = ?1",
     )?;
+    let mut names = Filler::new(conn, user_id);
     let mut out = Vec::new();
     for row in rows {
         let (mut summary, head) = row?;
         if let Some(head) = head {
-            let text: Option<String> = preview.query_row(params![head], |r| r.get(0))?;
-            summary.last_preview = text.map(|t| t.chars().take(PREVIEW_CHARS).collect());
+            let (text, kind, name) = preview.query_row(params![head], |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                ))
+            })?;
+            summary.last_preview = match text {
+                Some(t) => Some(cut(
+                    &names.fill(summary.id, &kind, &name, t)?,
+                    PREVIEW_CHARS,
+                )),
+                None => None,
+            };
         }
         out.push(summary);
     }

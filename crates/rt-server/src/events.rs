@@ -49,7 +49,7 @@ impl EventHub {
         let _ = self.wake.send(user_id);
     }
 
-    fn subscribe(&self) -> broadcast::Receiver<i64> {
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<i64> {
         self.wake.subscribe()
     }
 }

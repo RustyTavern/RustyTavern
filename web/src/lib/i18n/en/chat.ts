@@ -238,6 +238,12 @@ export const chat = {
     thought: 'Thought',
     words: { other: '({count} words)' },
   },
+  media: {
+    show: 'Show images and videos from {site}',
+    how: "Your server downloads them and keeps a copy. The site sees your server's address, not this device's. You can take this back in Settings, Approved addresses.",
+    failed: 'Could not load this from {site}. Open it there.',
+    video: 'Video',
+  },
   tools: {
     label: 'Tool calls',
     name: {
@@ -446,6 +452,7 @@ export const chat = {
       other: '{name} was not in the chat for {count} messages, so they are left out.',
     },
     summaryLeftOut: 'The summary is left out: it covers messages {name} was not there for.',
+    firstCalls: 'The preset starts the reply with: {calls}. The results are added when they have run.',
     countExactly: 'Count exactly',
     parts: 'Parts',
     messages: 'Messages',

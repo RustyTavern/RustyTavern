@@ -184,14 +184,36 @@ pub async fn guard(state: &AppState, user: &User, raw: &str) -> ApiResult<Guarde
     guard_for(&state.store, user.id, raw).await
 }
 
+/// Who allowed an origin for a user: `None` for nobody, else whether it was
+/// an administrator.
+async fn approval(store: &Store, user_id: i64, origin: &str) -> ApiResult<Option<bool>> {
+    let origin = origin.to_string();
+    Ok(store
+        .read(move |c| endpoints::approval(c, user_id, &origin))
+        .await?)
+}
+
+/// For an address the user granted an extension by its host (EXT-02), which
+/// takes the place of the approval. Addresses on this machine or the local
+/// network still need an administrator's, and so does plain HTTP.
+pub async fn guard_granted(store: &Store, user_id: i64, raw: &str) -> ApiResult<Guarded> {
+    let (url, origin) = origin_of(raw)?;
+    let by_admin = approval(store, user_id, &origin).await? == Some(true);
+    if url.scheme() != "https" && !by_admin {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            ErrorCode::EndpointNotApproved,
+            format!("{origin} is not encrypted. Use https, or have an administrator allow it."),
+        )
+        .with_details(json!({ "origin": origin })));
+    }
+    pinned(url, origin, by_admin).await
+}
+
 /// [`guard`] for work that runs without a request.
 pub async fn guard_for(store: &Store, user_id: i64, raw: &str) -> ApiResult<Guarded> {
     let (url, origin) = origin_of(raw)?;
-    let lookup = origin.clone();
-    let approval = store
-        .read(move |c| endpoints::approval(c, user_id, &lookup))
-        .await?;
-    let Some(by_admin) = approval else {
+    let Some(by_admin) = approval(store, user_id, &origin).await? else {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             ErrorCode::EndpointNotApproved,
@@ -199,6 +221,12 @@ pub async fn guard_for(store: &Store, user_id: i64, raw: &str) -> ApiResult<Guar
         )
         .with_details(json!({ "origin": origin })));
     };
+    pinned(url, origin, by_admin).await
+}
+
+/// A client that reaches only the addresses `url` has now, once they are
+/// checked.
+async fn pinned(url: Url, origin: String, by_admin: bool) -> ApiResult<Guarded> {
     let addrs = resolve(&url).await?;
     check_addrs(&origin, &addrs, by_admin)?;
     let mut builder = rt_http::client_builder()
@@ -215,6 +243,121 @@ pub async fn guard_for(store: &Store, user_id: i64, raw: &str) -> ApiResult<Guar
         origin,
         client,
     })
+}
+
+/// Longest a whole file may take.
+const FILE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Who vouches for the address of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Vouch {
+    /// Nobody: only the open internet, over https.
+    Nobody,
+    /// This user: also what [`guard_for`] lets them reach.
+    User(i64),
+    /// Whoever runs the server chose it when starting it.
+    Operator,
+}
+
+/// A client for downloading files such as extensions, pinned to the checked
+/// addresses, without redirects. What is on the open internet needs no
+/// approval: a person asked for exactly this file, or a reviewed list names
+/// it with its hash.
+pub async fn file_client(store: &Store, vouch: Vouch, raw: &str) -> ApiResult<Guarded> {
+    let (url, origin) = origin_of(raw)?;
+    let addrs = resolve(&url).await?;
+    let public = addrs.iter().all(|a| classify(a.ip()) == AddrClass::Public);
+    match vouch {
+        Vouch::User(id) if !public => return guard_for(store, id, raw).await,
+        Vouch::Operator => check_addrs(&origin, &addrs, true)?,
+        _ if public && url.scheme() != "https" => {
+            return Err(ApiError::bad_request(format!(
+                "{origin} is not a secure address, so the file could be changed on its way here. \
+                 Use one that starts with https://"
+            )));
+        }
+        _ => check_addrs(&origin, &addrs, false)?,
+    }
+    let mut builder = rt_http::client_builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(FILE_TIMEOUT)
+        .user_agent(rt_library::fetch::USER_AGENT)
+        .referer(false);
+    if let Some(Host::Domain(name)) = url.host() {
+        builder = builder.resolve_to_addrs(name, &addrs);
+    }
+    let client = builder.build().map_err(ApiError::internal)?;
+    Ok(Guarded {
+        url,
+        origin,
+        client,
+    })
+}
+
+/// Why a file did not arrive. The text goes into a sentence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileError {
+    /// The site has no such file.
+    Gone,
+    Failed(String),
+}
+
+impl std::fmt::Display for FileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FileError::Gone => f.write_str("the file is not there"),
+            FileError::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+/// Downloads a file of at most `max` bytes.
+pub async fn get_file(g: &Guarded, max: usize) -> Result<Vec<u8>, FileError> {
+    use futures_util::StreamExt;
+    let failed = |e: reqwest::Error| {
+        // The innermost cause is the part that helps ("connection refused").
+        let mut cause: &dyn std::error::Error = &e;
+        while let Some(next) = cause.source() {
+            cause = next;
+        }
+        FileError::Failed(if e.is_timeout() {
+            "it took too long".into()
+        } else {
+            cause.to_string()
+        })
+    };
+    let request = g.client.get(g.url.clone()).timeout(FILE_TIMEOUT);
+    let res = request.send().await.map_err(failed)?;
+    match res.status() {
+        StatusCode::NOT_FOUND | StatusCode::GONE => return Err(FileError::Gone),
+        s if s.is_redirection() => {
+            return Err(FileError::Failed(
+                "the address leads to another one; use that one directly".into(),
+            ));
+        }
+        s if !s.is_success() => {
+            return Err(FileError::Failed(format!(
+                "the site answered HTTP {}",
+                s.as_u16()
+            )));
+        }
+        _ => {}
+    }
+    let mut out = Vec::new();
+    let mut body = res.bytes_stream();
+    while let Some(chunk) = body.next().await {
+        let chunk = chunk.map_err(failed)?;
+        if out.len() + chunk.len() > max {
+            return Err(FileError::Failed(format!(
+                "the file is larger than {} KB",
+                max / 1024
+            )));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
 }
 
 /// `GET /api/endpoints`

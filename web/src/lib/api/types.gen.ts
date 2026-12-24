@@ -4,7 +4,7 @@
 
 export type Scope = string;
 
-export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "copy_code_invalid" | "copy_unreachable" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "extension_refused" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "mcp_failed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "storage_full" | "unavailable";
+export type ErrorCode = "admin_only" | "admin_required" | "auth_required" | "backend_error" | "backend_bad_response" | "backend_unknown" | "backend_unreachable" | "bad_image" | "bad_login" | "card_too_large" | "conflict" | "copy_code_invalid" | "copy_unreachable" | "csrf" | "embedder_unavailable" | "endpoint_forbidden" | "endpoint_internal" | "endpoint_not_approved" | "endpoint_unresolved" | "extension_download" | "extension_refused" | "extension_failed" | "inbox_full" | "inbox_token_invalid" | "inbox_token_required" | "internal" | "invalid" | "host_not_allowed" | "mcp_failed" | "module_off" | "not_found" | "op_reused" | "pair_code_expired" | "pair_code_invalid" | "pair_code_used" | "proxy_untrusted" | "source_failed" | "source_not_a_card" | "source_not_found" | "source_rate_limited" | "source_too_large" | "storage_full" | "unavailable";
 
 export type Outcome = "not_applied" | "may_have_run";
 
@@ -547,9 +547,186 @@ user_rev: number,
 /**
  * Whether it may run for this user, outside safe mode.
  */
-allowed: boolean, };
+allowed: boolean, 
+/**
+ * Whether it has a part for the browser.
+ */
+ui: boolean, 
+/**
+ * Whether it has a part that runs in the server (EXT-02).
+ */
+server: boolean, 
+/**
+ * How often its scheduled work runs.
+ */
+every_minutes: number | null, 
+/**
+ * Its server part failed several times in a row and is not called for
+ * this user until they start it again.
+ */
+paused: boolean, 
+/**
+ * The last thing that went wrong in its server part for this user.
+ */
+problem: ExtensionProblem | null, 
+/**
+ * For a SillyTavern extension: its own key in SillyTavern's data. It
+ * runs in an island.
+ */
+st_key: string | null, 
+/**
+ * Where it was downloaded from, for admins; `None` for one installed
+ * from files.
+ */
+source: ExtensionSource | null, };
 
-export type InstallExtension = { op_id: string, manifest: unknown, code: string, 
+export type ExtensionProblem = { kind: ExtensionProblemKind, 
+/**
+ * `before-prompt`, `after-reply`, `import`, `schedule`, `route` or
+ * `load`.
+ */
+event: string, 
+/**
+ * The extension's own words or the runtime's; may be empty.
+ */
+detail: string, at: number, };
+
+export type ExtensionProblemKind = "timeout" | "memory" | "crashed" | "unusable" | "bad_answer" | "said" | "interrupted";
+
+export type CallExtension = { op_id: string, input: unknown, 
+/**
+ * The chat the call is about.
+ */
+chat_id?: number, };
+
+export type ExtensionSource = { 
+/**
+ * The address of its manifest; `None` for one from the catalog.
+ */
+url: string | null, checked_at: number, 
+/**
+ * The source does not have it any more.
+ */
+gone: boolean, 
+/**
+ * Why the last check failed.
+ */
+error: string | null, 
+/**
+ * The version waiting there.
+ */
+update: ExtensionUpdate | null, };
+
+export type ExtensionUpdate = { version: string, 
+/**
+ * What it needs that the installed version does not.
+ */
+adds: Array<string>, };
+
+export type ExtensionOffer = { id: string, name: string, version: string, description: string, author: string, full_access: boolean, needs: Array<string>, 
+/**
+ * Stands for all of this and the module; goes back when installing.
+ */
+pin: string, 
+/**
+ * The site its module comes from; empty for one that comes with
+ * RustyTavern.
+ */
+site: string, 
+/**
+ * A web page about it.
+ */
+page: string | null, };
+
+export type UnusableExtension = { id: string, name: string, reason: string, };
+
+export type ExtensionCatalog = { 
+/**
+ * Whoever runs the server turned the catalog off.
+ */
+off: boolean, offers: Array<ExtensionOffer>, unusable: Array<UnusableExtension>, };
+
+export type ExtensionFrom = { "catalog": string } | { "url": string };
+
+export type LookAtExtension = { from: ExtensionFrom, };
+
+export type InstallExtensionOffer = { op_id: string, from: ExtensionFrom, 
+/**
+ * The pin of the offer that was on screen.
+ */
+pin: string, 
+/**
+ * The installed revision this replaces; 0 for a new extension.
+ */
+base_rev: number, };
+
+export type CardFields = { name: string, description: string, personality: string, scenario: string, first_mes: string, mes_example: string, alternate_greetings: Array<string>, creator_notes: string, system_prompt: string, post_history_instructions: string, tags: Array<string>, creator: string, character_version: string, };
+
+export type CardFile = { card: CardFields, 
+/**
+ * Its picture as base64, in any format the library takes.
+ */
+image: string | null, };
+
+export type AddCard = { op_id: string, card: CardFields, image: string | null, };
+
+export type StExtension = { id: string, key: string, name: string, version: string, author: string, description: string, 
+/**
+ * `owner/name` on GitHub.
+ */
+repo: string, 
+/**
+ * The one commit that is installed.
+ */
+commit: string, needs: Array<string>, script: string, style: string, 
+/**
+ * The global function that adds to the prompt before a reply.
+ */
+interceptor: string | null, 
+/**
+ * The folder SillyTavern keeps it in.
+ */
+folder: string, installed: boolean, 
+/**
+ * Installed, but from another commit.
+ */
+outdated: boolean, };
+
+export type StExtensions = { enabled: boolean, rev: number, extensions: Array<StExtension>, };
+
+export type StStored = { value: unknown, rev: number, };
+
+export type StChatData = { metadata: StStored, prompts: StStored, };
+
+export type StRole = "system" | "user" | "assistant";
+
+export type StPlace = { "depth": number } | { "after": number };
+
+export type StPrompt = { text: string, role: StRole, place: StPlace, };
+
+export type StPiece = { 
+/**
+ * `system`, `user` or `character`.
+ */
+role: string, content: string, 
+/**
+ * The message it is, for the history.
+ */
+message_id: number | null, };
+
+export type StConnection = { id: number, name: string, kind: string, };
+
+export type StToolCallEvent = { extension: string, call: string, };
+
+export type InstallExtension = { op_id: string, manifest: unknown, 
+/**
+ * The text of the file `main` names; empty when it names none.
+ */
+code: string, 
+/**
+ * The WASM component `server` names, as base64.
+ */
+server?: string, 
 /**
  * The installed revision this replaces; 0 for a new extension.
  */
@@ -815,7 +992,12 @@ regex_skipped?: Array<RegexSkipped>,
  * What the speaker's group setting kept out. Absent when they know
  * the whole chat.
  */
-left_out?: LeftOut, };
+left_out?: LeftOut, 
+/**
+ * The tool calls the preset starts the reply with. Only in a preview:
+ * a sent request has them with their results.
+ */
+first_calls?: Array<FirstCall>, };
 
 export type LeftOut = { 
 /**
@@ -831,6 +1013,12 @@ messages: number,
  * know.
  */
 summary: boolean, };
+
+export type FirstCall = { 
+/**
+ * The name of the preset's entry.
+ */
+label: string, tool: string, arguments: Record<string, unknown>, };
 
 export type LoreWhy = "keyword" | "constant" | "recursion";
 

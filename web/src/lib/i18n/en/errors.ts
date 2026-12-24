@@ -57,11 +57,25 @@ const server = {
     default: 'Could not find {name}: {reason}. Check the address and your network.',
     noAddress: '{name} did not resolve to any IP address. Check the address.',
   },
+  extensionFailed: {
+    default: '{extension} stopped working on this request. Settings, Extensions says why.',
+    said: '{extension}: {reason}',
+    timeout: '{extension} did not answer in time ({reason}), so it was stopped.',
+    memory: '{extension} was stopped because it used more than {reason} of memory.',
+    busy: '{extension} is waiting for other extensions. Try again in a moment.',
+    sentTwice: '{extension} already got this request, and its answer is not known. Reload to see whether it worked.',
+  },
+  extensionDownload: {
+    default: 'Could not get the extension from {site}: {reason}.',
+    catalog: 'Could not load the extension catalog from {site}: {reason}. Try again later.',
+    hash: '{name} was not installed: the file at {site} is not the one that was reviewed for the catalog. Try again later.',
+  },
   extensionRefused: {
     default: '{extension} is not turned on for your account. Turn it on in Settings, Extensions.',
     notGranted: '{extension} does not have the permission {permission}, so this was refused.',
     tooManyJobs: '{extension} already has {max} model requests waiting. Try again when one is done, or stop one in the queue.',
     safeMode: 'Extensions are off in safe mode. An admin can turn safe mode off in Settings.',
+    paused: '{extension} is paused because it kept failing. Start it again in Settings, Extensions.',
   },
   inboxFull: 'Your inbox already has {max} cards waiting. Try again when some are imported.',
   inboxTokenInvalid: 'This inbox token is not valid. Copy the current one from Library, Inbox.',
@@ -92,7 +106,10 @@ const server = {
     'This pairing code was already used; each code works once. On a device that is signed in, open Settings, Paired devices and make a new code, then scan it again.',
   proxyUntrusted:
     'This request came through a proxy, and the account has no password, so it was refused. Set a password for every account (rustytavern user passwd default), then restart RustyTavern with --trust-proxy.',
-  sourceFailed: 'Could not get the card from {site}: {reason}.',
+  sourceFailed: {
+    default: 'Could not get the card from {site}: {reason}.',
+    media: 'Could not load the image or video from {site}: {reason}.',
+  },
   sourceNotACard: 'The source now sends something that is not a character card ({reason}).',
   sourceNotFound: 'Could not get the card from {site}: the site has no such card.',
   sourceRateLimited: 'Could not get the card from {site}: the site asked us to slow down. Try again in a few minutes.',

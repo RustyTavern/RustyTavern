@@ -190,6 +190,9 @@
           {#if preview.left_out.summary}{t('chat.prompt.summaryLeftOut', { name: preview.left_out.name })}{/if}
         </p>
       {/if}
+      {#if edited === null && preview.first_calls?.length}
+        <p class="muted small left-out">{t('chat.prompt.firstCalls', { calls: preview.first_calls.map((c) => `${c.label} (${c.tool})`).join(', ') })}</p>
+      {/if}
 
       <div class="tabs" role="tablist">
         <button role="tab" aria-selected={view === 'parts'} class={{ on: view === 'parts' }} onclick={() => (view = 'parts')}>{t('chat.prompt.parts')}</button>

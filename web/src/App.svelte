@@ -10,6 +10,7 @@
   import Login from './components/Login.svelte';
   import UnsentList from './components/chat/UnsentList.svelte';
   import { unsent } from './lib/chat/unsent.svelte';
+  import { registry } from './lib/ext/registry.svelte';
   import Shell from './components/Shell.svelte';
 
   onMount(() => {
@@ -34,6 +35,11 @@
 
 {#if app.phase === 'ready' || (app.phase === 'login' && app.me)}
   <Shell />
+{/if}
+{#if registry.handover}
+  {#await import('./components/ext/SaveCard.svelte') then { default: SaveCard }}
+    <SaveCard from={registry.handover} />
+  {/await}
 {/if}
 {#if app.phase === 'login'}
   <Login />

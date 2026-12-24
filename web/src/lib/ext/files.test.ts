@@ -20,6 +20,15 @@ test('picked files go by name', async () => {
   expect((await readPackage(files)).code).toBe('code');
 });
 
+test('the file for the server goes as base64, with or without a module', async () => {
+  const m = (more: object) => JSON.stringify({ id: 'x', server: { file: 'dist/server.wasm' }, ...more });
+  const wasm = file('ext/dist/server.wasm', '\0asm', true);
+  const both = [file('ext/manifest.json', m({ main: 'main.js' }), true), file('ext/main.js', 'code', true), wasm];
+  expect(await readPackage(both)).toMatchObject({ code: 'code', server: btoa('\0asm') });
+  expect(await readPackage([file('ext/manifest.json', m({}), true), wasm])).toMatchObject({ code: '', server: btoa('\0asm') });
+  await expect(readPackage([file('ext/manifest.json', m({}), true)])).rejects.toThrow('dist/server.wasm');
+});
+
 test('what is missing is named', async () => {
   await expect(readPackage([file('main.js', '', false)])).rejects.toThrow('no manifest.json');
   await expect(readPackage([file('manifest.json', '{', false)])).rejects.toThrow('not valid JSON');

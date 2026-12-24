@@ -12,6 +12,11 @@
   let entered = $state(false);
   let mine = $state<string | number>('');
   let focused = false;
+  /** How long a `live` box waits after the last key, in ms. */
+  const PAUSE = 600;
+  let pause: ReturnType<typeof setTimeout> | undefined;
+  /** Typed, and not handed over yet. */
+  let unsent = false;
   /** A render came after the last value was handed over. */
   let answered = false;
   const shown = $derived(entered ? mine : node.value);
@@ -20,8 +25,13 @@
   function edit(value: string | number) {
     entered = true;
     mine = value;
+    clearTimeout(pause);
+    unsent = node.type === 'input' && node.live === true;
+    if (unsent) pause = setTimeout(() => done(mine), PAUSE);
   }
   function done(value: string | number) {
+    clearTimeout(pause);
+    unsent = false;
     answered = false;
     if (value !== node.value) onchange(value);
   }
@@ -33,6 +43,11 @@
     void node;
     answered = true;
     if (!focused) entered = false;
+  });
+  // Leaving the panel within the pause must not drop the last words.
+  $effect(() => () => {
+    clearTimeout(pause);
+    if (unsent) onchange(mine);
   });
   function text(e: Event) {
     return (e.currentTarget as HTMLInputElement | HTMLTextAreaElement).value;
@@ -58,7 +73,7 @@
       <output for={id}>{shown}</output>
     </span>
   {:else if node.multiline}
-    <textarea {id} rows="4" value={String(shown)} placeholder={node.placeholder} disabled={node.disabled} oninput={(e) => edit(text(e))} onchange={(e) => done(text(e))} onfocus={() => (focused = true)} onblur={blur}></textarea>
+    <textarea {id} rows={node.rows ?? 4} value={String(shown)} placeholder={node.placeholder} disabled={node.disabled} oninput={(e) => edit(text(e))} onchange={(e) => done(text(e))} onfocus={() => (focused = true)} onblur={blur}></textarea>
   {:else}
     <input {id} type="text" autocomplete="off" value={shown} placeholder={node.placeholder} disabled={node.disabled} oninput={(e) => edit(text(e))} onchange={(e) => done(text(e))} onfocus={() => (focused = true)} onblur={blur} />
   {/if}

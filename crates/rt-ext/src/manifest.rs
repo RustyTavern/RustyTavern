@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The manifest of a UI extension (EXT-01, docs/extensions.md): what
+//! The manifest of an extension (EXT-01, EXT-02, docs/extensions.md): what
 //! `manifest.json` in its folder says, checked before it is installed.
 
-use rt_store::extensions::{FULL_ACCESS, NewExtension};
+use rt_store::extensions::{FULL_ACCESS, NewExtension, ST_PREFIX};
+use rt_store::server_extensions::{AFTER_REPLY, BEFORE_PROMPT, IMPORT, SCHEDULE, SERVER};
 use rt_store::{Result, StoreError};
 use semver::{Version, VersionReq};
 use serde::Deserialize;
 
 /// The SDK this server runs extensions with. The same number is in
 /// `sdk/ui/package.json`.
-pub const SDK_VERSION: &str = "0.1.0";
+pub const SDK_VERSION: &str = "0.1.2";
 
 pub const UI_PANEL: &str = "ui:panel";
 pub const UI_MESSAGE_ACTION: &str = "ui:message-action";
+pub const UI_MESSAGE_RENDERER: &str = "ui:message-renderer";
 pub const UI_SLASH_COMMAND: &str = "ui:slash-command";
 /// Its own storage (docs/extension-storage.md).
 pub const STORAGE: &str = "storage";
@@ -23,20 +25,64 @@ pub const CHAT_READ: &str = "chat:read";
 pub const CHAT_WRITE: &str = "chat:write";
 /// Ask the model for text.
 pub const GENERATE: &str = "generate";
+/// Hand over a finished character card. The app asks the user each time
+/// what to do with it.
+pub const CHARACTERS_CREATE: &str = "characters:create";
 
-/// Every permission a sandboxed extension can ask for.
-pub const PERMISSIONS: [&str; 7] = [
+// Only SillyTavern extensions ask for these (EXT-07, `st.rs`).
+
+/// Ask the model about the open chat. The answer can repeat what is in it.
+pub const GENERATE_CHAT: &str = "generate:chat";
+/// Add text to the prompt of the open chat.
+pub const PROMPT: &str = "prompt";
+/// Read the prompt of the open chat: messages, character, persona and lore.
+pub const PROMPT_READ: &str = "prompt:read";
+/// Keep data of its own on the open chat's messages.
+pub const MESSAGE_DATA: &str = "message:data";
+/// See the names and services of the user's connections.
+pub const CONNECTIONS_READ: &str = "connections:read";
+/// Offer the model tools to call.
+pub const TOOLS: &str = "tools";
+
+/// Read the user's characters, from its server part.
+pub const CHARACTERS_READ: &str = "characters:read";
+/// With a host after it: contact that host, from its server part.
+pub const NET: &str = "net:";
+
+/// Every permission a sandboxed extension can ask for, besides [`NET`].
+pub const PERMISSIONS: [&str; 14] = [
     UI_PANEL,
     UI_MESSAGE_ACTION,
+    UI_MESSAGE_RENDERER,
     UI_SLASH_COMMAND,
     STORAGE,
     CHAT_READ,
     CHAT_WRITE,
     GENERATE,
+    CHARACTERS_CREATE,
+    CHARACTERS_READ,
+    BEFORE_PROMPT,
+    AFTER_REPLY,
+    IMPORT,
+    SCHEDULE,
+];
+/// The ones only code in the server can use.
+const FOR_SERVER: [&str; 5] = [
+    CHARACTERS_READ,
+    BEFORE_PROMPT,
+    AFTER_REPLY,
+    IMPORT,
+    SCHEDULE,
 ];
 
 /// Largest module, in bytes.
 pub const MAX_CODE_BYTES: usize = 2 << 20;
+/// Largest server part, in bytes.
+pub const MAX_SERVER_BYTES: usize = 16 << 20;
+/// Most hosts one extension can ask for.
+const MAX_HOSTS: usize = 20;
+/// How often a schedule hook can run: every 5 minutes to once a week.
+const MINUTES: std::ops::RangeInclusive<i64> = 5..=7 * 24 * 60;
 const MAX_NAME_CHARS: usize = 60;
 const MAX_DESCRIPTION_CHARS: usize = 500;
 
@@ -63,9 +109,12 @@ pub struct Manifest {
     pub version: String,
     /// The SDK versions it works with, such as `^0.1`.
     pub sdk: String,
-    /// The file with its module. The client reads it; kept for the check
-    /// that there is one.
+    /// The file with its module for the browser. The client reads it; kept
+    /// for the check that there is one.
+    #[serde(default)]
     pub main: String,
+    #[serde(default)]
+    pub server: Option<Server>,
     #[serde(default)]
     pub kind: Kind,
     #[serde(default)]
@@ -74,6 +123,17 @@ pub struct Manifest {
     pub description: String,
     #[serde(default)]
     pub author: String,
+}
+
+/// The part that runs in the server.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Server {
+    /// The file with the WASM component. The client reads it.
+    pub file: String,
+    /// How often [`SCHEDULE`] runs.
+    #[serde(default)]
+    pub every_minutes: Option<i64>,
 }
 
 fn invalid<T>(message: String) -> Result<T> {
@@ -104,12 +164,179 @@ fn line(what: &str, text: &str, max: usize) -> Result<String> {
     Ok(text.to_string())
 }
 
-/// Checks a manifest and its module.
-pub fn check(manifest: serde_json::Value, code: String) -> Result<NewExtension> {
+/// The host in a `net:` permission as [`host_of`] writes it, or `None`.
+fn net_host(host: &str) -> Option<String> {
+    let url = url::Url::parse(&format!("https://{host}/")).ok()?;
+    let found = host_of(&url)?;
+    // Anything else in the text (a path, a sign-in, a `*`) is a mistake the
+    // author has to see.
+    (found == host && !host.contains('*')).then_some(found)
+}
+
+/// The host of an address, with its port unless that is the usual one for
+/// `https`. What a `net:` permission names.
+pub fn host_of(url: &url::Url) -> Option<String> {
+    let host = url.host_str().filter(|h| !h.is_empty())?;
+    Some(match url.port_or_known_default()? {
+        443 => host.to_string(),
+        port => format!("{host}:{port}"),
+    })
+}
+
+/// What a sandboxed extension needs: each permission once, in the order of
+/// the list, then the hosts.
+fn needs_of(m: &Manifest) -> Result<Vec<String>> {
+    let mut hosts = Vec::new();
+    for p in &m.permissions {
+        if let Some(host) = p.strip_prefix(NET) {
+            let Some(host) = net_host(host) else {
+                return invalid(format!(
+                    "{p:?} does not name one host; write it like net:api.example.com or \
+                     net:example.com:8443, in lowercase"
+                ));
+            };
+            hosts.push(format!("{NET}{host}"));
+        } else if !PERMISSIONS.contains(&p.as_str()) {
+            return invalid(format!(
+                "there is no permission {p:?}; use {} or {NET}<host>",
+                PERMISSIONS.join(", ")
+            ));
+        }
+    }
+    hosts.sort_unstable();
+    hosts.dedup();
+    if hosts.len() > MAX_HOSTS {
+        return invalid(format!(
+            "an extension can ask for at most {MAX_HOSTS} hosts"
+        ));
+    }
+    let asked = |p: &str| m.permissions.iter().any(|q| q == p);
+    let every = match &m.server {
+        None => {
+            if let Some(p) = FOR_SERVER.iter().find(|p| asked(p)) {
+                return invalid(format!(
+                    "{p} is for code in the server, so name it in server"
+                ));
+            }
+            if !hosts.is_empty() {
+                return invalid(format!(
+                    "{} is for code in the server, so name it in server",
+                    hosts[0]
+                ));
+            }
+            None
+        }
+        Some(s) => s.every_minutes,
+    };
+    match (asked(SCHEDULE), every) {
+        (true, Some(n)) if MINUTES.contains(&n) => {}
+        (false, None) => {}
+        (true, _) => {
+            return invalid(format!(
+                "{SCHEDULE} needs server.every_minutes, from {} to {}",
+                MINUTES.start(),
+                MINUTES.end()
+            ));
+        }
+        (false, Some(_)) => {
+            return invalid(format!(
+                "server.every_minutes needs the permission {SCHEDULE}"
+            ));
+        }
+    }
+    let server = m.server.as_ref().map(|_| SERVER.to_string());
+    let listed = PERMISSIONS.iter().filter(|p| asked(p));
+    Ok(listed
+        .map(|p| p.to_string())
+        .chain(server)
+        .chain(hosts)
+        .collect())
+}
+
+/// What a checked manifest says about its extension.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct About {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub author: String,
+    /// What it needs, or just [`FULL_ACCESS`].
+    pub needs: Vec<String>,
+    /// The file with its module; empty for one with only a server part.
+    pub main: String,
+    pub server: Option<Server>,
+}
+
+const SERVER_FILE: &str = "server.file must name the WASM file that comes with it";
+
+/// Checks a manifest with the module for the browser (empty for none) and
+/// the component for the server.
+pub fn check(
+    manifest: serde_json::Value,
+    code: String,
+    server: Option<Vec<u8>>,
+) -> Result<NewExtension> {
+    with_code(about(manifest)?, code, server)
+}
+
+/// Checks the files that go with a checked manifest. That the component
+/// works is up to [`crate::wasm::Runner::check`].
+pub fn with_code(m: About, code: String, server: Option<Vec<u8>>) -> Result<NewExtension> {
+    let main = !m.main.is_empty();
+    if !main && !code.is_empty() {
+        return invalid("there is a module, and main does not name it".into());
+    }
+    match (&m.server, &server) {
+        (None, None) => {}
+        (Some(s), Some(bytes)) => {
+            if bytes.len() > MAX_SERVER_BYTES {
+                return Err(StoreError::Invalid(format!(
+                    "{} is {} MB; the file for the server can be at most {} MB",
+                    s.file,
+                    bytes.len().div_ceil(1 << 20),
+                    MAX_SERVER_BYTES >> 20
+                )));
+            }
+        }
+        _ => return invalid(SERVER_FILE.into()),
+    }
+    if main && code.trim().is_empty() {
+        return Err(StoreError::Invalid(format!("{} is empty", m.main)));
+    }
+    if code.len() > MAX_CODE_BYTES {
+        return Err(StoreError::Invalid(format!(
+            "{} is {} KB; a module can be at most {} KB",
+            m.main,
+            code.len().div_ceil(1024),
+            MAX_CODE_BYTES / 1024
+        )));
+    }
+    Ok(NewExtension {
+        id: m.id,
+        name: m.name,
+        version: m.version,
+        description: m.description,
+        author: m.author,
+        needs: m.needs,
+        code,
+        server,
+        every_minutes: m.server.and_then(|s| s.every_minutes),
+        st: None,
+    })
+}
+
+/// Checks a manifest on its own, before its files are downloaded.
+pub fn about(manifest: serde_json::Value) -> Result<About> {
     let m: Manifest = match serde_json::from_value(manifest) {
         Ok(m) => m,
         Err(e) => return invalid(e.to_string()),
     };
+    if m.id.starts_with(ST_PREFIX) {
+        return invalid(format!(
+            "ids that start with {ST_PREFIX:?} are for SillyTavern extensions"
+        ));
+    }
     if !valid_id(&m.id) {
         return invalid(format!(
             "id {:?} must be 1 to 64 lowercase letters, digits and '-', and not start with '-'",
@@ -140,54 +367,38 @@ pub fn check(manifest: serde_json::Value, code: String) -> Result<NewExtension> 
             m.sdk
         )));
     }
-    if m.main.trim().is_empty() {
-        return invalid("main must name the module, such as main.js".into());
+    let main = !m.main.trim().is_empty();
+    if !main && m.server.is_none() {
+        return invalid(
+            "main must name the module, such as main.js, or server the file for the server".into(),
+        );
     }
-    if code.trim().is_empty() {
-        return Err(StoreError::Invalid(format!("{} is empty", m.main)));
-    }
-    if code.len() > MAX_CODE_BYTES {
-        return Err(StoreError::Invalid(format!(
-            "{} is {} KB; a module can be at most {} KB",
-            m.main,
-            code.len().div_ceil(1024),
-            MAX_CODE_BYTES / 1024
-        )));
+    if m.server.as_ref().is_some_and(|s| s.file.trim().is_empty()) {
+        return invalid(SERVER_FILE.into());
     }
     let needs = match m.kind {
+        Kind::Trusted if m.server.is_some() => {
+            return invalid(
+                "a trusted extension cannot have a server part; make them two extensions".into(),
+            );
+        }
         Kind::Trusted if m.permissions.is_empty() => vec![FULL_ACCESS.to_string()],
         Kind::Trusted => {
             return invalid(
                 "a trusted extension can do everything, so leave out permissions".into(),
             );
         }
-        Kind::Sandboxed => {
-            if let Some(p) = m
-                .permissions
-                .iter()
-                .find(|p| !PERMISSIONS.contains(&p.as_str()))
-            {
-                return invalid(format!(
-                    "there is no permission {p:?}; use {}",
-                    PERMISSIONS.join(", ")
-                ));
-            }
-            // In the order of the list, once each.
-            PERMISSIONS
-                .iter()
-                .filter(|p| m.permissions.iter().any(|q| q == *p))
-                .map(|p| p.to_string())
-                .collect()
-        }
+        Kind::Sandboxed => needs_of(&m)?,
     };
-    Ok(NewExtension {
+    Ok(About {
         id: m.id,
         name,
         version: m.version,
         description: line("description", &m.description, MAX_DESCRIPTION_CHARS)?,
         author: line("author", &m.author, MAX_NAME_CHARS)?,
         needs,
-        code,
+        main: if main { m.main } else { String::new() },
+        server: m.server,
     })
 }
 
@@ -205,7 +416,7 @@ mod tests {
         for (k, v) in change.as_object().unwrap() {
             m[k] = v.clone();
         }
-        check(m, "export default () => {};".into())
+        check(m, "export default () => {};".into(), None)
     }
 
     #[test]
@@ -230,6 +441,8 @@ mod tests {
             json!({ "id": "Word" }),
             json!({ "id": "a/b" }),
             json!({ "id": "" }),
+            json!({ "id": "st-dice" }),
+            json!({ "permissions": ["prompt"] }),
             json!({ "name": " " }),
             json!({ "name": "two\nlines" }),
             json!({ "name": "abc\u{202e}def" }),
@@ -248,8 +461,71 @@ mod tests {
         }
         let big = "x".repeat(MAX_CODE_BYTES + 1);
         let m = json!({"id": "a", "name": "A", "version": "1.0.0", "sdk": "0.1", "main": "m.js"});
-        assert!(check(m.clone(), big).is_err());
-        assert!(check(m, "  ".into()).is_err());
+        assert!(check(m.clone(), big, None).is_err());
+        assert!(check(m, "  ".into(), None).is_err());
+    }
+
+    fn server(permissions: &[&str], server: Value) -> Result<NewExtension> {
+        let m = json!({
+            "id": "clock", "name": "Clock", "version": "1.0.0", "sdk": "^0.1.1",
+            "server": server, "permissions": permissions,
+        });
+        check(m, String::new(), Some(vec![0]))
+    }
+
+    #[test]
+    fn a_server_part_needs_its_own_permission_and_names_its_hosts() {
+        let file = json!({ "file": "a.wasm" });
+        let asked = [
+            "net:b.example",
+            "hook:import",
+            "net:a.example:8443",
+            "net:b.example",
+        ];
+        let e = server(&asked, file.clone()).unwrap();
+        let needs = [
+            "hook:import",
+            "server",
+            "net:a.example:8443",
+            "net:b.example",
+        ];
+        assert_eq!(e.needs, needs);
+        assert!(e.code.is_empty());
+
+        for bad in [
+            "net:",
+            "net:*",
+            "net:*.example.com",
+            "net:https://a.example",
+            "net:a.example/path",
+            "net:user@a.example",
+            "net:A.example",
+            "net:a.example:443",
+            "net:a.example ",
+            "server",
+        ] {
+            assert!(server(&[bad], file.clone()).is_err(), "{bad}");
+        }
+        // Without a server part there is nothing that could use them.
+        assert!(with(json!({ "permissions": ["net:a.example"] })).is_err());
+        assert!(with(json!({ "permissions": ["hook:import"] })).is_err());
+        assert!(
+            with(json!({ "kind": "trusted", "permissions": [], "server": { "file": "a.wasm" } }))
+                .is_err()
+        );
+        // The file has to come along, and only when it is named.
+        assert!(with(json!({ "server": { "file": "a.wasm" } })).is_err());
+        assert!(server(&[], Value::Null).is_err());
+    }
+
+    #[test]
+    fn a_schedule_says_how_often() {
+        let every = |n: i64| json!({ "file": "a.wasm", "every_minutes": n });
+        let e = server(&["hook:schedule"], every(60)).unwrap();
+        assert_eq!(e.every_minutes, Some(60));
+        assert!(server(&["hook:schedule"], every(1)).is_err());
+        assert!(server(&["hook:schedule"], json!({ "file": "a.wasm" })).is_err());
+        assert!(server(&[], every(60)).is_err());
     }
 
     #[test]

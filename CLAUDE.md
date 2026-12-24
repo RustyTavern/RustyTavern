@@ -117,6 +117,7 @@ The server embeds `web/dist`, so build the web client first. Required checks: `f
 | Extension storage, no HTTP | `crates/rt-ext` |
 | Model backends, `FakeKobold` for tests | `crates/rt-gen` |
 | SillyTavern import and export | `crates/rt-interop` (test fixtures in `tests/`) |
+| Extensions that come with the program (card creator) | `extensions/` |
 | Card sources (Chub, Botbooru) | `crates/rt-library` |
 | HTTP routes, one file per area; server tests | `crates/rt-server/src/*.rs`, `crates/rt-server/src/tests/` |
 | Web client | `web/src/components` (UI), `web/src/lib` (api, sync, chat, i18n) |
@@ -129,6 +130,8 @@ The server embeds `web/dist`, so build the web client first. Required checks: `f
 | Shared shapes (jobs, prompt parts, tools, message row) and which issue owns which files | `docs/core-interfaces.md` |
 | Extensions: using, writing, SDK, how to add a call | `docs/extensions.md`, `docs/extension-sandbox.md` |
 | MCP servers and skills: use, limits, security | `docs/mcp-and-skills.md` |
+| SillyTavern extensions (Dice, Objective, WTracker): islands, supported list | `docs/st-extensions.md` |
+| Card creator: use, how it works | `docs/card-creator.md` |
 | Extension storage: API, limits, trash | `docs/extension-storage.md` |
 | Feature list and priorities | `FEATURES.md` |
 | UI strings and the i18n ratchet | `docs/i18n.md` |

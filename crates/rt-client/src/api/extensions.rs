@@ -33,6 +33,273 @@ pub struct Extension {
     pub user_rev: i64,
     /// Whether it may run for this user, outside safe mode.
     pub allowed: bool,
+    /// Whether it has a part for the browser.
+    pub ui: bool,
+    /// Whether it has a part that runs in the server (EXT-02).
+    pub server: bool,
+    /// How often its scheduled work runs.
+    pub every_minutes: Option<i64>,
+    /// Its server part failed several times in a row and is not called for
+    /// this user until they start it again.
+    pub paused: bool,
+    /// The last thing that went wrong in its server part for this user.
+    pub problem: Option<ExtensionProblem>,
+    /// For a SillyTavern extension: its own key in SillyTavern's data. It
+    /// runs in an island.
+    pub st_key: Option<String>,
+    /// Where it was downloaded from, for admins; `None` for one installed
+    /// from files.
+    pub source: Option<ExtensionSource>,
+}
+
+/// One of the SillyTavern extensions this server can install (EXT-07).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct StExtension {
+    pub id: String,
+    pub key: String,
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub description: String,
+    /// `owner/name` on GitHub.
+    pub repo: String,
+    /// The one commit that is installed.
+    pub commit: String,
+    pub needs: Vec<String>,
+    pub script: String,
+    pub style: String,
+    /// The global function that adds to the prompt before a reply.
+    pub interceptor: Option<String>,
+    /// The folder SillyTavern keeps it in.
+    pub folder: String,
+    pub installed: bool,
+    /// Installed, but from another commit.
+    pub outdated: bool,
+}
+
+/// `GET /api/st-extensions`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct StExtensions {
+    pub enabled: bool,
+    pub rev: i64,
+    pub extensions: Vec<StExtension>,
+}
+
+/// A saved value; `rev` is 0 when nothing was saved yet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct StStored {
+    #[ts(type = "unknown")]
+    pub value: Value,
+    pub rev: i64,
+}
+
+/// `GET /api/ext/{id}/chats/{chat}/st`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct StChatData {
+    pub metadata: StStored,
+    pub prompts: StStored,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum StRole {
+    System,
+    User,
+    Assistant,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum StPlace {
+    /// This many messages from the end.
+    Depth(u32),
+    /// Right after this message.
+    After(i64),
+}
+
+/// Text an extension adds to a chat's prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct StPrompt {
+    pub text: String,
+    pub role: StRole,
+    pub place: StPlace,
+}
+
+/// One piece of a chat's prompt, from `POST /api/ext/{id}/chats/{chat}/prompt`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct StPiece {
+    /// `system`, `user` or `character`.
+    pub role: String,
+    pub content: String,
+    /// The message it is, for the history.
+    pub message_id: Option<i64>,
+}
+
+/// `GET /api/ext/{id}/connections`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct StConnection {
+    pub id: i64,
+    pub name: String,
+    pub kind: String,
+}
+
+/// Payload of an `st_tool_call` event: the first window to claim the call
+/// runs it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct StToolCallEvent {
+    pub extension: String,
+    pub call: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ExtensionProblem {
+    pub kind: ExtensionProblemKind,
+    /// `before-prompt`, `after-reply`, `import`, `schedule`, `route` or
+    /// `load`.
+    pub event: String,
+    /// The extension's own words or the runtime's; may be empty.
+    pub detail: String,
+    pub at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtensionProblemKind {
+    Timeout,
+    Memory,
+    Crashed,
+    Unusable,
+    BadAnswer,
+    Said,
+    Interrupted,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ExtensionSource {
+    /// The address of its manifest; `None` for one from the catalog.
+    pub url: Option<String>,
+    pub checked_at: i64,
+    /// The source does not have it any more.
+    pub gone: bool,
+    /// Why the last check failed.
+    pub error: Option<String>,
+    /// The version waiting there.
+    pub update: Option<ExtensionUpdate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ExtensionUpdate {
+    pub version: String,
+    /// What it needs that the installed version does not.
+    pub adds: Vec<String>,
+}
+
+/// An extension from the catalog or an address, before it is installed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ExtensionOffer {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub author: String,
+    pub full_access: bool,
+    pub needs: Vec<String>,
+    /// Stands for all of this and the module; goes back when installing.
+    pub pin: String,
+    /// The site its module comes from; empty for one that comes with
+    /// RustyTavern.
+    pub site: String,
+    /// A web page about it.
+    pub page: Option<String>,
+}
+
+/// A catalog entry this server cannot install.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct UnusableExtension {
+    pub id: String,
+    pub name: String,
+    pub reason: String,
+}
+
+/// `GET /api/extension-catalog`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ExtensionCatalog {
+    /// Whoever runs the server turned the catalog off.
+    pub off: bool,
+    pub offers: Vec<ExtensionOffer>,
+    pub unusable: Vec<UnusableExtension>,
+}
+
+/// Which extension: a catalog entry by its id, or what is at an address.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtensionFrom {
+    Catalog(String),
+    Url(String),
+}
+
+/// `POST /api/extension-offers`, answered with an [`ExtensionOffer`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct LookAtExtension {
+    pub from: ExtensionFrom,
+}
+
+/// The fields of a card an extension wrote, named as in the card format.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct CardFields {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub personality: String,
+    #[serde(default)]
+    pub scenario: String,
+    #[serde(default)]
+    pub first_mes: String,
+    #[serde(default)]
+    pub mes_example: String,
+    #[serde(default)]
+    pub alternate_greetings: Vec<String>,
+    #[serde(default)]
+    pub creator_notes: String,
+    #[serde(default)]
+    pub system_prompt: String,
+    #[serde(default)]
+    pub post_history_instructions: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub creator: String,
+    #[serde(default)]
+    pub character_version: String,
+}
+
+/// `POST /api/ext/{id}/cards/png`, answered with the PNG card.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CardFile {
+    pub card: CardFields,
+    /// Its picture as base64, in any format the library takes.
+    pub image: Option<String>,
+}
+
+/// `POST /api/ext/{id}/cards/add`: a new character in the library.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct AddCard {
+    pub op_id: String,
+    pub card: CardFields,
+    pub image: Option<String>,
+}
+
+/// `POST /api/extension-offers/install`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct InstallExtensionOffer {
+    pub op_id: String,
+    pub from: ExtensionFrom,
+    /// The pin of the offer that was on screen.
+    pub pin: String,
+    /// The installed revision this replaces; 0 for a new extension.
+    pub base_rev: i64,
 }
 
 /// `POST /api/extensions`
@@ -41,9 +308,26 @@ pub struct InstallExtension {
     pub op_id: String,
     #[ts(type = "unknown")]
     pub manifest: Value,
+    /// The text of the file `main` names; empty when it names none.
     pub code: String,
+    /// The WASM component `server` names, as base64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub server: Option<String>,
     /// The installed revision this replaces; 0 for a new extension.
     pub base_rev: i64,
+}
+
+/// `POST /api/ext/{id}/server/{name}`; answers with what the extension says.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CallExtension {
+    pub op_id: String,
+    #[ts(type = "unknown")]
+    pub input: Value,
+    /// The chat the call is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub chat_id: Option<i64>,
 }
 
 /// `POST /api/extensions/{id}/enabled`
@@ -204,5 +488,5 @@ pub struct ExtDocsEvent {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; Extension, InstallExtension, EnableExtension, TrustExtension, ExtensionCode, ExtUsage, SetExtValue, ExtDocContent, ExtDocChange, SetExtDocs, ExtDoc, ExtDocPage, ExtSearch, ExtHit, ExtStateEvent, ExtDocRef, ExtDocsEvent]
+    crate::typescript::decls![cfg; Extension, ExtensionProblem, ExtensionProblemKind, CallExtension, ExtensionSource, ExtensionUpdate, ExtensionOffer, UnusableExtension, ExtensionCatalog, ExtensionFrom, LookAtExtension, InstallExtensionOffer, CardFields, CardFile, AddCard, StExtension, StExtensions, StStored, StChatData, StRole, StPlace, StPrompt, StPiece, StConnection, StToolCallEvent, InstallExtension, EnableExtension, TrustExtension, ExtensionCode, ExtUsage, SetExtValue, ExtDocContent, ExtDocChange, SetExtDocs, ExtDoc, ExtDocPage, ExtSearch, ExtHit, ExtStateEvent, ExtDocRef, ExtDocsEvent]
 }

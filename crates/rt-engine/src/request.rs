@@ -158,8 +158,10 @@ pub fn snapshot(
     scopes.insert(1, Scope::Connection(connection_id));
     // The active preset (SYS-17) sits between the connection and the
     // character, so a chat can still override one value.
+    let mut preset_tools = Vec::new();
     if let Some((p, _)) = crate::connection::preset(c, uid, &scopes)? {
         scopes.insert(2, Scope::Preset(p.id));
+        preset_tools = rt_core::preset_tools::active(&p.data);
     }
     let resolved = settings::resolve(c, uid, &scopes)?;
     let mut snapshot: Map<String, Value> = GEN_KEYS
@@ -177,11 +179,12 @@ pub fn snapshot(
     } else {
         snapshot.insert("samplers".into(), Value::Object(samplers));
     }
-    Ok((
-        connection_id,
-        json!({
-            "settings": snapshot,
-            "connection": crate::connection::for_request(&choice),
-        }),
-    ))
+    let mut request = json!({
+        "settings": snapshot,
+        "connection": crate::connection::for_request(&choice),
+    });
+    if !preset_tools.is_empty() {
+        request[crate::prompt::PRESET_TOOLS] = json!(preset_tools);
+    }
+    Ok((connection_id, request))
 }

@@ -45,8 +45,12 @@ test('a greeting shows the names and follows the persona on every device', async
   }
 
   // Renamed elsewhere, then switched for this chat only.
+  // The chat list shows the names too (#703).
+  const row = page.locator('.list .row').filter({ hasText: 'Names' });
+  await expect(row).toContainText('Hi Rin, I am Ann.');
   await env.api.post(`/api/personas/${rin.id}/update`, { base_rev: rin.rev, name: 'Robin' });
   for (const p of [page, other]) await expect(greeting(p)).toContainText('Hi Robin, I am Ann.');
+  await expect(row).toContainText('Hi Robin, I am Ann.');
   const box = page.getByRole('textbox', { name: 'Message' });
   await box.fill('/persona Kit');
   await box.press('ControlOrMeta+Enter');

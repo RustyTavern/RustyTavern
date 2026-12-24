@@ -242,12 +242,15 @@ async fn run(
     let file = match from {
         From::File(file) => file,
         From::Server { server, code } => {
-            let fetched = tokio::select! {
-                fetched = fetch(&state, &server, &code, &job) => fetched?,
+            // Not part of what a stop breaks off, so that the file is gone
+            // by the time the copy says it was stopped.
+            let (incoming, file) = Incoming::create(state.store.data_dir()).await?;
+            tokio::select! {
+                fetched = fetch(&server, &code, &job, file) => fetched?,
                 () = job.stop.notified() => return Ok(None),
-            };
+            }
             job.set(|s| s.phase = Phase::Reading);
-            fetched
+            incoming
         }
     };
     let received = {
@@ -393,11 +396,10 @@ pub async fn ask(server: &Guarded, code: &str) -> ApiResult<Offered> {
         .map_err(|_| unreachable(server, "it took too long to answer"))?
 }
 
-async fn fetch(state: &AppState, server: &Guarded, code: &str, job: &Job) -> ApiResult<Incoming> {
+async fn fetch(server: &Guarded, code: &str, job: &Job, mut file: File) -> ApiResult<()> {
     let about = ask(server, code).await?.size.bytes;
     job.set(|s| s.total = Some(about));
     let mut res = post(server, "/api/copy/offered/file", code).await?;
-    let (incoming, mut file) = Incoming::create(state).await?;
     let mut received = 0;
     loop {
         let piece = tokio::time::timeout(PIECE_TIMEOUT, res.chunk())
@@ -408,8 +410,7 @@ async fn fetch(state: &AppState, server: &Guarded, code: &str, job: &Job) -> Api
         received = keep(&mut file, &piece, received).await?;
         job.set(|s| s.received = received);
     }
-    file.flush().await.map_err(disk)?;
-    Ok(incoming)
+    file.flush().await.map_err(disk)
 }
 
 /// Writes a piece and returns the new length.
@@ -433,7 +434,7 @@ fn disk(e: std::io::Error) -> ApiError {
 
 /// Stores an uploaded copy file.
 pub async fn save_upload(state: &AppState, body: Body) -> ApiResult<Incoming> {
-    let (incoming, mut file) = Incoming::create(state).await?;
+    let (incoming, mut file) = Incoming::create(state.store.data_dir()).await?;
     let mut pieces = body.into_data_stream();
     let mut received = 0;
     while let Some(piece) = pieces.next().await {
@@ -452,17 +453,23 @@ pub struct Incoming {
 }
 
 impl Incoming {
-    async fn create(state: &AppState) -> ApiResult<(Incoming, File)> {
-        let dir = state.store.data_dir().join(FOLDER);
+    async fn create(data_dir: &Path) -> ApiResult<(Incoming, File)> {
+        let dir = data_dir.join(FOLDER);
         tokio::fs::create_dir_all(&dir).await.map_err(disk)?;
         let path = dir.join(format!("copy-{}.part", &new_token()[..32]));
-        let file = File::options()
-            .write(true)
-            .create_new(true)
-            .open(&path)
+        // Opened together with its guard: when the caller is dropped in the
+        // meantime, the open still finishes, and then deletes the file.
+        let open = move || {
+            let file = std::fs::File::options()
+                .write(true)
+                .create_new(true)
+                .open(&path)?;
+            Ok((Incoming { path }, File::from_std(file)))
+        };
+        tokio::task::spawn_blocking(open)
             .await
-            .map_err(disk)?;
-        Ok((Incoming { path }, file))
+            .map_err(ApiError::internal)?
+            .map_err(disk)
     }
 }
 
@@ -488,5 +495,35 @@ pub fn clear_leftovers(data_dir: &Path) {
         if ours && let Err(e) = std::fs::remove_file(entry.path()) {
             tracing::warn!(error = %e, path = %entry.path().display(), "could not delete a temporary file");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_file_given_up_while_it_opens_is_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let left = || std::fs::read_dir(dir.path().join(FOLDER)).map_or(0, |d| d.count());
+        for turns in 0..100 {
+            // Dropped after this many turns, as when an upload breaks off.
+            tokio::select! {
+                biased;
+                _ = Incoming::create(dir.path()) => {}
+                () = async {
+                    for _ in 0..turns {
+                        tokio::task::yield_now().await;
+                    }
+                } => {}
+            }
+        }
+        for _ in 0..100 {
+            if left() == 0 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("{} files left", left());
     }
 }

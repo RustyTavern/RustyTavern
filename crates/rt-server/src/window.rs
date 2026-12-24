@@ -93,7 +93,7 @@ impl Start {
 
 /// The saved engine and its revision. A value this version does not know
 /// counts as unset, but keeps its revision so it can be replaced.
-async fn stored(store: &Store) -> rt_store::Result<(Option<Engine>, i64)> {
+pub async fn stored(store: &Store) -> rt_store::Result<(Option<Engine>, i64)> {
     let entry = store
         .read(server_settings::all)
         .await?

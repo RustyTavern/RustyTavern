@@ -8,10 +8,11 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use futures_util::future::BoxFuture;
 use rt_engine::tools::{Asks, Offer, ToolOutcome, ToolUse, Tools};
-use rt_engine::{Engine, Host, JobError};
+use rt_engine::{Engine, ExtensionText, Host, JobError, PromptAsk};
 use rt_ext::tools::{Caller, Outcome, Permission};
 use rt_gen::Target;
 use rt_store::connections::ConnectionView;
+use rt_store::extensions::ST_PREFIX;
 use rt_store::users::User;
 
 use crate::AppState;
@@ -36,8 +37,20 @@ impl Host for ServerHost {
         })
     }
 
+    fn extensions_on(&self) -> bool {
+        !self.0.safe.active()
+    }
+
     fn notify(&self, user_id: i64) {
         self.0.events.notify(user_id);
+    }
+
+    fn before_prompt(&self, ask: PromptAsk) -> BoxFuture<'_, Vec<ExtensionText>> {
+        Box::pin(crate::ext_server::before_prompt(&self.0, ask))
+    }
+
+    fn replied(&self) {
+        self.0.wake.wasm.notify_one();
     }
 }
 
@@ -46,7 +59,11 @@ struct ServerTools(AppState);
 impl Tools for ServerTools {
     fn offered(&self, user_id: i64, _: i64) -> BoxFuture<'_, rt_engine::Result<Vec<Offer>>> {
         Box::pin(async move {
-            let offered = self.0.tools.offered(&self.0.store, user_id).await?;
+            let mut offered = self.0.tools.offered(&self.0.store, user_id).await?;
+            if self.0.safe.active() {
+                // Safe mode turns extensions off, so nothing would answer.
+                offered.retain(|(t, _)| !t.spec().name.starts_with(ST_PREFIX));
+            }
             Ok(offered
                 .into_iter()
                 .map(|(tool, permission)| Offer {

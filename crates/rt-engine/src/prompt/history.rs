@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 
 use rt_core::knowledge::{self, History};
+use rt_core::names;
 use rt_prompt::scripts::{Budget, Prepared, Skipped, Stage, Target};
 use rt_prompt::{Input, Role, Turn};
 use rt_store::generations::{self as gens, HistoryTurn};
@@ -20,6 +21,8 @@ pub(super) struct Loaded {
     /// The messages a limited speaker was there for; `None` when they know
     /// the whole chat.
     seen: Option<HashSet<i64>>,
+    /// Who `{{char}}` is in messages no character wrote.
+    first_member: String,
 }
 
 pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> {
@@ -32,7 +35,20 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
             Some(rt_store::presence::seen_by(c, id, &ids)?)
         }
     };
-    Ok(Loaded { turns, seen })
+    Ok(Loaded {
+        turns,
+        seen,
+        first_member: rt_store::names::first_member(c, cx.chat_id)?,
+    })
+}
+
+impl Loaded {
+    /// Leaves out everything before this message.
+    pub(super) fn start_at(&mut self, id: i64) {
+        if let Some(at) = self.turns.iter().position(|h| h.id == id) {
+            self.turns.drain(..at);
+        }
+    }
 }
 
 /// What the history left for the parts after it and for the inspector.
@@ -59,6 +75,7 @@ pub(super) fn add(
     // messages stay as they are.
     let mut scripts = Prepared::new(cx.scripts, Stage::Prompt);
     let budget = Budget::default();
+    let first_member = loaded.first_member;
     let mut shown = Vec::with_capacity(turns.len());
     input.history = turns
         .into_iter()
@@ -70,9 +87,16 @@ pub(super) fn add(
                 Role::Character => Some(Target::Output),
                 Role::System => None,
             };
+            // Each message names its own character, as on screen, not the
+            // one who replies now (#704).
+            let who = match role {
+                Role::Character => &h.name,
+                _ => &first_member,
+            };
+            let text = names::fill(&h.text, who, &input.user_name).into_owned();
             let mut text = match target {
-                Some(t) if !scripts.is_empty() => scripts.apply(t, Stage::Prompt, &h.text, &budget),
-                _ => h.text,
+                Some(t) if !scripts.is_empty() => scripts.apply(t, Stage::Prompt, &text, &budget),
+                _ => text,
             };
             // On a model that sees images, each attachment sits after the
             // text it came with; other models get the text alone.

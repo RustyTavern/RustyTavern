@@ -332,11 +332,12 @@ A script served from the app's own address can do anything the signed-in user ca
 | Server | WASM in wasmtime, with time and memory limits | Declared network hosts, its storage, granted data |
 
 - The sandbox is proven in Chromium, WebView2, WebKitGTK and Servo (spike, `spikes/extension-sandbox/RESULTS.md`); Safari is an owner checkpoint. **Decided (2026-12-22, `docs/extension-sandbox.md`):** extension code runs in a worker inside the sandboxed frame, never in the frame's document, because a frame that owns a DOM can still reach the network (WebRTC in Chromium, prefetch and navigation in Servo). **Decided (2026-12-22): the raw-DOM escape hatch of section 10.2 is for trusted extensions only.** Calls go over a private message port with the protocol and permissions in that document, and the server checks grants again.
+- **Server parts (built in 0.4, #121):** one WIT interface with one exported function and JSON inside, so a later version can add events and fields without breaking old components. A new instance for every call, limits on time and memory, and a pause after three failures in a row. Hooks after a reply, on import and on a schedule are rows written with the change they are about, and run at most once. Details: `docs/extensions.md` and `docs/extension-sandbox.md`.
 - An admin installs extensions; each user turns them on and grants access.
 - The SDK ships as 0.x in 0.3 and may break until the card creator has proved it.
-- The catalog is a reviewed index file in a RustyTavern org repository, plus install by URL.
+- The catalog is a reviewed index file in a RustyTavern org repository, plus install by URL. Built in 0.4: the file is `catalog/extensions.json` in the main repository, so an entry is a pull request that the required checks also test. It holds each whole manifest and the SHA-256 of the module (`docs/extensions.md`).
 - `st-compat` must run three extensions unmodified: Dice (tool and slash command), Objective (prompt injection, quiet prompts, events, chat metadata) and WTracker (message UI and stored data). They import SillyTavern modules by path and use its page element ids, so a `getContext()` subset is not enough: the layer also provides stand-in modules and page anchors, limited to what these three use. Off by default; an admin turns it on.
-- `st-compat` runs sandboxed, not trusted (decided 2026-12-21 after the st-compat spike). Each ST extension runs in its own "island": a sandboxed frame with an opaque origin (`sandbox="allow-scripts"`, no `allow-same-origin`) and a strict CSP whose `connect-src` reaches only the island's static files, never `/api`. The stand-in modules and page anchors live inside the island and reach the app only through a broker that checks grants: the extension's own settings key, its own chat metadata key, its own `message.extra` key, quiet generations through the queue, prompt injection stored on the chat, and tools. `saveChat()` is turned into message operations by diffing, and any change outside the extension's own key is refused (core rule 1). The spike ran all three unmodified this way; their menus, settings, popups and per-message UI show in a SillyTavern pane beside the chat. Downloads are checked against a pinned hash and ST's `auto_update` is ignored.
+- `st-compat` runs sandboxed, not trusted (decided 2026-12-21 after the st-compat spike). Each ST extension runs in its own "island": a sandboxed frame with an opaque origin (`sandbox="allow-scripts"`, no `allow-same-origin`) and a strict CSP whose `connect-src` reaches only the island's static files, never `/api`. The stand-in modules and page anchors live inside the island and reach the app only through a broker that checks grants: the extension's own settings key, its own chat metadata key, its own `message.extra` key, quiet generations through the queue, prompt injection stored on the chat, and tools. `saveChat()` is turned into message operations by diffing, and any change outside the extension's own key is refused (core rule 1). The spike ran all three unmodified this way; their menus, settings, popups and per-message UI show in a SillyTavern pane beside the chat. Downloads are checked against a pinned hash and ST's `auto_update` is ignored. **Built (0.4):** `docs/st-extensions.md`. The stand-ins are in `web/src/st-host/`, not on top of the SDK, because an island is a page and an SDK extension a worker.
 
 ## 11. Character library
 
@@ -393,6 +394,7 @@ These go in CI as benchmarks. Following TauriTavern's method, CI counts work (al
 - Settings saves send only changed keys.
 - Generation tokens reach disk within 250 ms.
 - Opening a chat with 5,000 messages loads only the last page; older messages page in on scroll.
+- Extension message renderers only work on messages in view: scrolling a 2,000 message chat keeps at most 60 mounted, never mounts rows that only fly by, and moves what the user reads by at most 2 px (`e2e/tests/message-renderer.spec.ts`).
 - Server idle memory under 100 MB with the full library indexed. Desktop window with 10 chat tabs open: under 300 MB for the whole app (to be measured against Firefox with 10 ST tabs as the baseline).
 
 ## 13. Frontend and connections
@@ -490,6 +492,7 @@ What this means for RustyTavern:
 
 **Other targets:**
 - Phone: the same UI over LAN or Tailscale, installable as a PWA. Connect a phone by scanning a QR code shown on the desktop (OPS-12): the code holds the server address and a single-use pairing code that lasts five minutes, the phone trades it for a device token (stored hashed, like sessions), and paired devices are listed and can be unpaired. A device token ends when it is unpaired, the password changes or it goes unused for 90 days. Native mobile apps are an idea for later (OPS-11).
+- The desktop window on another server (OPS-15, `docs/desktop.md`): the window can show a RustyTavern elsewhere, and then nothing is served or opened on this computer. The choice is a file under `data/desktop/`, since the database stays closed. The page that asks for the address is a small loopback server of its own with a token, and each server gets its own browser profile, because the other server's pages are not trusted.
 - Another server: chosen characters and chats can be copied to a second RustyTavern, such as one on a phone (OPS-14, `docs/copy.md`). The receiver downloads them with a code, or reads a file. Copied records share a uid and remember the revision they were copied at, so changes can be pushed back later.
 - Docker image (static musl build, distroless base), `data/` as a volume.
 - **Security**: `Referrer-Policy: no-referrer`; user-entered endpoints (custom URLs, proxies, MCP) need per-origin approval, and an admin can restrict which hosts users may reach.
@@ -536,6 +539,7 @@ crates/
 web/             Svelte app (PWA)
 android/         the Android app around rt-android
 sdk/             @rustytavern/sdk (TS types), wit/ interfaces
+extensions/      extensions that come with the program
 docs/
 ```
 
@@ -590,7 +594,7 @@ From the owner's answers on 2026-12-21:
 
 - General split view on wide screens; Settings pages open beside the current tab (section 13.1).
 - SillyTavern support is a bundled module behind one `Interop` interface, on by default and switchable off; it moves to a WASM extension at M4 only if the API carries it within the perf budgets (section 10.3).
-- Card creator (EXT-15) is a first-party extension: a best-in-class interactive flow plus an optional head-to-head mode where two drafts compete each round.
+- Card creator (EXT-15) is a first-party extension: a best-in-class interactive flow plus an optional head-to-head mode where two drafts compete each round (built in 0.4, `docs/card-creator.md`).
 - Release 0.3 includes all M4 extension work and the card creator, and no memory books. Extension trust, installation, SDK stability, catalog and tested ST extensions: section 10.4.
 
 From the owner's answers on 2026-12-22 and 2026-12-23:

@@ -5,7 +5,7 @@
 //! up; a chat is only read, never changed. Card review, the card creator,
 //! quiet prompts and SDK model calls are all this kind with another owner.
 
-use rt_prompt::Message;
+use rt_prompt::{Message, Role};
 use rt_store::StoreError;
 use rt_store::generations::{self as gens, Enqueue, GenKind, GenView};
 use serde::{Deserialize, Serialize};
@@ -64,6 +64,28 @@ pub struct TextJob {
 pub(crate) struct Asked {
     pub context: Context,
     pub messages: Vec<Message>,
+    /// Set to read the chat's prompt instead of asking something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<Part>,
+}
+
+/// The part of a chat whose prompt is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    /// The first message; the summary is then left out. From the start of
+    /// the chat without it.
+    pub from: Option<i64>,
+    /// The last message.
+    pub to: i64,
+}
+
+/// One piece of a chat's prompt.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Piece {
+    pub role: Role,
+    pub content: String,
+    /// The message it is, for the history.
+    pub message_id: Option<i64>,
 }
 
 impl Asked {
@@ -118,6 +140,7 @@ pub fn queue(
     request[Asked::KEY] = json!(Asked {
         context: job.context,
         messages: job.messages.clone(),
+        read: None,
     });
     gens::enqueue(
         tx,
@@ -139,6 +162,66 @@ pub fn queue(
             detail: job.detail.clone(),
         },
     )
+}
+
+/// The prompt a chat would send up to a message, for an extension that puts
+/// it into a request of its own. Nothing is queued. It leaves half the
+/// context, less the part kept for the reply, for what the extension adds.
+pub async fn read_prompt(
+    engine: &Engine,
+    uid: i64,
+    chat_id: i64,
+    connection_id: Option<i64>,
+    part: Part,
+    max_tokens: Option<u32>,
+) -> Result<Vec<Piece>, JobError> {
+    let g = engine
+        .store
+        .read(move |c| {
+            for id in part.from.into_iter().chain([part.to]) {
+                if rt_store::conversation::message(c, uid, id)?.chat_id != chat_id {
+                    return Err(StoreError::NotFound(format!(
+                        "Message {id} in chat {chat_id}"
+                    )));
+                }
+            }
+            let mut overrides = Map::new();
+            if let Some(n) = max_tokens {
+                overrides.insert("max_tokens".into(), json!(n));
+            }
+            let (connection_id, mut request) =
+                snapshot(c, uid, Some(chat_id), connection_id, None, &overrides)?;
+            request[Asked::KEY] = json!(Asked {
+                context: Context::Chat,
+                messages: Vec::new(),
+                read: Some(part),
+            });
+            Ok(GenView::unqueued(
+                uid,
+                chat_id,
+                connection_id,
+                GenKind::Text,
+                request,
+            ))
+        })
+        .await?;
+    let job = crate::prompt::prepare(engine, &g).await?;
+    Ok(job
+        .built
+        .segments
+        .into_iter()
+        .filter(|s| !s.text.trim().is_empty())
+        .map(|s| Piece {
+            role: s.role,
+            // The history's segments are numbered from 1.
+            message_id: s
+                .source
+                .strip_prefix("message ")
+                .and_then(|n| n.parse::<usize>().ok())
+                .and_then(|n| job.shown.get(n.checked_sub(1)?).copied()),
+            content: s.text.trim().to_string(),
+        })
+        .collect())
 }
 
 pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobError> {
