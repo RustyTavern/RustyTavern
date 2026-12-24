@@ -401,7 +401,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     )
     .ok_or_else(|| {
         JobError::invalid(format!(
-            "The summary so far and the instructions leave no room for even one message in this connection's context ({context_length} tokens). Shorten the summary, raise the context size or lower summary_max_tokens, then generate again."
+            "The summary so far and the instructions leave no room for even one message in this connection's context ({context_length} tokens). Shorten the summary, raise the context size or lower the longest summary in the summary settings, then Summarize again."
         ))
     })?;
     let left = lines.len() - planned.taken;

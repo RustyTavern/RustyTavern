@@ -248,6 +248,9 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
         outcome = (End::Error, Some(ONLY_THOUGHT.into()));
     } else if outcome.0 == End::Done && text.is_empty() && !steps.is_empty() {
         outcome = (End::Error, Some(ONLY_CALLED.into()));
+    } else if outcome.0 == End::Done && text.trim().is_empty() && g.kind == GenKind::Summary {
+        // It has no message to be missing from, so nothing else would tell.
+        outcome = (End::Error, Some(NO_SUMMARY.into()));
     }
     // Output scripts change the stored reply, so they run on the final
     // text before it is saved (PRM-07). An impersonated reply is the
@@ -293,6 +296,8 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
 }
 
 const ONLY_THOUGHT: &str = "The model wrote its thinking but no reply. Regenerate to try again, or raise the reply length if this keeps happening.";
+
+const NO_SUMMARY: &str = "The model wrote no summary. Summarize again. If the model thinks before it answers, raise the longest summary in the summary settings, because thinking counts toward it.";
 
 const TOO_MANY_CALLS: &str = "The model asked for more tool calls at once than RustyTavern runs, so the reply was stopped. Regenerate to try again.";
 
