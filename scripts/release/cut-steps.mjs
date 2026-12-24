@@ -24,25 +24,31 @@ export const lastTag = (git) => git("tag", "--list", "v*", "--sort=-v:refname").
  */
 export function problems(git, root, branch) {
   const found = [];
-  if (branch !== "main" && !/^release\/\d/.test(branch)) {
-    found.push(`Releases come from main or a release/<version> branch, not ${branch}.`);
-  }
-  // The tested commit is what ships, so whatever main has must already be in it.
-  if (!isAncestor(git, "origin/main", "HEAD")) {
-    found.push(`${branch} does not have everything on main. Run Cut release in merge-main mode, then run this again.`);
+  // What main has and the branch does not is for the next version, so it is
+  // neither compared nor in the way.
+  if (!/^release\/\d+\.\d+$/.test(branch)) {
+    found.push(`Releases come from a release/<major.minor> branch, not ${branch}.`);
   }
   const tag = lastTag(git);
   if (tag) {
-    // Without this, the same version would be computed again.
-    if (!isAncestor(git, tag, "HEAD")) found.push(`${tag} is not in ${branch} yet. Merge main into it, then run this again.`);
-    const version = currentVersion(root);
-    if (`v${version}` !== tag) {
+    // Without this, the same version would be computed again, and a fix that
+    // shipped in the last release could be missing from this one.
+    if (!isAncestor(git, tag, "HEAD")) {
       found.push(
-        `${branch} is already at ${version} but the last tag is ${tag}. If v${version} was cut and merged, finish it: re-run the failed jobs of the Cut release run that published it.`,
+        `${tag} is not in ${branch}. If this is the next version, merge the merge-up pull request first. If this is a patch, make ${branch} again from the tag.`,
       );
+    } else if (`v${currentVersion(root)}` !== tag) {
+      found.push(`${branch} is at ${currentVersion(root)} but the last tag is ${tag}. Only Cut release changes the version.`);
     }
   }
   return found;
+}
+
+/** Why `version`, worked out from the commits, cannot be released from `branch`. */
+export function versionProblems(branch, version) {
+  const line = branch.match(/^release\/(\d+\.\d+)$/)?.[1];
+  if (!line || version.startsWith(`${line}.`)) return [];
+  return [`The commits make this ${version}, which does not belong to ${branch}. See "The version does not match the branch" in docs/releasing.md.`];
 }
 
 /**
