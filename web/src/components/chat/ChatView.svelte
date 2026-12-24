@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
   import Select from '../ui/Select.svelte';
+  import { trapFocus } from '../../lib/ui/focusTrap';
   import { onMount, tick } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http } from '../../lib/api/http';
@@ -621,7 +622,7 @@
   {/if}
 
   {#if conflict}
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="conflict-title">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="conflict-title" {@attach trapFocus()}>
       <div class="dialog">
         <h2 id="conflict-title">{t('chat.conflict.title')}</h2>
         <p class="muted">{t('chat.conflict.body')}</p>
