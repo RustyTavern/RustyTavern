@@ -87,20 +87,19 @@ git("push", "-q", "origin", `${sha}:refs/heads/${head}`);
 // the release after this one.
 const title = `chore(release): ${version}`;
 const body = [
-  `Releases ${tag} from \`${branch}\`. It merges by itself once every platform is built and tested, and the tag follows.`,
-  "Merge with a merge commit, never squash: the tag goes on this branch's own commit. Do not push to this branch; a new commit would not be the one that was built.",
+  `Releases ${tag} from \`${branch}\`. A draft until the owner runs Cut release in \`publish\` mode with run ID ${env.GITHUB_RUN_ID}, which merges it and then tags it.`,
+  "Do not merge it by hand or squash it: the tag goes on this branch's own commit. Do not push to this branch; a new commit would not be the one that was built.",
   branch === "main" ? "" : "Add a `Closes #n` line for each issue in this release before it merges.",
 ].filter(Boolean).join("\n\n");
-let pr = "";
 // A pull request opened with GITHUB_TOKEN gets no CI run, so it takes the release app's token.
 if (env.RELEASE_TOKEN) {
-  pr = run("gh", ["pr", "create", "--base", "main", "--head", head, "--title", title, "--body", body], {
+  const pr = run("gh", ["pr", "create", "--draft", "--base", "main", "--head", head, "--title", title, "--body", body], {
     GH_TOKEN: env.RELEASE_TOKEN,
   });
-  summary(`Pull request: ${pr}`);
+  summary(`Draft pull request: ${pr}`);
 } else {
   summary(
-    `Open the pull request, titled \`${title}\`: https://github.com/${env.GITHUB_REPOSITORY}/compare/main...${head}?expand=1\n\nMerge it (merge commit) once the builds pass.`,
+    `Open a draft pull request titled \`${title}\`: https://github.com/${env.GITHUB_REPOSITORY}/compare/main...${head}?expand=1`,
   );
 }
-output({ sha, tag, pr });
+output({ sha, tag });
