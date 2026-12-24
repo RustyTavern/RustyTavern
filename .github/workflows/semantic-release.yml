@@ -19,8 +19,12 @@ name: Cut release
 #   publish  that SHA is tagged, and the first run's files become the draft
 #            release and the image tags. Nothing is built again
 #
-# If a job fails or gets no runner, re-run the failed jobs of that run. Both
-# steps are in this file because the release app trusts only this workflow.
+# If a job fails or gets no runner, re-run the failed jobs of that run.
+#
+# Mode `merge-main` only merges main into a release branch, for a fix that went
+# straight to main. Mode `release` does the same first if the branch is behind.
+#
+# All of it is in this file because the release app trusts only this workflow.
 # See docs/releasing.md.
 
 on:
@@ -31,16 +35,21 @@ on:
         type: string
         default: main
       mode:
-        description: release builds, tests and stops; publish finishes that run; dry-run opens and publishes nothing
+        description: release builds, tests and stops; publish finishes that run; dry-run opens and publishes nothing; merge-main only merges main into the branch
         type: choice
-        options: [release, publish, dry-run, version-only]
+        options: [release, publish, dry-run, version-only, merge-main]
         default: release
       run_id:
         description: Only for publish, the ID of the run to publish
         type: string
         default: ""
+      pull_request:
+        description: Only for merge-main after a conflict, the number of the pull request that resolved it
+        type: string
+        default: ""
 
-# Dry runs never wait for a release or hold one up.
+# The other modes never wait for a release or hold one up. Two merges of main
+# at once are safe: the second push is refused.
 concurrency:
   group: cut-release-${{ (inputs.mode == 'release' || inputs.mode == 'publish') && 'release' || github.run_id }}
   cancel-in-progress: false
@@ -55,12 +64,16 @@ jobs:
     permissions:
       contents: write # the release/vX.Y.Z branch
       id-token: write # to get the release app's token without a stored key
+      # To see that a pull request that resolved a conflict is green.
+      checks: read
+      pull-requests: read
+      statuses: read
     outputs:
       sha: ${{ steps.cut.outputs.sha }}
       tag: ${{ steps.cut.outputs.tag }}
     steps:
       - name: Releases are cut from main's copy of this workflow
-        if: github.ref != 'refs/heads/main' && inputs.mode == 'release'
+        if: github.ref != 'refs/heads/main' && (inputs.mode == 'release' || inputs.mode == 'merge-main')
         run: |
           echo "::error::Run this workflow on main and name the branch to release in its branch field."
           exit 1
@@ -87,7 +100,8 @@ jobs:
           cache: npm
           cache-dependency-path: scripts/release/package-lock.json
       # No install scripts: this job can ask for the app's token.
-      - run: npm --prefix scripts/release ci --ignore-scripts
+      - if: inputs.mode != 'merge-main'
+        run: npm --prefix scripts/release ci --ignore-scripts
       # Optional: with it the pull request opens here and merges in `publish`.
       # The app has no private key; it trusts this workflow file on main.
       - name: Release app token
@@ -99,8 +113,24 @@ jobs:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           permission-contents: write
           permission-pull-requests: write
+      # A push with the app's token starts CI on the branch; one with the
+      # workflow's own token would not, and could not pass the branch's rules.
+      # Without the app, `release` goes on and refuses a branch that is behind.
+      - name: Merge main into the release branch
+        if: inputs.mode == 'merge-main' || (inputs.mode == 'release' && inputs.branch != 'main' && steps.app.outputs.token != '')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_URL: ${{ steps.app.outputs.token && format('https://x-access-token:{0}@github.com/{1}', steps.app.outputs.token, github.repository) }}
+          BRANCH: ${{ inputs.branch }}
+          PULL_REQUEST: ${{ inputs.mode == 'merge-main' && inputs.pull_request || '' }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: node scripts/release/merge-main.mjs "$RUNNER_TEMP/tree" "$BRANCH" "$PULL_REQUEST"
       - name: Version, changelog and pull request
         id: cut
+        if: inputs.mode != 'merge-main'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
