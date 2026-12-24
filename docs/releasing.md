@@ -3,8 +3,8 @@
 One run of the **Cut release** workflow makes a release from one commit: it is built and tested, merged, and only then tagged, and the files that were tested are the files that ship. Never bump versions or push tags yourself.
 
 1. **Choose the branch.**
-   - A planned release comes from its integration branch, `release/<version>`. Merge `main` into that branch first (a pull request, `scripts/sync-main`). The run refuses to start while `main` has anything the branch does not.
-   - A patch release comes from `main`.
+   - A planned release comes from its integration branch, `release/<version>`. Merge `main` into that branch first, with a merge commit: a squash leaves the branch behind. The run refuses to start while `main` has anything the branch does not.
+   - A patch comes from `release/X.Y` as well, cut again from `main` after the old branch is deleted: 0.4.1 comes from `release/0.4`. It takes fixes only, because a feature would raise the minor version. Only the newest released version gets patches.
 2. **Run it.** Actions, **Cut release**, Run workflow. Leave "Use workflow from" on `main` and put the branch to release in the *branch* field. The *mode* is one of:
    - `release`: the real thing.
    - `dry-run`: builds and tests everything on every platform and stops before the merge. No tag, no pull request, no image, no draft. If there is nothing to release yet it uses the next patch number.

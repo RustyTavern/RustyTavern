@@ -1,10 +1,15 @@
 version: 2
+# Work goes to the open release branch, never to main. This file takes effect
+# from main: change target-branch here whenever a new release/X.Y is cut.
+# Security updates ignore it and open against main; redo those on the release
+# branch.
 updates:
   - package-ecosystem: cargo
     commit-message:
       prefix: build
       include: scope
     directory: /
+    target-branch: release/0.5
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
@@ -17,6 +22,7 @@ updates:
       prefix: build
       include: scope
     directory: /web
+    target-branch: release/0.5
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
@@ -36,6 +42,7 @@ updates:
       prefix: ci
       include: scope
     directory: /
+    target-branch: release/0.5
     schedule:
       interval: monthly
     groups:
@@ -43,6 +50,7 @@ updates:
         patterns: ["*"]
   - package-ecosystem: npm
     directory: /scripts/release
+    target-branch: release/0.5
     commit-message:
       prefix: build
       include: scope
