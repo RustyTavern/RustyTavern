@@ -34,6 +34,7 @@ A closer review (section 2.1) found how it works: data stays in ST's file layout
 - **Round-trip JSON exactly.** Cards lost key order through serde (#263). We keep the original card JSON bytes and only write a new serialization when the user edits (SYS-13).
 - **Security for user-entered endpoints.** Any extension could reach `custom_url` and proxies (SSRF, #184). On a multi-user server this matters more: per-origin approval and an admin allowlist (SYS-15). Send `Referrer-Policy: no-referrer`, or hotlinked card images return 403 (#350).
 - **KoboldCpp keeps generating after the client disconnects**; cancel must call its abort endpoint (GEN-12).
+- **KoboldCpp can stream its previous reply, from any chat, as the new one** when the new one is slow to begin. It then holds the connection open instead of closing it. `rt-gen/src/kobold.rs` holds back a reply that arrives in one piece until the connection closes, and asks again if it does not (#767).
 - **Mobile WebViews**: apply the keyboard height once rather than per animation frame (iOS restyles the whole page on every resize), only width changes should trigger layout, avoid `modulepreload`, and Android WebView cannot return 3xx (so no 304s inside a native Android shell).
 - **Safe mode** after repeated failed starts, and settings snapshots you can restore (SYS-11).
 - **Fail loudly**: explicit error codes, and a tool call or request whose outcome is unknown is recorded as "may have run" and never retried automatically.
