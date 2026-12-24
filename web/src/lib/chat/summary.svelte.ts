@@ -77,6 +77,10 @@ export class SummaryState {
   loaded = $state(false);
   /** The job whose notice in the chat was dismissed. Here, so the notice stays gone when it is drawn again. */
   dismissed = $state(0);
+  /** The failed job the panel already showed. Kept on this device, so a reload does not mark it again. */
+  private seen = $state<number | null>(null);
+  /** Counts job changes, so an answer that was on its way meanwhile is not put over them. */
+  private jobChanges = 0;
   /** The panel is showing. */
   open = $state(false);
   /** A hand save that lost to another tab's, with what that tab saved. */
@@ -86,7 +90,27 @@ export class SummaryState {
   /** The draft edit in flight, which Accept waits for so it cannot bring the job back. */
   private editing: Promise<void> = Promise.resolve();
 
+  // The chat builds this before its own id is set, so nothing here may read it.
   constructor(private readonly chat: ChatState) {}
+
+  private get seenKey(): string {
+    return `rt.summary.seen.${this.chat.id}`;
+  }
+
+  /** What about the summary needs the user: a draft to review, or a failed update they have not looked at. */
+  get attention(): 'draft' | 'failed' | null {
+    const g = this.job;
+    if (!g || !ended(g)) return null;
+    if (g.draft === 'open') return 'draft';
+    return g.status === 'error' && g.id !== (this.seen ?? Number(globalThis.localStorage?.getItem(this.seenKey))) ? 'failed' : null;
+  }
+
+  /** The open panel shows why an update failed, so it needs no mark any more. */
+  private look(): void {
+    if (!this.open || this.attention !== 'failed' || !this.job) return;
+    this.seen = this.job.id;
+    globalThis.localStorage?.setItem(this.seenKey, String(this.seen));
+  }
 
   /** The covered messages are left out of requests. */
   get hides(): boolean {
@@ -118,6 +142,7 @@ export class SummaryState {
 
   async load(): Promise<void> {
     const before = this.summary?.rev;
+    const changes = this.jobChanges;
     try {
       const [s, d] = await Promise.all([
         http.get<Stored>(`/api/chats/${this.chat.id}/summary`),
@@ -126,7 +151,8 @@ export class SummaryState {
       // An event may have brought a newer one while this was on its way.
       if (this.summary?.rev === before) this.summary = s.summary;
       else if (s.summary) this.take(s.summary);
-      this.job = d.generation;
+      if (this.jobChanges === changes) this.job = d.generation;
+      this.look();
       this.loaded = true;
       if (this.open) await this.loadVersions();
     } catch {
@@ -145,6 +171,7 @@ export class SummaryState {
   async show(): Promise<void> {
     this.open = true;
     this.error = null;
+    this.look();
     await this.load();
     await this.loadVersions();
   }
@@ -164,11 +191,13 @@ export class SummaryState {
 
   applyJob(g: Generation): void {
     if (this.job && this.job.id === g.id && this.job.rev > g.rev) return;
+    this.jobChanges++;
     if (g.draft === 'accepted' || g.draft === 'discarded') {
       if (this.job?.id === g.id) this.job = null;
       return;
     }
     this.job = g;
+    this.look();
   }
 
   /** Text the running job just wrote. Pieces carry their offset; a gap means refetch. */
@@ -304,6 +333,7 @@ export class SummaryState {
     this.error = null;
     try {
       this.take(await http.post<StoredSummary>(`/api/chats/${this.chat.id}/summary/draft/accept`, body));
+      this.jobChanges++;
       this.job = null;
       await this.loadVersions();
       return true;
@@ -324,6 +354,7 @@ export class SummaryState {
     const body: DiscardSummaryDraft = { op_id: newOpId(), generation_id: g.id };
     try {
       await http.post(`/api/chats/${this.chat.id}/summary/draft/discard`, body);
+      this.jobChanges++;
       this.job = null;
     } catch (e) {
       this.fail(e);
