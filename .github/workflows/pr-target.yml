@@ -1,0 +1,39 @@
+name: Pull request target
+
+# The fmt job in ci.yml refuses a wrong pull request into main, but it does not
+# run when an open pull request is moved to main. This does. Adding "edited" to
+# ci.yml instead would cancel the run in progress on every title change, or
+# replace its failed jobs with skipped ones, which count as passed.
+on:
+  pull_request:
+    types: [edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  # No "if" on what was edited: a skipped run would hide an earlier failure.
+  pr-target:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # actions/checkout cannot fetch SHA-256 repositories yet
+      # (actions/checkout#1843), and this repository uses SHA-256.
+      - name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
+          git checkout -q FETCH_HEAD
+      - name: Only hotfix/ and release/v branches go to main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+        run: |
+          base=$(gh api "$PULL" --jq .base.ref)
+          head=$(gh api "$PULL" --jq .head.ref)
+          node scripts/pr-target.mjs "$base" "$head"
