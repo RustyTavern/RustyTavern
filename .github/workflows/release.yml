@@ -142,7 +142,10 @@ jobs:
             *.zip) /c/Windows/System32/tar.exe -xf "$ARCHIVE" -C unpacked ;;
             *) tar xzf "$ARCHIVE" -C unpacked ;;
           esac
-          mv unpacked/*/* unpacked/
+          # Into a fresh folder, so the emptied top folder is not left in it.
+          mv unpacked archive
+          mkdir unpacked
+          mv archive/*/* unpacked/
           # One program to open at the top; the window program is in lib.
           exe="${{ runner.os == 'Windows' && '.exe' || '' }}"
           ls -R unpacked
