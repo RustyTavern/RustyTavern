@@ -213,11 +213,8 @@ jobs:
           git checkout -q FETCH_HEAD
       # The dependency layer comes from the cache that runs on main save;
       # pull requests read it and never write, so they cannot fill the quota.
-      # A pull request and the merge queue build without LTO: the image is
-      # only smoke tested there, and the run on main after the merge still
-      # builds and smoke tests the release profile that ships. The two profiles compile
-      # dependencies differently, so each has its own cache; docker-pr-cache
-      # below fills the pull request one.
+      # Without LTO, because this image is only smoke tested: the one that
+      # ships is built once per release, by release.yml.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the server image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -226,47 +223,12 @@ jobs:
           load: true
           tags: rustytavern:ci
           build-args: |
-            RELEASE_LTO=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'thin' || 'off' }}
-            RELEASE_CODEGEN_UNITS=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '16' }}
-          cache-from: |
-            type=gha,scope=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'buildkit' || 'docker-pr' }}
-            type=gha
-          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'type=gha,mode=max' || '' }}
-      - name: Smoke test
-        run: |
-          docker volume create rt-ci
-          echo ci-password | docker run --rm -i -v rt-ci:/data rustytavern:ci user passwd default
-          docker run -d --name rt-ci -p 8800:8800 -v rt-ci:/data rustytavern:ci
-          for i in $(seq 1 30); do curl -fsS localhost:8800/api/health && exit 0; sleep 1; done
-          docker logs rt-ci; exit 1
-
-  # Keeps the dependency layer of the pull request image (no LTO) in the
-  # cache, so the docker job on pull requests starts from it.
-  docker-pr-cache:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    steps:
-      # actions/checkout cannot fetch SHA-256 repositories yet
-      # (actions/checkout#1843), and this repository uses SHA-256.
-      - name: Checkout
-        shell: bash
-        env:
-          TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          REF: ${{ github.ref }}
-        run: |
-          git init -q --object-format=sha256 .
-          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
-          git checkout -q FETCH_HEAD
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          build-args: |
             RELEASE_LTO=off
             RELEASE_CODEGEN_UNITS=16
           cache-from: type=gha,scope=docker-pr
-          cache-to: type=gha,scope=docker-pr,mode=max
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'type=gha,scope=docker-pr,mode=max' || '' }}
+      - name: Smoke test
+        run: scripts/smoke-image rustytavern:ci
 
   # End-to-end tests (e2e/): the real server on scratch data, driven by a
   # headless browser, with a fake model server. Not a required check yet;

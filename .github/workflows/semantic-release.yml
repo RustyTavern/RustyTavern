@@ -1,20 +1,33 @@
 name: Cut release
 
-# Run by hand. semantic-release picks the next version from the commits since
-# the last tag, tags a version bump on top of main, starts the Release
-# workflow on that tag and hands the bump back to main as a pull request.
-# See docs/releasing.md.
+# Run by hand, always on main. One run makes one release, from one commit:
+#
+#   cut      semantic-release picks the version of `branch` from its commits;
+#            the version bump is committed on top of it
+#   build    that commit is built and tested on every platform (release.yml)
+#   merge    its pull request merges into main, which keeps the commit's SHA
+#   publish  that SHA is tagged, and the files from `build` become the draft
+#            release and the image tags
+#
+# Nothing is tagged before everything has passed. If a job fails or gets no
+# runner, re-run the failed jobs of this run. See docs/releasing.md.
 
 on:
   workflow_dispatch:
     inputs:
-      dry_run:
-        description: Only print the next version and its notes
-        type: boolean
-        default: false
+      branch:
+        description: Branch to release, main or release/<version>
+        type: string
+        default: main
+      mode:
+        description: A dry run builds and tests everything and publishes nothing
+        type: choice
+        options: [release, dry-run, version-only]
+        default: release
 
+# Dry runs never wait for a release or hold one up.
 concurrency:
-  group: cut-release
+  group: cut-release-${{ inputs.mode == 'release' && 'release' || github.run_id }}
   cancel-in-progress: false
 
 permissions:
@@ -24,28 +37,35 @@ jobs:
   cut:
     runs-on: ubuntu-latest
     permissions:
-      contents: write # the tag and the release/vX.Y.Z branch
-      actions: write # to start release.yml
+      contents: write # the release/vX.Y.Z branch
       id-token: write # to get the release app's token without a stored key
+    outputs:
+      sha: ${{ steps.cut.outputs.sha }}
+      tag: ${{ steps.cut.outputs.tag }}
+      pr: ${{ steps.cut.outputs.pr }}
     steps:
-      - name: Releases come from main
-        if: github.ref != 'refs/heads/main'
+      - name: Releases are cut from main's copy of this workflow
+        if: github.ref != 'refs/heads/main' && inputs.mode == 'release'
         run: |
-          echo "::error::Run this workflow on main."
+          echo "::error::Run this workflow on main and name the branch to release in its branch field."
           exit 1
       # actions/checkout cannot fetch SHA-256 repositories yet
       # (actions/checkout#1843), and this repository uses SHA-256.
       # The whole history and the tags are needed to find the last release.
+      # The branch gets a folder of its own, so the release tools that run
+      # with the app's token are always this workflow's own version.
       - name: Checkout
         shell: bash
         env:
           TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          BRANCH: ${{ inputs.branch }}
         run: |
           git init -q --object-format=sha256 .
           git remote add origin "https://x-access-token:${TOKEN}@github.com/${REPO}"
-          git fetch -q --tags origin main
-          git checkout -q -B main FETCH_HEAD
+          git fetch -q --tags origin "+refs/heads/*:refs/remotes/origin/*" "$GITHUB_SHA"
+          git checkout -q --detach "$GITHUB_SHA"
+          git worktree add -q -B "$BRANCH" "$RUNNER_TEMP/tree" "refs/remotes/origin/$BRANCH"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
@@ -57,24 +77,188 @@ jobs:
       # The app has no private key; it trusts this workflow file on main.
       - name: Release app token
         id: app
-        # A dry run asks too, so the setup can be checked without releasing.
-        if: vars.RELEASE_APP_CLIENT_ID != ''
+        # A dry run on main asks too, so the setup can be checked without releasing.
+        if: vars.RELEASE_APP_CLIENT_ID != '' && github.ref == 'refs/heads/main'
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           permission-contents: write
           permission-pull-requests: write
-      - name: semantic-release
+      - name: Version, changelog and pull request
+        id: cut
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
           RELEASE_TOKEN: ${{ steps.app.outputs.token }}
-          DRY_RUN: ${{ inputs.dry_run }}
+          BRANCH: ${{ inputs.branch }}
+          MODE: ${{ inputs.mode }}
           GIT_AUTHOR_NAME: github-actions[bot]
           GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
           GIT_COMMITTER_NAME: github-actions[bot]
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: node scripts/release/cut.mjs "$RUNNER_TEMP/tree" "$BRANCH" "$MODE"
+
+  build:
+    needs: cut
+    if: needs.cut.outputs.sha != ''
+    permissions:
+      contents: read
+      packages: write # the image, by digest
+    uses: ./.github/workflows/release.yml
+    with:
+      sha: ${{ needs.cut.outputs.sha }}
+      tag: ${{ needs.cut.outputs.tag }}
+      push: ${{ inputs.mode == 'release' }}
+
+  merge:
+    needs: [cut, build]
+    if: inputs.mode == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # the release app's token
+    steps:
+      - name: Release app token
+        id: app
+        if: needs.cut.outputs.pr != ''
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Merge the release pull request
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SHA: ${{ needs.cut.outputs.sha }}
+          PR: ${{ needs.cut.outputs.pr }}
+          TAG: ${{ needs.cut.outputs.tag }}
         run: |
-          args=(--extends ./scripts/release/config.mjs)
-          [[ "$DRY_RUN" == true ]] && args+=(--dry-run)
-          scripts/release/node_modules/.bin/semantic-release "${args[@]}"
+          if [[ -z "$PR" ]]; then
+            echo "::notice::Merge release/$TAG into main now, with a merge commit. The next job waits for it."
+            exit 0
+          fi
+          head="$(gh pr view "$PR" --json headRefOid --jq .headRefOid)"
+          [[ "$head" == "$SHA" ]] || { echo "::error::$PR is now at $head, but $SHA was built. Run Cut release again."; exit 1; }
+          gh pr merge "$PR" --auto --merge
+
+  # Runs in a dry run too, and stops before the first step that writes.
+  publish:
+    needs: [cut, build, merge]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.merge.result == 'success' || inputs.mode == 'dry-run') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: write # the tag and the draft release
+      packages: write # the image tags
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SHA: ${{ needs.cut.outputs.sha }}
+      TAG: ${{ needs.cut.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: rustytavern-*
+          merge-multiple: true
+      - name: Check the archives
+        working-directory: dist
+        run: |
+          sha256sum -c ./*.sha256
+          for target in x86_64-pc-windows-msvc.zip {aarch64,x86_64}-apple-darwin.tar.gz {x86_64,aarch64}-unknown-linux-gnu.tar.gz; do
+            [[ -f "rustytavern-$TAG-$target" ]] || { echo "::error::No archive for $target"; exit 1; }
+          done
+          {
+            echo "## $TAG is commit $SHA"
+            echo '```'
+            cat ./*.sha256
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Dry run ends here
+        if: inputs.mode != 'release'
+        run: echo "Dry run. A release would now tag this commit, point the image tags at the built images and draft the release with these files." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.mode == 'release'
+        with:
+          path: /tmp/digests
+          pattern: digests-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: inputs.mode == 'release'
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: inputs.mode == 'release'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Wait until the commit is on main
+        if: inputs.mode == 'release'
+        env:
+          PR: ${{ needs.cut.outputs.pr }}
+        run: |
+          for _ in $(seq 240); do
+            case "$(gh api "repos/$GH_REPO/compare/$SHA...main" --jq .status || true)" in
+              ahead|identical) exit 0 ;;
+            esac
+            if [[ -n "$PR" && "$(gh pr view "$PR" --json state --jq .state || true)" == CLOSED ]]; then
+              echo "::error::$PR was closed without merging. Nothing was tagged."
+              exit 1
+            fi
+            sleep 30
+          done
+          echo "::error::$SHA is not on main after two hours. Nothing was tagged. Merge the release pull request with a merge commit, then re-run the failed jobs."
+          exit 1
+      # Each step below can run again after a failure halfway.
+      - name: Tag
+        if: inputs.mode == 'release'
+        run: |
+          at="$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")"
+          if [[ -z "$at" ]]; then
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" --silent
+          elif [[ "$at" != "$SHA" ]]; then
+            echo "::error::$TAG already exists at $at"
+            exit 1
+          fi
+      - name: Point the image tags at the built images
+        if: inputs.mode == 'release'
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          refs=()
+          for d in /tmp/digests/*; do refs+=("${image}@sha256:$(basename "$d")"); done
+          [[ "${#refs[@]}" == 2 ]] || { echo "::error::Expected two images, found ${#refs[@]}"; exit 1; }
+          docker buildx imagetools create -t "${image}:$TAG" -t "${image}:latest" "${refs[@]}"
+      - name: Draft release
+        if: inputs.mode == 'release'
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --draft --verify-tag \
+              --title "RustyTavern $TAG" \
+              --notes "Draft: review the notes and test each platform before publishing."
+          fi
+
+  # Last, so a Docker Hub failure does not hold the draft.
+  dockerhub:
+    needs: [cut, publish]
+    if: ${{ !cancelled() && inputs.mode == 'release' && needs.publish.result == 'success' }}
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    uses: ./.github/workflows/dockerhub.yml
+    with:
+      tag: ${{ needs.cut.outputs.tag }}
+    secrets: inherit
+
+  cleanup:
+    needs: [cut, publish]
+    if: always() && inputs.mode == 'dry-run'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Delete the dry run's commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/dry-run/$GITHUB_RUN_ID" || true

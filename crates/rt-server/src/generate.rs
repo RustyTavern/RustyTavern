@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 
 use crate::AppState;
 use crate::auth::CurrentUser;
-use crate::chats::op;
+use crate::chats::{op, queue_op};
 use crate::error::{ApiError, ApiResult};
 use rt_engine::prompt::LeftOut;
 use rt_engine::request::{pick_speaker, snapshot};
@@ -360,7 +360,7 @@ pub async fn generate(
         None
     };
     let uid = user.id;
-    let result = op(
+    queue_op(
         &state,
         uid,
         &headers,
@@ -405,9 +405,7 @@ pub async fn generate(
             Ok((g, Some(rev)))
         },
     )
-    .await;
-    state.engine.wake();
-    result
+    .await
 }
 
 /// Queues a text job (#566) for the route of the feature or extension that
@@ -421,7 +419,7 @@ pub async fn queue_text(
     owner: String,
     job: rt_engine::text::TextJob,
 ) -> ApiResult<Json<Value>> {
-    let result = op(
+    queue_op(
         state,
         uid,
         headers,
@@ -433,9 +431,7 @@ pub async fn queue_text(
             Ok((g, Some(rev)))
         },
     )
-    .await;
-    state.engine.wake();
-    result
+    .await
 }
 
 /// `GET /api/generations`: the queue, in run order.
