@@ -30,6 +30,7 @@
   import PromptInspector from './PromptInspector.svelte';
   import QuickReplyBar from './QuickReplyBar.svelte';
   import QuickReplyEditor from './QuickReplyEditor.svelte';
+  import SummaryNotice from './SummaryNotice.svelte';
   import TypingIndicator from './TypingIndicator.svelte';
   import IconButton from '../ui/IconButton.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
@@ -558,6 +559,7 @@
     </div>
   {:else if editingId === null}
     <div class="composer-wrap">
+      <SummaryNotice {chat} />
       {#if chat.genError}
         <div class="gen-error error" role="alert">
           {chat.genError}

@@ -11,7 +11,8 @@
 //! asked for it. The job reads the summary so far and the messages after
 //! it, and leaves a draft the user edits, accepts or discards. Settings:
 //! `summary_prompt` (the instructions), `summary_connection` (a connection
-//! id to use instead of the chat's) and `summary_max_tokens`.
+//! id to use instead of the chat's), `summary_max_tokens` and
+//! `summary_keep_recent` (how many of the newest messages to leave out).
 //!
 //! A catch-up (MEM-05) covers a chat too long for one request: the first
 //! job takes as many messages as fit, and each job that finishes with
@@ -31,7 +32,7 @@ use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::chats::{op, queue_op};
 use crate::error::ApiResult;
-use rt_engine::summary::{CatchUpStart, queue_job};
+use rt_engine::summary::{CatchUpStart, leave_out_recent, queue_job};
 
 /// This area's routes, for signed-in users.
 pub fn routes() -> axum::Router<AppState> {
@@ -208,7 +209,8 @@ pub struct GenerateBody {
     /// one is a conflict, so a job never starts from text the user has not
     /// seen.
     pub base_rev: i64,
-    /// The last message to cover; the newest message by default.
+    /// The last message to cover; by default the newest one that
+    /// `summary_keep_recent` does not leave out.
     pub to_message_id: Option<i64>,
     /// Keep going in chunks until every message up to the target is
     /// covered, instead of stopping at what fits in one request.
@@ -233,7 +235,7 @@ pub async fn generate(
         b.op_id,
         format!("chat/{chat_id}/summary/generate"),
         move |tx| {
-            let pending = memory::pending(tx, uid, chat_id, b.to_message_id)?;
+            let mut pending = memory::pending(tx, uid, chat_id, b.to_message_id)?;
             rt_store::sync::check_rev(
                 &format!("The summary of chat {chat_id}"),
                 b.base_rev,
@@ -245,6 +247,10 @@ pub async fn generate(
                         .and_then(|s| serde_json::to_value(s).ok())
                 },
             )?;
+            // A message the user picked is covered whatever the settings say.
+            if b.to_message_id.is_none() {
+                leave_out_recent(tx, uid, chat_id, &mut pending)?;
+            }
             if pending.messages.is_empty() {
                 return Err(rt_store::StoreError::Invalid(
                     "there is nothing new to summarize: every message up to this one is covered or hidden"
