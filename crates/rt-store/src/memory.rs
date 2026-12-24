@@ -503,6 +503,21 @@ pub struct Pending {
     pub messages: Vec<crate::generations::HistoryTurn>,
 }
 
+impl Pending {
+    /// Leaves the newest `keep` messages out, so the model still gets them
+    /// in full (#815). `messages` ends up empty when no others are new.
+    pub fn leave_out_newest(&mut self, keep: usize) {
+        if keep == 0 {
+            return;
+        }
+        self.messages
+            .truncate(self.messages.len().saturating_sub(keep));
+        if let Some(last) = self.messages.last() {
+            self.to = last.id;
+        }
+    }
+}
+
 /// The messages a summary job for chat `chat_id` would read. `to` must be a
 /// live message of the chat; the newest message by default.
 pub fn pending(conn: &Connection, user_id: i64, chat_id: i64, to: Option<i64>) -> Result<Pending> {
