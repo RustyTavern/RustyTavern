@@ -232,26 +232,6 @@ pub struct Typing {
     pub active: bool,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn chat_event_payload_matches_server_shape() {
-        let p: ChatEventPayload = serde_json::from_value(json!({
-            "op": "messages_deleted", "ids": [3, 4], "chat_id": 9, "head": 2
-        }))
-        .unwrap();
-        assert_eq!(p.chat_id, 9);
-        assert_eq!(p.change, ChatChange::MessagesDeleted { ids: vec![3, 4] });
-        let p: ChatEventPayload =
-            serde_json::from_value(json!({ "op": "head_moved", "chat_id": 1, "head": null }))
-                .unwrap();
-        assert_eq!(p.change, ChatChange::HeadMoved);
-    }
-}
-
 /// An import inbox item (LIB-10).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct InboxItem {
@@ -288,4 +268,24 @@ pub struct InboxToken {
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
     crate::typescript::decls![cfg; InboxItem, InboxList, InboxToken, BackendKind, BackendService, Caps, Connection, LockSource, NamedRef, ConnectionChoice, PresetChoice, ChatConnection, ProbeConnection, Probed, CreateConnection, UpdateConnection, Typing]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn chat_event_payload_matches_server_shape() {
+        let p: ChatEventPayload = serde_json::from_value(json!({
+            "op": "messages_deleted", "ids": [3, 4], "chat_id": 9, "head": 2
+        }))
+        .unwrap();
+        assert_eq!(p.chat_id, 9);
+        assert_eq!(p.change, ChatChange::MessagesDeleted { ids: vec![3, 4] });
+        let p: ChatEventPayload =
+            serde_json::from_value(json!({ "op": "head_moved", "chat_id": 1, "head": null }))
+                .unwrap();
+        assert_eq!(p.change, ChatChange::HeadMoved);
+    }
 }
