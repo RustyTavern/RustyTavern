@@ -88,7 +88,7 @@ Someone who can change the workflow on `main`, or who is signed in to GitHub as 
 
 It creates the tag, publishes the release and opens the merge-up pull requests. The workflow's own token cannot do that: a pull request it opens gets no CI run, and only the app may create `v*` tags. No key or token is stored: the app trusts two workflow files on `main` ([OIDC workload federation](https://github.blog/changelog/2026-12-18-github-apps-now-trust-actions-workflows-as-credentials/), in public preview).
 
-1. Organization settings, Developer settings, GitHub Apps, New GitHub App. Private ("Only on this account"), webhook off, repository permissions Contents, Pull requests and Issues, all read and write.
+1. Organization settings, Developer settings, GitHub Apps, New GitHub App. Private ("Only on this account"), webhook off, repository permissions Contents, Pull requests, Issues and Workflows, all read and write.
 2. Do not generate a private key. Install the app on `RustyTavern/RustyTavern` only.
 3. Add two workload federation policies to the app, both for the repository `RustyTavern/RustyTavern` and the branch `main`:
 
@@ -100,7 +100,7 @@ It creates the tag, publishes the release and opens the merge-up pull requests. 
    Running **Merge up** by hand needs a third, for `merge-up.yml` with `workflow_dispatch`.
 4. Save the app's Client ID as the Actions variable `RELEASE_APP_CLIENT_ID`.
 5. Run **Cut release** on `main` in `dry-run` mode and approve it. The *Release app token* step succeeds when the setup is right.
-6. Only if a merge up is refused over workflow files: give the app the repository permission Workflows, read and write, accept it on the installation, and add `permission-workflows: write` to the *Release app token* step in `merge-up.yml`, in that order. The step fails while it asks for a permission the app does not have.
+6. Changing the app's permissions later: change them on the app, then accept them on the installation, and only then ask for them in a workflow. The *Release app token* step fails while it asks for a permission the app does not have.
 
 ### Docker Hub (optional)
 

@@ -69,6 +69,9 @@ jobs:
           # Issues named by `Closes` in a pull request the app merges stayed
           # open (#770). This permission is the likely cause.
           permission-issues: write
+          # GitHub can refuse a push or a merge that changes workflow files
+          # without it.
+          permission-workflows: write
       - name: Merge up
         env:
           GH_TOKEN: ${{ github.token }}
