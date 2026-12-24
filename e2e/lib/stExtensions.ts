@@ -28,7 +28,7 @@ function pinned(): string[] {
 
 /** GitHub sometimes answers 5xx or drops the connection, so a failed download is tried again. */
 async function download(path: string): Promise<Buffer> {
-  const tries = 4;
+  const tries = 6;
   for (let n = 1; ; n++) {
     try {
       const res = await fetch(`${GITHUB}${path}`, { signal: AbortSignal.timeout(20_000) });
@@ -38,7 +38,9 @@ async function download(path: string): Promise<Buffer> {
       throw new Error(`${path}: ${res.status}`);
     } catch (e) {
       if (n >= tries || (e as { final?: boolean }).final) throw e;
-      await new Promise((ok) => setTimeout(ok, 500 * 2 ** (n - 1)));
+      // Seen in CI output, so a failed run says why GitHub did not answer.
+      console.warn(`st-extensions mirror: try ${n} of ${tries} failed for ${path}: ${e}`);
+      await new Promise((ok) => setTimeout(ok, 1000 * 2 ** (n - 1)));
     }
   }
 }
