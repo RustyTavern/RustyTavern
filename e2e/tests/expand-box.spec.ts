@@ -70,7 +70,7 @@ test('the corner button clears the scrollbar of a card text box', { tag: '@phone
   await expect(box).toBeVisible();
   const button = page.getByRole('button', { name: 'Open Description full screen' });
   // The box scrolls, so a classic scrollbar (if the browser draws one) sits at its right edge.
-  const bar = await box.evaluate((el) => el.offsetWidth - el.clientWidth);
+  const bar = await box.evaluate((el) => (el as HTMLElement).offsetWidth - el.clientWidth);
   const b = (await box.boundingBox())!;
   const r = (await button.boundingBox())!;
   expect(r.x + r.width).toBeLessThanOrEqual(b.x + b.width - bar + 0.5);
