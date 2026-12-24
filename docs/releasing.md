@@ -1,26 +1,38 @@
 # Releasing
 
-One run of the **Cut release** workflow makes a release from one commit: it is built and tested, merged, and only then tagged, and the files that were tested are the files that ship. Never bump versions or push tags yourself.
+A release takes two runs of the **Cut release** workflow. The first builds and tests one commit and stops. The second, started when the owner says so, merges it, tags it, and ships the files that were tested. Nothing is built twice. Never bump versions or push tags yourself.
 
 1. **Choose the branch.**
    - A planned release comes from its integration branch, `release/<version>`. Merge `main` into that branch first, with a merge commit: a squash leaves the branch behind. The run refuses to start while `main` has anything the branch does not.
    - A patch comes from `release/X.Y` as well, cut again from `main` after the old branch is deleted: 0.4.1 comes from `release/0.4`. It takes fixes only, because a feature would raise the minor version. Only the newest released version gets patches.
-2. **Run it.** Actions, **Cut release**, Run workflow. Leave "Use workflow from" on `main` and put the branch to release in the *branch* field. The *mode* is one of:
-   - `release`: the real thing.
-   - `dry-run`: builds and tests everything on every platform and stops before the merge. No tag, no pull request, no image, no draft. If there is nothing to release yet it uses the next patch number.
-   - `version-only`: prints the next version and its notes, and stops.
-3. **Planned release: list the issues it closes.** The run opens the pull request to `main`, titled `chore(release): X.Y.Z`. Add its `Closes #n` lines while the builds run. This is the release's pull request to `main`; do not open another one.
-4. **Check each platform by hand** (the desktop checklist below), then publish the draft.
-5. **Planned release:** delete `release/<version>` once nothing else targets it.
+2. **Build it.** Actions, **Cut release**, Run workflow. Leave "Use workflow from" on `main`, put the branch to release in the *branch* field and choose the mode `release`. It opens a draft pull request to `main`, titled `chore(release): X.Y.Z`. This is the release's pull request to `main`; do not open another one.
+3. **Planned release: list the issues it closes.** Add their `Closes #n` lines to the draft pull request.
+4. **The run stops** when every platform is built and tested. Its summary has its run ID. The files wait for up to 90 days.
+5. **Publish it.** Run **Cut release** on `main` again, with the mode `publish` and that ID in the *run_id* field. The *branch* field is ignored. After its checks the run waits: open it, choose **Review deployments**, tick `release` and approve. It then marks the pull request ready, merges it, tags the tested commit and drafts the release.
+6. **Check each platform by hand** (the desktop checklist below), then publish the draft.
+7. **Planned release:** delete `release/<version>` once nothing else targets it.
 
-What the run does:
+Two more modes change nothing that lasts:
+
+- `dry-run`: the first run without the pull request and without keeping the image. If there is nothing to release yet it uses the next patch number. `publish` accepts its run ID too: it makes the checks, waits for the approval and stops before the merge.
+- `version-only`: prints the next version and its notes.
+
+The first run:
 
 | Job | |
 |---|---|
-| `cut` | [semantic-release](https://semantic-release.org/) reads the commits since the last tag: `feat` or a breaking change bumps the minor (before 1.0), `fix`, `perf` and `revert` the patch. The version (`Cargo.toml`, the Servo crate, `web`, `e2e`, the lock files) and `CHANGELOG.md` are committed on top of the branch and pushed as `release/vX.Y.Z`. Anything written under `Unreleased` goes first in the new section, followed by one line per merged pull request and per breaking change. |
+| `cut` | [semantic-release](https://semantic-release.org/) reads the commits since the last tag: `feat` or a breaking change bumps the minor (before 1.0), `fix`, `perf` and `revert` the patch. The version (`Cargo.toml`, the Servo crate, `web`, `e2e`, the lock files) and `CHANGELOG.md` are committed on top of the branch and pushed as `release/vX.Y.Z`, and the draft pull request opens. Anything written under `Unreleased` goes first in the new section, followed by one line per merged pull request and per breaking change. |
 | `build` | `.github/workflows/release.yml` on that commit: `cargo test` on Linux, Windows and macOS, the five archives, the image for amd64 and arm64. Each archive is unpacked and started, and a browser uses the app in it. The whole end-to-end suite runs against the x86_64 Linux archive. |
-| `merge` | Merges the pull request into `main` through the merge queue. A merge commit keeps the tested commit and its SHA in `main`'s history. |
-| `publish` | Tags that SHA, points `ghcr.io/rustytavern/rustytavern` `:vX.Y.Z` and `:latest` at the images from `build`, and creates a **draft** GitHub release with the archives from `build` and their SHA-256 files. |
+| `ready` | Checks that all five archives are there and intact, and notes the commit and version for the second run. |
+
+The second run:
+
+| Job | |
+|---|---|
+| `verify` | Reads the first run and stops unless every job in it ran and passed. A skipped job does not count. The files must still be there, and the pull request must still point at the tested commit. The list of jobs is in `scripts/release/check-run.mjs`. |
+| `approve` | Waits up to 30 days for the reviewer of the `release` environment. Rejecting it ends the run with nothing changed. Another release cannot run while it waits. |
+| `merge` | Merges the pull request into `main`. A merge commit keeps the tested commit and its SHA in `main`'s history. |
+| `publish` | Tags that SHA, points `ghcr.io/rustytavern/rustytavern` `:vX.Y.Z` and `:latest` at the images from the first run, and creates a **draft** GitHub release with its archives and their SHA-256 files. |
 | `dockerhub` | Copies the image to `rustytavern/rustytavern` on Docker Hub, once that is set up. |
 
 | Archive | Built on |
@@ -35,21 +47,32 @@ Each archive holds `rustytavern`, the `rustytavern-servo` window program, the li
 
 ### When something fails
 
-- **A job got no runner, or a download failed:** re-run the failed jobs of the same run. What already passed is kept, and the commit stays the same. The run on `main` after the merge does not matter to the release.
+- **A job in the first run got no runner, or a download failed:** re-run the failed jobs of the same run, once the whole run has ended. What already passed is kept, and the commit and the run ID stay the same. The run on `main` after the merge does not matter to the release.
 - **The code is broken on a platform:** nothing was merged or tagged. Fix it on the branch that was released and run **Cut release** again. It closes the old pull request and opens a new one.
-- **`publish` failed after the merge:** re-run the failed jobs. Do not cut again; it refuses while a merged version has no tag. Tags cannot be moved or deleted.
+- **`verify` refuses:** it names each job that did not pass, or says that the pull request moved. Nothing was changed.
+- **The second run failed after the merge:** re-run its failed jobs. Do not cut again; it refuses while a merged version has no tag. Tags cannot be moved or deleted.
 
-Never squash or rebase the release pull request, and never push to `release/vX.Y.Z`: either makes a commit nobody tested, and the run stops without a tag.
+Never squash or rebase the release pull request, never merge it by hand, and never push to `release/vX.Y.Z`: a new commit is one nobody tested, and the second run stops without a tag.
 
-Build artifacts are kept for 90 days, so a run has to be finished within that time. **Release** run by hand on a branch builds and tests that branch without a version.
+**Release** run by hand on a branch builds and tests that branch without a version.
 
 Nothing is published to npm, so `overrides` in `scripts/release/package.json` swaps semantic-release's npm plugin for a small package it already uses. That keeps the whole npm CLI, and its security alerts, out of the release job. Remove the override if the project ever publishes to npm.
 
 Major updates of the release tools are done by hand: semantic-release 26 needs Node 26.13. After any update, run **Cut release** in `version-only` mode.
 
+### Approval (required)
+
+`verify` refuses to go on until this is set up, because GitHub creates a missing environment without a reviewer.
+
+1. Repository settings, Environments, New environment, named `release`.
+2. Tick **Required reviewers** and add the owner. Leave **Prevent self-review** off: the owner starts the run too, and could not approve it.
+3. Untick **Allow administrators to bypass configured protection rules**. Save protection rules.
+
+It stops this workflow only. Someone who can change the workflow on `main`, or who is signed in to GitHub as the reviewer, can get past it.
+
 ### Release app (optional)
 
-Lets the release pull request open and merge itself. Without it the run summary links to the pull request to open, and `publish` waits two hours for it to be merged. A pull request opened with the workflow's own token gets no CI run. No key or token is stored: the app trusts this one workflow ([OIDC workload federation](https://github.blog/changelog/2026-12-18-github-apps-now-trust-actions-workflows-as-credentials/), in public preview).
+Lets the first run open the release pull request and the second run merge it. Without it, open the draft yourself from the link in the first run's summary. In the second run, mark it ready and merge it when the run asks; `publish` waits two hours for that. A pull request opened with the workflow's own token gets no CI run. No key or token is stored: the app trusts this one workflow ([OIDC workload federation](https://github.blog/changelog/2026-12-18-github-apps-now-trust-actions-workflows-as-credentials/), in public preview).
 
 1. Organization settings, Developer settings, GitHub Apps, New GitHub App. Private ("Only on this account"), webhook off, repository permissions Contents and Pull requests read and write.
 2. Do not generate a private key. Install the app on `RustyTavern/RustyTavern` only.

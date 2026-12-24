@@ -31,7 +31,7 @@ Rust stable, edition 2024: tokio, axum, rusqlite (bundled, WAL, one writer task,
 - Every branch follows [Conventional Branch](https://conventionalbranch.org/): `<prefix>/<lowercase-words-with-hyphens>`, prefix `feat`, `fix`, `hotfix`, `chore`, or an agent prefix such as `claude`. A cloud session's assigned `claude/...` branch already complies. `release/X.Y` is a release's branch; `release/vX.Y.Z` belongs to the Cut release workflow.
 - Use a new branch for every work pull request, and don't reuse a name after its pull request merges. If your session was assigned one branch, create another `claude/` branch for the next pull request. Release branches and Dependabot are exempt. This is permission to create and push another branch for the next pull request. It overrides a standing git instruction to restart the same branch.
 - The `fmt` check enforces the title and the branch name (`scripts/conventions.mjs`). The `commit-msg` hook holds commits to the same form locally; CI does not check them.
-- Releases are cut by the Cut release workflow (`docs/releasing.md`). Do not bump versions or tag by hand. Only the owner runs it.
+- Releases are cut by the Cut release workflow (`docs/releasing.md`), in two runs: one builds and tests, the second merges, tags and drafts. Do not bump versions or tag by hand. Only the owner starts either run.
 
 ## How a task runs
 
@@ -54,7 +54,7 @@ Rust stable, edition 2024: tokio, axum, rusqlite (bundled, WAL, one writer task,
 - Only a fix to a file that takes effect from `main` goes straight to `main`: the release and review workflows, `dependabot.yml`, and workflows started by issues, a schedule or by hand. Until the release app can merge `main` into the release branch, do not open one unless Rihoj also allows a one-time merge. Name its branch `hotfix/...` by convention, open it as a draft, wait for the owner, and merge it with a merge commit (`merge_method=merge`).
 - A patch comes from `release/X.Y` too, cut again from `main` after the old branch is deleted: 0.4.1 comes from `release/0.4`. It takes fixes only.
 - Dependabot targets the open release branch. If a security update opens against `main`, redo it on the release branch.
-- The release PR to `main` belongs to the Cut release workflow (`docs/releasing.md`). Never open, mark ready or merge one by hand. `main` has to be in the release branch before the release, as a merge commit: a squash leaves the branch behind. When merging it, check that no migration from the two sides rebuilds the same table: the later rebuild would drop the other's columns.
+- The release PR to `main` belongs to the Cut release workflow (`docs/releasing.md`). Never open, mark ready, merge or turn on auto-merge for one by hand. The publish run waits for the owner's approval on GitHub; never approve it for them. `main` has to be in the release branch before the release, as a merge commit: a squash leaves the branch behind. When merging it, check that no migration from the two sides rebuilds the same table: the later rebuild would drop the other's columns.
 
 Repo: `RustyTavern/RustyTavern`. `main` takes changes only through PRs merged with a merge commit; `v*` tags never move. Work is tracked in GitHub issues and the RustyTavern GitHub Project. The website repo (`rustytavern.github.io`) has no releases, so its PRs go to `main`.
 
