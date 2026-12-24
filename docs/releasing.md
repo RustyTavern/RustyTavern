@@ -3,7 +3,7 @@
 A release takes two runs of the **Cut release** workflow. The first builds and tests one commit and stops. The second, started when the owner says so, merges it, tags it, and ships the files that were tested. Nothing is built twice. Never bump versions or push tags yourself.
 
 1. **Choose the branch.**
-   - A planned release comes from its integration branch, `release/<version>`. Merge `main` into that branch first (a pull request, `scripts/sync-main`). The run refuses to start while `main` has anything the branch does not.
+   - A planned release comes from its integration branch, `release/<version>`. If `main` has anything the branch does not, the run merges it in first (see [Merging main into a release branch](#merging-main-into-a-release-branch)).
    - A patch release comes from `main`.
 2. **Build it.** Actions, **Cut release**, Run workflow. Leave "Use workflow from" on `main`, put the branch to release in the *branch* field and choose the mode `release`. It opens a draft pull request to `main`, titled `chore(release): X.Y.Z`. This is the release's pull request to `main`; do not open another one.
 3. **Planned release: list the issues it closes.** Add their `Closes #n` lines to the draft pull request.
@@ -12,7 +12,7 @@ A release takes two runs of the **Cut release** workflow. The first builds and t
 6. **Check each platform by hand** (the desktop checklist below), then publish the draft.
 7. **Planned release:** delete `release/<version>` once nothing else targets it.
 
-Two more modes change nothing that lasts:
+Mode `merge-main` only merges `main` into a release branch. Two more modes change nothing that lasts:
 
 - `dry-run`: the first run without the pull request and without keeping the image. If there is nothing to release yet it uses the next patch number. `publish` accepts its run ID too: it makes the checks, waits for the approval and stops before the merge.
 - `version-only`: prints the next version and its notes.
@@ -44,6 +44,16 @@ The second run:
 | `aarch64-unknown-linux-gnu.tar.gz` | ubuntu-22.04-arm |
 
 Each archive holds `rustytavern`, the `rustytavern-servo` window program, the license and the docs.
+
+### Merging main into a release branch
+
+Do this after a fix went straight to `main`. The release app pushes a merge commit to the branch, because a squash merged pull request would leave the branch behind `main`.
+
+1. Run **Cut release** on `main` with the release branch in the *branch* field and the mode `merge-main`. The push starts CI on the branch.
+2. If it stops on a conflict, or because both sides added a migration, nothing was pushed. Make a branch from the release branch, run `scripts/sync-main` on it (it merges `main`), resolve what is left, and open a pull request into the release branch. **Leave auto-merge off**, and hold other merges into the branch until step 3 is done.
+3. When every check on it is green, run `merge-main` again with its number in the *pull_request* field. The app pushes that pull request's own commit, and GitHub then marks it merged. The run refuses if a check is missing or red, or if either branch moved since; merge the one that moved into the pull request and wait for its checks.
+
+Mode `release` does step 1 by itself when the branch is behind.
 
 ### When something fails
 
@@ -80,6 +90,11 @@ Lets the first run open the release pull request and the second run merge it. Wi
 3. Add a workload federation policy to the app: repository `RustyTavern/RustyTavern`, workflow `.github/workflows/semantic-release.yml`, branch `main`, event `workflow_dispatch`.
 4. Save the app's Client ID as the Actions variable `RELEASE_APP_CLIENT_ID`.
 5. Run **Cut release** on `main` in `version-only` mode. The *Release app token* step succeeds when the setup is right.
+
+To let it merge `main` into release branches, also:
+
+6. In the ruleset for `release/[0-9]*`, add the app to the bypass list with **Always allow**. "For pull requests only" is not enough: the app pushes.
+7. Only if a merge is refused over workflow files: give the app the repository permission Workflows, read and write, accept it on the installation, and add `permission-workflows: write` to the `cut` job's *Release app token* step, in that order. The step fails while it asks for a permission the app does not have.
 
 ### Docker Hub (optional)
 
