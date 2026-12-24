@@ -12,3 +12,5 @@ Add a line only when it applies:
 - **Base:** "Base branch release/0.3-steering." when the issue belongs to a release branch (`CLAUDE.md`).
 - **Sequencing:** "Start after PR #<n> merges" when another open PR touches the same area.
 - **Files to avoid:** paths another open PR is changing, to prevent conflicts.
+
+<!-- Throwaway line for the pr-target test. Not to be merged. -->
