@@ -12,7 +12,7 @@ use rt_store::chats::{AuthorKind, Part, PartKind};
 use rt_store::conversation::{self as conv, ChatSummary, ChatView, Edit, ListQuery, NewTurn};
 use rt_store::personas::{self, Patch, PersonaView};
 use rt_store::rusqlite::Transaction;
-use rt_store::{Durability, blobs, sync};
+use rt_store::{Durability, StoreError, blobs, sync};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -110,6 +110,27 @@ where
     ))
 }
 
+/// [`op`], for one that queues a generation job: the queue is woken once
+/// the job is stored, so it starts now and not at the queue's next check.
+pub(crate) async fn queue_op<T, F>(
+    state: &AppState,
+    user_id: i64,
+    headers: &HeaderMap,
+    op_id: String,
+    target: String,
+    apply: F,
+) -> ApiResult<Json<Value>>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(&Transaction<'_>) -> rt_store::Result<(T, Option<i64>)> + Send + 'static,
+{
+    let engine = state.engine.clone();
+    let done = finish_op(state, user_id, headers, op_id, target, apply, move || {
+        engine.wake()
+    });
+    Ok(Json(done.await?.value))
+}
+
 /// [`op`], for a caller that needs to know whether this was a retry.
 async fn op_outcome<T, F>(
     state: &AppState,
@@ -123,19 +144,42 @@ where
     T: Serialize + Send + 'static,
     F: FnOnce(&Transaction<'_>) -> rt_store::Result<(T, Option<i64>)> + Send + 'static,
 {
+    finish_op(state, user_id, headers, op_id, target, apply, || ()).await
+}
+
+/// Runs the write and what must follow it, then `after`. The server drops a
+/// request's future when its client goes away, but the write still commits,
+/// so all of it runs in a task of its own (#690).
+async fn finish_op<T, F>(
+    state: &AppState,
+    user_id: i64,
+    headers: &HeaderMap,
+    op_id: String,
+    target: String,
+    apply: F,
+    after: impl FnOnce() + Send + 'static,
+) -> ApiResult<sync::Outcome>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(&Transaction<'_>) -> rt_store::Result<(T, Option<i64>)> + Send + 'static,
+{
     let device = device(headers);
-    let outcome = state
-        .store
-        .write(Durability::Full, move |tx| {
-            sync::once(tx, user_id, &op_id, device.as_deref(), &target, || {
-                apply(tx)
+    let (store, events) = (state.store.clone(), state.events.clone());
+    let task = tokio::spawn(async move {
+        let outcome = store
+            .write(Durability::Full, move |tx| {
+                sync::once(tx, user_id, &op_id, device.as_deref(), &target, || {
+                    apply(tx)
+                })
             })
-        })
-        .await?;
-    if !outcome.replayed {
-        state.events.notify(user_id);
-    }
-    Ok(outcome)
+            .await;
+        if outcome.as_ref().is_ok_and(|o| !o.replayed) {
+            events.notify(user_id);
+        }
+        after();
+        outcome
+    });
+    Ok(task.await.map_err(|_| StoreError::WriterGone)??)
 }
 
 #[derive(Debug, Deserialize)]

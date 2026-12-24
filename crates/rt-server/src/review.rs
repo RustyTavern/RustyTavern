@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 
 use crate::AppState;
 use crate::auth::CurrentUser;
-use crate::chats::op;
+use crate::chats::{op, queue_op};
 use crate::error::ApiResult;
 
 /// This area's routes, for signed-in users.
@@ -60,7 +60,7 @@ pub async fn start(
     Json(b): Json<StartBody>,
 ) -> ApiResult<Json<Value>> {
     let uid = user.id;
-    let result = op(
+    queue_op(
         &state,
         uid,
         &headers,
@@ -83,9 +83,7 @@ pub async fn start(
             Ok((g, Some(rev)))
         },
     )
-    .await;
-    state.engine.wake();
-    result
+    .await
 }
 
 fn job(character_id: i64, fields: &Map<String, Value>) -> TextJob {

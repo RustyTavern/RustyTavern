@@ -1,21 +1,28 @@
 name: Release
 
-# Builds the desktop app (rustytavern + the rustytavern-servo window) for
-# Windows, macOS and Linux, and the server-only Docker image. A pushed tag
-# `v*`, or a run started on a `v*` tag (what the Cut release workflow does),
-# makes a draft GitHub release to review and publish by hand; a run on a
-# branch only uploads the archives as workflow artifacts.
+# Builds and tests everything a release ships, from one commit: the desktop
+# app (rustytavern + the rustytavern-servo window) for Windows, macOS and
+# Linux, and the server-only Docker image. It never tags or publishes. The
+# Cut release workflow calls it with the version commit and publishes these
+# same files once every job here has passed. Run by hand it builds a branch
+# and keeps the archives as workflow artifacts.
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_call:
+    inputs:
+      sha:
+        description: The commit to build
+        type: string
+        required: true
+      tag:
+        description: The version it will get, for example v0.4.0
+        type: string
+        required: true
+      push:
+        description: Keep the image on GHCR, by digest and without a tag
+        type: boolean
+        default: false
   workflow_dispatch:
-
-# One run per tag or branch; a second run waits instead of cancelling a build
-# that may be producing the release.
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
 
 # Least privilege: jobs that need more ask for it themselves.
 permissions:
@@ -23,8 +30,38 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  SHA: ${{ inputs.sha || github.sha }}
 
 jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      RUSTFLAGS: -D warnings
+    steps:
+      # actions/checkout cannot fetch SHA-256 repositories yet
+      # (actions/checkout#1843), and this repository uses SHA-256.
+      - name: Checkout
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "$SHA"
+          git checkout -q FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - name: Desktop window libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+      - run: cargo test --workspace --locked
+
   build:
     strategy:
       fail-fast: false
@@ -44,10 +81,9 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          REF: ${{ github.ref }}
         run: |
           git init -q --object-format=sha256 .
-          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
+          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "$SHA"
           git checkout -q FETCH_HEAD
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
@@ -69,7 +105,9 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: |
+            web/package-lock.json
+            e2e/package-lock.json
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ${{ matrix.target }}
@@ -79,28 +117,104 @@ jobs:
       - name: Build and package
         id: package
         shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
         run: |
-          version="${GITHUB_REF_NAME}"
-          [[ "${GITHUB_REF_TYPE}" == tag ]] || version="dev-${GITHUB_SHA::8}"
-          archive="$(scripts/package.sh '${{ matrix.target }}' "$version" | tail -n 1)"
+          archive="$(scripts/package.sh '${{ matrix.target }}' "${TAG:-dev-${SHA::8}}" | tail -n 1)"
           echo "archive=$archive" >> "$GITHUB_OUTPUT"
-      - name: Smoke test
+      # From here on only the unpacked archive is used, as a user would.
+      - name: Unpack the archive
         shell: bash
+        env:
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+          TAG: ${{ inputs.tag }}
         run: |
-          dir="${{ steps.package.outputs.archive }}"
-          dir="${dir%.zip}"; dir="${dir%.tar.gz}"
-          "$dir/rustytavern" --version
-          "$dir/rustytavern" --help | grep -q -- --webview
+          mkdir unpacked
+          case "$ARCHIVE" in
+            # Windows' own tar reads zip files; Git Bash has no unzip.
+            *.zip) /c/Windows/System32/tar.exe -xf "$ARCHIVE" -C unpacked ;;
+            *) tar xzf "$ARCHIVE" -C unpacked ;;
+          esac
+          mv unpacked/*/* unpacked/
+          version="$(unpacked/rustytavern --version)"
+          echo "$version"
+          [[ -z "$TAG" || "$version" == *"${TAG#v}"* ]] || { echo "::error::The archive for $TAG says: $version"; exit 1; }
+          unpacked/rustytavern --help | grep -q -- --webview
+      # A few browser tests, to see the shipped binary start and the app load
+      # and answer on every platform. The e2e job runs all of them on Linux.
+      - name: Start it and use the app
+        shell: bash
+        working-directory: e2e
+        env:
+          RT_BIN: ${{ github.workspace }}/unpacked/rustytavern${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: |
+          npm ci
+          npx playwright install --with-deps --only-shell chromium
+          npx playwright test shell.spec.ts chat.spec.ts --project=desktop
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rustytavern-${{ matrix.target }}
+          overwrite: true
+          if-no-files-found: error
           path: |
             ${{ steps.package.outputs.archive }}
             ${{ steps.package.outputs.archive }}.sha256
 
+  # The whole end-to-end suite against the Linux archive that ships.
+  e2e:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # actions/checkout cannot fetch SHA-256 repositories yet
+      # (actions/checkout#1843), and this repository uses SHA-256.
+      - name: Checkout
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "$SHA"
+          git checkout -q FETCH_HEAD
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rustytavern-x86_64-unknown-linux-gnu
+          path: dist
+      - name: Unpack the archive
+        run: |
+          (cd dist && sha256sum -c ./*.sha256)
+          mkdir unpacked
+          tar xzf dist/*.tar.gz -C unpacked --strip-components=1
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-0t64 libwebkit2gtk-4.1-0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Browser
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps --only-shell chromium
+      - name: End-to-end tests
+        working-directory: e2e
+        env:
+          RT_BIN: ${{ github.workspace }}/unpacked/rustytavern
+        run: npm test
+      - name: Keep traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-results
+          overwrite: true
+          path: e2e/test-results
+          if-no-files-found: ignore
+
   # Each architecture builds on its own native runner: emulating arm64 with
-  # QEMU takes hours. On a tag the images are pushed by digest and the
-  # docker-manifest job below joins them into one multi-arch tag.
+  # QEMU takes hours. For a release the images are pushed by digest, without a
+  # tag; Cut release joins those digests into the tag at the end.
   docker:
     strategy:
       fail-fast: false
@@ -113,19 +227,20 @@ jobs:
       contents: read
       packages: write
     steps:
+      # actions/checkout cannot fetch SHA-256 repositories yet
+      # (actions/checkout#1843), and this repository uses SHA-256.
       - name: Checkout
         shell: bash
         env:
           TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          REF: ${{ github.ref }}
         run: |
           git init -q --object-format=sha256 .
-          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
+          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "$SHA"
           git checkout -q FETCH_HEAD
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: github.ref_type == 'tag'
+        if: inputs.push
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -139,9 +254,14 @@ jobs:
         with:
           context: .
           platforms: ${{ matrix.platform }}
-          outputs: type=image,name=${{ steps.image.outputs.name }},push-by-digest=true,name-canonical=true,push=${{ github.ref_type == 'tag' }}
+          outputs: ${{ inputs.push && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', steps.image.outputs.name) || 'type=docker,name=rustytavern:release' }}
+      - name: Smoke test
+        shell: bash
+        env:
+          IMAGE: ${{ inputs.push && format('{0}@{1}', steps.image.outputs.name, steps.build.outputs.digest) || 'rustytavern:release' }}
+        run: scripts/smoke-image "$IMAGE"
       - name: Export digest
-        if: github.ref_type == 'tag'
+        if: inputs.push
         shell: bash
         run: |
           mkdir -p /tmp/digests
@@ -149,69 +269,9 @@ jobs:
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.ref_type == 'tag'
+        if: inputs.push
         with:
           name: digests-${{ matrix.pair }}
+          overwrite: true
           path: /tmp/digests/*
           if-no-files-found: error
-
-  docker-manifest:
-    if: github.ref_type == 'tag'
-    needs: docker
-    runs-on: ubuntu-latest
-    permissions:
-      packages: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          path: /tmp/digests
-          pattern: digests-*
-          merge-multiple: true
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - name: Join the digests into one tag
-        shell: bash
-        run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          refs=()
-          for d in /tmp/digests/*; do refs+=("${image}@sha256:$(basename "$d")"); done
-          docker buildx imagetools create \
-            -t "${image}:${GITHUB_REF_NAME}" -t "${image}:latest" "${refs[@]}"
-
-  # Not needed by the release job: a Docker Hub failure does not hold the draft.
-  dockerhub:
-    if: github.ref_type == 'tag'
-    needs: docker-manifest
-    permissions:
-      contents: read
-      packages: read
-      id-token: write
-    uses: ./.github/workflows/dockerhub.yml
-    with:
-      tag: ${{ github.ref_name }}
-    secrets: inherit
-
-  release:
-    if: github.ref_type == 'tag'
-    needs: [build, docker-manifest]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          path: dist
-          pattern: rustytavern-*
-          merge-multiple: true
-      - name: Draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "${GITHUB_REF_NAME}" dist/* \
-            --repo "${GITHUB_REPOSITORY}" --draft --verify-tag \
-            --title "RustyTavern ${GITHUB_REF_NAME}" \
-            --notes "Draft: review the notes and test each platform before publishing."

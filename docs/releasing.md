@@ -1,44 +1,66 @@
 # Releasing
 
-Releases are cut by hand with one workflow. Never bump versions or push tags yourself.
+One run of the **Cut release** workflow makes a release from one commit: it is built and tested, merged, and only then tagged, and the files that were tested are the files that ship. Never bump versions or push tags yourself.
 
-1. Check that the latest CI run on `main` passed, `test (macos-latest)` included: macOS is tested only after a merge, so nothing else stops a macOS break. Then Actions, **Cut release**, Run workflow on `main`. Tick *dry run* to only see the next version and its notes.
-2. [semantic-release](https://semantic-release.org/) reads the commits since the last tag: `feat` or a breaking change bumps the minor (before 1.0), `fix`, `perf` and `revert` the patch. Other types alone release nothing. Commits that are not Conventional Commits are ignored.
-3. It commits the version (`Cargo.toml`, the Servo crate, `web`, `e2e`, the lock files) and `CHANGELOG.md` on top of `main`, tags that commit `vX.Y.Z`, pushes `release/vX.Y.Z` and starts the **Release** workflow on the tag. Anything written under `Unreleased` in `CHANGELOG.md` goes first in the new section, followed by one line per merged pull request and per breaking change.
-4. Merge the pull request from `release/vX.Y.Z` into `main` with a **merge commit**, never squash. With the release app set up it opens and merges itself; without it, the run summary links to it. The next release refuses to start until it is merged.
-5. **Release** (`.github/workflows/release.yml`) builds an archive per platform, each holding `rustytavern`, the `rustytavern-servo` window program, the license and the docs:
+1. **Choose the branch.**
+   - A planned release comes from its integration branch, `release/<version>`. Merge `main` into that branch first (a pull request, `scripts/sync-main`). The run refuses to start while `main` has anything the branch does not.
+   - A patch release comes from `main`.
+2. **Run it.** Actions, **Cut release**, Run workflow. Leave "Use workflow from" on `main` and put the branch to release in the *branch* field. The *mode* is one of:
+   - `release`: the real thing.
+   - `dry-run`: builds and tests everything on every platform and stops before the merge. No tag, no pull request, no image, no draft. If there is nothing to release yet it uses the next patch number.
+   - `version-only`: prints the next version and its notes, and stops.
+3. **Planned release: list the issues it closes.** The run opens the pull request to `main`, titled `chore(release): X.Y.Z`. Add its `Closes #n` lines while the builds run. This is the release's pull request to `main`; do not open another one.
+4. **Check each platform by hand** (the desktop checklist below), then publish the draft.
+5. **Planned release:** delete `release/<version>` once nothing else targets it.
 
-   | Archive | Built on |
-   |---|---|
-   | `x86_64-pc-windows-msvc.zip` | windows-latest |
-   | `aarch64-apple-darwin.tar.gz` | macos-latest |
-   | `x86_64-apple-darwin.tar.gz` | macos-15-intel |
-   | `x86_64-unknown-linux-gnu.tar.gz` | ubuntu-22.04 |
-   | `aarch64-unknown-linux-gnu.tar.gz` | ubuntu-22.04-arm |
+What the run does:
 
-   It also pushes the server image to `ghcr.io/rustytavern/rustytavern` (`:vX.Y.Z` and `:latest`, amd64 and arm64), copies it to `rustytavern/rustytavern` on Docker Hub once that is set up, and creates a **draft** GitHub release with the archives and their SHA-256 files.
-6. Check each platform by hand (the desktop checklist below), then publish the draft.
+| Job | |
+|---|---|
+| `cut` | [semantic-release](https://semantic-release.org/) reads the commits since the last tag: `feat` or a breaking change bumps the minor (before 1.0), `fix`, `perf` and `revert` the patch. The version (`Cargo.toml`, the Servo crate, `web`, `e2e`, the lock files) and `CHANGELOG.md` are committed on top of the branch and pushed as `release/vX.Y.Z`. Anything written under `Unreleased` goes first in the new section, followed by one line per merged pull request and per breaking change. |
+| `build` | `.github/workflows/release.yml` on that commit: `cargo test` on Linux, Windows and macOS, the five archives, the image for amd64 and arm64. Each archive is unpacked and started, and a browser uses the app in it. The whole end-to-end suite runs against the x86_64 Linux archive. |
+| `merge` | Merges the pull request into `main` through the merge queue. A merge commit keeps the tested commit and its SHA in `main`'s history. |
+| `publish` | Tags that SHA, points `ghcr.io/rustytavern/rustytavern` `:vX.Y.Z` and `:latest` at the images from `build`, and creates a **draft** GitHub release with the archives from `build` and their SHA-256 files. |
+| `dockerhub` | Copies the image to `rustytavern/rustytavern` on Docker Hub, once that is set up. |
 
-If the build fails after the tag exists, run **Release** by hand and pick the tag as its ref. Tags cannot be moved or deleted. A run of **Release** on a branch builds everything without pushing the image or making a release.
+| Archive | Built on |
+|---|---|
+| `x86_64-pc-windows-msvc.zip` | windows-latest |
+| `aarch64-apple-darwin.tar.gz` | macos-latest |
+| `x86_64-apple-darwin.tar.gz` | macos-15-intel |
+| `x86_64-unknown-linux-gnu.tar.gz` | ubuntu-22.04 |
+| `aarch64-unknown-linux-gnu.tar.gz` | ubuntu-22.04-arm |
+
+Each archive holds `rustytavern`, the `rustytavern-servo` window program, the license and the docs.
+
+### When something fails
+
+- **A job got no runner, or a download failed:** re-run the failed jobs of the same run. What already passed is kept, and the commit stays the same. The run on `main` after the merge does not matter to the release.
+- **The code is broken on a platform:** nothing was merged or tagged. Fix it on the branch that was released and run **Cut release** again. It closes the old pull request and opens a new one.
+- **`publish` failed after the merge:** re-run the failed jobs. Do not cut again; it refuses while a merged version has no tag. Tags cannot be moved or deleted.
+
+Never squash or rebase the release pull request, and never push to `release/vX.Y.Z`: either makes a commit nobody tested, and the run stops without a tag.
+
+Build artifacts are kept for 90 days, so a run has to be finished within that time. **Release** run by hand on a branch builds and tests that branch without a version.
 
 Nothing is published to npm, so `overrides` in `scripts/release/package.json` swaps semantic-release's npm plugin for a small package it already uses. That keeps the whole npm CLI, and its security alerts, out of the release job. Remove the override if the project ever publishes to npm.
 
-Major updates of the release tools are done by hand: semantic-release 26 needs Node 26.13. After any update, run **Cut release** with *dry run* ticked.
+Major updates of the release tools are done by hand: semantic-release 26 needs Node 26.13. After any update, run **Cut release** in `version-only` mode.
 
 ### Release app (optional)
 
-Lets the release pull request open and merge itself. A pull request opened with the workflow's own token gets no CI run. No key or token is stored: the app trusts this one workflow ([OIDC workload federation](https://github.blog/changelog/2026-12-18-github-apps-now-trust-actions-workflows-as-credentials/), in public preview).
+Lets the release pull request open and merge itself. Without it the run summary links to the pull request to open, and `publish` waits two hours for it to be merged. A pull request opened with the workflow's own token gets no CI run. No key or token is stored: the app trusts this one workflow ([OIDC workload federation](https://github.blog/changelog/2026-12-18-github-apps-now-trust-actions-workflows-as-credentials/), in public preview).
 
 1. Organization settings, Developer settings, GitHub Apps, New GitHub App. Private ("Only on this account"), webhook off, repository permissions Contents and Pull requests read and write.
 2. Do not generate a private key. Install the app on `RustyTavern/RustyTavern` only.
 3. Add a workload federation policy to the app: repository `RustyTavern/RustyTavern`, workflow `.github/workflows/semantic-release.yml`, branch `main`, event `workflow_dispatch`.
 4. Save the app's Client ID as the Actions variable `RELEASE_APP_CLIENT_ID`.
-5. Run **Cut release** with *dry run* ticked. The *Release app token* step succeeds when the setup is right.
+5. Run **Cut release** on `main` in `version-only` mode. The *Release app token* step succeeds when the setup is right.
 
 ### Docker Hub (optional)
 
 1. Create the public repository `rustytavern/rustytavern` on Docker Hub.
-2. Create a GitHub environment named `dockerhub`. Under deployment branches and tags, allow the branch `main` and the tag pattern `v*`.
+2. Create a GitHub environment named `dockerhub`. Under deployment branches and tags, allow the branch `main`.
 3. Create a Docker Hub personal access token with Read & Write (not Delete). In the `dockerhub` environment, save it as the secret `DOCKER_HUB` and your Docker ID as the variable `DOCKERHUB_USERNAME`.
 4. To copy an earlier release: Actions, **Docker Hub**, Run workflow on `main` with its tag.
 

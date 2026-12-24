@@ -7,17 +7,24 @@
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 import { expect, test } from '@playwright/test';
+import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
 
 let env: Env;
+let model: FakeModel;
 
 test.beforeAll(async () => {
   env = await seededServer('resume', { cards: 2, chats: 2, quickReplies: false });
+  model = await startFakeModel({ kind: 'openai', reply: 'All quiet here.' });
+  const url = `${model.url}/v1`;
+  await env.api.post('/api/endpoints/approve', { url });
+  await env.api.post('/api/connections', { url, kind: 'openai_chat' });
 });
 
 test.afterAll(async () => {
   await env?.server.stop();
+  await model?.close();
   cleanScratch();
 });
 
@@ -104,6 +111,44 @@ test('the reconnect banner clears when the page comes back after a dropped strea
     });
     // The browser's own retry takes about 3 s; the page must not wait for it.
     await expect(page.locator('.conn')).toHaveCount(0, { timeout: 1500 });
+  } finally {
+    await p.close();
+  }
+});
+
+// #736: every reply that finished while the page slept got its own notice, and
+// together they covered a phone's screen.
+test('replies missed while the page slept show one notice', { tag: '@phone' }, async ({ page }) => {
+  const p = await flakyProxy();
+  try {
+    await page.addInitScript(() => localStorage.setItem('rt.events.worker-broken-at', String(Date.now())));
+    await page.goto(p.url);
+    await expect(page.locator('.list .row')).toHaveCount(2);
+    await expect(page.locator('.conn')).toHaveCount(0);
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    p.drop();
+    await expect(page.locator('.conn')).toBeAttached({ timeout: 15_000 });
+
+    // Another device gets three replies in each chat.
+    const { chats } = await env.api.get<{ chats: { id: number }[] }>('/api/chats/index');
+    for (let i = 0; i < 3; i++) {
+      for (const c of chats) {
+        const g = await env.api.post<any>(`/api/chats/${c.id}/generate`, { kind: 'new' });
+        await expect.poll(async () => (await env.api.get<{ status: string }>(`/api/generations/${g.id ?? g.generation?.id}`)).status).toBe('done');
+      }
+    }
+    await expect(page.locator('.toast')).toHaveCount(0);
+
+    p.heal();
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await expect(page.locator('.toast')).toHaveText(['New replies in 2 chats']);
+    await expect(page.locator('.list .row .new')).toHaveCount(2);
   } finally {
     await p.close();
   }

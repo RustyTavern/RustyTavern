@@ -21,7 +21,7 @@ use serde_json::{Map, Value};
 
 use crate::AppState;
 use crate::auth::CurrentUser;
-use crate::chats::{self, EditBody, HistoryDir, HistoryParams, SendAs, SendBody, op};
+use crate::chats::{self, EditBody, HistoryDir, HistoryParams, SendAs, SendBody, queue_op};
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::generate::{self, CancelBody, UsedBody};
 
@@ -202,7 +202,7 @@ pub async fn ask(
     not_in_safe_mode(&state)?;
     let uid = user.0.0.id;
     let owner = owner(&id);
-    let result = op(
+    queue_op(
         &state,
         uid,
         &headers,
@@ -243,9 +243,7 @@ pub async fn ask(
             Ok((g, Some(rev)))
         },
     )
-    .await;
-    state.engine.wake();
-    result
+    .await
 }
 
 /// `GET /api/ext/{id}/generations`: its requests whose result was not used
