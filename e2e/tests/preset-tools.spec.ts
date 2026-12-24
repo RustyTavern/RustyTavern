@@ -62,7 +62,9 @@ test('tool entries are added, edited and switched on the Presets page', { tag: '
   await openPreset(page, 'Tools');
   const add = page.getByRole('combobox', { name: 'Add an entry' });
 
+  // An entry opens once it is saved; until then its labels match the one before.
   await choose(add, 'Tool the preset answers');
+  await expect(entries(page)).toHaveCount(1);
   await fill(page, 'Tool name', 'weather');
   await fill(page, 'What the model reads about it', 'Tells the weather.');
   await fill(page, 'Parameters (JSON Schema)', '{ nope');
@@ -77,9 +79,11 @@ test('tool entries are added, edited and switched on the Presets page', { tag: '
   await expect(page.getByText(/"two words" cannot be a tool's name/)).toBeVisible();
 
   await choose(add, 'State as a tool result');
+  await expect(entries(page)).toHaveCount(2);
   await fill(page, 'Tool name', 'world_state');
   await fill(page, 'State', '{{char}} stands at the gate.');
   await choose(add, 'Call every reply starts with');
+  await expect(entries(page)).toHaveCount(3);
   await expect(page.getByRole('combobox', { name: 'Tool', exact: true })).toContainText('Roll dice');
   await fill(page, 'Arguments (JSON)', '{"dice": "3d1+4"}');
   await expect.poll(async () => (await tools()).at(-1)).toEqual({ type: 'call', tool: 'roll_dice', arguments: { dice: '3d1+4' } });
