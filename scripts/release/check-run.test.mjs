@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { REQUIRED, WORKFLOW, gateProblems, prProblems, runProblems } from "./check-run.mjs";
+import { REQUIRED, WORKFLOW, gateProblems, originProblems, prProblems, runProblems } from "./check-run.mjs";
 
 const run = { id: 1, path: WORKFLOW, event: "workflow_dispatch", status: "completed", conclusion: "success" };
 // The second step's own jobs are always skipped in the first run.
@@ -26,6 +26,25 @@ test("a build job this list does not know yet still counts", () => {
 test("only a finished Cut release run counts", () => {
   assert.match(runProblems({ ...run, path: ".github/workflows/ci.yml" }, jobs)[0], /not a Cut release run/);
   assert.match(runProblems({ ...run, status: "in_progress" }, jobs)[0], /has not finished/);
+});
+
+test("a release run counts only from main's own copy of the workflow", () => {
+  const from = (head_branch) => ({ ...run, head_branch, head_sha: "abc" });
+  assert.deepEqual(originProblems(from("main"), "ahead"), []);
+  assert.deepEqual(originProblems(from("main"), "identical"), []);
+  for (const status of ["behind", "diverged", undefined]) {
+    assert.match(originProblems(from("main"), status)[0], /abc, which is not on main/);
+  }
+  // A merged branch's commits are on main too.
+  assert.match(originProblems(from("claude/other"), "ahead")[0], /started from claude\/other, not main/);
+});
+
+test("publishing a release checks where the first run came from", () => {
+  const text = readFileSync(new URL("../../.github/workflows/semantic-release.yml", import.meta.url), "utf8");
+  const step = text.split(/^      - /m).filter((s) => s.includes("check-run.mjs origin"));
+  assert.equal(step.length, 1);
+  assert.match(step[0], /^        if: steps\.info\.outputs\.mode == 'release'$/m);
+  assert.match(step[0], /check-run\.mjs origin "\$RUN_ID"/);
 });
 
 test("the pull request must still be at the tested commit", () => {
