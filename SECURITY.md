@@ -2,7 +2,9 @@
 
 ## Supported versions
 
-None yet. RustyTavern is in early development and has no releases. Run it on your own machine or network, and do not expose it to the internet without a password on every account (`rustytavern user passwd`) and HTTPS in front of it.
+Only the latest release gets security fixes, as a new patch version (0.4.1 after 0.4.0). To get them, update to it. Once a new major version is out, the one before gets none.
+
+RustyTavern is in early development. Run it on your own machine or network, and do not expose it to the internet without a password on every account (`rustytavern user passwd`) and HTTPS in front of it.
 
 ## Reporting a vulnerability
 
