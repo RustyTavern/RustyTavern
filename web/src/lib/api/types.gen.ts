@@ -1526,7 +1526,8 @@ export type GenerateSummary = { op_id: string,
  */
 base_rev: number, 
 /**
- * The last message to cover; the newest message by default.
+ * The last message to cover; by default the newest one that the
+ * `summary_keep_recent` setting does not leave out.
  */
 to_message_id?: number, 
 /**

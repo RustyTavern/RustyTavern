@@ -1,39 +1,30 @@
 # Releasing
 
-A release takes two runs of the **Cut release** workflow. The first builds and tests one commit and stops. The second, started when the owner says so, merges it, tags it, and ships the files that were tested. Nothing is built twice. Never bump versions or push tags yourself.
+One run of the **Cut release** workflow makes a release. It builds and tests one commit of a release branch, waits for the owner's approval, then tags that commit and publishes the files that were tested. Nothing is built twice. Only the owner starts it and only the owner approves it. Never bump versions or push tags yourself.
 
-1. **Choose the branch.**
-   - A planned release comes from its integration branch, `release/<version>`. If `main` has anything the branch does not, the run merges it in first (see [Merging main into a release branch](#merging-main-into-a-release-branch)).
-   - A patch comes from `release/X.Y` as well, cut again from `main` after the old branch is deleted: 0.4.1 comes from `release/0.4`. It takes fixes only, because a feature would raise the minor version. Only the newest released version gets patches.
-2. **Build it.** Actions, **Cut release**, Run workflow. Leave "Use workflow from" on `main`, put the branch to release in the *branch* field and choose the mode `release`. It opens a draft pull request to `main`, titled `chore(release): X.Y.Z`. This is the release's pull request to `main`; do not open another one.
-3. **Planned release: list the issues it closes.** Add their `Closes #n` lines to the draft pull request.
-4. **The run stops** when every platform is built and tested. Its summary has its run ID. The files wait for up to 90 days.
-5. **Publish it.** Run **Cut release** on `main` again, with the mode `publish` and that ID in the *run_id* field. The *branch* field is ignored. After its checks the run waits: open it, choose **Review deployments**, tick `release` and approve. It then marks the pull request ready, merges it, tags the tested commit and drafts the release.
-6. **Check each platform by hand** (the desktop checklist below), then publish the draft.
-7. **Planned release:** delete `release/<version>` once nothing else targets it.
+`main` is the next version and is never part of this. It can be ahead, conflicting or red while a release goes out.
 
-Mode `merge-main` only merges `main` into a release branch. Two more modes change nothing that lasts:
+1. **Cut the branch,** `release/X.Y` from `main`, when the owner says so. For a patch, see [Patches](#patches). The push builds the app once on macOS (`mac-early.yml`), as an early warning only.
+2. **Finish the version there.** Fixes for it are pull requests into `release/X.Y`, squash merged. Each reaches `main` by itself (see [Merging up](#merging-up)).
+3. **Release it.** Actions, **Cut release**, Run workflow. Leave "Use workflow from" on `main`, put `release/X.Y` in the *branch* field and choose the mode `release`.
+4. **When the run waits,** everything is built and tested on every platform. Its page lists the notes, the work that is not from the owner's account and the changes to how releases are built. Download the archives under *Artifacts* and go through the [desktop checklist](#desktop-checklist-each-platform).
+5. **Approve it:** **Review deployments**, tick `release`, approve. It is then tagged and published at once; there is no draft to publish afterwards. Rejecting it ends the run with nothing changed. Another release waits as long as this one does, up to 30 days.
+6. **Delete `release/X.Y`** once Merge up has brought the tag to `main` and nothing else targets it.
 
-- `dry-run`: the first run without the pull request and without keeping the image. If there is nothing to release yet it uses the next patch number. `publish` accepts its run ID too: it makes the checks, waits for the approval and stops before the merge.
+Two more modes change nothing that lasts:
+
+- `dry-run`: the whole run, with the approval and the release app's token, but it tags and publishes nothing. If there is nothing to release yet it uses the next patch number.
 - `version-only`: prints the next version and its notes.
 
-The first run:
-
 | Job | |
 |---|---|
-| `cut` | [semantic-release](https://semantic-release.org/) reads the commits since the last tag: `feat` or a breaking change bumps the minor (before 1.0), `fix`, `perf` and `revert` the patch. The version (`Cargo.toml`, the Servo crate, `web`, `e2e`, the lock files) and `CHANGELOG.md` are committed on top of the branch and pushed as `release/vX.Y.Z`, and the draft pull request opens. Anything written under `Unreleased` goes first in the new section, followed by one line per merged pull request and per breaking change. |
-| `build` | `.github/workflows/release.yml` on that commit: `cargo test` on Linux, Windows and macOS, the five archives, the image for amd64 and arm64. Each archive is unpacked and started, and a browser uses the app in it. The whole end-to-end suite runs against the x86_64 Linux archive. |
-| `ready` | Checks that all five archives are there and intact, and notes the commit and version for the second run. |
-
-The second run:
-
-| Job | |
-|---|---|
-| `verify` | Reads the first run and stops unless every job in it ran and passed. A skipped job does not count. The files must still be there, and the pull request must still point at the tested commit. The list of jobs is in `scripts/release/check-run.mjs`. |
-| `approve` | Waits up to 30 days for the reviewer of the `release` environment. Rejecting it ends the run with nothing changed. Another release cannot run while it waits. |
-| `merge` | Merges the pull request into `main`. A merge commit keeps the tested commit and its SHA in `main`'s history. |
-| `publish` | Tags that SHA, points `ghcr.io/rustytavern/rustytavern` `:vX.Y.Z` and `:latest` at the images from the first run, and creates a **draft** GitHub release with its archives and their SHA-256 files. |
+| `cut` | [semantic-release](https://semantic-release.org/) reads the commits since the last tag: `feat` or a breaking change bumps the minor (before 1.0), `fix`, `perf` and `revert` the patch. The version (`Cargo.toml`, the Servo crate, `web`, `e2e`, the lock files) and `CHANGELOG.md` are committed on top of the branch and pushed as `refs/cut/<run id>`, which is not a branch. Anything written under `Unreleased` goes first in the new section, followed by one line per merged pull request and per breaking change. |
+| `build` | `.github/workflows/release.yml` on that commit: `cargo test` on Linux, Windows and macOS, the five archives, the image for amd64 and arm64. Each archive is unpacked and started, and a browser uses the app in it. The whole end-to-end suite runs against the x86_64 Linux archive. macOS starts last, once everything else has passed. |
+| `ready` | Checks that all five archives are there and intact. |
+| `approve` | Waits for the reviewer of the `release` environment. |
+| `publish` | Tags the tested commit, points `ghcr.io/rustytavern/rustytavern` `:vX.Y.Z` and `:latest` at the images, and publishes the GitHub release with the archives and their SHA-256 files. |
 | `dockerhub` | Copies the image to `rustytavern/rustytavern` on Docker Hub, once that is set up. |
+| `cleanup` | Deletes `refs/cut/<run id>`. After a failure it stays, because a re-run needs it. |
 
 | Archive | Built on |
 |---|---|
@@ -45,24 +36,36 @@ The second run:
 
 Each archive holds `rustytavern`, the `rustytavern-servo` window program in `lib/`, the license and the docs. The release workflow checks that `rustytavern` is the only program at the top.
 
-### Merging main into a release branch
+### Patches
 
-Do this after a fix went straight to `main`. The release app pushes a merge commit to the branch, because a squash merged pull request would leave the branch behind `main`.
+Only the newest released version gets patches. 0.5.1 comes from `release/0.5`, created again **from the tag** `v0.5.0`, not from `main`. Delete the old branch first: the version commit is only on the tag, so Cut release refuses the old branch. It takes fixes only, because a feature would raise the minor version.
 
-1. Run **Cut release** on `main` with the release branch in the *branch* field and the mode `merge-main`. The push starts CI on the branch.
-2. If it stops on a conflict, or because both sides added a migration, nothing was pushed. Make a branch from the release branch, run `scripts/sync-main` on it (it merges `main`), resolve what is left, and open a pull request into the release branch. **Leave auto-merge off**, and hold other merges into the branch until step 3 is done.
-3. When every check on it is green, run `merge-main` again with its number in the *pull_request* field. The app pushes that pull request's own commit, and GitHub then marks it merged. The run refuses if a check is missing or red, or if either branch moved since; merge the one that moved into the pull request and wait for its checks.
+This works while `release/0.6` is open too. The patch then merges up into `release/0.6` first and from there into `main`, and 0.6 cannot be released before it has it.
 
-Mode `release` does step 1 by itself when the branch is behind.
+### Merging up
+
+`merge-up.yml` runs after CI on a release branch and after every release. If the branch or the last tag has something `main` lacks, it puts it on `merge-up/X.Y` and opens a pull request into `main` that merges itself, with a merge commit, when it is green. A release never waits for it. The *next* one does: Cut release refuses a branch that does not contain the last tag.
+
+If the pull request conflicts, is red or cannot merge itself, an issue labeled `merge-up` says what is wrong. It closes when the merge is done. To fix it:
+
+1. Check out `merge-up/X.Y` and merge its target (`main`, or the next release branch) into it.
+2. Resolve. Migrations from the release branch keep their numbers, because they ship first; renumber the ones the target added. Do not use `scripts/sync-main` here: it renumbers the other side. Check that no migration from the two sides rebuilds the same table: the later rebuild would drop the other's columns.
+3. Push to `merge-up/X.Y`. Later fixes are added on top; the workflow never overwrites that branch.
+
+Never squash or rebase this pull request, never cherry-pick a fix, and never merge `main` into a release branch.
+
+### The version does not match the branch
+
+The version comes from the commits, and Cut release stops if it does not belong to `release/X.Y`:
+
+- **`release/0.6` comes out as 0.5.1:** nothing since 0.5.0 is a `feat` or a breaking change. Release it as a patch from `release/0.5`, or wait for a feature.
+- **`release/0.5` comes out as 0.6.0 after 0.5.0:** a `feat` or a breaking change got into a patch branch. Reverting it does not lower the version. Create the branch again from the tag, with only the fixes.
 
 ### When something fails
 
-- **A job in the first run got no runner, or a download failed:** re-run the failed jobs of the same run, once the whole run has ended. What already passed is kept, and the commit and the run ID stay the same. The run on `main` after the merge does not matter to the release.
-- **The code is broken on a platform:** nothing was merged or tagged. Fix it on the branch that was released and run **Cut release** again. It closes the old pull request and opens a new one.
-- **`verify` refuses:** it names each job that did not pass, or says that the pull request moved. Nothing was changed.
-- **The second run failed after the merge:** re-run its failed jobs. Do not cut again; it refuses while a merged version has no tag. Tags cannot be moved or deleted.
-
-Never squash or rebase the release pull request, never merge it by hand, and never push to `release/vX.Y.Z`: a new commit is one nobody tested, and the second run stops without a tag.
+- **A job got no runner, or a download failed:** re-run the failed jobs of the same run, once the whole run has ended. What already passed is kept, and the commit stays the same.
+- **The code is broken on a platform:** nothing was tagged. Fix it on the release branch and run **Cut release** again.
+- **`publish` or `dockerhub` failed:** re-run the failed jobs. Every step can run twice. Tags cannot be moved or deleted.
 
 **Release** run by hand on a branch builds and tests that branch without a version.
 
@@ -72,29 +75,32 @@ Major updates of the release tools are done by hand: semantic-release 26 needs N
 
 ### Approval (required)
 
-`verify` refuses to go on until this is set up, because GitHub creates a missing environment without a reviewer.
+The run stops at once until this is set up, because GitHub creates a missing environment without a reviewer.
 
 1. Repository settings, Environments, New environment, named `release`.
 2. Tick **Required reviewers** and add the owner. Leave **Prevent self-review** off: the owner starts the run too, and could not approve it.
 3. Untick **Allow administrators to bypass configured protection rules**. Save protection rules.
-4. Under **Deployment branches and tags**, choose **Selected branches and tags** and allow the branch `main`. Trying `publish` from another branch then fails at `approve`.
+4. Under **Deployment branches and tags**, choose **Selected branches and tags** and allow the branch `main` only.
 
-It stops this workflow only. Someone who can change the workflow on `main`, or who is signed in to GitHub as the reviewer, can get past it.
+Someone who can change the workflow on `main`, or who is signed in to GitHub as the reviewer, can get past it.
 
-### Release app (optional)
+### Release app (required)
 
-Lets the first run open the release pull request and the second run merge it. Without it, open the draft yourself from the link in the first run's summary. In the second run, mark it ready and merge it when the run asks; `publish` waits two hours for that. A pull request opened with the workflow's own token gets no CI run. No key or token is stored: the app trusts this one workflow ([OIDC workload federation](https://github.blog/changelog/2026-12-18-github-apps-now-trust-actions-workflows-as-credentials/), in public preview).
+It creates the tag, publishes the release and opens the merge-up pull requests. The workflow's own token cannot do that: a pull request it opens gets no CI run, and only the app may create `v*` tags. No key or token is stored: the app trusts two workflow files on `main` ([OIDC workload federation](https://github.blog/changelog/2026-12-18-github-apps-now-trust-actions-workflows-as-credentials/), in public preview).
 
-1. Organization settings, Developer settings, GitHub Apps, New GitHub App. Private ("Only on this account"), webhook off, repository permissions Contents and Pull requests read and write.
+1. Organization settings, Developer settings, GitHub Apps, New GitHub App. Private ("Only on this account"), webhook off, repository permissions Contents, Pull requests, Issues and Workflows, all read and write.
 2. Do not generate a private key. Install the app on `RustyTavern/RustyTavern` only.
-3. Add a workload federation policy to the app: repository `RustyTavern/RustyTavern`, workflow `.github/workflows/semantic-release.yml`, branch `main`, event `workflow_dispatch`.
+3. Add two workload federation policies to the app, both for the repository `RustyTavern/RustyTavern` and the branch `main`:
+
+   | Workflow | Event |
+   |---|---|
+   | `.github/workflows/semantic-release.yml` | `workflow_dispatch` |
+   | `.github/workflows/merge-up.yml` | `workflow_run` |
+
+   Running **Merge up** by hand needs a third, for `merge-up.yml` with `workflow_dispatch`.
 4. Save the app's Client ID as the Actions variable `RELEASE_APP_CLIENT_ID`.
-5. Run **Cut release** on `main` in `version-only` mode. The *Release app token* step succeeds when the setup is right.
-
-To let it merge `main` into release branches, also:
-
-6. In the ruleset for `release/[0-9]*`, add the app to the bypass list with **Always allow**. "For pull requests only" is not enough: the app pushes.
-7. Only if a merge is refused over workflow files: give the app the repository permission Workflows, read and write, accept it on the installation, and add `permission-workflows: write` to the `cut` job's *Release app token* step, in that order. The step fails while it asks for a permission the app does not have.
+5. Run **Cut release** on `main` in `dry-run` mode and approve it. The *Release app token* step succeeds when the setup is right.
+6. Changing the app's permissions later: change them on the app, then accept them on the installation, and only then ask for them in a workflow. The *Release app token* step fails while it asks for a permission the app does not have.
 
 ### Docker Hub (optional)
 
@@ -126,6 +132,7 @@ Windows needs Git Bash. The first Servo build takes a long time.
 
 ## After publishing
 
+- Merge up opens a pull request that brings the tag to `main` (see [Merging up](#merging-up)).
 - Publishing the release runs `.github/workflows/announce.yml`, which opens an issue with a Reddit post and a Discord blurb to review and post by hand. Nothing is posted automatically.
 - On the first release, change "Supported versions" in `SECURITY.md` to the latest release.
 

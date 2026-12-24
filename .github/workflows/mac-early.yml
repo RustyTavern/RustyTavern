@@ -1,0 +1,51 @@
+name: Early Mac check
+
+# Pull requests do not run on macOS (ci.yml), so a break there would first show
+# in the release build. This runs once, when a release branch is cut, while
+# there is still time to fix it. It is a warning: nothing requires it and
+# nothing waits for it.
+
+on:
+  push:
+    branches: ["release/[0-9]*"]
+  # To try a fix for what it found: run it on that branch.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    if: github.event_name == 'workflow_dispatch' || github.event.created
+    runs-on: macos-latest
+    timeout-minutes: 180
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      # actions/checkout cannot fetch SHA-256 repositories yet
+      # (actions/checkout#1843), and this repository uses SHA-256.
+      - name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Tests
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo test --workspace --locked
+      # What the release build does on this platform, the window program included.
+      - name: Build the archive
+        if: ${{ !cancelled() }}
+        run: scripts/package.sh aarch64-apple-darwin "early-${GITHUB_SHA::8}"

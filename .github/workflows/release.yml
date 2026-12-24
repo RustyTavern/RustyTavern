@@ -6,6 +6,9 @@ name: Release
 # Cut release workflow calls it with the version commit and publishes these
 # same files once every job here has passed. Run by hand it builds a branch
 # and keeps the archives as workflow artifacts.
+#
+# macOS runs last: its runners are the ones that keep a run waiting (#490), so
+# a failure on another platform should show before anyone waits for them.
 
 on:
   workflow_call:
@@ -37,12 +40,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    env:
+    env: &test-env
       CARGO_PROFILE_DEV_DEBUG: 0
       RUSTFLAGS: -D warnings
-    steps:
+    steps: &test-steps
       # actions/checkout cannot fetch SHA-256 repositories yet
       # (actions/checkout#1843), and this repository uses SHA-256.
       - name: Checkout
@@ -62,18 +65,22 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
       - run: cargo test --workspace --locked
 
+  test-macos:
+    needs: [test, build, e2e, docker]
+    runs-on: macos-latest
+    env: *test-env
+    steps: *test-steps
+
   build:
     strategy:
       fail-fast: false
       matrix:
         include:
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
-          - { os: macos-latest, target: aarch64-apple-darwin }
-          - { os: macos-15-intel, target: x86_64-apple-darwin }
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
           - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
     runs-on: ${{ matrix.os }}
-    steps:
+    steps: &build-steps
       # actions/checkout cannot fetch SHA-256 repositories yet
       # (actions/checkout#1843), and this repository uses SHA-256.
       - name: Checkout
@@ -164,6 +171,17 @@ jobs:
           path: |
             ${{ steps.package.outputs.archive }}
             ${{ steps.package.outputs.archive }}.sha256
+
+  build-macos:
+    needs: [test, build, e2e, docker]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    steps: *build-steps
 
   # The whole end-to-end suite against the Linux archive that ships.
   e2e:

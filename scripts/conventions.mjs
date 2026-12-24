@@ -19,7 +19,7 @@ const BRANCH = new RegExp(`^(${PREFIXES.join("|")})/[a-z0-9]+([.-][a-z0-9]+)*$`)
 const OLD_BRANCHES = ["main", "0.2/memory", "0.2/group-chat", "0.2/polish"];
 
 export const isHeader = (line) => HEADER.test(line);
-export const isBranch = (name) => OLD_BRANCHES.includes(name) || name.startsWith("dependabot/") || BRANCH.test(name);
+export const isBranch = (name) => OLD_BRANCHES.includes(name) || /^merge-up\/\d+\.\d+$/.test(name) || name.startsWith("dependabot/") || BRANCH.test(name);
 
 /** The subject of a commit message file: the first line that is not a comment. */
 export function subject(message) {

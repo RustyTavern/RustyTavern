@@ -31,7 +31,7 @@ permissions:
 jobs:
   copy:
     runs-on: ubuntu-latest
-    # Holds the token, limited to main and v* tags.
+    # Holds the token, limited to main.
     environment: dockerhub
     permissions:
       packages: read
