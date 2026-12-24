@@ -8,9 +8,8 @@
 
   let { chat }: { chat: ChatState } = $props();
 
-  let dismissed = $state(0);
   const sum = $derived(chat.summary);
-  const job = $derived(sum.job && sum.job.id !== dismissed && !sum.open ? sum.job : null);
+  const job = $derived(sum.job && sum.job.id !== sum.dismissed && !sum.open ? sum.job : null);
   const text = $derived.by(() => {
     if (!job || job.status === 'queued' || job.status === 'running') return null;
     if (job.draft === 'open') return t('summary.notice.draft');
@@ -22,7 +21,7 @@
   <div class="notice" role="status" data-testid="summary-notice">
     <span>{text}</span>
     <button onclick={() => void sum.show()}>{t('summary.notice.open')}</button>
-    <button class="icon" aria-label={t('common.action.dismiss')} onclick={() => (dismissed = job.id)}>✕</button>
+    <button class="icon" aria-label={t('common.action.dismiss')} onclick={() => (sum.dismissed = job.id)}>✕</button>
   </div>
 {/if}
 

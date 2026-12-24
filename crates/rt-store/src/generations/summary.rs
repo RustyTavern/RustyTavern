@@ -213,11 +213,15 @@ pub(super) fn save_auto_draft(conn: &Connection, g: GenView) -> Result<GenView> 
 /// It is the one the newest automatic job was queued to cover, so a failed
 /// or discarded one is not retried until enough new messages arrive. An
 /// accepted one counts from where it got to: the messages that did not fit
-/// in its request are still to do (#814).
+/// in its request are still to do (#814). Not once the user cleared the
+/// summary: those would bring it back with no new messages.
 pub fn last_auto_target(conn: &Connection, chat_id: i64) -> Result<Option<i64>> {
     Ok(conn
         .query_row(
-            "SELECT coalesce(CASE WHEN draft = 'accepted' THEN summary_to END,
+            "SELECT coalesce(CASE WHEN draft = 'accepted' AND EXISTS (
+                        SELECT 1 FROM memory_entries e
+                        WHERE e.chat_id = ?1 AND e.kind = 'summary' AND e.deleted_at IS NULL)
+                    THEN summary_to END,
                     json_extract(request, '$.summary_to'))
              FROM generations
              WHERE chat_id = ?1 AND kind = 'summary'

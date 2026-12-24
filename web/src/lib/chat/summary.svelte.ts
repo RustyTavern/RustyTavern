@@ -64,6 +64,8 @@ export class SummaryState {
   versions = $state<SummaryVersion[]>([]);
   job = $state<Generation | null>(null);
   loaded = $state(false);
+  /** The job whose notice in the chat was dismissed. Here, so the notice stays gone when it is drawn again. */
+  dismissed = $state(0);
   /** The panel is showing. */
   open = $state(false);
   /** A hand save that lost to another tab's, with what that tab saved. */
