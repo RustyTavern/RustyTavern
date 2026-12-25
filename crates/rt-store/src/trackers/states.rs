@@ -27,6 +27,9 @@ pub struct State {
     pub values: Values,
     /// Whether a person changed it.
     pub edited: bool,
+    /// Another one whenever the values change, also when they do because a
+    /// state further up the branch did. Only good to compare: a later one
+    /// can be lower.
     pub rev: i64,
     pub updated_at: i64,
 }
@@ -56,16 +59,34 @@ impl Row {
     }
 
     fn state(self, conn: &Connection, t: &Tracker) -> Result<State> {
-        let values = self.stands(conn)?.values;
+        let Stands { values, rev, .. } = self.stands(conn)?;
         Ok(State {
             id: self.id,
             message_id: self.message_id,
             swipe_index: self.swipe_index,
             values: rules::fit(&t.fields, &values),
             edited: self.edited.is_some(),
-            rev: self.rev,
+            rev,
             updated_at: self.updated_at,
         })
+    }
+
+    /// The state that counts just before its message.
+    pub fn before(&self, conn: &Connection) -> Result<Option<Row>> {
+        find(conn, self.chat_id, self.message_id, self.tracker_id, true)
+    }
+
+    /// Where a model that reads its message again starts: at the state
+    /// before the message, with what a person changed since on top. Their
+    /// changes stay, and what the message did is not counted twice.
+    pub fn start(&self, conn: &Connection) -> Result<Start> {
+        let before = match self.before(conn)? {
+            Some(r) => r.stands(conn)?.values,
+            None => Values::new(),
+        };
+        let mine = self.edited.as_ref().unwrap_or(&self.value);
+        let values = rules::merge(&self.value, mine, &before).unwrap_or_else(|_| mine.clone());
+        Ok(Start { before, values })
     }
 
     /// What it holds now. An update can write or change a state further up
@@ -75,16 +96,21 @@ impl Row {
         let mut hands = Vec::new();
         let mut at = Some(self.clone());
         while let Some(r) = at.take_if(|r| r.by_hand()) {
-            at = find(conn, r.chat_id, r.message_id, r.tracker_id, true)?;
+            at = r.before(conn)?;
             hands.push(r);
         }
         let read = at.as_ref().map(|r| r.message_id);
+        let rev = if hands.is_empty() {
+            self.rev
+        } else {
+            rev_of(hands.iter().chain(&at))
+        };
         let mut values = at.map(|r| r.edited.unwrap_or(r.value)).unwrap_or_default();
         for r in hands.into_iter().rev() {
             let mine = r.edited.unwrap_or_default();
             values = rules::merge(&r.value, &mine, &values).unwrap_or(mine);
         }
-        Ok(Stands { values, read })
+        Ok(Stands { values, read, rev })
     }
 }
 
@@ -92,6 +118,28 @@ pub(super) struct Stands {
     pub values: Values,
     /// The last message a model wrote a state for. It read none after it.
     pub read: Option<i64>,
+    /// Of everything the values are made of.
+    pub rev: i64,
+}
+
+pub(super) struct Start {
+    /// The state before the message.
+    pub before: Values,
+    pub values: Values,
+}
+
+/// One number for rows that together make up a state. A change to any of
+/// them, or another one in its place, gives another number. It fits a
+/// JavaScript number.
+fn rev_of<'a>(rows: impl Iterator<Item = &'a Row>) -> i64 {
+    let mut hash = blake3::Hasher::new();
+    for r in rows {
+        hash.update(&r.id.to_le_bytes());
+        hash.update(&r.rev.to_le_bytes());
+    }
+    let hash = hash.finalize();
+    let start = hash.as_bytes()[..6].iter();
+    start.fold(0, |n, b| (n << 8) | i64::from(*b))
 }
 
 const COLUMNS: &str =
@@ -263,9 +311,10 @@ pub fn edit(
         return Err(no_messages());
     };
     let now = find(conn, chat_id, head, tracker_id, false)?;
-    let is = now.as_ref().map(|r| Seen {
+    let stands = now.as_ref().map(|r| r.stands(conn)).transpose()?;
+    let is = now.as_ref().zip(stands.as_ref()).map(|(r, s)| Seen {
         id: r.id,
-        rev: r.rev,
+        rev: s.rev,
     });
     if is != seen {
         let current = now.map(|r| r.state(conn, &tracker)).transpose()?;
@@ -275,8 +324,8 @@ pub fn edit(
             current: Some(json!(current)),
         });
     }
-    let base = match &now {
-        Some(r) => rules::fit(&tracker.fields, &r.stands(conn)?.values),
+    let base = match &stands {
+        Some(s) => rules::fit(&tracker.fields, &s.values),
         None => Values::new(),
     };
     let edited = rules::edit(&tracker.fields, &base, changes).map_err(StoreError::Invalid)?;
@@ -288,10 +337,7 @@ pub fn edit(
         Some(r) if r.message_id >= last => {
             // What it follows may have changed since the last edit.
             let value = if r.by_hand() {
-                match find(conn, chat_id, r.message_id, tracker_id, true)? {
-                    Some(before) => before.stands(conn)?.values,
-                    None => Values::new(),
-                }
+                r.start(conn)?.before
             } else {
                 r.value
             };

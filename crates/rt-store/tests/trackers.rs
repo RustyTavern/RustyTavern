@@ -771,3 +771,150 @@ fn a_tracker_turned_off_or_deleted_needs_no_update() {
         Ok(())
     });
 }
+
+fn health(n: i64) -> Value {
+    json!({"stats": {"Characters": {"Mira": {"Health": n}}}})
+}
+
+#[test]
+fn a_message_read_again_counts_once_beside_an_edit() {
+    with(|w| {
+        let t = w.on("stats");
+        w.update(health(100));
+        let m = w.say("Mira loses 10.");
+        w.update(health(90));
+        w.edit(t, json!({"5": {"Ash": {"1": 7}}}))?;
+        let go_on = |text: &str| {
+            let edit = Edit {
+                text: Some(text.into()),
+                ..Edit::default()
+            };
+            conv::edit(w.c, w.user, m, w.rev(m), &edit).unwrap();
+        };
+        // Each time from the state before, and never without the edit.
+        for text in ["Mira loses 10. She sits.", "Mira loses 10. She stands."] {
+            go_on(text);
+            let p = w.plan(None, false).unwrap();
+            let from = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 100}}});
+            assert_eq!(json!(p.trackers[0].values), from, "{text}");
+            w.end(&w.queue(p), &health(90));
+            let now = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 90}}});
+            assert_eq!(w.values(t), now, "{text}");
+        }
+        // The same for an edit while the model reads.
+        go_on("Mira loses 10. She sleeps.");
+        let g = w.queue(w.plan(None, false).unwrap());
+        w.edit(t, json!({"5": {"Ash": {"1": 8}}}))?;
+        w.end(&g, &health(85));
+        let now = json!({"5": {"Ash": {"1": 8}, "Mira": {"1": 85}}});
+        assert_eq!(w.values(t), now);
+        let p = w.plan(None, true).unwrap();
+        let from = json!({"5": {"Ash": {"1": 8}, "Mira": {"1": 100}}});
+        assert_eq!(json!(p.trackers[0].values), from);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_failing_tracker_does_not_hold_up_the_others() {
+    with(|w| {
+        let a = w.on("scene");
+        w.update(place("docks"));
+        w.say("Mira stumbles.");
+        let b = w.on("stats");
+        let mut asked = Vec::new();
+        for _ in 0..4 {
+            let p = w.plan(None, false).unwrap();
+            assert_eq!((p.trackers.len(), p.then.len()), (1, 1));
+            asked.push(p.trackers[0].id);
+            w.end(&w.queue(p), &json!("no"));
+        }
+        assert_eq!(asked, [a, b, a, b]);
+        Ok(())
+    });
+}
+
+#[test]
+fn writing_anew_reaches_every_tracker() {
+    with(|w| {
+        let a = w.on("scene");
+        w.update(place("docks"));
+        w.say("Mira stumbles.");
+        let b = w.on("stats");
+        w.update(json!({}));
+        w.update(json!({}));
+        assert_eq!(w.plan(None, false), None);
+        let mut asked = Vec::new();
+        for _ in 0..2 {
+            let p = w.plan(None, true).unwrap();
+            asked.push(p.trackers[0].id);
+            w.end(&w.queue(p), &json!({}));
+        }
+        asked.sort_unstable();
+        assert_eq!(asked, [a, b]);
+        Ok(())
+    });
+}
+
+#[test]
+fn an_edit_to_values_that_changed_further_up_is_a_conflict() {
+    with(|w| {
+        let t = w.on("scene");
+        w.say("Mira waits.");
+        w.update(json!({"scene": {"Present": ["Mira"]}}));
+        let bo = w.say("Bo comes in.");
+        let g = w.queue(w.plan(None, false).unwrap());
+        w.say("It gets dark.");
+        let s = w.edit(t, json!({"2": "night"}))?;
+        let seen = Some(Seen {
+            id: s.id,
+            rev: s.rev,
+        });
+        assert_eq!(w.state(t).unwrap().rev, s.rev, "nothing changed yet");
+        w.end(&g, &json!({"scene": {"Present": ["Mira", "Bo"]}}));
+        let add = json!({"4": ["Mira", "Ash"]});
+        let refused = w.edit_seen(t, seen, add.clone());
+        let Err(StoreError::Conflict {
+            current: Some(now), ..
+        }) = refused
+        else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(now["values"]["4"], json!(["Mira", "Bo"]));
+
+        // Another reply further up is another state too.
+        let before = w.state(t).unwrap().rev;
+        let other = w.other_reply(bo, "Nobody comes.");
+        w.show(bo, other);
+        let after = w.state(t).unwrap();
+        assert_eq!(after.values["4"], json!(["Mira"]));
+        assert_ne!(after.rev, before);
+        w.edit(t, add)?;
+        Ok(())
+    });
+}
+
+#[test]
+fn many_failing_trackers_are_asked_once_each() {
+    with(|w| {
+        for i in 0..22 {
+            let name = format!("t{i}");
+            let t = trackers::create(w.c, w.user, &name, fields("scene"))?;
+            trackers::turn(w.c, w.user, w.chat, t.id, true, 0)?;
+            w.update(json!({ name: {"Place": "x"} }));
+            trackers::turn(w.c, w.user, w.chat, t.id, false, 1)?;
+            w.say("On they go.");
+        }
+        for t in trackers::list(w.c, w.user)? {
+            trackers::turn(w.c, w.user, w.chat, t.id, true, 2)?;
+        }
+        let mut n = 0;
+        while let Some(p) = w.plan(Some(1), false) {
+            n += 1;
+            assert!(n <= 22, "asked again about the same message");
+            w.end(&w.queue(p), &json!("no"));
+        }
+        assert_eq!(n, 22);
+        Ok(())
+    });
+}

@@ -127,8 +127,18 @@ pub fn next_part(tx: &Connection, uid: i64, ended: i64) -> rt_store::Result<Opti
     if Settings::load(tx, uid, chat_id)?.needs_a_person(tx, uid)? {
         return Ok(None);
     }
-    match trackers::plan(tx, uid, chat_id, None, job.again, Some(&job.then))? {
-        Some(plan) => send(tx, uid, chat_id, plan, false, job.again).map(Some),
+    let plan = |again| trackers::plan(tx, uid, chat_id, None, again, Some(&job.then));
+    let mut again = job.again;
+    let mut next = plan(again)?;
+    // Another branch or reply is on screen by now. Nobody asked to write
+    // its states anew.
+    let moved = |p: &Plan| (p.message_id, Some(p.swipe_index)) != (job.message_id, job.swipe_index);
+    if again && next.as_ref().is_some_and(moved) {
+        again = false;
+        next = plan(again)?;
+    }
+    match next {
+        Some(plan) => send(tx, uid, chat_id, plan, false, again).map(Some),
         None => Ok(None),
     }
 }

@@ -187,6 +187,10 @@ pub struct TrackerUpdate {
     pub message_id: i64,
     /// The ids of the trackers it updates.
     pub trackers: Vec<i64>,
+    /// The ids of trackers that are behind too, but have read up to another
+    /// message. They are updated next when somebody asked, except where a
+    /// person has to start each request: there it takes one more.
+    pub then: Vec<i64>,
     /// How many older messages had no room.
     pub left: usize,
     /// It started by itself.
@@ -200,6 +204,7 @@ fn view(generation: GenView, job: TrackerJob) -> TrackerUpdate {
         generation,
         message_id: job.message_id,
         trackers: job.trackers.iter().map(|t| t.id).collect(),
+        then: job.then,
         left: job.left,
         auto: job.auto,
         cut: job.cut,

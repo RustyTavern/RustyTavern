@@ -47,7 +47,8 @@ pub struct TrackerJob {
     /// Hash of the message's text that the model read.
     pub read: String,
     pub trackers: Vec<Ask>,
-    /// The trackers whose turn is next, when somebody asked for all of them.
+    /// The trackers that are behind too, but have read up to another message.
+    /// Their turn is next when somebody asked for all of them.
     #[serde(default)]
     pub then: Vec<i64>,
     /// `then` is written anew also where it is up to date.
@@ -103,7 +104,7 @@ pub fn job_shown(
 ) -> Result<Option<(GenView, TrackerJob)>> {
     conv::chat_row(conn, user_id, chat_id)?;
     let mut open: HashSet<i64> = on_in(conn, chat_id)?.iter().map(|t| t.id).collect();
-    for g in newest(conn, chat_id, ATTEMPTS)? {
+    for g in attempts(conn, chat_id)? {
         let Some(job) = state(&g) else { continue };
         let failed = g.used_at.is_none() && matches!(g.status.as_str(), "error" | "interrupted");
         if g.is_active() || (failed && job.wrong().any(|id| open.contains(&id))) {
@@ -116,8 +117,20 @@ pub fn job_shown(
     Ok(None)
 }
 
-/// How many jobs back a tracker's last attempt is looked for.
-const ATTEMPTS: i64 = 20;
+/// The newest jobs of a chat, as many as it takes to find the last attempt
+/// of each tracker that is on: each can have had a job of its own.
+fn attempts(conn: &Connection, chat_id: i64) -> Result<Vec<GenView>> {
+    const FEW: i64 = 20;
+    let jobs = newest(conn, chat_id, FEW)?;
+    if (jobs.len() as i64) < FEW {
+        return Ok(jobs);
+    }
+    // Twice, for the ones somebody asked for in between.
+    match 2 * on_in(conn, chat_id)?.len() as i64 {
+        n if n > FEW => newest(conn, chat_id, n),
+        _ => Ok(jobs),
+    }
+}
 
 /// What to update in a chat, or `None` when every tracker that is on is up
 /// to date.
@@ -129,7 +142,8 @@ const ATTEMPTS: i64 = 20;
 ///
 /// Trackers that have read up to different messages are not asked together:
 /// a model that sees a message twice may count what happens in it twice.
-/// The ones with the least to read come first.
+/// The ones with the least to read come first, but behind any that was not
+/// asked about this message yet, so one that keeps failing holds up nobody.
 pub fn plan(
     conn: &Connection,
     user_id: i64,
@@ -164,19 +178,24 @@ pub fn plan(
             None => None,
         };
         // What a person changed here is not lost when it is written anew.
-        let base = here.filter(|r| r.edited.is_some()).or(before);
-        let values = match &base {
-            Some(r) => rules::fit(&t.fields, &r.stands(conn)?.values),
-            None => Values::new(),
+        let edited = here.filter(|r| r.edited.is_some());
+        let values = match (&edited, &before) {
+            (Some(r), _) => r.start(conn)?.values,
+            (None, Some(r)) => r.stands(conn)?.values,
+            (None, None) => Values::new(),
+        };
+        let base = match edited.or(before) {
+            Some(r) => Some(Base {
+                id: r.id,
+                rev: r.stands(conn)?.rev,
+            }),
+            None => None,
         };
         let ask = Ask {
             id: t.id,
             name: t.name,
-            base: base.map(|r| Base {
-                id: r.id,
-                rev: r.rev,
-            }),
-            values,
+            base,
+            values: rules::fit(&t.fields, &values),
             fields: t.fields,
         };
         behind.push((after, ask));
@@ -201,23 +220,19 @@ pub fn plan(
             .take_while(|id| after.is_none_or(|a| **id > a))
             .count()
     };
-    let jobs: Vec<TrackerJob> = match every {
-        Some(_) => newest(conn, chat_id, ATTEMPTS)?
-            .iter()
-            .filter_map(state)
-            .collect(),
-        None => Vec::new(),
+    // Newest first.
+    let jobs: Vec<TrackerJob> = attempts(conn, chat_id)?.iter().filter_map(state).collect();
+    let last = |ask: &Ask| {
+        jobs.iter()
+            .position(|j| j.trackers.iter().any(|a| a.id == ask.id))
     };
+    // The same message with another text is new.
+    let here =
+        |j: &TrackerJob| j.message_id == target && j.swipe_index == Some(swipe) && j.read == read;
     let due = |after: Option<i64>, ask: &Ask| {
         let Some(every) = every else { return true };
-        let tried = jobs
-            .iter()
-            .find(|j| j.trackers.iter().any(|a| a.id == ask.id));
-        let tried = match tried {
-            // The same message with another text is new.
-            Some(j) if j.message_id == target => {
-                (j.swipe_index == Some(swipe) && j.read == read).then_some(target)
-            }
+        let tried = match last(ask).map(|n| &jobs[n]) {
+            Some(j) if j.message_id == target => here(j).then_some(target),
             Some(j) if messages.contains(&j.message_id) => Some(j.message_id),
             _ => None,
         };
@@ -225,7 +240,9 @@ pub fn plan(
     };
     let Some(after) = behind
         .iter()
-        .find(|(after, ask)| since(*after) > 0 && due(*after, ask))
+        .filter(|(after, ask)| since(*after) > 0 && due(*after, ask))
+        // The first of those tried longest ago.
+        .min_by_key(|(_, ask)| last(ask).filter(|n| here(&jobs[*n])).map(std::cmp::Reverse))
         .map(|(after, _)| *after)
     else {
         return Ok(None);
@@ -324,23 +341,30 @@ pub(crate) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Opt
         let here = states::at(conn, ask.id, job.message_id, swipe)?;
         let new = match here.filter(|r| r.edited.is_some()) {
             Some(row) => {
-                let mine = row.stands(conn)?.values;
-                // What the person had in front of them when they changed it.
-                let from = if ask.base.is_some_and(|b| b.id == row.id) {
-                    &ask.values
-                } else {
-                    &row.value
-                };
-                rules::merge(from, &mine, &theirs).map(|m| (theirs, Some(m)))
+                // Where it would start now: what differs from where it did
+                // start was changed meanwhile.
+                let now = row.start(conn)?;
+                let mine = rules::fit(&tracker.fields, &now.values);
+                let before = rules::fit(&tracker.fields, &now.before);
+                let from = rules::fit(&tracker.fields, &ask.values);
+                rules::merge(&from, &mine, &theirs).map(|all| {
+                    // Without the person's changes, so they are still known
+                    // as theirs when the message is read once more.
+                    let value = rules::merge(&mine, &before, &all).unwrap_or(theirs);
+                    (value, Some(all))
+                })
             }
             None => {
                 let changed = match ask.base {
-                    Some(b) => states::by_id(conn, b.id)?.filter(|r| r.rev != b.rev),
+                    Some(b) => match states::by_id(conn, b.id)? {
+                        Some(r) => Some(r.stands(conn)?).filter(|s| s.rev != b.rev),
+                        None => None,
+                    },
                     None => None,
                 };
                 let value = match changed {
-                    Some(r) => {
-                        let mine = rules::fit(&ask.fields, &r.stands(conn)?.values);
+                    Some(s) => {
+                        let mine = rules::fit(&ask.fields, &s.values);
                         rules::merge(&ask.values, &mine, &theirs)
                     }
                     None => Ok(theirs),
@@ -428,7 +452,7 @@ pub(crate) fn moved(
         return Ok(());
     };
     // Finished ones too: they say which reply was tried last.
-    for g in newest(conn, chat_id, ATTEMPTS)? {
+    for g in attempts(conn, chat_id)? {
         let Some(job) = state(&g).filter(|j| j.message_id == message_id) else {
             continue;
         };

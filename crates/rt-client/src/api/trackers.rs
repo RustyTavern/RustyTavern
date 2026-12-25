@@ -35,6 +35,8 @@ pub struct TrackerState {
     pub values: Map<String, Value>,
     /// Somebody changed it by hand.
     pub edited: bool,
+    /// Another one whenever the values change. Only good to compare: a later
+    /// one can be lower.
     pub rev: i64,
     pub updated_at: i64,
 }
@@ -60,6 +62,10 @@ pub struct TrackerUpdate {
     pub message_id: i64,
     /// The ids of the trackers it updates.
     pub trackers: Vec<i64>,
+    /// The ids of trackers that are behind too, but have read up to another
+    /// message. They are updated next when somebody asked, except where
+    /// `needs_a_person`: there it takes one more request.
+    pub then: Vec<i64>,
     /// How many older messages had no room.
     pub left: usize,
     /// It started by itself.

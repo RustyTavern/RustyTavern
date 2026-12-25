@@ -182,6 +182,7 @@ async fn a_bad_answer_keeps_the_last_state_and_can_be_tried_again() {
     let error = j["update"]["generation"]["error"].as_str().unwrap();
     assert!(error.contains("Stats"), "{error}");
     assert_eq!(j["update"]["auto"], true);
+    assert_eq!(j["update"]["then"], json!([]));
 
     let (s, again) = g.run_trackers("op-tr-b-run1").await;
     assert_eq!(s, StatusCode::OK, "{again}");
@@ -477,7 +478,11 @@ async fn one_request_updates_trackers_that_are_at_different_messages() {
     let on = json!({"op_id": "op-tr-m-on", "on": true, "base_rev": 0});
     assert_eq!(g.send_to(&path, on).await.0, StatusCode::OK);
     g.say("op-tr-m-say", "Rest a while.").await;
-    assert_eq!(g.run_trackers("op-tr-m-run").await.0, StatusCode::OK);
+    let (s, first) = g.run_trackers("op-tr-m-run").await;
+    assert_eq!(
+        (s, &first["detail"]["then"]),
+        (StatusCode::OK, &json!([mood]))
+    );
     let j = g
         .tracked(|j| j["trackers"][1]["state"]["values"]["1"] == "calm")
         .await;

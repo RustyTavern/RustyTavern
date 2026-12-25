@@ -2063,7 +2063,12 @@ values: Record<string, unknown>,
 /**
  * Somebody changed it by hand.
  */
-edited: boolean, rev: number, updated_at: number, };
+edited: boolean, 
+/**
+ * Another one whenever the values change. Only good to compare: a later
+ * one can be lower.
+ */
+rev: number, updated_at: number, };
 
 export type ChatTracker = { tracker: Tracker, on: boolean, 
 /**
@@ -2088,6 +2093,12 @@ message_id: number,
  * The ids of the trackers it updates.
  */
 trackers: Array<number>, 
+/**
+ * The ids of trackers that are behind too, but have read up to another
+ * message. They are updated next when somebody asked, except where
+ * `needs_a_person`: there it takes one more request.
+ */
+then: Array<number>, 
 /**
  * How many older messages had no room.
  */

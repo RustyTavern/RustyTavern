@@ -39,7 +39,8 @@ CREATE TABLE tracker_states (
     message_id  INTEGER NOT NULL REFERENCES messages (id),
     swipe_index INTEGER NOT NULL,
     tracker_id  INTEGER NOT NULL REFERENCES trackers (id),
-    -- JSON by field id. What a model wrote; {} when none did.
+    -- JSON by field id. What a model wrote, or for an edit where none did,
+    -- the state before it.
     value       TEXT NOT NULL,
     -- The same after a person changed it. It counts instead of value.
     edited      TEXT,
