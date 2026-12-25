@@ -153,9 +153,40 @@ test('a suggestion about a fact that changed meanwhile cannot be accepted', asyn
   await expect(accept).toBeEnabled();
   await env.api.post(`/api/memory/entries/${fact.id}/update`, { base_rev: fact.rev, content: 'sinks' });
   await accept.click();
-  await expect(review(page)).toContainText('changed or deleted after the model read it');
+  await expect(review(page)).toContainText('changed, moved or deleted after the model read it');
   await expect(accept).toBeDisabled();
   expect((await env.api.get<any>(`/api/memory/entries/${fact.id}`)).content).toBe('sinks');
   await review(page).getByRole('button', { name: 'Dismiss: swims well' }).click();
   await expect(review(page)).toHaveCount(0);
+});
+
+test('a fact that a suggestion changed ends there, and can be used again', { tag: '@phone' }, async ({ page }, info) => {
+  const chat = await newChat();
+  const ids: number[] = [];
+  for (const text of ['The lake is black.', 'Rin has the key.']) ids.push((await env.api.post<any>(`/api/chats/${chat}/messages`, { text })).message.id);
+  const book = (await env.api.post<any>('/api/memory/books', { name: 'Notes', scope: `chat:${chat}` })).id;
+  await env.api.post<any>(`/api/memory/books/${book}/memories`, { kind: 'fact', character_id: character, content: 'swims badly' });
+  model.setReply(JSON.stringify([{ do: 'change', note: 1, text: 'swims well', message: 2 }]));
+  await open(page, chat, 'Rin has the key.');
+  await find(page);
+  await review(page).getByRole('button', { name: 'Accept: swims well' }).click();
+  const old = item(page, 'swims badly');
+  await expect(old).toContainText('Ended at message 3');
+  await expect(item(page, 'swims well')).toContainText('Message 3');
+  await expect(item(page, 'swims well')).not.toContainText('Ended');
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ended-${info.project.name}.png` });
+  let text = await prompt(chat);
+  expect(text).toContain('swims well');
+  expect(text).not.toContain('swims badly');
+
+  // Where the story never came to that message, nothing changed.
+  const copy = (await env.api.post<any>(`/api/chats/${chat}/duplicate`, { upto: ids[0] })).chat_id;
+  text = await prompt(copy);
+  expect(text).toContain('swims badly');
+  expect(text).not.toContain('swims well');
+
+  await old.getByRole('button', { name: 'swims badly', exact: true }).click();
+  await old.getByRole('button', { name: 'Use it again' }).click();
+  await expect(old).not.toContainText('Ended');
+  expect(await prompt(chat)).toContain('swims badly');
 });

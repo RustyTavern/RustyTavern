@@ -84,7 +84,7 @@
   }
 
   // The message numbers matter only once a memory covers some of this chat.
-  const covers = $derived(chat.memories.list.length > 0 || (books ?? []).some((b) => b.memories.some((m) => m.chat_id === chat.id || m.learned_from?.chat_id === chat.id)));
+  const covers = $derived(chat.memories.list.length > 0 || (books ?? []).some((b) => b.memories.some((m) => m.chat_id === chat.id || m.learned_from?.chat_id === chat.id || m.ended.some((e) => e.chat_id === chat.id))));
   $effect(() => {
     void chat.rev;
     void chat.head;

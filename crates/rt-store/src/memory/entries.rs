@@ -118,10 +118,10 @@ stored_as_text! {
     Voice { System = "system", User = "user", Assistant = "assistant" }
 }
 
-/// The message an item was learned from.
+/// A message of a chat that an item came from or ended at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct LearnedFrom {
+pub struct MessageRef {
     pub chat_id: i64,
     pub message_id: i64,
 }
@@ -173,7 +173,10 @@ pub struct Memory {
     /// character was deleted for good.
     pub character_id: Option<i64>,
     /// The newest message an item was learned from, when it is known.
-    pub learned_from: Option<LearnedFrom>,
+    pub learned_from: Option<MessageRef>,
+    /// Where an item stopped holding: it does not count on a branch with one
+    /// of these messages, and goes on counting on the others.
+    pub ended: Vec<MessageRef>,
     pub source: Source,
     /// The connection and prompt that wrote it; null when a person did.
     pub connection_id: Option<i64>,
@@ -224,6 +227,7 @@ pub struct NewMemory {
     pub tells_of: Vec<Told>,
     /// For an item.
     pub character_id: Option<i64>,
+    pub ended: Vec<MessageRef>,
     pub source: Source,
     pub connection_id: Option<i64>,
     pub prompt: Option<String>,
@@ -247,6 +251,7 @@ impl Default for NewMemory {
             made_from: Vec::new(),
             tells_of: Vec::new(),
             character_id: None,
+            ended: Vec::new(),
             source: Source::Manual,
             connection_id: None,
             prompt: None,
@@ -269,6 +274,8 @@ pub struct MemoryPatch {
     pub depth: Option<i64>,
     pub role: Option<Voice>,
     pub ranges: Option<Vec<Range>>,
+    /// Where an item goes on not holding. Can only leave some out.
+    pub ended: Option<Vec<MessageRef>>,
 }
 
 pub(super) const COLUMNS: &str = "e.id, e.book_id, e.title, e.content, e.keywords, e.mode,
@@ -283,6 +290,8 @@ struct Extra {
     tells_of: Vec<Told>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     character_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ended: Vec<MessageRef>,
 }
 
 fn extra(r: &Row<'_>, at: usize) -> rusqlite::Result<Extra> {
@@ -293,12 +302,17 @@ fn extra(r: &Row<'_>, at: usize) -> rusqlite::Result<Extra> {
 }
 
 /// What [`extra`] reads back.
-pub(crate) fn extra_column(tells_of: &[Told], character_id: Option<i64>) -> Result<Option<String>> {
-    (!tells_of.is_empty() || character_id.is_some())
+pub(crate) fn extra_column(
+    tells_of: &[Told],
+    character_id: Option<i64>,
+    ended: &[MessageRef],
+) -> Result<Option<String>> {
+    (!tells_of.is_empty() || character_id.is_some() || !ended.is_empty())
         .then(|| {
             to_json(&Extra {
                 tells_of: tells_of.to_vec(),
                 character_id,
+                ended: ended.to_vec(),
             })
         })
         .transpose()
@@ -355,11 +369,12 @@ pub(super) fn row(r: &Row<'_>) -> rusqlite::Result<Memory> {
         updated_at: r.get(23)?,
         kind: r.get(24)?,
         character_id: extra.character_id,
-        learned_from: source.map(|t| LearnedFrom {
+        learned_from: source.map(|t| MessageRef {
             chat_id: t.chat_id,
             message_id: t.range.last,
         }),
         tells_of: extra.tells_of,
+        ended: extra.ended,
     })
 }
 
@@ -651,7 +666,7 @@ pub(super) fn insert(conn: &Connection, i: &Insert<'_>) -> Result<i64> {
             i.n.prompt,
             i.stale,
             i.now,
-            extra_column(&i.n.tells_of, i.n.character_id)?
+            extra_column(&i.n.tells_of, i.n.character_id, &i.n.ended)?
         ],
     )?;
     let id = conn.last_insert_rowid();
@@ -708,7 +723,7 @@ pub(super) fn save(
             changed.checked,
             changed.unsure,
             now_secs(),
-            extra_column(&m.tells_of, m.character_id)?
+            extra_column(&m.tells_of, m.character_id, &m.ended)?
         ],
     )?;
     if changed.text {
@@ -769,6 +784,14 @@ pub fn update(
         if !m.ranges.is_empty() {
             return Err(invalid("an entry about a topic covers no messages".into()));
         }
+    }
+    if let Some(ended) = &p.ended {
+        if ended.iter().any(|e| !m.ended.contains(e)) {
+            return Err(invalid(
+                "a fact or relationship ends where a suggestion was accepted; this can only take that back".into(),
+            ));
+        }
+        m.ended.clone_from(ended);
     }
     if m.kind.is_item() {
         item::check(conn, user_id, &before, &mut m)?;
@@ -940,19 +963,29 @@ pub(super) fn forget_chat(conn: &Connection, user_id: i64, chat_id: i64) -> Resu
          WHERE chat_id = ?1",
         params![chat_id],
     )?;
+    // Without its end an item would count again, in every chat.
+    conn.execute(
+        "UPDATE memory_entries SET enabled = 0
+         WHERE extra IS NOT NULL
+           AND EXISTS (SELECT 1 FROM json_each(extra, '$.ended') t
+                       WHERE json_extract(t.value, '$.chat_id') = ?1)",
+        params![chat_id],
+    )?;
     for table in ["memory_entries", "memory_entry_versions"] {
-        conn.execute(
-            &format!(
-                "UPDATE {table} SET extra = json_set(extra, '$.tells_of',
-                     json((SELECT json_group_array(json(t.value))
-                           FROM json_each(extra, '$.tells_of') t
-                           WHERE json_extract(t.value, '$.chat_id') != ?1)))
-                 WHERE extra IS NOT NULL
-                   AND EXISTS (SELECT 1 FROM json_each(extra, '$.tells_of') t
-                               WHERE json_extract(t.value, '$.chat_id') = ?1)"
-            ),
-            params![chat_id],
-        )?;
+        for list in ["$.tells_of", "$.ended"] {
+            conn.execute(
+                &format!(
+                    "UPDATE {table} SET extra = json_set(extra, '{list}',
+                         json((SELECT json_group_array(json(t.value))
+                               FROM json_each(extra, '{list}') t
+                               WHERE json_extract(t.value, '$.chat_id') != ?1)))
+                     WHERE extra IS NOT NULL
+                       AND EXISTS (SELECT 1 FROM json_each(extra, '{list}') t
+                                   WHERE json_extract(t.value, '$.chat_id') = ?1)"
+                ),
+                params![chat_id],
+            )?;
+        }
     }
     let ids: Vec<i64> = conn
         .prepare_cached(

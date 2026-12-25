@@ -2,7 +2,7 @@
 
 //! Which memories a prompt can use, and what each one covers of it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, params};
 
@@ -70,7 +70,8 @@ impl Branch {
 /// One that covers messages of this chat counts only on a branch through
 /// its last covered message; on another, a combined memory gives way to
 /// those it was made from. An item counts only on a branch with the messages
-/// it was learned from. One of another chat always counts.
+/// it was learned from, until one it ended at. One of another
+/// chat counts unless it ended there.
 pub fn books_for_prompt(
     conn: &Connection,
     user_id: i64,
@@ -113,7 +114,10 @@ pub fn books_for_prompt(
         Some(end) if here => up(conn, end)?,
         _ => Vec::new(),
     };
-    found.retain(|f| !f.memory.kind.is_item() || item::happened(&f.memory, chat_id, &path));
+    if found.iter().any(|f| f.memory.kind.is_item()) {
+        let path: HashSet<i64> = path.iter().copied().collect();
+        found.retain(|f| !f.memory.kind.is_item() || item::holds(&f.memory, chat_id, &path));
+    }
     let branch = Branch { chat_id, path };
     for f in found.iter_mut().filter(|f| f.memory.enabled && told(f)) {
         let list = f.memory.tells_of.iter().filter(|t| t.chat_id == chat_id);

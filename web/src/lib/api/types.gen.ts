@@ -1355,7 +1355,7 @@ export type MemoryRole = "system" | "user" | "assistant";
 
 export type MessageRange = { first: number, last: number, };
 
-export type LearnedFrom = { chat_id: number, message_id: number, };
+export type MessageRef = { chat_id: number, message_id: number, };
 
 export type MadeFrom = { id: number, rev: number, 
 /**
@@ -1416,7 +1416,12 @@ character_id: number | null,
 /**
  * The message a fact or relationship is from, when there is one.
  */
-learned_from: LearnedFrom | null, source: SummarySource, 
+learned_from: MessageRef | null, 
+/**
+ * Where a fact or relationship stopped holding: it does not count on a
+ * branch with one of these messages, and goes on counting on the others.
+ */
+ended: Array<MessageRef>, source: SummarySource, 
 /**
  * The connection and prompt that wrote it; null when a person did.
  */
@@ -1463,7 +1468,12 @@ export type UpdateMemory = { op_id: string, base_rev: number,
 /**
  * Moves it to another book.
  */
-book_id?: number, title?: string, content?: string, keywords?: Array<string>, mode?: MemoryMode, enabled?: boolean, order?: number, place?: MemoryPlace, depth?: number, role?: MemoryRole, ranges?: Array<MessageRange>, };
+book_id?: number, title?: string, content?: string, keywords?: Array<string>, mode?: MemoryMode, enabled?: boolean, order?: number, place?: MemoryPlace, depth?: number, role?: MemoryRole, ranges?: Array<MessageRange>, 
+/**
+ * Where a fact or relationship goes on not holding. Can only leave out
+ * some of its `ended`, which makes it count there again.
+ */
+ended?: Array<MessageRef>, };
 
 export type RestoreMemory = { op_id: string, base_rev: number, 
 /**
@@ -1608,8 +1618,8 @@ index: number, };
 
 export type SettledFact = { 
 /**
- * The item added or changed; null when one was removed or the proposal
- * was dismissed.
+ * The item added, also in place of the one it changes, which ends; null
+ * when one was removed or the proposal was dismissed.
  */
 memory: Memory | null, 
 /**

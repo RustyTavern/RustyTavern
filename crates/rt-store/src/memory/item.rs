@@ -6,8 +6,12 @@
 //! that story, until the user moves it to the character's own book.
 //!
 //! It covers no messages. `tells_of` holds those it was learned from, which
-//! decide on which branch and for whom it counts. The title of a relationship
-//! is whom it is with; a fact has none.
+//! decide on which branch and for whom it counts. When the story changes it,
+//! it ends at a message (`ended`) and another takes its place from there, so
+//! the other branches keep it. The title of a relationship is whom it is
+//! with; a fact has none.
+
+use std::collections::HashSet;
 
 use rt_core::facts::MAX_TEXT;
 use rt_core::knowledge::History;
@@ -15,7 +19,7 @@ use rt_core::settings::Scope;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::books::{self, MemoryBook};
-use super::entries::{self, Changed, Memory, MemoryKind, Mode, NewMemory, Place};
+use super::entries::{self, Changed, Memory, MemoryKind, MessageRef, Mode, NewMemory, Place};
 use super::{Range, Source, Told, up};
 use crate::error::{Result, StoreError};
 use crate::generations::HistoryTurn;
@@ -160,29 +164,38 @@ pub fn to_character(conn: &Connection, user_id: i64, id: i64, base_rev: i64) -> 
 }
 
 /// Before a book moves to a character: refuses when it holds items about
-/// another one, which would never be used there.
+/// another one, which would never be used there. Those in the trash count,
+/// since they can come back.
 pub(super) fn may_move_to(conn: &Connection, book_id: i64, scope: Scope) -> Result<()> {
     let Scope::Character(character) = scope else {
         return Ok(());
     };
-    let others = entries::of_book(conn, book_id)?
-        .iter()
-        .any(|m| m.kind.is_item() && m.character_id != Some(character));
-    if others {
-        return invalid(
-            "this book holds facts or relationships of another character; delete those or move them to that character first",
-        );
+    let (others, live): (bool, bool) = conn
+        .prepare_cached(
+            "SELECT count(*) > 0, coalesce(max(deleted_at IS NULL), 0) FROM memory_entries
+             WHERE book_id = ?1 AND kind IN ('fact', 'relationship')
+               AND json_extract(extra, '$.character_id') IS NOT ?2",
+        )?
+        .query_row(params![book_id, character], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    match (others, live) {
+        (false, _) => Ok(()),
+        (_, true) => invalid(
+            "this book holds facts or relationships of another character; move those to that character or delete them for good first",
+        ),
+        (_, false) => invalid(
+            "facts or relationships of another character from this book are in the trash; delete them for good there first, or restore them and move them to that character",
+        ),
     }
-    Ok(())
 }
 
 /// Whether an item counts where the history is `path`: every message of this
-/// chat it was learned from is there. On another branch it did not happen.
-pub(super) fn happened(m: &Memory, chat_id: i64, path: &[i64]) -> bool {
-    m.tells_of
-        .iter()
-        .filter(|t| t.chat_id == chat_id)
-        .all(|t| path.contains(&t.range.last))
+/// chat it was learned from is there, and none it ended at. On another branch
+/// it did not happen, or has not ended. One that ended in another chat does
+/// not count here: what took its place there may be in the same book.
+pub(super) fn holds(m: &Memory, chat_id: i64, path: &HashSet<i64>) -> bool {
+    let mut told = m.tells_of.iter().filter(|t| t.chat_id == chat_id);
+    let ended = |e: &MessageRef| e.chat_id != chat_id || path.contains(&e.message_id);
+    told.all(|t| path.contains(&t.range.last)) && !m.ended.iter().any(ended)
 }
 
 /// An item that a job may read.
@@ -194,25 +207,49 @@ pub struct Known {
 }
 
 /// The items about a character that count in this chat on the open branch,
-/// those turned off included.
-pub fn known(conn: &Connection, user_id: i64, chat_id: i64, character: i64) -> Result<Vec<Known>> {
+/// those turned off included. For one who only knows what they were there
+/// for (`limited`), without those their own replies do not get either.
+pub fn known(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    character: i64,
+    limited: bool,
+) -> Result<Vec<Known>> {
     let head = crate::conversation::chat_row(conn, user_id, chat_id)?.head;
-    let path = match head {
-        Some(head) => up(conn, head)?,
-        None => Vec::new(),
+    let path: HashSet<i64> = match head {
+        Some(head) => up(conn, head)?.into_iter().collect(),
+        None => HashSet::new(),
     };
     let mut out = Vec::new();
     for b in books::for_chat(conn, user_id, chat_id)? {
         let of_chat = b.book.scope == Scope::Chat(chat_id);
-        out.extend(
-            b.memories
-                .into_iter()
-                .filter(|m| m.kind.is_item() && m.character_id == Some(character))
-                .filter(|m| happened(m, chat_id, &path))
-                .map(|memory| Known { memory, of_chat }),
-        );
+        for memory in b.memories {
+            if !memory.kind.is_item()
+                || memory.character_id != Some(character)
+                || !holds(&memory, chat_id, &path)
+            {
+                continue;
+            }
+            if limited {
+                let told = memory.tells_of.iter().filter(|t| t.chat_id == chat_id);
+                let told: Vec<i64> = told.map(|t| t.range.last).collect();
+                let seen = crate::presence::seen_by(conn, character, &told)?;
+                if !told.iter().all(|id| seen.contains(id)) {
+                    continue;
+                }
+            }
+            out.push(Known { memory, of_chat });
+        }
     }
     Ok(out)
+}
+
+/// Who a job is about.
+pub struct Witness {
+    pub name: String,
+    /// They only know what they were there for.
+    pub limited: bool,
 }
 
 /// A member's name in this chat, and those of `messages` they know of: all,
@@ -222,7 +259,7 @@ pub fn witnessed(
     chat_id: i64,
     character: i64,
     messages: &mut Vec<HistoryTurn>,
-) -> Result<String> {
+) -> Result<Witness> {
     let found: Option<(String, String)> = conn
         .prepare_cached(
             "SELECT v.name, m.history FROM chat_members m
@@ -235,12 +272,13 @@ pub fn witnessed(
     let Some((name, history)) = found else {
         return invalid("this character is not in the chat; pick one who is");
     };
-    if History::parse(&history).unwrap_or_default() != History::All {
+    let limited = History::parse(&history).unwrap_or_default() != History::All;
+    if limited {
         let ids: Vec<i64> = messages.iter().map(|m| m.id).collect();
         let seen = crate::presence::seen_by(conn, character, &ids)?;
         messages.retain(|m| seen.contains(&m.id));
     }
-    Ok(name)
+    Ok(Witness { name, limited })
 }
 
 /// Changes when the message says something else.
@@ -274,17 +312,47 @@ pub fn set_stale(conn: &Connection, user_id: i64, id: i64) -> Result<Memory> {
     entries::memory(conn, user_id, id)
 }
 
-/// The item, if it is as the model read it. Anything else is a conflict,
-/// also when it or its book was deleted.
-pub fn as_read(conn: &Connection, user_id: i64, id: i64, rev: i64) -> Result<Memory> {
-    match entries::current(conn, user_id, id, rev) {
-        Err(StoreError::NotFound(_)) => Err(StoreError::Conflict {
+/// The item, if it is as the model read it in this chat's own book. Anything
+/// else is a conflict: another text, one that was deleted, and one that holds
+/// in other chats too by now, also when its whole book moved.
+pub fn as_read(conn: &Connection, user_id: i64, chat_id: i64, id: i64, rev: i64) -> Result<Memory> {
+    let conflict = |current_rev| {
+        Err(StoreError::Conflict {
             what: "The fact or relationship this is about".into(),
-            current_rev: entries::anywhere(conn, user_id, id)?.map_or(0, |m| m.rev),
+            current_rev,
             current: None,
-        }),
+        })
+    };
+    match entries::current(conn, user_id, id, rev) {
+        Ok(m) if books::book(conn, user_id, m.book_id)?.scope != Scope::Chat(chat_id) => {
+            conflict(m.rev)
+        }
+        Err(StoreError::NotFound(_)) => {
+            conflict(entries::anywhere(conn, user_id, id)?.map_or(0, |m| m.rev))
+        }
         found => found,
     }
+}
+
+/// Ends an item at a message: it no longer counts on a branch with it. On the
+/// others nothing happened, so there it stays.
+pub fn end(
+    conn: &Connection,
+    user_id: i64,
+    (id, rev): (i64, i64),
+    at: MessageRef,
+) -> Result<Memory> {
+    let mut m = as_read(conn, user_id, at.chat_id, id, rev)?;
+    if !m.kind.is_item() {
+        return invalid("this memory is not a fact or relationship");
+    }
+    m.ended.push(at);
+    let changed = Changed {
+        text: false,
+        checked: false,
+        unsure: false,
+    };
+    entries::save(conn, user_id, &m, &changed)
 }
 
 /// A new text for an item, written by the model.
@@ -298,34 +366,40 @@ pub struct Rewrite {
     pub changed: bool,
 }
 
-/// Saves a new text as a version. It tells of the old messages too: the
-/// model read the old text. The out of date mark stays, since nobody says
-/// that the old messages were looked at again.
-pub fn rewrite(
+/// Ends an item at a message and adds a new one with another text, which
+/// counts from there. The new one tells of the old messages too: the model
+/// read the old text. It is as out of date as the old one was, since nobody
+/// says that those messages were looked at again.
+pub fn replace(
     conn: &Connection,
     user_id: i64,
-    id: i64,
-    base_rev: i64,
+    id_rev: (i64, i64),
+    at: MessageRef,
     r: Rewrite,
 ) -> Result<Memory> {
-    let mut m = as_read(conn, user_id, id, base_rev)?;
-    if !m.kind.is_item() {
-        return invalid("this memory is not a fact or relationship");
-    }
-    (_, m.content) = clean(m.kind, &m.title, &r.content)?;
-    entries::text_ok(&m.title, &m.content)?;
+    let old = end(conn, user_id, id_rev, at)?;
     // The newest goes last, see `Memory::learned_from`.
-    m.tells_of.retain(|t| !r.tells_of.contains(t));
-    m.tells_of.extend(r.tells_of);
-    m.source = Source::Generated;
-    m.connection_id = r.connection_id;
-    m.prompt = r.prompt;
-    let changed = Changed {
-        text: true,
-        checked: false,
-        unsure: r.changed,
+    let mut tells_of = old.tells_of;
+    tells_of.retain(|t| !r.tells_of.contains(t));
+    tells_of.extend(r.tells_of);
+    let new = NewMemory {
+        kind: old.kind,
+        title: old.title,
+        content: r.content,
+        enabled: old.enabled,
+        order: Some(old.order),
+        character_id: old.character_id,
+        tells_of,
+        source: Source::Generated,
+        connection_id: r.connection_id,
+        prompt: r.prompt,
+        ..NewMemory::default()
     };
-    entries::save(conn, user_id, &m, &changed)
+    let new = create(conn, user_id, old.book_id, new)?;
+    if old.stale || r.changed {
+        return set_stale(conn, user_id, new.id);
+    }
+    Ok(new)
 }
 
 /// Marks items learned from any of `ids` out of date, those in the trash

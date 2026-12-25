@@ -13,7 +13,7 @@ use super::apply::{Apply, damaged};
 use super::{CHARACTER, Chat, MEMORY, MEMORY_BOOK, MESSAGE, Meta, Records, Scope};
 use crate::books::{name_ok, priority_ok};
 use crate::error::{Result, StoreError};
-use crate::memory::entries::{self, MadeFrom, MemoryKind, Mode, Place, Voice};
+use crate::memory::entries::{self, MadeFrom, MemoryKind, MessageRef, Mode, Place, Voice};
 use crate::memory::{Range, Source, Told, copied_part};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -44,6 +44,9 @@ pub struct BookMemory {
     /// Whom an item is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub character: Option<i64>,
+    /// Where an item ended.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ended: Vec<MessageRef>,
     pub updated_at: i64,
     pub now: BookMemoryText,
     pub versions: Vec<BookMemoryVersion>,
@@ -136,13 +139,17 @@ pub(super) fn gather(
             if !covers(m.chat_id, &m.ranges) {
                 continue;
             }
-            // An item without the messages it was learned from would count
-            // on every branch.
+            // An item without the messages it was learned from, or ended at,
+            // would count on every branch.
+            let at = |e: &MessageRef| Range {
+                first: e.message_id,
+                last: e.message_id,
+            };
+            let mut told = m.tells_of.iter().map(|t| (t.chat_id, t.range));
+            let mut ended = m.ended.iter().map(|e| (e.chat_id, at(e)));
             if m.kind.is_item()
-                && !m
-                    .tells_of
-                    .iter()
-                    .all(|t| covers(Some(t.chat_id), &[t.range]))
+                && !(told.all(|(chat, r)| covers(Some(chat), &[r]))
+                    && ended.all(|(chat, r)| covers(Some(chat), &[r])))
             {
                 continue;
             }
@@ -172,7 +179,8 @@ pub(super) fn gather(
                 },
                 kind: m.kind,
                 mode: m.mode,
-                enabled: m.enabled,
+                // An end that does not come along: off, or it would count.
+                enabled: m.enabled && m.ended.iter().all(|e| copied.contains_key(&e.chat_id)),
                 order: m.order,
                 tier: m.tier,
                 place: m.place,
@@ -180,6 +188,11 @@ pub(super) fn gather(
                 role: m.role,
                 stale: m.stale,
                 character: m.character_id,
+                ended: m
+                    .ended
+                    .into_iter()
+                    .filter(|e| copied.contains_key(&e.chat_id))
+                    .collect(),
                 updated_at: m.updated_at,
                 now: text(BookMemoryText {
                     title: m.title,
@@ -329,7 +342,7 @@ impl Apply<'_> {
             return Err(damaged());
         }
         let character = self.known(CHARACTER, m.character);
-        let now = self.checked_text(&m.now, character)?;
+        let now = self.checked_text(&m.now, character, &m.ended)?;
         self.conn.execute(
             "INSERT INTO memory_entries (user_id, book_id, chat_id, kind, title, content, keywords,
                 first_message_id, last_message_id, ranges, content_hash, source, prompt, mode,
@@ -351,7 +364,7 @@ impl Apply<'_> {
                 m.now.source.as_str(),
                 m.now.prompt,
                 m.mode.as_str(),
-                m.enabled,
+                m.enabled && !now.lost_end,
                 m.order,
                 m.tier,
                 m.place.as_str(),
@@ -366,7 +379,7 @@ impl Apply<'_> {
         )?;
         let id = self.note(MEMORY, m.meta.id, &m.meta.uid, m.meta.rev)?;
         for v in &m.versions {
-            let t = self.checked_text(&v.text, character)?;
+            let t = self.checked_text(&v.text, character, &[])?;
             self.conn.execute(
                 "INSERT INTO memory_entry_versions (entry_id, rev, chat_id, title, content,
                     keywords, first_message_id, last_message_id, ranges, content_hash, source,
@@ -393,7 +406,12 @@ impl Apply<'_> {
         Ok(id)
     }
 
-    fn checked_text(&self, t: &BookMemoryText, character: Option<i64>) -> Result<Checked> {
+    fn checked_text(
+        &self,
+        t: &BookMemoryText,
+        character: Option<i64>,
+        ended: &[MessageRef],
+    ) -> Result<Checked> {
         checked(entries::text_ok(&t.title, &t.content))?;
         let keywords = checked(entries::clean_keywords(&t.keywords))?;
         let (chat, ranges) = self.covers(t.chat, &t.ranges)?;
@@ -408,12 +426,28 @@ impl Apply<'_> {
                 }));
             }
         }
+        let mut ends = Vec::with_capacity(ended.len());
+        for e in ended {
+            let at = Range {
+                first: e.message_id,
+                last: e.message_id,
+            };
+            if let (Some(chat_id), _) = self.covers(Some(e.chat_id), &[at])?
+                && let Some(message_id) = self.known(MESSAGE, Some(e.message_id))
+            {
+                ends.push(MessageRef {
+                    chat_id,
+                    message_id,
+                });
+            }
+        }
         Ok(Checked {
+            lost_end: ends.len() < ended.len(),
             chat,
             ends: entries::range_columns(&ranges)?,
             keywords: crate::memory::to_json(&keywords)?,
             hash: crate::memory::hash(&t.content),
-            extra: entries::extra_column(&told, character)?,
+            extra: entries::extra_column(&told, character, &ends)?,
         })
     }
 
@@ -446,6 +480,8 @@ impl Apply<'_> {
 
 struct Checked {
     chat: Option<i64>,
+    /// A chat an item ended in is in the trash here.
+    lost_end: bool,
     ends: (Option<i64>, Option<i64>, Option<String>),
     keywords: String,
     hash: String,

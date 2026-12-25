@@ -277,10 +277,11 @@ pub fn queue_facts(
     };
     let mut found = scene::scene_to_read(tx, uid, chat_id, ask.range)?.messages;
     found.retain(|m| !m.text.trim().is_empty());
-    let name = item::witnessed(tx, chat_id, character, &mut found)?;
+    let who = item::witnessed(tx, chat_id, character, &mut found)?;
     if found.is_empty() {
         return Err(StoreError::Invalid(format!(
-            "{name} was not there for any of these messages; pick others"
+            "{} was not there for any of these messages; pick others",
+            who.name
         )));
     }
     let mut w = Writer::load(tx, uid, chat_id, None, facts::PROMPT)?;
@@ -290,8 +291,8 @@ pub fn queue_facts(
         .map(|(i, m)| format!("[{}] {}", i + 1, line(m, &w.char_name, &w.user_name)))
         .collect();
     // From here on it is about this one, not the first member.
-    w.char_name = name;
-    let (own, fixed): (Vec<_>, Vec<_>) = item::known(tx, uid, chat_id, character)?
+    w.char_name = who.name;
+    let (own, fixed): (Vec<_>, Vec<_>) = item::known(tx, uid, chat_id, character, who.limited)?
         .into_iter()
         .partition(|k| k.of_chat);
     let written = |list: &[item::Known]| -> Vec<String> {

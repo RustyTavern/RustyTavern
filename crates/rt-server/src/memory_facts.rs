@@ -11,11 +11,11 @@ use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use rt_core::facts::{self, Change, Proposal};
 use rt_engine::scene::{FactsAsk, queue_facts};
+use rt_store::StoreError;
 use rt_store::generations::{self as gens, About, Facts, GenView, MemoryJob, ReadItem};
-use rt_store::memory::entries::{Memory, MemoryKind, NewMemory};
+use rt_store::memory::entries::{Memory, MemoryKind, MessageRef, NewMemory};
 use rt_store::memory::{Range, Source, Told, books, item};
 use rt_store::rusqlite::Connection;
-use rt_store::{StoreError, trash};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
@@ -130,11 +130,13 @@ pub(crate) fn view(c: &Connection, g: &GenView, f: &Facts) -> rt_store::Result<F
             FactState::Open
         };
         let changed = match item {
-            Some(i) if state == FactState::Open => match item::as_read(c, g.user_id, i.id, i.rev) {
-                Ok(_) => false,
-                Err(StoreError::Conflict { .. }) => true,
-                Err(e) => return Err(e),
-            },
+            Some(i) if state == FactState::Open => {
+                match item::as_read(c, g.user_id, g.chat()?, i.id, i.rev) {
+                    Ok(_) => false,
+                    Err(StoreError::Conflict { .. }) => true,
+                    Err(e) => return Err(e),
+                }
+            }
             _ => false,
         };
         out.proposals.push(FactProposal {
@@ -215,8 +217,8 @@ pub struct SettleFact {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SettledFact {
-    /// The item added or changed; null when one was removed or the proposal
-    /// was dismissed.
+    /// The item added, also in place of the one it changes; null when one was
+    /// removed or the proposal was dismissed.
     pub memory: Option<Memory>,
     /// How many proposals of the draft are still open. With none left the
     /// draft is done with.
@@ -270,7 +272,9 @@ fn settled(
 }
 
 /// Makes one proposed change. A new item goes into the chat's own memory
-/// book.
+/// book. One that is changed or removed ends at the message the proposal
+/// names, or the last one read: branches without that message keep it. The
+/// changed text is a new item.
 #[utoipa::path(
     post,
     path = "/api/memory/drafts/{id}/accept",
@@ -326,6 +330,14 @@ fn apply(
             source: p.message.is_some(),
         })
         .collect();
+    // Where the story changed: the message named, else the last one read.
+    let at = from
+        .last()
+        .map(|m| MessageRef {
+            chat_id,
+            message_id: m.id,
+        })
+        .ok_or_else(|| StoreError::Invalid("this job read no messages".into()))?;
     let hashes: Vec<(i64, &str)> = from.iter().map(|m| (m.id, m.hash.as_str())).collect();
     let changed = item::changed_since(tx, chat_id, &hashes)?;
     let (kind, title, content) = match p.change {
@@ -340,12 +352,11 @@ fn apply(
                 prompt: Some(s.prompt.clone()),
                 changed,
             };
-            return item::rewrite(tx, uid, id, rev, new).map(Some);
+            return item::replace(tx, uid, (id, rev), at, new).map(Some);
         }
         Change::Remove { note } => {
             let ReadItem { id, rev, .. } = f.items[note];
-            item::as_read(tx, uid, id, rev)?;
-            trash::delete(tx, uid, trash::Kind::Memory, id, rev)?;
+            item::end(tx, uid, (id, rev), at)?;
             return Ok(None);
         }
     };

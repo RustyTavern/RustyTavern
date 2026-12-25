@@ -55,9 +55,9 @@ pub struct MessageRange {
     pub last: i64,
 }
 
-/// The message an item about a character was learned from.
+/// A message that an item about a character came from or ended at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct LearnedFrom {
+pub struct MessageRef {
     pub chat_id: i64,
     pub message_id: i64,
 }
@@ -117,7 +117,10 @@ pub struct Memory {
     /// for other kinds, and once that character is gone for good.
     pub character_id: Option<i64>,
     /// The message a fact or relationship is from, when there is one.
-    pub learned_from: Option<LearnedFrom>,
+    pub learned_from: Option<MessageRef>,
+    /// Where a fact or relationship stopped holding: it does not count on a
+    /// branch with one of these messages, and goes on counting on the others.
+    pub ended: Vec<MessageRef>,
     pub source: SummarySource,
     /// The connection and prompt that wrote it; null when a person did.
     pub connection_id: Option<i64>,
@@ -248,6 +251,10 @@ pub struct UpdateMemory {
     pub role: Option<MemoryRole>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ranges: Option<Vec<MessageRange>>,
+    /// Where a fact or relationship goes on not holding. Can only leave out
+    /// some of its `ended`, which makes it count there again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<Vec<MessageRef>>,
 }
 
 /// `POST /api/memory/entries/{id}/restore`
@@ -402,8 +409,8 @@ pub struct SettleFact {
 /// The answer to [`SettleFact`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct SettledFact {
-    /// The item added or changed; null when one was removed or the proposal
-    /// was dismissed.
+    /// The item added, also in place of the one it changes, which ends; null
+    /// when one was removed or the proposal was dismissed.
     pub memory: Option<Memory>,
     /// How many proposals are still open. With none left the draft is done
     /// with.
@@ -507,5 +514,5 @@ pub struct MemoryDraftOp {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; MemoryKind, MemoryMode, MemoryPlace, MemoryRole, MessageRange, LearnedFrom, MadeFrom, MemoryBook, Memory, FullMemoryBook, MemoryVersion, CreateMemoryBook, UpdateMemoryBook, CreateMemory, UpdateMemory, RestoreMemory, MemoryLeftOutWhy, MemoryLeftOut, MemoryDraft, TopicDraft, FactsDraft, FactAction, FactState, FactProposal, FactItem, FindFacts, SettleFact, SettledFact, MoveToCharacter, StartMemoryDraft, CombineMemories, StartTopic, UncombineMemory, SaveMemoryDraft, SavedMemoryDraft, MemoryDraftOp]
+    crate::typescript::decls![cfg; MemoryKind, MemoryMode, MemoryPlace, MemoryRole, MessageRange, MessageRef, MadeFrom, MemoryBook, Memory, FullMemoryBook, MemoryVersion, CreateMemoryBook, UpdateMemoryBook, CreateMemory, UpdateMemory, RestoreMemory, MemoryLeftOutWhy, MemoryLeftOut, MemoryDraft, TopicDraft, FactsDraft, FactAction, FactState, FactProposal, FactItem, FindFacts, SettleFact, SettledFact, MoveToCharacter, StartMemoryDraft, CombineMemories, StartTopic, UncombineMemory, SaveMemoryDraft, SavedMemoryDraft, MemoryDraftOp]
 }

@@ -388,32 +388,27 @@ pub fn activate(
     }
     kept.sort_by_key(|i| (entries[*i].order, *i));
     out.used.reserve_exact(kept.len());
-    // The first entry of each text, its source and the text.
-    let mut texts: Vec<(usize, String, String)> = Vec::new();
-    for i in kept {
+    for (at, &i) in kept.iter().enumerate() {
         let e = &entries[i];
         out.used.extend(reason[i]);
-        let Some(heading) = &e.block else {
-            texts.push((i, e.source.clone(), e.content.clone()));
-            continue;
+        let item = match &e.block {
+            None => (e.source.clone(), e.content.clone()),
+            Some(heading) => {
+                let together =
+                    |k: &&usize| entries[**k].block == e.block && entries[**k].place == e.place;
+                if kept[..at].iter().any(|k| together(&k)) {
+                    // Already in the text of the first one.
+                    continue;
+                }
+                let mut text = heading.clone();
+                for k in kept[at..].iter().filter(together) {
+                    text.push('\n');
+                    text.push_str(&entries[*k].content);
+                }
+                (heading.trim_end_matches(':').to_string(), text)
+            }
         };
-        let begun = texts.iter_mut().find(|(first, _, _)| {
-            entries[*first].block == e.block && entries[*first].place == e.place
-        });
-        match begun {
-            Some((_, _, text)) => {
-                text.push('\n');
-                text.push_str(&e.content);
-            }
-            None => {
-                let source = heading.trim_end_matches(':').to_string();
-                texts.push((i, source, format!("{heading}\n{}", e.content)));
-            }
-        }
-    }
-    for (i, source, text) in texts {
-        let item = (source, text);
-        match entries[i].place {
+        match e.place {
             Place::BeforeCard => out.before.push(item),
             Place::AfterCard => out.after.push(item),
             Place::BeforeHistory => out.before_history.push(item),

@@ -582,7 +582,7 @@ fn summary_parses() {
 fn memory_books_parse() {
     use rt_store::memory::books::{FullBook, MemoryBook};
     use rt_store::memory::entries::{
-        LearnedFrom, MadeFrom, Memory, MemoryKind, MemoryVersion, Mode, Place, Voice,
+        MadeFrom, Memory, MemoryKind, MemoryVersion, MessageRef, Mode, Place, Voice,
     };
     use rt_store::memory::{Range, Source};
     let range = Range { first: 3, last: 9 };
@@ -621,10 +621,14 @@ fn memory_books_parse() {
             made_from: vec![made],
             tells_of: Vec::new(),
             character_id: Some(8),
-            learned_from: Some(LearnedFrom {
+            learned_from: Some(MessageRef {
                 chat_id: 5,
                 message_id: 9,
             }),
+            ended: vec![MessageRef {
+                chat_id: 5,
+                message_id: 12,
+            }],
             source: Source::Generated,
             connection_id: Some(6),
             prompt: Some("Sum up.".into()),

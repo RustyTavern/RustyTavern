@@ -1157,7 +1157,12 @@ async fn an_item_goes_along_with_its_character_and_messages() {
                 }],
                 ..NewMemory::default()
             };
-            memory::item::create(c, u, book, new)?;
+            let m = memory::item::create(c, u, book, new)?;
+            let at = memories::MessageRef {
+                chat_id: chat,
+                message_id: last,
+            };
+            memory::item::end(c, u, (m.id, m.rev), at)?;
             c.execute(
                 "UPDATE messages SET status = 'streaming' WHERE id = ?1",
                 params![last],
@@ -1185,6 +1190,9 @@ async fn an_item_goes_along_with_its_character_and_messages() {
         .await;
     let sent = a.server.send(a.one_chat()).await;
     let item = items(&sent.1).remove(0);
+    let end = item.ended[0].message_id;
+    let at = sent.1.chats[0].messages.iter().position(|m| m.id == end);
+    let at = at.unwrap();
     let who = sent
         .1
         .characters
@@ -1203,9 +1211,38 @@ async fn an_item_goes_along_with_its_character_and_messages() {
             |r| r.get(0),
         )?;
         assert_eq!(text, "I cannot swim.");
+        let ended = m.ended[0];
+        assert_eq!(ended.chat_id, from.chat_id);
+        let before: i64 = c.query_row(
+            "SELECT count(*) FROM messages WHERE chat_id = ?1 AND id < ?2",
+            [ended.chat_id, ended.message_id],
+            |r| r.get(0),
+        )?;
+        assert_eq!((before, m.enabled), (at as i64, true));
         Ok(())
     })
     .await;
+
+    // In her own book, without the chat it ended in: off, or it would count.
+    a.server
+        .w(move |c, u| {
+            let id = c.query_row(
+                "SELECT id FROM memory_entries WHERE kind = 'fact'",
+                [],
+                |r| r.get(0),
+            )?;
+            let rev = memories::memory(c, u, id)?.rev;
+            memory::item::to_character(c, u, id, rev)?;
+            Ok(())
+        })
+        .await;
+    let alone = Pick {
+        characters: vec![mira],
+        ..Pick::default()
+    };
+    let sent = a.server.send(alone).await;
+    let item = items(&sent.1).remove(0);
+    assert_eq!((item.enabled, item.ended.len()), (false, 0));
 }
 
 #[tokio::test]

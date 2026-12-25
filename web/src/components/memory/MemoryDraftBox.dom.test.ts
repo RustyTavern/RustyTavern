@@ -63,7 +63,7 @@ it('lists facts with what is left to decide, and shows an answer that is no list
   ];
   const facts = { character_id: 1, character: 'Mira', proposals, readable: true } as unknown as NonNullable<MemoryDraft['facts']>;
   const all = shown('done', { content: '', facts });
-  for (const text of ['Facts found about Mira', 'New fact', 'limps', 'New relationship', 'Rin:', 'Accepted', 'fearslikes water', 'changed or deleted after the model read it', 'Dismissed', 'Dismiss the rest']) expect(all).toContain(text);
+  for (const text of ['Facts found about Mira', 'New fact', 'limps', 'New relationship', 'Rin:', 'Accepted', 'fearslikes water', 'changed, moved or deleted after the model read it', 'Dismissed', 'Dismiss the rest']) expect(all).toContain(text);
   expect(all).not.toContain('Save memory');
   expect(all).not.toContain('ended early');
   expect(shown('done', { content: '', facts, cut: true })).toContain('ended early');

@@ -19,7 +19,7 @@ use rt_core::settings::Scope;
 use rt_interop::st::export::{WorldEntry, WorldPlace, to_world_file};
 use rt_store::memory::books::{self, BookPatch, FullBook, MemoryBook};
 use rt_store::memory::entries::{
-    self, Memory, MemoryKind, MemoryPatch, MemoryVersion, Mode, NewMemory, Place, Voice,
+    self, Memory, MemoryKind, MemoryPatch, MemoryVersion, MessageRef, Mode, NewMemory, Place, Voice,
 };
 use rt_store::memory::{Range, Source, item};
 use rt_store::{StoreError, library};
@@ -267,7 +267,11 @@ pub async fn export_book(
     let entries: Vec<WorldEntry> = b
         .memories
         .into_iter()
-        .map(|m| world_entry(about(m, &names)))
+        .map(|mut m| {
+            // A lorebook has no branches to tell where one ended.
+            m.enabled &= m.ended.is_empty();
+            world_entry(about(m, &names))
+        })
         .collect();
     Ok(module
         .export()
@@ -442,6 +446,9 @@ pub struct UpdateMemory {
     /// Replaces what it covers and clears `stale`. An empty list covers
     /// nothing.
     pub ranges: Option<Vec<Range>>,
+    /// Where a fact or relationship goes on not holding. Can only leave out
+    /// some of its `ended`, which makes it count there again.
+    pub ended: Option<Vec<MessageRef>>,
 }
 
 /// Changes a memory. What is left out stays.
@@ -476,6 +483,7 @@ pub async fn update_memory(
         depth: b.depth,
         role: b.role,
         ranges: b.ranges,
+        ended: b.ended,
     };
     let target = format!("memory/{id}");
     op(&state, uid, &headers, b.op_id, target, move |tx| {

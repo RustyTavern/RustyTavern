@@ -351,14 +351,21 @@ async fn a_change_to_an_item_that_changed_meanwhile_is_a_conflict() {
     );
 
     let m = ok(&g, &accept(first), nth("op-mf-yes001", 0)).await["memory"].clone();
+    let at = json!([{"chat_id": g.chat, "message_id": ids[1]}]);
     assert_eq!(
-        (&m["id"], &m["content"], &m["rev"]),
-        (&json!(fear), &json!("swims well now"), &json!(2))
+        (&m["content"], &m["kind"], &m["ended"]),
+        (&json!("swims well now"), &json!("fact"), &json!([]))
+    );
+    let old = memory(&g, fear).await;
+    assert_eq!(
+        (&old["content"], &old["ended"], &old["order"]),
+        (&json!("is afraid of water"), &at, &m["order"])
     );
     let gone = ok(&g, &accept(first), nth("op-mf-yes002", 1)).await;
     assert_eq!(gone, json!({"memory": null, "open": 1}));
     let p = prompt(&g).await;
-    assert!(p.contains("swims well now") && !p.contains("limps"), "{p}");
+    assert!(p.contains("swims well now"), "{p}");
+    assert!(!p.contains("limps") && !p.contains("afraid"), "{p}");
     change(
         &g,
         "op-mf-edit01",
@@ -370,13 +377,16 @@ async fn a_change_to_an_item_that_changed_meanwhile_is_a_conflict() {
     // The other draft read all three as they were.
     let p = proposals(&g, second).await;
     assert!(p.iter().all(|p| p["changed"] == true), "{p:?}");
-    for (i, current) in [json!(fear), Value::Null, json!(debt)].iter().enumerate() {
+    for (i, current) in [json!(fear), json!(limp), json!(debt)].iter().enumerate() {
         let (s, j) = post(&g, &accept(second), nth(&format!("op-mf-late{i:02}"), i)).await;
         assert_eq!(s, StatusCode::CONFLICT, "{j}");
         assert_eq!(&j["current"]["id"], current, "{j}");
     }
     assert_eq!(memory(&g, debt).await["content"], "paid her back");
-    // Deleted and restored is still not what was read.
+    // Deleted is not what was read either, nor is it once restored.
+    trash(&g, "op-mf-del001", limp).await;
+    let (s, _) = post(&g, &accept(second), nth("op-mf-late11", 1)).await;
+    assert_eq!(s, StatusCode::CONFLICT);
     untrash(&g, "op-mf-back01", limp).await;
     let (s, _) = post(&g, &accept(second), nth("op-mf-late10", 1)).await;
     assert_eq!(s, StatusCode::CONFLICT);
@@ -701,4 +711,249 @@ async fn one_user_cannot_reach_another_users_facts() {
         let (s, j) = post(&g, &path, body).await;
         assert_eq!(s, StatusCode::NOT_FOUND, "{path}: {j}");
     }
+}
+
+async fn copy_upto(g: &Gen, op: &str, upto: Option<i64>) -> i64 {
+    let path = format!("/api/chats/{}/duplicate", g.chat);
+    ok(g, &path, json!({"op_id": op, "upto": upto})).await["chat_id"]
+        .as_i64()
+        .unwrap()
+}
+
+async fn set_knows(g: &Gen, op: &str, who: i64, to: &str) {
+    let rev = chat_view(g, g.chat).await["rev"].clone();
+    let b = json!({"op_id": op, "character_id": who, "history": to, "base_rev": rev});
+    ok(g, &format!("/api/chats/{}/members/update", g.chat), b).await;
+}
+
+/// A fact from the shared part of the story, changed on one branch.
+#[tokio::test]
+async fn change_on_one_branch_keeps_the_fact_on_the_other() {
+    let change = r#"[{"do":"change","note":1,"text":"swims well now","message":1}]"#;
+    let g = scripted(&[&[FOUND], &[change]], 1).await;
+    let ids = story(&g).await;
+    let who = sera(&g).await;
+    let d = found(&g, "op-mf-start1", ids[0], ids[2], None).await;
+    ok(&g, &accept(d), nth("op-mf-yes001", 0)).await;
+    // Fork after message 3: branch A has ids[3], branch B has `b`.
+    go_to(&g, "op-mf-go0001", ids[2]).await;
+    let b = id(&g.say("op-mf-say001", "She learns to swim.").await);
+    let d = found(&g, "op-mf-start2", b, b, None).await;
+    ok(&g, &accept(d), nth("op-mf-yes002", 0)).await;
+    assert!(
+        tells(&g, g.chat, who, "swims well now").await,
+        "B has the new text"
+    );
+    assert!(
+        !tells(&g, g.chat, who, "afraid").await,
+        "B has the old text"
+    );
+    go_to(&g, "op-mf-go0002", ids[3]).await;
+    assert!(
+        tells(&g, g.chat, who, "afraid of water").await,
+        "A lost the fact"
+    );
+    assert!(
+        !tells(&g, g.chat, who, "swims well").await,
+        "A has B's text"
+    );
+}
+
+#[tokio::test]
+async fn remove_on_one_branch_keeps_the_fact_on_the_other() {
+    let remove = r#"[{"do":"remove","note":1,"message":1}]"#;
+    let g = scripted(&[&[FOUND], &[remove]], 1).await;
+    let ids = story(&g).await;
+    let who = sera(&g).await;
+    let d = found(&g, "op-mf-start1", ids[0], ids[2], None).await;
+    ok(&g, &accept(d), nth("op-mf-yes001", 0)).await;
+    go_to(&g, "op-mf-go0001", ids[2]).await;
+    let b = id(&g.say("op-mf-say001", "She learns to swim.").await);
+    let d = found(&g, "op-mf-start2", b, b, None).await;
+    ok(&g, &accept(d), nth("op-mf-yes002", 0)).await;
+    assert!(!tells(&g, g.chat, who, "afraid").await, "B still has it");
+    go_to(&g, "op-mf-go0002", ids[3]).await;
+    assert!(
+        tells(&g, g.chat, who, "afraid of water").await,
+        "A lost the fact"
+    );
+}
+
+/// Ann may not know EARLY. Its message is deleted from the middle, and the
+/// chat is copied up to a later message.
+#[tokio::test]
+async fn copy_keeps_the_group_rule_of_a_deleted_message() {
+    let one = r#"[{"do":"add","text":"EARLY","message":1}]"#;
+    let g = scripted(&[&[one]], 1).await;
+    let ids = story(&g).await;
+    let ann = add_ann(&g).await;
+    let after = id(&g.say("op-mf-say001", "Ann, welcome aboard.").await);
+    set_knows(&g, "op-mf-hist01", ann, "all").await;
+    let d = found(&g, "op-mf-start1", ids[3], after, Some(ann)).await;
+    ok(&g, &accept(d), nth("op-mf-yes001", 0)).await;
+    set_knows(&g, "op-mf-hist02", ann, "present").await;
+    let items = json!([{"id": ids[3], "base_rev": g.message(ids[3]).await["rev"]}]);
+    let path = format!("/api/chats/{}/messages/delete", g.chat);
+    ok(&g, &path, json!({"op_id": "op-mf-del001", "items": items})).await;
+    assert!(!tells(&g, g.chat, ann, "EARLY").await, "original");
+    let full = copy_upto(&g, "op-mf-copy01", None).await;
+    assert!(!tells(&g, full, ann, "EARLY").await, "full copy leaks");
+    let part = copy_upto(&g, "op-mf-copy02", Some(after)).await;
+    assert!(
+        !tells(&g, part, ann, "EARLY").await,
+        "copy up to a message leaks"
+    );
+}
+
+/// What Ann may not know is not shown to the model that writes for her.
+#[tokio::test]
+async fn notes_she_may_not_know_are_not_read() {
+    let one = r#"[{"do":"add","text":"EARLY","message":1}]"#;
+    let g = scripted(&[&[one], &["[]"]], 1).await;
+    let ids = story(&g).await;
+    let ann = add_ann(&g).await;
+    let after = id(&g.say("op-mf-say001", "Ann, welcome aboard.").await);
+    set_knows(&g, "op-mf-hist01", ann, "all").await;
+    let d = found(&g, "op-mf-start1", ids[3], after, Some(ann)).await;
+    ok(&g, &accept(d), nth("op-mf-yes001", 0)).await;
+    set_knows(&g, "op-mf-hist02", ann, "present").await;
+    found(&g, "op-mf-start2", after, after, Some(ann)).await;
+    assert!(!sent(&g, 1).contains("EARLY"), "{}", sent(&g, 1));
+}
+
+/// The book moves to the character while a draft waits.
+#[tokio::test]
+async fn a_moved_book_is_out_of_reach_of_the_draft() {
+    let change = r#"[{"do":"change","note":1,"text":"CHANGED","message":1}]"#;
+    let g = scripted(&[&[change]], 1).await;
+    let ids = story(&g).await;
+    let who = sera(&g).await;
+    let book = own_book(&g).await;
+    item(&g, "op-mf-new001", book, who, "", "limps").await;
+    let d = found(&g, "op-mf-start1", ids[0], ids[2], None).await;
+    let rev = books(&g).await[0]["book"]["rev"].clone();
+    let b = json!({"op_id": "op-mf-move01", "base_rev": rev, "scope": format!("character:{who}")});
+    ok(&g, &format!("/api/memory/books/{book}/update"), b).await;
+    let (s, j) = post(&g, &accept(d), nth("op-mf-yes001", 0)).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{j}");
+    assert_eq!(proposals(&g, d).await[0]["changed"], true);
+}
+
+/// Another character's item would never be used there, also once restored.
+#[tokio::test]
+async fn a_book_with_a_deleted_item_of_another_character_does_not_move() {
+    let g = setup(FOUND_NOTHING, 1).await;
+    story(&g).await;
+    let who = sera(&g).await;
+    let ann = named_character(&g.h.store, g.me, "Ann", "A sailor.").await;
+    let book = own_book(&g).await;
+    let m = id(&item(&g, "op-mf-new001", book, who, "", "limps").await);
+    trash(&g, "op-mf-del001", m).await;
+    let rev = books(&g).await[0]["book"]["rev"].clone();
+    let path = format!("/api/memory/books/{book}/update");
+    let to = |op: &str, who: i64| json!({"op_id": op, "base_rev": rev, "scope": format!("character:{who}")});
+    let why = refused(&g, &path, to("op-mf-move01", ann)).await;
+    assert!(why.contains("in the trash"), "{why}");
+    ok(&g, &path, to("op-mf-move02", who)).await;
+}
+
+/// A story in which Seraphina's fear is noted at message 2 and removed at
+/// message 3. Gives its messages, the item and her id.
+async fn with_an_ended_fact() -> (Gen, Vec<i64>, i64, i64) {
+    let remove = r#"[{"do":"remove","note":1,"message":1}]"#;
+    let g = scripted(&[&[FOUND], &[remove]], 1).await;
+    let ids = story(&g).await.to_vec();
+    let who = sera(&g).await;
+    let d = found(&g, "op-mf-start1", ids[0], ids[1], None).await;
+    let fear = id(&ok(&g, &accept(d), nth("op-mf-yes001", 0)).await["memory"]);
+    let d = found(&g, "op-mf-start2", ids[2], ids[2], None).await;
+    ok(&g, &accept(d), nth("op-mf-yes002", 0)).await;
+    assert!(!tells(&g, g.chat, who, "afraid").await);
+    (g, ids, fear, who)
+}
+
+#[tokio::test]
+async fn an_ended_fact_counts_again_without_the_message_or_by_hand() {
+    let (g, ids, fear, who) = with_an_ended_fact().await;
+    // Not a place to end a fact by hand, or to end it elsewhere.
+    let path = format!("/api/memory/entries/{fear}/update");
+    let m = memory(&g, fear).await;
+    let elsewhere = json!([{"chat_id": g.chat, "message_id": ids[3]}]);
+    let body = json!({"op_id": "op-mf-end001", "base_rev": m["rev"], "ended": elsewhere});
+    assert!(refused(&g, &path, body).await.contains("take that back"));
+    // Its text can change, and it stays ended.
+    let m = change(
+        &g,
+        "op-mf-edit01",
+        fear,
+        json!({"content": "is afraid of lakes"}),
+    )
+    .await;
+    assert_eq!(m["ended"][0]["message_id"], ids[2]);
+
+    // Deleted from the middle it still happened, from the end it did not.
+    let del = async |op: &str, i: usize| {
+        let items = json!([{"id": ids[i], "base_rev": g.message(ids[i]).await["rev"]}]);
+        let path = format!("/api/chats/{}/messages/delete", g.chat);
+        ok(&g, &path, json!({"op_id": op, "items": items})).await;
+    };
+    del("op-mf-del001", 2).await;
+    assert!(!tells(&g, g.chat, who, "afraid").await);
+    let copy = copy_upto(&g, "op-mf-copy01", None).await;
+    assert!(!tells(&g, copy, who, "afraid").await, "it had ended there");
+    del("op-mf-del002", 3).await;
+    assert!(tells(&g, g.chat, who, "afraid of lakes").await);
+
+    let (g, _, fear, who) = with_an_ended_fact().await;
+    let m = change(&g, "op-mf-again1", fear, json!({"ended": []})).await;
+    assert_eq!(m["ended"], json!([]));
+    assert!(tells(&g, g.chat, who, "afraid").await);
+}
+
+#[tokio::test]
+async fn a_copy_of_the_chat_knows_where_a_fact_ended() {
+    let (g, ids, _, who) = with_an_ended_fact().await;
+    let full = copy_upto(&g, "op-mf-copy01", None).await;
+    assert!(!tells(&g, full, who, "afraid").await);
+    let (_, _, j) = send(&g.h.app, get(&format!("/api/chats/{full}/memory"), None)).await;
+    let ended = &j[0]["memories"][0]["ended"];
+    assert_eq!(ended[0]["chat_id"], full, "{j}");
+    assert_ne!(ended[0]["message_id"], ids[2], "{j}");
+    let part = copy_upto(&g, "op-mf-copy02", Some(ids[1])).await;
+    assert!(tells(&g, part, who, "afraid").await, "not ended yet");
+}
+
+/// The fact that took its place can be in the same book.
+#[tokio::test]
+async fn an_ended_fact_does_not_count_in_other_chats() {
+    let (g, _, fear, who) = with_an_ended_fact().await;
+    let rev = memory(&g, fear).await["rev"].clone();
+    let path = format!("/api/memory/entries/{fear}/to-character");
+    ok(&g, &path, json!({"op_id": "op-mf-move01", "base_rev": rev})).await;
+    let chat = json!({"op_id": "op-mf-chat01", "character_id": who});
+    let other = ok(&g, "/api/chats", chat).await["chat_id"]
+        .as_i64()
+        .unwrap();
+    assert!(!tells(&g, other, who, "afraid").await);
+    // Nor once the chat it ended in is gone for good, until turned on.
+    let (me, chat) = (g.me, g.chat);
+    g.h.store
+        .write(Durability::Full, move |tx| {
+            let rev = tx.query_row("SELECT rev FROM chats WHERE id = ?1", [chat], |r| r.get(0))?;
+            rt_store::trash::delete(tx, me, rt_store::trash::Kind::Chat, chat, rev)?;
+            assert!(rt_store::trash::purge(
+                tx,
+                me,
+                rt_store::trash::Kind::Chat,
+                chat
+            )?);
+            Ok::<_, rt_store::StoreError>(())
+        })
+        .await
+        .unwrap();
+    let m = memory(&g, fear).await;
+    assert_eq!((&m["ended"], &m["enabled"]), (&json!([]), &json!(false)));
+    assert!(!tells(&g, other, who, "afraid").await);
+    change(&g, "op-mf-turn01", fear, json!({"enabled": true})).await;
+    assert!(tells(&g, other, who, "afraid").await);
 }

@@ -8,7 +8,7 @@
   import type { Memory } from '../../lib/api/types';
   import { search } from '../../lib/chat/search.svelte';
   import { t } from '../../lib/i18n/index.svelte';
-  import { covered, lineOf, type Messages, nameOf, origin } from '../../lib/memory/memory';
+  import { covered, endedHere, lineOf, type Messages, nameOf, origin } from '../../lib/memory/memory';
   import { attempt, toCharacter, trash, updateMemory } from '../../lib/memory/ops';
   import MemoryText from './MemoryText.svelte';
   import MemoryVersions from './MemoryVersions.svelte';
@@ -32,7 +32,17 @@
   let busy = $state(false);
 
   const said = $derived(lineOf(item));
-  const from = $derived(covered(origin(item), chat, messages));
+  const from = $derived(covered(origin(item.learned_from), chat, messages));
+
+  const past = $derived(endedHere(item, chat, messages));
+  const ends = $derived(
+    item.ended.map((e) => {
+      const at = covered(origin(e), chat, messages);
+      if (at?.kind === 'other') return t('memory.facts.ended.otherChat', { title: app.chatTitle(at.chat) });
+      if (at?.kind === 'here') return t(at.onBranch ? 'memory.facts.ended.here' : 'memory.facts.ended.branch', { number: at.from });
+      return at ? t('memory.facts.ended.deleted') : '';
+    }),
+  );
 
   async function run(change: Promise<unknown>) {
     busy = true;
@@ -42,6 +52,8 @@
     busy = false;
   }
 
+  const again = () => updateMemory(item, { ended: item.ended.filter((e) => !past.includes(e)) });
+
   function go() {
     if (from?.kind === 'here') search.jump(chat!, from.first);
     else if (from?.kind === 'other') search.jump(from.chat, from.first);
@@ -49,7 +61,7 @@
   }
 </script>
 
-<li class={{ off: !item.enabled }} data-memory={item.id}>
+<li class={{ off: !item.enabled || past.length > 0 }} data-memory={item.id}>
   <div class="line">
     <input type="checkbox" aria-label={t('memory.on', { name: said })} bind:checked={() => item.enabled, (on) => void run(attempt(() => updateMemory(item, { enabled: on })))} disabled={busy} />
     <button class="name" aria-expanded={open} onclick={() => (open = !open)}><span class={['turn', { open }]}><Icon name="chevron" size={14} /></span><span class="words">{said}</span></button>
@@ -62,15 +74,20 @@
       <button class="link" title={t('memory.facts.go')} onclick={go}>{from.kind === 'other' ? t('memory.range.otherChat', { title: app.chatTitle(from.chat) }) : t('memory.range.one', { from: from.from })}</button>
       {#if from.kind === 'here' && !from.onBranch}<span class="muted">{t('memory.range.offBranch')}</span>{/if}
     {/if}
+    {#each ends as said, i (i)}
+      {#if said}<span class="muted" title={t('memory.facts.ended.hint')}>{said}</span>{/if}
+    {/each}
     {#if item.stale}<span class="stale" title={t('memory.facts.staleHint')}>{t('memory.stale')}</span>{/if}
   </div>
   {#if open}
     <div class="body">
+      {#if item.ended.length}<p class="muted small">{t('memory.facts.ended.hint')}</p>{/if}
       {#if item.stale}<p class="muted small">{t('memory.facts.staleHint')}</p>{/if}
       <MemoryText memory={item} book={item.book_id} bind:dirty onsaved={() => void onreload()} />
       <div class="row">
         <button aria-expanded={showVersions} onclick={() => (showVersions = !showVersions)}>{t('memory.versions.title')}</button>
-        {#if movable && item.character_id !== null}<button disabled={busy} title={t('memory.facts.toCharacterHint')} onclick={() => void run(toCharacter(item, character))}>{t('memory.facts.toCharacter', { name: character })}</button>{/if}
+        {#if past.length}<button disabled={busy} title={t('memory.facts.ended.undoHint')} onclick={() => void run(attempt(again))}>{t('memory.facts.ended.undo')}</button>{/if}
+        {#if movable && item.character_id !== null && !past.length}<button disabled={busy} title={t('memory.facts.toCharacterHint')} onclick={() => void run(toCharacter(item, character))}>{t('memory.facts.toCharacter', { name: character })}</button>{/if}
         <button class="danger" disabled={busy} onclick={() => void run(trash('memory', item, t('memory.edit.deleted', { name: nameOf(item) })))}>{t('memory.facts.delete')}</button>
       </div>
       {#if showVersions}<MemoryVersions memory={item} locked={dirty} />{/if}
