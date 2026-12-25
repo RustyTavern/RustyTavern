@@ -8,6 +8,7 @@ import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { choose } from '../lib/select.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { openSettings } from '../lib/settings.ts';
 
 const ROLL = 'I roll for it. <tool_call>{"name":"roll_dice","arguments":{"dice":"3d1+4"}}</tool_call>';
 
@@ -41,8 +42,7 @@ const last = (page: Page) => page.locator('article.msg').last();
 
 test('a tool is off until it is turned on in Settings', { tag: '@phone' }, async ({ page }) => {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings' }).first().click();
-  await page.getByRole('button', { name: 'Tools…' }).click();
+  await openSettings(page, 'Tools and skills');
   const select = page.getByRole('combobox', { name: 'Permission for Roll dice' });
   await expect(select).toContainText('Off');
   await choose(select, 'Ask first');

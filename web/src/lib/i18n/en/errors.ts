@@ -74,7 +74,7 @@ const server = {
     default: '{extension} is not turned on for your account. Turn it on in Settings, Extensions.',
     notGranted: '{extension} does not have the permission {permission}, so this was refused.',
     tooManyJobs: '{extension} already has {max} model requests waiting. Try again when one is done, or stop one in the queue.',
-    safeMode: 'Extensions are off in safe mode. An admin can turn safe mode off in Settings.',
+    safeMode: 'Extensions are off in safe mode. An admin can turn safe mode off in Settings, Undo settings changes.',
     paused: '{extension} is paused because it kept failing. Start it again in Settings, Extensions.',
   },
   inboxFull: 'Your inbox already has {max} cards waiting. Try again when some are imported.',
@@ -88,7 +88,7 @@ const server = {
     key: 'This MCP server wants an API key, or does not accept this one. Check the key and try again.',
     timeout: 'This MCP server did not answer within {seconds} seconds. Check that it is running, then try again.',
   },
-  moduleOff: '{name} support is turned off for your account. Turn it on in Settings, under {name}, then try again.',
+  moduleOff: '{name} support is turned off for your account. Turn it on in Settings, Files and SillyTavern, then try again.',
   notFound: {
     default: '{what} was not found. It may have been deleted; reload to see the latest.',
     thumbnailSize: 'Thumbnail sizes are small, list, medium and gallery.',
@@ -97,13 +97,13 @@ const server = {
   },
   opReused: 'The operation id {op} was already used for a different change. Send a new id.',
   pairCodeExpired:
-    'This pairing code has expired; a code lasts 5 minutes. On a device that is signed in, open Settings, Paired devices and make a new code, then scan it again.',
+    'This pairing code has expired; a code lasts 5 minutes. On a device that is signed in, open Settings, Account and devices and make a new code, then scan it again.',
   hostNotAllowed:
     'This address is not one RustyTavern answers to while it listens on this computer only. Open it at http://127.0.0.1 or http://localhost with the same port. To use another name, start RustyTavern with --host and give every account a password.',
   pairCodeInvalid:
-    'This pairing code is not valid. On a device that is signed in, open Settings, Paired devices and make a new code, then scan it again.',
+    'This pairing code is not valid. On a device that is signed in, open Settings, Account and devices and make a new code, then scan it again.',
   pairCodeUsed:
-    'This pairing code was already used; each code works once. On a device that is signed in, open Settings, Paired devices and make a new code, then scan it again.',
+    'This pairing code was already used; each code works once. On a device that is signed in, open Settings, Account and devices and make a new code, then scan it again.',
   proxyUntrusted:
     'This request came through a proxy, and the account has no password, so it was refused. Set a password for every account (rustytavern user passwd default), then restart RustyTavern with --trust-proxy.',
   sourceFailed: {

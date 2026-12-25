@@ -8,6 +8,7 @@ import { expect, test } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
 import { type FakeModel, startFakeModel } from '../fake-model.mjs';
+import { openSettings } from '../lib/settings.ts';
 
 let env: Env;
 let kobold: FakeModel;
@@ -26,8 +27,7 @@ test.afterAll(async () => {
 
 test('a reply cut off by the reply length ends at a sentence boundary', async ({ page }) => {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await page.getByRole('button', { name: 'Generation and presets…', exact: true }).click();
+  await openSettings(page, 'Reply settings');
 
   const length = page.getByRole('spinbutton', { name: 'Reply length (tokens)' });
   await length.fill('3');

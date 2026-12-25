@@ -232,8 +232,7 @@ pub fn off_error(m: &dyn Interop) -> ApiError {
         StatusCode::FORBIDDEN,
         ErrorCode::ModuleOff,
         format!(
-            "{} support is turned off for your account. Turn it on in Settings, under {}, then try again.",
-            m.name(),
+            "{} support is turned off for your account. Turn it on in Settings, Files and SillyTavern, then try again.",
             m.name()
         ),
     )

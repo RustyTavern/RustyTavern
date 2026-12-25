@@ -7,6 +7,7 @@
 
 import { expect, test, type Page } from '@playwright/test';
 import { type Server, cleanScratch, scratch, startServer } from '../lib/server.ts';
+import { openSettings as openSettingsPage } from '../lib/settings.ts';
 
 let server: Server;
 
@@ -72,25 +73,28 @@ test('a saved server that is gone shows why, and this computer can be used inste
 });
 
 test('Settings offers another server only inside the window', async ({ page }) => {
-  const openSettings = async (query: string) => {
+  const openSettings = async (query: string, name: string) => {
     await page.goto(server.url + query);
-    await page.getByRole('button', { name: 'Settings' }).first().click();
-    await expect(page.getByRole('heading', { name: 'Tabs' })).toBeVisible();
+    await openSettingsPage(page, name);
   };
   const change = page.getByRole('link', { name: 'Change server…' });
   const engine = page.getByRole('heading', { name: 'Desktop window' });
 
-  await openSettings('/');
+  await openSettings('/', 'Server');
+  await expect(page.getByRole('heading', { name: 'Accounts' })).toBeVisible();
   await expect(change).toHaveCount(0);
 
-  await openSettings('/?window=system');
+  await openSettings('/?window=system', 'Server');
   await expect(page.getByText("This window shows this computer's own server.")).toBeVisible();
   await expect(change).toHaveAttribute('href', 'rustytavern:choose-server');
+  await openSettingsPage(page, 'Tabs and notifications');
   await expect(engine).toBeVisible();
 
   // From another computer: the engine setting is this server's computer's.
-  await openSettings('/?window=remote');
+  await openSettings('/?window=remote', 'Server');
   await expect(page.getByText(`This window is connected to ${new URL(server.url).host}.`)).toBeVisible();
   await expect(change).toBeVisible();
+  await openSettingsPage(page, 'Tabs and notifications');
+  await expect(page.getByRole('heading', { name: 'New replies' })).toBeVisible();
   await expect(engine).toHaveCount(0);
 });

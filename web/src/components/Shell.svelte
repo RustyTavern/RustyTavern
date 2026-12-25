@@ -53,15 +53,13 @@
   // from the list leaves the app.
   $effect(() => {
     if (narrow && phoneView === 'tabs' && !app.soloTarget && app.tabSet.tabs.length) {
-      return back.push({ close: () => (phoneView = 'chats'), esc: false });
+      return back.push({ close: () => (phoneView = 'chats'), esc: false, last: true });
     }
   });
 
-  // A settings page opened over another view: back returns to that view.
+  // A page opened over another view: back returns to that view.
   $effect(() => {
     const o = app.over;
-    // Pushed after the phone's own entry above, so it closes first.
-    void app.tabSet.tabs.length;
     if (!o) return;
     if (app.wide || activeKey !== o.page) {
       app.over = null;
@@ -208,7 +206,8 @@
   }
 
   function openPage(kind: 'settings' | 'trash' | 'endpoints' | 'library' | 'tags' | 'queue') {
-    app.open({ kind });
+    if (kind === 'settings') app.openSettings();
+    else app.open({ kind });
     phoneView = 'tabs';
   }
 </script>
@@ -228,7 +227,7 @@
     {#if app.safeMode?.active}
       <div class="safe" role="status">
         {app.safeMode.reason === 'failed_starts' ? t('shell.banner.safeModeFailedStarts') : t('shell.banner.safeMode')}
-        <button class="link" onclick={() => app.open({ kind: 'settings' })}>{t('shell.banner.safeModeUndo')}</button>
+        <button class="link" onclick={() => app.openSettingsPage('undo')}>{t('shell.banner.safeModeUndo')}</button>
       </div>
     {/if}
     {#if app.connBanner && app.phase === 'ready'}

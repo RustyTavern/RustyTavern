@@ -9,6 +9,7 @@ import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { choose } from '../lib/select.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { openSettings as openSettingsPage } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -51,12 +52,11 @@ test.afterAll(async () => {
 
 async function openSettings(page: Page, name: string) {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await page.getByRole('button', { name, exact: true }).click();
+  await openSettingsPage(page, name);
 }
 
 test('a chat completion preset file is imported', { tag: '@phone' }, async ({ page }) => {
-  await openSettings(page, 'Presets…');
+  await openSettings(page, 'Presets');
   await page.getByTestId('preset-file').setInputFiles({ name: 'Haiku.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(haiku)) });
   await expect(page.getByRole('heading', { name: /^Haiku/ })).toBeVisible();
 });
@@ -93,7 +93,7 @@ test('a chat uses it: its entries show in the inspector and reach the model', { 
 });
 
 test('it can be the active preset for every chat', { tag: '@phone' }, async ({ page }) => {
-  await openSettings(page, 'Generation and presets…');
+  await openSettings(page, 'Reply settings');
   const box = page.getByRole('combobox', { name: 'Active preset' });
   await box.click();
   await box.fill('Haiku');

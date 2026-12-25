@@ -9,6 +9,7 @@ import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 import { clockDir, enable, find, install, serverGuest, uninstall } from '../lib/extensions.ts';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch, until } from '../lib/server.ts';
+import { openSettings as openSettingsPage } from '../lib/settings.ts';
 
 let env: Env;
 let model: FakeModel;
@@ -31,8 +32,7 @@ test.afterAll(async () => {
 
 async function openSettings(page: Page) {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await page.getByRole('button', { name: 'Extensions…', exact: true }).click();
+  await openSettingsPage(page, 'Extensions');
 }
 
 const chatId = async () => (await env.api.get<any[]>('/api/chats'))[0].id as number;

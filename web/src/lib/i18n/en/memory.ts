@@ -10,7 +10,6 @@ export const memory = {
   intro: 'What the model remembers in this chat. A memory that is always in the prompt can stand in for the messages it covers.',
   empty: 'No memory books here yet. Make one below, then add memories to it.',
   page: {
-    title: 'Memory books',
     about: 'Every memory book you have. A chat’s menu, Memories, shows the ones that apply there and can make new ones.',
     empty: 'No memory books yet. Open a chat, then Memories in its menu, to make one.',
     hide: 'Hide covered messages from the model',

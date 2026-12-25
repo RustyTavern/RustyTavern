@@ -9,6 +9,7 @@
 import { expect, test } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch, until } from '../lib/server.ts';
+import { openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -30,7 +31,7 @@ test.afterAll(async () => {
 
 test('turning it on in Settings prepares every message', async ({ page }) => {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openSettings(page, 'Search');
   await page.getByRole('checkbox', { name: 'Search by meaning' }).check();
   const s = await until('every message to be prepared', async () => {
     const j = await env.api.get<any>('/api/search/status');

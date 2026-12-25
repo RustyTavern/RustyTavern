@@ -57,9 +57,9 @@
 </script>
 
 <div class="ep">
-  <h1>{t('settings.endpoints.title')}</h1>
+  <h1>{t('settings.index.page.endpoints')}</h1>
   <p class="muted">{t('settings.endpoints.intro')}</p>
-  <form onsubmit={approve}>
+  <form onsubmit={approve} data-setting="endpoints.approve">
     <input type="url" placeholder="http://127.0.0.1:5001" bind:value={url} required aria-label={t('settings.endpoints.address')} /> <!-- i18n-ignore: an example address -->
     {#if app.me?.admin}<label><input type="checkbox" bind:checked={allUsers} /> {t('settings.endpoints.everyAccount')}</label>{/if}
     <button class="primary" disabled={busy}>{t('settings.endpoints.approve')}</button>
@@ -76,7 +76,7 @@
       <li class="muted">{t('settings.endpoints.empty')}</li>
     {/each}
   </ul>
-  <h2>{t('settings.endpoints.media')}</h2>
+  <h2 data-setting="endpoints.media">{t('settings.endpoints.media')}</h2>
   <p class="muted">{t('settings.endpoints.mediaIntro')}</p>
   <ul>
     {#each sites as key (key)}

@@ -3,7 +3,6 @@
 // settings snapshots.
 
 export const admin = {
-  title: 'Server administration',
   accounts: {
     title: 'Accounts',
     you: 'you',
@@ -117,7 +116,6 @@ export const admin = {
     },
   },
   cleanup: {
-    title: 'Clean up',
     about:
       'Chats you opened and never used, short false starts, backup copies, and characters imported twice. Pick what to remove; it goes to the trash after a backup, and you can restore it for 30 days.',
     tiny: 'Tiny means at most {input} messages',

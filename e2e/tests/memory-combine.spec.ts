@@ -9,6 +9,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
 import { type FakeModel, startFakeModel } from '../fake-model.mjs';
+import { openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -135,8 +136,7 @@ test('a memory that changed is asked about before saving, and later marks the ar
 
 test('the prompt for combining is a setting', async ({ page }) => {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await page.getByRole('button', { name: 'Memory books' }).filter({ visible: true }).first().click();
+  await openSettings(page, 'Memory books');
   await page.getByText('Memories written by the model').click();
   const box = page.getByRole('textbox', { name: 'Combine prompt' });
   await box.fill('In one line, please.');

@@ -87,7 +87,7 @@
   }
 </script>
 
-<section>
+<section data-setting="mcp">
   <h2>{t('settings.mcp.title')}</h2>
   <p class="muted">{t('settings.mcp.intro')}</p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}

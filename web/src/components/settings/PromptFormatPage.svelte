@@ -186,9 +186,9 @@
 </script>
 
 <div class="pf">
-  <h1>{t('settings.promptFormat.title')}</h1>
+  <h1>{t('settings.index.page.prompt')}</h1>
 
-  <section>
+  <section data-setting="instruct_format">
     <h2>{t('settings.promptFormat.instructTitle')}</h2>
     <p class="muted">{t('settings.promptFormat.instructAbout')}</p>
     {#if chatConn}
@@ -219,7 +219,7 @@
     </form>
   </section>
 
-  <section>
+  <section data-setting="instruct_templates">
     <h2>{t('settings.promptFormat.templatesTitle')}</h2>
     {#if Object.keys(custom).length === 0}<p class="muted">{t('settings.promptFormat.noTemplates')}</p>{/if}
     <ul>
@@ -258,7 +258,7 @@
   </section>
 
   {#if systemPrompts.length}
-    <section>
+    <section data-setting="system_prompt.import">
       <h2>{t('settings.promptFormat.systemPromptTitle')}</h2>
       <p class="muted">{t('settings.promptFormat.systemPromptAbout')}</p>
       <Select
@@ -271,7 +271,7 @@
     </section>
   {/if}
 
-  <section>
+  <section data-setting="utc_offset_minutes">
     <h2>{t('settings.promptFormat.timeZoneTitle')}</h2>
     <p class="muted">{t('settings.promptFormat.timeZoneAbout', { time: '{{time}}', date: '{{date}}', weekday: '{{weekday}}', offset: fmtOffset(browserOffset()) })}</p>
     <div class="row">
@@ -280,7 +280,7 @@
     </div>
   </section>
 
-  <section>
+  <section data-setting="global_variables">
     <h2>{t('settings.promptFormat.globalsTitle')}</h2>
     <p class="muted">{t('settings.promptFormat.globalsAbout', { get: '{{getglobalvar::name}}', set: '{{setglobalvar::name::value}}' })}</p>
     {#if Object.keys(globals).length === 0}<p class="muted">{t('settings.promptFormat.noGlobals')}</p>{/if}

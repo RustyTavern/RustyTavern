@@ -6,6 +6,7 @@
 // the controls.
 
 import { expect, test, type Page } from '@playwright/test';
+import { openSettings } from '../lib/settings.ts';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
 import { cardPng } from '../lib/seed.ts';
@@ -21,26 +22,18 @@ test.afterAll(async () => {
   cleanScratch();
 });
 
-const settingsButton = (page: Page) => page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first();
-
-async function openSettings(page: Page) {
-  await settingsButton(page).click();
-  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
-}
-
 /** Every SillyTavern control the test can see, as booleans in a fixed order. */
 async function stControls(page: Page): Promise<Record<string, boolean>> {
   const seen: Record<string, boolean> = {};
-  await openSettings(page);
+  await openSettings(page, 'Files and SillyTavern');
   await expect(page.getByRole('heading', { name: 'SillyTavern', exact: true })).toBeVisible();
   seen.jsonl = await page.getByText('Also save my chats as SillyTavern .jsonl files').isVisible();
 
-  await page.getByRole('button', { name: 'Presets…', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Presets', exact: true })).toBeVisible();
+  await openSettings(page, 'Presets');
+  await expect(page.getByRole('combobox', { name: 'Preset to edit' })).toBeVisible();
   seen.presetImport = await page.getByRole('button', { name: 'Import a preset file…' }).isVisible();
 
-  await openSettings(page);
-  await page.getByRole('button', { name: 'World Info…', exact: true }).click();
+  await openSettings(page, 'World Info');
   await expect(page.getByRole('button', { name: 'New lorebook' })).toBeVisible();
   seen.worldImport = await page.getByText('Import JSON…').isVisible();
 
@@ -58,12 +51,12 @@ test('turning SillyTavern support off hides its controls, keeps PNG import, and 
   const none = { jsonl: false, presetImport: false, worldImport: false, chatExport: false };
 
   // On by default.
-  await openSettings(page);
+  await openSettings(page, 'Files and SillyTavern');
   await expect(page.getByTestId('st-switch')).toBeChecked();
   expect(await stControls(page)).toEqual(all);
 
   // Off.
-  await openSettings(page);
+  await openSettings(page, 'Files and SillyTavern');
   await page.getByTestId('st-switch').uncheck();
   await expect(page.getByText('Also save my chats as SillyTavern .jsonl files')).toBeHidden();
   expect(await stControls(page)).toEqual(none);
@@ -75,7 +68,7 @@ test('turning SillyTavern support off hides its controls, keeps PNG import, and 
   expect(res.status).toBe(403);
   const err = await res.json();
   expect(err.error).toBe('module_off');
-  expect(err.message).toContain('Settings');
+  expect(err.message).toContain('Settings, Files and SillyTavern');
 
   // PNG cards stay core.
   await page.getByRole('button', { name: 'Characters' }).first().click();
@@ -85,7 +78,7 @@ test('turning SillyTavern support off hides its controls, keeps PNG import, and 
   await expect(page.getByText('Wren Module').first()).toBeVisible();
 
   // On again: everything is back, after a reload too.
-  await openSettings(page);
+  await openSettings(page, 'Files and SillyTavern');
   await page.getByTestId('st-switch').check();
   await expect(page.getByText('Also save my chats as SillyTavern .jsonl files')).toBeVisible();
   await expect.poll(async () => (await env.api.raw('GET', '/api/jsonl/status')).status).toBe(200);

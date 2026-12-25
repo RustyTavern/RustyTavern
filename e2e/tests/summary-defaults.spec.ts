@@ -8,6 +8,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
 import { type FakeModel, startFakeModel } from '../fake-model.mjs';
+import { openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -60,9 +61,8 @@ async function openPanel(page: Page) {
 
 async function openPage(page: Page) {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await page.getByRole('button', { name: 'Summaries…' }).click();
-  await expect(page.getByRole('heading', { name: 'Summaries' })).toBeVisible();
+  await openSettings(page, 'Long chats');
+  await expect(page.getByRole('heading', { name: 'Long chats' })).toBeVisible();
 }
 
 test('a prompt for all chats is used, one chat overrides it, and clearing brings it back', { tag: '@phone' }, async ({ page }) => {

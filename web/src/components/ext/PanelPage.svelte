@@ -31,7 +31,7 @@
     <p class="muted">{t('extensions.status.starting')}</p>
   {:else}
     <p class="muted">{t('extensions.panelGone')}</p>
-    <div><button onclick={(e) => void app.openSettingsPage({ kind: 'extensions' }, e)}>{t('extensions.openExtensions')}</button></div>
+    <div><button onclick={(e) => void app.openSettingsPage('extensions', e)}>{t('extensions.openExtensions')}</button></div>
   {/if}
 </div>
 

@@ -11,6 +11,7 @@ import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 import { enable, find, uninstall } from '../lib/extensions.ts';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch, until } from '../lib/server.ts';
+import { openSettings } from '../lib/settings.ts';
 
 let env: Env;
 let model: FakeModel;
@@ -92,8 +93,7 @@ const total = async () => (await env.api.get<any>('/api/characters')).total as n
 test('from the first question to a card in the library', { tag: '@phone' }, async ({ page }) => {
   // It comes with the server: no catalog, no download.
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await button(page, 'Extensions…').click();
+  await openSettings(page, 'Extensions');
   await button(page, 'Install Card creator').click();
   await expect(page.getByRole('dialog')).toContainText('Comes with RustyTavern');
   await button(page.getByRole('dialog'), 'Install').click();

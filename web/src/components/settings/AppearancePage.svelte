@@ -2,6 +2,7 @@
 <!-- Theme, fonts and custom CSS (UI-04). The theme and the CSS belong to the
      account, each its own settings key; fonts and sizes to this device. -->
 <script lang="ts">
+  import { guardKey } from '../../lib/settings/place';
   import { onMount } from 'svelte';
   import type { ImportTheme, ThemeImported } from '../../lib/api/types';
   import { http, newOpId } from '../../lib/api/http';
@@ -129,7 +130,7 @@
   }
 
   onMount(() =>
-    app.guards.add('appearance', {
+    app.guards.add(guardKey('appearance'), {
       dirty: () => dirty,
       save: saveCss,
       discard: discardCss,
@@ -139,9 +140,9 @@
 </script>
 
 <div class="appearance">
-  <h1>{t('settings.appearance.title')}</h1>
+  <h1>{t('settings.index.page.appearance')}</h1>
 
-  <section>
+  <section data-setting="ui.theme">
     <h2>{t('settings.appearance.theme.title')}</h2>
     <p class="muted small">{t('settings.appearance.theme.about')}</p>
     <div class="themes" role="radiogroup" aria-label={t('settings.appearance.theme.title')}>
@@ -153,7 +154,7 @@
       {/each}
     </div>
     {#if app.stEnabled}
-      <label class="file">
+      <label class="file" data-setting="theme.import">
         <input type="file" accept=".json,application/json" disabled={busy} onchange={importFile} />
         <span>{t('settings.appearance.theme.importFile')}</span>
       </label>
@@ -171,7 +172,7 @@
     {/if}
   </section>
 
-  <section>
+  <section data-setting="ui.dialogue_colors">
     <h2>{t('settings.appearance.dialogue.title')}</h2>
     <label class="opt"><input type="checkbox" checked={dialogue.on} onchange={(e) => app.setUserSetting(DIALOGUE_KEY, e.currentTarget.checked)} /> <span>{t('settings.appearance.dialogue.on')}</span></label>
     <p class="muted small">{t('settings.appearance.dialogue.about')}</p>
@@ -181,7 +182,7 @@
     <h2>{t('settings.appearance.fonts.title')}</h2>
     <p class="muted small">{t('settings.appearance.fonts.about')}</p>
     {#each rows as { part, f } (part)}
-      <fieldset>
+      <fieldset data-setting={`font.${part}`}>
         <legend>{t(PART_LABEL[part])}</legend>
         <div class="row">
           <Select label={t('settings.appearance.fonts.family')} options={families} value={named(part) ? OTHER : f.family} onchange={(v) => pickFamily(part, v)} testid={`font-${part}`} />
@@ -195,7 +196,7 @@
     {/each}
   </section>
 
-  <section>
+  <section data-setting="ui.custom_css">
     <h2>{t('settings.appearance.css.title')}</h2>
     <p class="muted small">{t('settings.appearance.css.about')}</p>
     {#if app.safeMode?.active}

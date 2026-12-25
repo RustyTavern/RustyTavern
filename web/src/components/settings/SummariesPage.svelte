@@ -6,7 +6,7 @@
 </script>
 
 <div class="summaries">
-  <h1>{t('summary.page.title')}</h1>
+  <h1>{t('settings.index.page.longChats')}</h1>
   <p class="muted">{t('summary.page.about')}</p>
   <SummarySettings />
 </div>
