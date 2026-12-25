@@ -31,6 +31,8 @@
   import QuickReplyBar from './QuickReplyBar.svelte';
   import QuickReplyEditor from './QuickReplyEditor.svelte';
   import SummaryNotice from './SummaryNotice.svelte';
+  import MemoryNotice from './MemoryNotice.svelte';
+  import MakeMemory from '../memory/MakeMemory.svelte';
   import TypingIndicator from './TypingIndicator.svelte';
   import IconButton from '../ui/IconButton.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
@@ -68,7 +70,7 @@
 
   const gen = $derived(chat.gen);
 
-  // Picking several messages to delete at once (#479). Null when not picking.
+  // Picking several messages at once, to delete (#479) or remember (MEM-02). Null when not picking.
   let picked = $state<Set<number> | null>(null);
   let anchor: number | null = null;
   /** Messages that can be picked, in path order: not ones still being written. */
@@ -86,6 +88,9 @@
     picked = selection.toggle(picked, pickable, id, anchor, extend);
     anchor = id;
   }
+
+  /** The messages a memory is about to be made of. */
+  let remembering = $state.raw<ReturnType<typeof selection.span>>(null);
 
   function stopSelect() {
     picked = null;
@@ -116,6 +121,7 @@
     if (active) {
       void chat.loadSettings();
       void chat.summary.load();
+      void chat.memories.load();
     }
   });
 
@@ -554,12 +560,14 @@
       <span class="count" aria-live="polite">{pickedIds.length ? t('chat.select.count', { count: pickedIds.length }) : t('chat.select.none')}</span>
       <span class="spacer"></span>
       <button disabled={!selection.hasGaps(picked, pickable)} title={t('chat.select.rangeHint')} onclick={() => picked && (picked = selection.fillRange(picked, pickable))}>{t('chat.select.range')}</button>
+      <button disabled={pickedIds.length === 0} onclick={() => picked && (remembering = selection.span(picked, pickable))}>{t('memory.make.action')}</button>
       <button onclick={stopSelect}>{t('common.action.cancel')}</button>
       <IconButton icon="trash" label={t('chat.select.delete')} danger disabled={pickedIds.length === 0} onclick={() => void deletePicked()} />
     </div>
   {:else if editingId === null}
     <div class="composer-wrap">
       <SummaryNotice {chat} />
+      <MemoryNotice {chat} />
       {#if chat.genError}
         <div class="gen-error error" role="alert">
           {chat.genError}
@@ -641,6 +649,19 @@
         </div>
       </div>
     </div>
+  {/if}
+  {#if remembering}
+    <MakeMemory
+      {chat}
+      ids={remembering.ids}
+      gaps={remembering.gaps}
+      onclose={() => (remembering = null)}
+      onstarted={() => {
+        remembering = null;
+        stopSelect();
+        void chat.memories.show();
+      }}
+    />
   {/if}
 </div>
 

@@ -79,7 +79,7 @@ Card review (LIB-17) keeps its state in `detail`: `{ character_id, missing, acce
 
 **Text job request:** `{ op_id, chat_id?, connection_id?, context: "none" | "chat", messages: [{ role, content }], max_tokens?, samplers?, label, background }`. With `context: "chat"` the chat's normal prompt is built first and `messages` follow it. The `messages` are sent as written, without macros. There is no general endpoint: a core feature queues from its own route with `generate::queue_text`, an extension through `/api/ext/{id}/generate`, which checks its grant.
 
-- Priority: replies 0, a text job someone is waiting for -1, background -10 (core rule 11).
+- Priority: replies 0, a text job someone is waiting for -1 (0 for a memory the user asked for, `with_replies`), background -10 (core rule 11).
 - Reading: `GET /api/generations/{id}` as today, for the owner's user only. `POST /api/generations/{id}/used` with an `op_id` marks it used.
 - After a restart a running text job is `interrupted` and keeps its partial text; whoever asked decides whether to ask again.
 - Cleanup: a used result goes after one day, an unused one after 30 days.

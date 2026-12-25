@@ -35,7 +35,8 @@ import { allChats, chatState, chatsWithCharacter, forgetChat, knownChat } from '
 import { fillNames } from './chat/names';
 import { applyPlaces, applyShelf, type ChatRow, fromIndex } from './chat/chatList';
 import { isReply, queue } from './chat/generation.svelte';
-import { SummaryReady } from './chat/summaryReady.svelte';
+import { DraftReady, memoryDrafts, type ReadyHost, summaryDrafts } from './chat/draftReady.svelte';
+import { MEMORY_JOBS } from './memory/drafts.svelte';
 import { unread } from './chat/unread.svelte';
 import { library, type TagRuleEvent } from './library/library.svelte';
 import { EventClient, type ConnState } from './sync/events';
@@ -78,8 +79,10 @@ export function paneOf(e: MouseEvent): Pane {
   return (el?.closest('[data-pane]') as HTMLElement | null)?.dataset.pane === 'side' ? 'side' : 'main';
 }
 const DEVICE_KEY = 'rt.device';
-/** A chat's address, with its summary open when that is asked for. */
-const CHAT_HASH = /^#\/chat\/(\d+)(\/summary)?$/;
+/** The panels of a chat where drafts are reviewed, as named in its address and its state. */
+type Reviewed = 'summary' | 'memories';
+/** A chat's address, with its summary or memories open when that is asked for. */
+const CHAT_HASH = /^#\/chat\/(\d+)(?:\/(summary|memories))?$/;
 
 function deviceId(): string {
   let id = localStorage.getItem(DEVICE_KEY);
@@ -185,10 +188,10 @@ class App {
         this.toast(t('chat.unsent.refusedToast'), 'error', { label: t('chat.unsent.show'), run: () => (this.unsentOpen = true) });
       } else if (s.disposition.kind === 'refused') this.toast(s.error.message, 'error');
     });
-    // The summary toast can point the tab a chat already has at its summary.
+    // A toast can point the tab a chat already has at the draft to review.
     addEventListener('hashchange', () => {
       const hash = location.hash.match(CHAT_HASH);
-      if (this.phase === 'ready' && hash?.[2]) this.showLinkedSummary(Number(hash[1]));
+      if (this.phase === 'ready' && hash?.[2]) this.showLinked(Number(hash[1]), hash[2] as Reviewed);
     });
     unsent.start((e) => this.toast(errText(e), 'error'));
   }
@@ -374,6 +377,7 @@ class App {
     for (const c of allChats()) {
       void c.reload();
       if (c.summary.loaded) void c.summary.load();
+      if (c.memories.loaded) void c.memories.load();
     }
     if (library.loaded) void library.load().catch(() => undefined);
   }
@@ -523,12 +527,14 @@ class App {
         const g = p.generation;
         const chat = g.chat_id === null ? undefined : knownChat(g.chat_id);
         if (g.kind === 'summary') chat?.summary.applyJob(g);
+        if (g.owner === MEMORY_JOBS) void chat?.memories.load();
         if (g.character_id !== null) library.reviews[g.character_id] = (library.reviews[g.character_id] ?? 0) + 1;
         if (p.op === 'finished') {
           chat?.applyFinished(g);
           this.replyFinished(g);
         }
         this.summaryReady.apply(p);
+        this.memoryReady.apply(p);
         break;
       }
       case 'character': {
@@ -634,16 +640,22 @@ class App {
     this.replies = { toast, chats };
   }
 
+  private readyHost(panel: Reviewed): ReadyHost {
+    return {
+      toast: (text, kind, action) => this.toast(text, kind, action),
+      dismissToast: (id) => this.dismissToast(id),
+      toastShown: (id) => this.toasts.some((x) => x.id === id),
+      pageVisible: () => unread.pageVisible,
+      reviewing: (id) => this.lookingAt(id) && knownChat(id)?.[panel].open === true,
+      chatTitle: (id) => this.chatTitle(id),
+      review: (id) => this.openReview(id, panel),
+    };
+  }
+
   /** The toast for summary drafts that wait for review (#820). */
-  readonly summaryReady = new SummaryReady({
-    toast: (text, kind, action) => this.toast(text, kind, action),
-    dismissToast: (id) => this.dismissToast(id),
-    toastShown: (id) => this.toasts.some((x) => x.id === id),
-    pageVisible: () => unread.pageVisible,
-    reviewing: (id) => this.lookingAt(id) && knownChat(id)?.summary.open === true,
-    chatTitle: (id) => this.chatTitle(id),
-    openSummary: (id) => this.openSummary(id),
-  });
+  readonly summaryReady = new DraftReady(summaryDrafts, this.readyHost('summary'));
+  /** The same for memories the model wrote (MEM-02). */
+  readonly memoryReady = new DraftReady(memoryDrafts, this.readyHost('memories'));
 
   private lastMessage = new Map<number, number>();
 
@@ -714,7 +726,7 @@ class App {
 
   private restoreTabs(): void {
     const hash = location.hash.match(CHAT_HASH);
-    if (hash?.[2]) this.showLinkedSummary(Number(hash[1]));
+    if (hash?.[2]) this.showLinked(Number(hash[1]), hash[2] as Reviewed);
     if (this.tabMode === 'browser' && hash) {
       this.soloTarget = { kind: 'chat', id: Number(hash[1]) };
       return;
@@ -733,22 +745,22 @@ class App {
     localStorage.setItem(TABS_KEY, JSON.stringify($state.snapshot(this.tabSet)));
   }
 
-  /** Shows a chat with its summary panel open. */
-  openSummary(id: number): void {
+  /** Shows a chat with its summary or memories open. */
+  private openReview(id: number, panel: Reviewed): void {
     if (this.opensWindow({ kind: 'chat', id })) {
-      window.open(`${location.pathname}#/chat/${id}/summary`, `rt-chat-${id}`);
+      window.open(`${location.pathname}#/chat/${id}/${panel}`, `rt-chat-${id}`);
       return;
     }
     // Its new reply is on screen too now, so that notice only covers it.
     if (this.replies.chats.every((c) => c === id)) this.dismissToast(this.replies.toast);
     this.open({ kind: 'chat', id });
-    void chatState(id).summary.show();
+    void chatState(id)[panel].show();
   }
 
-  /** The address asked for the summary. It is asked for once, so a reload does not open it again. */
-  private showLinkedSummary(id: number): void {
+  /** The address asked for a panel. It is asked for once, so a reload does not open it again. */
+  private showLinked(id: number, panel: Reviewed): void {
     history.replaceState(history.state, '', `#/chat/${id}`);
-    void chatState(id).summary.show();
+    void chatState(id)[panel].show();
   }
 
   /** Browser-tab mode: each chat in its own real tab. */

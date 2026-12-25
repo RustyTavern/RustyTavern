@@ -1,10 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- The memory books that apply to a chat (MEM-01): its own, its group's and
      its characters', what they cost, and what the last prompt had no room
-     for. -->
+     for. On top are the memories the model writes or wrote (MEM-02). -->
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import MemoryBookBox from '../memory/MemoryBookBox.svelte';
+  import MemoryDraftBox from '../memory/MemoryDraftBox.svelte';
   import Select from '../ui/Select.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId } from '../../lib/api/http';
@@ -77,7 +78,7 @@
   }
 
   // The message numbers matter only once a memory covers some of this chat.
-  const covers = $derived((books ?? []).some((b) => b.memories.some((m) => m.chat_id === chat.id)));
+  const covers = $derived(chat.memories.list.length > 0 || (books ?? []).some((b) => b.memories.some((m) => m.chat_id === chat.id)));
   $effect(() => {
     void chat.rev;
     void chat.head;
@@ -124,6 +125,9 @@
     {#if !books}
       {#if !error}<p class="muted">{t('common.state.loading')}</p>{/if}
     {:else}
+      {#each chat.memories.list as d (d.generation.id)}
+        <MemoryDraftBox {chat} draft={d} {books} {messages} />
+      {/each}
       {#if books.length === 0}
         <p>{t('memory.empty')}</p>
       {:else}
