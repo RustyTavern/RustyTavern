@@ -12,10 +12,7 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::{Engine, Options, Page};
-
-/// The program's file name, next to `rustytavern` in every release.
-pub(crate) const PROGRAM: &str = "rustytavern-servo";
+use crate::{Engine, Options, Page, layout};
 
 /// Overrides where the program is looked for (development, packaging tests).
 pub(crate) const PATH_ENV: &str = "RUSTYTAVERN_SERVO_HOST";
@@ -55,11 +52,7 @@ pub(crate) fn find() -> Option<PathBuf> {
         let p = PathBuf::from(p);
         return p.is_file().then_some(p);
     }
-    let exe = std::env::current_exe().ok()?;
-    let p = exe
-        .parent()?
-        .join(format!("{PROGRAM}{}", std::env::consts::EXE_SUFFIX));
-    p.is_file().then_some(p)
+    layout::window_for(&std::env::current_exe().ok()?)
 }
 
 pub(crate) fn args(

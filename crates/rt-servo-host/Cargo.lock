@@ -5015,6 +5015,7 @@ dependencies = [
  "rustls",
  "serde_json",
  "servo",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
  "url",

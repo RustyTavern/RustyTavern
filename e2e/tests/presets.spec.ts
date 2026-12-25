@@ -203,7 +203,9 @@ test('two tabs keep edits to different keys; a stale edit to the same key offers
   let out = await exported(storyId);
   expect([out.openai_max_context, out.temperature]).toEqual([8000, 0.5]);
 
-  // Same key from the stale tab: keep mine.
+  // Same key from the stale tab: keep mine. This tab must have heard of the
+  // last value first, or it is the one that asks.
+  await expect(field(page, 'temperature')).toHaveValue('0.5');
   await set(page, 'temperature', '1.5');
   await expect.poll(async () => (await exported(storyId)).temperature).toBe(1.5);
   await set(b, 'temperature', '0.1');
@@ -213,6 +215,7 @@ test('two tabs keep edits to different keys; a stale edit to the same key offers
   await expect.poll(async () => (await exported(storyId)).temperature).toBe(0.1);
 
   // And take theirs.
+  await expect(field(page, 'temperature')).toHaveValue('0.1');
   await set(page, 'temperature', '1.7');
   await expect.poll(async () => (await exported(storyId)).temperature).toBe(1.7);
   await set(b, 'temperature', '0.3');
