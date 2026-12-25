@@ -26,14 +26,16 @@ pub fn in_book(conn: &Connection, book_id: i64, ids: &[i64]) -> Result<Vec<Memor
     Ok(found)
 }
 
+/// Memories to combine, and the chat and messages they cover together.
+pub struct ToRead {
+    pub memories: Vec<Memory>,
+    pub covers: Option<i64>,
+    pub ranges: Vec<Range>,
+}
+
 /// [`in_book`], for memories that are about to be combined: refuses what
-/// could not be saved afterwards. Also returns what they cover together.
-pub fn to_read(
-    conn: &Connection,
-    user_id: i64,
-    book_id: i64,
-    ids: &[i64],
-) -> Result<(Vec<Memory>, (Option<i64>, Vec<Range>))> {
+/// could not be saved afterwards.
+pub fn to_read(conn: &Connection, user_id: i64, book_id: i64, ids: &[i64]) -> Result<ToRead> {
     let found = in_book(conn, book_id, ids)?;
     if found.len() < ids.iter().collect::<HashSet<_>>().len() {
         return invalid(
@@ -45,8 +47,12 @@ pub fn to_read(
     }
     tier(&found)?;
     free(conn, user_id, &found)?;
-    let covers = coverage(conn, &found)?;
-    Ok((found, covers))
+    let (covers, ranges) = coverage(conn, &found)?;
+    Ok(ToRead {
+        memories: found,
+        covers,
+        ranges,
+    })
 }
 
 /// Changes when a memory the model read says or covers something else, is
