@@ -96,6 +96,7 @@ pub fn apply(input: &mut Input, summary: &Summary, settings: &Settings) {
             text,
             depth: settings.depth,
             role: Role::System,
+            keep: settings.hide_covered,
         }),
     }
 }

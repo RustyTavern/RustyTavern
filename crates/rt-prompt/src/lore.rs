@@ -121,11 +121,22 @@ pub struct Used {
     pub via: Option<usize>,
 }
 
+/// An entry placed at a depth.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AtDepth {
+    /// The index into the entries given to [`activate`].
+    pub entry: usize,
+    pub source: String,
+    pub text: String,
+    pub depth: usize,
+    pub role: Role,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Activated {
     pub before: Vec<(String, String)>,
     pub after: Vec<(String, String)>,
-    pub depth: Vec<(String, String, usize, Role)>,
+    pub depth: Vec<AtDepth>,
     /// Entries that matched but did not fit the budget, as indexes into the
     /// entries given to [`activate`].
     pub over_budget: Vec<usize>,
@@ -371,7 +382,13 @@ pub fn activate(
         match e.place {
             Place::BeforeCard => out.before.push(item),
             Place::AfterCard => out.after.push(item),
-            Place::Depth { depth, role } => out.depth.push((item.0, item.1, depth, role)),
+            Place::Depth { depth, role } => out.depth.push(AtDepth {
+                entry: i,
+                source: item.0,
+                text: item.1,
+                depth,
+                role,
+            }),
         }
     }
     out

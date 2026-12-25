@@ -335,6 +335,20 @@ async fn where_a_memory_applies() {
         let used = books_for_prompt(c, u, next, Some(sera), Some(end))?;
         assert_eq!(used.len(), 1);
         assert!(used[0].covered.is_empty());
+
+        // With her in the trash her memories still count in this chat, and
+        // its list says so.
+        let listed = || -> rt_store::Result<Vec<i64>> {
+            let books = books::for_chat(c, u, chat)?;
+            Ok(books.iter().map(|b| b.book.id).collect())
+        };
+        assert_eq!(listed()?, [own, hers]);
+        let rev = c.query_row("SELECT rev FROM characters WHERE id = ?1", [sera], |r| {
+            r.get(0)
+        })?;
+        trash::delete(c, u, Kind::Character, sera, rev)?;
+        assert_eq!(titles(c, u, chat, Some(sera), b).len(), 3);
+        assert_eq!(listed()?, [own, hers]);
         Ok(())
     })
     .await;
@@ -377,6 +391,22 @@ async fn changing_a_covered_message_marks_it_out_of_date() {
             ..MemoryPatch::default()
         };
         assert!(!entries::update(c, u, m.id, 3, &same)?.stale);
+
+        // One that covers other messages again: a change to those was not
+        // noted while it did not cover them.
+        let moved = entries::create(c, u, book, &text("moved", covers(ids[2], ids[2])))?;
+        let to = |ranges| MemoryPatch {
+            ranges: Some(ranges),
+            ..MemoryPatch::default()
+        };
+        entries::update(c, u, moved.id, 1, &to(covers(ids[3], ids[3])))?;
+        change(ids[2], 2);
+        assert!(!stale(moved.id));
+        assert!(entries::restore(c, u, moved.id, 1, 2)?.stale);
+        // The same messages: they were watched all along.
+        assert!(!entries::update(c, u, moved.id, 3, &to(covers(ids[2], ids[2])))?.stale);
+        assert!(!entries::restore(c, u, moved.id, 1, 4)?.stale);
+        entries::update(c, u, moved.id, 5, &to(vec![]))?;
 
         // Deleting does it too, also for one in the trash.
         trash::delete(c, u, Kind::Memory, gap.id, 1)?;
@@ -455,6 +485,7 @@ async fn trash_restore_and_purge() {
         missing(books::book(c, u, book.id));
         let kept = entries::memory(c, u, kept.id)?;
         assert_eq!((kept.chat_id, kept.ranges.len()), (None, 0));
+        assert_eq!(kept.rev, 2, "open tabs take the change");
         assert!(entries::versions(c, u, kept.id)?[0].ranges.is_empty());
 
         let count = |sql: &str| -> i64 { c.query_row(sql, [], |r| r.get(0)).unwrap() };
@@ -511,13 +542,15 @@ async fn a_copied_chat_gets_the_books_with_what_was_copied() {
         let book = books::create(c, u, "Scenes", Scope::Chat(chat), 3)?;
         let gone = books::create(c, u, "Gone", Scope::Chat(chat), 0)?;
         trash::delete(c, u, Kind::MemoryBook, gone.id, 1)?;
-        books::create(c, u, "Hers", Scope::Character(sera), 0)?;
+        let hers = books::create(c, u, "Hers", Scope::Character(sera), 0)?;
+        let trait_ = entries::create(c, u, hers.id, &text("trait", vec![]))?;
         // The arc has the lower id and comes first, before its scenes.
         let arc = entries::create(c, u, book.id, &text("arc", covers(ids[0], ids[1])))?;
         let one = entries::create(c, u, book.id, &text("one", covers(ids[0], ids[1])))?;
         let late = entries::create(c, u, book.id, &text("late", covers(ids[2], ids[3])))?;
         entries::create(c, u, book.id, &text("free", vec![]))?;
-        let from = [(one.id, 1), (one.id, 7), (late.id, 1)].map(|(id, rev)| MadeFrom { id, rev });
+        let from = [(one.id, 1), (one.id, 7), (late.id, 1), (trait_.id, 1)]
+            .map(|(id, rev)| MadeFrom { id, rev });
         c.execute(
             "UPDATE memory_entries SET made_from = ?2 WHERE id = ?1",
             params![arc.id, serde_json::to_string(&from).unwrap()],
@@ -543,7 +576,12 @@ async fn a_copied_chat_gets_the_books_with_what_was_copied() {
             id: full[1].id,
             rev,
         };
-        assert_eq!(full[0].made_from, [made(1), made(0)]);
+        // The late scene has no copy; her book is shared by both chats.
+        let shared = MadeFrom {
+            id: trait_.id,
+            rev: 1,
+        };
+        assert_eq!(full[0].made_from, [made(1), made(0), shared]);
         assert_eq!(entries::versions(c, u, full[0].id)?.len(), 1);
 
         // The copy and the original go their own ways.

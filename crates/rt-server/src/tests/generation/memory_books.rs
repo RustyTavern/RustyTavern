@@ -244,6 +244,37 @@ async fn a_memory_that_is_not_there_for_sure_hides_nothing() {
 }
 
 #[tokio::test]
+async fn a_memory_placed_deep_is_there_when_its_messages_are_not() {
+    let g = setup(&["ok"], 1).await;
+    set(&g, "op-md-set001", "context_length", json!(2048)).await;
+    let mut ids = Vec::new();
+    for i in 0..60 {
+        let text = format!("line-{i:02} {}", "word ".repeat(30));
+        ids.push(say(&g, &format!("op-md-say0{i:02}"), &text).await);
+    }
+    let scenes = book(&g, "op-md-book01", "Scenes", format!("chat:{}", g.chat)).await;
+    let deep = json!({"place": "depth", "depth": 40});
+    // Longer than a message, so the room the history leaves is too small.
+    let scene = format!("SCENE {}", "word ".repeat(60));
+    let m = remember(&g, "op-md-mem001", scenes, &scene, (ids[50], ids[55]), deep).await;
+    let (prompt, p) = preview(&g).await;
+    assert!(!prompt.contains("line-15"), "the history is cut: {prompt}");
+    assert!(prompt.contains("SCENE") && prompt.contains("line-49"));
+    assert!(!prompt.contains("line-50") && !prompt.contains("line-55"));
+    assert_eq!(p["lore"][0]["memory_id"], m);
+
+    // The summary, at a depth, in the same way.
+    let summary = format!("SUMMARY {}", "word ".repeat(60));
+    let summary = json!({"op_id": "op-md-sum001", "base_rev": 0, "content": summary,
+                         "last_message_id": ids[10]});
+    ok(&g, &format!("/api/chats/{}/summary", g.chat), summary).await;
+    set(&g, "op-md-set002", "summary_position", json!("depth")).await;
+    set(&g, "op-md-set003", "summary_depth", json!(48)).await;
+    let (prompt, _) = preview(&g).await;
+    assert!(prompt.contains("SUMMARY") && prompt.contains("SCENE"));
+}
+
+#[tokio::test]
 async fn the_book_that_matters_more_gets_the_room() {
     let g = setup(&["ok"], 1).await;
     let scope = format!("chat:{}", g.chat);

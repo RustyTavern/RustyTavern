@@ -90,6 +90,21 @@ impl Loaded {
         });
     }
 
+    /// The memories whose messages leave the history once they are in the
+    /// prompt, by id: those always on, unless `memory_hide` is off. A
+    /// keyword memory hides nothing: its messages would come and go with
+    /// the topic.
+    pub(super) fn standing_in(&self, cx: &PromptContext) -> HashSet<i64> {
+        let hide = setting(&cx.g.request, "memory_hide")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        self.memories
+            .iter()
+            .filter(|f| hide && f.memory.mode == Mode::Always && !f.covered.is_empty())
+            .map(|f| f.memory.id)
+            .collect()
+    }
+
     /// Notes the memories the lore budget had no room for, by id.
     pub(super) fn over_budget(&mut self, ids: &HashSet<i64>) {
         let over = self.memories.iter().filter(|f| ids.contains(&f.memory.id));
@@ -129,11 +144,9 @@ pub(super) fn entry(f: &ForPrompt) -> Entry {
     }
 }
 
-/// Takes the messages that always-on memories in the prompt cover out of
-/// the history, unless `memory_hide` is off. `used` holds the ids of the
-/// memories in the prompt. A keyword memory hides nothing: its messages
-/// would come and go with the topic. `shown` holds the ids of the messages
-/// in the history and stays in step with it.
+/// Takes the messages that memories in the prompt stand in for out of the
+/// history. `used` holds the ids of the memories in the prompt. `shown`
+/// holds the ids of the messages in the history and stays in step with it.
 pub(super) fn add(
     loaded: Loaded,
     used: &HashSet<i64>,
@@ -141,21 +154,17 @@ pub(super) fn add(
     cx: &PromptContext,
     input: &mut Input,
 ) -> Vec<MemoryLeftOut> {
-    let hide = setting(&cx.g.request, "memory_hide")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    if hide {
-        let covered: HashSet<i64> = loaded
-            .memories
-            .iter()
-            .filter(|f| f.memory.mode == Mode::Always && used.contains(&f.memory.id))
-            .flat_map(|f| f.covered.iter().copied())
-            .collect();
-        let mut ids = shown.iter();
-        input
-            .history
-            .retain(|_| ids.next().is_none_or(|id| !covered.contains(id)));
-        shown.retain(|id| !covered.contains(id));
-    }
+    let standing_in = loaded.standing_in(cx);
+    let covered: HashSet<i64> = loaded
+        .memories
+        .iter()
+        .filter(|f| standing_in.contains(&f.memory.id) && used.contains(&f.memory.id))
+        .flat_map(|f| f.covered.iter().copied())
+        .collect();
+    let mut ids = shown.iter();
+    input
+        .history
+        .retain(|_| ids.next().is_none_or(|id| !covered.contains(id)));
+    shown.retain(|id| !covered.contains(id));
     loaded.left_out
 }

@@ -29,6 +29,8 @@ pub(crate) fn copy_books(
         )?
         .query_map(params![from_chat], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    let mut copies: HashMap<i64, (i64, i64)> = HashMap::new();
+    let mut made: Vec<(i64, Vec<MadeFrom>)> = Vec::new();
     for book in books {
         conn.execute(
             "INSERT INTO memory_books (user_id, name, priority, scope_kind, scope_id, created_at,
@@ -38,8 +40,6 @@ pub(crate) fn copy_books(
             params![book, to_chat, now],
         )?;
         let new_book = conn.last_insert_rowid();
-        let mut copies: HashMap<i64, (i64, i64)> = HashMap::new();
-        let mut made: Vec<(i64, Vec<MadeFrom>)> = Vec::new();
         for m in entries::of_book(conn, book)? {
             let (chat_id, ranges) = if m.chat_id == Some(from_chat) {
                 match copied_ranges(conn, &m.ranges, map)? {
@@ -57,22 +57,30 @@ pub(crate) fn copy_books(
                 made.push((new, from));
             }
         }
-        // Once all are there: one can be made from a memory after it.
-        for (id, from) in made {
-            let from: Vec<MadeFrom> = from
-                .iter()
-                .filter_map(|f| {
-                    let (id, rev) = copies.get(&f.id)?;
-                    // The copy starts at revision 1. If the original
-                    // changed since it was read, it did for the copy too.
-                    Some(MadeFrom {
-                        id: *id,
-                        rev: i64::from(*rev == f.rev),
-                    })
-                })
-                .collect();
-            entries::set_made_from(conn, id, &from)?;
+    }
+    // Once all are there: one can be made from a memory after it, or in
+    // another book.
+    let mut elsewhere = conn.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM memory_entries e JOIN memory_books b ON b.id = e.book_id
+             WHERE e.id = ?1 AND NOT (b.scope_kind = 'chat' AND b.scope_id = ?2))",
+    )?;
+    for (id, from) in made {
+        let mut links = Vec::with_capacity(from.len());
+        for f in from {
+            if let Some((id, rev)) = copies.get(&f.id) {
+                // The copy starts at revision 1. If the original changed
+                // since it was read, it did for the copy too.
+                links.push(MadeFrom {
+                    id: *id,
+                    rev: i64::from(*rev == f.rev),
+                });
+            } else if elsewhere.query_row(params![f.id, from_chat], |r| r.get(0))? {
+                // In a book of a character, a group or another chat, which
+                // both chats go on sharing.
+                links.push(f);
+            }
         }
+        entries::set_made_from(conn, id, &links)?;
     }
     Ok(())
 }

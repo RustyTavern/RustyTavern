@@ -551,6 +551,8 @@ struct Changed {
     text: bool,
     /// The person looked at the text or the range, so it is up to date.
     checked: bool,
+    /// Nobody kept track of whether it still matches its messages.
+    unsure: bool,
 }
 
 fn save(conn: &Connection, user_id: i64, m: &Memory, changed: &Changed) -> Result<Memory> {
@@ -560,7 +562,7 @@ fn save(conn: &Connection, user_id: i64, m: &Memory, changed: &Changed) -> Resul
             keywords = ?6, mode = ?7, enabled = ?8, sort_order = ?9, place = ?10, depth = ?11,
             role = ?12, first_message_id = ?13, last_message_id = ?14, ranges = ?15,
             made_from = ?16, content_hash = ?17, source = ?18, connection_id = ?19, prompt = ?20,
-            stale = stale AND NOT ?21, rev = rev + 1, updated_at = ?22
+            stale = (stale AND NOT ?21) OR ?22, rev = rev + 1, updated_at = ?23
          WHERE id = ?1",
         params![
             m.id,
@@ -584,6 +586,7 @@ fn save(conn: &Connection, user_id: i64, m: &Memory, changed: &Changed) -> Resul
             m.connection_id,
             m.prompt,
             changed.checked,
+            changed.unsure,
             now_secs()
         ],
     )?;
@@ -652,13 +655,16 @@ pub fn update(
             || m.keywords != before.keywords
             || m.ranges != before.ranges,
         checked: p.content.is_some() || p.ranges.is_some(),
+        unsure: false,
     };
     save(conn, user_id, &m, &changed)
 }
 
 /// Brings back what version `version` said and covered, as a new revision.
 /// The switches, order and place stay as they are now, and so does the out
-/// of date mark: an older text is no more likely to match its messages.
+/// of date mark: an older text is no more likely to match its messages. One
+/// that covers other messages again is marked, since changes to those were
+/// not noted while it did not cover them.
 pub fn restore(
     conn: &Connection,
     user_id: i64,
@@ -671,6 +677,7 @@ pub fn restore(
         .into_iter()
         .find(|v| v.rev == version)
         .ok_or_else(|| StoreError::NotFound(format!("Version {version} of memory {id}")))?;
+    let unsure = v.ranges != m.ranges && !v.ranges.is_empty();
     m.title = v.title;
     m.content = v.content;
     m.keywords = v.keywords;
@@ -683,6 +690,7 @@ pub fn restore(
     let changed = Changed {
         text: true,
         checked: false,
+        unsure,
     };
     save(conn, user_id, &m, &changed)
 }
@@ -739,10 +747,10 @@ pub(super) fn forget_chat(conn: &Connection, user_id: i64, chat_id: i64) -> Resu
     let ids: Vec<i64> = conn
         .prepare_cached(
             "UPDATE memory_entries SET chat_id = NULL, first_message_id = NULL,
-                last_message_id = NULL, ranges = NULL
+                last_message_id = NULL, ranges = NULL, rev = rev + 1, updated_at = ?2
              WHERE chat_id = ?1 AND book_id IS NOT NULL RETURNING id",
         )?
-        .query_map(params![chat_id], |r| r.get(0))?
+        .query_map(params![chat_id, now_secs()], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     for id in ids {
         match memory(conn, user_id, id) {

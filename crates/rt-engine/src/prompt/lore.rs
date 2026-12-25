@@ -123,12 +123,18 @@ pub(super) fn add(
         &rt_prompt::estimate_tokens,
         &mut || rand_percent(),
     );
-    for (source, text, depth, role) in activated.depth {
+    let standing_in = memories.standing_in(cx);
+    for e in activated.depth {
+        let keep = matches!(
+            origin_of(&origins, e.entry),
+            Some(LoreOrigin::Memory(_, id)) if standing_in.contains(&id)
+        );
         input.injections.push(Injection {
-            source: format!("world info: {source}"),
-            text,
-            depth,
-            role,
+            source: format!("world info: {}", e.source),
+            text: e.text,
+            depth: e.depth,
+            role: e.role,
+            keep,
         });
     }
     input.lore_before = activated.before;

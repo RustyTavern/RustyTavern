@@ -32,5 +32,6 @@ pub(super) fn add(cx: &PromptContext, input: &mut Input) {
         text,
         depth: depth as usize,
         role: Role::System,
+        keep: false,
     });
 }

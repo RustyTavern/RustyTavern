@@ -112,7 +112,12 @@ pub fn list(conn: &Connection, user_id: i64) -> Result<Vec<MemoryBook>> {
 
 /// The books of one place, oldest first.
 pub fn in_scope(conn: &Connection, user_id: i64, scope: Scope) -> Result<Vec<MemoryBook>> {
-    let (kind, id) = place(conn, user_id, scope)?;
+    place(conn, user_id, scope)?;
+    of_scope(conn, user_id, scope)
+}
+
+fn of_scope(conn: &Connection, user_id: i64, scope: Scope) -> Result<Vec<MemoryBook>> {
+    let (kind, id) = scope_parts(scope)?;
     let mut st = conn.prepare_cached(&format!(
         "SELECT {COLUMNS} FROM memory_books b
          WHERE b.user_id = ?1 AND b.scope_kind = ?2 AND b.scope_id = ?3 AND b.deleted_at IS NULL
@@ -123,7 +128,8 @@ pub fn in_scope(conn: &Connection, user_id: i64, scope: Scope) -> Result<Vec<Mem
 }
 
 /// The books that apply to a chat: its own, its group's, and those of the
-/// characters still in it.
+/// characters still in it. Also when the group or a character is in the
+/// trash, since prompts of this chat still use their memories then.
 pub fn for_chat(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Vec<FullBook>> {
     let s = crate::books::chat_scopes(conn, user_id, chat_id)?;
     let mut scopes = vec![Scope::Chat(chat_id)];
@@ -131,12 +137,7 @@ pub fn for_chat(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Vec<Ful
     scopes.extend(s.characters.into_iter().map(Scope::Character));
     let mut out = Vec::new();
     for scope in scopes {
-        // One in the trash has no books to show, and is no reason to fail.
-        let books = match in_scope(conn, user_id, scope) {
-            Err(StoreError::NotFound(_)) => continue,
-            books => books?,
-        };
-        for book in books {
+        for book in of_scope(conn, user_id, scope)? {
             out.push(FullBook {
                 memories: entries::of_book(conn, book.id)?,
                 book,
