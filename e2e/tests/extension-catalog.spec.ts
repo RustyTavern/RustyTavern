@@ -5,22 +5,29 @@
 
 import { createHash } from 'node:crypto';
 import { type Server as HttpServer, createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { type TestExtension, extension, find, uninstall } from '../lib/extensions.ts';
+import { type TestExtension, clockDir, extension, find, uninstall } from '../lib/extensions.ts';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
 
 let env: Env;
 let site: HttpServer;
 let origin: string;
-const files = new Map<string, string>();
+const files = new Map<string, string | Buffer>();
+const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 
-/** Puts these extensions in the catalog, each with its module. */
+/** Puts these extensions in the catalog, each with its files. */
 function list(...all: TestExtension[]) {
   const extensions = all.map((e) => {
     files.set(`/${e.manifest.id}.js`, e.code);
-    return { manifest: e.manifest, module: `${e.manifest.id}.js`, sha256: createHash('sha256').update(e.code).digest('hex') };
+    const entry = { manifest: e.manifest, module: `${e.manifest.id}.js`, sha256: sha256(e.code) };
+    if (!e.server) return entry;
+    const wasm = Buffer.from(e.server, 'base64');
+    files.set(`/${e.manifest.id}.wasm`, wasm);
+    return { ...entry, server: `${e.manifest.id}.wasm`, server_sha256: sha256(wasm) };
   });
   files.set('/index.json', JSON.stringify({ format: 1, extensions }));
 }
@@ -150,4 +157,44 @@ test('install from an address, after allowing it', { tag: '@phone' }, async ({ p
   await dialog.getByRole('button', { name: 'Install' }).click();
   await page.getByRole('dialog', { name: 'Turn on Notes?' }).getByRole('button', { name: 'Cancel' }).click();
   await expect(card(page, 'Notes')).toContainText(`From ${origin}/mine/manifest.json`);
+});
+
+test('one with a server part, from the catalog and from an address', { tag: '@phone' }, async ({ page }) => {
+  const read = (name: string) => readFileSync(join(clockDir, name));
+  const clock: TestExtension = { manifest: JSON.parse(String(read('manifest.json'))), code: String(read('main.js')), server: read('server.wasm').toString('base64') };
+  list(clock);
+  // Anything but the reviewed file stops the whole install.
+  files.set('/story-clock.wasm', 'other');
+  await openExtensions(page);
+  await page.getByRole('button', { name: 'Browse the catalog…' }).click();
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await page.getByRole('button', { name: 'Look at Story clock' }).click();
+  const offer = page.getByRole('dialog', { name: 'Install Story clock?' });
+  await expect(offer).toContainText('Run on the server, also when the app is closed');
+  await offer.getByRole('button', { name: 'Install' }).click();
+  await expect(offer.getByRole('alert')).toContainText('is not the one that was reviewed for the catalog');
+  expect(await find(env.api, 'story-clock')).toBeUndefined();
+
+  files.set('/story-clock.wasm', read('server.wasm'));
+  await offer.getByRole('button', { name: 'Install' }).click();
+  const consent = page.getByRole('dialog', { name: 'Turn on Story clock?' });
+  await consent.getByRole('button', { name: 'Turn on' }).click();
+  await expect(card(page, 'Story clock').getByText('Runs on the server, also when the app is closed')).toBeVisible();
+  await expect(card(page, 'Story clock')).toContainText('From the catalog');
+  expect(await find(env.api, 'story-clock')).toMatchObject({ server: true, allowed: true });
+  await uninstall(env.api, 'story-clock');
+
+  for (const name of ['manifest.json', 'main.js', 'server.wasm']) files.set(`/clock/${name}`, read(name));
+  await openExtensions(page);
+  const address = page.getByRole('textbox', { name: 'Address of an extension' });
+  await address.fill(`${origin}/clock/`);
+  await address.press('Enter');
+  // The test before this one may have allowed the site already.
+  const allow = offer.or(page.getByRole('button', { name: `Allow ${origin}` }));
+  await expect(allow.first()).toBeVisible();
+  if (!(await offer.isVisible())) await page.getByRole('button', { name: `Allow ${origin}` }).click();
+  await offer.getByRole('button', { name: 'Install' }).click();
+  await consent.getByRole('button', { name: 'Cancel' }).click();
+  await expect(card(page, 'Story clock')).toContainText(`From ${origin}/clock/manifest.json`);
+  expect(await find(env.api, 'story-clock')).toMatchObject({ server: true, enabled: false });
 });

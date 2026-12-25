@@ -210,3 +210,4 @@ Needs `catalog/extensions.json` on `main`. The tests use a site on the same mach
 
 - [ ] Settings, Extensions, **Browse the catalog…** lists Word count. **Look…**, **Install** and **Turn on** work, and **Check for updates** finds none.
 - [ ] Paste `https://github.com/RustyTavern/RustyTavern/tree/main/sdk/ui/examples/word-count` as the address of an extension: it shows the same extension.
+- [ ] The catalog lists Story clock (0.5). It installs, and after turning it on the prompt inspector shows "It is 08:00 in the story."

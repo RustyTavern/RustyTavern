@@ -204,10 +204,10 @@ pub struct ExtensionOffer {
     pub author: String,
     pub full_access: bool,
     pub needs: Vec<String>,
-    /// Stands for all of this and the module; goes back when installing.
+    /// Stands for all of this and its files; goes back when installing.
     pub pin: String,
-    /// The site its module comes from; empty for one that comes with
-    /// RustyTavern.
+    /// The site its files come from, or both when there are two; empty for
+    /// one that comes with RustyTavern.
     pub site: String,
     /// A web page about it.
     pub page: Option<String>,
