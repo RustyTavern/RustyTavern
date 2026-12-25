@@ -3,10 +3,13 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { TabTarget } from '../api/types';
+import { readFonts } from '../theme/fonts';
+import type { Known } from './stored';
+import { TOOL_ROUNDS } from './stored';
 import { FIELDS, SYSTEM_PROMPT } from './generationFields';
-import { findSettings, GROUPS, indexFor, PAGES, pageOfTab, pageShown, pageTab, type PageId, type Viewer } from './pages';
+import { changedSettings, findSettings, GROUPS, indexFor, PAGES, pageOfTab, pageShown, pageTab, type PageId, type Viewer } from './pages';
 
-const everyone: Viewer = { admin: false, st: true, window: false, remote: false, notify: true, systemPrompts: true };
+const everyone: Viewer = { admin: false, st: true, window: false, remote: false, notify: true, systemPrompts: true, summaryInside: true };
 const admin: Viewer = { ...everyone, admin: true, window: true };
 const pages = Object.keys(PAGES) as PageId[];
 
@@ -22,7 +25,7 @@ const ALL: Record<PageId, string> = {
   personas: 'personas.default personas.add',
   world_info: 'lorebooks lore.priority lore.new lore.import',
   long_chats:
-    'history_keep_newest summary_auto_every summary_auto_save summary_hide summary_auto_idle summary_auto_when_off summary_keep_recent summary_connection summary_max_tokens summary_position summary_prompt summary_template memory_hide memory_connection memory_max_tokens memory_prompt memory_combine_prompt tracker_every tracker_connection tracker_max_tokens tracker_in_prompt tracker_depth',
+    'history_keep_newest summary_auto_every summary_auto_save summary_hide summary_auto_idle summary_auto_when_off summary_keep_recent summary_connection summary_max_tokens summary_position summary_depth summary_prompt summary_template memory_hide memory_connection memory_max_tokens memory_prompt memory_combine_prompt tracker_every tracker_connection tracker_max_tokens tracker_in_prompt tracker_depth',
   memory: '',
   regex: 'regex.levels regex.add regex.import',
   appearance: 'ui.theme theme.import ui.dialogue_colors font.chat font.interface font.code ui.custom_css',
@@ -91,6 +94,90 @@ describe('the pages of Settings', () => {
     expect(findSettings('hourly backups', everyone)).toEqual([]);
     expect(findSettings('hourly backups', admin)[0]).toMatchObject({ page: 'server', setting: 'backups.hourly' });
     expect(findSettings('jsonl', { ...everyone, st: false })).toEqual([]);
+  });
+});
+
+// What the list of changes leaves out, and why. A new setting gets `stored`
+// in pages.ts, or a line here on purpose.
+const NOT_LISTED: Record<string, string[]> = {
+  'shown above the list, in use now': ['connection', 'preset', 'personas.default'],
+  'a permission': ['tool.roll_dice', 'tool.current_time', 'tool.ask_user', 'endpoints.approve', 'endpoints.media'],
+  'saved by each device as it starts': ['utc_offset_minutes'],
+  'for the whole server: fewer backups deletes files, and the window needs a restart': [
+    'window.engine', 'backups.hourly', 'backups.daily', 'backups.weekly', 'backups.max_gb',
+  ],
+  'things you made': ['instruct_templates', 'global_variables', 'mcp', 'skills', 'lore.priority', 'devices', 'devices.list', 'accounts'],
+  'which place a page changes': ['replies.place', 'prompt.place', 'regex.levels'],
+  'a button, a form or something to read': [
+    'connections.service', 'connections.address', 'connections.key', 'connections.style', 'presets.edit', 'presets.prompts', 'presets.tools',
+    'presets.add', 'presets.import', 'system_prompt.import', 'personas.add', 'lore.new', 'lore.import', 'regex.add', 'regex.import',
+    'theme.import', 'notify', 'extensions.install', 'extensions.catalog', 'extensions.address', 'extensions.files', 'extensions.st',
+    'library.cleanup', 'search.open', 'copy.send', 'copy.receive', 'account.logout', 'safe_mode', 'snapshots.take', 'server.change',
+    'accounts.add', 'jobs', 'storage', 'backups', 'archive',
+  ],
+};
+
+describe('what was changed', () => {
+  const known = (values: Record<string, unknown> = {}, more: Partial<Known> = {}): Known => ({
+    entries: Object.fromEntries(Object.entries(values).map(([k, value]) => [k, { value, rev: 1 }])),
+    connections: [{ id: 3, name: 'Kobold' }],
+    fonts: readFonts(() => null),
+    notify: false,
+    ...more,
+  });
+  const listed = (k: Known, v = admin) => changedSettings(v, k).map((c) => [c.setting.id, c.value]);
+
+  it('knows every setting the find box knows, or why it is left out', () => {
+    const out = new Set(Object.values(NOT_LISTED).flat());
+    for (const s of pages.flatMap((p) => PAGES[p].settings)) {
+      expect(!!s.stored, s.id).toBe(!out.has(s.id) && !s.id.startsWith('keys.'));
+    }
+  });
+
+  it('is nothing without stored values, or with ones equal to the built-in ones', () => {
+    expect(listed(known())).toEqual([]);
+    const same = {
+      max_tokens: 300, finish_sentences: false, finish_sentences_tokens: 40, lore_scan_depth: 2, instruct_format: 'auto', tool_rounds: TOOL_ROUNDS,
+      lorebooks: [], summary_hide: true, tracker_every: 1, 'ui.theme': 'dark', 'ui.dialogue_colors': false, 'ui.custom_css': '', 'ui.tab_mode': 'in_app',
+      'ui.dialog_click_outside': 'smart', 'library.follow_latest': false, 'library.check_interval_days': 7, 'search.meaning': false,
+      'interop.sillytavern': true, 'library.folder': false, 'chats.jsonl': false, prompt_parts_order: [],
+    };
+    expect(listed(known(same))).toEqual([]);
+  });
+
+  it('is said in words, in the order of the index', () => {
+    const values = {
+      max_tokens: 400, samplers: { temperature: 0.9 }, finish_sentences: true, system_prompt: `Write.\n\n${'long '.repeat(40)}`,
+      prompt_parts_order: [{ part: 'summary', on: false }], instruct_format: 'chatml', tool_rounds: 8, lorebooks: [1, 2],
+      summary_auto_every: 20, summary_connection: 3, summary_position: 'depth', summary_depth: 6, tracker_every: 0, tracker_connection: 9,
+      'ui.theme': 'light', 'ui.tab_mode': 'browser', 'ui.dialog_click_outside': 'never', 'library.check_interval_days': 14,
+      'interop.sillytavern': false, 'library.folder': true,
+    };
+    const fonts = readFonts((k) => ({ 'rt.font.chat': 'serif', 'rt.chat_font_size': '18' })[k] ?? null);
+    const got = listed(known(values, { fonts, notify: true }), { ...admin, st: false });
+    const prompt = got.find(([id]) => id === 'system_prompt')![1]!;
+    expect(prompt).toMatch(/^Write\. long long .*…$/);
+    expect([...prompt].length).toBeLessThanOrEqual(80);
+    expect(got.filter(([id]) => id !== 'system_prompt')).toEqual([
+      ['max_tokens', '400 tokens'], ['finish_sentences', 'On'], ['sampler.temperature', '0.9'], ['prompt_parts_order', 'Your own order'],
+      ['instruct_format', 'chatml'], ['tool_rounds', '8'], ['lorebooks', '2 lorebooks'], ['summary_auto_every', '20 messages'],
+      ['summary_connection', 'Kobold'], ['summary_position', 'Inside the history'], ['summary_depth', '6'], ['tracker_every', 'Off'],
+      ['tracker_connection', 'A deleted connection'], ['ui.theme', 'Light'], ['font.chat', 'Serif, 18 px'], ['notify.desktop', 'On'],
+      ['ui.tab_mode', 'Browser tabs'], ['ui.dialog_click_outside', 'Never'], ['library.check_interval_days', '14'],
+      ['interop.sillytavern', 'Off'], ['card_folder', 'On'],
+    ]);
+  });
+
+  it('leaves out other stored things', () => {
+    expect(listed(known({ 'tool.roll_dice': 'ask', connection: 3, preset: 1, 'tags.vocabulary': ['a'], utc_offset_minutes: 60, global_variables: { a: 1 }, 'media.site.x': true }))).toEqual([]);
+  });
+
+  it('shows the summary depth only where it has a row', () => {
+    expect(listed(known({ summary_depth: 6 }), { ...admin, summaryInside: false })).toEqual([]);
+  });
+
+  it('knows the number of tool rounds of the server', () => {
+    expect(readFileSync('../crates/rt-engine/src/tools.rs', 'utf8')).toMatch(new RegExp(`DEFAULT_ROUNDS: \\w+ = ${TOOL_ROUNDS};`));
   });
 });
 

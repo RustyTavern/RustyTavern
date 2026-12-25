@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Settings (ARCHITECTURE.md 13.1): the index with its find box, and the open
-     page next to it. Where only one of them fits, the index comes first and
-     back returns to it. -->
+<!-- Settings (ARCHITECTURE.md 13.1): the index with its find box, and next to it
+     the overview or the open page. Where only one of them fits, the index
+     comes first, with what is in use above it, and back returns to it. -->
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -16,6 +16,8 @@
   import { holdsSettingsPages } from '../../lib/settings/place';
   import { showsRemote, windowEngine } from '../../lib/settings/window';
   import { back, typing } from '../../lib/ui/back.svelte';
+  import { longChats } from '../../lib/settings/longChats';
+  import Overview from '../settings/Overview.svelte';
   import { loadView } from '../settings/views';
   import Icon from '../ui/Icon.svelte';
 
@@ -27,7 +29,8 @@
   const BOTH = 640;
   let measured = $state(0);
   // A hidden tab measures nothing; it keeps the layout it had.
-  let width = $state(BOTH);
+  // No pane is wider than its window, so a phone never starts with both.
+  let width = $state(Math.min(BOTH, window.innerWidth));
   $effect(() => {
     if (measured) width = measured;
   });
@@ -41,11 +44,13 @@
     remote: showsRemote,
     notify: unread.notifySupported,
     systemPrompts,
+    summaryInside: longChats({}, app.userSettings).summary_position === 'depth',
   });
   const groups = $derived(indexFor(viewer));
 
   const chosen = $derived(app.settingsAt.page && pageShown(app.settingsAt.page, viewer) ? app.settingsAt.page : null);
-  const open = $derived<PageId | null>(chosen ?? (narrow ? null : 'connections'));
+  const open = $derived<PageId | null>(chosen);
+  const overview = $derived(!narrow && !open);
   /** The row of the index that stands for the open page. */
   const row = $derived(open && (PAGES[open].under ?? open));
   const indexOnly = $derived(narrow && (app.settingsAt.index || !open));
@@ -124,6 +129,11 @@
     };
   }
 
+  function toOverview() {
+    query = '';
+    app.showSettingsOverview();
+  }
+
   async function toIndex() {
     const from = row;
     app.showSettingsIndex();
@@ -200,6 +210,11 @@
     {#if narrow && asked}
       {@render results()}
     {:else}
+      {#if narrow}
+        <div class="in-use"><Overview /></div>
+      {:else}
+        <ul class="first"><li><button aria-current={overview ? 'page' : undefined} onclick={toOverview}>{t('settings.overview.title')}</button></li></ul>
+      {/if}
       {#each groups as g (g.pages[0])}
         <h2>{g.title()}</h2>
         <ul>
@@ -221,6 +236,12 @@
       <button class="back" onclick={toIndex}><Icon name="chevron" /> {t('settings.index.back')}</button>
     {:else if asked}
       {@render results()}
+    {/if}
+    {#if overview}
+      <div class={['page', 'overview', { away: pageHidden }]} role="region" aria-label={t('settings.overview.title')} tabindex="-1">
+        <h1>{t('settings.overview.title')}</h1>
+        <Overview {viewer} />
+      </div>
     {/if}
     {#each alive as p (p)}
       <div
@@ -263,6 +284,10 @@
   .badge { font-size: var(--text-xs); color: var(--accent); }
   .side { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .page { flex: 1; min-height: 0; overflow-y: auto; outline: none; }
+  .overview { padding: 16px; display: grid; grid-template-columns: minmax(0, 760px); align-content: start; gap: 14px; }
+  .overview h1 { margin: 0; font-size: var(--text-4xl); }
+  .in-use { margin-top: 14px; }
+  .first { margin-top: 10px; }
   .back { flex: none; align-self: flex-start; display: flex; align-items: center; gap: 4px; min-height: 44px; margin: 4px 8px 0; border: 0; background: none; color: var(--accent); }
   .back :global(svg) { transform: rotate(180deg); }
   .results { overflow-y: auto; min-height: 0; padding: 16px; }

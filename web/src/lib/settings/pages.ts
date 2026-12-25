@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // What Settings holds: its groups, its pages and the settings on each. The
-// index, the find box and the tab titles all read this. A setting is found on
-// the page by `data-setting`, which can name several ids. Pure apart from the
-// texts, so it is unit tested.
+// index, the find box, the list of what was changed and the tab titles all read
+// this. A setting is found on the page by `data-setting`, which can name
+// several ids. Pure apart from the texts, so it is unit tested.
 
 import type { TabTarget } from '../api/types';
 import { t } from '../i18n/index.svelte';
 import { FIELDS, SYSTEM_PROMPT } from './generationFields';
 import { ROWS, SECTIONS } from './longChats';
+import { builtIn, readOrder } from './promptParts';
+import { CHECK_DAYS, count, field, files, flag, font, longChat, notify, shorten, stored, TOOL_ROUNDS, type Known, type Stored } from './stored';
+import { chosen, themesOf } from '../theme/themes';
+import { outsideMode } from '../ui/modal.svelte';
 
 /** What decides whether someone sees a page or a setting. */
 export interface Viewer {
@@ -22,6 +26,8 @@ export interface Viewer {
   notify: boolean;
   /** There are imported system prompts to pick from. */
   systemPrompts: boolean;
+  /** The summary has a place inside the history, so its depth has a row. */
+  summaryInside: boolean;
 }
 
 export interface Setting {
@@ -29,6 +35,8 @@ export interface Setting {
   name: () => string;
   help?: () => string;
   when?: (v: Viewer) => boolean;
+  /** Its own value. Missing for what is no setting with a built-in value: an action, a list, a permission. */
+  stored?: Stored;
 }
 
 interface Page {
@@ -71,7 +79,7 @@ export const PAGES: Record<PageId, Page> = {
     kind: 'generation',
     settings: [
       { id: 'replies.place', name: () => t('settings.place.title'), help: () => t('settings.place.about') },
-      ...FIELDS.map((f) => ({ id: f.key, name: () => t(f.name), help: () => t(f.help) })),
+      ...FIELDS.map((f) => ({ id: f.key, name: () => t(f.name), help: () => t(f.help), stored: field(f) })),
     ],
   },
   presets: {
@@ -91,10 +99,10 @@ export const PAGES: Record<PageId, Page> = {
     kind: 'prompt_format',
     settings: [
       { id: 'prompt.place', name: () => t('settings.place.title'), help: () => t('settings.place.about') },
-      { id: 'system_prompt', name: () => t(SYSTEM_PROMPT.name), help: () => t(SYSTEM_PROMPT.help) },
+      { id: 'system_prompt', name: () => t(SYSTEM_PROMPT.name), help: () => t(SYSTEM_PROMPT.help), stored: field(SYSTEM_PROMPT) },
       { id: 'system_prompt.import', name: () => t('settings.promptFormat.importedPrompt'), help: () => t('settings.promptFormat.importedPromptAbout'), when: (v) => v.systemPrompts },
-      { id: 'prompt_parts_order', name: () => t('settings.promptOrder.title'), help: () => t('settings.promptOrder.help') },
-      { id: 'instruct_format', name: () => t('settings.promptFormat.instructTitle'), help: () => t('settings.promptFormat.instructAbout') },
+      { id: 'prompt_parts_order', name: () => t('settings.promptOrder.title'), help: () => t('settings.promptOrder.help'), stored: stored('prompt_parts_order', ownOrder) },
+      { id: 'instruct_format', name: () => t('settings.promptFormat.instructTitle'), help: () => t('settings.promptFormat.instructAbout'), stored: stored('instruct_format', (v) => (typeof v === 'string' && v !== 'auto' ? shorten(v) : null)) },
       { id: 'instruct_templates', name: () => t('settings.promptFormat.templatesTitle') },
       { id: 'utc_offset_minutes', name: () => t('settings.promptFormat.timeZoneTitle'), help: () => t('settings.promptFormat.timeZoneAbout', { time: '{{time}}', date: '{{date}}', weekday: '{{weekday}}', offset: '…' }) },
       { id: 'global_variables', name: () => t('settings.promptFormat.globalsTitle'), help: () => t('settings.promptFormat.globalsAbout', { get: '{{getglobalvar::name}}', set: '{{setglobalvar::name::value}}' }) },
@@ -107,7 +115,7 @@ export const PAGES: Record<PageId, Page> = {
       { id: 'tool.roll_dice', name: () => t('chat.tools.name.rollDice'), help: () => t('chat.tools.about.rollDice') },
       { id: 'tool.current_time', name: () => t('chat.tools.name.currentTime'), help: () => t('chat.tools.about.currentTime') },
       { id: 'tool.ask_user', name: () => t('chat.tools.name.askUser'), help: () => t('chat.tools.about.askUser') },
-      { id: 'tool_rounds', name: () => t('settings.tools.rounds'), help: () => t('settings.tools.roundsAbout') },
+      { id: 'tool_rounds', name: () => t('settings.tools.rounds'), help: () => t('settings.tools.roundsAbout'), stored: count('tool_rounds', TOOL_ROUNDS) },
       { id: 'mcp', name: () => t('settings.mcp.title'), help: () => t('settings.mcp.intro') },
       { id: 'skills', name: () => t('settings.skills.title'), help: () => t('settings.skills.intro') },
     ],
@@ -124,7 +132,7 @@ export const PAGES: Record<PageId, Page> = {
     title: () => t('settings.index.page.worldInfo'),
     kind: 'world_info',
     settings: [
-      { id: 'lorebooks', name: () => t('settings.worldInfo.useEverywhere'), help: () => t('settings.worldInfo.intro') },
+      { id: 'lorebooks', name: () => t('settings.worldInfo.useEverywhere'), help: () => t('settings.worldInfo.intro'), stored: stored('lorebooks', (v) => (Array.isArray(v) && v.length ? t('settings.overview.books', { count: v.length }) : null)) },
       { id: 'lore.priority', name: () => t('settings.worldInfo.priority'), help: () => t('settings.worldInfo.priorityHelp') },
       { id: 'lore.new', name: () => t('settings.worldInfo.newBook') },
       { id: 'lore.import', name: () => t('settings.worldInfo.importJson'), when: st },
@@ -133,10 +141,13 @@ export const PAGES: Record<PageId, Page> = {
   long_chats: {
     title: () => t('settings.index.page.longChats'),
     kind: 'summaries',
-    // The summary's depth has a row only while the summary is inside the history.
-    settings: SECTIONS.flatMap((s) => [...s.shown, ...(s.more?.keys ?? [])])
-      .filter((k) => k !== 'summary_depth')
-      .map((id) => ({ id, name: ROWS[id].name, help: ROWS[id].help })),
+    settings: SECTIONS.flatMap((s) => [...s.shown, ...(s.more?.keys ?? [])]).map((id) => ({
+      id,
+      name: ROWS[id].name,
+      help: ROWS[id].help,
+      when: id === 'summary_depth' ? (v: Viewer) => v.summaryInside : undefined,
+      stored: longChat(id),
+    })),
   },
   memory: {
     title: () => t('settings.index.page.memory'),
@@ -156,22 +167,22 @@ export const PAGES: Record<PageId, Page> = {
     title: () => t('settings.index.page.appearance'),
     kind: 'appearance',
     settings: [
-      { id: 'ui.theme', name: () => t('settings.appearance.theme.title'), help: () => t('settings.appearance.theme.about') },
+      { id: 'ui.theme', name: () => t('settings.appearance.theme.title'), help: () => t('settings.appearance.theme.about'), stored: stored('ui.theme', (_, k) => themeName(k)) },
       { id: 'theme.import', name: () => t('settings.appearance.theme.importFile'), when: st },
-      { id: 'ui.dialogue_colors', name: () => t('settings.appearance.dialogue.title'), help: () => `${t('settings.appearance.dialogue.on')}. ${t('settings.appearance.dialogue.about')}` },
-      { id: 'font.chat', name: () => t('settings.appearance.fonts.chat'), help: fonts },
-      { id: 'font.interface', name: () => t('settings.appearance.fonts.interface'), help: fonts },
-      { id: 'font.code', name: () => t('settings.appearance.fonts.code'), help: fonts },
-      { id: 'ui.custom_css', name: () => t('settings.appearance.css.title'), help: () => t('settings.appearance.css.about') },
+      { id: 'ui.dialogue_colors', name: () => t('settings.appearance.dialogue.title'), help: () => `${t('settings.appearance.dialogue.on')}. ${t('settings.appearance.dialogue.about')}`, stored: flag('ui.dialogue_colors') },
+      { id: 'font.chat', name: () => t('settings.appearance.fonts.chat'), help: fonts, stored: font('chat') },
+      { id: 'font.interface', name: () => t('settings.appearance.fonts.interface'), help: fonts, stored: font('interface') },
+      { id: 'font.code', name: () => t('settings.appearance.fonts.code'), help: fonts, stored: font('code') },
+      { id: 'ui.custom_css', name: () => t('settings.appearance.css.title'), help: () => t('settings.appearance.css.about'), stored: stored('ui.custom_css', (v) => shorten(String(v)) || null) },
     ],
   },
   tabs: {
     title: () => t('settings.index.page.tabs'),
     settings: [
       { id: 'notify', name: () => t('settings.page.replies.title'), help: () => t('settings.page.replies.about') },
-      { id: 'notify.desktop', name: () => t('settings.page.replies.notify'), when: (v) => v.notify },
-      { id: 'ui.tab_mode', name: () => t('settings.page.tabs.title'), help: () => t('settings.page.tabs.about') },
-      { id: 'ui.dialog_click_outside', name: () => t('settings.page.display.outside.title'), help: () => t('settings.page.display.outside.smart') },
+      { id: 'notify.desktop', name: () => t('settings.page.replies.notify'), when: (v) => v.notify, stored: notify },
+      { id: 'ui.tab_mode', name: () => t('settings.page.tabs.title'), help: () => t('settings.page.tabs.about'), stored: stored('ui.tab_mode', (v) => (v === 'browser' ? t('settings.page.tabs.browser') : null)) },
+      { id: 'ui.dialog_click_outside', name: () => t('settings.page.display.outside.title'), help: () => t('settings.page.display.outside.smart'), stored: stored('ui.dialog_click_outside', outside) },
       { id: 'window.engine', name: () => t('settings.window.title'), help: () => t('settings.window.about'), when: (v) => v.window && v.admin },
     ],
   },
@@ -205,8 +216,8 @@ export const PAGES: Record<PageId, Page> = {
   characters: {
     title: () => t('settings.index.page.characters'),
     settings: [
-      { id: 'library.follow_latest', name: () => t('settings.page.library.followLatest'), help: () => t('settings.page.library.followAbout') },
-      { id: 'library.check_interval_days', name: () => t('settings.page.library.checkEvery', { input: '…' }), help: () => t('settings.page.library.checkAbout') },
+      { id: 'library.follow_latest', name: () => t('settings.page.library.followLatest'), help: () => t('settings.page.library.followAbout'), stored: flag('library.follow_latest') },
+      { id: 'library.check_interval_days', name: () => t('settings.page.library.checkEvery', { input: '…' }), help: () => t('settings.page.library.checkAbout'), stored: count('library.check_interval_days', CHECK_DAYS) },
       { id: 'library.cleanup', name: () => t('settings.page.library.cleanup'), help: () => t('settings.page.library.cleanupAbout') },
     ],
   },
@@ -219,16 +230,16 @@ export const PAGES: Record<PageId, Page> = {
   search: {
     title: () => t('settings.index.page.search'),
     settings: [
-      { id: 'search.meaning', name: () => t('settings.page.search.meaning'), help: () => t('settings.page.search.about') },
+      { id: 'search.meaning', name: () => t('settings.page.search.meaning'), help: () => t('settings.page.search.about'), stored: flag('search.meaning') },
       { id: 'search.open', name: () => t('settings.page.search.open'), help: () => t('settings.page.search.progress') },
     ],
   },
   files: {
     title: () => t('settings.index.page.files'),
     settings: [
-      { id: 'interop.sillytavern', name: () => t('settings.page.sillytavern.toggle'), help: () => t('settings.page.sillytavern.about') },
-      { id: 'card_folder', name: () => t('settings.cardFolder.toggle'), help: () => t('settings.cardFolder.about') },
-      { id: 'jsonl', name: () => t('settings.jsonl.toggle'), help: () => t('settings.jsonl.about'), when: st },
+      { id: 'interop.sillytavern', name: () => t('settings.page.sillytavern.toggle'), help: () => t('settings.page.sillytavern.about'), stored: flag('interop.sillytavern', true) },
+      { id: 'card_folder', name: () => t('settings.cardFolder.toggle'), help: () => t('settings.cardFolder.about'), stored: files('library.folder', 'library.folder_path', '/api/card-folder/start') },
+      { id: 'jsonl', name: () => t('settings.jsonl.toggle'), help: () => t('settings.jsonl.about'), when: st, stored: files('chats.jsonl', 'chats.jsonl_folder', '/api/jsonl/start') },
     ],
   },
   copy: {
@@ -287,6 +298,22 @@ function fonts(): string {
   return `${t('settings.appearance.fonts.title')}. ${t('settings.appearance.fonts.about')}`;
 }
 
+function themeName({ entries }: Known): string | null {
+  const id = chosen(entries);
+  if (id === 'dark') return null;
+  return id === 'light' ? t('settings.appearance.theme.light') : shorten(themesOf(entries).find((x) => x.key === id)?.name ?? id);
+}
+
+function outside(v: unknown): string | null {
+  const mode = outsideMode(v);
+  return mode === 'smart' ? null : t(`settings.page.display.outside.${mode}`);
+}
+
+function ownOrder(v: unknown): string | null {
+  const rows = readOrder(v);
+  return rows && JSON.stringify(rows) !== JSON.stringify(builtIn()) ? t('settings.overview.ownOrder') : null;
+}
+
 export const GROUPS: { title: () => string; pages: PageId[] }[] = [
   { title: () => t('settings.index.group.replies'), pages: ['connections', 'replies', 'presets', 'prompt', 'tools'] },
   { title: () => t('settings.index.group.story'), pages: ['personas', 'world_info', 'long_chats', 'memory', 'regex'] },
@@ -318,6 +345,26 @@ export function pageTab(id: PageId): TabTarget {
 export function pageOfTab(tab: TabTarget): PageId | null {
   if (tab.kind === 'settings_page') return isPageId(tab.page) ? tab.page : null;
   return PAGE_IDS.find((id) => PAGES[id].kind === tab.kind) ?? null;
+}
+
+export interface Change {
+  page: PageId;
+  setting: Setting & { stored: Stored };
+  /** The stored value in words. */
+  value: string;
+}
+
+/** The settings with another value than the built-in one, in the order of the index. */
+export function changedSettings(v: Viewer, k: Known): Change[] {
+  const out: Change[] = [];
+  for (const page of indexFor(v).flatMap((g) => g.pages)) {
+    for (const s of PAGES[page].settings) {
+      if (!s.stored || (s.when && !s.when(v))) continue;
+      const value = s.stored.text(k);
+      if (value !== null) out.push({ page, setting: { ...s, stored: s.stored }, value });
+    }
+  }
+  return out;
 }
 
 export interface Found {

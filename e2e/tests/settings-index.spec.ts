@@ -47,7 +47,7 @@ async function onScreen(el: Locator): Promise<void> {
 test('every page opens from the index, which marks it', { tag: '@phone' }, async ({ page }) => {
   await page.goto(env.server.url);
   await openSettings(page);
-  await expect(settingsIndex(page).getByRole('button')).toHaveText(PAGES);
+  await expect(settingsIndex(page).locator('[data-page]')).toHaveText(PAGES);
   for (const group of ['Replies', 'Story', 'App', 'Library and files', 'Account and server']) {
     await expect(settingsIndex(page).getByRole('heading', { name: group, exact: true })).toBeVisible();
   }
