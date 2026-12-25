@@ -128,11 +128,15 @@ test('a scroll through 2,000 messages keeps its place and its budget', async ({ 
   await expect(list.getByText(`Number ${MESSAGES}.`)).toBeVisible();
   await expect(views(page).last()).toBeVisible();
 
-  // The message at the top of the screen and where it is.
+  // The message the list holds in place: the last one that starts at or above
+  // the top edge. A row cut by the edge that grows or shrinks once its view is
+  // drawn moves, and that is right: the list keeps the row being read, and a
+  // row's drawn height lags its measured one by a frame (#769).
   const place = () =>
     list.evaluate((el) => {
       const top = el.getBoundingClientRect().top;
-      const row = [...el.querySelectorAll('article.msg')].find((r) => r.getBoundingClientRect().bottom > top + 1)!;
+      const rows = [...el.querySelectorAll('article.msg')];
+      const row = rows.filter((r) => r.getBoundingClientRect().top <= top + 1).reduce((a, b) => (b.getBoundingClientRect().top > a.getBoundingClientRect().top ? b : a), rows[0]!);
       return { row: /Number \d+\./.exec(row.textContent!)![0], y: row.getBoundingClientRect().top - top };
     });
   const at = (row: string) =>
