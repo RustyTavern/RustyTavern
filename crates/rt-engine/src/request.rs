@@ -42,16 +42,25 @@ pub const SAMPLER_PREFIX: &str = "sampler.";
 
 /// Samplers resolved field by field: in each scope from widest to
 /// narrowest, a whole `samplers` object (older and imported settings) and
-/// then the `sampler.*` keys override single values.
+/// then the `sampler.*` keys override single values. `file` holds the
+/// numbers of the preset's own file, which come before both in its scope.
 fn merged_samplers(
     c: &rt_store::rusqlite::Connection,
     uid: i64,
     scopes: &[Scope],
+    file: &Map<String, Value>,
 ) -> rt_store::Result<Map<String, Value>> {
     let mut out = Map::new();
     let mut ordered = scopes.to_vec();
     ordered.sort_by_key(|s| s.rank());
     for s in ordered {
+        if matches!(s, Scope::Preset(_)) {
+            for (k, v) in file {
+                if let Some(name) = k.strip_prefix(SAMPLER_PREFIX) {
+                    out.insert(name.to_string(), v.clone());
+                }
+            }
+        }
         let layer = settings::scope(c, uid, s)?;
         if let Some(Value::Object(m)) = layer.get("samplers").map(|e| &e.value) {
             for (k, v) in m {
@@ -162,12 +171,14 @@ pub fn snapshot(
     // character, so a chat can still override one value.
     let mut preset_tools = Vec::new();
     let mut preset_prompts = None;
+    let mut preset_values = Map::new();
     if let Some((p, _)) = crate::connection::preset(c, uid, &scopes)? {
         scopes.insert(2, Scope::Preset(p.id));
         preset_tools = rt_core::preset_tools::active(&p.data);
         if p.kind == "chat_completion" {
             preset_prompts = rt_core::preset_prompts::active(&p.data);
         }
+        preset_values = p.values;
     }
     let resolved = settings::resolve(c, uid, &scopes)?;
     let mut snapshot: Map<String, Value> = GEN_KEYS
@@ -178,6 +189,16 @@ pub fn snapshot(
                 .map(|r| ((*k).to_string(), r.value.clone()))
         })
         .collect();
+    for (k, v) in &preset_values {
+        // A value stored for the preset, or closer to the chat, wins over
+        // the one in its file.
+        let stored = resolved
+            .get(k)
+            .is_some_and(|r| r.from.rank() >= Scope::Preset(0).rank());
+        if GEN_KEYS.contains(&k.as_str()) && !stored {
+            snapshot.insert(k.clone(), v.clone());
+        }
+    }
     if let Some(p) = &mut preset_prompts {
         // A system prompt set closer to the chat than the preset wins over
         // the preset's, like any other setting.
@@ -189,7 +210,7 @@ pub fn snapshot(
         }
         .map(str::to_string);
     }
-    let mut samplers = merged_samplers(c, uid, &scopes)?;
+    let mut samplers = merged_samplers(c, uid, &scopes, &preset_values)?;
     apply_overrides(&mut snapshot, &mut samplers, overrides)?;
     if samplers.is_empty() {
         snapshot.remove("samplers");

@@ -135,7 +135,13 @@ impl Service {
 
     /// The samplers and stop sequences of `req`, as this service takes them.
     pub(crate) fn settings(self, req: &TextRequest) -> Map<String, Value> {
-        let mut out = crate::map_samplers(&req.samplers, self.names());
+        let mut out = match self {
+            // These run the user's own model, with its own defaults.
+            Service::Vllm | Service::Tabbyapi => {
+                crate::map_samplers(&crate::without_random_seed(&req.samplers), self.names())
+            }
+            _ => crate::map_samplers(&crate::without_off(&req.samplers), self.names()),
+        };
         if let Some(max) = self.max_temperature()
             && out
                 .get("temperature")
@@ -351,6 +357,24 @@ mod tests {
         let mut k: Vec<String> = s.settings(&req(model)).keys().cloned().collect();
         k.sort();
         k
+    }
+
+    #[test]
+    fn a_sampler_that_is_off_goes_only_to_services_with_defaults_of_their_own() {
+        let mut r = req("m");
+        for (k, v) in [
+            ("top_k", json!(0)),
+            ("top_p", json!(1)),
+            ("seed", json!(-1)),
+        ] {
+            r.samplers.insert(k.into(), v);
+        }
+        let mistral = Service::Mistral.settings(&r);
+        for k in ["top_k", "top_p", "random_seed"] {
+            assert_eq!(mistral.get(k), None);
+        }
+        let vllm = Service::Vllm.settings(&r);
+        assert_eq!((&vllm["top_k"], vllm.get("seed")), (&json!(0), None));
     }
 
     #[test]
