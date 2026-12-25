@@ -9,7 +9,9 @@ use std::collections::HashSet;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
 
-use super::entries::{self, Insert, MadeFrom, Memory, NewMemory, clean_keywords, text_ok};
+use super::entries::{
+    self, Insert, MadeFrom, Memory, MemoryKind, NewMemory, clean_keywords, text_ok,
+};
 use super::{Range, up_to};
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
@@ -44,6 +46,12 @@ pub fn to_read(conn: &Connection, user_id: i64, book_id: i64, ids: &[i64]) -> Re
     }
     if found.len() < 2 {
         return invalid("pick at least two memories to combine");
+    }
+    if let Some(m) = found.iter().find(|m| m.kind != MemoryKind::Memory) {
+        return invalid(format!(
+            "\"{}\" is about a topic, not a part of the story; pick other memories to combine",
+            name(m)
+        ));
     }
     tier(&found)?;
     free(conn, user_id, &found)?;
@@ -84,12 +92,18 @@ fn name(m: &Memory) -> String {
     }
 }
 
+/// Whether it stands for the memories it was made from. A topic does not.
+fn is_combined(m: &Memory) -> bool {
+    m.kind == MemoryKind::Memory && !m.made_from.is_empty()
+}
+
 /// The memory outside the trash that this one was combined into.
 fn part_of(conn: &Connection, user_id: i64, id: i64) -> Result<Option<Memory>> {
     let whole: Option<i64> = conn
         .prepare_cached(
             "SELECT e.id FROM memory_entries e JOIN memory_books b ON b.id = e.book_id
-             WHERE e.user_id = ?1 AND e.made_from != '[]' AND e.deleted_at IS NULL
+             WHERE e.user_id = ?1 AND e.made_from != '[]' AND e.kind = 'memory'
+               AND e.deleted_at IS NULL
                AND b.deleted_at IS NULL
                AND EXISTS (SELECT 1 FROM json_each(e.made_from) f
                            WHERE json_extract(f.value, '$.id') = ?2)
@@ -103,8 +117,9 @@ fn part_of(conn: &Connection, user_id: i64, id: i64) -> Result<Option<Memory>> {
 }
 
 /// Whether a memory outside the trash, other than `but`, is on and tells of
-/// this one, also through others. One that is off stands for nothing.
-fn stood_for(conn: &Connection, user_id: i64, id: i64, but: &[i64]) -> Result<bool> {
+/// this one, also through others. One that is off stands for nothing, and
+/// so does a topic, which only read it.
+pub(super) fn stood_for(conn: &Connection, user_id: i64, id: i64, but: &[i64]) -> Result<bool> {
     Ok(conn
         .prepare_cached(
             "WITH RECURSIVE whole(id, enabled) AS (
@@ -114,7 +129,7 @@ fn stood_for(conn: &Connection, user_id: i64, id: i64, but: &[i64]) -> Result<bo
                  JOIN memory_entries e ON e.user_id = ?1 AND e.made_from != '[]'
                  JOIN memory_books b ON b.id = e.book_id
                  JOIN json_each(e.made_from) f ON json_extract(f.value, '$.id') = whole.id
-                 WHERE e.deleted_at IS NULL AND b.deleted_at IS NULL
+                 WHERE e.kind = 'memory' AND e.deleted_at IS NULL AND b.deleted_at IS NULL
                    AND e.id NOT IN (SELECT value FROM json_each(?3))
              )
              SELECT EXISTS (SELECT 1 FROM whole WHERE enabled)",
@@ -272,7 +287,7 @@ pub fn create(
     Ok(made)
 }
 
-fn still_there(conn: &Connection, user_id: i64, chat_id: i64, at: i64) -> Result<bool> {
+pub(super) fn still_there(conn: &Connection, user_id: i64, chat_id: i64, at: i64) -> Result<bool> {
     Ok(conn
         .prepare_cached(
             "SELECT EXISTS (SELECT 1 FROM chats
@@ -329,7 +344,7 @@ fn on_top(conn: &Connection, user_id: i64, m: &Memory) -> Result<()> {
 /// both in the prompt. Returns the memories turned on.
 pub fn undo(conn: &Connection, user_id: i64, id: i64, base_rev: i64) -> Result<Vec<Memory>> {
     let m = entries::current(conn, user_id, id, base_rev)?;
-    if m.made_from.is_empty() {
+    if !is_combined(&m) {
         return invalid("this memory was not made by combining others");
     }
     on_top(conn, user_id, &m)?;
@@ -343,7 +358,7 @@ pub fn undo(conn: &Connection, user_id: i64, id: i64, base_rev: i64) -> Result<V
 /// memories it was made from, as with [`undo`].
 pub(crate) fn before_delete(conn: &Connection, user_id: i64, id: i64) -> Result<()> {
     let m = match entries::memory(conn, user_id, id) {
-        Ok(m) if !m.made_from.is_empty() => m,
+        Ok(m) if is_combined(&m) => m,
         Ok(_) | Err(StoreError::NotFound(_)) => return Ok(()),
         Err(e) => return Err(e),
     };
@@ -354,25 +369,14 @@ pub(crate) fn before_delete(conn: &Connection, user_id: i64, id: i64) -> Result<
     Ok(())
 }
 
-/// A memory by its id, also one in the trash. None once it is gone for good.
-fn anywhere(conn: &Connection, user_id: i64, id: i64) -> Result<Option<Memory>> {
-    Ok(conn
-        .prepare_cached(&format!(
-            "SELECT {} FROM memory_entries e WHERE e.id = ?1 AND e.user_id = ?2",
-            entries::COLUMNS
-        ))?
-        .query_row(params![id, user_id], entries::row)
-        .optional()?)
-}
-
 /// Before a memory comes back from the trash, the other way around: one
 /// that was in use turns off what it was made from. When what it tells of is
 /// in use some other way by now, it comes back turned off instead.
 pub(crate) fn before_restore(conn: &Connection, user_id: i64, id: i64) -> Result<()> {
-    let Some(m) = anywhere(conn, user_id, id)? else {
+    let Some(m) = entries::anywhere(conn, user_id, id)? else {
         return Ok(());
     };
-    if !m.enabled || m.made_from.is_empty() {
+    if !m.enabled || !is_combined(&m) {
         return Ok(());
     }
     if told_elsewhere(conn, user_id, &m)? {
@@ -397,11 +401,11 @@ fn told_elsewhere(conn: &Connection, user_id: i64, m: &Memory) -> Result<bool> {
             continue;
         }
         below.push(f.id);
-        let Some(source) = anywhere(conn, user_id, f.id)? else {
+        let Some(source) = entries::anywhere(conn, user_id, f.id)? else {
             continue;
         };
         for deeper in source.made_from.iter().filter(|d| d.turned_off) {
-            if anywhere(conn, user_id, deeper.id)?.is_some_and(|d| d.enabled) {
+            if entries::anywhere(conn, user_id, deeper.id)?.is_some_and(|d| d.enabled) {
                 return Ok(true);
             }
         }

@@ -10,7 +10,7 @@ import { bookOptions, DraftEdit, stage } from './drafts.svelte';
 let stored: MemoryDraft[] = [];
 let asked = 0;
 const draft = (id: number, status: string, content = '', output = content) =>
-  ({ generation: { id, status, output, error: null } as unknown as Generation, range: { first: 1, last: 2 }, messages: 2, sources: [], book_id: null, title: 'Gate', content, keywords: ['a', 'b'], cut: false }) as MemoryDraft;
+  ({ generation: { id, status, output, error: null } as unknown as Generation, range: { first: 1, last: 2 }, messages: 2, sources: [], topic: null, book_id: null, title: 'Gate', content, keywords: ['a', 'b'], cut: false }) as MemoryDraft;
 
 beforeEach(() => {
   localStorage.clear();
@@ -90,7 +90,7 @@ it('keeps changes to a draft on this device until it is done with', async () => 
     const again = new DraftEdit(draft(7, 'done', 'They met.'));
     await again.restore();
     expect(again.body({ changed: false, overlap: true })).toEqual({
-      title: 'Gate', content: 'They met at dawn.', keywords: ['a', 'b'], mode: 'keyword', book_id: null, changed_ok: false, overlap_ok: true,
+      title: 'Gate', content: 'They met at dawn.', keywords: ['a', 'b'], mode: 'keyword', book_id: null, base_rev: null, changed_ok: false, overlap_ok: true,
     });
     again.forget();
   });

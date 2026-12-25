@@ -478,7 +478,15 @@ async fn trash_restore_and_purge() {
 
         // Her book remembers this chat, and stays when the chat goes.
         let hers = books::create(c, u, "Hers", Scope::Character(sera), 0)?;
-        let kept = entries::create(c, u, hers.id, &text("Kept.", covers(a, a)))?;
+        let told = |chat_id| memory::Told {
+            chat_id,
+            range: covers(a, a)[0],
+        };
+        let new = NewMemory {
+            tells_of: vec![told(chat), told(chat + 1)],
+            ..text("Kept.", covers(a, a))
+        };
+        let kept = entries::create(c, u, hers.id, &new)?;
         let rev: i64 = c.query_row("SELECT rev FROM chats WHERE id = ?1", [chat], |r| r.get(0))?;
         trash::delete(c, u, Kind::Chat, chat, rev)?;
         assert!(trash::purge(c, u, Kind::Chat, chat)?);
@@ -487,6 +495,8 @@ async fn trash_restore_and_purge() {
         assert_eq!((kept.chat_id, kept.ranges.len()), (None, 0));
         assert_eq!(kept.rev, 2, "open tabs take the change");
         assert!(entries::versions(c, u, kept.id)?[0].ranges.is_empty());
+        assert_eq!(kept.tells_of, [told(chat + 1)]);
+        assert_eq!(entries::versions(c, u, kept.id)?[0].tells_of, kept.tells_of);
 
         let count = |sql: &str| -> i64 { c.query_row(sql, [], |r| r.get(0)).unwrap() };
         assert_eq!(count("SELECT count(*) FROM memory_entries"), 1);

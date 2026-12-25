@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Memory jobs: text jobs about a range of messages (MEM-02), or about
-//! memories to combine into one (MEM-07). The
-//! model's answer stays on the job as written until the user saves a memory
+//! memories to combine into one (MEM-07), or an entry about a topic
+//! (MEM-06). The model's answer stays on the job as written until the user saves a memory
 //! made from it or discards it. Several can wait at once.
 
 use std::collections::HashSet;
@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use super::{COLUMNS, GenKind, GenView, OWNER_MEMORY, get, mark_used, row};
 use crate::conversation as conv;
 use crate::error::{Result, StoreError};
-use crate::memory::Range;
 use crate::memory::entries::MadeFrom;
+use crate::memory::{Range, Told};
 
 /// What a memory job read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +32,28 @@ pub enum About {
         covers: Option<i64>,
         ranges: Vec<Range>,
     },
+    Topic(Topic),
+}
+
+/// An entry about a topic to write or to bring up to date.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Topic {
+    pub topic: String,
+    /// For a new entry; one that is stored keeps its own.
+    pub keywords: Vec<String>,
+    /// The entry to update; `None` for a new one.
+    pub entry_id: Option<i64>,
+    /// What the text of that entry was written from.
+    pub known: Vec<MadeFrom>,
+    /// Read by drafts before this one, which found nothing in them.
+    pub skipped: Vec<MadeFrom>,
+    /// The memories the model read, in order.
+    pub sources: Vec<MadeFrom>,
+    /// The messages that the text to write tells of.
+    #[serde(default)]
+    pub tells_of: Vec<Told>,
+    /// How many more had no room.
+    pub left: usize,
 }
 
 /// What a job was asked, kept in its `detail`.
@@ -39,7 +61,8 @@ pub enum About {
 pub struct MemoryJob {
     #[serde(flatten)]
     pub about: About,
-    /// `Scene::fingerprint` or `combine::fingerprint` of what it read.
+    /// `Scene::fingerprint` or `combine::fingerprint` of what it read, or
+    /// `topic::fingerprint` of the entry to update.
     pub read: String,
     /// The book the memory is for; `None` for the chat's own.
     pub book_id: Option<i64>,

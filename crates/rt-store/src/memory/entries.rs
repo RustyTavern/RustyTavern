@@ -11,14 +11,11 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{Range, Source, books, hash, json_column, to_json, up_to};
+use super::{Range, Source, Told, books, hash, json_column, to_json, topic, up_to};
 use crate::conversation::message_row;
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
 use crate::sync;
-
-/// `memory_entries.kind` of a memory a person or a scene job wrote.
-pub(crate) const MEMORY: &str = "memory";
 
 pub const MAX_CONTENT_BYTES: usize = super::MAX_SUMMARY_BYTES;
 pub use rt_core::scene_memory::{MAX_KEYWORD, MAX_KEYWORDS, MAX_TITLE};
@@ -29,6 +26,19 @@ pub const MAX_TIER: i64 = 100;
 /// moved between two others without changing them.
 const ORDER_START: i64 = 100;
 const ORDER_STEP: i64 = 10;
+
+/// What a memory is about. The chat summary has a kind of its own, and no
+/// book.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum MemoryKind {
+    /// What happened, in a scene or an arc.
+    #[default]
+    Memory,
+    /// Everything about one topic, its title (MEM-06). It covers no messages.
+    Topic,
+}
 
 /// When a memory is in the prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -84,6 +94,7 @@ macro_rules! stored_as_text {
     )+};
 }
 stored_as_text! {
+    MemoryKind { Memory = "memory", Topic = "topic" }
     Mode { Always = "always", Keyword = "keyword" }
     Place { BeforeCard = "before_card", AfterCard = "after_card", Depth = "depth" }
     Voice { System = "system", User = "user", Assistant = "assistant" }
@@ -105,6 +116,7 @@ pub struct MadeFrom {
 pub struct Memory {
     pub id: i64,
     pub book_id: i64,
+    pub kind: MemoryKind,
     pub title: String,
     pub content: String,
     /// World Info keys: plain text or `/regex/`.
@@ -123,8 +135,13 @@ pub struct Memory {
     pub chat_id: Option<i64>,
     /// The messages it covers, oldest first. Usually one range.
     pub ranges: Vec<Range>,
-    /// The memories it was made from.
+    /// The memories it was made from. For a topic, all that were read for it.
     pub made_from: Vec<MadeFrom>,
+    /// For a topic, the messages that the memories it was written from
+    /// covered when they were read. It covers none of them, but its text
+    /// tells of them, also once such a memory is gone.
+    #[serde(skip)]
+    pub tells_of: Vec<Told>,
     pub source: Source,
     /// The connection and prompt that wrote it; null when a person did.
     pub connection_id: Option<i64>,
@@ -148,6 +165,8 @@ pub struct MemoryVersion {
     pub chat_id: Option<i64>,
     pub ranges: Vec<Range>,
     pub made_from: Vec<MadeFrom>,
+    #[serde(skip)]
+    pub tells_of: Vec<Told>,
     pub source: Source,
     pub connection_id: Option<i64>,
     pub prompt: Option<String>,
@@ -156,6 +175,7 @@ pub struct MemoryVersion {
 
 #[derive(Debug, Clone)]
 pub struct NewMemory {
+    pub kind: MemoryKind,
     pub title: String,
     pub content: String,
     pub keywords: Vec<String>,
@@ -169,6 +189,7 @@ pub struct NewMemory {
     pub role: Voice,
     pub ranges: Vec<Range>,
     pub made_from: Vec<MadeFrom>,
+    pub tells_of: Vec<Told>,
     pub source: Source,
     pub connection_id: Option<i64>,
     pub prompt: Option<String>,
@@ -177,6 +198,7 @@ pub struct NewMemory {
 impl Default for NewMemory {
     fn default() -> NewMemory {
         NewMemory {
+            kind: MemoryKind::Memory,
             title: String::new(),
             content: String::new(),
             keywords: Vec::new(),
@@ -189,6 +211,7 @@ impl Default for NewMemory {
             role: Voice::default(),
             ranges: Vec::new(),
             made_from: Vec::new(),
+            tells_of: Vec::new(),
             source: Source::Manual,
             connection_id: None,
             prompt: None,
@@ -216,10 +239,35 @@ pub struct MemoryPatch {
 pub(super) const COLUMNS: &str = "e.id, e.book_id, e.title, e.content, e.keywords, e.mode,
     e.enabled, e.sort_order, e.tier, e.place, e.depth, e.role, e.chat_id, e.first_message_id,
     e.last_message_id, e.ranges, e.made_from, e.source, e.connection_id, e.prompt, e.stale,
-    e.rev, e.created_at, e.updated_at";
+    e.rev, e.created_at, e.updated_at, e.kind, e.extra";
+
+/// The `extra` column of a memory and of its versions.
+#[derive(Serialize, Deserialize)]
+struct Extra {
+    #[serde(default)]
+    tells_of: Vec<Told>,
+}
+
+fn tells_of(r: &Row<'_>, at: usize) -> rusqlite::Result<Vec<Told>> {
+    if r.get_ref(at)? == rusqlite::types::ValueRef::Null {
+        return Ok(Vec::new());
+    }
+    Ok(json_column::<Extra>(r, at)?.tells_of)
+}
+
+/// What [`tells_of`] reads back.
+pub(crate) fn extra_column(tells_of: &[Told]) -> Result<Option<String>> {
+    (!tells_of.is_empty())
+        .then(|| {
+            to_json(&Extra {
+                tells_of: tells_of.to_vec(),
+            })
+        })
+        .transpose()
+}
 
 /// Three columns: the outer ends, and the list when there is more than one.
-fn ranges(r: &Row<'_>, at: usize) -> rusqlite::Result<Vec<Range>> {
+pub(super) fn ranges(r: &Row<'_>, at: usize) -> rusqlite::Result<Vec<Range>> {
     if r.get_ref(at + 2)? != rusqlite::types::ValueRef::Null {
         return json_column(r, at + 2);
     }
@@ -265,6 +313,8 @@ pub(super) fn row(r: &Row<'_>) -> rusqlite::Result<Memory> {
         rev: r.get(21)?,
         created_at: r.get(22)?,
         updated_at: r.get(23)?,
+        kind: r.get(24)?,
+        tells_of: tells_of(r, 25)?,
     })
 }
 
@@ -289,6 +339,16 @@ pub fn memory(conn: &Connection, user_id: i64, id: i64) -> Result<Memory> {
     .ok_or_else(|| StoreError::NotFound(format!("Memory {id}")))
 }
 
+/// A memory by its id, also one in the trash. None once it is gone for good.
+pub(super) fn anywhere(conn: &Connection, user_id: i64, id: i64) -> Result<Option<Memory>> {
+    Ok(conn
+        .prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM memory_entries e WHERE e.id = ?1 AND e.user_id = ?2"
+        ))?
+        .query_row(params![id, user_id], row)
+        .optional()?)
+}
+
 /// Every stored text of a memory, newest first.
 pub fn versions(conn: &Connection, user_id: i64, id: i64) -> Result<Vec<MemoryVersion>> {
     memory(conn, user_id, id)?;
@@ -298,7 +358,7 @@ pub fn versions(conn: &Connection, user_id: i64, id: i64) -> Result<Vec<MemoryVe
 pub(crate) fn version_rows(conn: &Connection, id: i64) -> Result<Vec<MemoryVersion>> {
     let mut st = conn.prepare_cached(
         "SELECT rev, title, content, keywords, chat_id, first_message_id, last_message_id, ranges,
-                made_from, source, connection_id, prompt, created_at
+                made_from, source, connection_id, prompt, created_at, extra
          FROM memory_entry_versions WHERE entry_id = ?1 ORDER BY rev DESC",
     )?;
     let rows = st.query_map(params![id], |r| {
@@ -314,6 +374,7 @@ pub(crate) fn version_rows(conn: &Connection, id: i64) -> Result<Vec<MemoryVersi
             connection_id: r.get(10)?,
             prompt: r.get(11)?,
             created_at: r.get(12)?,
+            tells_of: tells_of(r, 13)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -356,7 +417,7 @@ pub(crate) fn text_ok(title: &str, content: &str) -> Result<()> {
 }
 
 /// The keywords without blanks and repeats.
-pub(crate) fn clean_keywords(list: &[String]) -> Result<Vec<String>> {
+pub fn clean_keywords(list: &[String]) -> Result<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     for k in list {
         let k = k.trim();
@@ -517,14 +578,14 @@ pub(super) fn insert(conn: &Connection, i: &Insert<'_>) -> Result<i64> {
         "INSERT INTO memory_entries (user_id, book_id, chat_id, kind, title, content, keywords,
             mode, enabled, sort_order, tier, place, depth, role, first_message_id,
             last_message_id, ranges, made_from, content_hash, source, connection_id, prompt,
-            stale, created_at, updated_at)
+            stale, created_at, updated_at, extra)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-            ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?24)",
+            ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?24, ?25)",
         params![
             i.user_id,
             i.book_id,
             i.chat_id,
-            MEMORY,
+            i.n.kind.as_str(),
             i.title,
             i.n.content,
             to_json(&i.keywords)?,
@@ -544,7 +605,8 @@ pub(super) fn insert(conn: &Connection, i: &Insert<'_>) -> Result<i64> {
             i.n.connection_id,
             i.n.prompt,
             i.stale,
-            i.now
+            i.now,
+            extra_column(&i.n.tells_of)?
         ],
     )?;
     let id = conn.last_insert_rowid();
@@ -553,22 +615,29 @@ pub(super) fn insert(conn: &Connection, i: &Insert<'_>) -> Result<i64> {
 }
 
 /// Whether a save changes what the memory says or covers.
-struct Changed {
-    text: bool,
+pub(super) struct Changed {
+    pub text: bool,
     /// The person looked at the text or the range, so it is up to date.
-    checked: bool,
-    /// Nobody kept track of whether it still matches its messages.
-    unsure: bool,
+    pub checked: bool,
+    /// It is out of date, or nobody kept track of whether it still matches
+    /// its messages.
+    pub unsure: bool,
 }
 
-fn save(conn: &Connection, user_id: i64, m: &Memory, changed: &Changed) -> Result<Memory> {
+pub(super) fn save(
+    conn: &Connection,
+    user_id: i64,
+    m: &Memory,
+    changed: &Changed,
+) -> Result<Memory> {
     let (first, last, ranges) = range_columns(&m.ranges)?;
     conn.execute(
         "UPDATE memory_entries SET book_id = ?2, chat_id = ?3, title = ?4, content = ?5,
             keywords = ?6, mode = ?7, enabled = ?8, sort_order = ?9, place = ?10, depth = ?11,
             role = ?12, first_message_id = ?13, last_message_id = ?14, ranges = ?15,
             made_from = ?16, content_hash = ?17, source = ?18, connection_id = ?19, prompt = ?20,
-            stale = (stale AND NOT ?21) OR ?22, rev = rev + 1, updated_at = ?23
+            stale = (stale AND NOT ?21) OR ?22, rev = rev + 1, updated_at = ?23,
+            extra = ?24
          WHERE id = ?1",
         params![
             m.id,
@@ -593,7 +662,8 @@ fn save(conn: &Connection, user_id: i64, m: &Memory, changed: &Changed) -> Resul
             m.prompt,
             changed.checked,
             changed.unsure,
-            now_secs()
+            now_secs(),
+            extra_column(&m.tells_of)?
         ],
     )?;
     if changed.text {
@@ -647,6 +717,14 @@ pub fn update(
         m.chat_id = covered_chat(conn, user_id, r)?;
         m.ranges.clone_from(r);
     }
+    if m.kind == MemoryKind::Topic {
+        if p.title.is_some() {
+            m.title = topic::name_ok(&m.title)?;
+        }
+        if !m.ranges.is_empty() {
+            return Err(invalid("an entry about a topic covers no messages".into()));
+        }
+    }
     text_ok(&m.title, &m.content)?;
     numbers_ok(m.order, m.depth, m.tier)?;
     if m.content != before.content {
@@ -666,9 +744,18 @@ pub fn update(
     // What a model reads of a memory when it combines several.
     let retold =
         m.title != before.title || m.content != before.content || m.ranges != before.ranges;
+    let moved = m.book_id != before.book_id;
+    let used = moved || m.enabled != before.enabled;
     let m = save(conn, user_id, &m, &changed)?;
     if retold {
         mark_made_from(conn, user_id, id)?;
+    } else if used {
+        topic::recheck(conn, user_id, id)?;
+    }
+    if moved && m.kind == MemoryKind::Topic {
+        // It is brought up to date from the memories of that book now.
+        topic::mark(conn, user_id, &m)?;
+        return memory(conn, user_id, id);
     }
     Ok(m)
 }
@@ -682,14 +769,17 @@ pub(super) fn switch(conn: &Connection, user_id: i64, m: &Memory, on: bool) -> R
         checked: false,
         unsure: false,
     };
-    save(conn, user_id, &m, &changed)
+    let m = save(conn, user_id, &m, &changed)?;
+    topic::recheck(conn, user_id, m.id)?;
+    Ok(m)
 }
 
 /// Brings back what version `version` said and covered, as a new revision.
 /// The switches, order and place stay as they are now, and so does the out
 /// of date mark: an older text is no more likely to match its messages. One
 /// that covers other messages again is marked, since changes to those were
-/// not noted while it did not cover them.
+/// not noted while it did not cover them. For a topic it is known which
+/// memories that text was written from, so the mark says whether one changed.
 pub fn restore(
     conn: &Connection,
     user_id: i64,
@@ -702,19 +792,24 @@ pub fn restore(
         .into_iter()
         .find(|v| v.rev == version)
         .ok_or_else(|| StoreError::NotFound(format!("Version {version} of memory {id}")))?;
-    let unsure = v.ranges != m.ranges && !v.ranges.is_empty();
+    let mut unsure = v.ranges != m.ranges && !v.ranges.is_empty();
     m.title = v.title;
     m.content = v.content;
     m.keywords = v.keywords;
     m.chat_id = v.chat_id;
     m.ranges = v.ranges;
     m.made_from = v.made_from;
+    m.tells_of = v.tells_of;
     m.source = v.source;
     m.connection_id = v.connection_id;
     m.prompt = v.prompt;
+    let topic = m.kind == MemoryKind::Topic;
+    if topic {
+        unsure = topic::behind(conn, user_id, &m)?;
+    }
     let changed = Changed {
         text: true,
-        checked: false,
+        checked: topic,
         unsure,
     };
     let m = save(conn, user_id, &m, &changed)?;
@@ -723,7 +818,7 @@ pub fn restore(
 }
 
 /// Marks every memory made from this one out of date, also through another
-/// one, and those in the trash too.
+/// one, and those in the trash too. For a topic see [`topic::recheck`].
 fn mark_made_from(conn: &Connection, user_id: i64, id: i64) -> Result<()> {
     let ids: Vec<i64> = conn
         .prepare_cached(
@@ -735,20 +830,20 @@ fn mark_made_from(conn: &Connection, user_id: i64, id: i64) -> Result<()> {
                  JOIN json_each(e.made_from) f ON json_extract(f.value, '$.id') = made.id
              )
              SELECT e.id FROM made JOIN memory_entries e ON e.id = made.id
-             WHERE e.id != ?1 AND e.stale = 0",
+             WHERE e.id != ?1 AND e.stale = 0 AND e.kind != 'topic'",
         )?
         .query_map(params![id, user_id], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    for id in ids {
-        set_stale(conn, user_id, id)?;
+    for made in ids {
+        set_stale(conn, user_id, made, true)?;
     }
-    Ok(())
+    topic::recheck(conn, user_id, id)
 }
 
-fn set_stale(conn: &Connection, user_id: i64, id: i64) -> Result<()> {
+pub(super) fn set_stale(conn: &Connection, user_id: i64, id: i64, stale: bool) -> Result<()> {
     conn.execute(
-        "UPDATE memory_entries SET stale = 1 WHERE id = ?1",
-        params![id],
+        "UPDATE memory_entries SET stale = ?2 WHERE id = ?1",
+        params![id, stale],
     )?;
     match memory(conn, user_id, id) {
         Ok(m) => emit(conn, user_id, &m, "stale"),
@@ -782,7 +877,7 @@ pub(super) fn mark_stale(conn: &Connection, user_id: i64, chat_id: i64, ids: &[i
             .iter()
             .any(|m| ids.contains(m) && ranges.iter().any(|r| r.holds(*m)));
         if hit {
-            set_stale(conn, user_id, id)?;
+            set_stale(conn, user_id, id, true)?;
         }
     }
     Ok(())
@@ -797,6 +892,20 @@ pub(super) fn forget_chat(conn: &Connection, user_id: i64, chat_id: i64) -> Resu
          WHERE chat_id = ?1",
         params![chat_id],
     )?;
+    for table in ["memory_entries", "memory_entry_versions"] {
+        conn.execute(
+            &format!(
+                "UPDATE {table} SET extra = json_set(extra, '$.tells_of',
+                     json((SELECT json_group_array(json(t.value))
+                           FROM json_each(extra, '$.tells_of') t
+                           WHERE json_extract(t.value, '$.chat_id') != ?1)))
+                 WHERE extra IS NOT NULL
+                   AND EXISTS (SELECT 1 FROM json_each(extra, '$.tells_of') t
+                               WHERE json_extract(t.value, '$.chat_id') = ?1)"
+            ),
+            params![chat_id],
+        )?;
+    }
     let ids: Vec<i64> = conn
         .prepare_cached(
             "UPDATE memory_entries SET chat_id = NULL, first_message_id = NULL,

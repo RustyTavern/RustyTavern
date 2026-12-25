@@ -1345,6 +1345,8 @@ api_key?: string, command?: string, args?: Array<string>,
  */
 env?: { [key in string]: string | null }, };
 
+export type MemoryKind = "memory" | "topic";
+
 export type MemoryMode = "always" | "keyword";
 
 export type MemoryPlace = "before_card" | "after_card" | "depth";
@@ -1374,7 +1376,7 @@ scope: string,
  */
 memories: number, rev: number, created_at: number, updated_at: number, };
 
-export type Memory = { id: number, book_id: number, 
+export type Memory = { id: number, book_id: number, kind: MemoryKind, 
 /**
  * Can be empty.
  */
@@ -1399,7 +1401,11 @@ chat_id: number | null,
 /**
  * The messages it covers, oldest first. Usually one range.
  */
-ranges: Array<MessageRange>, made_from: Array<MadeFrom>, source: SummarySource, 
+ranges: Array<MessageRange>, 
+/**
+ * The memories it was made from. For a topic, all that were read for it.
+ */
+made_from: Array<MadeFrom>, source: SummarySource, 
 /**
  * The connection and prompt that wrote it; null when a person did.
  */
@@ -1458,7 +1464,8 @@ export type MemoryDraft = {
  */
 generation: Generation, 
 /**
- * The messages it is about; null when it combines memories.
+ * The messages it is about; null when it combines memories or is about
+ * a topic.
  */
 range: MessageRange | null, 
 /**
@@ -1466,9 +1473,14 @@ range: MessageRange | null,
  */
 messages: number, 
 /**
- * The memories it combines, in order; empty for one about messages.
+ * The memories it combines, or that were read for its topic, in order;
+ * empty for one about messages.
  */
 sources: Array<MadeFrom>, 
+/**
+ * Set when it is about a topic.
+ */
+topic: TopicDraft | null, 
 /**
  * The book it is for; null for the chat's own, made when it is saved
  * if there is none.
@@ -1487,6 +1499,25 @@ content: string, keywords: Array<string>,
  */
 cut: boolean, };
 
+export type TopicDraft = { 
+/**
+ * The topic when it was asked for.
+ */
+name: string, 
+/**
+ * The entry it updates; null for a new one.
+ */
+entry_id: number | null, 
+/**
+ * How many memories had no room, and are left for the next update.
+ */
+left: number, 
+/**
+ * The model found nothing about the topic in the memories it read, so
+ * there is nothing to save.
+ */
+nothing: boolean, };
+
 export type StartMemoryDraft = { op_id: string, range: MessageRange, 
 /**
  * A book that applies to the chat; null for the chat's own.
@@ -1499,17 +1530,32 @@ export type CombineMemories = { op_id: string,
  */
 book_id: number, memories: Array<number>, };
 
+export type StartTopic = { op_id: string, 
+/**
+ * A book that applies to the chat.
+ */
+book_id: number, 
+/**
+ * Becomes the title.
+ */
+topic: string, keywords: Array<string>, };
+
 export type UncombineMemory = { op_id: string, base_rev: number, };
 
 export type SaveMemoryDraft = { op_id: string, title: string, content: string, keywords: Array<string>, mode: MemoryMode, 
 /**
  * A book that applies to the chat; null for the chat's own. Not read
- * for a combined memory, which goes into the book of its sources.
+ * for a combined memory or a topic, which go into the book of their
+ * sources.
  */
 book_id: number | null, 
 /**
- * Save although the messages or memories changed since the model read
- * them.
+ * The revision of the entry that a topic's update is based on.
+ */
+base_rev: number | null, 
+/**
+ * Save although the messages, the memories or the entry to update
+ * changed since the model read them.
  */
 changed_ok: boolean, 
 /**
@@ -1523,7 +1569,8 @@ export type SavedMemoryDraft = {
  */
 memory: Memory | null, 
 /**
- * The messages or memories changed since the model read them.
+ * The messages, the memories or the entry to update changed since the
+ * model read them.
  */
 changed: boolean, 
 /**

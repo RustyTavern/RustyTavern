@@ -8,6 +8,11 @@ const node = (id: number, parent_id: number | null, deleted = false) => ({ id, p
 const tree = [node(1, null), node(2, 1), node(3, 2), node(4, 2), node(5, 3)];
 const memory = (m: Partial<Memory>) => ({ enabled: true, mode: 'always', chat_id: 9, ranges: [], made_from: [], content: 'abcdefg', ...m }) as Memory;
 
+it('lists a topic beside the memories it was written from', () => {
+  const book = [memory({ id: 1, kind: 'memory' }), memory({ id: 2, kind: 'topic', made_from: [{ id: 1, rev: 1, turned_off: false }] })];
+  expect(topLevel(book).map((m) => m.id)).toEqual([1, 2]);
+});
+
 describe('what a memory covers', () => {
   const at = (ranges: { first: number; last: number }[], messages: Messages | null = new Messages(tree, 5), chat: number | null = 9) =>
     covered(memory({ ranges }), chat, messages);

@@ -6,8 +6,8 @@ use std::collections::HashMap;
 
 use rusqlite::{Connection, params};
 
-use super::entries::{COLUMNS, Memory, row};
-use super::up;
+use super::entries::{COLUMNS, Memory, MemoryKind, row};
+use super::{Range, up};
 use crate::error::Result;
 
 /// A memory that applies to a prompt.
@@ -18,6 +18,9 @@ pub struct ForPrompt {
     pub book_priority: i64,
     /// The messages of this prompt's branch that it covers.
     pub covered: Vec<i64>,
+    /// The messages of this prompt's branch that its text tells of: those it
+    /// covers, or for a topic those the memories it was written from did.
+    pub tells_of: Vec<i64>,
     /// What to use when this one is not: the memories it was made from that
     /// combining turned off and that apply themselves.
     pub instead: Vec<ForPrompt>,
@@ -30,6 +33,12 @@ struct Branch {
 }
 
 impl Branch {
+    fn within(&self, ranges: &[Range]) -> Vec<i64> {
+        let mut ids = self.path.clone();
+        ids.retain(|id| ranges.iter().any(|r| r.holds(*id)));
+        ids
+    }
+
     /// The memory if it applies here, else those it was made from, each by
     /// its own ranges. Takes them out of `off`, so none is used twice.
     fn pick(&self, mut f: ForPrompt, off: &mut HashMap<i64, ForPrompt>) -> Vec<ForPrompt> {
@@ -47,12 +56,8 @@ impl Branch {
             if !self.path.contains(&end.last) {
                 return instead;
             }
-            f.covered = self
-                .path
-                .iter()
-                .copied()
-                .filter(|id| f.memory.ranges.iter().any(|r| r.holds(*id)))
-                .collect();
+            f.covered = self.within(&f.memory.ranges);
+            f.tells_of.clone_from(&f.covered);
         }
         f.instead = instead;
         vec![f]
@@ -71,7 +76,7 @@ pub fn books_for_prompt(
     speaker: Option<i64>,
     end: Option<i64>,
 ) -> Result<Vec<ForPrompt>> {
-    let found: Vec<ForPrompt> = conn
+    let mut found: Vec<ForPrompt> = conn
         .prepare_cached(&format!(
             "SELECT {COLUMNS}, b.name, b.priority
              FROM memory_books b JOIN memory_entries e ON e.book_id = b.id
@@ -85,21 +90,29 @@ pub fn books_for_prompt(
         .query_map(params![user_id, chat_id, speaker], |r| {
             Ok(ForPrompt {
                 memory: row(r)?,
-                book: r.get(24)?,
-                book_priority: r.get(25)?,
+                book: r.get(26)?,
+                book_priority: r.get(27)?,
                 covered: Vec::new(),
+                tells_of: Vec::new(),
                 instead: Vec::new(),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let here = found.iter().any(|f| f.memory.chat_id == Some(chat_id));
+    let is_topic = |f: &ForPrompt| f.memory.kind == MemoryKind::Topic;
+    let here = found
+        .iter()
+        .any(|f| f.memory.chat_id == Some(chat_id) || is_topic(f));
     let path = match end {
         Some(end) if here => up(conn, end)?,
         _ => Vec::new(),
     };
+    let branch = Branch { chat_id, path };
+    for f in found.iter_mut().filter(|f| f.memory.enabled && is_topic(f)) {
+        let told = f.memory.tells_of.iter().filter(|t| t.chat_id == chat_id);
+        f.tells_of = branch.within(&told.map(|t| t.range).collect::<Vec<_>>());
+    }
     let (on, off): (Vec<_>, Vec<_>) = found.into_iter().partition(|f| f.memory.enabled);
     let mut off = off.into_iter().map(|f| (f.memory.id, f)).collect();
-    let branch = Branch { chat_id, path };
     Ok(on
         .into_iter()
         .flat_map(|f| branch.pick(f, &mut off))

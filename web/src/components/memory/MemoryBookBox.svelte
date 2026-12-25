@@ -5,7 +5,7 @@
   import { tick } from 'svelte';
   import Select from '../ui/Select.svelte';
   import { app } from '../../lib/app.svelte';
-  import type { FullMemoryBook } from '../../lib/api/types';
+  import type { FullMemoryBook, Memory } from '../../lib/api/types';
   import { t } from '../../lib/i18n/index.svelte';
   import { parsePriority } from '../../lib/library/lorebookLinks';
   import { alwaysTokens, moved, topLevel, type Messages } from '../../lib/memory/memory';
@@ -13,6 +13,7 @@
   import { askConfirm, askText } from '../../lib/ui/dialog.svelte';
   import MemoryRow from './MemoryRow.svelte';
   import MemoryText from './MemoryText.svelte';
+  import TopicForm from './TopicForm.svelte';
 
   interface Props {
     full: FullMemoryBook;
@@ -25,18 +26,27 @@
     onleave?: () => void;
     /** Has the model combine these memories (MEM-07). True once it was asked. */
     oncombine?: (ids: number[]) => Promise<boolean>;
+    /** Has the model write an entry about a topic (MEM-06). True once it was asked. */
+    ontopic?: (topic: string, keywords: string[]) => Promise<boolean>;
+    /** Has the model bring a topic entry up to date. */
+    onupdate?: (m: Memory) => Promise<void>;
+    /** The topic entries with an update that is being written or waits for review. */
+    updating?: readonly number[];
   }
-  let { full, chat = null, messages = null, books, places, onreload, onleave, oncombine }: Props = $props();
+  let { full, chat = null, messages = null, books, places, onreload, onleave, oncombine, ontopic, onupdate, updating = [] }: Props = $props();
 
   const book = $derived(full.book);
   const tokens = $derived(alwaysTokens(full.memories, chat, messages));
   /** Those listed; what a memory was made from is shown inside it. */
   const top = $derived(topLevel(full.memories));
+  /** A topic is no part of the story to combine. */
+  const pickable = $derived(top.filter((m) => m.kind !== 'topic'));
   let adding = $state(false);
+  let asking = $state(false);
   /** The memories picked to combine; null while not picking. */
   let picked = $state.raw<number[] | null>(null);
   /** One can be deleted, moved or combined elsewhere while it is picked. */
-  const picks = $derived((picked ?? []).filter((id) => top.some((m) => m.id === id)));
+  const picks = $derived((picked ?? []).filter((id) => pickable.some((m) => m.id === id)));
   let busy = $state(false);
   let root: HTMLElement | undefined = $state();
 
@@ -118,7 +128,7 @@
     <p class="muted small">{t('memory.book.empty')}</p>
   {:else}
     <ol>
-      {#each top as m, i (m.id)}
+      {#each picked ? pickable : top as m, i (m.id)}
         <MemoryRow
           memory={m}
           all={full.memories}
@@ -130,6 +140,8 @@
           picked={picked ? picks.includes(m.id) : null}
           onpick={(on) => (picked = on ? [...picks, m.id] : picks.filter((id) => id !== m.id))}
           onmove={(by) => move(m.id, by)}
+          onupdate={onupdate && (() => onupdate(m))}
+          updating={updating.includes(m.id)}
           {onreload}
           {onleave}
         />
@@ -138,6 +150,8 @@
   {/if}
   {#if adding}
     <MemoryText memory={null} book={book.id} onsaved={() => ((adding = false), void onreload())} oncancel={() => (adding = false)} />
+  {:else if asking && ontopic}
+    <TopicForm onstart={ontopic} onclose={() => (asking = false)} />
   {:else if picked}
     <p class="muted small">{t('memory.combine.about')}</p>
     <div class="tools">
@@ -147,7 +161,8 @@
   {:else}
     <div class="tools">
       <button aria-label={t('memory.addTo', { name: book.name })} onclick={() => (adding = true)}>{t('memory.add')}</button>
-      {#if oncombine && top.length > 1}<button aria-label={t('memory.combine.actionNamed', { name: book.name })} onclick={() => (picked = [])}>{t('memory.combine.action')}</button>{/if}
+      {#if oncombine && pickable.length > 1}<button aria-label={t('memory.combine.actionNamed', { name: book.name })} onclick={() => (picked = [])}>{t('memory.combine.action')}</button>{/if}
+      {#if ontopic}<button aria-label={t('memory.topic.actionNamed', { name: book.name })} onclick={() => (asking = true)}>{t('memory.topic.action')}</button>{/if}
     </div>
   {/if}
 </section>

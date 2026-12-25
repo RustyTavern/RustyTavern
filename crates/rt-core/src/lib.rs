@@ -24,3 +24,4 @@ pub mod settings;
 pub mod tag_adapter;
 pub mod tag_suggest;
 pub mod tags;
+pub mod topic_memory;

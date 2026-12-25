@@ -38,7 +38,7 @@ pub struct MemoryLeftOut {
 pub enum MemoryLeftOutWhy {
     /// The lore budget was used up.
     Budget,
-    /// It covers messages the speaker was not there for (GRP-07).
+    /// It tells of messages the speaker was not there for (GRP-07).
     NotThere,
 }
 
@@ -92,11 +92,12 @@ impl Loaded {
         self.sift(|f| f.covered.is_empty());
     }
 
-    /// Leaves out each memory of this chat that `knows` says no to.
+    /// Leaves out each memory that tells of messages of this chat that
+    /// `knows` says no to.
     pub(super) fn limit(&mut self, knows: impl Fn(&[i64]) -> bool) {
         let mut out = Vec::new();
         self.sift(|f| {
-            let ok = f.covered.is_empty() || knows(&f.covered);
+            let ok = f.tells_of.is_empty() || knows(&f.tells_of);
             if !ok {
                 out.push(left_out(f, MemoryLeftOutWhy::NotThere));
             }

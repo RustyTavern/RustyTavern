@@ -7,6 +7,16 @@ use ts_rs::TS;
 
 use super::*;
 
+/// What a memory is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryKind {
+    /// What happened, in a scene or an arc.
+    Memory,
+    /// Everything about one topic, its title. It covers no messages.
+    Topic,
+}
+
 /// When a memory is in the prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -70,6 +80,7 @@ pub struct MemoryBook {
 pub struct Memory {
     pub id: i64,
     pub book_id: i64,
+    pub kind: MemoryKind,
     /// Can be empty.
     pub title: String,
     pub content: String,
@@ -89,6 +100,7 @@ pub struct Memory {
     pub chat_id: Option<i64>,
     /// The messages it covers, oldest first. Usually one range.
     pub ranges: Vec<MessageRange>,
+    /// The memories it was made from. For a topic, all that were read for it.
     pub made_from: Vec<MadeFrom>,
     pub source: SummarySource,
     /// The connection and prompt that wrote it; null when a person did.
@@ -228,7 +240,7 @@ pub struct RestoreMemory {
 pub enum MemoryLeftOutWhy {
     /// The lore budget was used up.
     Budget,
-    /// It covers messages the speaker was not there for.
+    /// It tells of messages the speaker was not there for.
     NotThere,
 }
 
@@ -249,12 +261,16 @@ pub struct MemoryLeftOut {
 pub struct MemoryDraft {
     /// Its id names the draft.
     pub generation: Generation,
-    /// The messages it is about; null when it combines memories.
+    /// The messages it is about; null when it combines memories or is about
+    /// a topic.
     pub range: Option<MessageRange>,
     /// How many of them the model read; hidden ones are left out.
     pub messages: usize,
-    /// The memories it combines, in order; empty for one about messages.
+    /// The memories it combines, or that were read for its topic, in order;
+    /// empty for one about messages.
     pub sources: Vec<MadeFrom>,
+    /// Set when it is about a topic.
+    pub topic: Option<TopicDraft>,
     /// The book it is for; null for the chat's own, made when it is saved
     /// if there is none.
     pub book_id: Option<i64>,
@@ -265,6 +281,20 @@ pub struct MemoryDraft {
     pub keywords: Vec<String>,
     /// The answer stopped at the token limit, so its end is missing.
     pub cut: bool,
+}
+
+/// What a [`MemoryDraft`] about a topic has besides its text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct TopicDraft {
+    /// The topic when it was asked for.
+    pub name: String,
+    /// The entry it updates; null for a new one.
+    pub entry_id: Option<i64>,
+    /// How many memories had no room, and are left for the next update.
+    pub left: usize,
+    /// The model found nothing about the topic in the memories it read, so
+    /// there is nothing to save.
+    pub nothing: bool,
 }
 
 /// `POST /api/chats/{id}/memory/drafts`: queue a job that writes a memory
@@ -290,6 +320,20 @@ pub struct CombineMemories {
     pub memories: Vec<i64>,
 }
 
+/// `POST /api/chats/{id}/memory/topics`: queue a job that writes an entry
+/// about a topic from the scene memories of a book. Answers with the
+/// [`Generation`]. `/topics/{entry}/update` takes a [`MemoryDraftOp`] and
+/// answers with null when there is nothing new.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct StartTopic {
+    pub op_id: String,
+    /// A book that applies to the chat.
+    pub book_id: i64,
+    /// Becomes the title.
+    pub topic: String,
+    pub keywords: Vec<String>,
+}
+
 /// `POST /api/memory/entries/{id}/uncombine`: turn on what combining turned
 /// off and move the combined memory to the trash. Answers with the
 /// [`Memory`] list that was turned on.
@@ -308,10 +352,13 @@ pub struct SaveMemoryDraft {
     pub keywords: Vec<String>,
     pub mode: MemoryMode,
     /// A book that applies to the chat; null for the chat's own. Not read
-    /// for a combined memory, which goes into the book of its sources.
+    /// for a combined memory or a topic, which go into the book of their
+    /// sources.
     pub book_id: Option<i64>,
-    /// Save although the messages or memories changed since the model read
-    /// them.
+    /// The revision of the entry that a topic's update is based on.
+    pub base_rev: Option<i64>,
+    /// Save although the messages, the memories or the entry to update
+    /// changed since the model read them.
     pub changed_ok: bool,
     /// Save although other memories of the book cover some of them.
     pub overlap_ok: bool,
@@ -322,14 +369,15 @@ pub struct SaveMemoryDraft {
 pub struct SavedMemoryDraft {
     /// Null when nothing was saved, for the reasons below.
     pub memory: Option<Memory>,
-    /// The messages or memories changed since the model read them.
+    /// The messages, the memories or the entry to update changed since the
+    /// model read them.
     pub changed: bool,
     /// Memories of the book that cover some of the messages.
     pub overlaps: Vec<Memory>,
 }
 
-/// `POST /api/memory/drafts/{id}/rewrite` (answers with the new
-/// [`Generation`]) and `/discard` (with the old one).
+/// `POST /api/memory/drafts/{id}/rewrite` and `/continue`, for a topic whose
+/// draft found nothing, (answer with the new [`Generation`]) and `/discard` (with the old one).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct MemoryDraftOp {
     pub op_id: String,
@@ -337,5 +385,5 @@ pub struct MemoryDraftOp {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; MemoryMode, MemoryPlace, MemoryRole, MessageRange, MadeFrom, MemoryBook, Memory, FullMemoryBook, MemoryVersion, CreateMemoryBook, UpdateMemoryBook, CreateMemory, UpdateMemory, RestoreMemory, MemoryLeftOutWhy, MemoryLeftOut, MemoryDraft, StartMemoryDraft, CombineMemories, UncombineMemory, SaveMemoryDraft, SavedMemoryDraft, MemoryDraftOp]
+    crate::typescript::decls![cfg; MemoryKind, MemoryMode, MemoryPlace, MemoryRole, MessageRange, MadeFrom, MemoryBook, Memory, FullMemoryBook, MemoryVersion, CreateMemoryBook, UpdateMemoryBook, CreateMemory, UpdateMemory, RestoreMemory, MemoryLeftOutWhy, MemoryLeftOut, MemoryDraft, TopicDraft, StartMemoryDraft, CombineMemories, StartTopic, UncombineMemory, SaveMemoryDraft, SavedMemoryDraft, MemoryDraftOp]
 }

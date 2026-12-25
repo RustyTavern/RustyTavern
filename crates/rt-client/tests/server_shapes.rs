@@ -581,7 +581,9 @@ fn summary_parses() {
 #[test]
 fn memory_books_parse() {
     use rt_store::memory::books::{FullBook, MemoryBook};
-    use rt_store::memory::entries::{MadeFrom, Memory, MemoryVersion, Mode, Place, Voice};
+    use rt_store::memory::entries::{
+        MadeFrom, Memory, MemoryKind, MemoryVersion, Mode, Place, Voice,
+    };
     use rt_store::memory::{Range, Source};
     let range = Range { first: 3, last: 9 };
     let made = MadeFrom {
@@ -603,6 +605,7 @@ fn memory_books_parse() {
         memories: vec![Memory {
             id: 7,
             book_id: 1,
+            kind: MemoryKind::Topic,
             title: "Gate".into(),
             content: "They met.".into(),
             keywords: vec!["gate".into()],
@@ -616,6 +619,7 @@ fn memory_books_parse() {
             chat_id: Some(5),
             ranges: vec![range],
             made_from: vec![made],
+            tells_of: Vec::new(),
             source: Source::Generated,
             connection_id: Some(6),
             prompt: Some("Sum up.".into()),
@@ -636,12 +640,16 @@ fn memory_books_parse() {
         chat_id: None,
         ranges: vec![],
         made_from: vec![],
+        tells_of: Vec::new(),
         source: Source::Manual,
         connection_id: None,
         prompt: None,
         created_at: 10,
     });
     assert_eq!(c.source, api::SummarySource::Manual);
+    for kind in [MemoryKind::Memory, MemoryKind::Topic] {
+        let _: api::MemoryKind = round_trip(&kind);
+    }
     for mode in [Mode::Always, Mode::Keyword] {
         let _: api::MemoryMode = round_trip(&mode);
     }

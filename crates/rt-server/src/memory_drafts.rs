@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Endpoints for memories the model writes, of a range of messages
-//! (MEM-02) or from several memories (MEM-07), as a text job at reply
-//! priority. Its answer waits as a draft until the user saves a memory from
+//! (MEM-02), from several memories (MEM-07) or about a topic (MEM-06), as a
+//! text job at reply priority. Its answer waits as a draft until the user saves a memory from
 //! it or discards it; nothing enters a prompt before that. Settings:
 //! `memory_prompt` and `memory_combine_prompt` (the instructions),
 //! `memory_connection` (a connection id to use instead of the chat's) and
@@ -11,12 +11,12 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
-use rt_core::scene_memory;
-use rt_engine::scene::{Ask, Combine, queue_combine, queue_job};
+use rt_core::{scene_memory, topic_memory};
+use rt_engine::scene::{Ask, Combine, TopicAsk, queue_combine, queue_job, queue_topic};
 use rt_store::StoreError;
-use rt_store::generations::{self as gens, About, GenView, MemoryJob};
+use rt_store::generations::{self as gens, About, GenView, MemoryJob, Topic};
 use rt_store::memory::entries::{self, MadeFrom, Memory, Mode, NewMemory};
-use rt_store::memory::{Range, Source, books, combine, scene};
+use rt_store::memory::{Range, Source, books, combine, scene, topic};
 use rt_store::rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -39,6 +39,15 @@ pub fn routes() -> axum::Router<AppState> {
             "/api/chats/{id}/memory/combine",
             routing::post(start_combine),
         )
+        .route("/api/chats/{id}/memory/topics", routing::post(start_topic))
+        .route(
+            "/api/chats/{id}/memory/topics/{entry}/update",
+            routing::post(update_topic),
+        )
+        .route(
+            "/api/memory/drafts/{id}/continue",
+            routing::post(continue_topic),
+        )
         .route(
             "/api/memory/entries/{id}/uncombine",
             routing::post(uncombine),
@@ -56,12 +65,16 @@ pub struct MemoryDraft {
     /// The job. Its id names the draft.
     #[schema(value_type = Object)]
     pub generation: GenView,
-    /// The messages it is about; null when it combines memories.
+    /// The messages it is about; null when it combines memories or is about
+    /// a topic.
     pub range: Option<Range>,
     /// How many of them the model read; hidden ones are left out.
     pub messages: usize,
-    /// The memories it combines, in order; empty for one about messages.
+    /// The memories it combines, or that were read for its topic, in order;
+    /// empty for one about messages.
     pub sources: Vec<MadeFrom>,
+    /// Set when it is about a topic.
+    pub topic: Option<TopicDraft>,
     /// The book it is for; null for the chat's own, made when it is saved
     /// if there is none.
     pub book_id: Option<i64>,
@@ -74,7 +87,52 @@ pub struct MemoryDraft {
     pub cut: bool,
 }
 
+/// What a draft about a topic has besides its text.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct TopicDraft {
+    /// The topic when it was asked for.
+    pub name: String,
+    /// The entry it updates; null for a new one.
+    pub entry_id: Option<i64>,
+    /// How many memories had no room, and are left for the next update.
+    pub left: usize,
+    /// The model found nothing about the topic in the memories it read, so
+    /// there is nothing to save.
+    pub nothing: bool,
+}
+
+/// The text of an answer about a topic; none when it found nothing. An
+/// answer that was not written to its end can only begin with that word.
+fn topic_text(g: &GenView, s: &MemoryJob) -> Option<String> {
+    if g.status == "done" && !s.cut {
+        topic_memory::read(&g.output).map(str::to_string)
+    } else {
+        Some(g.output.trim().to_string())
+    }
+}
+
 fn view(generation: GenView, s: MemoryJob) -> MemoryDraft {
+    if let About::Topic(t) = &s.about {
+        let ended = !generation.is_active();
+        let text = topic_text(&generation, &s);
+        return MemoryDraft {
+            range: None,
+            messages: 0,
+            sources: t.sources.clone(),
+            topic: Some(TopicDraft {
+                name: t.topic.clone(),
+                entry_id: t.entry_id,
+                left: t.left,
+                nothing: ended && text.is_none(),
+            }),
+            book_id: s.book_id,
+            title: t.topic.clone(),
+            content: text.filter(|_| ended).unwrap_or_default(),
+            keywords: t.keywords.clone(),
+            cut: s.cut,
+            generation,
+        };
+    }
     let text = if generation.is_active() {
         scene_memory::Draft::default()
     } else {
@@ -83,12 +141,14 @@ fn view(generation: GenView, s: MemoryJob) -> MemoryDraft {
     let (range, messages, sources) = match s.about {
         About::Scene { range, messages } => (Some(range), messages, Vec::new()),
         About::Combine { sources, .. } => (None, 0, sources),
+        About::Topic(t) => (None, 0, t.sources),
     };
     MemoryDraft {
         generation,
         range,
         messages,
         sources,
+        topic: None,
         book_id: s.book_id,
         title: text.title,
         content: text.content,
@@ -214,6 +274,164 @@ pub async fn start_combine(
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
+pub struct StartTopic {
+    pub op_id: String,
+    /// A book that applies to the chat. Its scene memories are read, and
+    /// the entry goes there.
+    pub book_id: i64,
+    /// What the entry is about. It becomes the title.
+    pub topic: String,
+    #[serde(default)]
+    pub keywords: Vec<String>,
+}
+
+/// Queues a job that writes an entry about a topic from the scene memories
+/// of a book. Answers with the job. When not all of them fit, it reads the
+/// first ones, and the draft says how many are left.
+#[utoipa::path(
+    post,
+    path = "/api/chats/{id}/memory/topics",
+    tag = "memory",
+    params(("id" = i64, Path, description = "The chat")),
+    request_body = StartTopic,
+    responses(
+        (status = 200, body = Object),
+        (status = 400, description = "No topic, no scene memories to read, or not even one fits the connection's context"),
+        (status = 404, description = "No such chat or book"),
+    )
+)]
+pub async fn start_topic(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(chat_id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<StartTopic>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    let target = format!("chat/{chat_id}/memory/topics");
+    queue_op(&state, uid, &headers, b.op_id, target, move |tx| {
+        let ask = TopicAsk::New {
+            book_id: b.book_id,
+            topic: b.topic,
+            keywords: b.keywords,
+        };
+        let g = queue_topic(tx, uid, chat_id, ask, Vec::new(), None)?;
+        let rev = g.as_ref().map(|g| g.rev);
+        Ok((g, rev))
+    })
+    .await
+}
+
+/// Queues a job that brings an entry about a topic up to date. It reads the
+/// entry and only the scene memories added or changed since its text was
+/// written. Answers with the job, or with null when there is nothing new.
+#[utoipa::path(
+    post,
+    path = "/api/chats/{id}/memory/topics/{entry}/update",
+    tag = "memory",
+    params(
+        ("id" = i64, Path, description = "The chat"),
+        ("entry" = i64, Path, description = "The entry about a topic"),
+    ),
+    request_body = MemoryDraftOp,
+    responses(
+        (status = 200, body = Option<Object>),
+        (status = 400, description = "The memory is not about a topic, or not even one memory to read fits the connection's context"),
+        (status = 404, description = "No such chat or entry"),
+    )
+)]
+pub async fn update_topic(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path((chat_id, entry)): Path<(i64, i64)>,
+    headers: HeaderMap,
+    Json(b): Json<MemoryDraftOp>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    let target = format!("chat/{chat_id}/memory/topics/{entry}");
+    queue_op(&state, uid, &headers, b.op_id, target, move |tx| {
+        let ask = TopicAsk::Update(entry);
+        let g = queue_topic(tx, uid, chat_id, ask, Vec::new(), None)?;
+        let rev = g.as_ref().map(|g| g.rev);
+        Ok((g, rev))
+    })
+    .await
+}
+
+/// After a draft that found nothing about its topic: queues a job that reads
+/// the memories that had no room there. Without this an update would read
+/// the same ones each time. Answers with the job.
+#[utoipa::path(
+    post,
+    path = "/api/memory/drafts/{id}/continue",
+    tag = "memory",
+    params(("id" = i64, Path, description = "The draft's job")),
+    request_body = MemoryDraftOp,
+    responses(
+        (status = 200, body = Object),
+        (status = 400, description = "The draft found something, or read every memory"),
+        (status = 404, description = "No such draft"),
+    )
+)]
+pub async fn continue_topic(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<MemoryDraftOp>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    let target = format!("generation/{id}/continue");
+    queue_op(&state, uid, &headers, b.op_id, target, move |tx| {
+        let (old, s) = gens::open_memory_job(tx, uid, id)?;
+        let found_nothing = topic_text(&old, &s).is_none();
+        let t = match &s.about {
+            About::Topic(t) if found_nothing && t.left > 0 => t,
+            _ => {
+                return Err(StoreError::Invalid(
+                    "only a draft that found nothing about its topic can go on to the next memories"
+                        .into(),
+                ));
+            }
+        };
+        let g = again(
+            tx,
+            uid,
+            (&old, &s),
+            t,
+            topic::together(&t.skipped, &t.sources),
+        )?;
+        let rev = g.rev;
+        Ok((g, Some(rev)))
+    })
+    .await
+}
+
+/// Queues a new job for the topic of a draft, in the draft's place.
+fn again(
+    tx: &Connection,
+    uid: i64,
+    (old, s): (&GenView, &MemoryJob),
+    t: &Topic,
+    skipped: Vec<MadeFrom>,
+) -> rt_store::Result<GenView> {
+    let ask = match t.entry_id {
+        Some(id) => TopicAsk::Update(id),
+        None => TopicAsk::New {
+            book_id: s.book_id.unwrap_or_default(),
+            topic: t.topic.clone(),
+            keywords: t.keywords.clone(),
+        },
+    };
+    let replaces = gens::memory_job_to_replace(tx, old, s)?;
+    queue_topic(tx, uid, old.chat()?, ask, skipped, replaces)?.ok_or_else(|| {
+        StoreError::Invalid(
+            "there are no more memories to read for this entry; discard this draft".into(),
+        )
+    })
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct UncombineMemory {
     pub op_id: String,
     pub base_rev: i64,
@@ -260,10 +478,15 @@ pub struct SaveMemoryDraft {
     pub keywords: Vec<String>,
     pub mode: Option<Mode>,
     /// A book that applies to the chat; null for the chat's own. A combined
-    /// memory goes into the book of its sources; this is not read then.
+    /// memory or one about a topic goes into the book of its sources; this is
+    /// not read then.
     pub book_id: Option<i64>,
-    /// Save although the messages or memories changed since the model read
-    /// them.
+    /// The revision of the entry that the user saw this text next to. Needed
+    /// for the update of a topic, whose title, keywords and mode stay as
+    /// they are.
+    pub base_rev: Option<i64>,
+    /// Save although the messages, the memories or the entry to update
+    /// changed since the model read them.
     #[serde(default)]
     pub changed_ok: bool,
     /// Save although other memories of the book cover some of them.
@@ -276,8 +499,8 @@ pub struct SavedMemoryDraft {
     /// Null when nothing was saved, for the reasons below.
     pub memory: Option<Memory>,
     /// A message was edited, hidden, shown or deleted since the model read
-    /// them, or a memory to combine was edited, deleted or moved, and the
-    /// request did not say that is fine.
+    /// them, a memory to combine was edited, deleted or moved, or the entry
+    /// to update got another text, and the request did not say that is fine.
     pub changed: bool,
     /// Memories of the book that cover some of the messages, unless the
     /// request said that is fine.
@@ -298,6 +521,7 @@ pub struct SavedMemoryDraft {
         (status = 200, body = SavedMemoryDraft),
         (status = 400, description = "Still being written, or saved or discarded already"),
         (status = 404, description = "No such draft or book"),
+        (status = 409, description = "The entry about a topic changed since `base_rev`; `current` holds it"),
     )
 )]
 pub async fn save(
@@ -313,12 +537,24 @@ pub async fn save(
         let (g, s) = gens::open_memory_job(tx, uid, id)?;
         let chat_id = g.chat()?;
         // Text the user changed is theirs, as when a stored memory is edited.
-        let as_written = b.content.trim() == scene_memory::read(&g.output).content;
+        let written = match &s.about {
+            About::Topic(_) => topic_text(&g, &s).ok_or_else(|| {
+                StoreError::Invalid(
+                    "the memories hold nothing about this topic, so there is nothing to save; discard this draft"
+                        .into(),
+                )
+            })?,
+            _ => scene_memory::read(&g.output).content,
+        };
+        let as_written = b.content.trim() == written;
         let new = NewMemory {
             title: b.title,
             content: b.content,
             keywords: b.keywords,
-            mode: b.mode.unwrap_or_default(),
+            mode: b.mode.unwrap_or(match &s.about {
+                About::Topic(_) => Mode::Keyword,
+                _ => Mode::default(),
+            }),
             source: if as_written {
                 Source::Generated
             } else {
@@ -330,6 +566,43 @@ pub async fn save(
         };
         let range = match (s.about, s.book_id) {
             (About::Scene { range, .. }, _) => range,
+            (About::Topic(t), book) => {
+                let read = topic::together(&topic::together(&t.known, &t.skipped), &t.sources);
+                let tells_of = topic::still_there(tx, uid, &t.tells_of, g.created_at)?;
+                let Some(entry) = t.entry_id else {
+                    let new = NewMemory { tells_of, ..new };
+                    let memory = topic::create(tx, uid, book.unwrap_or_default(), read, new)?;
+                    return saved(tx, uid, id, memory);
+                };
+                let now = topic::entry(tx, uid, entry).map_err(|e| match e {
+                    StoreError::NotFound(_) => StoreError::Invalid(
+                        "the entry this updates was deleted; restore it from the trash, or discard this draft"
+                            .into(),
+                    ),
+                    e => e,
+                })?;
+                if !b.changed_ok && topic::fingerprint(&now) != s.read {
+                    let asked = SavedMemoryDraft {
+                        memory: None,
+                        changed: true,
+                        overlaps: Vec::new(),
+                    };
+                    return Ok((asked, None));
+                }
+                let base_rev = b.base_rev.ok_or_else(|| {
+                    StoreError::Invalid("base_rev is needed to update an entry".into())
+                })?;
+                let update = topic::Update {
+                    content: new.content,
+                    made_from: read,
+                    tells_of,
+                    source: new.source,
+                    connection_id: new.connection_id,
+                    prompt: new.prompt,
+                };
+                let memory = topic::update(tx, uid, entry, base_rev, update)?;
+                return saved(tx, uid, id, memory);
+            }
             (
                 About::Combine {
                     sources,
@@ -457,6 +730,11 @@ pub async fn rewrite(
         let chat_id = old.chat()?;
         let range = match (&s.about, s.book_id) {
             (About::Scene { range, .. }, _) => *range,
+            (About::Topic(t), _) => {
+                let g = again(tx, uid, (&old, &s), t, t.skipped.clone())?;
+                let rev = g.rev;
+                return Ok((g, Some(rev)));
+            }
             (About::Combine { sources, .. }, book) => {
                 let book = book.unwrap_or_default();
                 let ids: Vec<i64> = sources.iter().map(|f| f.id).collect();
@@ -501,7 +779,8 @@ pub async fn rewrite(
     .await
 }
 
-/// Drops a draft or a failed job. Answers with the job.
+/// Drops a draft or a failed job. The memories that an update of a topic
+/// read and found nothing in are not read again. Answers with the job.
 #[utoipa::path(
     post,
     path = "/api/memory/drafts/{id}/discard",
@@ -524,7 +803,14 @@ pub async fn discard(
     let uid = user.id;
     let target = format!("generation/{id}");
     op(&state, uid, &headers, b.op_id, target, move |tx| {
-        gens::open_memory_job(tx, uid, id)?;
+        let (g, s) = gens::open_memory_job(tx, uid, id)?;
+        let nothing = topic_text(&g, &s).is_none();
+        if let About::Topic(t) = &s.about
+            && let Some(entry) = t.entry_id.filter(|_| nothing)
+        {
+            let read = topic::together(&t.skipped, &t.sources);
+            topic::found_nothing(tx, uid, entry, &t.topic, &read)?;
+        }
         let g = gens::settle_memory_job(tx, uid, id)?;
         let rev = g.rev;
         Ok((g, Some(rev)))
