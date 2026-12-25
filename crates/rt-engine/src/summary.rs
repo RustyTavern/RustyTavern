@@ -12,7 +12,7 @@ use rt_store::generations::{self as gens, Enqueue, GenKind, GenView};
 use rt_store::{Durability, connections, memory, personas, settings, users};
 use serde_json::{Map, Value, json};
 
-use crate::prompt::{DEFAULT_CONTEXT, Job, SummaryRange, format_from, setting};
+use crate::prompt::{Job, SummaryRange, context_length, format_from, setting};
 use crate::request::snapshot;
 use crate::{Engine, JobError};
 
@@ -280,22 +280,6 @@ pub fn spawn_auto(engine: Engine) -> tokio::task::JoinHandle<()> {
             auto_once(&engine).await;
         }
     })
-}
-
-/// The context a request can use: the setting, held to what the backend
-/// reported.
-pub(crate) fn context_length(req: &Value, caps: &Value) -> u64 {
-    let of_backend = caps
-        .get("context_length")
-        .and_then(Value::as_u64)
-        .unwrap_or(DEFAULT_CONTEXT);
-    let limit = caps
-        .get("max_context_length")
-        .and_then(Value::as_u64)
-        .unwrap_or(of_backend);
-    setting(req, "context_length")
-        .and_then(Value::as_u64)
-        .map_or(of_backend, |c| c.min(limit))
 }
 
 /// Builds a summary job's request: the summary so far, then as many of the

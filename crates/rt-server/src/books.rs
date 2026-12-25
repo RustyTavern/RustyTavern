@@ -604,9 +604,9 @@ pub struct OpOnly {
     pub op_id: String,
 }
 
-/// `POST /api/presets/{id}/adopt {op_id}`: turns an imported SillyTavern
-/// text-completion preset into settings in its own scope, so it can be
-/// chosen as the active preset. Existing values in the scope are replaced.
+/// `POST /api/presets/{id}/adopt {op_id}`: copies the numbers of an imported
+/// SillyTavern preset into settings in its own scope, replacing those there.
+/// They apply without this; a copy no longer follows edits to the file's.
 pub async fn adopt(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): User,
@@ -623,7 +623,7 @@ pub async fn adopt(
         format!("preset/{id}/adopt"),
         move |tx| {
             let p = books::preset(tx, uid, id)?;
-            let values = books::from_st_textgen(&p.data);
+            let values = p.values;
             if values.is_empty() {
                 return Err(rt_store::StoreError::Invalid(
                     "this preset has no sampler values RustyTavern can use".into(),

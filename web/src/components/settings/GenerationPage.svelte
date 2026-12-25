@@ -22,6 +22,8 @@
     rev: number;
     section: string;
     data: unknown;
+    /** Settings the numbers of an imported file stand for. */
+    values: Record<string, number>;
   }
 
   interface Conn {
@@ -47,6 +49,13 @@
   function sampler(key: string): number | '' {
     const v = scope.get<number | null>(`sampler.${key}`, null);
     return v ?? legacy[key] ?? '';
+  }
+
+  /** What an empty field uses: the value in the file of the preset being
+   *  edited, else `fallback`. */
+  function unset(key: string, fallback: string): string {
+    const v = presets.find((p) => editing === `preset:${p.id}`)?.values?.[key];
+    return typeof v === 'number' ? String(v) : fallback;
   }
 
   async function loadPresets() {
@@ -146,16 +155,6 @@
     }
   }
 
-  async function adopt(p: Preset) {
-    try {
-      await http.post(`/api/presets/${p.id}/adopt`, { op_id: newOpId() });
-      app.toast(t('settings.generation.adopted', { name: p.name }));
-      edit(`preset:${p.id}`);
-    } catch (e) {
-      app.toast(errText(e), 'error');
-    }
-  }
-
   async function remove(p: Preset) {
     if (!await askConfirm(t('settings.generation.trashConfirm', { name: p.name }))) return;
     try {
@@ -210,7 +209,6 @@
           <button class="link" onclick={() => edit(`preset:${p.id}`)}>{p.name}</button>
           <span class="muted small">{t('settings.generation.fromSillyTavern')}</span>
           <span class="grow"></span>
-          {#if p.kind === 'text_completion'}<button onclick={() => adopt(p)} title={t('settings.generation.useValuesHelp')}>{t('settings.generation.useValues')}</button>{/if}
           <button class="danger" onclick={() => remove(p)}>{t('common.action.delete')}</button>
         </li>
       {/each}
@@ -242,11 +240,11 @@
       <div class="grid">
         <div class="field" data-setting="max_tokens">
           <span class="lab"><label for="gen-max_tokens">{t('settings.generation.replyLength')}</label><InfoPopover name={t('settings.generation.replyLength')} text={t('settings.generation.help.replyLength')} /></span>
-          <input id="gen-max_tokens" type="number" min="1" max="16384" value={scope.get<number | string>('max_tokens', '')} placeholder={String(BUILT_IN.maxTokens)} onchange={(e) => setNumber('max_tokens', e.currentTarget.value)} />
+          <input id="gen-max_tokens" type="number" min="1" max="16384" value={scope.get<number | string>('max_tokens', '')} placeholder={unset('max_tokens', String(BUILT_IN.maxTokens))} onchange={(e) => setNumber('max_tokens', e.currentTarget.value)} />
         </div>
         <div class="field" data-setting="context_length">
           <span class="lab"><label for="gen-context_length">{t('settings.generation.contextSize')}</label><InfoPopover name={t('settings.generation.contextSize')} text={t('settings.generation.help.contextSize')} /></span>
-          <input id="gen-context_length" type="number" min="256" max="1048576" value={scope.get<number | string>('context_length', '')} placeholder={t('settings.generation.fromBackend')} onchange={(e) => setNumber('context_length', e.currentTarget.value)} />
+          <input id="gen-context_length" type="number" min="256" max="1048576" value={scope.get<number | string>('context_length', '')} placeholder={unset('context_length', t('settings.generation.fromBackend'))} onchange={(e) => setNumber('context_length', e.currentTarget.value)} />
         </div>
       </div>
       <h3>{t('settings.generation.cutOffTitle')}</h3>
@@ -265,7 +263,7 @@
         {#each SAMPLERS as s (s.key)}
           <div class="field" data-setting={`sampler.${s.key}`}>
             <span class="lab"><label for="gen-{s.key}">{t(s.label)}</label><InfoPopover name={t(s.label)} text={t(s.help)} /></span>
-            <input id="gen-{s.key}" type="number" step={s.step} value={sampler(s.key)} placeholder={t('settings.generation.fromBackend')} onchange={(e) => setSampler(s.key, e.currentTarget.value)} />
+            <input id="gen-{s.key}" type="number" step={s.step} value={sampler(s.key)} placeholder={unset(`sampler.${s.key}`, t('settings.generation.fromBackend'))} onchange={(e) => setSampler(s.key, e.currentTarget.value)} />
           </div>
         {/each}
       </div>

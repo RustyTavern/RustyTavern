@@ -2457,6 +2457,7 @@ mod memory_topic;
 mod names;
 mod preset_prompts;
 mod preset_tools;
+mod preset_values;
 mod revise;
 mod server_extensions;
 mod st_extensions;

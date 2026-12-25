@@ -74,7 +74,6 @@ async fn a_text_backend_gets_the_entries_in_order() {
     for not in ["SWITCHED OFF", "ANOTHER TAKE", "fictional roleplay"] {
         assert!(!prompt.contains(not), "{prompt}");
     }
-    assert_ne!(sent["temperature"], 0.123, "its numbers are not used");
 
     let last = json!({"kind": "swipe", "target": done["message_id"]});
     let again = g.preview(last).await;
