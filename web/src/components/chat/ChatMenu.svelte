@@ -16,6 +16,7 @@
   import BranchTree from './BranchTree.svelte';
   import ChatLorebooks from './ChatLorebooks.svelte';
   import TabTweaks from './TabTweaks.svelte';
+  import MemoryPanel from './MemoryPanel.svelte';
   import SummaryPanel from './SummaryPanel.svelte';
   import Icon from '../ui/Icon.svelte';
 
@@ -31,6 +32,7 @@
   let showTree = $state(false);
   let showTweaks = $state(false);
   let showBooks = $state(false);
+  let showMemories = $state(false);
   const tweaks = $derived(Object.keys(tabOverrides.get(chat.id)).length);
   let personas = $state<Persona[]>([]);
   let current = $state<Persona | null>(null);
@@ -126,6 +128,7 @@
       <button role="menuitem" onclick={duplicate}>{t('chat.menu.copy')}</button>
       <button role="menuitem" class="danger" onclick={trash}>{t('chat.menu.trash')}</button>
       <button role="menuitem" class="with-icon" onclick={() => ((open = false), void chat.summary.show())}><Icon name="summary" size={16} />{t('summary.menu')}{#if attention}<span class="attention"><span class="dot"></span>{attention === 'draft' ? t('summary.attention.draft') : t('summary.attention.failed')}</span>{/if}</button>
+      <button role="menuitem" class="with-icon" onclick={() => ((open = false), (showMemories = true))}><Icon name="lore" size={16} />{t('memory.menu')}</button>
       <button role="menuitem" onclick={() => ((open = false), (showTree = true))}>{t('chat.branches.menu')}</button>
       <button role="menuitem" onclick={() => ((open = false), (showTweaks = true))}>{t('chat.menu.tryInTab')}</button>
       <button role="menuitem" onclick={() => ((open = false), (showBooks = true))}>{t('lorebooks.menu')}</button>
@@ -141,6 +144,7 @@
 {#if showTree}<BranchTree {chat} onclose={() => (showTree = false)} />{/if}
 {#if showTweaks}<TabTweaks {chat} onclose={() => (showTweaks = false)} />{/if}
 {#if chat.summary.open}<SummaryPanel {chat} />{/if}
+{#if showMemories}<MemoryPanel {chat} onclose={() => (showMemories = false)} />{/if}
 {#if showBooks}<ChatLorebooks {chat} onclose={() => (showBooks = false)} />{/if}
 
 <style>

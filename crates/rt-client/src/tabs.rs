@@ -44,6 +44,8 @@ pub enum TabTarget {
     /// Cards sent from card sites by the userscript.
     Inbox,
     WorldInfo,
+    /// Every memory book.
+    Memory,
     Generation,
     /// What a model may do while it writes a reply.
     Tools,
@@ -87,6 +89,7 @@ impl TabTarget {
                 | TabTarget::Presets
                 | TabTarget::PromptFormat
                 | TabTarget::WorldInfo
+                | TabTarget::Memory
                 | TabTarget::Personas
                 | TabTarget::Regex
                 | TabTarget::Search
@@ -115,6 +118,7 @@ impl TabTarget {
             TabTarget::LinkLibrary => "link_library".into(),
             TabTarget::Inbox => "inbox".into(),
             TabTarget::WorldInfo => "world_info".into(),
+            TabTarget::Memory => "memory".into(),
             TabTarget::Generation => "generation".into(),
             TabTarget::Tools => "tools".into(),
             TabTarget::PromptFormat => "prompt_format".into(),

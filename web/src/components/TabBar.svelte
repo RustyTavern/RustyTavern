@@ -23,6 +23,7 @@
     link_library: 'shell.page.linkLibrary',
     inbox: 'shell.page.inbox',
     world_info: 'shell.page.worldInfo',
+    memory: 'shell.page.memory',
     generation: 'shell.page.generation',
     tools: 'shell.page.tools',
     prompt_format: 'shell.page.promptFormat',

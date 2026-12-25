@@ -27,6 +27,7 @@ export const shell = {
     linkLibrary: 'Link your library',
     inbox: 'Inbox',
     worldInfo: 'World Info',
+    memory: 'Memory books',
     generation: 'Generation',
     tools: 'Tools',
     promptFormat: 'Prompt format',
