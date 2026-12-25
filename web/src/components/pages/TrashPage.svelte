@@ -63,7 +63,7 @@
   <h1>{t('admin.trash.title')}</h1>
   <p class="muted">
     {t('admin.trash.about')}
-    <button class="icon" onclick={() => app.open({ kind: 'cleanup' })}>{t('admin.trash.cleanup')}</button>
+    <button class="icon" onclick={(e) => app.openSettingsPage('cleanup', e)}>{t('admin.trash.cleanup')}</button>
   </p>
   {#if error}<p class="error">{error}</p>{/if}
   {#if loading}

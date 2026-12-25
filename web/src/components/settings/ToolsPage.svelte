@@ -42,11 +42,11 @@
 </script>
 
 <div class="tools">
-  <h1>{t('settings.tools.title')}</h1>
+  <h1>{t('settings.index.page.tools')}</h1>
   <p class="muted">{t('settings.tools.intro')}</p>
   {#if error}<p class="error">{error}</p>{/if}
   <ToolList tools={tools.filter((x) => x.server === null)} {options} />
-  <label>
+  <label data-setting="tool_rounds">
     {t('settings.tools.rounds')}
     <input type="number" min="1" max={MAX_ROUNDS} step="1" placeholder={String(DEFAULT_ROUNDS)} value={app.userSettings['tool_rounds']?.value ?? ''} onchange={(e) => setRounds(e.currentTarget.value)} />
   </label>

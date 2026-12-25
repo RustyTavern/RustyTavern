@@ -81,16 +81,16 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 
 ## Themes
 
-- [ ] Settings, Theme and fonts: importing two or three of your own SillyTavern themes gives readable pages in roughly the same colors, and the list of ignored settings holds nothing you miss.
+- [ ] Settings, Appearance: importing two or three of your own SillyTavern themes gives readable pages in roughly the same colors, and the list of ignored settings holds nothing you miss.
 
 ## Pairing a phone
 
-- [ ] With the server listening on the LAN (`--host 0.0.0.0`, every account with a password): Settings, Paired devices, Pair a phone shows a QR code whose address is this computer's LAN address.
+- [ ] With the server listening on the LAN (`--host 0.0.0.0`, every account with a password): Settings, Account and devices, Pair a phone shows a QR code whose address is this computer's LAN address.
 - [ ] Scanning it with the phone's camera opens RustyTavern signed in, with no password typed, and the desktop page says which device paired.
 
 ## Copying to a phone
 
-- [ ] With RustyTavern running on the phone (Android app) and the desktop server listening on the LAN: Settings, Copy characters and chats, make a copy link for a few real characters on the desktop, enter it on the phone, and allow the address. The chats, images and the persona look the same on both.
+- [ ] With RustyTavern running on the phone (Android app) and the desktop server listening on the LAN: Settings, Copy to another server, make a copy link for a few real characters on the desktop, enter it on the phone, and allow the address. The chats, images and the persona look the same on both.
 - [ ] Write on in one of those chats on the desktop and copy again: the phone's chat gains the new messages.
 
 ## Server on Android
@@ -135,7 +135,7 @@ The tests use a fake model.
 
 ## Tool calling (0.3)
 
-Settings, Tools: set Roll dice to **Ask first**. In a chat, write "Roll 2d6 for me with your tool."
+Settings, Tools and skills: set Roll dice to **Ask first**. In a chat, write "Roll 2d6 for me with your tool."
 
 - [ ] KoboldCpp and Ollama with a model of 8B or more: the reply asks, **Allow** runs it, and the reply goes on with the number rolled.
 - [ ] One hosted chat service (OpenAI, OpenRouter, Anthropic or Gemini): the same.
@@ -147,7 +147,7 @@ Settings, Tools: set Roll dice to **Ask first**. In a chat, write "Roll 2d6 for 
 
 ## MCP servers and skills (0.3)
 
-- [ ] Settings, Tools, Add MCP server, a program: `npx` with `-y` and `@modelcontextprotocol/server-everything`. It is added with its tools. Set one to **Ask first** and have a model call it.
+- [ ] Settings, Tools and skills, Add MCP server, a program: `npx` with `-y` and `@modelcontextprotocol/server-everything`. It is added with its tools. Set one to **Ask first** and have a model call it.
 - [ ] The same on Windows from the desktop app: no console window opens, and Task Manager shows no `node` left after the server is turned off for a minute, or after RustyTavern is closed.
 - [ ] A hosted MCP server with an API key: it is added, and a model calls one of its tools.
 - [ ] Add the folder of a real skill, then ask a model of 8B or more for something it covers: the reply shows **Load skill** and follows the instructions.
@@ -157,7 +157,7 @@ Settings, Tools: set Roll dice to **Ask first**. In a chat, write "Roll 2d6 for 
 Settings, Extensions: allow SillyTavern extensions, install all three and turn them on.
 
 - [ ] Their panels open from the chat menu and look right in the Servo window, the system webview on Windows, and on the phone. Text can be typed and lists picked in them.
-- [ ] Dice: set its tool to **On** in Settings, Tools and ask a real model to roll. It calls the tool and uses the result.
+- [ ] Dice: set its tool to **On** in Settings, Tools and skills and ask a real model to roll. It calls the tool and uses the result.
 - [ ] Objective: generate tasks with your usual model, then play a few messages with a check every message. A finished task gets checked off.
 - [ ] WTracker: make a tracker with your usual model in a chat you know. It fits the schema, and the next reply takes it into account.
 - [ ] A chat from SillyTavern that already had Objective tasks or trackers shows them.
@@ -165,7 +165,7 @@ Settings, Extensions: allow SillyTavern extensions, install all three and turn t
 
 ## Questions from the model (0.3)
 
-Settings, Tools: set Ask you questions to **On**. In a chat, write "Ask me with your tool which door I take, with two choices."
+Settings, Tools and skills: set Ask you questions to **On**. In a chat, write "Ask me with your tool which door I take, with two choices."
 
 - [ ] The question shows with its choices and a box for another answer, on a small local model and on one hosted service.
 - [ ] Lock the phone while it waits, then answer from the desktop. The reply goes on and uses the answer.
@@ -183,7 +183,11 @@ Settings, Tools: set Ask you questions to **On**. In a chat, write "Ask me with 
 
 ## Desktop window engine
 
-- [ ] In the Servo window, Settings, Desktop window: pick the system engine, quit from the tray and start again. The window opens with the system webview, the setting shows it as picked, and the restart note is gone. Pick the built-in engine and restart to go back.
+- [ ] In the Servo window, Settings, Tabs and notifications, Desktop window: pick the system engine, quit from the tray and start again. The window opens with the system webview, the setting shows it as picked, and the restart note is gone. Pick the built-in engine and restart to go back.
+
+## Settings index (0.5)
+
+- [ ] In the desktop window, with each engine: open Settings, find "window engine" and press Enter. Tabs and notifications opens with Desktop window marked, and Server has **Change server…**.
 
 ## One program to open (0.5)
 

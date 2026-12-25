@@ -6,7 +6,7 @@
   import { CHOOSE_SERVER, showsRemote } from '../../lib/settings/window';
 </script>
 
-<section>
+<section data-setting="server.change">
   <h2>{t('settings.server.title')}</h2>
   <p class="muted">{showsRemote ? t('settings.server.remote', { host: location.host }) : t('settings.server.local')}</p>
   <p><a href={CHOOSE_SERVER}>{t('settings.server.change')}</a></p>

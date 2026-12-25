@@ -179,11 +179,11 @@
 </script>
 
 <div class="gen">
-  <h1>{t('settings.generation.title')}</h1>
+  <h1>{t('settings.index.page.replies')}</h1>
   <p class="muted">{t('settings.generation.intro')}</p>
   {#if error}<p class="error">{error}</p>{/if}
 
-  <section>
+  <section data-setting="preset">
     <h2>{t('settings.generation.activeTitle')}</h2>
     <PresetPicker presets={[...ours, ...imported]} value={active ?? null} none noneLabel={t('settings.generation.none')} label={t('settings.generation.activeTitle')} onpick={(id) => app.setUserSetting('preset', id)} />
   </section>
@@ -191,7 +191,7 @@
   <section>
     <h2>{t('settings.generation.presetsTitle')}</h2>
     <ul>
-      <li class={{ on: editing === 'user' }}>
+      <li class={{ on: editing === 'user' }} data-setting={editing === 'user' ? undefined : 'system_prompt'}>
         <button class="link" onclick={() => edit('user')}>{t('settings.generation.yourDefaults')}</button>
       </li>
       {#each ours as p (p.id)}
@@ -238,22 +238,22 @@
       <p class="muted">{t('common.state.loading')}</p>
     {:else}
       <div class="grid">
-        <div class="field">
+        <div class="field" data-setting="max_tokens">
           <span class="lab"><label for="gen-max_tokens">{t('settings.generation.replyLength')}</label><InfoPopover name={t('settings.generation.replyLength')} text={t('settings.generation.help.replyLength')} /></span>
           <input id="gen-max_tokens" type="number" min="1" max="16384" value={scope.get<number | string>('max_tokens', '')} placeholder={unset('max_tokens', String(BUILT_IN.maxTokens))} onchange={(e) => setNumber('max_tokens', e.currentTarget.value)} />
         </div>
-        <div class="field">
+        <div class="field" data-setting="context_length">
           <span class="lab"><label for="gen-context_length">{t('settings.generation.contextSize')}</label><InfoPopover name={t('settings.generation.contextSize')} text={t('settings.generation.help.contextSize')} /></span>
           <input id="gen-context_length" type="number" min="256" max="1048576" value={scope.get<number | string>('context_length', '')} placeholder={unset('context_length', t('settings.generation.fromBackend'))} onchange={(e) => setNumber('context_length', e.currentTarget.value)} />
         </div>
       </div>
       <h3>{t('settings.generation.cutOffTitle')}</h3>
       <div class="grid">
-        <div class="field">
+        <div class="field" data-setting="finish_sentences">
           <span class="lab"><span>{t('settings.generation.finishSentences')}</span><InfoPopover name={t('settings.generation.finishSentences')} text={t('settings.generation.help.finishSentences')} /></span>
           <Select options={finishOptions} value={finishPick} label={t('settings.generation.finishSentences')} testid="gen-finish_sentences" onchange={(v) => scope.set('finish_sentences', v === '' ? null : v === 'on')} />
         </div>
-        <div class="field">
+        <div class="field" data-setting="finish_sentences_tokens">
           <span class="lab"><label for="gen-finish_sentences_tokens">{t('settings.generation.finishBudget')}</label><InfoPopover name={t('settings.generation.finishBudget')} text={t('settings.generation.help.finishBudget')} /></span>
           <input id="gen-finish_sentences_tokens" type="number" min={FINISH_BUDGET.min} max={FINISH_BUDGET.max} value={scope.get<number | string>('finish_sentences_tokens', '')} placeholder={String(BUILT_IN.finishBudget)} onchange={(e) => setNumber('finish_sentences_tokens', e.currentTarget.value)} />
         </div>
@@ -261,7 +261,7 @@
       <h3>{t('settings.generation.samplersTitle')}</h3>
       <div class="grid">
         {#each SAMPLERS as s (s.key)}
-          <div class="field">
+          <div class="field" data-setting={`sampler.${s.key}`}>
             <span class="lab"><label for="gen-{s.key}">{t(s.label)}</label><InfoPopover name={t(s.label)} text={t(s.help)} /></span>
             <input id="gen-{s.key}" type="number" step={s.step} value={sampler(s.key)} placeholder={unset(`sampler.${s.key}`, t('settings.generation.fromBackend'))} onchange={(e) => setSampler(s.key, e.currentTarget.value)} />
           </div>
@@ -269,17 +269,17 @@
       </div>
       <h3>{t('settings.generation.worldInfoTitle')}</h3>
       <div class="grid">
-        <div class="field">
+        <div class="field" data-setting="lore_scan_depth">
           <span class="lab"><label for="gen-lore_scan_depth">{t('settings.generation.scanDepth')}</label><InfoPopover name={t('settings.generation.scanDepth')} text={t('settings.generation.help.scanDepth')} /></span>
           <input id="gen-lore_scan_depth" type="number" min="0" max="1000" value={scope.get<number | string>('lore_scan_depth', '')} placeholder={String(BUILT_IN.scanDepth)} onchange={(e) => setNumber('lore_scan_depth', e.currentTarget.value)} />
         </div>
-        <div class="field">
+        <div class="field" data-setting="lore_budget">
           <span class="lab"><label for="gen-lore_budget">{t('settings.generation.budget')}</label><InfoPopover name={t('settings.generation.budget')} text={t('settings.generation.help.budget')} /></span>
           <input id="gen-lore_budget" type="number" min="0" value={scope.get<number | string>('lore_budget', '')} placeholder={t('settings.generation.quarterContext')} onchange={(e) => setNumber('lore_budget', e.currentTarget.value)} />
         </div>
       </div>
       {#if editing === 'user'}
-        <h3>{t('settings.generation.systemPromptTitle')} <InfoPopover name={t('settings.generation.systemPromptTitle')} text={t('settings.generation.help.systemPrompt')} /></h3>
+        <h3 data-setting="system_prompt">{t('settings.generation.systemPromptTitle')} <InfoPopover name={t('settings.generation.systemPromptTitle')} text={t('settings.generation.help.systemPrompt')} /></h3>
         <ExpandBox label={t('settings.generation.systemPromptTitle')}><textarea rows="4" value={scope.get<string>('system_prompt', '')} placeholder={t('settings.generation.systemPromptPlaceholder')} onchange={(e) => scope.set('system_prompt', e.currentTarget.value.trim() ? e.currentTarget.value : null)}></textarea></ExpandBox>
       {/if}
     {/if}
@@ -301,7 +301,8 @@
   .row { display: flex; gap: 8px; flex-wrap: wrap; }
   .row input { flex: 1; min-width: 180px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
-  .field { display: grid; gap: 3px; align-content: start; }
+  .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; align-content: start; }
+  .field input { width: 100%; }
   .lab { display: flex; align-items: center; gap: 2px; font-size: var(--text-md); }
   .small { font-size: var(--text-xs); }
   .tag { font-size: var(--text-xs); padding: 1px 6px; border-radius: var(--radius-sm); background: var(--accent); color: var(--bg); }

@@ -69,7 +69,7 @@
   }
 </script>
 
-<section>
+<section data-setting="window.engine">
   <h2>{t('settings.window.title')}</h2>
   <p class="muted">{t('settings.window.about')}</p>
   {#each OPTIONS as [o, label] (o)}

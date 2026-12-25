@@ -9,6 +9,7 @@ import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 import { opId } from '../lib/api.ts';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -106,8 +107,7 @@ test('off by default; the switch colors each group member from their picture, st
 
   const settings = await context.newPage();
   await settings.goto(env.server.url);
-  await settings.getByRole('button', { name: 'Settings', exact: true }).click();
-  await settings.getByRole('button', { name: 'Theme and fonts…' }).click();
+  await openSettings(settings, 'Appearance');
   await settings.getByRole('checkbox', { name: /their own color/ }).check();
 
   // The open chat follows with no reload.

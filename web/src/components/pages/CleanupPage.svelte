@@ -200,7 +200,7 @@
 </script>
 
 <div class="cleanup">
-  <h1>{t('admin.cleanup.title')}</h1>
+  <h1>{t('settings.index.page.cleanup')}</h1>
   <p class="muted">
     {t('admin.cleanup.about')}
   </p>

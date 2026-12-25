@@ -54,7 +54,7 @@ pub(crate) fn not_in_safe_mode(state: &AppState) -> ApiResult<()> {
     Err(ApiError::new(
         StatusCode::FORBIDDEN,
         ErrorCode::ExtensionRefused,
-        "Extensions are off in safe mode. An admin can turn safe mode off in Settings.",
+        "Extensions are off in safe mode. An admin can turn safe mode off in Settings, Undo settings changes.",
     )
     .with_variant("safe_mode"))
 }

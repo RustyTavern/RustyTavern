@@ -84,7 +84,7 @@
 {/snippet}
 
 {#snippet toggle(key: Switches, label: string, hint: string)}
-  <div class="setting">
+  <div class="setting" data-setting={key}>
     <label class="check">
       <input type="checkbox" checked={now[key]} onchange={(e) => void saveSwitch(key, e.currentTarget)} />
       <span>{label}</span>
@@ -95,7 +95,7 @@
 {/snippet}
 
 {#snippet count(key: Counts, label: string, hint: string, max: number, min = 0)}
-  <div class="setting">
+  <div class="setting" data-setting={key}>
     <label class="field">
       <span>{label}</span>
       <input type="number" {min} {max} value={now[key]} onchange={(e) => void saveCount(key, e.currentTarget)} />
@@ -108,7 +108,7 @@
 <div class="settings">
   {@render toggle('summary_hide', t('summary.hide'), t('summary.hideHint'))}
   <!-- Also with hiding off: memories follow the number too. -->
-  <div class="setting">
+  <div class="setting" data-setting="history_keep_newest">
     <label class="field">
       <span>{t('summary.keepNewest')}</span>
       <KeepNewest value={newest} label={t('summary.keepNewest')} onsave={(v) => store(NEWEST, v)} />
@@ -117,7 +117,7 @@
     {@render own(NEWEST, t('summary.keepNewest'))}
   </div>
   {@render count('summary_keep_recent', t('summary.keepRecent'), t('summary.keepRecentHint'), 10000)}
-  <div class="setting">
+  <div class="setting" data-setting="summary_position">
     <div class="field">
       <span aria-hidden="true">{t('summary.position')}</span>
       <Select
@@ -133,7 +133,7 @@
     {@render own('summary_position', t('summary.position'))}
   </div>
   {#if now.summary_position === 'depth'}{@render count('summary_depth', t('summary.depth'), '', 1000)}{/if}
-  <div class="setting">
+  <div class="setting" data-setting="summary_template">
     <label class="field">
       <span>{t('summary.template')}</span>
       <input type="text" value={now.summary_template} onchange={(e) => void saveText('summary_template', e.currentTarget)} />
@@ -141,7 +141,7 @@
     <p class="muted small">{t('summary.templateHint', { marker: '{{summary}}' })}</p>
     {@render own('summary_template', t('summary.template'))}
   </div>
-  <div class="setting">
+  <div class="setting" data-setting="summary_prompt">
     <label class="field">
       <span>{t('summary.prompt')}</span>
       <textarea rows="4" value={now.summary_prompt} onchange={(e) => void saveText('summary_prompt', e.currentTarget)}></textarea>
@@ -150,7 +150,7 @@
     {@render own('summary_prompt', t('summary.prompt'))}
   </div>
   {@render count('summary_max_tokens', t('summary.maxTokens'), t('summary.maxTokensHint', { count: DEFAULT_MAX_TOKENS }), 100000, 1)}
-  <div class="setting">
+  <div class="setting" data-setting="summary_connection">
     <div class="field">
       <span aria-hidden="true">{t('summary.connection')}</span>
       <Select

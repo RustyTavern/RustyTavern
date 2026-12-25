@@ -10,6 +10,7 @@ import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { choose } from '../lib/select.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { openSettings as openSettingsPage } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -36,12 +37,11 @@ test.afterAll(async () => {
 
 async function openSettings(page: Page, name: string) {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await page.getByRole('button', { name, exact: true }).click();
+  await openSettingsPage(page, name);
 }
 
 async function openPreset(page: Page, name: string) {
-  await openSettings(page, 'Presets…');
+  await openSettings(page, 'Presets');
   const box = page.getByRole('combobox', { name: 'Preset to edit' });
   await box.click();
   await box.fill(name);
@@ -163,7 +163,7 @@ test('an exported preset comes back with its entries', { tag: '@phone' }, async 
   await page.getByRole('link', { name: 'Export', exact: true }).click();
   file = readFileSync(await (await download).path(), 'utf8');
 
-  await openSettings(page, 'Generation and presets…');
+  await openSettings(page, 'Reply settings');
   await expect(page.getByRole('button', { name: 'Import a preset…' })).toBeVisible();
   await page.getByTestId('own-preset-file').setInputFiles({ name: 'Back.json', mimeType: 'application/json', buffer: Buffer.from(file) });
   await expect(page.getByText('Imported "Back".')).toBeVisible();

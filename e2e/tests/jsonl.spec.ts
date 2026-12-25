@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch, scratch, until } from '../lib/server.ts';
+import { openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -50,7 +51,7 @@ test.afterAll(async () => {
 
 test('ticking the box asks for the folder and writes nothing until Start writing; then the counts match the files', async ({ page }) => {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openSettings(page, 'Files and SillyTavern');
   await page.getByRole('checkbox', { name: /Also save my chats as SillyTavern/ }).check();
   const dialog = page.getByRole('dialog', { name: 'Write chat files' });
   await expect(dialog).toBeVisible();

@@ -30,12 +30,12 @@ test('administration, trash, clean up and search follow the pseudo-locale', asyn
   await page.goto(`${env.server.url}/?locale=en-XA`);
 
   await page.getByRole('button', { name: xa('Settings') }).first().click();
+  const index = page.getByRole('navigation', { name: xa('Settings pages') });
+  await index.getByRole('button', { name: xa('Undo settings changes') }).click();
   await expect(page.getByRole('heading', { name: xa('Safe mode and settings history') })).toBeVisible();
   await expect(page.getByRole('button', { name: xa('Take a snapshot of my settings') })).toBeVisible();
 
-  // The link to the admin page belongs to the settings slice and may still be English.
-  await page.getByRole('button', { name: /Server administration|Šéŕṽéŕ áðɱíñíšţŕáţíóñ/ }).click();
-  await expect(page.getByRole('heading', { name: xa('Server administration') })).toBeVisible();
+  await index.locator('[data-page="server"]').click();
   await expect(page.getByRole('heading', { name: xa('Accounts') })).toBeVisible();
   await expect(page.getByText(xa('Replies being written'))).toBeVisible();
   await expect(page.locator('dt', { hasText: xa('Database') })).toBeVisible();
@@ -44,7 +44,6 @@ test('administration, trash, clean up and search follow the pseudo-locale', asyn
   // Anchored: a chat row's "Move … to trash" button also contains the word.
   await page.getByRole('button', { name: new RegExp(`^\\[${xa('Trash')}`) }).first().click();
   await expect(page.getByRole('heading', { name: xa('Trash') })).toBeVisible();
-  // Settings stays open beside the other pages (split view), and has the same button.
   const trash = page.locator('.pane:not(.hidden)', { has: page.getByRole('heading', { name: xa('Trash') }) });
   await trash.getByRole('button', { name: xa('Clean up chats and characters…') }).click();
   await expect(page.getByRole('heading', { name: xa('Clean up') })).toBeVisible();

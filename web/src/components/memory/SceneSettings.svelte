@@ -30,17 +30,17 @@
 <details>
   <summary>{t('memory.scene.title')}</summary>
   <p class="muted">{t('memory.scene.about')}</p>
-  <label class="field">
+  <label class="field" data-setting="memory_prompt">
     <span>{t('memory.scene.prompt')}</span>
     <textarea rows="4" value={prompt} onchange={(e) => app.setUserSetting('memory_prompt', e.currentTarget.value.trim() ? e.currentTarget.value : null)}></textarea>
   </label>
   <p class="muted">{t('memory.scene.promptHint')}</p>
-  <label class="field">
+  <label class="field" data-setting="memory_combine_prompt">
     <span>{t('memory.scene.combinePrompt')}</span>
     <textarea rows="4" value={combinePrompt} onchange={(e) => app.setUserSetting('memory_combine_prompt', e.currentTarget.value.trim() ? e.currentTarget.value : null)}></textarea>
   </label>
   <p class="muted">{t('memory.scene.combinePromptHint')}</p>
-  <div class="field">
+  <div class="field" data-setting="memory_connection">
     <span aria-hidden="true">{t('memory.scene.connection')}</span>
     <Select
       value={connection}
@@ -49,7 +49,7 @@
       onchange={(v) => app.setUserSetting('memory_connection', v === '' ? null : Number(v))}
     />
   </div>
-  <label class="field">
+  <label class="field" data-setting="memory_max_tokens">
     <span>{t('memory.scene.maxTokens')}</span>
     <input type="number" min="1" max="100000" value={maxTokens ?? ''} onchange={(e) => app.setUserSetting('memory_max_tokens', Math.max(0, Math.floor(Number(e.currentTarget.value) || 0)) || null)} />
   </label>

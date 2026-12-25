@@ -9,6 +9,7 @@ import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { openSettings } from '../lib/settings.ts';
 
 let env: Env;
 
@@ -30,9 +31,7 @@ test('backup settings save per key and the size limit removes old backups', asyn
   for (const f of old) fs.writeFileSync(path.join(dir, f), Buffer.alloc(1 << 20));
 
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings' }).first().click();
-  await page.getByRole('button', { name: 'Server administration' }).click();
-  await expect(page.getByRole('heading', { name: 'Server administration' })).toBeVisible();
+  await openSettings(page, 'Server');
 
   const use = page.getByTestId('backup-use');
   await expect(use).toContainText('of 2.00 GB');
@@ -56,8 +55,7 @@ test('backup settings save per key and the size limit removes old backups', asyn
   await expect(page.locator('.backups li').first()).toContainText('manual');
 
   await page.reload();
-  await page.getByRole('button', { name: 'Settings' }).first().click();
-  await page.getByRole('button', { name: 'Server administration' }).click();
+  await openSettings(page, 'Server');
   await expect(page.getByLabel('Hourly backups')).toHaveValue('6');
   await expect(page.getByLabel('Size limit in GB (0 for no limit)')).toHaveValue('0.0005');
 

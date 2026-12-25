@@ -12,6 +12,7 @@
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, CSRF_HEADER, http, newOpId, qs, responseError } from '../../lib/api/http';
   import { loreFocus } from '../../lib/library/loreFocus.svelte';
+  import { guardKey, insideSettings } from '../../lib/settings/place';
   import { ScopeSettings } from '../../lib/settings/scope.svelte';
   import { t } from '../../lib/i18n/index.svelte';
 
@@ -116,9 +117,11 @@
   }
 
   // This page stays alive while hidden, so a request can arrive at any time.
+  // It is meant for the page inside Settings, not for one in its own tab.
+  const inside = insideSettings();
   $effect(() => {
     const want = loreFocus.book;
-    if (!want) return;
+    if (!want || !inside) return;
     loreFocus.book = null;
     untrack(() => void show(want.id, want.entry));
   });
@@ -127,7 +130,7 @@
 
   onMount(() => {
     // Closing this tab with an unsaved entry asks first.
-    const stopGuard = app.guards.add('world_info', {
+    const stopGuard = app.guards.add(guardKey('world_info'), {
       dirty: () => dirty && !!entry,
       save: saveEntry,
       discard: () => {
@@ -442,10 +445,10 @@
 </script>
 
 <div class="wi">
-  <h1>{t('settings.worldInfo.title')}</h1>
+  <h1>{t('settings.index.page.worldInfo')}</h1>
   <p class="muted">{t('settings.worldInfo.intro')}</p>
 
-  <section>
+  <section data-setting={book ? 'lorebooks' : 'lorebooks lore.priority'}>
     <ul>
       {#each books as b (b.id)}
         <li class={{ on: book?.id === b.id }}>
@@ -460,8 +463,8 @@
     </ul>
     {#if books.length === 0}<p class="muted">{t('settings.worldInfo.noBooks')}</p>{/if}
     <div class="row">
-      <button onclick={createBook}>{t('settings.worldInfo.newBook')}</button>
-      {#if app.stEnabled}<label class="file">{t('settings.worldInfo.importJson')} <input type="file" accept=".json,application/json" onchange={(e) => importFile(e.currentTarget.files?.[0])} /></label>{/if}
+      <button data-setting="lore.new" onclick={createBook}>{t('settings.worldInfo.newBook')}</button>
+      {#if app.stEnabled}<label class="file" data-setting="lore.import">{t('settings.worldInfo.importJson')} <input type="file" accept=".json,application/json" onchange={(e) => importFile(e.currentTarget.files?.[0])} /></label>{/if}
     </div>
   </section>
 
@@ -473,7 +476,7 @@
         {#if app.stEnabled && book.memory_entries}
           <button onclick={makeMemories} disabled={bulkBusy}>{t('settings.worldInfo.memories.make')}</button>
         {/if}
-        <label class="priority" title={t('settings.worldInfo.priorityHelp')}>
+        <label class="priority" data-setting="lore.priority" title={t('settings.worldInfo.priorityHelp')}>
           {t('settings.worldInfo.priority')}
           <input type="number" step="1" value={book.priority} onchange={(e) => setPriority(e.currentTarget.value)} />
         </label>

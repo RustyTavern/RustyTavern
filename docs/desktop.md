@@ -9,9 +9,9 @@ Running `rustytavern` starts the server and opens a desktop window onto it. The 
 | Servo | `rustytavern-servo`, a separate program shipped in the `lib` folder next to `rustytavern` | Default whenever that program is installed (release builds) |
 | System webview | WebView2 (Windows), WKWebView (macOS), WebKitGTK (Linux), built into `rustytavern` | When Servo is not installed (dev builds), when picked, or automatically when Servo cannot start |
 
-Pick one in Settings, under Desktop window. The choice shows only inside the window, to an admin, and is used from the next start: quit from the tray icon and start again. It belongs to the computer running RustyTavern, not to an account.
+Pick one in Settings, Tabs and notifications, under Desktop window. The choice shows only inside the window, to an admin, and is used from the next start: quit from the tray icon and start again. It belongs to the computer running RustyTavern, not to an account.
 
-`--webview=servo|system` wins over the `RUSTYTAVERN_WEBVIEW` environment variable, and both win over the setting; the Settings page says so when one is in use. Choosing Servo in Settings on a copy without it opens the system webview, while `--webview=servo` stops with an error.
+`--webview=servo|system` wins over the `RUSTYTAVERN_WEBVIEW` environment variable, and both win over the setting; the page says so when one is in use. Choosing Servo in Settings on a copy without it opens the system webview, while `--webview=servo` stops with an error.
 
 If Servo fails to start, or stops within 30 seconds of starting, the window switches to the system webview and says why. The setting is kept, so the next start tries Servo again.
 
@@ -21,7 +21,7 @@ If Servo fails to start, or stops within 30 seconds of starting, the window swit
 
 ## Using a server on another computer
 
-The window can show a RustyTavern server that runs somewhere else, such as a home server. Pick **Change server...** in the tray menu, or **Change server** in Settings, enter the address and connect. The choice is remembered: from the next start only the window opens, with no server, no listening port and no database on this computer. The same page goes back to this computer's own server.
+The window can show a RustyTavern server that runs somewhere else, such as a home server. Pick **Change server...** in the tray menu, or **Change server** in Settings, Server, enter the address and connect. The choice is remembered: from the next start only the window opens, with no server, no listening port and no database on this computer. The same page goes back to this computer's own server.
 
 - An address with a port and no `http://` or `https://` is read as http, one without a port as https. Only the server's own address is kept, never a path, a user name or a password.
 - The address is checked before it is saved and at every start: it has to answer as a RustyTavern server. When it does not, the page opens with the reason and the address filled in.

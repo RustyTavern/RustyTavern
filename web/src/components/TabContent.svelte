@@ -2,6 +2,8 @@
 <script lang="ts">
   import { t } from '../lib/i18n/index.svelte';
   import type { TabTarget } from '../lib/api/types';
+  import { pageOfTab } from '../lib/settings/pages';
+  import { loadView } from './settings/views';
 
   let { target, active }: { target: TabTarget; active: boolean } = $props();
 
@@ -12,22 +14,14 @@
   const editor = $derived(target.kind === 'character' ? import('./library/CharacterEditor.svelte') : null);
   const libraryPage = $derived(target.kind === 'library' ? import('./pages/LibraryPage.svelte') : null);
   const creatorPage = $derived(target.kind === 'creator' ? import('./pages/CreatorPage.svelte') : null);
-  const searchPage = $derived(target.kind === 'search' ? import('./pages/SearchPage.svelte') : target.kind === 'cleanup' ? import('./pages/CleanupPage.svelte') : target.kind === 'admin' ? import('./pages/AdminPage.svelte') : null);
+  const settingsPage = $derived(pageOfTab(target));
+  const searchPage = $derived(target.kind === 'search' ? import('./pages/SearchPage.svelte') : settingsPage ? loadView(settingsPage).then((view) => ({ default: view })) : null);
+  const settings = $derived(target.kind === 'settings' ? import('./pages/SettingsPage.svelte') : null);
   const panel = $derived(target.kind === 'extension' ? import('./ext/PanelPage.svelte') : null);
   const page = $derived.by(() => {
     switch (target.kind) {
-      case 'settings':
-        return import('./pages/SettingsPage.svelte');
       case 'trash':
         return import('./pages/TrashPage.svelte');
-      case 'endpoints':
-        return import('./pages/EndpointsPage.svelte');
-      case 'devices':
-        return import('./pages/DevicesPage.svelte');
-      case 'copy':
-        return import('./pages/CopyPage.svelte');
-      case 'connections':
-        return import('./pages/ConnectionsPage.svelte');
       case 'inbox':
         return import('./library/InboxPage.svelte');
       case 'link_library':
@@ -36,28 +30,6 @@
         return import('./chat/QueuePage.svelte');
       case 'tags':
         return import('./library/TagsPage.svelte');
-      case 'world_info':
-        return import('./settings/WorldInfoPage.svelte');
-      case 'memory':
-        return import('./settings/MemoryPage.svelte');
-      case 'summaries':
-        return import('./settings/SummariesPage.svelte');
-      case 'generation':
-        return import('./settings/GenerationPage.svelte');
-      case 'tools':
-        return import('./settings/ToolsPage.svelte');
-      case 'prompt_format':
-        return import('./settings/PromptFormatPage.svelte');
-      case 'presets':
-        return import('./settings/PresetsPage.svelte');
-      case 'personas':
-        return import('./settings/PersonasPage.svelte');
-      case 'appearance':
-        return import('./settings/AppearancePage.svelte');
-      case 'regex':
-        return import('./settings/RegexPage.svelte');
-      case 'extensions':
-        return import('./settings/ExtensionsPage.svelte');
       default:
         return null;
     }
@@ -85,6 +57,14 @@
     <p class="muted pad">{t('shell.tabs.loading')}</p>
   {:then m}
     <div class="page"><m.default {active} /></div>
+  {:catch}
+    <p class="error pad">{t('shell.tabs.pageFailed')}</p>
+  {/await}
+{:else if settings}
+  {#await settings}
+    <p class="muted pad">{t('shell.tabs.loading')}</p>
+  {:then m}
+    <m.default {active} />
   {:catch}
     <p class="error pad">{t('shell.tabs.pageFailed')}</p>
   {/await}

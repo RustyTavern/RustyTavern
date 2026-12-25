@@ -104,7 +104,7 @@
   const minSize = $derived(around('tags.archive.minSize', 'size', { size: '' }));
 </script>
 
-<section>
+<section data-setting="archive">
   <h2>{t('tags.archive.title')}</h2>
   <p class="muted">
     {t('tags.archive.about')}

@@ -6,6 +6,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { openSettings } from '../lib/settings.ts';
 
 let env: Env;
 
@@ -96,7 +97,7 @@ test('a press that starts inside the dialog and ends outside never closes it', {
 
 test('the setting is chosen in Settings and saved', { tag: '@phone' }, async ({ page }) => {
   await open(page, 'smart');
-  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await openSettings(page, 'Tabs and notifications');
   await page.getByRole('radio', { name: 'Never', exact: true }).check();
   await expect.poll(async () => (await env.api.get<any>('/api/settings?scope=user')).entries['ui.dialog_click_outside']?.value).toBe('never');
 });

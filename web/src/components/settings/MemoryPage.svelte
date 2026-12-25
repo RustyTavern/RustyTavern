@@ -89,14 +89,14 @@
 </script>
 
 <div class="memory">
-  <h1>{t('memory.page.title')}</h1>
+  <h1>{t('settings.index.page.memory')}</h1>
   <p class="muted">{t('memory.page.about')}</p>
-  <label class="opt">
+  <label class="opt" data-setting="memory_hide">
     <input type="checkbox" checked={app.userSettings['memory_hide']?.value !== false} onchange={(e) => app.setUserSetting('memory_hide', e.currentTarget.checked)} />
     {t('memory.page.hide')}
   </label>
   <p class="muted">{t('memory.page.hideHint')}</p>
-  <label class="opt">
+  <label class="opt" data-setting="history_keep_newest">
     {t('memory.page.keepNewest')}
     <KeepNewest value={keepNewest(app.userSettings['history_keep_newest']?.value)} label={t('memory.page.keepNewest')} onsave={(v) => app.setUserSetting('history_keep_newest', v)} />
   </label>

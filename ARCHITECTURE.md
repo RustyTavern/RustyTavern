@@ -430,7 +430,7 @@ These go in CI as benchmarks. Following TauriTavern's method, CI counts work (al
 
 First backends: **KoboldCpp and Ollama**, then OpenAI-compatible, Anthropic, Gemini, OpenRouter, llama.cpp server. Mistral, DeepSeek, xAI, Groq, vLLM and TabbyAPI go through the OpenAI-compatible clients with a rule set each (`rt-gen/src/service.rs`: accepted settings, where the thinking is); NovelAI and the AI Horde have their own clients. The Horde cannot stream, so its client polls and cancels the job there when the reply is stopped.
 
-### 13.1 Split view, and where Settings pages open (decided 2026-12-21)
+### 13.1 Split view, and where Settings pages open (decided 2026-12-21, Settings changed 2026-12-25)
 
 Before this, every button on the Settings page (Connections, Presets, World Info, Regex and the rest) opened its own tab; in browser-tab mode, a new browser tab per settings page.
 
@@ -444,10 +444,14 @@ Before this, every button on the Settings page (Connections, Presets, World Info
 
 - **Two panes on wide screens** (about 1100 px and up). Each pane shows one tab; the tab bar is shared and marks which tab is in the side pane. "Open beside" in a tab's menu, or dragging a tab to the right edge, docks it. The divider drags to resize; its width is a per-device setting saved per key (section 6.4).
 - **Tab model.** `TabSet` (`crates/rt-client/src/tabs.rs`, mirrored in `web/src/lib/tabs.ts`) gains the side pane's tab index and which pane has focus. Both panes are views (core rule 9): hiding, swapping or closing a pane never unloads state or loses input. Split state is saved with the tab set, per device.
-- **Settings pages open beside.** A button on the Settings page opens its page in the side pane next to whatever is in front, reusing the side pane if it already shows a settings page, so settings do not pile up as tabs. Ctrl+click or middle-click opens it as a normal tab instead.
+- **Settings pages open inside Settings (decided 2026-12-25, #761; it replaces opening them beside the current tab).** Settings is one tab: an index of pages in groups, a box that finds a setting, and the open page next to the index. Links from the rest of the app open the page there too. Ctrl+click or middle-click opens a page in a tab of its own instead, and tabs of single pages saved by older versions still open.
+    - The pages, their groups and what the box finds come from one list, `web/src/lib/settings/pages.ts`. A setting is found on its page by `data-setting`. `pages.test.ts` lists every setting, so one cannot disappear unnoticed.
+    - The layout follows the width of the pane, not the window. Under 640 px, on a phone or beside a chat, the index comes first and back returns to it.
+    - A page is loaded again each time it opens, unless it holds typed text or unsaved changes: then it stays alive behind the others. Closing Settings asks about unsaved changes on every page.
+    - Where Settings was left is kept per device, like the tabs.
 - **Keyboard.** Tab shortcuts (close, next, previous) act on the focused pane.
-- **Phones and narrow windows** show one pane. A docked tab becomes a normal tab again. A settings page opens over the current view, and the back button or back gesture returns to it (UI-08).
-- **Browser-tab mode** gets the same split view inside each browser tab, so a settings button no longer opens a browser tab.
+- **Phones and narrow windows** show one pane. A docked tab becomes a normal tab again. Settings opened from a link in another view, and an extension's panel, open over that view, and the back button or back gesture returns to it (UI-08).
+- **Browser-tab mode** gets the same split view inside each browser tab, so opening Settings from a chat does not open a browser tab.
 
 ## 14. Deployment
 
@@ -608,7 +612,7 @@ From the owner's answers on 2026-12-19:
 
 From the owner's answers on 2026-12-21:
 
-- General split view on wide screens; Settings pages open beside the current tab (section 13.1).
+- General split view on wide screens (section 13.1). Settings pages opened beside the current tab until 2026-12-25, when the owner chose to open them inside Settings, next to its index.
 - SillyTavern support is a bundled module behind one `Interop` interface, on by default and switchable off; it moves to a WASM extension at M4 only if the API carries it within the perf budgets (section 10.3).
 - Card creator (EXT-15) is a first-party extension: a best-in-class interactive flow plus an optional head-to-head mode where two drafts compete each round (built in 0.4, `docs/card-creator.md`).
 - Release 0.3 includes all M4 extension work and the card creator, and no memory books. Extension trust, installation, SDK stability, catalog and tested ST extensions: section 10.4.

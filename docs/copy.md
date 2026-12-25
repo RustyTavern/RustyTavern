@@ -1,6 +1,6 @@
 # Copying characters and chats to another server
 
-Settings, "Copy characters and chats…" takes chosen characters and chats to another RustyTavern server (OPS-14), such as the one on a phone, without the rest of the data folder.
+Settings, Copy to another server takes chosen characters and chats to another RustyTavern server (OPS-14), such as the one on a phone, without the rest of the data folder.
 
 ## How to use it
 

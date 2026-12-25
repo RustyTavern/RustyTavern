@@ -8,6 +8,7 @@
   import type { TabTarget } from '../lib/api/types';
   import { knownChat } from '../lib/chat/chat.svelte';
   import { registry } from '../lib/ext/registry.svelte';
+  import { PAGES, pageOfTab } from '../lib/settings/pages';
   import { library } from '../lib/library/library.svelte';
 
   import type { shell } from '../lib/i18n/en/shell';
@@ -15,29 +16,12 @@
   const PAGE_TITLES: Record<string, `shell.page.${keyof typeof shell.page}`> = {
     settings: 'shell.page.settings',
     trash: 'shell.page.trash',
-    endpoints: 'shell.page.endpoints',
-    connections: 'shell.page.connections',
     library: 'shell.page.library',
     tags: 'shell.page.tags',
     queue: 'shell.page.queue',
     link_library: 'shell.page.linkLibrary',
     inbox: 'shell.page.inbox',
-    world_info: 'shell.page.worldInfo',
-    memory: 'shell.page.memory',
-    summaries: 'shell.page.summaries',
-    generation: 'shell.page.generation',
-    tools: 'shell.page.tools',
-    prompt_format: 'shell.page.promptFormat',
-    personas: 'shell.page.personas',
-    regex: 'shell.page.regex',
-    presets: 'shell.page.presets',
     search: 'shell.page.search',
-    cleanup: 'shell.page.cleanup',
-    admin: 'shell.page.admin',
-    devices: 'shell.page.devices',
-    copy: 'shell.page.copy',
-    appearance: 'shell.page.appearance',
-    extensions: 'shell.page.extensions',
   };
 
   function title(tab: TabTarget): string {
@@ -45,6 +29,8 @@
     if (tab.kind === 'character') return library.byId(tab.id)?.name ?? t('shell.page.character');
     if (tab.kind === 'extension') return registry.panel(tab.extension, tab.panel)?.title ?? tab.extension;
     if (tab.kind === 'creator') return tab.name;
+    const page = pageOfTab(tab);
+    if (page) return PAGES[page].title();
     const key = PAGE_TITLES[tab.kind];
     return key ? t(key) : tab.kind;
   }

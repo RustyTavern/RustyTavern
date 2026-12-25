@@ -47,3 +47,16 @@ test('the message box hint is cut to one line, not wrapped', { tag: '@phone' }, 
   const ws = await box.evaluate((el) => getComputedStyle(el, '::placeholder').whiteSpace);
   expect(ws).toBe('nowrap');
 });
+
+test('sampler boxes do not overlap or leave the page', { tag: '@phone' }, async ({ page }) => {
+  await openTab(page, 'generation');
+  for (const width of test.info().project.name === 'phone' ? [390] : [1024, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(page.locator('#gen-temperature')).toBeVisible();
+    const boxes = await page.locator('.field input').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
+    for (const [i, a] of boxes.entries()) {
+      expect(a.right).toBeLessThanOrEqual(width);
+      for (const b of boxes.slice(i + 1)) expect(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top).toBe(true);
+    }
+  }
+});

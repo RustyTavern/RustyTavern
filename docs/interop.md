@@ -4,7 +4,7 @@ RustyTavern reads and writes SillyTavern's data formats; it does not run SillyTa
 
 ## Turning SillyTavern support off
 
-SillyTavern support is a bundled module, on by default. Settings, SillyTavern, "SillyTavern support" turns it off for your account. While it is off:
+SillyTavern support is a bundled module, on by default. Settings, Files and SillyTavern, "SillyTavern support" turns it off for your account. While it is off:
 
 - Every SillyTavern control is hidden: preset, World Info, Quick Reply, regex and theme imports, "Export for SillyTavern" on chats, presets and lorebooks, and the JSONL destination.
 - The server answers its routes with `module_off` (HTTP 403), which says where to turn it back on, and `rustytavern import-st` refuses that account.
@@ -92,21 +92,21 @@ What a theme is and how to import one is in [themes.md](themes.md).
   - A reply fails with a message when the entries leave no room for the newest message.
   - Macros run in the order of the list, then in the entries set to a depth. A variable set in an entry at a depth is not there yet for the listed ones.
   - Not used: `wi_format`, `new_chat_prompt` and the other utility prompts, and macros RustyTavern does not know (such as `{{trim}}`), which stay in the text.
-- The numbers of an active preset are used too, as the preset's own settings: they win over your defaults and the connection, and the character, group, chat and tab win over them. A value set for the preset on the Generation page wins over the file's, and the export keeps the file's.
+- The numbers of an active preset are used too, as the preset's own settings: they win over your defaults and the connection, and the character, group, chat and tab win over them. A value set for the preset in Reply settings wins over the file's, and the export keeps the file's.
   - Chat completion: `temperature`, `top_p`, `top_k`, `min_p`, `top_a`, `repetition_penalty`, `presence_penalty`, `frequency_penalty`, `seed`, `openai_max_context` and `openai_max_tokens`.
   - Text completion: the sampler values, `genamt` and `max_length`.
   - A value that means "off" (such as `top_k` 0 or `seed` -1) turns off a value set wider. OpenAI-compatible servers are sent it, because they can have defaults of their own. It is left out for Claude, Mistral, DeepSeek, xAI, Groq and Gemini (except `top_p` 1 on Gemini), where a value left out is off and some refuse the number. A `seed` below 0 means a random one and is left out for all of them.
   - Claude 4.7 and later refuse `temperature`, `top_p` and `top_k`, so they are not sent there. A model name RustyTavern does not recognize on a Claude connection gets none of them either. Claude 4.6 and earlier get a temperature of at most 1, and `top_p` only without a temperature.
-  - OpenAI's own API gets `temperature`, `top_p` and the penalties only for GPT-3.5 and GPT-4 models. GPT-5.2 and GPT-5.4 get `temperature` and `top_p`, because they do not think unless asked. The other models refuse all of these while they think, so they, and names RustyTavern does not recognize, get only the `seed`. The model is not checked on any other address, such as Azure OpenAI: if a reply fails there because of a number, empty it on the Presets page or the Generation page.
+  - OpenAI's own API gets `temperature`, `top_p` and the penalties only for GPT-3.5 and GPT-4 models. GPT-5.2 and GPT-5.4 get `temperature` and `top_p`, because they do not think unless asked. The other models refuse all of these while they think, so they, and names RustyTavern does not recognize, get only the `seed`. The model is not checked on any other address, such as Azure OpenAI: if a reply fails there because of a number, empty it on the Presets page or in Reply settings.
   - To keep a number from being sent, empty it on the Presets page. The export then leaves it out.
   - The context size is held to what the backend reports, and the reply length to half the context.
 - The editor shows a preset's plain fields (text, numbers, switches). Nested fields other than the prompt list are kept and exported but not shown.
 
-- RustyTavern's own presets (Settings, Generation and presets) export to a file with their settings and tool entries, and import from it, also with SillyTavern support off. The file has a `rustytavern_preset` field. Settings that name things on one server, such as lorebooks, are left out. Tool entries are entries of the `prompts` list without text, so another program that reads the list has nothing to send for them.
+- RustyTavern's own presets (Settings, Reply settings) export to a file with their settings and tool entries, and import from it, also with SillyTavern support off. The file has a `rustytavern_preset` field. Settings that name things on one server, such as lorebooks, are left out. Tool entries are entries of the `prompts` list without text, so another program that reads the list has nothing to send for them.
 
 ## Chat files (.jsonl)
 
-- "Also save my chats as SillyTavern .jsonl files" (Settings) writes a copy of each chat for tools that read SillyTavern chat files. The database stays the source of truth: files you edit in that folder are not read back.
+- "Also save my chats as SillyTavern .jsonl files" (Settings, Files and SillyTavern) writes a copy of each chat for tools that read SillyTavern chat files. The database stays the source of truth: files you edit in that folder are not read back.
 - Files RustyTavern did not write are never overwritten. A chat whose file name is taken gets another name.
 - "Export for SillyTavern (.jsonl)" in a chat's menu exports the branch you are on, with every swipe.
 - A message's earlier versions from edits stay in RustyTavern. Both exports and the JSONL destination write what each message says now.
@@ -116,4 +116,4 @@ What a theme is and how to import one is in [themes.md](themes.md).
 
 ## The SillyTavern folder
 
-`rustytavern import-st` only reads. It never writes to the SillyTavern folder; only the .jsonl copy above and the PNG folder mirror (Settings, "Card files") can, each only into the folder you set, and neither changes a file it did not write.
+`rustytavern import-st` only reads. It never writes to the SillyTavern folder; only the .jsonl copy above and the PNG folder mirror (Settings, Files and SillyTavern, "Card files") can, each only into the folder you set, and neither changes a file it did not write.

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Settings pages: the main settings page, connections, approved addresses,
-// paired devices, generation, personas, prompt format, World Info and
-// regex scripts.
+// Settings: the index and its pages.
 
 export const settings = {
   cardFolder: {
@@ -79,8 +77,47 @@ export const settings = {
     saved: 'Window engine saved.',
     conflict: 'The window engine was changed somewhere else. The current choice is shown now.',
   },
-  page: {
+  index: {
+    label: 'Settings pages',
     title: 'Settings',
+    find: 'Find a setting',
+    back: 'All settings',
+    results: { one: '{count} setting for “{query}”', other: '{count} settings for “{query}”' },
+    none: 'No setting matches “{query}”. Try another word.',
+    group: {
+      replies: 'Replies',
+      story: 'Story',
+      app: 'App',
+      library: 'Library and files',
+      account: 'Account and server',
+    },
+    page: {
+      connections: 'Connections',
+      replies: 'Reply settings',
+      presets: 'Presets',
+      prompt: 'Prompt',
+      tools: 'Tools and skills',
+      personas: 'Personas',
+      worldInfo: 'World Info',
+      longChats: 'Long chats',
+      memory: 'Memory books',
+      regex: 'Regex scripts',
+      appearance: 'Appearance',
+      tabs: 'Tabs and notifications',
+      keyboard: 'Keyboard',
+      extensions: 'Extensions',
+      characters: 'Characters',
+      cleanup: 'Clean up',
+      search: 'Search',
+      files: 'Files and SillyTavern',
+      copy: 'Copy to another server',
+      account: 'Account and devices',
+      endpoints: 'Approved addresses',
+      undo: 'Undo settings changes',
+      server: 'Server',
+    },
+  },
+  page: {
     tabs: {
       title: 'Tabs',
       about:
@@ -89,9 +126,6 @@ export const settings = {
       browser: 'Browser tabs',
     },
     display: {
-      title: 'Appearance',
-      about: 'The theme, the fonts and sizes of chat text, the interface and code, and your own CSS.',
-      open: 'Theme and fonts…',
       outside: {
         title: 'Close dialogs when clicking outside',
         smart: 'Smart: close questions and read-only panels, never a dialog with typed text',
@@ -123,27 +157,7 @@ export const settings = {
       inEditor: '{keys} in the character editor',
       save: 'Save',
     },
-    connections: {
-      title: 'Connections',
-      about: 'The model servers and services that write replies.',
-      open: 'Connections…',
-      endpoints: 'Approved addresses…',
-    },
-    writing: {
-      title: 'Writing replies',
-      about: 'Samplers, reply length and presets; how prompts are laid out; World Info, memory books and summaries; who you are in chats; what the model may do.',
-      generation: 'Generation and presets…',
-      promptFormat: 'Prompt format and variables…',
-      worldInfo: 'World Info…',
-      memory: 'Memory books…',
-      summaries: 'Summaries…',
-      personas: 'Personas…',
-      regex: 'Regex scripts…',
-      tools: 'Tools…',
-      presets: 'Presets…',
-    },
     search: {
-      title: 'Search',
       meaning: 'Search by meaning',
       about:
         'Finds messages about something even when they use other words. Turning it on downloads a model of about 130 MB once, then prepares your messages in the background, behind chat replies.',
@@ -157,7 +171,6 @@ export const settings = {
         'Imports and exports SillyTavern chats, presets, World Info, Quick Replies and regex scripts, and can save chats as SillyTavern files. Off hides those controls; your data stays. PNG cards import and export either way.',
     },
     library: {
-      title: 'Character library',
       followLatest: 'New chats follow the newest version of a card',
       followAbout:
         'Off: a chat keeps the card as it was when the chat started, and shows when a newer version is available. Each character can override this in its editor.',
@@ -167,27 +180,14 @@ export const settings = {
       cleanup: 'Clean up chats and characters…',
       cleanupAbout: 'Find empty, tiny and copied chats and characters imported twice, and move them to the trash.',
     },
-    server: {
-      title: 'Server',
-      admin: 'Server administration…',
-      about: 'Accounts, storage, backups, background work and the image archive.',
-    },
-    copy: {
-      title: 'Copy to another server',
-      open: 'Copy characters and chats…',
-      about: 'Take chosen characters and chats to RustyTavern on a phone or another computer, or bring some in from there.',
-    },
     account: {
-      title: 'Account',
       signedIn: 'Signed in as {handle}.',
       signedInAdmin: 'Signed in as {handle} (administrator).',
-      devices: 'Paired devices…',
       logOut: 'Log out',
       about: 'Pair a phone by scanning a QR code, and unpair devices you no longer use. Logging out on a paired device unpairs it.',
     },
   },
   connections: {
-    title: 'Connections',
     intro:
       'The model servers that write replies. Pick a service, or enter the address of a KoboldCpp, Ollama, llama.cpp or OpenAI-compatible server, for example {example}. RustyTavern checks what it is before adding it.',
     service: 'Service',
@@ -239,7 +239,6 @@ export const settings = {
     },
   },
   endpoints: {
-    title: 'Approved addresses',
     intro:
       "RustyTavern only contacts model servers and other addresses you approve here. Addresses on this computer or your local network need an administrator's approval.",
     address: 'Address to approve',
@@ -303,7 +302,6 @@ export const settings = {
     unpairAbout: 'Unpairing signs the device out at its next request. Devices signed in with a password are not listed here.',
   },
   tools: {
-    title: 'Tools',
     intro: 'What a model can do while it writes a reply. The description of each tool that is on goes into the prompt.',
     permission: 'Permission for {name}',
     always: 'Always',
@@ -361,7 +359,6 @@ export const settings = {
     removed: 'The skill {name} is in the trash.',
   },
   generation: {
-    title: 'Generation and presets',
     intro: "Values left empty use the backend's own default. A chat or character can still override a single value.",
     activeTitle: 'Active preset',
     none: 'None (your defaults only)',
@@ -453,7 +450,6 @@ export const settings = {
     },
   },
   presets: {
-    title: 'Presets',
     intro:
       'Import SillyTavern presets, group them into sections and edit them. Each change saves on its own, so another tab editing a different field keeps its change too.',
     pick: 'Preset to edit',
@@ -481,7 +477,7 @@ export const settings = {
     sectionHelp: 'Presets with the same section are listed together in every preset picker.',
     export: 'Export for SillyTavern',
     exportOwn: 'Export',
-    editValues: 'Edit its values on the Generation page',
+    editValues: 'Edit its values in Reply settings',
     fieldsTitle: 'Fields',
     fieldsHelp: 'Empty a number to take it out of the preset. A reply then uses your own setting, or leaves it to the backend.',
     noFields: 'This preset has no plain fields to edit.',
@@ -536,12 +532,11 @@ export const settings = {
       result: 'Answer',
       state: 'State',
       off: '{name} (off)',
-      offAbout: 'Replies leave this call out until the tool is on under Settings, Tools.',
+      offAbout: 'Replies leave this call out until the tool is on under Settings, Tools and skills.',
       notJson: 'This is not a JSON object, so it is not saved. Write it like {example}.',
     },
   },
   personas: {
-    title: 'Personas',
     intro: "Who you are in chats. {macro} becomes the persona's name and its description goes into the prompt.",
     conflict: 'This persona was changed somewhere else. The current version is shown.',
     newPersona: 'New persona',
@@ -559,7 +554,6 @@ export const settings = {
     picture: 'Picture',
   },
   promptFormat: {
-    title: 'Prompt format and variables',
     field: {
       systemPrefix: 'Before the system prompt',
       systemSuffix: 'After the system prompt',
@@ -596,7 +590,7 @@ export const settings = {
     saveTemplate: 'Save template',
     systemPromptTitle: 'System prompt',
     systemPromptAbout:
-      'Use one of your imported SillyTavern system prompts for every chat. A preset, character or chat can still set its own on the Generation page.',
+      'Use one of your imported SillyTavern system prompts for every chat. A preset, character or chat can still set its own in Reply settings.',
     pickSystemPrompt: 'Pick an imported system prompt ({count})',
     systemPromptNow: 'Now: {prompt}',
     timeZoneTitle: 'Time zone',
@@ -613,7 +607,6 @@ export const settings = {
     set: 'Set',
   },
   worldInfo: {
-    title: 'World Info',
     intro:
       'Lorebooks add facts to the prompt when their keywords come up. Books turned on here apply to every chat; characters can also bring their own.',
     discardConfirm: 'Discard the changes to this entry?',
@@ -707,7 +700,6 @@ export const settings = {
     },
   },
   appearance: {
-    title: 'Appearance',
     theme: {
       title: 'Theme',
       about: 'Used wherever you are signed in.',
@@ -752,7 +744,6 @@ export const settings = {
     },
   },
   regex: {
-    title: 'Regex scripts',
     intro:
       'Find and replace rules for what you send, what the model writes, or only the prompt. Global scripts run first, then the character\'s, each list from top to bottom.',
     levels: 'Where the scripts apply',

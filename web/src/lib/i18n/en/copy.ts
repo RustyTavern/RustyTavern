@@ -4,7 +4,6 @@
 import type { Tree } from '../types';
 
 export const copy = {
-  title: 'Copy to another server',
   intro:
     'Copy characters and chats to RustyTavern on a phone or another computer. Cards, images, lorebooks, personas, presets, summaries, tags and your private notes come along. Connections and passwords stay here.',
   send: {
@@ -24,9 +23,9 @@ export const copy = {
     addresses: 'Addresses on this computer',
     badAddress: 'Enter the address of this server, like http://192.168.1.20:8800.',
     localOnly:
-      'RustyTavern is listening on this computer only, so this link works only for another server on this computer. Paired devices explains how to open it to your network.',
-    openDevices: 'Paired devices…',
-    useLink: 'On the other server, open Settings, Copy characters and chats, and paste or type this link.',
+      'RustyTavern is listening on this computer only, so this link works only for another server on this computer. Account and devices explains how to open it to your network.',
+    openDevices: 'Account and devices…',
+    useLink: 'On the other server, open Settings, Copy to another server, and paste or type this link.',
     expires: 'The link works for {minutes} minutes, also more than once. Anyone who has it can take this copy.',
     copyLink: 'Copy link',
     copied: 'Copied',

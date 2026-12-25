@@ -66,7 +66,7 @@
   }
 </script>
 
-<section aria-labelledby="st-title" data-testid="st-extensions">
+<section aria-labelledby="st-title" data-testid="st-extensions" data-setting="extensions.st">
   <h2 id="st-title">{t('extensions.st.title')}</h2>
   <p class="muted">{t('extensions.st.about')}</p>
   {#if admin}
