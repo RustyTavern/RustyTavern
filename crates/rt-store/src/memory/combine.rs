@@ -48,8 +48,13 @@ pub fn to_read(conn: &Connection, user_id: i64, book_id: i64, ids: &[i64]) -> Re
         return invalid("pick at least two memories to combine");
     }
     if let Some(m) = found.iter().find(|m| m.kind != MemoryKind::Memory) {
+        let about = if m.kind.is_item() {
+            "a character"
+        } else {
+            "a topic"
+        };
         return invalid(format!(
-            "\"{}\" is about a topic, not a part of the story; pick other memories to combine",
+            "\"{}\" is about {about}, not a part of the story; pick other memories to combine",
             name(m)
         ));
     }

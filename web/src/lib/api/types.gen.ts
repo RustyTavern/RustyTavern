@@ -1345,7 +1345,7 @@ api_key?: string, command?: string, args?: Array<string>,
  */
 env?: { [key in string]: string | null }, };
 
-export type MemoryKind = "memory" | "topic";
+export type MemoryKind = "memory" | "topic" | "fact" | "relationship";
 
 export type MemoryMode = "always" | "keyword";
 
@@ -1354,6 +1354,8 @@ export type MemoryPlace = "before_card" | "after_card" | "depth";
 export type MemoryRole = "system" | "user" | "assistant";
 
 export type MessageRange = { first: number, last: number, };
+
+export type LearnedFrom = { chat_id: number, message_id: number, };
 
 export type MadeFrom = { id: number, rev: number, 
 /**
@@ -1405,7 +1407,16 @@ ranges: Array<MessageRange>,
 /**
  * The memories it was made from. For a topic, all that were read for it.
  */
-made_from: Array<MadeFrom>, source: SummarySource, 
+made_from: Array<MadeFrom>, 
+/**
+ * Whom a fact or relationship is about: only their replies get it. Null
+ * for other kinds, and once that character is gone for good.
+ */
+character_id: number | null, 
+/**
+ * The message a fact or relationship is from, when there is one.
+ */
+learned_from: LearnedFrom | null, source: SummarySource, 
 /**
  * The connection and prompt that wrote it; null when a person did.
  */
@@ -1436,7 +1447,17 @@ export type UpdateMemoryBook = { op_id: string, base_rev: number, name?: string,
  */
 scope?: string, };
 
-export type CreateMemory = { op_id: string, content: string, title?: string, keywords?: Array<string>, mode?: MemoryMode, enabled?: boolean, order?: number, place?: MemoryPlace, depth?: number, role?: MemoryRole, ranges?: Array<MessageRange>, };
+export type CreateMemory = { op_id: string, content: string, 
+/**
+ * `memory` by default, or `fact` or `relationship`, which take no
+ * keywords, place or ranges.
+ */
+kind?: MemoryKind, 
+/**
+ * Whom a fact or relationship is about. Not needed in the book of a
+ * character.
+ */
+character_id?: number, title?: string, keywords?: Array<string>, mode?: MemoryMode, enabled?: boolean, order?: number, place?: MemoryPlace, depth?: number, role?: MemoryRole, ranges?: Array<MessageRange>, };
 
 export type UpdateMemory = { op_id: string, base_rev: number, 
 /**
@@ -1482,6 +1503,11 @@ sources: Array<MadeFrom>,
  */
 topic: TopicDraft | null, 
 /**
+ * Set when it looks for facts about a character. It has no text to
+ * save then.
+ */
+facts: FactsDraft | null, 
+/**
  * The book it is for; null for the chat's own, made when it is saved
  * if there is none.
  */
@@ -1517,6 +1543,82 @@ left: number,
  * there is nothing to save.
  */
 nothing: boolean, };
+
+export type FactsDraft = { character_id: number, 
+/**
+ * Their name when it was asked.
+ */
+character: string, 
+/**
+ * Empty until the job has ended, and when it found nothing.
+ */
+proposals: Array<FactProposal>, 
+/**
+ * The model's answer could be read. True while it is being written.
+ */
+readable: boolean, };
+
+export type FactAction = "add" | "change" | "remove";
+
+export type FactState = "open" | "accepted" | "dismissed";
+
+export type FactProposal = { 
+/**
+ * Its place in the answer, which names it to accept or dismiss it.
+ */
+index: number, action: FactAction, 
+/**
+ * `fact` or `relationship`.
+ */
+kind: MemoryKind, 
+/**
+ * Whom a relationship is with; empty for a fact.
+ */
+title: string, 
+/**
+ * The new text; empty to remove one.
+ */
+content: string, 
+/**
+ * The stored item it changes or removes, as the model read it.
+ */
+item: FactItem | null, 
+/**
+ * That item is another one by now, so accepting this is a conflict.
+ */
+changed: boolean, 
+/**
+ * The message it was found in, when the model named one.
+ */
+message_id: number | null, state: FactState, };
+
+export type FactItem = { id: number, rev: number, content: string, };
+
+export type FindFacts = { op_id: string, range: MessageRange, 
+/**
+ * Needed in a group.
+ */
+character_id: number | null, };
+
+export type SettleFact = { op_id: string, 
+/**
+ * The proposal's `index`.
+ */
+index: number, };
+
+export type SettledFact = { 
+/**
+ * The item added or changed; null when one was removed or the proposal
+ * was dismissed.
+ */
+memory: Memory | null, 
+/**
+ * How many proposals are still open. With none left the draft is done
+ * with.
+ */
+open: number, };
+
+export type MoveToCharacter = { op_id: string, base_rev: number, };
 
 export type StartMemoryDraft = { op_id: string, range: MessageRange, 
 /**

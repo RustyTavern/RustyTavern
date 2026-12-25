@@ -102,3 +102,29 @@ it('unsaved text comes back with the revision it started from', async () => {
   again.close();
   expect((await open(stored({ rev: 2, content: 'Theirs' }))).restored).toBe(false);
 });
+
+it('writes a new fact without a title, and keeps it apart from a new memory', async () => {
+  const e = new MemoryEdit(null, 40, { kind: 'relationship', character_id: 3 });
+  await e.restore();
+  e.title = 'Rin';
+  e.content = 'owes her';
+  e.keep();
+  e.close();
+  const memory = new MemoryEdit(null, 40);
+  await memory.restore();
+  expect(memory.content).toBe('');
+  const again = new MemoryEdit(null, 40, { kind: 'relationship', character_id: 3 });
+  await again.restore();
+  expect([again.title, again.content]).toEqual(['Rin', 'owes her']);
+  const post = vi.spyOn(http, 'post').mockResolvedValue(stored({ kind: 'relationship', title: 'Rin', content: 'owes her', keywords: [] }) as never);
+  await again.save();
+  expect(post.mock.lastCall![1]).toMatchObject({ kind: 'relationship', character_id: 3, title: 'Rin', content: 'owes her' });
+  expect(post.mock.lastCall![1]).not.toHaveProperty('keywords');
+  // The name typed before the kind was changed is not sent.
+  const fact = new MemoryEdit(null, 41, { kind: 'relationship', character_id: 3 });
+  fact.title = 'Rin';
+  fact.content = 'limps';
+  fact.item = { kind: 'fact', character_id: 3 };
+  await fact.save();
+  expect(post.mock.lastCall![1]).toMatchObject({ kind: 'fact', title: '', content: 'limps' });
+});

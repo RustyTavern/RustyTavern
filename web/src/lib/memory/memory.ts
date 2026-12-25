@@ -68,10 +68,26 @@ export function covered(m: Pick<Memory, 'chat_id' | 'ranges'>, chat: number | nu
   return { kind: 'here', from: from + 1, to, gaps: inside.slice(from, to).includes(false), first: path[from]!, onBranch: messages.onScreen(end.last) };
 }
 
+/** A fact or relationship of one character (MEM-08), which is no part of the story in a book. */
+export function isItem(m: Pick<Memory, 'kind'>): boolean {
+  return m.kind === 'fact' || m.kind === 'relationship';
+}
+
+/** The message an item was learned from, in the shape `covered` takes. */
+export function origin(m: Pick<Memory, 'learned_from'>): Pick<Memory, 'chat_id' | 'ranges'> {
+  const from = m.learned_from;
+  return from ? { chat_id: from.chat_id, ranges: [{ first: from.message_id, last: from.message_id }] } : { chat_id: null, ranges: [] };
+}
+
+/** An item in one line. */
+export function lineOf(m: Pick<Memory, 'title' | 'content'>): string {
+  return m.title ? `${m.title}: ${m.content}` : m.content;
+}
+
 /** What the memories that are always in the prompt here cost. */
 export function alwaysTokens(memories: readonly Memory[], chat: number | null, messages: Messages | null): number {
   const applies = (m: Memory) => {
-    const c = covered(m, chat, messages);
+    const c = covered(isItem(m) ? origin(m) : m, chat, messages);
     return c === null || c.kind === 'other' || (c.kind === 'here' && c.onBranch);
   };
   // Where a combined memory does not apply, the server uses those it turned off instead.
@@ -81,7 +97,7 @@ export function alwaysTokens(memories: readonly Memory[], chat: number | null, m
     .filter((m) => m.enabled)
     .flatMap(used)
     .filter((m) => m.mode === 'always')
-    .reduce((sum, m) => sum + estimateTokens(m.content), 0);
+    .reduce((sum, m) => sum + estimateTokens(isItem(m) ? lineOf(m) : m.content), 0);
 }
 
 /** The memories of the book that `m` was made from, in order. */

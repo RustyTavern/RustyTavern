@@ -91,6 +91,13 @@
 
   /** The messages a memory is about to be made of. */
   let remembering = $state.raw<ReturnType<typeof selection.span>>(null);
+  /** Facts are looked for in them instead. */
+  let findingFacts = $state(false);
+  function remember(facts: boolean) {
+    if (!picked) return;
+    findingFacts = facts;
+    remembering = selection.span(picked, pickable);
+  }
 
   function stopSelect() {
     picked = null;
@@ -560,7 +567,8 @@
       <span class="count" aria-live="polite">{pickedIds.length ? t('chat.select.count', { count: pickedIds.length }) : t('chat.select.none')}</span>
       <span class="spacer"></span>
       <button disabled={!selection.hasGaps(picked, pickable)} title={t('chat.select.rangeHint')} onclick={() => picked && (picked = selection.fillRange(picked, pickable))}>{t('chat.select.range')}</button>
-      <button disabled={pickedIds.length === 0} onclick={() => picked && (remembering = selection.span(picked, pickable))}>{t('memory.make.action')}</button>
+      <button disabled={pickedIds.length === 0} onclick={() => remember(false)}>{t('memory.make.action')}</button>
+      <button disabled={pickedIds.length === 0} onclick={() => remember(true)}>{t('memory.facts.make')}</button>
       <button onclick={stopSelect}>{t('common.action.cancel')}</button>
       <IconButton icon="trash" label={t('chat.select.delete')} danger disabled={pickedIds.length === 0} onclick={() => void deletePicked()} />
     </div>
@@ -655,6 +663,7 @@
       {chat}
       ids={remembering.ids}
       gaps={remembering.gaps}
+      facts={findingFacts}
       onclose={() => (remembering = null)}
       onstarted={() => {
         remembering = null;

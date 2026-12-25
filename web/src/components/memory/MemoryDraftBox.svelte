@@ -2,7 +2,8 @@
 <!-- One memory the model is writing or wrote, about messages (MEM-02), from
      other memories (MEM-07) or about a topic (MEM-06): its text while it comes
      in, then the draft to change, save, write again or discard. An update of a
-     topic is shown with its changes to the entry. -->
+     topic is shown with its changes to the entry. Facts about a character
+     (MEM-08) have a list instead. -->
 <script lang="ts">
   import { untrack } from 'svelte';
   import ExpandBox from '../ui/ExpandBox.svelte';
@@ -14,6 +15,7 @@
   import { bookOptions, DraftEdit, stage } from '../../lib/memory/drafts.svelte';
   import { changes } from '../../lib/memory/diff';
   import { covered, type Messages, nameOf, partsOf } from '../../lib/memory/memory';
+  import FactsReview from './FactsReview.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
 
   interface Props {
@@ -27,6 +29,7 @@
   const at = $derived(stage(draft));
   const range = $derived(draft.range ? covered({ chat_id: chat.id, ranges: [draft.range] }, chat.id, messages) : null);
   const topic = $derived(draft.topic);
+  const facts = $derived(draft.facts);
   const combines = $derived(draft.range === null && !topic);
   /** The stored entry that a topic's draft updates. */
   const entry = $derived(topic?.entry_id != null ? (books.flatMap((b) => b.memories).find((m) => m.id === topic.entry_id) ?? null) : null);
@@ -43,7 +46,7 @@
 
   // The text is there to change once the job has ended.
   $effect(() => {
-    if (at !== 'review') return;
+    if (at !== 'review' || draft.facts) return;
     const e = untrack(() => new DraftEdit(draft));
     edit = e;
     void e.restore();
@@ -91,16 +94,18 @@
     });
 </script>
 
-<section aria-label={t('memory.draft.label')} data-testid="memory-draft">
+<section aria-label={facts ? t('memory.facts.label') : t('memory.draft.label')} data-testid="memory-draft">
   <div class="facts">
-    <b>{at === 'waiting' ? t('memory.draft.waiting') : at === 'writing' ? t('memory.draft.writing') : at === 'review' ? t('memory.draft.review') : t('memory.draft.failed')}</b>
+    <b>{#if facts}{at === 'waiting' ? t('memory.facts.waiting') : at === 'writing' ? t('memory.facts.writing', { name: facts.character }) : at === 'review' ? t('memory.facts.review', { name: facts.character }) : t('memory.facts.failed', { name: facts.character })}{:else}{at === 'waiting' ? t('memory.draft.waiting') : at === 'writing' ? t('memory.draft.writing') : at === 'review' ? t('memory.draft.review') : t('memory.draft.failed')}{/if}</b>
     <span class="muted">
       {#if topic}{topic.entry_id != null ? t('memory.topic.draftUpdate', { name: topic.name }) : t('memory.topic.draftNew', { name: topic.name })} · {t('memory.topic.read', { count: draft.sources.length })}{:else if combines}{sources.length ? t('memory.draft.sources', { names: sources.map((m) => nameOf(m)).join(', ') }) : t('memory.draft.sourcesGone')}{:else if range?.kind === 'gone'}{t('memory.range.gone')}{:else if range?.kind === 'here'}{range.from === range.to ? t('memory.range.one', { from: range.from }) : t('memory.range.many', { from: range.from, to: range.to })}{/if}
     </span>
   </div>
   {#if at === 'waiting' || at === 'writing'}
-    {#if draft.generation.output}<div class="stream">{draft.generation.output}</div>{/if}
+    {#if draft.generation.output && !facts}<div class="stream">{draft.generation.output}</div>{/if}
     <div class="row"><button disabled={busy} onclick={() => void run(() => chat.memories.stop(draft))}>{t('memory.draft.stop')}</button></div>
+  {:else if at === 'review' && facts}
+    <FactsReview {chat} {draft} {facts} {messages} />
   {:else if at === 'review' && topic?.nothing}
     <p>{t('memory.topic.nothing', { count: draft.sources.length, name: topic.name })}</p>
     {#if topic.left}<p>{t('memory.topic.nothingLeft', { count: topic.left })}</p>{/if}

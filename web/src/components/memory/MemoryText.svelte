@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- The title, text and keywords of a memory, new or stored (MEM-01). What
+<!-- The title, text and keywords of a memory, new or stored (MEM-01), or the
+     sentence of a fact or relationship (MEM-08). What
      is typed is kept on this device until it is saved or discarded. -->
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte';
@@ -7,27 +8,36 @@
   import { errText } from '../../lib/app.svelte';
   import type { Memory } from '../../lib/api/types';
   import { t } from '../../lib/i18n/index.svelte';
-  import { MemoryEdit } from '../../lib/memory/edit.svelte';
+  import { MemoryEdit, type NewItem } from '../../lib/memory/edit.svelte';
+  import { isItem } from '../../lib/memory/memory';
 
   interface Props {
     /** Null writes a new memory into `book`. */
     memory: Memory | null;
     book: number;
+    /** Set for a new fact or relationship. */
+    item?: NewItem | null;
     /** Whether there is unsaved text, for what is shown around this. */
     dirty?: boolean;
     onsaved?: () => void;
     /** Closes the form for a new memory. */
     oncancel?: () => void;
   }
-  let { memory, book, dirty = $bindable(false), onsaved, oncancel }: Props = $props();
+  let { memory, book, item = null, dirty = $bindable(false), onsaved, oncancel }: Props = $props();
 
   // The form belongs to one memory: whoever shows it keys it by id.
-  const edit = untrack(() => new MemoryEdit(memory, book));
+  const edit = untrack(() => new MemoryEdit(memory, book, item));
+  const kind = $derived(item?.kind ?? memory?.kind ?? 'memory');
+  const short = $derived(isItem({ kind }));
+  const unnamed = $derived(kind === 'relationship' && !edit.title.trim());
   let error = $state('');
 
   onMount(() => void edit.restore());
   onDestroy(() => edit.close());
   $effect(() => edit.keep());
+  $effect(() => {
+    edit.item = item;
+  });
   $effect(() => {
     dirty = edit.dirty;
   });
@@ -70,22 +80,31 @@
   {:else if edit.restored}
     <p class="muted small">{t('memory.edit.restored')}</p>
   {/if}
-  <label class="field">
-    <span>{t('memory.edit.title')}</span>
-    <input type="text" maxlength="200" bind:value={edit.title} />
-  </label>
-  <div class="field">
-    <span aria-hidden="true">{t('memory.edit.text')}</span>
-    <ExpandBox label={t('memory.edit.text')}>
-      <textarea rows="6" aria-label={t('memory.edit.text')} bind:value={edit.content}></textarea>
-    </ExpandBox>
-  </div>
-  <label class="field">
-    <span>{t('memory.edit.keywords')}</span>
-    <textarea rows="2" bind:value={edit.keywords}></textarea>
-  </label>
+  {#if kind !== 'fact'}
+    <label class="field">
+      <span>{short ? t('memory.facts.with') : t('memory.edit.title')}</span>
+      <input type="text" maxlength="200" bind:value={edit.title} />
+    </label>
+  {/if}
+  {#if short}
+    <label class="field">
+      <span>{t('memory.facts.text')}</span>
+      <textarea rows="2" maxlength="500" bind:value={edit.content}></textarea>
+    </label>
+  {:else}
+    <div class="field">
+      <span aria-hidden="true">{t('memory.edit.text')}</span>
+      <ExpandBox label={t('memory.edit.text')}>
+        <textarea rows="6" aria-label={t('memory.edit.text')} bind:value={edit.content}></textarea>
+      </ExpandBox>
+    </div>
+    <label class="field">
+      <span>{t('memory.edit.keywords')}</span>
+      <textarea rows="2" bind:value={edit.keywords}></textarea>
+    </label>
+  {/if}
   <div class="row">
-    <button class="primary" disabled={edit.busy || edit.theirs !== null || !edit.content.trim() || !(edit.dirty || memory?.stale)} onclick={() => save()}>{t('memory.edit.save')}</button>
+    <button class="primary" disabled={edit.busy || edit.theirs !== null || !edit.content.trim() || unnamed || !(edit.dirty || memory?.stale)} onclick={() => save()}>{t('memory.edit.save')}</button>
     {#if oncancel}
       <button disabled={edit.busy} onclick={cancel}>{t('memory.edit.cancelNew')}</button>
     {:else}

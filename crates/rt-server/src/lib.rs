@@ -41,6 +41,7 @@ pub mod mcp;
 pub mod media;
 pub mod memory;
 pub mod memory_drafts;
+pub mod memory_facts;
 pub mod net;
 pub mod openapi;
 pub mod review;
@@ -286,6 +287,7 @@ pub fn router(state: AppState) -> Router {
         .merge(summary::routes())
         .merge(memory::routes())
         .merge(memory_drafts::routes())
+        .merge(memory_facts::routes())
         .merge(tags::routes())
         .merge(themes::routes())
         .merge(tokens::routes())

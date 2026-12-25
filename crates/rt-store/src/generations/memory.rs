@@ -2,18 +2,20 @@
 
 //! Memory jobs: text jobs about a range of messages (MEM-02), or about
 //! memories to combine into one (MEM-07), or an entry about a topic
-//! (MEM-06). The model's answer stays on the job as written until the user saves a memory
-//! made from it or discards it. Several can wait at once.
+//! (MEM-06), or what a range of messages says about a character (MEM-08).
+//! The model's answer stays on the job as written until the user saves a
+//! memory made from it or discards it. Several can wait at once.
 
 use std::collections::HashSet;
 
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
-use super::{COLUMNS, GenKind, GenView, OWNER_MEMORY, get, mark_used, row};
+use super::{COLUMNS, GenKind, GenView, OWNER_MEMORY, emit, get, load, mark_used, row};
 use crate::conversation as conv;
 use crate::error::{Result, StoreError};
-use crate::memory::entries::MadeFrom;
+use crate::memory::entries::{MadeFrom, MemoryKind};
 use crate::memory::{Range, Told};
 
 /// What a memory job read.
@@ -33,6 +35,51 @@ pub enum About {
         ranges: Vec<Range>,
     },
     Topic(Topic),
+    Facts(Facts),
+}
+
+/// Facts and relationships of one character to find in a range of messages.
+/// Its answer is a list of proposals, and each is accepted or dismissed on
+/// its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Facts {
+    /// The character. Not `character_id`, which names a card review.
+    pub facts_of: i64,
+    /// The character's name when it was asked.
+    pub name: String,
+    pub scene: Range,
+    /// The messages the model read, in the order of their numbers.
+    pub numbered: Vec<ReadMessage>,
+    /// The items it may propose to change or remove, likewise.
+    pub items: Vec<ReadItem>,
+    /// Proposals the user accepted, by their place in the answer.
+    #[serde(default)]
+    pub accepted: Vec<usize>,
+    #[serde(default)]
+    pub dismissed: Vec<usize>,
+}
+
+impl Facts {
+    pub fn settled(&self, proposal: usize) -> bool {
+        self.accepted.contains(&proposal) || self.dismissed.contains(&proposal)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadMessage {
+    pub id: i64,
+    /// `item::message_hash` of it.
+    pub hash: String,
+}
+
+/// A stored item as the model read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadItem {
+    pub id: i64,
+    pub rev: i64,
+    pub kind: MemoryKind,
+    pub title: String,
+    pub content: String,
 }
 
 /// An entry about a topic to write or to bring up to date.
@@ -62,7 +109,8 @@ pub struct MemoryJob {
     #[serde(flatten)]
     pub about: About,
     /// `Scene::fingerprint` or `combine::fingerprint` of what it read, or
-    /// `topic::fingerprint` of the entry to update.
+    /// `topic::fingerprint` of the entry to update. Empty for facts, which
+    /// keep a hash for each message.
     pub read: String,
     /// The book the memory is for; `None` for the chat's own.
     pub book_id: Option<i64>,
@@ -155,6 +203,17 @@ pub fn open_memory_job(conn: &Connection, user_id: i64, id: i64) -> Result<(GenV
     }
     let s = state(&g)?;
     Ok((g, s))
+}
+
+/// Saves what the user did with the proposals of a job.
+pub fn save_facts(conn: &Connection, id: i64, s: &MemoryJob) -> Result<GenView> {
+    conn.execute(
+        "UPDATE generations SET detail = ?2, rev = rev + 1 WHERE id = ?1",
+        params![id, json!(s).to_string()],
+    )?;
+    let g = load(conn, id)?;
+    emit(conn, &g, json!({ "op": "reviewed" }))?;
+    Ok(g)
 }
 
 /// The draft a new job for the same scene stands in for. A failed job is

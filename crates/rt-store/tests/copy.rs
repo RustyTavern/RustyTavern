@@ -1084,6 +1084,7 @@ async fn a_topic_stays_one_and_knows_what_it_read() {
             let told = |first, last| memory::Told {
                 chat_id: chat,
                 range: Range { first, last },
+                source: false,
             };
             let new = NewMemory {
                 title: "The ferry".into(),
@@ -1133,6 +1134,78 @@ async fn a_topic_stays_one_and_knows_what_it_read() {
     json.as_object_mut().unwrap().remove("kind");
     old.memory_books[0].memories[0] = serde_json::from_value(json).unwrap();
     assert_eq!(old.memory_books, books);
+}
+
+#[tokio::test]
+async fn an_item_goes_along_with_its_character_and_messages() {
+    let a = world().await;
+    let b = Server::new().await;
+    let (chat, mira) = (a.chat, a.mira);
+    let last = a
+        .server
+        .w(move |c, u| {
+            let last = say(c, u, chat, "I cannot swim.", None);
+            let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+            let new = NewMemory {
+                kind: memories::MemoryKind::Fact,
+                content: "cannot swim".into(),
+                character_id: Some(mira),
+                tells_of: vec![memory::Told {
+                    chat_id: chat,
+                    range: Range { first: last, last },
+                    source: true,
+                }],
+                ..NewMemory::default()
+            };
+            memory::item::create(c, u, book, new)?;
+            c.execute(
+                "UPDATE messages SET status = 'streaming' WHERE id = ?1",
+                params![last],
+            )?;
+            Ok(last)
+        })
+        .await;
+    let items = |r: &Records| {
+        let all = r.memory_books.iter().flat_map(|b| &b.memories);
+        all.filter(|m| m.kind.is_item())
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let sent = a.server.send(a.one_chat()).await;
+    assert!(items(&sent.1).is_empty(), "it waits for its message");
+    b.receive(sent).await.unwrap();
+    a.server
+        .w(move |c, _| {
+            c.execute(
+                "UPDATE messages SET status = 'complete' WHERE id = ?1",
+                params![last],
+            )?;
+            Ok(())
+        })
+        .await;
+    let sent = a.server.send(a.one_chat()).await;
+    let item = items(&sent.1).remove(0);
+    let who = sent
+        .1
+        .characters
+        .iter()
+        .find(|c| Some(c.meta.id) == item.character);
+    let who = who.unwrap().meta.uid.clone();
+    b.receive(sent).await.unwrap();
+    let (id, who) = (b.by_uid(item.meta.uid).await, b.by_uid(who).await);
+    b.w(move |c, u| {
+        let m = memories::memory(c, u, id)?;
+        assert_eq!(m.character_id, Some(who));
+        let from = m.learned_from.unwrap();
+        let text: String = c.query_row(
+            "SELECT content FROM message_parts WHERE message_id = ?1",
+            [from.message_id],
+            |r| r.get(0),
+        )?;
+        assert_eq!(text, "I cannot swim.");
+        Ok(())
+    })
+    .await;
 }
 
 #[tokio::test]

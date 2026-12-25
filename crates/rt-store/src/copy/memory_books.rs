@@ -10,7 +10,7 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use super::apply::{Apply, damaged};
-use super::{Chat, MEMORY, MEMORY_BOOK, MESSAGE, Meta, Records, Scope};
+use super::{CHARACTER, Chat, MEMORY, MEMORY_BOOK, MESSAGE, Meta, Records, Scope};
 use crate::books::{name_ok, priority_ok};
 use crate::error::{Result, StoreError};
 use crate::memory::entries::{self, MadeFrom, MemoryKind, Mode, Place, Voice};
@@ -41,6 +41,9 @@ pub struct BookMemory {
     pub depth: i64,
     pub role: Voice,
     pub stale: bool,
+    /// Whom an item is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character: Option<i64>,
     pub updated_at: i64,
     pub now: BookMemoryText,
     pub versions: Vec<BookMemoryVersion>,
@@ -133,18 +136,28 @@ pub(super) fn gather(
             if !covers(m.chat_id, &m.ranges) {
                 continue;
             }
+            // An item without the messages it was learned from would count
+            // on every branch.
+            if m.kind.is_item()
+                && !m
+                    .tells_of
+                    .iter()
+                    .all(|t| covers(Some(t.chat_id), &[t.range]))
+            {
+                continue;
+            }
             let text = |mut t: BookMemoryText| {
                 if !t.chat.is_some_and(|c| copied.contains_key(&c)) || !covers(t.chat, &t.ranges) {
                     t.chat = None;
                     t.ranges.clear();
                 }
                 let mut told = Vec::with_capacity(t.tells_of.len());
-                for Told { chat_id, range } in t.tells_of {
-                    let Some(have) = copied.get(&chat_id) else {
+                for old in t.tells_of {
+                    let Some(have) = copied.get(&old.chat_id) else {
                         continue;
                     };
-                    let part = copied_part(conn, range, |id| have.contains(&id).then_some(id))?;
-                    told.extend(part.map(|range| Told { chat_id, range }));
+                    let part = copied_part(conn, old.range, |id| have.contains(&id).then_some(id))?;
+                    told.extend(part.map(|range| Told { range, ..old }));
                 }
                 t.tells_of = told;
                 Ok::<_, StoreError>(t)
@@ -166,6 +179,7 @@ pub(super) fn gather(
                 depth: m.depth,
                 role: m.role,
                 stale: m.stale,
+                character: m.character_id,
                 updated_at: m.updated_at,
                 now: text(BookMemoryText {
                     title: m.title,
@@ -314,7 +328,8 @@ impl Apply<'_> {
         {
             return Err(damaged());
         }
-        let now = self.checked_text(&m.now)?;
+        let character = self.known(CHARACTER, m.character);
+        let now = self.checked_text(&m.now, character)?;
         self.conn.execute(
             "INSERT INTO memory_entries (user_id, book_id, chat_id, kind, title, content, keywords,
                 first_message_id, last_message_id, ranges, content_hash, source, prompt, mode,
@@ -351,7 +366,7 @@ impl Apply<'_> {
         )?;
         let id = self.note(MEMORY, m.meta.id, &m.meta.uid, m.meta.rev)?;
         for v in &m.versions {
-            let t = self.checked_text(&v.text)?;
+            let t = self.checked_text(&v.text, character)?;
             self.conn.execute(
                 "INSERT INTO memory_entry_versions (entry_id, rev, chat_id, title, content,
                     keywords, first_message_id, last_message_id, ranges, content_hash, source,
@@ -378,7 +393,7 @@ impl Apply<'_> {
         Ok(id)
     }
 
-    fn checked_text(&self, t: &BookMemoryText) -> Result<Checked> {
+    fn checked_text(&self, t: &BookMemoryText, character: Option<i64>) -> Result<Checked> {
         checked(entries::text_ok(&t.title, &t.content))?;
         let keywords = checked(entries::clean_keywords(&t.keywords))?;
         let (chat, ranges) = self.covers(t.chat, &t.ranges)?;
@@ -386,7 +401,11 @@ impl Apply<'_> {
         for t in &t.tells_of {
             let (chat, ranges) = self.covers(Some(t.chat_id), &[t.range])?;
             if let Some(chat_id) = chat {
-                told.extend(ranges.iter().map(|&range| Told { chat_id, range }));
+                told.extend(ranges.iter().map(|&range| Told {
+                    chat_id,
+                    range,
+                    ..*t
+                }));
             }
         }
         Ok(Checked {
@@ -394,7 +413,7 @@ impl Apply<'_> {
             ends: entries::range_columns(&ranges)?,
             keywords: crate::memory::to_json(&keywords)?,
             hash: crate::memory::hash(&t.content),
-            extra: entries::extra_column(&told)?,
+            extra: entries::extra_column(&told, character)?,
         })
     }
 

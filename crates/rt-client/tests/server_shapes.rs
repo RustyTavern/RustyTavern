@@ -582,7 +582,7 @@ fn summary_parses() {
 fn memory_books_parse() {
     use rt_store::memory::books::{FullBook, MemoryBook};
     use rt_store::memory::entries::{
-        MadeFrom, Memory, MemoryKind, MemoryVersion, Mode, Place, Voice,
+        LearnedFrom, MadeFrom, Memory, MemoryKind, MemoryVersion, Mode, Place, Voice,
     };
     use rt_store::memory::{Range, Source};
     let range = Range { first: 3, last: 9 };
@@ -620,6 +620,11 @@ fn memory_books_parse() {
             ranges: vec![range],
             made_from: vec![made],
             tells_of: Vec::new(),
+            character_id: Some(8),
+            learned_from: Some(LearnedFrom {
+                chat_id: 5,
+                message_id: 9,
+            }),
             source: Source::Generated,
             connection_id: Some(6),
             prompt: Some("Sum up.".into()),
@@ -632,6 +637,8 @@ fn memory_books_parse() {
     let c: api::FullMemoryBook = round_trip(&full);
     assert_eq!(c.book.scope, "chat:5");
     assert_eq!(c.memories[0].place, api::MemoryPlace::Depth);
+    assert_eq!(c.memories[0].character_id, Some(8));
+    assert_eq!(c.memories[0].learned_from.unwrap().message_id, 9);
     let c: api::MemoryVersion = round_trip(&MemoryVersion {
         rev: 1,
         title: String::new(),
@@ -647,7 +654,12 @@ fn memory_books_parse() {
         created_at: 10,
     });
     assert_eq!(c.source, api::SummarySource::Manual);
-    for kind in [MemoryKind::Memory, MemoryKind::Topic] {
+    for kind in [
+        MemoryKind::Memory,
+        MemoryKind::Topic,
+        MemoryKind::Fact,
+        MemoryKind::Relationship,
+    ] {
         let _: api::MemoryKind = round_trip(&kind);
     }
     for mode in [Mode::Always, Mode::Keyword] {

@@ -35,6 +35,12 @@
   const total = $derived((books ?? []).reduce((sum, b) => sum + alwaysTokens(b.memories, chat.id, messages), 0));
   const names = $derived((books ?? []).map((b) => ({ id: b.book.id, name: b.book.name })));
 
+  /** Whom a fact in this book can be about. */
+  function people(scope: string): { id: number; name: string }[] {
+    const all = chat.activeMembers.map((m) => ({ id: m.character_id, name: m.name }));
+    return scope.startsWith('character:') ? all.filter((p) => scope === `character:${p.id}`) : all;
+  }
+
   // Answers can arrive in another order than they were asked for.
   let booksAsked = 0;
   let newest: Promise<void> = Promise.resolve();
@@ -78,7 +84,7 @@
   }
 
   // The message numbers matter only once a memory covers some of this chat.
-  const covers = $derived(chat.memories.list.length > 0 || (books ?? []).some((b) => b.memories.some((m) => m.chat_id === chat.id)));
+  const covers = $derived(chat.memories.list.length > 0 || (books ?? []).some((b) => b.memories.some((m) => m.chat_id === chat.id || m.learned_from?.chat_id === chat.id)));
   $effect(() => {
     void chat.rev;
     void chat.head;
@@ -165,7 +171,7 @@
         </div>
       {/if}
       {#each books as b (b.book.id)}
-        <MemoryBookBox full={b} chat={chat.id} {messages} books={names} {places} onreload={load} onleave={onclose} oncombine={(ids) => ask(() => chat.memories.combine(b.book.id, ids))} ontopic={(topic, keywords) => ask(() => chat.memories.startTopic(b.book.id, topic, keywords))} onupdate={update} {updating} />
+        <MemoryBookBox full={b} chat={chat.id} {messages} books={names} people={people(b.book.scope)} {places} onreload={load} onleave={onclose} oncombine={(ids) => ask(() => chat.memories.combine(b.book.id, ids))} ontopic={(topic, keywords) => ask(() => chat.memories.startTopic(b.book.id, topic, keywords))} onupdate={update} {updating} />
       {/each}
       <form
         onsubmit={(e) => {

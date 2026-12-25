@@ -164,7 +164,13 @@ pub fn together(read: &[MadeFrom], more: &[MadeFrom]) -> Vec<MadeFrom> {
 /// from `memories`.
 pub fn tells_of(before: &[Told], memories: &[Memory]) -> Vec<Told> {
     let read = memories.iter().flat_map(|m| {
-        let told = |chat_id| m.ranges.iter().map(move |&range| Told { chat_id, range });
+        let told = |chat_id| {
+            m.ranges.iter().map(move |&range| Told {
+                chat_id,
+                range,
+                source: false,
+            })
+        };
         m.chat_id.into_iter().flat_map(told)
     });
     joined(before, read)

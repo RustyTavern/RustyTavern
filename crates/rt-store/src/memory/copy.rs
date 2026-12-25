@@ -60,6 +60,10 @@ pub(crate) fn copy_books(
             } else {
                 (m.chat_id, m.ranges.clone())
             };
+            // An item of a branch that was not copied did not happen here.
+            if m.kind.is_item() && !item_copied(conn, &m, from_chat, map)? {
+                continue;
+            }
             let mut told = Vec::with_capacity(m.tells_of.len());
             for t in &m.tells_of {
                 if t.chat_id != from_chat {
@@ -67,7 +71,11 @@ pub(crate) fn copy_books(
                 } else if let Some(range) = copied_part(conn, t.range, |id| map.get(&id).copied())?
                 {
                     let chat_id = to_chat;
-                    told.push(Told { chat_id, range });
+                    told.push(Told {
+                        chat_id,
+                        range,
+                        ..*t
+                    });
                 }
             }
             m.tells_of = told;
@@ -143,6 +151,7 @@ fn store(
         role: m.role,
         ranges,
         tells_of: m.tells_of,
+        character_id: m.character_id,
         source: m.source,
         connection_id: m.connection_id,
         prompt: m.prompt,
@@ -162,6 +171,44 @@ fn store(
             now,
         },
     )
+}
+
+/// Whether every message that an item was learned from is part of the copy.
+/// A deleted one is when it is above a copied message: there it still
+/// happened, though the copy does not hold it. One deleted from the end does
+/// not, and the item would count on every branch without it.
+fn item_copied(
+    conn: &Connection,
+    m: &Memory,
+    from_chat: i64,
+    map: &HashMap<i64, i64>,
+) -> Result<bool> {
+    let mut below = conn.prepare_cached(
+        "WITH RECURSIVE down(id) AS (
+             SELECT id FROM messages WHERE id = ?1 AND deleted_at IS NOT NULL
+             UNION ALL
+             SELECT m.id FROM messages m JOIN down ON m.parent_id = down.id
+         )
+         SELECT id FROM down",
+    )?;
+    for t in m.tells_of.iter().filter(|t| t.chat_id == from_chat) {
+        let id = t.range.last;
+        if map.contains_key(&id) {
+            continue;
+        }
+        let mut happened = false;
+        let mut rows = below.query(params![id])?;
+        while let Some(r) = rows.next()? {
+            if map.contains_key(&r.get(0)?) {
+                happened = true;
+                break;
+            }
+        }
+        if !happened {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The ranges with the copies' ids, or `None` when a live message in them

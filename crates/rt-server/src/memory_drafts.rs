@@ -12,7 +12,9 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use rt_core::{scene_memory, topic_memory};
-use rt_engine::scene::{Ask, Combine, TopicAsk, queue_combine, queue_job, queue_topic};
+use rt_engine::scene::{
+    Ask, Combine, FactsAsk, TopicAsk, queue_combine, queue_facts, queue_job, queue_topic,
+};
 use rt_store::StoreError;
 use rt_store::generations::{self as gens, About, GenView, MemoryJob, Topic};
 use rt_store::memory::entries::{self, MadeFrom, Memory, Mode, NewMemory};
@@ -26,6 +28,7 @@ use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::chats::{op, queue_op};
 use crate::error::ApiResult;
+use crate::memory_facts::{self, FactsDraft};
 
 /// This area's routes, for signed-in users.
 pub fn routes() -> axum::Router<AppState> {
@@ -75,6 +78,9 @@ pub struct MemoryDraft {
     pub sources: Vec<MadeFrom>,
     /// Set when it is about a topic.
     pub topic: Option<TopicDraft>,
+    /// Set when the job looks for facts about a character. There is no text
+    /// to save then; each proposal is accepted or dismissed.
+    pub facts: Option<FactsDraft>,
     /// The book it is for; null for the chat's own, made when it is saved
     /// if there is none.
     pub book_id: Option<i64>,
@@ -111,7 +117,27 @@ fn topic_text(g: &GenView, s: &MemoryJob) -> Option<String> {
     }
 }
 
-fn view(generation: GenView, s: MemoryJob) -> MemoryDraft {
+fn view(c: &Connection, generation: GenView, s: MemoryJob) -> rt_store::Result<MemoryDraft> {
+    if let About::Facts(f) = &s.about {
+        return Ok(MemoryDraft {
+            range: Some(f.scene),
+            messages: f.numbered.len(),
+            sources: Vec::new(),
+            topic: None,
+            facts: Some(memory_facts::view(c, &generation, f)?),
+            book_id: None,
+            title: String::new(),
+            content: String::new(),
+            keywords: Vec::new(),
+            cut: s.cut,
+            generation,
+        });
+    }
+    Ok(written(generation, s))
+}
+
+/// A draft with a text.
+fn written(generation: GenView, s: MemoryJob) -> MemoryDraft {
     if let About::Topic(t) = &s.about {
         let ended = !generation.is_active();
         let text = topic_text(&generation, &s);
@@ -125,6 +151,7 @@ fn view(generation: GenView, s: MemoryJob) -> MemoryDraft {
                 left: t.left,
                 nothing: ended && text.is_none(),
             }),
+            facts: None,
             book_id: s.book_id,
             title: t.topic.clone(),
             content: text.filter(|_| ended).unwrap_or_default(),
@@ -142,6 +169,7 @@ fn view(generation: GenView, s: MemoryJob) -> MemoryDraft {
         About::Scene { range, messages } => (Some(range), messages, Vec::new()),
         About::Combine { sources, .. } => (None, 0, sources),
         About::Topic(t) => (None, 0, t.sources),
+        About::Facts(f) => (Some(f.scene), f.numbered.len(), Vec::new()),
     };
     MemoryDraft {
         generation,
@@ -149,6 +177,7 @@ fn view(generation: GenView, s: MemoryJob) -> MemoryDraft {
         messages,
         sources,
         topic: None,
+        facts: None,
         book_id: s.book_id,
         title: text.title,
         content: text.content,
@@ -176,9 +205,14 @@ pub async fn list(
 ) -> ApiResult<Json<Vec<MemoryDraft>>> {
     let jobs = state
         .store
-        .read(move |c| gens::memory_jobs(c, user.id, chat_id))
+        .read(move |c| {
+            gens::memory_jobs(c, user.id, chat_id)?
+                .into_iter()
+                .map(|(g, s)| view(c, g, s))
+                .collect::<rt_store::Result<Vec<_>>>()
+        })
         .await?;
-    Ok(Json(jobs.into_iter().map(|(g, s)| view(g, s)).collect()))
+    Ok(Json(jobs))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -566,6 +600,11 @@ pub async fn save(
         };
         let range = match (s.about, s.book_id) {
             (About::Scene { range, .. }, _) => range,
+            (About::Facts(_), _) => {
+                return Err(StoreError::Invalid(
+                    "accept or dismiss each fact on its own; this draft has no text to save".into(),
+                ));
+            }
             (About::Topic(t), book) => {
                 let read = topic::together(&topic::together(&t.known, &t.skipped), &t.sources);
                 let tells_of = topic::still_there(tx, uid, &t.tells_of, g.created_at)?;
@@ -730,6 +769,7 @@ pub async fn rewrite(
         let chat_id = old.chat()?;
         let range = match (&s.about, s.book_id) {
             (About::Scene { range, .. }, _) => *range,
+            (About::Facts(f), _) => f.scene,
             (About::Topic(t), _) => {
                 let g = again(tx, uid, (&old, &s), t, t.skipped.clone())?;
                 let rev = g.rev;
@@ -764,6 +804,16 @@ pub async fn rewrite(
                     .into(),
             )
         })?;
+        if let About::Facts(f) = &s.about {
+            let ask = FactsAsk {
+                range,
+                character_id: Some(f.facts_of),
+                replaces: gens::memory_job_to_replace(tx, &old, &s)?,
+            };
+            let g = queue_facts(tx, uid, chat_id, ask)?;
+            let rev = g.rev;
+            return Ok((g, Some(rev)));
+        }
         let ask = Ask {
             range,
             // One that was deleted or moved meanwhile is picked again on saving.

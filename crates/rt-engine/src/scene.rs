@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Memories the model writes, of a scene (MEM-02), from several others
-//! (MEM-07) or about a topic (MEM-06): queuing the text job that writes one. What
-//! it sends is read when it is queued, so the draft says which messages it
-//! was made from even if they change while it waits.
+//! (MEM-07) or about a topic (MEM-06), and the facts it finds about a
+//! character (MEM-08): queuing the text job for one. What it sends is read
+//! when it is queued, so the draft says which messages it was made from even
+//! if they change while it waits.
 
 use rt_core::scene_memory::{COMBINE_FORM, DEFAULT_COMBINE_PROMPT, DEFAULT_PROMPT, FORM};
-use rt_core::topic_memory;
+use rt_core::{facts, topic_memory};
 use rt_gen::Kind;
 use rt_prompt::{Format, Input, Message, Reply, Role};
-use rt_store::generations::{self as gens, About, GenView, HistoryTurn, MemoryJob, Topic};
+use rt_store::generations::{
+    self as gens, About, Facts, GenView, HistoryTurn, MemoryJob, ReadItem, ReadMessage, Topic,
+};
 use rt_store::memory::entries::{MadeFrom, Memory};
-use rt_store::memory::{Range, books, combine, scene, topic};
+use rt_store::memory::{Range, books, combine, item, scene, topic};
 use rt_store::rusqlite::Connection;
 use rt_store::{StoreError, connections, personas, settings};
 use serde_json::{Map, Value, json};
@@ -211,7 +214,9 @@ pub fn queue_topic(
     let text = Text {
         lines: found.iter().map(|m| named(&titled(m))).collect(),
         earlier: Vec::new(),
-        entry: entry.as_ref().map(|m| named(m.content.trim())),
+        entry: entry
+            .as_ref()
+            .map(|m| format!("{}\n\n{}", topic_memory::ENTRY, named(m.content.trim()))),
         ask: w.ask(topic_memory::FORM),
     };
     let (messages, count) = w.fit_some(tx, &text)?.map_err(|t| t.of_topic(update))?;
@@ -238,6 +243,107 @@ pub fn queue_topic(
         cut: false,
     };
     w.queue(tx, messages, label, job).map(Some)
+}
+
+/// Messages to look for facts about a character in (MEM-08).
+pub struct FactsAsk {
+    pub range: Range,
+    /// `None` for the only character of the chat.
+    pub character_id: Option<i64>,
+    /// See [`MemoryJob::replaces`].
+    pub replaces: Option<i64>,
+}
+
+/// Queues the job that looks for facts and relationships of one character.
+/// It reads the messages that character knows of, and what is noted about
+/// them. Only items of the chat itself are open to change: one that holds
+/// in every chat with the character is not changed by what happens in this
+/// one.
+pub fn queue_facts(
+    tx: &Connection,
+    uid: i64,
+    chat_id: i64,
+    ask: FactsAsk,
+) -> rt_store::Result<GenView> {
+    let members = rt_store::books::chat_scopes(tx, uid, chat_id)?.characters;
+    let character = match (ask.character_id, &members[..]) {
+        (Some(c), _) => c,
+        (None, [only]) => *only,
+        _ => {
+            return Err(StoreError::Invalid(
+                "pick the character to find facts about".into(),
+            ));
+        }
+    };
+    let mut found = scene::scene_to_read(tx, uid, chat_id, ask.range)?.messages;
+    found.retain(|m| !m.text.trim().is_empty());
+    let name = item::witnessed(tx, chat_id, character, &mut found)?;
+    if found.is_empty() {
+        return Err(StoreError::Invalid(format!(
+            "{name} was not there for any of these messages; pick others"
+        )));
+    }
+    let mut w = Writer::load(tx, uid, chat_id, None, facts::PROMPT)?;
+    let lines = found
+        .iter()
+        .enumerate()
+        .map(|(i, m)| format!("[{}] {}", i + 1, line(m, &w.char_name, &w.user_name)))
+        .collect();
+    // From here on it is about this one, not the first member.
+    w.char_name = name;
+    let (own, fixed): (Vec<_>, Vec<_>) = item::known(tx, uid, chat_id, character)?
+        .into_iter()
+        .partition(|k| k.of_chat);
+    let written = |list: &[item::Known]| -> Vec<String> {
+        list.iter()
+            .map(|k| facts::line(&k.memory.title, &k.memory.content))
+            .collect()
+    };
+    let text = Text {
+        lines,
+        earlier: Vec::new(),
+        entry: facts::noted(&written(&own), &written(&fixed))
+            .map(|t| rt_core::names::fill(&t, &w.char_name, &w.user_name).into_owned()),
+        ask: w.ask(&facts::form(own.len())),
+    };
+    let messages = w.fit(tx, &text)?.map_err(|t| t.of_messages())?;
+    let count = found.len();
+    let label = format!(
+        "Finding facts in {count} {}",
+        if count == 1 { "message" } else { "messages" }
+    );
+    let job = MemoryJob {
+        about: About::Facts(Facts {
+            facts_of: character,
+            name: w.char_name.clone(),
+            scene: ask.range,
+            numbered: found
+                .iter()
+                .map(|m| ReadMessage {
+                    id: m.id,
+                    hash: item::message_hash(m),
+                })
+                .collect(),
+            items: own
+                .into_iter()
+                .map(|k| ReadItem {
+                    id: k.memory.id,
+                    rev: k.memory.rev,
+                    kind: k.memory.kind,
+                    title: k.memory.title,
+                    content: k.memory.content,
+                })
+                .collect(),
+            accepted: Vec::new(),
+            dismissed: Vec::new(),
+        }),
+        read: String::new(),
+        book_id: None,
+        prompt: w.prompt.clone(),
+        replaces: ask.replaces,
+        cut: false,
+    };
+    w.queue(tx, messages, label, job)
 }
 
 /// The revisions that a job reads.
@@ -298,8 +404,8 @@ impl Writer {
 
     /// The prompt, and the form to answer in.
     fn ask(&self, form: &str) -> String {
-        let prompt = rt_core::names::fill(&self.prompt, &self.char_name, &self.user_name);
-        format!("{}\n\n{form}", prompt.trim())
+        let fill = |text| rt_core::names::fill(text, &self.char_name, &self.user_name);
+        format!("{}\n\n{}", fill(&self.prompt).trim(), fill(form))
     }
 
     fn fit(&self, tx: &Connection, text: &Text) -> rt_store::Result<Result<Vec<Message>, TooLong>> {
@@ -371,7 +477,8 @@ struct Text {
     /// The scene's messages or the memories to read, oldest first.
     lines: Vec<String>,
     earlier: Vec<String>,
-    /// The entry to bring up to date with the lines.
+    /// What is stored and the lines may change, with what to say before it:
+    /// the entry of a topic, or the items of a character.
     entry: Option<String>,
     ask: String,
 }
@@ -394,10 +501,7 @@ impl Text {
             ));
         }
         if let Some(entry) = &self.entry {
-            out.push(message(
-                Role::User,
-                format!("{}\n\n{entry}", topic_memory::ENTRY),
-            ));
+            out.push(message(Role::User, entry.clone()));
         }
         out.push(message(Role::User, self.lines[..lines].join("\n\n")));
         out.push(message(Role::User, self.ask.clone()));
