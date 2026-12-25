@@ -8,7 +8,7 @@ Checks that only make sense on a real library (2,000+ cards, years of chats) are
 
 `scripts/setup` does everything in this section on Linux and is safe to rerun (`--warm` also compiles the workspace so the first check is incremental). By hand:
 
-You need Rust stable (`rust-toolchain.toml`), Node.js 24 (`.nvmrc`) and, on Linux, the desktop window libraries:
+You need Rust (rustup installs the version in `rust-toolchain.toml` by itself), Node.js 24 (`.nvmrc`) and, on Linux, the desktop window libraries:
 
 ```
 sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
@@ -26,6 +26,12 @@ npm --prefix web run build
 ## Update a checkout
 
 `scripts/update [branch]` fetches, checks out `main` (or the branch you pass), fast-forwards it to origin, then runs `npm ci`, the web build and `cargo build -p rt-server --release`. It stops before changing anything if tracked files are dirty, the branch is missing on origin, or the branch has local commits. `--server-only` skips the desktop window and its GUI libraries. On Windows use `scripts\update.cmd` from cmd or `scripts\update.ps1` from PowerShell (`-ServerOnly` instead of `--server-only`); Git Bash can run the bash script. All three behave the same. The binary lands in `target/release/`.
+
+## Raising Rust
+
+`rust-toolchain.toml` names one exact version for development, CI, releases and the Servo window program. The `Dockerfile` names the same one, and `scripts/workflows.test.mjs` fails when they differ. Raise both together, in a pull request that does nothing else, and fix new lints there. The `rust:X.Y.Z-alpine` image can come out a few days after the Rust release; wait for it.
+
+`toolchain-age.yml` runs every Monday and fails when the pin is more than two releases behind.
 
 ## Checks before a PR
 

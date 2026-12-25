@@ -3,7 +3,7 @@
 // What this project's own part of a release must keep doing. The shared part is
 // tested in https://github.com/AbyssinianSystems/release-workflows.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 /** The jobs of a workflow as text, by name. */
@@ -16,6 +16,17 @@ const needs = (job) => (job.match(/^    needs: \[?([^\]\n]*)\]?$/m)?.[1] ?? "").
 const all = jobs("semantic-release.yml");
 /** The jobs that change something people see, after the approval inside `finish`. */
 const after = ["image", "dockerhub"];
+
+test("CI, releases and the image use the one Rust version in rust-toolchain.toml", () => {
+  const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  const pinned = read("rust-toolchain.toml").match(/^channel = "(\d+\.\d+\.\d+)"$/m)?.[1];
+  assert.ok(pinned, "rust-toolchain.toml has to name an exact version");
+  assert.deepEqual([...read("Dockerfile").matchAll(/^FROM rust:(\S+)/gm)].map((m) => m[1]), [`${pinned}-alpine`]);
+  // Any of these would choose a version of its own.
+  for (const name of readdirSync(new URL("../.github/workflows/", import.meta.url))) {
+    assert.doesNotMatch(read(`.github/workflows/${name}`), /rust-toolchain@|rustup (default|override|update)|RUSTUP_TOOLCHAIN|cargo \+/, name);
+  }
+});
 
 test("the approval waits for every job before it", () => {
   const before = Object.keys(all).filter((name) => name !== "finish" && !after.includes(name));
