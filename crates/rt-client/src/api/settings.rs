@@ -33,6 +33,42 @@ pub struct Resolved {
     pub rev: i64,
 }
 
+/// A value and the scope that sets it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SettingSet {
+    #[ts(type = "unknown")]
+    pub value: Value,
+    pub from: Scope,
+}
+
+/// What applies to one setting around the scope a page edits.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SettingAround {
+    /// What is used when that scope sets nothing.
+    pub wider: Option<SettingSet>,
+    /// What is used instead of anything that scope sets.
+    pub closer: Option<SettingSet>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PresetInUse {
+    pub id: i64,
+    pub name: String,
+    /// Its prompt entries replace the system prompt and the prompt order.
+    pub has_order: bool,
+}
+
+/// `GET /api/settings/in-use?scope=...`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SettingsInUse {
+    pub connection: Option<super::connections::NamedRef>,
+    pub preset: Option<PresetInUse>,
+    /// The context size when no setting gives one.
+    pub context_length: Option<u64>,
+    /// By setting. One that nothing around the scope sets is not here.
+    pub values: std::collections::BTreeMap<String, SettingAround>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct SettingChange {
     pub scope: Scope,
@@ -243,5 +279,5 @@ pub struct AllowCardRegex {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; Entry, ScopeView, Resolved, SettingChange, SetSettings, SetResult, SettingEvent, QuickReply, ImportQuickReplies, QuickRepliesImported, RegexScript, RegexSkipped, RegexTest, RegexTestResult, ImportRegex, RegexImported, CardRegexScript, CardRegexScripts, AllowCardRegex]
+    crate::typescript::decls![cfg; Entry, ScopeView, Resolved, SettingSet, SettingAround, PresetInUse, SettingsInUse, SettingChange, SetSettings, SetResult, SettingEvent, QuickReply, ImportQuickReplies, QuickRepliesImported, RegexScript, RegexSkipped, RegexTest, RegexTestResult, ImportRegex, RegexImported, CardRegexScript, CardRegexScripts, AllowCardRegex]
 }

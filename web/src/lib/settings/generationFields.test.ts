@@ -5,14 +5,43 @@ import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
 import { en } from '../i18n/en';
 import { lookup } from '../i18n/format';
-import { BUILT_IN, FINISH_BUDGET, HELP_KEYS, SAMPLERS } from './generationFields';
+import { BUILT_IN, FIELDS, FINISH_BUDGET, SAMPLERS, SECTIONS, SYSTEM_PROMPT, typedNumber, unsetting, valueSet } from './generationFields';
 
-test('every field on the generation page has a help entry', () => {
-  for (const k of HELP_KEYS) {
-    const v = lookup(en, k);
-    expect(typeof v === 'string' && v.length > 20, `${k} needs help text`).toBe(true);
+test('every reply setting has a help entry and is on the page once', () => {
+  for (const f of [...FIELDS, SYSTEM_PROMPT]) {
+    const v = lookup(en, f.help);
+    expect(typeof v === 'string' && v.length > 20, `${f.key} needs help text`).toBe(true);
   }
-  expect(HELP_KEYS.length).toBe(SAMPLERS.length + 7);
+  expect(new Set(FIELDS.map((f) => f.key)).size).toBe(FIELDS.length);
+  expect(FIELDS.filter((f) => f.key.startsWith('sampler.')).map((f) => f.key).sort()).toEqual(SAMPLERS.map((s) => `sampler.${s.key}`).sort());
+  // The common ones have a line of help on the page.
+  for (const f of SECTIONS.filter((s) => !s.fold).flatMap((s) => s.fields)) expect(f.short, f.key).toBeTruthy();
+});
+
+test('a sampler in the older object counts until it is reset', () => {
+  const entries = {
+    samplers: { value: { temperature: 0.7, min_p: 0.05 }, rev: 2 },
+    'sampler.min_p': { value: 0.1, rev: 1 },
+    max_tokens: { value: 250, rev: 1 },
+  };
+  expect(valueSet(entries, 'sampler.temperature')).toBe(0.7);
+  expect(valueSet(entries, 'sampler.min_p')).toBe(0.1);
+  expect(valueSet(entries, 'sampler.top_p')).toBeNull();
+  expect(valueSet(entries, 'max_tokens')).toBe(250);
+  expect(unsetting(entries, 'max_tokens')).toEqual({ max_tokens: null });
+  expect(unsetting(entries, 'sampler.top_p')).toEqual({ 'sampler.top_p': null });
+  expect(unsetting(entries, 'sampler.min_p')).toEqual({ 'sampler.min_p': null, samplers: { temperature: 0.7 } });
+  expect(unsetting({ samplers: { value: { temperature: 0.7 }, rev: 1 } }, 'sampler.temperature')).toEqual({ 'sampler.temperature': null, samplers: null });
+});
+
+test('a typed number is held to what the setting takes', () => {
+  const f = (key: string) => FIELDS.find((x) => x.key === key)!;
+  expect(typedNumber(f('max_tokens'), '')).toBeNull();
+  expect(typedNumber(f('max_tokens'), '0')).toBe(1);
+  expect(typedNumber(f('max_tokens'), '120.7')).toBe(120);
+  expect(typedNumber(f('finish_sentences_tokens'), '500')).toBe(100);
+  expect(typedNumber(f('sampler.temperature'), '0.85')).toBe(0.85);
+  expect(typedNumber(f('sampler.seed'), '-1')).toBe(-1);
 });
 
 test('shown built-in values match the server', () => {

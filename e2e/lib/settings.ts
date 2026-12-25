@@ -3,6 +3,7 @@
 // the index.
 
 import { expect, type Locator, type Page } from '@playwright/test';
+import { choose } from './select.ts';
 
 export const settingsIndex = (page: Page): Locator => page.getByRole('navigation', { name: 'Settings pages' });
 
@@ -27,4 +28,23 @@ export async function openFold(page: Page, name: string): Promise<Locator> {
   if ((await fold.getAttribute('open')) === null) await fold.locator('summary').click();
   await expect(fold).toHaveAttribute('open');
   return fold;
+}
+
+/** Picks on Reply settings or Prompt whose settings to change, by its name in the list. */
+export async function changeFor(page: Page, place: string): Promise<void> {
+  const box = page.getByRole('combobox', { name: 'Change these for' }).filter({ visible: true });
+  await choose(box, place);
+  await expect(box).toContainText(place);
+}
+
+/** Opens a preset from the list on the Presets page. */
+export async function openPreset(page: Page, name: string): Promise<void> {
+  const presets = settingsPage(page, 'Presets');
+  const all = presets.getByRole('button', { name: 'All presets' });
+  const row = presets.getByRole('listitem').getByRole('button', { name, exact: true });
+  await expect(all.or(row).first()).toBeVisible();
+  if (await all.isVisible()) await all.click();
+  await row.click();
+  // The kind follows the name; the index has a group called "Story" too.
+  await expect(presets.getByRole('heading', { name: new RegExp(`^${name} .`) })).toBeVisible();
 }

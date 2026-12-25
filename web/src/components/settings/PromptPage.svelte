@@ -1,19 +1,27 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Instruct formats (PRM-02), custom templates and macro variables
-     (PRM-03). Formats are picked by name; "auto" follows the model. Custom
-     templates live in the `instruct_templates` setting, one key, saved
-     whole with its revision. -->
+<!-- What the model reads before it writes: the system prompt and the order of
+     the prompt's parts (PRM-18) for the picked place, then for all chats the
+     instruct formats (PRM-02), custom templates and macro variables (PRM-03).
+     Formats are picked by name; "auto" follows the model. Custom templates
+     live in the `instruct_templates` setting, one key, saved whole with its
+     revision. -->
 <script lang="ts">
   import Select from '../ui/Select.svelte';
+  import SettingRow from '../ui/SettingRow.svelte';
   import ExpandBox from '../ui/ExpandBox.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
+  import PickedPlace from './PickedPlace.svelte';
+  import PickedRow from './PickedRow.svelte';
+  import PromptOrder from './PromptOrder.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http, qs } from '../../lib/api/http';
   import { ScopeSettings } from '../../lib/settings/scope.svelte';
   import { BACKEND_NAMES, isChatKind } from '../../lib/api/backends';
-  import type { Connection } from '../../lib/api/types';
   import { around, t } from '../../lib/i18n/index.svelte';
+  import { SYSTEM_PROMPT } from '../../lib/settings/generationFields';
+  import { Picked } from '../../lib/settings/picked.svelte';
+  import { wanted } from '../../lib/settings/wanted.svelte';
 
   interface Format {
     name: string;
@@ -41,6 +49,7 @@
   const STORY_FIELDS = ['{{description}}', '{{personality}}', '{{scenario}}', '{{persona}}', '{{char}}'].join(', ');
 
   const user = new ScopeSettings('user');
+  const picked = new Picked();
   let builtIn = $state<Format[]>([]);
   // Imported SillyTavern templates and system prompts (#273). Picking one
   // copies it into your templates, so later edits there do not change it.
@@ -74,23 +83,22 @@
   }
 
   // Chat services take messages, so no instruct format applies to them.
-  let connections = $state<Connection[]>([]);
-  const replyConn = $derived(connections.find((c) => c.id === app.userSettings['connection']?.value));
+  const replyConn = $derived(picked.connections.find((c) => c.id === app.userSettings['connection']?.value));
   const chatConn = $derived(replyConn && isChatKind(replyConn.kind) ? replyConn : null);
 
-  const loadConnections = () => void http.get<Connection[]>('/api/connections').then((l) => (connections = l)).catch(() => undefined);
-  // Pages stay open in tabs: follow connection changes made elsewhere.
-  $effect(() =>
-    app.onAnyEvent((e) => {
-      if (e.kind === 'connection') loadConnections();
-    }),
-  );
+  // Another page asked for a place. This page may have been open already.
+  $effect(() => {
+    const place = wanted.prompt;
+    if (place === null) return;
+    wanted.prompt = null;
+    void untrack(() => picked.pick(place));
+  });
 
   onMount(() => {
-    loadConnections();
     user.load();
     loadFormats();
-    return user.follow();
+    const stops = [picked.start(), user.follow()];
+    return () => stops.forEach((stop) => stop());
   });
 
   /** A name for an adopted template that does not clash with a built-in
@@ -118,11 +126,9 @@
     await user.set('instruct_format', value === 'auto' ? null : value);
   }
 
-  const systemPrompt = $derived(user.get<string>('system_prompt', ''));
-
   async function pickSystemPrompt(id: string) {
     const p = systemPrompts.find((x) => String(x.preset_id) === id);
-    if (p && (await user.set('system_prompt', p.content))) app.toast(t('settings.promptFormat.systemPromptSet', { name: p.name }));
+    if (p && (await picked.settings.set('system_prompt', p.content))) app.toast(t('settings.promptFormat.systemPromptSet', { name: p.name }));
   }
 
   function startNew(from?: Format) {
@@ -187,6 +193,36 @@
 
 <div class="pf">
   <h1>{t('settings.index.page.prompt')}</h1>
+  <p class="muted">{t('settings.promptFormat.intro')}</p>
+
+  <div class="placed">
+    <PickedPlace {picked} setting="prompt.place" />
+    {#if !picked.ready}
+      <p class="muted">{t('common.state.loading')}</p>
+    {:else}
+      {#key picked.settings}
+        {#if picked.preset?.has_order}
+          <p class="entries" data-setting="system_prompt system_prompt.import">{t('settings.promptFormat.entriesInstead', { name: picked.preset.name })}</p>
+        {:else}
+          <PickedRow {picked} field={SYSTEM_PROMPT} />
+          {#if systemPrompts.length}
+            <SettingRow setting="system_prompt.import" name={t('settings.promptFormat.importedPrompt')} help={t('settings.promptFormat.importedPromptAbout')} named>
+              {#snippet field({ describedby })}
+                <Select
+                  value=""
+                  label={t('settings.promptFormat.importedPrompt')}
+                  {describedby}
+                  options={[{ value: '', label: t('settings.promptFormat.pickSystemPrompt', { count: systemPrompts.length }), disabled: true }, ...systemPrompts.map((p) => ({ value: String(p.preset_id), label: p.name }))]}
+                  onchange={pickSystemPrompt}
+                />
+              {/snippet}
+            </SettingRow>
+          {/if}
+        {/if}
+        <PromptOrder editing={picked.place} presets={picked.presets} connections={picked.connections} onedit={(place) => void picked.pick(place)} />
+      {/key}
+    {/if}
+  </div>
 
   <section data-setting="instruct_format">
     <h2>{t('settings.promptFormat.instructTitle')}</h2>
@@ -257,20 +293,6 @@
     {/if}
   </section>
 
-  {#if systemPrompts.length}
-    <section data-setting="system_prompt.import">
-      <h2>{t('settings.promptFormat.systemPromptTitle')}</h2>
-      <p class="muted">{t('settings.promptFormat.systemPromptAbout')}</p>
-      <Select
-        value=""
-        label={t('settings.promptFormat.pickSystemPrompt', { count: systemPrompts.length })}
-        options={[{ value: '', label: t('settings.promptFormat.pickSystemPrompt', { count: systemPrompts.length }), disabled: true }, ...systemPrompts.map((p) => ({ value: String(p.preset_id), label: p.name }))]}
-        onchange={pickSystemPrompt}
-      />
-      {#if systemPrompt}<p class="muted current">{t('settings.promptFormat.systemPromptNow', { prompt: systemPrompt.length > 160 ? systemPrompt.slice(0, 160) + '...' : systemPrompt })}</p>{/if}
-    </section>
-  {/if}
-
   <section data-setting="utc_offset_minutes">
     <h2>{t('settings.promptFormat.timeZoneTitle')}</h2>
     <p class="muted">{t('settings.promptFormat.timeZoneAbout', { time: '{{time}}', date: '{{date}}', weekday: '{{weekday}}', offset: fmtOffset(browserOffset()) })}</p>
@@ -302,7 +324,7 @@
 
 <style>
   .note { border-left: 3px solid var(--accent); padding: 4px 8px; background: var(--bg-2); border-radius: var(--radius-xs); }
-  .pf { padding: 16px; max-width: 760px; display: grid; gap: 18px; padding-bottom: calc(16px + var(--kb)); }
+  .pf { padding: 16px; max-width: 760px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; padding-bottom: calc(16px + var(--kb)); }
   h1 { margin: 0; font-size: var(--text-4xl); }
   h2 { margin: 0 0 6px; font-size: var(--text-base); }
   p { margin: 0; }
@@ -319,5 +341,7 @@
   textarea { width: 100%; font-family: var(--mono); font-size: var(--code-box-size); }
   small { font-size: var(--text-xs); }
   .danger { color: var(--danger); }
-  .current { overflow-wrap: anywhere; white-space: pre-wrap; }
+  .placed { min-width: 0; padding: 0 16px 14px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); }
+  .placed :global(.setting + .setting), .entries { border-top: 1px solid var(--border); }
+  .entries { padding: 12px 0; }
 </style>

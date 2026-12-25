@@ -151,7 +151,7 @@
 </script>
 
 <div class="order" data-setting="prompt_parts_order" data-testid="prompt-order">
-  <h3>{t('settings.promptOrder.title')} <InfoPopover name={t('settings.promptOrder.title')} text={t('settings.promptOrder.help')} /></h3>
+  <h2>{t('settings.promptOrder.title')} <InfoPopover name={t('settings.promptOrder.title')} text={t('settings.promptOrder.help')} /></h2>
   {#if !loaded}
     <p class="muted">{t('common.state.loading')}</p>
   {:else if active?.has_order}
@@ -202,12 +202,12 @@
 
 <style>
   .order { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 12px; }
-  h3 { margin: 0; font-size: var(--text-lg); }
+  h2 { margin: 0; font-size: var(--text-base); }
   p { margin: 0; }
   .small { font-size: var(--text-sm); }
   .row, .note { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
-  li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; background: var(--panel); border-radius: var(--radius-md); padding: 2px 6px; position: relative; }
+  li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; background: var(--panel-2); border-radius: var(--radius-md); padding: 2px 6px; position: relative; }
   li.off .name span { opacity: 0.55; text-decoration: line-through; }
   li.dropBefore::before, li.dropAfter::after { content: ''; position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); }
   li.dropBefore::before { top: -3px; }

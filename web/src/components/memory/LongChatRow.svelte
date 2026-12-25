@@ -9,6 +9,7 @@
   import type { Connection } from '../../lib/api/types';
   import type { ChatState } from '../../lib/chat/chat.svelte';
   import { t } from '../../lib/i18n/index.svelte';
+  import { SaveTurn } from '../../lib/settings/saveTurn';
   import { isChanged, ROWS, toStore, typedCount, type CountKey, type LongChatKey, type LongChats } from '../../lib/settings/longChats';
 
   let { setting, now, connections, chat }: { setting: LongChatKey; now: LongChats; connections: Connection[]; chat?: ChatState } = $props();
@@ -27,8 +28,7 @@
   const entry = () => (chat ? chat.settings : app.userSettings)[setting];
   const revision = () => entry()?.rev ?? 0;
 
-  /** Saves from the revision `base`. The revision it is at now, or null when it was not saved. */
-  async function send(raw: unknown, base: number): Promise<number | null> {
+  const turn = new SaveTurn(revision, async (raw, base) => {
     if (!chat) return (await app.setUserSetting(setting, raw, base)) ? revision() : null;
     try {
       await chat.setSetting(setting, raw, base);
@@ -37,30 +37,8 @@
       app.toast(errText(e), 'error');
       return null;
     }
-  }
-
-  let last: Promise<number | null> = Promise.resolve(null);
-  let waiting = 0;
-
-  /**
-   * One save at a time: a click on Reset first saves what was typed, and then
-   * starts from that save. When that one failed, it starts from what the
-   * person saw, so a change made elsewhere is still a conflict.
-   */
-  async function store(raw: unknown): Promise<void> {
-    const seen = revision();
-    const before = waiting ? last : null;
-    waiting++;
-    last = (async () => {
-      const mine = await before;
-      return send(raw, mine ?? seen);
-    })();
-    try {
-      await last;
-    } finally {
-      waiting--;
-    }
-  }
+  });
+  const store = (raw: unknown) => turn.save(raw);
 
   const save = (v: LongChats[LongChatKey]) => store(toStore(setting, v, !!chat));
 
