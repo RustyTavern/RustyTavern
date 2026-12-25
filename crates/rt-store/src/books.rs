@@ -575,6 +575,9 @@ pub struct PresetView {
     /// RustyTavern's own layout for the preset (`layout/<name>` keys), kept
     /// out of `data` so exports stay SillyTavern's format.
     pub layout: Value,
+    /// The settings an imported file's numbers stand for
+    /// ([`rt_core::preset_values`]). A setting stored for the preset wins.
+    pub values: Map<String, Value>,
 }
 
 pub fn list_presets(conn: &Connection, user_id: i64) -> Result<Vec<PresetView>> {
@@ -586,13 +589,16 @@ pub fn list_presets(conn: &Connection, user_id: i64) -> Result<Vec<PresetView>> 
     let rows = st.query_map(params![user_id], |r| {
         let data: String = r.get(4)?;
         let layout: String = r.get(6)?;
+        let kind: String = r.get(1)?;
+        let data = serde_json::from_str(&data).unwrap_or(Value::Null);
         Ok(PresetView {
             id: r.get(0)?,
-            kind: r.get(1)?,
+            values: rt_core::preset_values::of(&kind, &data),
+            kind,
             name: r.get(2)?,
             rev: r.get(3)?,
             section: r.get(5)?,
-            data: serde_json::from_str(&data).unwrap_or(Value::Null),
+            data,
             layout: serde_json::from_str(&layout).unwrap_or_else(|_| json!({})),
         })
     })?;
@@ -916,46 +922,4 @@ pub fn import_own_preset(
         }
     }
     preset(conn, user_id, made.id)
-}
-
-/// SillyTavern text-completion preset fields and the settings they become
-/// (one `sampler.<name>` key per sampler).
-/// Unknown fields are ignored; the source document is kept with the preset.
-pub fn from_st_textgen(data: &Value) -> Map<String, Value> {
-    const SAMPLERS: &[(&str, &str)] = &[
-        ("temp", "temperature"),
-        ("top_p", "top_p"),
-        ("top_k", "top_k"),
-        ("min_p", "min_p"),
-        ("top_a", "top_a"),
-        ("typical_p", "typical_p"),
-        ("tfs", "tfs"),
-        ("rep_pen", "rep_pen"),
-        ("rep_pen_range", "rep_pen_range"),
-        ("rep_pen_slope", "rep_pen_slope"),
-        ("presence_pen", "presence_penalty"),
-        ("freq_pen", "frequency_penalty"),
-        ("mirostat_mode", "mirostat"),
-        ("mirostat_tau", "mirostat_tau"),
-        ("mirostat_eta", "mirostat_eta"),
-        ("dry_multiplier", "dry_multiplier"),
-        ("dry_base", "dry_base"),
-        ("dry_allowed_length", "dry_allowed_length"),
-        ("xtc_threshold", "xtc_threshold"),
-        ("xtc_probability", "xtc_probability"),
-        ("seed", "seed"),
-    ];
-    let mut out = Map::new();
-    for (from, to) in SAMPLERS {
-        if let Some(v) = data.get(*from).filter(|v| v.is_number()) {
-            out.insert(format!("sampler.{to}"), v.clone());
-        }
-    }
-    if let Some(v) = data.get("genamt").filter(|v| v.is_u64()) {
-        out.insert("max_tokens".into(), v.clone());
-    }
-    if let Some(v) = data.get("max_length").filter(|v| v.is_u64()) {
-        out.insert("context_length".into(), v.clone());
-    }
-    out
 }

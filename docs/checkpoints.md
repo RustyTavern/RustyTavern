@@ -147,7 +147,7 @@ Settings, Tools: set Roll dice to **Ask first**. In a chat, write "Roll 2d6 for 
 - [ ] DeepSeek with thinking: a second message after a reply that used a tool gets an answer, not an error about `reasoning_content`.
 - [ ] Gemini 3: the reply goes on after the tool call, without an error about a thought signature.
 - [ ] Settings, Presets: give your active preset a "State as a tool result" and a "Call every reply starts with" entry. A reply on Gemini 3 and on Claude uses both, without an error.
-- [ ] Pick one of your own SillyTavern chat completion presets for a chat (connection button, Preset). The prompt inspector lists its entries in their order, and replies on a hosted model follow them.
+- [ ] Pick one of your own SillyTavern chat completion presets for a chat (connection button, Preset). The prompt inspector lists its entries in their order, and replies on a hosted model follow them. No error about temperature or another value from the preset.
 - [ ] Leave a question open, restart RustyTavern, then press **Allow**: the reply goes on.
 
 ## MCP servers and skills (0.3)

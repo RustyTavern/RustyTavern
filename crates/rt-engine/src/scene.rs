@@ -581,7 +581,7 @@ impl Room {
     ) -> rt_store::Result<Room> {
         let (id, request) = snapshot(tx, uid, Some(chat_id), connection, None, &Map::new())?;
         let c = connections::get(tx, uid, id)?;
-        let context = crate::summary::context_length(&request, &c.caps) as usize;
+        let context = crate::prompt::context_length(&request, &c.caps) as usize;
         let model = setting(&request, "model")
             .or_else(|| c.caps.get("model"))
             .and_then(Value::as_str);

@@ -300,6 +300,36 @@ pub(crate) fn map_samplers(
     out
 }
 
+/// What each sampler is when it is off.
+const OFF: &[(&str, f64)] = &[
+    ("top_p", 1.0),
+    ("top_k", 0.0),
+    ("min_p", 0.0),
+    ("top_a", 0.0),
+    ("typical_p", 1.0),
+    ("tfs", 1.0),
+    ("rep_pen", 1.0),
+    ("presence_penalty", 0.0),
+    ("frequency_penalty", 0.0),
+];
+
+/// `input` without the samplers that are off, only for services known to
+/// treat a sampler left out as off. Some of them refuse the number that says
+/// so. Any other server can have defaults of its own and needs the number.
+pub(crate) fn without_off(input: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = without_random_seed(input);
+    out.retain(|k, v| !OFF.contains(&(k.as_str(), v.as_f64().unwrap_or(f64::NAN))));
+    out
+}
+
+/// `input` without a seed below 0. That means a random one, which is what a
+/// chat API does when no seed is sent; the number itself can be an error.
+pub(crate) fn without_random_seed(input: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = input.clone();
+    out.retain(|k, v| k != "seed" || v.as_f64().is_none_or(|n| n >= 0.0));
+    out
+}
+
 /// A text completion request, in backend-neutral terms.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TextRequest {

@@ -228,12 +228,20 @@ fn settings(target: &Target, req: &TextRequest) -> Map<String, Value> {
     if let Some(s) = target.service {
         return s.settings(req);
     }
-    let names = if is_openai(target) {
-        OPENAI_NAMES
+    let model = req.model.as_deref().unwrap_or_default();
+    let mut out = if target.api.host_str() == Some("api.anthropic.com") {
+        map_samplers(
+            &crate::anthropic::samplers(model, &req.samplers),
+            ANTHROPIC_NAMES,
+        )
     } else {
-        NAMES
+        let names = if is_openai(target) {
+            openai_names(model)
+        } else {
+            NAMES
+        };
+        map_samplers(&crate::without_random_seed(&req.samplers), names)
     };
-    let mut out = map_samplers(&req.samplers, names);
     if !req.stop.is_empty() {
         // OpenAI accepts at most four stop sequences.
         out.insert(
@@ -295,6 +303,46 @@ const OPENAI_NAMES: &[(&str, &str)] = &[
     ("frequency_penalty", "frequency_penalty"),
     ("seed", "seed"),
 ];
+
+/// What GPT-5.2 and GPT-5.4 take while they do not think.
+const NOT_THINKING_NAMES: &[(&str, &str)] = &[
+    ("temperature", "temperature"),
+    ("top_p", "top_p"),
+    ("seed", "seed"),
+];
+
+/// What is left for OpenAI's thinking models.
+const THINKING_NAMES: &[(&str, &str)] = &[("seed", "seed")];
+
+/// What Anthropic reads on its chat completions address.
+const ANTHROPIC_NAMES: &[(&str, &str)] = &[("temperature", "temperature"), ("top_p", "top_p")];
+
+/// The samplers an OpenAI model takes. Models that think answer
+/// `temperature`, `top_p` and the penalties with a 400, so a name this does
+/// not know gets none of them, and the reply still works. `ft:` starts the
+/// name of a tuned model.
+fn openai_names(model: &str) -> &'static [(&'static str, &'static str)] {
+    let model = model.to_lowercase();
+    let name = model.strip_prefix("ft:").unwrap_or(&model);
+    // These think only when asked to, which RustyTavern does not do. Only
+    // the plain names and their dates: `-pro` and others always think.
+    let dated = |rest: &str| rest.is_empty() || rest.starts_with("-20");
+    if ["gpt-5.2", "gpt-5.4"]
+        .iter()
+        .any(|m| name.strip_prefix(m).is_some_and(dated))
+    {
+        return NOT_THINKING_NAMES;
+    }
+    let old = ["gpt-3.5", "gpt-4", "chatgpt-4o", "babbage", "davinci"]
+        .iter()
+        .any(|f| name.starts_with(f));
+    // The search models refuse them too.
+    if old && !name.contains("-search") {
+        OPENAI_NAMES
+    } else {
+        THINKING_NAMES
+    }
+}
 
 /// The messages, with images as `image_url` parts holding a data URL.
 fn chat_messages(req: &TextRequest) -> Vec<Value> {
@@ -464,6 +512,105 @@ mod tests {
         assert!(body.get("dry_base").is_none());
         assert_eq!(body["stop"].as_array().unwrap().len(), 4);
         assert_eq!(body["model"], "m");
+    }
+
+    fn sent(url: &str, model: &str, samplers: Value) -> Value {
+        let req = TextRequest {
+            model: Some(model.into()),
+            samplers: samplers.as_object().unwrap().clone(),
+            ..TextRequest::default()
+        };
+        chat_body(&t(url), &req)
+    }
+
+    #[test]
+    fn openai_models_that_think_get_no_samplers() {
+        let all = json!({"temperature": 0.9, "top_p": 0.95, "presence_penalty": 0.1,
+            "frequency_penalty": 0.2, "seed": 7});
+        let has = |model: &str| {
+            let body = sent("https://api.openai.com/v1", model, all.clone());
+            assert_eq!(body["seed"], 7, "{model}");
+            let keys = [
+                "temperature",
+                "top_p",
+                "presence_penalty",
+                "frequency_penalty",
+            ];
+            let n = keys.iter().filter(|k| body.get(**k).is_some()).count();
+            assert!(n == 0 || n == keys.len(), "{body}");
+            n > 0
+        };
+        for m in [
+            "gpt-4o",
+            "gpt-4.1-mini",
+            "GPT-4-turbo",
+            "gpt-3.5-turbo",
+            "chatgpt-4o-latest",
+            "ft:gpt-4.1-2025-04-14:me::abc",
+        ] {
+            assert!(has(m), "{m}");
+        }
+        for m in [
+            "gpt-5",
+            "gpt-5-mini",
+            "gpt-5.1",
+            "gpt-5.2-pro",
+            "gpt-5.4-pro-2026-03-05",
+            "gpt-5.5",
+            "gpt-6-sol",
+            "o3",
+            "o4-mini",
+            "ft:o4-mini-2025-04-16:me::abc",
+            "gpt-4o-search-preview",
+            "new-model",
+        ] {
+            assert!(!has(m), "{m}");
+        }
+        // These do not think unless asked, and refuse only the penalties.
+        for m in ["gpt-5.2", "gpt-5.4", "GPT-5.4-2026-03-05"] {
+            let body = sent("https://api.openai.com/v1", m, all.clone());
+            assert_eq!(
+                (&body["temperature"], &body["top_p"]),
+                (&json!(0.9), &json!(0.95)),
+                "{m}"
+            );
+            assert!(body.get("presence_penalty").is_none(), "{m}");
+            assert!(body.get("frequency_penalty").is_none(), "{m}");
+        }
+    }
+
+    #[test]
+    fn a_server_nobody_knows_is_told_what_is_off() {
+        let off = json!({"top_k": 0, "top_p": 1, "min_p": 0, "rep_pen": 1, "seed": -1});
+        for url in ["http://127.0.0.1:1234/v1", "https://openrouter.ai/api/v1"] {
+            let chat = sent(url, "gpt-5", off.clone());
+            let text = request_body(
+                &t(url),
+                &TextRequest {
+                    samplers: off.as_object().unwrap().clone(),
+                    ..TextRequest::default()
+                },
+            );
+            for body in [chat, text] {
+                assert_eq!(
+                    (&body["top_k"], &body["top_p"], &body["min_p"]),
+                    (&json!(0), &json!(1), &json!(0))
+                );
+                assert_eq!(body["repetition_penalty"], 1);
+                assert_eq!(body.get("seed"), None, "left out is random");
+            }
+        }
+    }
+
+    #[test]
+    fn claude_on_its_chat_completions_address_follows_the_model() {
+        let hot = json!({"temperature": 1.2, "top_p": 0.9, "top_k": 40});
+        let url = "https://api.anthropic.com/v1";
+        let new = sent(url, "claude-opus-4-8", hot.clone());
+        assert!(new.get("temperature").is_none() && new.get("top_p").is_none());
+        let old = sent(url, "claude-opus-4-6", hot);
+        assert_eq!(old["temperature"], 1.0);
+        assert!(old.get("top_p").is_none() && old.get("top_k").is_none());
     }
 
     #[test]

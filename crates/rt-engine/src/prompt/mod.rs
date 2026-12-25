@@ -35,7 +35,7 @@ pub use job::{Job, SummaryRange};
 pub use memory::{MemoryLeftOut, MemoryLeftOutWhy};
 pub use options::format_from;
 use options::keep_newest;
-pub use options::{DEFAULT_CONTEXT, setting};
+pub use options::{context_length, setting};
 pub use preset_prompts::PRESET_PROMPTS;
 pub(crate) use preset_tools::from_preset;
 pub use preset_tools::{FirstCall, PRESET_TOOLS};
