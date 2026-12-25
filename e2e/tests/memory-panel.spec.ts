@@ -3,7 +3,8 @@
 // The Memories panel of a chat and the memory books page (#843): make a
 // book, add, edit, switch, reorder, move, delete and restore memories, a
 // conflict with another tab, going to the covered messages, and what the
-// last prompt had no room for. Runs on desktop and phone.
+// last prompt had no room for, and where a memory is placed (#874). Runs on
+// desktop and phone.
 
 import { expect, test, type Page } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
@@ -333,4 +334,57 @@ test('the panel fits the screen width with a memory open', { tag: '@phone' }, as
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
+test('a memory is placed before the card, after it or at a depth', { tag: '@phone' }, async ({ page }) => {
+  const chat = await openChat(page, 'place');
+  const book = (await makeBook(chat, 'Scenes')).id;
+  await makeMemory(book, { title: 'Dawn', content: 'The bridge burned at dawn.' });
+  const stored = async () => (await books(chat))[0].memories[0];
+  await openPanel(page);
+  await row(page, 'Dawn').getByRole('button', { name: 'Dawn', exact: true }).click();
+  const place = row(page, 'Dawn').getByRole('combobox', { name: 'Placement' });
+  const depth = row(page, 'Dawn').getByRole('spinbutton', { name: 'Depth (messages from the end)' });
+  const role = row(page, 'Dawn').getByRole('combobox', { name: 'Said by' });
+  await expect(place).toContainText('After the card');
+  await expect(depth).toHaveCount(0);
+  await expect(role).toHaveCount(0);
+
+  await choose(place, 'Before the card');
+  await expect.poll(async () => (await stored()).place).toBe('before_card');
+
+  // Typed text is not the placement, so changing one keeps the other.
+  const text = row(page, 'Dawn').getByRole('textbox', { name: 'Memory text' });
+  await text.fill('Typed and not saved.');
+  await choose(place, 'In the chat, at a depth');
+  await expect(depth).toHaveValue('4');
+  await depth.fill('1');
+  await depth.press('Enter');
+  await expect.poll(async () => (await stored()).depth).toBe(1);
+  await choose(role, 'Character');
+  await expect.poll(stored).toMatchObject({ place: 'depth', depth: 1, role: 'assistant', content: 'The bridge burned at dawn.' });
+  await expect(text).toHaveValue('Typed and not saved.');
+
+  await depth.fill('1001');
+  await depth.press('Enter');
+  await expect(page.getByText('The depth must be a whole number from 0 to 1,000.')).toBeVisible();
+  await expect(depth).toHaveValue('1');
+  expect((await stored()).depth).toBe(1);
+
+  // At depth 1 the memory is just before the newest message.
+  const before = model.requests.length;
+  await env.api.post(`/api/chats/${chat}/generate`, { kind: 'new' });
+  await expect.poll(() => model.requests.length).toBeGreaterThan(before);
+  const prompt: string = model.requests.at(-1).prompt;
+  const at = prompt.indexOf('The bridge burned at dawn.');
+  expect(at).toBeGreaterThan(prompt.indexOf('delta place'));
+  expect(at).toBeLessThan(prompt.indexOf('echo place'));
+
+  await openSettings(page);
+  await page.getByRole('button', { name: 'Memory books…' }).click();
+  // Books of earlier tests are called Scenes too; this one's memory is listed last.
+  await page.getByRole('button', { name: /^Scenes/ }).last().click();
+  const there = page.locator('[data-memory]').filter({ has: page.getByRole('button', { name: 'Dawn', exact: true }) }).last();
+  await there.getByRole('button', { name: 'Dawn', exact: true }).click();
+  await expect(there.getByRole('spinbutton', { name: 'Depth (messages from the end)' })).toHaveValue('1');
 });
