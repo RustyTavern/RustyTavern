@@ -262,6 +262,7 @@ describe('split view', () => {
 
   it('knows the settings pages', () => {
     expect(isSettingsPage({ kind: 'world_info' })).toBe(true);
+    expect(isSettingsPage({ kind: 'memory' })).toBe(true);
     expect(isSettingsPage({ kind: 'settings' })).toBe(false);
     expect(isSettingsPage(chat(1))).toBe(false);
   });

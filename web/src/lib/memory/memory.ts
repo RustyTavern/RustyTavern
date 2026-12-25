@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Rules of the memory books panel (MEM-01) that need no DOM or server: what
+// a memory covers in a chat, what it costs, and where a moved one goes.
+
+import type { Memory, TreeNode } from '../api/types';
+import { utf8Length } from '../chat/utf8';
+
+/** The same estimate as `rt_prompt::estimate_tokens`. */
+export function estimateTokens(text: string): number {
+  return Math.ceil((utf8Length(text) * 2) / 7);
+}
+
+/** The title, else how the text starts. */
+export function nameOf(m: Pick<Memory, 'title' | 'content'>): string {
+  if (m.title) return m.title;
+  const line = [...(m.content.trim().split('\n')[0] ?? '')];
+  return line.length > 40 ? `${line.slice(0, 40).join('')}…` : line.join('');
+}
+
+/** The messages of a chat, and the end of the branch on screen. */
+export class Messages {
+  private readonly byId: Map<number, TreeNode>;
+  private readonly shown: Set<number>;
+
+  constructor(
+    tree: readonly TreeNode[],
+    head: number | null,
+  ) {
+    this.byId = new Map(tree.map((n) => [n.id, n]));
+    this.shown = new Set(head === null ? [] : this.path(head));
+  }
+
+  /** The messages up to `id` that are not deleted, oldest first. */
+  path(id: number): number[] {
+    const out: number[] = [];
+    for (let at = this.byId.get(id); at; at = at.parent_id === null ? undefined : this.byId.get(at.parent_id)) {
+      if (!at.deleted) out.push(at.id);
+    }
+    return out.reverse();
+  }
+
+  onScreen(id: number): boolean {
+    return this.shown.has(id);
+  }
+}
+
+export type Covered =
+  /** Messages `from` to `to` of their branch; `first` is the one to go to. */
+  | { kind: 'here'; from: number; to: number; first: number; onBranch: boolean }
+  | { kind: 'gone' }
+  | { kind: 'other'; chat: number; first: number };
+
+/**
+ * What a memory covers, seen from chat `chat`. Null when it covers nothing,
+ * or when the chat's messages are not known yet.
+ */
+export function covered(m: Pick<Memory, 'chat_id' | 'ranges'>, chat: number | null, messages: Messages | null): Covered | null {
+  const start = m.ranges[0];
+  const end = m.ranges[m.ranges.length - 1];
+  if (m.chat_id === null || !start || !end) return null;
+  if (m.chat_id !== chat) return { kind: 'other', chat: m.chat_id, first: start.first };
+  if (!messages) return null;
+  const path = messages.path(end.last);
+  const inside = path.map((id) => m.ranges.some((r) => id >= r.first && id <= r.last));
+  const from = inside.indexOf(true);
+  if (from < 0) return { kind: 'gone' };
+  return { kind: 'here', from: from + 1, to: inside.lastIndexOf(true) + 1, first: path[from]!, onBranch: messages.onScreen(end.last) };
+}
+
+/** What the memories that are always in the prompt here cost. */
+export function alwaysTokens(memories: readonly Memory[], chat: number | null, messages: Messages | null): number {
+  return memories
+    .filter((m) => {
+      if (!m.enabled || m.mode !== 'always') return false;
+      const c = covered(m, chat, messages);
+      return c === null || c.kind === 'other' || (c.kind === 'here' && c.onBranch);
+    })
+    .reduce((sum, m) => sum + estimateTokens(m.content), 0);
+}
+
+const START = 100;
+const STEP = 10;
+/** `entries::MAX_ORDER` on the server. */
+const MAX = 1_000_000;
+
+export interface Reordered {
+  id: number;
+  order: number;
+}
+
+/**
+ * The orders to save so that the memory at `from` ends up at `to`. Only its
+ * own when there is room between its new neighbors, else as many as differ
+ * once the whole book is numbered again.
+ */
+export function moved(list: readonly Pick<Memory, 'id' | 'order'>[], from: number, to: number): Reordered[] {
+  const m = list[from];
+  if (!m || from === to || to < 0 || to >= list.length) return [];
+  const rest = list.filter((_, i) => i !== from);
+  const before = rest[to - 1]?.order;
+  const after = rest[to]?.order;
+  let order: number;
+  if (before === undefined) order = after! - STEP;
+  else if (after === undefined) order = before + STEP;
+  else order = Math.floor((before + after) / 2);
+  const fits = (before === undefined || order > before) && (after === undefined || order < after) && Math.abs(order) <= MAX;
+  if (fits) return [{ id: m.id, order }];
+  const next = [...rest.slice(0, to), m, ...rest.slice(to)];
+  return next.map((x, i) => ({ id: x.id, order: START + i * STEP, was: x.order })).filter((x) => x.order !== x.was).map(({ id, order }) => ({ id, order }));
+}

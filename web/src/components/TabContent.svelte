@@ -38,6 +38,8 @@
         return import('./library/TagsPage.svelte');
       case 'world_info':
         return import('./settings/WorldInfoPage.svelte');
+      case 'memory':
+        return import('./settings/MemoryPage.svelte');
       case 'generation':
         return import('./settings/GenerationPage.svelte');
       case 'tools':

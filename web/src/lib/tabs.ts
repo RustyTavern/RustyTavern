@@ -22,6 +22,7 @@ const SETTINGS_PAGES = new Set<TabTarget['kind']>([
   'presets',
   'prompt_format',
   'world_info',
+  'memory',
   'personas',
   'regex',
   'search',
