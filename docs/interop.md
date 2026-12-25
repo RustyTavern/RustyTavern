@@ -91,7 +91,11 @@ What a theme is and how to import one is in [themes.md](themes.md).
   - A preset without a place for World Info still gets the memories, right before the chat history. The cards of other group members go after the description, or before the chat history when the description has no place.
   - A reply fails with a message when the entries leave no room for the newest message.
   - Macros run in the order of the list, then in the entries set to a depth. A variable set in an entry at a depth is not there yet for the listed ones.
-  - Not used: the sampler values, reply length and context size, `wi_format`, `new_chat_prompt` and the other utility prompts, and macros RustyTavern does not know (such as `{{trim}}`), which stay in the text.
+  - Not used: `wi_format`, `new_chat_prompt` and the other utility prompts, and macros RustyTavern does not know (such as `{{trim}}`), which stay in the text.
+- The numbers of an active preset are used too, as the preset's own settings: they win over your defaults and the connection, and the character, group, chat and tab win over them. A value set for the preset on the Generation page wins over the file's, and the export keeps the file's.
+  - Chat completion: `temperature`, `top_p`, `top_k`, `min_p`, `top_a`, `repetition_penalty`, `presence_penalty`, `frequency_penalty`, `seed`, `openai_max_context` and `openai_max_tokens`. A value that means "off" (such as `top_k` 0 or `seed` -1) is not sent, and turns off a value set wider.
+  - Text completion: the sampler values, `genamt` and `max_length`.
+  - The context size is held to what the backend reports, and the reply length to half the context.
 - The editor shows a preset's plain fields (text, numbers, switches). Nested fields other than the prompt list are kept and exported but not shown.
 
 - RustyTavern's own presets (Settings, Generation and presets) export to a file with their settings and tool entries, and import from it, also with SillyTavern support off. The file has a `rustytavern_preset` field. Settings that name things on one server, such as lorebooks, are left out. Tool entries are entries of the `prompts` list without text, so another program that reads the list has nothing to send for them.

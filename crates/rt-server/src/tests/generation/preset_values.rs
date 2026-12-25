@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The numbers of an imported SillyTavern preset in a reply (#876).
+
+use super::tools::{CALL, Does, chat_api, kobold};
+use super::*;
+
+fn numbers() -> Value {
+    json!({
+        "chat_completion_source": "openai",
+        "temperature": 0.123,
+        "openai_max_context": 3000,
+        "openai_max_tokens": 77,
+    })
+}
+
+#[tokio::test]
+async fn a_text_backend_gets_the_presets_numbers() {
+    let g = setup(&["Ok."], 1).await;
+    g.say("op-pv-say001", "HELLO").await;
+    g.use_story(numbers()).await;
+    let done = g.reply("op-pv-gen001").await;
+    assert_eq!(done["status"], "done", "{done}");
+    let sent = &g.fake.requests()[0];
+    assert_eq!(
+        json!([
+            sent["temperature"],
+            sent["max_context_length"],
+            sent["max_length"]
+        ]),
+        json!([0.123, 3000, 77]),
+        "{sent}"
+    );
+}
+
+#[tokio::test]
+async fn a_chat_api_gets_the_presets_numbers() {
+    let (g, _) = chat_api(vec![vec![json!({"content": "There."})]], Does::Answer).await;
+    g.say("op-pv-say001", "HELLO").await;
+    let mut doc = numbers();
+    doc["openai_max_context"] = json!(32000);
+    g.use_story(doc).await;
+    let done = g.reply("op-pv-gen001").await;
+    assert_eq!(done["status"], "done", "{done}");
+    let sent = g.fake.lock().unwrap()[0].clone();
+    assert_eq!(
+        json!([sent["temperature"], sent["max_tokens"]]),
+        json!([0.123, 77]),
+        "{sent}"
+    );
+    let p = g.preview(json!({"kind": "new"})).await;
+    assert_eq!(p["context_length"], 32000, "{p}");
+}
+
+#[tokio::test]
+async fn a_context_size_stands_when_the_api_reports_none() {
+    let (g, _) = chat_api(vec![vec![json!({"content": "There."})]], Does::Answer).await;
+    g.user_setting("context_length", json!(32000)).await;
+    let p = g.preview(json!({"kind": "new"})).await;
+    assert_eq!(p["context_length"], 32000);
+}
+
+impl<F> Gen<F> {
+    async fn set_in(&self, scope: rt_core::settings::Scope, key: &str, value: Value) {
+        let (uid, key) = (self.me, key.to_string());
+        self.h
+            .store
+            .write(Durability::Full, move |tx| {
+                rt_store::settings::set_latest(tx, uid, scope, &key, &value)
+            })
+            .await
+            .unwrap();
+    }
+}
+
+/// Temperature, context size and reply length of request `n`.
+fn sizes(g: &Gen, n: usize) -> Value {
+    let sent = &g.fake.requests()[n];
+    json!([
+        sent["temperature"],
+        sent["max_context_length"],
+        sent["max_length"]
+    ])
+}
+
+#[tokio::test]
+async fn the_numbers_count_as_the_presets_own() {
+    use rt_core::settings::Scope;
+    let g = setup(&["Ok."], 1).await;
+    g.say("op-pv-say001", "HELLO").await;
+    let id = g.use_story(numbers()).await;
+    let set = async |scope, t: f64, context: u64, length: u64| {
+        g.set_in(scope, "sampler.temperature", json!(t)).await;
+        g.set_in(scope, "context_length", json!(context)).await;
+        g.set_in(scope, "max_tokens", json!(length)).await;
+    };
+    set(Scope::User, 0.2, 2000, 20).await;
+    g.reply("op-pv-gen001").await;
+    assert_eq!(sizes(&g, 0), json!([0.123, 3000, 77]), "over your defaults");
+
+    set(Scope::Preset(id), 0.4, 4000, 40).await;
+    g.reply("op-pv-gen002").await;
+    assert_eq!(sizes(&g, 1), json!([0.4, 4000, 40]), "set on the page");
+
+    set(Scope::Chat(g.chat), 0.5, 5000, 50).await;
+    g.reply("op-pv-gen003").await;
+    assert_eq!(sizes(&g, 2), json!([0.5, 5000, 50]), "set for the chat");
+
+    let tab = json!({"kind": "new", "overrides": {
+        "sampler.temperature": 0.6, "context_length": 6000, "max_tokens": 60}});
+    let (_, j) = g.generate("op-pv-gen004", tab).await;
+    g.ended(&j["id"]).await;
+    assert_eq!(sizes(&g, 3), json!([0.6, 6000, 60]), "set for the tab");
+}
+
+#[tokio::test]
+async fn an_off_value_turns_off_one_set_wider() {
+    let g = setup(&["Ok."], 1).await;
+    g.say("op-pv-say001", "HELLO").await;
+    g.user_setting("sampler.top_k", json!(40)).await;
+    g.user_setting("sampler.min_p", json!(0.05)).await;
+    let mut doc = numbers();
+    doc["top_k"] = json!(0);
+    doc["seed"] = json!(-1);
+    g.use_story(doc).await;
+    g.reply("op-pv-gen001").await;
+    let sent = &g.fake.requests()[0];
+    assert_eq!(sent.get("top_k"), None, "{sent}");
+    assert_eq!(sent.get("sampler_seed"), None, "{sent}");
+    assert_eq!(sent["min_p"], 0.05, "the file does not say");
+}
+
+#[tokio::test]
+async fn a_text_completion_preset_needs_no_copying() {
+    let g = setup(&["Ok."], 1).await;
+    g.say("op-pv-say001", "HELLO").await;
+    let me = g.me;
+    let id =
+        g.h.store
+            .write(Durability::Full, move |tx| {
+                let doc = json!({"temp": 0.7, "genamt": 90, "max_length": 2500});
+                rt_store::books::import_preset(tx, me, "text_completion", "T", "", &doc)
+            })
+            .await
+            .unwrap()
+            .id;
+    g.user_setting("preset", json!(id)).await;
+    g.reply("op-pv-gen001").await;
+    assert_eq!(sizes(&g, 0), json!([0.7, 2500, 90]));
+}
+
+#[tokio::test]
+async fn a_waiting_reply_keeps_the_numbers_it_was_queued_with() {
+    let (g, _) = kobold(&[&[CALL], &["Fine."]], Does::Answer).await;
+    g.allow_tool("ask").await;
+    let id = g.use_story(numbers()).await;
+    let (j, step) = g.waiting("op-pv-gen001").await;
+    let change = json!([{"key": "temperature", "base_rev": 0, "value": 0.9},
+        {"key": "openai_max_context", "base_rev": 0, "value": 2000},
+        {"key": "openai_max_tokens", "base_rev": 0, "value": 9}]);
+    let (s, e) = g.edit(id, "op-pv-edit1", change).await;
+    assert_eq!(s, StatusCode::OK, "{e}");
+    g.answer("op-pv-answer1", &step, true).await;
+    g.ended(&j["id"]).await;
+    assert_eq!(sizes(&g, 1), json!([0.123, 3000, 77]));
+    g.reply("op-pv-gen002").await;
+    assert_eq!(sizes(&g, 2), json!([0.9, 2000, 9]));
+}

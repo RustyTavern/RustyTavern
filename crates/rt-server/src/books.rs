@@ -623,7 +623,8 @@ pub async fn adopt(
         format!("preset/{id}/adopt"),
         move |tx| {
             let p = books::preset(tx, uid, id)?;
-            let values = books::from_st_textgen(&p.data);
+            let mut values = p.values;
+            values.retain(|_, v| !v.is_null());
             if values.is_empty() {
                 return Err(rt_store::StoreError::Invalid(
                     "this preset has no sampler values RustyTavern can use".into(),
