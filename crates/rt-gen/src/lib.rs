@@ -300,7 +300,7 @@ pub(crate) fn map_samplers(
     out
 }
 
-/// What each sampler is when it is off. A seed below 0 means a random one.
+/// What each sampler is when it is off.
 const OFF: &[(&str, f64)] = &[
     ("top_p", 1.0),
     ("top_k", 0.0),
@@ -313,16 +313,21 @@ const OFF: &[(&str, f64)] = &[
     ("frequency_penalty", 0.0),
 ];
 
-/// `input` without the samplers that are off, for hosted chat APIs. There a
-/// sampler left out is off, and many refuse the number that says so. A
-/// backend with defaults of its own (KoboldCpp, llama.cpp, vLLM) needs it.
+/// `input` without the samplers that are off, only for services known to
+/// treat a sampler left out as off. Some of them refuse the number that says
+/// so. Any other server can have defaults of its own and needs the number.
 pub(crate) fn without_off(input: &Map<String, Value>) -> Map<String, Value> {
-    let is_off = |k: &str, v: &Value| {
-        let n = v.as_f64();
-        OFF.contains(&(k, n.unwrap_or(f64::NAN))) || (k == "seed" && n.is_some_and(|n| n < 0.0))
-    };
-    let on = input.iter().filter(|(k, v)| !is_off(k, v));
-    on.map(|(k, v)| (k.clone(), v.clone())).collect()
+    let mut out = without_random_seed(input);
+    out.retain(|k, v| !OFF.contains(&(k.as_str(), v.as_f64().unwrap_or(f64::NAN))));
+    out
+}
+
+/// `input` without a seed below 0. That means a random one, which is what a
+/// chat API does when no seed is sent; the number itself can be an error.
+pub(crate) fn without_random_seed(input: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = input.clone();
+    out.retain(|k, v| k != "seed" || v.as_f64().is_none_or(|n| n >= 0.0));
+    out
 }
 
 /// A text completion request, in backend-neutral terms.

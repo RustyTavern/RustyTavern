@@ -82,19 +82,45 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
 /// every later model answers them with a 400, so only the older ones are
 /// listed: a name this does not know gets none, and the reply still works.
 /// Names look like `claude-opus-4-6`, `claude-sonnet-4-20250514` or
-/// `claude-3-5-haiku-latest`, with a cloud's prefix or date at times.
+/// `claude-3-5-haiku-latest`, with a cloud's prefix or date at times, and
+/// proxies also put the number first (`claude-4-5-sonnet`).
 fn takes_samplers(model: &str) -> bool {
+    let model = model.to_lowercase();
     let Some((_, name)) = model.rsplit_once("claude-") else {
         return false;
     };
-    let mut parts = name.split(['-', '.', '@', ':']).peekable();
-    // Claude 3 has its number before the family.
-    if let Some(n) = parts.peek().and_then(|p| p.parse::<u32>().ok()) {
-        return n <= 3;
+    let mut numbers = name
+        .split(['-', '.', '@', ':'])
+        .filter_map(|p| p.parse::<u32>().ok());
+    match numbers.next() {
+        // What follows the 4 is a version, a date or nothing.
+        Some(4) => numbers.next().is_none_or(|n| n <= 6 || n > 1000),
+        Some(major) => major <= 3,
+        None => false,
     }
-    let mut numbers = parts.skip(1).map(|p| p.parse::<u32>().ok());
-    // What follows the 4 is a version, a date or nothing.
-    numbers.next() == Some(Some(4)) && numbers.next().flatten().is_none_or(|n| n <= 6 || n > 1000)
+}
+
+/// The samplers `model` takes, by neutral name and within its limits.
+pub(crate) fn samplers(model: &str, input: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = Map::new();
+    if !takes_samplers(model) {
+        return out;
+    }
+    let on = crate::without_off(input);
+    let get = |k: &str| on.get(k).filter(|v| !v.is_null()).cloned();
+    // Claude 4 models refuse temperature and top_p together; temperature
+    // wins when both are set.
+    if let Some(t) = get("temperature") {
+        // The range ends at 1 here, and more is an error.
+        let over = t.as_f64().is_some_and(|t| t > 1.0);
+        out.insert("temperature".into(), if over { json!(1.0) } else { t });
+    } else if let Some(p) = get("top_p") {
+        out.insert("top_p".into(), p);
+    }
+    if let Some(k) = get("top_k") {
+        out.insert("top_k".into(), k);
+    }
+    out
 }
 
 pub fn request_body(req: &TextRequest) -> Value {
@@ -132,24 +158,8 @@ pub fn request_body(req: &TextRequest) -> Value {
         })
         .collect();
     body.insert("messages".into(), Value::Array(messages));
-    let s = if takes_samplers(req.model.as_deref().unwrap_or_default()) {
-        crate::without_off(&req.samplers)
-    } else {
-        Map::new()
-    };
-    let get = |k: &str| s.get(k).filter(|v| !v.is_null()).cloned();
-    // Claude 4 models refuse temperature and top_p together; temperature
-    // wins when both are set.
-    if let Some(t) = get("temperature") {
-        // The range ends at 1 here, and more is an error.
-        let over = t.as_f64().is_some_and(|t| t > 1.0);
-        body.insert("temperature".into(), if over { json!(1.0) } else { t });
-    } else if let Some(p) = get("top_p") {
-        body.insert("top_p".into(), p);
-    }
-    if let Some(k) = get("top_k") {
-        body.insert("top_k".into(), k);
-    }
+    let model = req.model.as_deref().unwrap_or_default();
+    body.extend(samplers(model, &req.samplers));
     let stop: Vec<&String> = req.stop.iter().filter(|s| !s.trim().is_empty()).collect();
     if !stop.is_empty() {
         body.insert("stop_sequences".into(), json!(stop));
@@ -253,12 +263,19 @@ mod tests {
             "anthropic/claude-sonnet-4.5",
             "claude-haiku-4-5",
             "claude-opus-4-6",
+            "claude-4-5-sonnet",
+            "claude-4-sonnet-20250514",
+            "Claude-Opus-4-6",
+            "claude-2.1",
         ] {
             assert!(takes_samplers(old), "{old}");
         }
         for new in [
             "claude-opus-4-7",
             "claude-opus-4-8",
+            "claude-4-7-opus",
+            "claude-opus-4-7-20260401",
+            "CLAUDE-SONNET-5",
             "claude-sonnet-5",
             "claude-sonnet-5-6",
             "claude-opus-5-5-20260901",

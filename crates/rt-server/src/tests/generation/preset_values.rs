@@ -153,9 +153,10 @@ async fn an_off_value_turns_off_one_set_wider() {
     g.use_story(doc).await;
     g.reply("op-pv-gen001").await;
     let sent = g.fake.lock().unwrap()[0].clone();
+    // Nor is anything known about this server's defaults. No seed is random.
     assert_eq!(
         (sent.get("top_k"), sent.get("seed")),
-        (None, None),
+        (Some(&json!(0)), None),
         "{sent}"
     );
 }

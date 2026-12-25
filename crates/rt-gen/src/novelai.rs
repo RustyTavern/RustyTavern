@@ -93,7 +93,7 @@ const NAMES: &[(&str, &str)] = &[
 
 pub fn request_body(req: &TextRequest) -> Value {
     let mut body: Map<String, Value> =
-        crate::map_samplers(&crate::without_off(&req.samplers), NAMES);
+        crate::map_samplers(&crate::without_random_seed(&req.samplers), NAMES);
     let messages: Vec<Value> = req
         .messages
         .iter()

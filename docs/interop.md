@@ -95,8 +95,9 @@ What a theme is and how to import one is in [themes.md](themes.md).
 - The numbers of an active preset are used too, as the preset's own settings: they win over your defaults and the connection, and the character, group, chat and tab win over them. A value set for the preset on the Generation page wins over the file's, and the export keeps the file's.
   - Chat completion: `temperature`, `top_p`, `top_k`, `min_p`, `top_a`, `repetition_penalty`, `presence_penalty`, `frequency_penalty`, `seed`, `openai_max_context` and `openai_max_tokens`.
   - Text completion: the sampler values, `genamt` and `max_length`.
-  - A value that means "off" (such as `top_k` 0 or `seed` -1) turns off a value set wider. Hosted chat APIs are not sent it, because many refuse the number.
-  - Claude 4.7 and later refuse `temperature`, `top_p` and `top_k`, so they are not sent there. Claude 4.6 and earlier get a temperature of at most 1.
+  - A value that means "off" (such as `top_k` 0 or `seed` -1) turns off a value set wider. OpenAI-compatible servers are sent it, because they can have defaults of their own. It is left out for Claude, Mistral, DeepSeek, xAI, Groq and Gemini (except `top_p` 1 on Gemini), where a value left out is off and some refuse the number. A `seed` below 0 means a random one and is left out for all of them.
+  - Claude 4.7 and later refuse `temperature`, `top_p` and `top_k`, so they are not sent there. A model name RustyTavern does not recognize on a Claude connection gets none of them either. Claude 4.6 and earlier get a temperature of at most 1, and `top_p` only without a temperature.
+  - OpenAI's own API gets `temperature`, `top_p` and the penalties only for GPT-3.5 and GPT-4 models. The o series and GPT-5 and later refuse them while they think, so those models, and names RustyTavern does not recognize, get only the `seed`.
   - To keep a number from being sent, empty it on the Presets page. The export then leaves it out.
   - The context size is held to what the backend reports, and the reply length to half the context.
 - The editor shows a preset's plain fields (text, numbers, switches). Nested fields other than the prompt list are kept and exported but not shown.

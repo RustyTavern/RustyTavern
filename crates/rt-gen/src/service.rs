@@ -137,7 +137,9 @@ impl Service {
     pub(crate) fn settings(self, req: &TextRequest) -> Map<String, Value> {
         let mut out = match self {
             // These run the user's own model, with its own defaults.
-            Service::Vllm | Service::Tabbyapi => crate::map_samplers(&req.samplers, self.names()),
+            Service::Vllm | Service::Tabbyapi => {
+                crate::map_samplers(&crate::without_random_seed(&req.samplers), self.names())
+            }
             _ => crate::map_samplers(&crate::without_off(&req.samplers), self.names()),
         };
         if let Some(max) = self.max_temperature()
@@ -371,7 +373,8 @@ mod tests {
         for k in ["top_k", "top_p", "random_seed"] {
             assert_eq!(mistral.get(k), None);
         }
-        assert_eq!(Service::Vllm.settings(&r)["top_k"], 0);
+        let vllm = Service::Vllm.settings(&r);
+        assert_eq!((&vllm["top_k"], vllm.get("seed")), (&json!(0), None));
     }
 
     #[test]
