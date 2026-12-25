@@ -62,7 +62,8 @@ async function pick(page: Page, name: string) {
   await box.click();
   await box.fill(name);
   await page.getByRole('option', { name, exact: true }).click();
-  await expect(page.getByRole('heading', { name: new RegExp(`^${name}`) })).toBeVisible();
+  // The kind follows the name; the index has a group called "Story" too.
+  await expect(page.getByRole('heading', { name: new RegExp(`^${name} .`) })).toBeVisible();
 }
 
 function file(name: string, body: unknown) {
