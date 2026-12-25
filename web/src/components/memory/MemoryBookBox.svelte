@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- One memory book with its memories in story order (MEM-01), in a chat's
-     Memories panel and on the memory books page. -->
+     Memories panel and on the memory books page. Facts and relationships of
+     characters (MEM-08) are listed below them. -->
 <script lang="ts">
   import { tick } from 'svelte';
   import Select from '../ui/Select.svelte';
@@ -8,9 +9,10 @@
   import type { FullMemoryBook, Memory } from '../../lib/api/types';
   import { t } from '../../lib/i18n/index.svelte';
   import { parsePriority } from '../../lib/library/lorebookLinks';
-  import { alwaysTokens, moved, topLevel, type Messages } from '../../lib/memory/memory';
+  import { alwaysTokens, isItem, moved, topLevel, type Messages } from '../../lib/memory/memory';
   import { attempt, trash, updateBook, updateMemory } from '../../lib/memory/ops';
   import { askConfirm, askText } from '../../lib/ui/dialog.svelte';
+  import FactList from './FactList.svelte';
   import MemoryRow from './MemoryRow.svelte';
   import MemoryText from './MemoryText.svelte';
   import TopicForm from './TopicForm.svelte';
@@ -20,6 +22,8 @@
     chat?: number | null;
     messages?: Messages | null;
     books: { id: number; name: string }[];
+    /** The characters a fact can be added about here. */
+    people?: { id: number; name: string }[];
     /** Where the book can be put. The place it is in must be one of them. */
     places: { value: string; label: string }[];
     onreload: () => Promise<void>;
@@ -33,12 +37,13 @@
     /** The topic entries with an update that is being written or waits for review. */
     updating?: readonly number[];
   }
-  let { full, chat = null, messages = null, books, places, onreload, onleave, oncombine, ontopic, onupdate, updating = [] }: Props = $props();
+  let { full, chat = null, messages = null, books, people = [], places, onreload, onleave, oncombine, ontopic, onupdate, updating = [] }: Props = $props();
 
   const book = $derived(full.book);
   const tokens = $derived(alwaysTokens(full.memories, chat, messages));
   /** Those listed; what a memory was made from is shown inside it. */
-  const top = $derived(topLevel(full.memories));
+  const top = $derived(topLevel(full.memories).filter((m) => !isItem(m)));
+  const items = $derived(full.memories.filter(isItem));
   /** A topic is no part of the story to combine. */
   const pickable = $derived(top.filter((m) => m.kind !== 'topic'));
   let adding = $state(false);
@@ -126,7 +131,7 @@
   </div>
   {#if full.memories.length === 0}
     <p class="muted small">{t('memory.book.empty')}</p>
-  {:else}
+  {:else if top.length}
     <ol>
       {#each picked ? pickable : top as m, i (m.id)}
         <MemoryRow
@@ -147,6 +152,9 @@
         />
       {/each}
     </ol>
+  {/if}
+  {#if (items.length || people.length) && !picked}
+    <FactList {items} {book} {people} {chat} {messages} {onreload} {onleave} />
   {/if}
   {#if adding}
     <MemoryText memory={null} book={book.id} onsaved={() => ((adding = false), void onreload())} oncancel={() => (adding = false)} />

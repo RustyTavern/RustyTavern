@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Asks which book a memory of the selected messages goes to, and says which
-     messages it is made of, before the model starts (MEM-02). -->
+<!-- Asks which book a memory of the selected messages goes to (MEM-02), or
+     about whom to find facts in them (MEM-08), and says which messages the
+     model reads, before it starts. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import Select from '../ui/Select.svelte';
@@ -19,19 +20,24 @@
     ids: number[];
     /** Some of them were not selected. */
     gaps: boolean;
+    /** Find facts instead of writing a memory. */
+    facts?: boolean;
     onclose: () => void;
     onstarted: () => void;
   }
-  let { chat, ids, gaps, onclose, onstarted }: Props = $props();
+  let { chat, ids, gaps, facts = false, onclose, onstarted }: Props = $props();
 
   let books = $state.raw<FullMemoryBook[] | null>(null);
   let messages = $state.raw<Messages | null>(null);
   let book = $state('');
+  let picked = $state('');
   let error = $state('');
   let busy = $state(false);
 
   const range = $derived({ first: ids[0]!, last: ids[ids.length - 1]! });
   const numbers = $derived(covered({ chat_id: chat.id, ranges: [range] }, chat.id, messages));
+  const people = $derived(chat.activeMembers.map((m) => ({ value: String(m.character_id), label: m.name })));
+  const who = $derived(picked || (people[0]?.value ?? ''));
   const hidden = $derived(chat.messages.filter((m) => m.hidden && ids.includes(m.id)).length);
 
   onMount(async () => {
@@ -48,7 +54,8 @@
     busy = true;
     error = '';
     try {
-      await chat.memories.start(range, book === '' ? null : Number(book));
+      if (facts) await chat.memories.findFacts(range, Number(who));
+      else await chat.memories.start(range, book === '' ? null : Number(book));
       onstarted();
     } catch (e) {
       error = errText(e);
@@ -59,13 +66,18 @@
 
 <div class="modal" {@attach modal(onclose)} role="dialog" aria-modal="true" aria-labelledby="mm-title">
   <div class="dialog">
-    <h2 id="mm-title">{t('memory.make.title')}</h2>
+    <h2 id="mm-title">{facts ? t('memory.facts.makeTitle') : t('memory.make.title')}</h2>
     <p data-testid="memory-range">
       {#if numbers?.kind === 'here'}{numbers.from === numbers.to ? t('memory.range.one', { from: numbers.from }) : t('memory.range.many', { from: numbers.from, to: numbers.to })}{:else}{t('memory.make.count', { count: ids.length })}{/if}
     </p>
     {#if gaps}<p>{t('memory.make.gaps')}</p>{/if}
     {#if hidden}<p class="muted">{t('memory.make.hidden', { count: hidden })}</p>{/if}
-    {#if books}
+    {#if facts}
+      <div class="field">
+        <span aria-hidden="true">{t('memory.facts.character')}</span>
+        <Select value={who} label={t('memory.facts.character')} options={people} disabled={people.length < 2} onchange={(v) => (picked = v)} />
+      </div>
+    {:else if books}
       <div class="field">
         <span aria-hidden="true">{t('memory.edit.book')}</span>
         <Select value={book} label={t('memory.edit.book')} options={bookOptions(books, chat.id, t('memory.make.ownBook'))} onchange={(v) => (book = v)} />
@@ -73,11 +85,11 @@
     {:else if !error}
       <p class="muted">{t('common.state.loading')}</p>
     {/if}
-    <p class="muted">{t('memory.make.about')}</p>
+    <p class="muted">{facts ? t('memory.facts.makeAbout') : t('memory.make.about')}</p>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <div class="row">
       <button onclick={onclose}>{t('common.action.cancel')}</button>
-      <button class="primary" disabled={busy || !books} onclick={() => void start()}>{t('memory.make.start')}</button>
+      <button class="primary" disabled={busy || (facts ? !who : !books)} onclick={() => void start()}>{facts ? t('memory.facts.make') : t('memory.make.start')}</button>
     </div>
   </div>
 </div>

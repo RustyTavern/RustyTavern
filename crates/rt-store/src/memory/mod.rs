@@ -11,6 +11,7 @@ pub mod books;
 pub mod combine;
 mod copy;
 pub mod entries;
+pub mod item;
 mod prompt;
 pub mod scene;
 pub mod summary;
@@ -79,6 +80,10 @@ pub struct Told {
     pub chat_id: i64,
     #[serde(flatten)]
     pub range: Range,
+    /// This is the message an item of a character was learned from. Not set
+    /// where the text only may tell of these messages.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub source: bool,
 }
 
 /// The part of a range that `copy` has, by the ids it has there. `None` when

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
 import type { Memory, TreeNode } from '../api/types';
-import { alwaysTokens, covered, estimateTokens, Messages, moved, nameOf, partsOf, topLevel } from './memory';
+import { alwaysTokens, covered, endedHere, estimateTokens, lineOf, Messages, moved, nameOf, partsOf, topLevel } from './memory';
 
 const node = (id: number, parent_id: number | null, deleted = false) => ({ id, parent_id, deleted }) as TreeNode;
 // 1 - 2 - 3 - 5, with 4 on a branch beside 3.
 const tree = [node(1, null), node(2, 1), node(3, 2), node(4, 2), node(5, 3)];
-const memory = (m: Partial<Memory>) => ({ enabled: true, mode: 'always', chat_id: 9, ranges: [], made_from: [], content: 'abcdefg', ...m }) as Memory;
+const memory = (m: Partial<Memory>) => ({ enabled: true, mode: 'always', chat_id: 9, ranges: [], made_from: [], ended: [], content: 'abcdefg', ...m }) as Memory;
 
 it('lists a topic beside the memories it was written from', () => {
   const book = [memory({ id: 1, kind: 'memory' }), memory({ id: 2, kind: 'topic', made_from: [{ id: 1, rev: 1, turned_off: false }] })];
@@ -62,6 +62,29 @@ it('counts only the memories that are always in this prompt', () => {
   const arc = memory({ id: 3, content: 'a'.repeat(70), ranges: [{ first: 1, last: 4 }], made_from: [1, 2].map((id) => ({ id, rev: 1, turned_off: true })) });
   expect(alwaysTokens([scene(1, 1), scene(2, 4), arc], 9, messages)).toBe(2);
   expect(alwaysTokens([scene(1, 1), scene(2, 4), arc], 9, new Messages(tree, 4))).toBe(20);
+});
+
+it('counts a fact with whom it is with, and not on a branch without its message', () => {
+  const messages = new Messages(tree, 5);
+  const debt = memory({ kind: 'relationship', chat_id: null, title: 'Rin', content: 'owes her' });
+  expect(lineOf(debt)).toBe('Rin: owes her');
+  expect(alwaysTokens([debt], 9, messages)).toBe(estimateTokens('Rin: owes her'));
+  const from = (message_id: number, chat_id = 9) => ({ ...debt, learned_from: { chat_id, message_id } });
+  expect(alwaysTokens([from(3)], 9, messages)).toBe(estimateTokens('Rin: owes her'));
+  expect(alwaysTokens([from(4)], 9, messages)).toBe(0);
+  expect(alwaysTokens([from(90, 7)], 9, messages)).toBe(estimateTokens('Rin: owes her'));
+});
+
+it('counts a fact until where it ended, and on the other branches', () => {
+  const at = (message_id: number, chat_id = 9) => ({ chat_id, message_id });
+  const fact = (...ended: { chat_id: number; message_id: number }[]) => memory({ kind: 'fact', chat_id: null, learned_from: at(2), ended });
+  const cost = (m: Memory, head = 5, nodes = tree) => alwaysTokens([m], 9, new Messages(nodes, head));
+  expect([cost(fact(at(3))), cost(fact(at(4))), cost(fact(at(3)), 4)]).toEqual([0, 2, 2]);
+  expect(cost(fact(at(1, 7)))).toBe(0);
+  expect(endedHere(fact(at(3), at(4), at(1, 7)), 9, new Messages(tree, 5))).toEqual([at(3), at(1, 7)]);
+  // Deleted from the middle, the story still went through both.
+  const gone = [node(1, null), node(2, 1, true), node(3, 2, true), node(5, 3)];
+  expect([cost(fact(), 5, gone), cost(fact(at(3)), 5, gone)]).toEqual([2, 0]);
 });
 
 it('lists what a memory was made from inside it, however deep, and loses none', () => {

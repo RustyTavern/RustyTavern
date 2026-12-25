@@ -238,7 +238,10 @@ pub fn update(
     };
     let priority = priority_ok(p.priority.unwrap_or(cur.priority))?;
     let (kind, scope_id) = match p.scope {
-        Some(s) => place(conn, user_id, s)?,
+        Some(s) => {
+            super::item::may_move_to(conn, id, s)?;
+            place(conn, user_id, s)?
+        }
         None => scope_parts(cur.scope)?,
     };
     conn.execute(

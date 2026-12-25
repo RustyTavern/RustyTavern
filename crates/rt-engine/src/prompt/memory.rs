@@ -6,10 +6,13 @@
 
 use std::collections::HashSet;
 
+use rt_core::facts;
+use rt_core::knowledge::History;
 use rt_prompt::lore::{Entry, Place};
 use rt_prompt::{Input, Role};
 use rt_store::memory::entries::{self, Mode, Voice};
 use rt_store::memory::{ForPrompt, books_for_prompt};
+use rt_store::presence;
 use rt_store::rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -43,18 +46,40 @@ pub enum MemoryLeftOutWhy {
 }
 
 pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> {
-    Ok(Loaded {
+    let mut loaded = Loaded {
         memories: books_for_prompt(c, cx.g.user_id, cx.chat_id, cx.speaker.id, cx.history_end)?,
         left_out: Vec::new(),
-    })
+    };
+    if let (Some(id), History::Present | History::Summary) = (cx.speaker.id, cx.speaker.knows) {
+        // An item has a stricter rule than [`Loaded::limit`]: hidden messages
+        // count, and so does what came before the speaker joined.
+        for i in (0..loaded.memories.len()).rev() {
+            let f = &loaded.memories[i];
+            if f.memory.kind.is_item()
+                && presence::seen_by(c, id, &f.tells_of)?.len() < f.tells_of.len()
+            {
+                loaded
+                    .left_out
+                    .push(left_out(f, MemoryLeftOutWhy::NotThere));
+                loaded.memories.remove(i);
+            }
+        }
+        loaded.left_out.reverse();
+    }
+    Ok(loaded)
 }
 
-/// The memory's title, else how it starts.
+/// The memory's title, else how it starts. The title of a relationship says
+/// only whom it is with.
 fn label(m: &entries::Memory) -> String {
-    if !m.title.is_empty() {
+    let text = if m.kind.is_item() {
+        facts::line(&m.title, &m.content)
+    } else if m.title.is_empty() {
+        m.content.clone()
+    } else {
         return m.title.clone();
-    }
-    let line = m.content.trim().lines().next().unwrap_or_default();
+    };
+    let line = text.trim().lines().next().unwrap_or_default();
     let mut short: String = line.chars().take(40).collect();
     if short.len() < line.len() {
         short.push('…');
@@ -129,16 +154,26 @@ impl Loaded {
     }
 }
 
-/// A memory as the lore engine takes it.
-pub(super) fn entry(f: &ForPrompt) -> Entry {
+/// A memory as the lore engine takes it. The items of `speaker` go into one
+/// block.
+pub(super) fn entry(f: &ForPrompt, speaker: &str) -> Entry {
     let m = &f.memory;
     let label = label(m);
+    let (content, block) = if m.kind.is_item() {
+        (
+            format!("- {}", facts::line(&m.title, &m.content)),
+            Some(facts::heading(speaker)),
+        )
+    } else {
+        (m.content.clone(), None)
+    };
     Entry {
         source: format!("{}: {label}", f.book),
         label,
         id: m.id.to_string(),
         keys: m.keywords.clone(),
-        content: m.content.clone(),
+        content,
+        block,
         constant: m.mode == Mode::Always,
         enabled: true,
         order: m.order,

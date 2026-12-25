@@ -8,6 +8,9 @@
 //! `memory_book` and `memory`. The setting `memory_hide` (on by default)
 //! says whether an always-on memory takes its messages out of the prompt.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
@@ -16,9 +19,10 @@ use rt_core::settings::Scope;
 use rt_interop::st::export::{WorldEntry, WorldPlace, to_world_file};
 use rt_store::memory::books::{self, BookPatch, FullBook, MemoryBook};
 use rt_store::memory::entries::{
-    self, Memory, MemoryPatch, MemoryVersion, Mode, NewMemory, Place, Voice,
+    self, Memory, MemoryKind, MemoryPatch, MemoryVersion, MessageRef, Mode, NewMemory, Place, Voice,
 };
-use rt_store::memory::{Range, Source};
+use rt_store::memory::{Range, Source, item};
+use rt_store::{StoreError, library};
 use serde::Deserialize;
 use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
@@ -49,6 +53,10 @@ pub fn routes() -> axum::Router<AppState> {
         .route(
             "/api/memory/entries/{id}/update",
             routing::post(update_memory),
+        )
+        .route(
+            "/api/memory/entries/{id}/to-character",
+            routing::post(move_to_character),
         )
         .route(
             "/api/memory/entries/{id}/versions",
@@ -241,15 +249,48 @@ pub async fn export_book(
     Path(id): Path<i64>,
 ) -> ApiResult<Response> {
     let module = interop::sillytavern(&state, user.id).await?;
-    let b = state
+    let (b, names) = state
         .store
-        .read(move |c| books::full(c, user.id, id))
+        .read(move |c| {
+            let b = books::full(c, user.id, id)?;
+            let mut names = HashMap::new();
+            for id in b.memories.iter().filter_map(|m| m.character_id) {
+                if let Entry::Vacant(e) = names.entry(id)
+                    && let Some(v) = library::current_version(c, id)?
+                {
+                    e.insert(v.name);
+                }
+            }
+            Ok((b, names))
+        })
         .await?;
-    let entries: Vec<WorldEntry> = b.memories.into_iter().map(world_entry).collect();
+    let entries: Vec<WorldEntry> = b
+        .memories
+        .into_iter()
+        .map(|mut m| {
+            // A lorebook has no branches to tell where one ended.
+            m.enabled &= m.ended.is_empty();
+            world_entry(about(m, &names))
+        })
+        .collect();
     Ok(module
         .export()
         .lorebook(&b.book.name, &to_world_file(&entries))
         .into_response("memory-book"))
+}
+
+/// An item says whom it is about in its text: a lorebook has no other place
+/// for it.
+fn about(mut m: Memory, names: &HashMap<i64, String>) -> Memory {
+    if m.kind.is_item() {
+        let who = m.character_id.and_then(|c| names.get(&c));
+        let both = [who, Some(&m.title)].into_iter().flatten();
+        let both: Vec<&str> = both.map(String::as_str).filter(|n| !n.is_empty()).collect();
+        let title = both.join(", ");
+        m.content = rt_core::facts::line(&title, &m.content);
+        m.title = title;
+    }
+    m
 }
 
 fn world_entry(m: Memory) -> WorldEntry {
@@ -279,6 +320,14 @@ fn world_entry(m: Memory) -> WorldEntry {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateMemory {
     pub op_id: String,
+    /// `memory` by default, or `fact` or `relationship`: one sentence about a
+    /// character, without keywords, place or messages. The title of a
+    /// relationship is whom it is with; a fact has none.
+    #[serde(default)]
+    pub kind: MemoryKind,
+    /// Whom a fact or relationship is about. Not needed in the book of a
+    /// character.
+    pub character_id: Option<i64>,
     #[serde(default)]
     pub title: String,
     pub content: String,
@@ -318,6 +367,8 @@ pub async fn create_memory(
     let uid = user.id;
     let d = NewMemory::default();
     let new = NewMemory {
+        kind: b.kind,
+        character_id: b.character_id,
         title: b.title,
         content: b.content,
         keywords: b.keywords,
@@ -333,7 +384,20 @@ pub async fn create_memory(
     };
     let target = format!("memory_book/{id}/memories");
     op(&state, uid, &headers, b.op_id, target, move |tx| {
-        let m = entries::create(tx, uid, id, &new)?;
+        let m = match new.kind {
+            MemoryKind::Fact | MemoryKind::Relationship => item::create(tx, uid, id, new)?,
+            MemoryKind::Memory if new.character_id.is_none() => entries::create(tx, uid, id, &new)?,
+            MemoryKind::Memory => {
+                return Err(StoreError::Invalid(
+                    "only a fact or a relationship is about a character".into(),
+                ));
+            }
+            MemoryKind::Topic => {
+                return Err(StoreError::Invalid(
+                    "an entry about a topic is written by the model; start one in the chat".into(),
+                ));
+            }
+        };
         let rev = m.rev;
         Ok((m, Some(rev)))
     })
@@ -382,6 +446,9 @@ pub struct UpdateMemory {
     /// Replaces what it covers and clears `stale`. An empty list covers
     /// nothing.
     pub ranges: Option<Vec<Range>>,
+    /// Where a fact or relationship goes on not holding. Can only leave out
+    /// some of its `ended`, which makes it count there again.
+    pub ended: Option<Vec<MessageRef>>,
 }
 
 /// Changes a memory. What is left out stays.
@@ -416,10 +483,50 @@ pub async fn update_memory(
         depth: b.depth,
         role: b.role,
         ranges: b.ranges,
+        ended: b.ended,
     };
     let target = format!("memory/{id}");
     op(&state, uid, &headers, b.op_id, target, move |tx| {
         let m = entries::update(tx, uid, id, b.base_rev, &patch)?;
+        let rev = m.rev;
+        Ok((m, Some(rev)))
+    })
+    .await
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct MoveToCharacter {
+    pub op_id: String,
+    pub base_rev: i64,
+}
+
+/// Moves a fact or relationship from the chat it was learned in to its
+/// character's own memory book, so that it counts in every chat with them.
+/// Makes that book when there is none.
+#[utoipa::path(
+    post,
+    path = "/api/memory/entries/{id}/to-character",
+    tag = "memory",
+    params(("id" = i64, Path, description = "The fact or relationship")),
+    request_body = MoveToCharacter,
+    responses(
+        (status = 200, body = Memory),
+        (status = 400, description = "Another kind of memory, or it is in the character's book already"),
+        (status = 404, description = "No such memory or character, or one is in the trash"),
+        (status = 409, description = "The memory changed since `base_rev`; `current` holds it"),
+    )
+)]
+pub async fn move_to_character(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<MoveToCharacter>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    let target = format!("memory/{id}");
+    op(&state, uid, &headers, b.op_id, target, move |tx| {
+        let m = item::to_character(tx, uid, id, b.base_rev)?;
         let rev = m.rev;
         Ok((m, Some(rev)))
     })

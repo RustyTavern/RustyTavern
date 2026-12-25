@@ -27,8 +27,8 @@ use crate::sync;
 pub(crate) use history::turns;
 pub use history::{HistoryTurn, history, history_end};
 pub use memory::{
-    About, MemoryJob, Topic, cut_memory_job, has_text, memory_job_to_replace, memory_jobs,
-    open_memory_job, settle_memory_job,
+    About, Facts, MemoryJob, ReadItem, ReadMessage, Topic, cut_memory_job, has_text,
+    memory_job_to_replace, memory_jobs, open_memory_job, save_facts, settle_memory_job,
 };
 pub use queue::{Enqueue, enqueue, recover, reorder, requeue, start};
 pub use requests::{

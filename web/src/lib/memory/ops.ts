@@ -3,7 +3,7 @@
 // switches, the order, the place. Each carries the revision it was based on.
 
 import { ApiError, http, newOpId } from '../api/http';
-import type { Memory, MemoryBook, TrashTarget, UncombineMemory, UpdateMemory, UpdateMemoryBook } from '../api/types';
+import type { Memory, MemoryBook, MoveToCharacter, TrashTarget, UncombineMemory, UpdateMemory, UpdateMemoryBook } from '../api/types';
 import { app, errText } from '../app.svelte';
 import { t } from '../i18n/index.svelte';
 
@@ -32,6 +32,15 @@ export function uncombine(m: Pick<Memory, 'id' | 'rev'>, name: string): Promise<
   return attempt(async () => {
     const on = await http.post<Memory[]>(`/api/memory/entries/${m.id}/uncombine`, { op_id: newOpId(), base_rev: m.rev } satisfies UncombineMemory);
     app.toast(t('memory.combine.undone', { name, count: on.length }), 'info');
+  });
+}
+
+/** Moves a fact or relationship to its character's own book, with a way back. */
+export function toCharacter(m: Memory, name: string): Promise<boolean> {
+  return attempt(async () => {
+    const now = await http.post<Memory>(`/api/memory/entries/${m.id}/to-character`, { op_id: newOpId(), base_rev: m.rev } satisfies MoveToCharacter);
+    const back = () => void attempt(() => updateMemory(now, { book_id: m.book_id }));
+    app.toast(t('memory.facts.moved', { name }), 'info', { label: t('common.action.undo'), run: back });
   });
 }
 

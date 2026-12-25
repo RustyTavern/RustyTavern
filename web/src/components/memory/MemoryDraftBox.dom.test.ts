@@ -15,7 +15,7 @@ afterAll(() => void vi.unstubAllGlobals());
 
 const shown = (status: string, over: Partial<MemoryDraft> = {}, error: string | null = null, books: FullMemoryBook[] = []) => {
   const draft = {
-    generation: { id: 1, status, output: '', error }, range: { first: 1, last: 2 }, messages: 2, sources: [], topic: null, book_id: null, title: '', content: 'They met.', keywords: [], cut: false, ...over,
+    generation: { id: 1, status, output: '', error }, range: { first: 1, last: 2 }, messages: 2, sources: [], topic: null, facts: null, book_id: null, title: '', content: 'They met.', keywords: [], cut: false, ...over,
   } as unknown as MemoryDraft;
   const { unmount } = render(MemoryDraftBox, { chat: new ChatState(1), draft, books, messages: null });
   const text = screen.getByTestId('memory-draft').textContent;
@@ -50,4 +50,27 @@ it('says what an update of a topic changes, and when there is nothing to save', 
   expect(nothing).toContain('The 1 memory read says nothing about "The oath". Nothing is saved.');
   expect(nothing).toContain('Read the next ones');
   expect(nothing).not.toContain('Save memory');
+});
+
+it('lists facts with what is left to decide, and shows an answer that is no list', () => {
+  const p = { index: 0, action: 'add', kind: 'fact', title: '', content: 'limps', item: null, changed: false, message_id: null, state: 'open' };
+  const item = { id: 5, rev: 1, content: 'fears water' };
+  const proposals = [
+    p,
+    { ...p, index: 1, kind: 'relationship', title: 'Rin', content: 'owes her', state: 'accepted' },
+    { ...p, index: 2, action: 'change', content: 'likes water', item, changed: true },
+    { ...p, index: 3, action: 'remove', content: '', item, state: 'dismissed' },
+  ];
+  const facts = { character_id: 1, character: 'Mira', proposals, readable: true } as unknown as NonNullable<MemoryDraft['facts']>;
+  const all = shown('done', { content: '', facts });
+  for (const text of ['Facts found about Mira', 'New fact', 'limps', 'New relationship', 'Rin:', 'Accepted', 'fearslikes water', 'changed, moved or deleted after the model read it', 'Dismissed', 'Dismiss the rest']) expect(all).toContain(text);
+  expect(all).not.toContain('Save memory');
+  expect(all).not.toContain('ended early');
+  expect(shown('done', { content: '', facts, cut: true })).toContain('ended early');
+  expect(shown('done', { content: '', facts: { ...facts, proposals: [] } })).toContain('nothing new about Mira');
+  const generation = { id: 1, status: 'done', output: 'She limps.', error: null } as unknown as MemoryDraft['generation'];
+  const odd = shown('done', { generation, content: '', facts: { ...facts, proposals: [], readable: false } });
+  expect(odd).toContain('did not answer with a list');
+  expect(odd).toContain('She limps.');
+  expect(shown('interrupted', { content: '', facts: { ...facts, proposals: [], readable: false } })).toContain('Facts about Mira could not be found');
 });

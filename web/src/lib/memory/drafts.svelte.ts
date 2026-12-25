@@ -5,7 +5,7 @@
 // this device until they save it.
 
 import { http, newOpId } from '../api/http';
-import type { CombineMemories, FullMemoryBook, Generation, GenerationText, MemoryDraft, MemoryDraftOp, MemoryMode, MessageRange, SaveMemoryDraft, SavedMemoryDraft, StartMemoryDraft, StartTopic } from '../api/types';
+import type { CombineMemories, FindFacts, FullMemoryBook, Generation, GenerationText, MemoryDraft, MemoryDraftOp, MemoryMode, MessageRange, SaveMemoryDraft, SavedMemoryDraft, SettledFact, SettleFact, StartMemoryDraft, StartTopic } from '../api/types';
 import type { ChatState } from '../chat/chat.svelte';
 import { clearDraft, flushAll, loadDraft, saveDraft } from '../chat/drafts';
 import { queue } from '../chat/generation.svelte';
@@ -17,10 +17,12 @@ export const MEMORY_JOBS = 'core:memory';
 
 export type Stage = 'waiting' | 'writing' | 'review' | 'failed';
 
-/** Where a draft stands. A job cut off in the middle still left its text to review, and one that found nothing about its topic says so there. */
+/** Where a draft stands. A job cut off in the middle still left its text to review, and one that found nothing says so there. */
 export function stage(d: MemoryDraft): Stage {
   if (d.generation.status === 'queued') return 'waiting';
   if (d.generation.status === 'running') return 'writing';
+  // An answer that is no list is shown as it came.
+  if (d.facts) return d.facts.readable || d.generation.output.trim() ? 'review' : 'failed';
   return d.content.trim() || d.topic?.nothing ? 'review' : 'failed';
 }
 
@@ -156,6 +158,22 @@ export class MemoryDrafts {
   /** After a draft that found nothing: reads the memories that had no room there. */
   continueTopic(id: number): Promise<Generation> {
     return this.post(`/api/memory/drafts/${id}/continue`, {} satisfies Omit<MemoryDraftOp, 'op_id'>);
+  }
+
+  /** Has the model look for facts about a character in these messages. */
+  findFacts(range: MessageRange, character_id: number | null): Promise<Generation> {
+    return this.post(`/api/chats/${this.chat.id}/memory/facts`, { range, character_id } satisfies Omit<FindFacts, 'op_id'>);
+  }
+
+  /** Makes one proposed change, or sets it aside. */
+  async settle(id: number, index: number, how: 'accept' | 'dismiss'): Promise<SettledFact> {
+    try {
+      return await this.post(`/api/memory/drafts/${id}/${how}`, { index } satisfies Omit<SettleFact, 'op_id'>);
+    } catch (e) {
+      // It may be about an item that changed: show how it stands now.
+      await this.load();
+      throw e;
+    }
   }
 
   /** Saves a memory from a draft, or says what to settle first. */

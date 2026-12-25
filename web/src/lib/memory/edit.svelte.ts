@@ -4,7 +4,7 @@
 // conflict to settle and never overwritten (core rule 3).
 
 import { ApiError, http, newOpId } from '../api/http';
-import type { CreateMemory, Memory, UpdateMemory } from '../api/types';
+import type { CreateMemory, Memory, MemoryKind, UpdateMemory } from '../api/types';
 import { clearDraft, flushAll, loadDraft, saveDraft } from '../chat/drafts';
 
 export interface Text {
@@ -12,6 +12,12 @@ export interface Text {
   content: string;
   /** One per line: a `/regex/` can hold a comma. */
   keywords: string;
+}
+
+/** What a new fact or relationship is, and about whom (MEM-08). */
+export interface NewItem {
+  kind: MemoryKind;
+  character_id: number;
 }
 
 interface Base extends Text {
@@ -51,10 +57,11 @@ export class MemoryEdit {
   /** The last request sent, so trying it again after a lost answer is not a second change. */
   private tried = { body: '', op_id: '' };
 
-  /** `book` is where a new memory goes when `memory` is null. */
+  /** `book` is where a new memory goes when `memory` is null. `item` makes it a fact or relationship, and can change while it is typed. */
   constructor(
     private readonly memory: Memory | null,
     private readonly book: number,
+    public item: NewItem | null = null,
   ) {
     if (memory) {
       this.latest = memory;
@@ -63,7 +70,8 @@ export class MemoryEdit {
   }
 
   private get key(): string {
-    return this.memory ? `memory:${this.memory.id}` : `memory-new:${this.book}`;
+    if (this.memory) return `memory:${this.memory.id}`;
+    return `${this.item ? 'memory-new-item' : 'memory-new'}:${this.book}`;
   }
 
   private get text(): Text {
@@ -172,6 +180,8 @@ export class MemoryEdit {
   }
 
   private create(x: Text): Promise<Memory> {
+    const item = this.item;
+    if (item) return this.post(`/api/memory/books/${this.book}/memories`, { ...item, title: item.kind === 'fact' ? '' : x.title, content: x.content });
     return this.post(`/api/memory/books/${this.book}/memories`, { title: x.title, content: x.content, keywords: lines(x.keywords) });
   }
 

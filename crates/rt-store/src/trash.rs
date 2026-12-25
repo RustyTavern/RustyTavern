@@ -109,7 +109,8 @@ impl Kind {
             }
             // A memory needs no title.
             Kind::Memory => {
-                "iif(t.title = '', substr(t.content, 1, 60), t.title)
+                "iif(t.title = '' OR t.kind = 'relationship',
+                    substr(ltrim(t.title || ': ' || t.content, ': '), 1, 60), t.title)
                  || ' (' || (SELECT name FROM memory_books b WHERE b.id = t.book_id) || ')'"
             }
             _ => "t.name",
@@ -380,6 +381,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
         }
         Kind::Character => {
             crate::memory::books::purge_scope(conn, "character", id)?;
+            crate::memory::item::forget_character(conn, user_id, id)?;
             crate::generations::purge_character(conn, id)?;
             crate::character_shelves::purge_character(conn, id)?;
             conn.execute(

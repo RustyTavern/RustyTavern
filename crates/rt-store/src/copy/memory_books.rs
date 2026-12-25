@@ -10,10 +10,11 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use super::apply::{Apply, damaged};
-use super::{Chat, MEMORY, MEMORY_BOOK, MESSAGE, Meta, Records, Scope};
+use super::{CHARACTER, Chat, MEMORY, MEMORY_BOOK, MESSAGE, Meta, Records, Scope};
 use crate::books::{name_ok, priority_ok};
 use crate::error::{Result, StoreError};
-use crate::memory::entries::{self, MadeFrom, MemoryKind, Mode, Place, Voice};
+use crate::memory::entries::{self, MadeFrom, MemoryKind, MessageRef, Mode, Place, Voice};
+use crate::memory::item;
 use crate::memory::{Range, Source, Told, copied_part};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -41,6 +42,12 @@ pub struct BookMemory {
     pub depth: i64,
     pub role: Voice,
     pub stale: bool,
+    /// Whom an item is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character: Option<i64>,
+    /// Where an item ended.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ended: Vec<MessageRef>,
     pub updated_at: i64,
     pub now: BookMemoryText,
     pub versions: Vec<BookMemoryVersion>,
@@ -133,18 +140,32 @@ pub(super) fn gather(
             if !covers(m.chat_id, &m.ranges) {
                 continue;
             }
+            // An item without the messages it was learned from, or ended at,
+            // would count on every branch.
+            let at = |e: &MessageRef| Range {
+                first: e.message_id,
+                last: e.message_id,
+            };
+            let mut told = m.tells_of.iter().map(|t| (t.chat_id, t.range));
+            let mut ended = m.ended.iter().map(|e| (e.chat_id, at(e)));
+            if m.kind.is_item()
+                && !(told.all(|(chat, r)| covers(Some(chat), &[r]))
+                    && ended.all(|(chat, r)| covers(Some(chat), &[r])))
+            {
+                continue;
+            }
             let text = |mut t: BookMemoryText| {
                 if !t.chat.is_some_and(|c| copied.contains_key(&c)) || !covers(t.chat, &t.ranges) {
                     t.chat = None;
                     t.ranges.clear();
                 }
                 let mut told = Vec::with_capacity(t.tells_of.len());
-                for Told { chat_id, range } in t.tells_of {
-                    let Some(have) = copied.get(&chat_id) else {
+                for old in t.tells_of {
+                    let Some(have) = copied.get(&old.chat_id) else {
                         continue;
                     };
-                    let part = copied_part(conn, range, |id| have.contains(&id).then_some(id))?;
-                    told.extend(part.map(|range| Told { chat_id, range }));
+                    let part = copied_part(conn, old.range, |id| have.contains(&id).then_some(id))?;
+                    told.extend(part.map(|range| Told { range, ..old }));
                 }
                 t.tells_of = told;
                 Ok::<_, StoreError>(t)
@@ -159,13 +180,20 @@ pub(super) fn gather(
                 },
                 kind: m.kind,
                 mode: m.mode,
-                enabled: m.enabled,
+                // An end that does not come along: off, or it would count.
+                enabled: m.enabled && m.ended.iter().all(|e| copied.contains_key(&e.chat_id)),
                 order: m.order,
                 tier: m.tier,
                 place: m.place,
                 depth: m.depth,
                 role: m.role,
                 stale: m.stale,
+                character: m.character_id,
+                ended: m
+                    .ended
+                    .into_iter()
+                    .filter(|e| copied.contains_key(&e.chat_id))
+                    .collect(),
                 updated_at: m.updated_at,
                 now: text(BookMemoryText {
                     title: m.title,
@@ -229,6 +257,7 @@ impl Apply<'_> {
             for m in &b.memories {
                 if let Some(id) = self.find(MEMORY, &m.meta.uid)? {
                     self.ids.insert((MEMORY, m.meta.id), id);
+                    self.new_ends(id, m)?;
                 } else {
                     added.push((self.book_memory(book, m)?, m));
                 }
@@ -249,6 +278,47 @@ impl Apply<'_> {
                     params![id, v.rev, from],
                 )?;
             }
+        }
+        Ok(())
+    }
+
+    /// Ends an item that is here already where it ended at the sender since.
+    /// What took its place there is new and comes along, and would stand
+    /// beside it. One that a person changed here stays as they left it.
+    fn new_ends(&mut self, id: i64, m: &BookMemory) -> Result<()> {
+        if !m.kind.is_item() || m.ended.is_empty() {
+            return Ok(());
+        }
+        let here = match entries::memory(self.conn, self.user_id, id) {
+            Ok(here) if here.kind.is_item() => here,
+            Ok(_) => return Err(damaged()),
+            // In the trash.
+            Err(StoreError::NotFound(_)) => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let (from_there, unchanged): (bool, bool) = self.conn.query_row(
+            "SELECT from_server IS ?2, local_rev IS ?3 FROM copied_records
+             WHERE kind = 'memory' AND local_id = ?1",
+            params![id, self.from_server, here.rev],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        // One that was made here and comes back has no revision to compare
+        // with, only that it went on there.
+        let went_on =
+            here.rev < m.meta.rev && (&here.title, &here.content) == (&m.now.title, &m.now.content);
+        if !(if from_there { unchanged } else { went_on }) {
+            return Ok(());
+        }
+        let ends = self.ends_here(&m.ended)?;
+        let Some(rev) = item::add_ends(self.conn, self.user_id, here, &ends)? else {
+            return Ok(());
+        };
+        if from_there {
+            self.conn.execute(
+                "UPDATE copied_records SET from_rev = ?2, local_rev = ?3, copied_at = ?4
+                 WHERE kind = 'memory' AND local_id = ?1",
+                params![id, m.meta.rev, rev, self.now],
+            )?;
         }
         Ok(())
     }
@@ -314,7 +384,8 @@ impl Apply<'_> {
         {
             return Err(damaged());
         }
-        let now = self.checked_text(&m.now)?;
+        let character = self.known(CHARACTER, m.character);
+        let now = self.checked_text(&m.now, character, &m.ended)?;
         self.conn.execute(
             "INSERT INTO memory_entries (user_id, book_id, chat_id, kind, title, content, keywords,
                 first_message_id, last_message_id, ranges, content_hash, source, prompt, mode,
@@ -336,7 +407,7 @@ impl Apply<'_> {
                 m.now.source.as_str(),
                 m.now.prompt,
                 m.mode.as_str(),
-                m.enabled,
+                m.enabled && !now.lost_end,
                 m.order,
                 m.tier,
                 m.place.as_str(),
@@ -351,7 +422,7 @@ impl Apply<'_> {
         )?;
         let id = self.note(MEMORY, m.meta.id, &m.meta.uid, m.meta.rev)?;
         for v in &m.versions {
-            let t = self.checked_text(&v.text)?;
+            let t = self.checked_text(&v.text, character, &[])?;
             self.conn.execute(
                 "INSERT INTO memory_entry_versions (entry_id, rev, chat_id, title, content,
                     keywords, first_message_id, last_message_id, ranges, content_hash, source,
@@ -378,7 +449,12 @@ impl Apply<'_> {
         Ok(id)
     }
 
-    fn checked_text(&self, t: &BookMemoryText) -> Result<Checked> {
+    fn checked_text(
+        &self,
+        t: &BookMemoryText,
+        character: Option<i64>,
+        ended: &[MessageRef],
+    ) -> Result<Checked> {
         checked(entries::text_ok(&t.title, &t.content))?;
         let keywords = checked(entries::clean_keywords(&t.keywords))?;
         let (chat, ranges) = self.covers(t.chat, &t.ranges)?;
@@ -386,16 +462,43 @@ impl Apply<'_> {
         for t in &t.tells_of {
             let (chat, ranges) = self.covers(Some(t.chat_id), &[t.range])?;
             if let Some(chat_id) = chat {
-                told.extend(ranges.iter().map(|&range| Told { chat_id, range }));
+                told.extend(ranges.iter().map(|&range| Told {
+                    chat_id,
+                    range,
+                    ..*t
+                }));
             }
         }
+        let ends = self.ends_here(ended)?;
         Ok(Checked {
+            lost_end: ends.len() < ended.len(),
             chat,
             ends: entries::range_columns(&ranges)?,
             keywords: crate::memory::to_json(&keywords)?,
             hash: crate::memory::hash(&t.content),
-            extra: entries::extra_column(&told)?,
+            extra: entries::extra_column(&told, character, &ends)?,
         })
+    }
+
+    /// Where an item ended, by the ids here. Without those in a chat that is
+    /// in the trash here.
+    fn ends_here(&self, ended: &[MessageRef]) -> Result<Vec<MessageRef>> {
+        let mut ends = Vec::with_capacity(ended.len());
+        for e in ended {
+            let at = Range {
+                first: e.message_id,
+                last: e.message_id,
+            };
+            if let (Some(chat_id), _) = self.covers(Some(e.chat_id), &[at])?
+                && let Some(message_id) = self.known(MESSAGE, Some(e.message_id))
+            {
+                ends.push(MessageRef {
+                    chat_id,
+                    message_id,
+                });
+            }
+        }
+        Ok(ends)
     }
 
     /// The chat and messages here that a text covers. Nothing when that
@@ -427,6 +530,8 @@ impl Apply<'_> {
 
 struct Checked {
     chat: Option<i64>,
+    /// A chat an item ended in is in the trash here.
+    lost_end: bool,
     ends: (Option<i64>, Option<i64>, Option<String>),
     keywords: String,
     hash: String,

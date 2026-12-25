@@ -78,6 +78,9 @@ pub struct Entry {
     /// The priority of the book this entry is in. When the budget is
     /// short, entries of higher priority books are kept first.
     pub book_priority: i64,
+    /// A heading. The entries with the same one that are placed in the same
+    /// spot become one text below it, where the first of them goes.
+    pub block: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -366,10 +369,16 @@ pub fn activate(
         )
     });
     let mut used = 0;
-    let mut kept = Vec::new();
+    let mut kept: Vec<usize> = Vec::new();
     let mut out = Activated::default();
     for i in by_priority {
-        let cost = count(&entries[i].content);
+        let mut cost = count(&entries[i].content);
+        // The first of a block brings its heading.
+        if let Some(b) = &entries[i].block
+            && !kept.iter().any(|k| entries[*k].block.as_ref() == Some(b))
+        {
+            cost += count(b);
+        }
         if used + cost > s.budget {
             out.over_budget.push(i);
             continue;
@@ -379,10 +388,26 @@ pub fn activate(
     }
     kept.sort_by_key(|i| (entries[*i].order, *i));
     out.used.reserve_exact(kept.len());
-    for i in kept {
+    for (at, &i) in kept.iter().enumerate() {
         let e = &entries[i];
         out.used.extend(reason[i]);
-        let item = (e.source.clone(), e.content.clone());
+        let item = match &e.block {
+            None => (e.source.clone(), e.content.clone()),
+            Some(heading) => {
+                let together =
+                    |k: &&usize| entries[**k].block == e.block && entries[**k].place == e.place;
+                if kept[..at].iter().any(|k| together(&k)) {
+                    // Already in the text of the first one.
+                    continue;
+                }
+                let mut text = heading.clone();
+                for k in kept[at..].iter().filter(together) {
+                    text.push('\n');
+                    text.push_str(&entries[*k].content);
+                }
+                (heading.trim_end_matches(':').to_string(), text)
+            }
+        };
         match e.place {
             Place::BeforeCard => out.before.push(item),
             Place::AfterCard => out.after.push(item),
@@ -679,6 +704,7 @@ fn parse_entry(book: &str, id: String, e: &Value) -> Option<Entry> {
             .unwrap_or(false),
         scan_depth: int(field("scanDepth")).map(|d| d.max(0) as usize),
         book_priority: 0,
+        block: None,
     })
 }
 
@@ -808,6 +834,40 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_block_is_one_text_that_loses_entries_to_the_budget_one_by_one() {
+        let of = |text: &str, order: i64, block: &str| Entry {
+            constant: true,
+            order,
+            block: (!block.is_empty()).then(|| block.to_string()),
+            ..entry(&[], text)
+        };
+        let all = [
+            of("ONE", 3, "About Ann:"),
+            of("alone", 2, ""),
+            of("TWO", 1, "About Ann:"),
+        ];
+        let out = run(&all, &[]);
+        let texts: Vec<&str> = out.before.iter().map(|(_, t)| t.as_str()).collect();
+        assert_eq!(texts, ["About Ann:\nTWO\nONE", "alone"]);
+        assert_eq!(out.before[0].0, "About Ann");
+        let used = |out: &Activated| out.used.iter().map(|u| u.entry).collect::<Vec<_>>();
+        assert_eq!(used(&out), [2, 1, 0]);
+
+        // The heading counts once, and the rest is dropped alone.
+        let with = |budget: usize| {
+            let s = Settings {
+                budget,
+                ..Settings::default()
+            };
+            activate(&all, &[], &s, &|t| t.len(), &mut || 0.0)
+        };
+        assert_eq!(used(&with(10 + 3 + 5 + 3)), [2, 1, 0]);
+        let short = with(10 + 3 + 5 + 2);
+        assert_eq!((used(&short), short.over_budget), (vec![1, 0], vec![2]));
+        assert_eq!(used(&with(10 + 2)), [1], "no heading alone");
     }
 
     #[test]

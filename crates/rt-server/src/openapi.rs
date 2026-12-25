@@ -36,6 +36,9 @@ use crate::AppState;
         crate::memory_drafts::save,
         crate::memory_drafts::rewrite,
         crate::memory_drafts::discard,
+        crate::memory_facts::start,
+        crate::memory_facts::accept,
+        crate::memory_facts::dismiss,
     )
 )]
 struct Doc;

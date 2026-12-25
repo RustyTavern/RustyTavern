@@ -481,6 +481,7 @@ async fn trash_restore_and_purge() {
         let told = |chat_id| memory::Told {
             chat_id,
             range: covers(a, a)[0],
+            source: false,
         };
         let new = NewMemory {
             tells_of: vec![told(chat), told(chat + 1)],

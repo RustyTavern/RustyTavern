@@ -15,6 +15,10 @@ pub enum MemoryKind {
     Memory,
     /// Everything about one topic, its title. It covers no messages.
     Topic,
+    /// One lasting fact about a character, without a title.
+    Fact,
+    /// How a character stands with somebody, the title.
+    Relationship,
 }
 
 /// When a memory is in the prompt.
@@ -49,6 +53,13 @@ pub enum MemoryRole {
 pub struct MessageRange {
     pub first: i64,
     pub last: i64,
+}
+
+/// A message that an item about a character came from or ended at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct MessageRef {
+    pub chat_id: i64,
+    pub message_id: i64,
 }
 
 /// A memory another one was made from, and the revision that was read.
@@ -102,6 +113,14 @@ pub struct Memory {
     pub ranges: Vec<MessageRange>,
     /// The memories it was made from. For a topic, all that were read for it.
     pub made_from: Vec<MadeFrom>,
+    /// Whom a fact or relationship is about: only their replies get it. Null
+    /// for other kinds, and once that character is gone for good.
+    pub character_id: Option<i64>,
+    /// The message a fact or relationship is from, when there is one.
+    pub learned_from: Option<MessageRef>,
+    /// Where a fact or relationship stopped holding: it does not count on a
+    /// branch with one of these messages, and goes on counting on the others.
+    pub ended: Vec<MessageRef>,
     pub source: SummarySource,
     /// The connection and prompt that wrote it; null when a person did.
     pub connection_id: Option<i64>,
@@ -174,6 +193,14 @@ pub struct UpdateMemoryBook {
 pub struct CreateMemory {
     pub op_id: String,
     pub content: String,
+    /// `memory` by default, or `fact` or `relationship`, which take no
+    /// keywords, place or ranges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<MemoryKind>,
+    /// Whom a fact or relationship is about. Not needed in the book of a
+    /// character.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character_id: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -224,6 +251,10 @@ pub struct UpdateMemory {
     pub role: Option<MemoryRole>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ranges: Option<Vec<MessageRange>>,
+    /// Where a fact or relationship goes on not holding. Can only leave out
+    /// some of its `ended`, which makes it count there again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<Vec<MessageRef>>,
 }
 
 /// `POST /api/memory/entries/{id}/restore`
@@ -271,6 +302,9 @@ pub struct MemoryDraft {
     pub sources: Vec<MadeFrom>,
     /// Set when it is about a topic.
     pub topic: Option<TopicDraft>,
+    /// Set when it looks for facts about a character. It has no text to
+    /// save then.
+    pub facts: Option<FactsDraft>,
     /// The book it is for; null for the chat's own, made when it is saved
     /// if there is none.
     pub book_id: Option<i64>,
@@ -295,6 +329,101 @@ pub struct TopicDraft {
     /// The model found nothing about the topic in the memories it read, so
     /// there is nothing to save.
     pub nothing: bool,
+}
+
+/// What a [`MemoryDraft`] about a character has instead of a text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct FactsDraft {
+    pub character_id: i64,
+    /// Their name when it was asked.
+    pub character: String,
+    /// Empty until the job has ended, and when it found nothing.
+    pub proposals: Vec<FactProposal>,
+    /// The model's answer could be read. True while it is being written.
+    pub readable: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum FactAction {
+    Add,
+    Change,
+    Remove,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum FactState {
+    Open,
+    Accepted,
+    Dismissed,
+}
+
+/// One change the model proposes. Nothing is stored until it is accepted.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct FactProposal {
+    /// Its place in the answer, which names it to accept or dismiss it.
+    pub index: usize,
+    pub action: FactAction,
+    /// `fact` or `relationship`.
+    pub kind: MemoryKind,
+    /// Whom a relationship is with; empty for a fact.
+    pub title: String,
+    /// The new text; empty to remove one.
+    pub content: String,
+    /// The stored item it changes or removes, as the model read it.
+    pub item: Option<FactItem>,
+    /// That item is another one by now, so accepting this is a conflict.
+    pub changed: bool,
+    /// The message it was found in, when the model named one.
+    pub message_id: Option<i64>,
+    pub state: FactState,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct FactItem {
+    pub id: i64,
+    pub rev: i64,
+    pub content: String,
+}
+
+/// `POST /api/chats/{id}/memory/facts`: queue a job that looks for facts
+/// and relationships of a character in these messages. Answers with the
+/// [`Generation`]. Uses the connection and length of [`StartMemoryDraft`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct FindFacts {
+    pub op_id: String,
+    pub range: MessageRange,
+    /// Needed in a group.
+    pub character_id: Option<i64>,
+}
+
+/// `POST /api/memory/drafts/{id}/accept` and `/dismiss`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SettleFact {
+    pub op_id: String,
+    /// The proposal's `index`.
+    pub index: usize,
+}
+
+/// The answer to [`SettleFact`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SettledFact {
+    /// The item added, also in place of the one it changes, which ends; null
+    /// when one was removed or the proposal was dismissed.
+    pub memory: Option<Memory>,
+    /// How many proposals are still open. With none left the draft is done
+    /// with.
+    pub open: usize,
+}
+
+/// `POST /api/memory/entries/{id}/to-character`: move a fact or relationship
+/// to its character's own book, so it counts in every chat with them.
+/// Answers with the [`Memory`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct MoveToCharacter {
+    pub op_id: String,
+    pub base_rev: i64,
 }
 
 /// `POST /api/chats/{id}/memory/drafts`: queue a job that writes a memory
@@ -385,5 +514,5 @@ pub struct MemoryDraftOp {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; MemoryKind, MemoryMode, MemoryPlace, MemoryRole, MessageRange, MadeFrom, MemoryBook, Memory, FullMemoryBook, MemoryVersion, CreateMemoryBook, UpdateMemoryBook, CreateMemory, UpdateMemory, RestoreMemory, MemoryLeftOutWhy, MemoryLeftOut, MemoryDraft, TopicDraft, StartMemoryDraft, CombineMemories, StartTopic, UncombineMemory, SaveMemoryDraft, SavedMemoryDraft, MemoryDraftOp]
+    crate::typescript::decls![cfg; MemoryKind, MemoryMode, MemoryPlace, MemoryRole, MessageRange, MessageRef, MadeFrom, MemoryBook, Memory, FullMemoryBook, MemoryVersion, CreateMemoryBook, UpdateMemoryBook, CreateMemory, UpdateMemory, RestoreMemory, MemoryLeftOutWhy, MemoryLeftOut, MemoryDraft, TopicDraft, FactsDraft, FactAction, FactState, FactProposal, FactItem, FindFacts, SettleFact, SettledFact, MoveToCharacter, StartMemoryDraft, CombineMemories, StartTopic, UncombineMemory, SaveMemoryDraft, SavedMemoryDraft, MemoryDraftOp]
 }

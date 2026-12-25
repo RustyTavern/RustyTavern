@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{Range, Source, Told, books, hash, json_column, to_json, topic, up_to};
+use super::{Range, Source, Told, books, hash, item, json_column, to_json, topic, up_to};
 use crate::conversation::message_row;
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
@@ -38,6 +38,19 @@ pub enum MemoryKind {
     Memory,
     /// Everything about one topic, its title (MEM-06). It covers no messages.
     Topic,
+    /// One fact about a character (MEM-08). It covers no messages.
+    Fact,
+    /// How a character stands with somebody, its title (MEM-08). It covers no
+    /// messages.
+    Relationship,
+}
+
+impl MemoryKind {
+    /// Whether it is an item: one sentence about one character, see
+    /// [`super::item`].
+    pub fn is_item(self) -> bool {
+        matches!(self, MemoryKind::Fact | MemoryKind::Relationship)
+    }
 }
 
 /// When a memory is in the prompt.
@@ -94,10 +107,23 @@ macro_rules! stored_as_text {
     )+};
 }
 stored_as_text! {
-    MemoryKind { Memory = "memory", Topic = "topic" }
+    MemoryKind {
+        Memory = "memory",
+        Topic = "topic",
+        Fact = "fact",
+        Relationship = "relationship"
+    }
     Mode { Always = "always", Keyword = "keyword" }
     Place { BeforeCard = "before_card", AfterCard = "after_card", Depth = "depth" }
     Voice { System = "system", User = "user", Assistant = "assistant" }
+}
+
+/// A message of a chat that an item came from or ended at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MessageRef {
+    pub chat_id: i64,
+    pub message_id: i64,
 }
 
 /// A memory another one was made from, and the revision that was read.
@@ -138,10 +164,19 @@ pub struct Memory {
     /// The memories it was made from. For a topic, all that were read for it.
     pub made_from: Vec<MadeFrom>,
     /// For a topic, the messages that the memories it was written from
-    /// covered when they were read. It covers none of them, but its text
-    /// tells of them, also once such a memory is gone.
+    /// covered when they were read. For an item, those it was learned from.
+    /// It covers none of them, but its text tells of them, also once such a
+    /// memory is gone.
     #[serde(skip)]
     pub tells_of: Vec<Told>,
+    /// Whom an item is about; null for the other kinds, and once that
+    /// character was deleted for good.
+    pub character_id: Option<i64>,
+    /// The newest message an item was learned from, when it is known.
+    pub learned_from: Option<MessageRef>,
+    /// Where an item stopped holding: it does not count on a branch with one
+    /// of these messages, and goes on counting on the others.
+    pub ended: Vec<MessageRef>,
     pub source: Source,
     /// The connection and prompt that wrote it; null when a person did.
     pub connection_id: Option<i64>,
@@ -190,6 +225,9 @@ pub struct NewMemory {
     pub ranges: Vec<Range>,
     pub made_from: Vec<MadeFrom>,
     pub tells_of: Vec<Told>,
+    /// For an item.
+    pub character_id: Option<i64>,
+    pub ended: Vec<MessageRef>,
     pub source: Source,
     pub connection_id: Option<i64>,
     pub prompt: Option<String>,
@@ -212,6 +250,8 @@ impl Default for NewMemory {
             ranges: Vec::new(),
             made_from: Vec::new(),
             tells_of: Vec::new(),
+            character_id: None,
+            ended: Vec::new(),
             source: Source::Manual,
             connection_id: None,
             prompt: None,
@@ -234,6 +274,8 @@ pub struct MemoryPatch {
     pub depth: Option<i64>,
     pub role: Option<Voice>,
     pub ranges: Option<Vec<Range>>,
+    /// Where an item goes on not holding. Can only leave some out.
+    pub ended: Option<Vec<MessageRef>>,
 }
 
 pub(super) const COLUMNS: &str = "e.id, e.book_id, e.title, e.content, e.keywords, e.mode,
@@ -242,25 +284,35 @@ pub(super) const COLUMNS: &str = "e.id, e.book_id, e.title, e.content, e.keyword
     e.rev, e.created_at, e.updated_at, e.kind, e.extra";
 
 /// The `extra` column of a memory and of its versions.
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct Extra {
     #[serde(default)]
     tells_of: Vec<Told>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    character_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ended: Vec<MessageRef>,
 }
 
-fn tells_of(r: &Row<'_>, at: usize) -> rusqlite::Result<Vec<Told>> {
+fn extra(r: &Row<'_>, at: usize) -> rusqlite::Result<Extra> {
     if r.get_ref(at)? == rusqlite::types::ValueRef::Null {
-        return Ok(Vec::new());
+        return Ok(Extra::default());
     }
-    Ok(json_column::<Extra>(r, at)?.tells_of)
+    json_column(r, at)
 }
 
-/// What [`tells_of`] reads back.
-pub(crate) fn extra_column(tells_of: &[Told]) -> Result<Option<String>> {
-    (!tells_of.is_empty())
+/// What [`extra`] reads back.
+pub(crate) fn extra_column(
+    tells_of: &[Told],
+    character_id: Option<i64>,
+    ended: &[MessageRef],
+) -> Result<Option<String>> {
+    (!tells_of.is_empty() || character_id.is_some() || !ended.is_empty())
         .then(|| {
             to_json(&Extra {
                 tells_of: tells_of.to_vec(),
+                character_id,
+                ended: ended.to_vec(),
             })
         })
         .transpose()
@@ -290,6 +342,8 @@ pub(crate) fn range_columns(
 }
 
 pub(super) fn row(r: &Row<'_>) -> rusqlite::Result<Memory> {
+    let extra = extra(r, 25)?;
+    let source = extra.tells_of.iter().rfind(|t| t.source);
     Ok(Memory {
         id: r.get(0)?,
         book_id: r.get(1)?,
@@ -314,7 +368,13 @@ pub(super) fn row(r: &Row<'_>) -> rusqlite::Result<Memory> {
         created_at: r.get(22)?,
         updated_at: r.get(23)?,
         kind: r.get(24)?,
-        tells_of: tells_of(r, 25)?,
+        character_id: extra.character_id,
+        learned_from: source.map(|t| MessageRef {
+            chat_id: t.chat_id,
+            message_id: t.range.last,
+        }),
+        tells_of: extra.tells_of,
+        ended: extra.ended,
     })
 }
 
@@ -374,7 +434,7 @@ pub(crate) fn version_rows(conn: &Connection, id: i64) -> Result<Vec<MemoryVersi
             connection_id: r.get(10)?,
             prompt: r.get(11)?,
             created_at: r.get(12)?,
-            tells_of: tells_of(r, 13)?,
+            tells_of: extra(r, 13)?.tells_of,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -606,7 +666,7 @@ pub(super) fn insert(conn: &Connection, i: &Insert<'_>) -> Result<i64> {
             i.n.prompt,
             i.stale,
             i.now,
-            extra_column(&i.n.tells_of)?
+            extra_column(&i.n.tells_of, i.n.character_id, &i.n.ended)?
         ],
     )?;
     let id = conn.last_insert_rowid();
@@ -663,7 +723,7 @@ pub(super) fn save(
             changed.checked,
             changed.unsure,
             now_secs(),
-            extra_column(&m.tells_of)?
+            extra_column(&m.tells_of, m.character_id, &m.ended)?
         ],
     )?;
     if changed.text {
@@ -724,6 +784,17 @@ pub fn update(
         if !m.ranges.is_empty() {
             return Err(invalid("an entry about a topic covers no messages".into()));
         }
+    }
+    if let Some(ended) = &p.ended {
+        if ended.iter().any(|e| !m.ended.contains(e)) {
+            return Err(invalid(
+                "a fact or relationship ends where a suggestion was accepted; this can only take that back".into(),
+            ));
+        }
+        m.ended.clone_from(ended);
+    }
+    if m.kind.is_item() {
+        item::check(conn, user_id, &before, &mut m)?;
     }
     text_ok(&m.title, &m.content)?;
     numbers_ok(m.order, m.depth, m.tier)?;
@@ -880,7 +951,7 @@ pub(super) fn mark_stale(conn: &Connection, user_id: i64, chat_id: i64, ids: &[i
             set_stale(conn, user_id, id, true)?;
         }
     }
-    Ok(())
+    item::mark_stale(conn, user_id, chat_id, ids)
 }
 
 /// Takes a chat that goes for good out of what memories cover. Their
@@ -892,19 +963,32 @@ pub(super) fn forget_chat(conn: &Connection, user_id: i64, chat_id: i64) -> Resu
          WHERE chat_id = ?1",
         params![chat_id],
     )?;
+    // Without its end an item would count again, in every chat.
+    let off: Vec<i64> = conn
+        .prepare_cached(
+            "UPDATE memory_entries SET enabled = 0, rev = rev + 1, updated_at = ?2
+             WHERE extra IS NOT NULL
+               AND EXISTS (SELECT 1 FROM json_each(extra, '$.ended') t
+                           WHERE json_extract(t.value, '$.chat_id') = ?1)
+             RETURNING id",
+        )?
+        .query_map(params![chat_id, now_secs()], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     for table in ["memory_entries", "memory_entry_versions"] {
-        conn.execute(
-            &format!(
-                "UPDATE {table} SET extra = json_set(extra, '$.tells_of',
-                     json((SELECT json_group_array(json(t.value))
-                           FROM json_each(extra, '$.tells_of') t
-                           WHERE json_extract(t.value, '$.chat_id') != ?1)))
-                 WHERE extra IS NOT NULL
-                   AND EXISTS (SELECT 1 FROM json_each(extra, '$.tells_of') t
-                               WHERE json_extract(t.value, '$.chat_id') = ?1)"
-            ),
-            params![chat_id],
-        )?;
+        for list in ["$.tells_of", "$.ended"] {
+            conn.execute(
+                &format!(
+                    "UPDATE {table} SET extra = json_set(extra, '{list}',
+                         json((SELECT json_group_array(json(t.value))
+                               FROM json_each(extra, '{list}') t
+                               WHERE json_extract(t.value, '$.chat_id') != ?1)))
+                     WHERE extra IS NOT NULL
+                       AND EXISTS (SELECT 1 FROM json_each(extra, '{list}') t
+                                   WHERE json_extract(t.value, '$.chat_id') = ?1)"
+                ),
+                params![chat_id],
+            )?;
+        }
     }
     let ids: Vec<i64> = conn
         .prepare_cached(
@@ -914,7 +998,13 @@ pub(super) fn forget_chat(conn: &Connection, user_id: i64, chat_id: i64) -> Resu
         )?
         .query_map(params![chat_id, now_secs()], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    for id in ids {
+    tell_updated(conn, user_id, &ids)?;
+    tell_updated(conn, user_id, &off)
+}
+
+/// Tells open clients about memories that housekeeping changed.
+pub(super) fn tell_updated(conn: &Connection, user_id: i64, ids: &[i64]) -> Result<()> {
+    for &id in ids {
         match memory(conn, user_id, id) {
             Ok(m) => emit(conn, user_id, &m, "updated")?,
             Err(StoreError::NotFound(_)) => {}

@@ -2,12 +2,12 @@
 
 //! Which memories a prompt can use, and what each one covers of it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, params};
 
 use super::entries::{COLUMNS, Memory, MemoryKind, row};
-use super::{Range, up};
+use super::{Range, item, up};
 use crate::error::Result;
 
 /// A memory that applies to a prompt.
@@ -19,7 +19,8 @@ pub struct ForPrompt {
     /// The messages of this prompt's branch that it covers.
     pub covered: Vec<i64>,
     /// The messages of this prompt's branch that its text tells of: those it
-    /// covers, or for a topic those the memories it was written from did.
+    /// covers, or for a topic those the memories it was written from did, or
+    /// for an item those it was learned from.
     pub tells_of: Vec<i64>,
     /// What to use when this one is not: the memories it was made from that
     /// combining turned off and that apply themselves.
@@ -68,7 +69,9 @@ impl Branch {
 /// ends at `end`: from the chat's own books, its group's and the speaker's.
 /// One that covers messages of this chat counts only on a branch through
 /// its last covered message; on another, a combined memory gives way to
-/// those it was made from. One of another chat always counts.
+/// those it was made from. An item counts only on a branch with the messages
+/// it was learned from, until one it ended at. One of another
+/// chat counts unless it ended there.
 pub fn books_for_prompt(
     conn: &Connection,
     user_id: i64,
@@ -98,18 +101,27 @@ pub fn books_for_prompt(
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let is_topic = |f: &ForPrompt| f.memory.kind == MemoryKind::Topic;
+    // An item is for the replies of the character it is about.
+    found.retain(|f| {
+        let m = &f.memory;
+        !m.kind.is_item() || (m.enabled && m.character_id.is_some() && m.character_id == speaker)
+    });
+    let told = |f: &ForPrompt| f.memory.kind == MemoryKind::Topic || f.memory.kind.is_item();
     let here = found
         .iter()
-        .any(|f| f.memory.chat_id == Some(chat_id) || is_topic(f));
+        .any(|f| f.memory.chat_id == Some(chat_id) || told(f));
     let path = match end {
         Some(end) if here => up(conn, end)?,
         _ => Vec::new(),
     };
+    if found.iter().any(|f| f.memory.kind.is_item()) {
+        let path: HashSet<i64> = path.iter().copied().collect();
+        found.retain(|f| !f.memory.kind.is_item() || item::holds(&f.memory, chat_id, &path));
+    }
     let branch = Branch { chat_id, path };
-    for f in found.iter_mut().filter(|f| f.memory.enabled && is_topic(f)) {
-        let told = f.memory.tells_of.iter().filter(|t| t.chat_id == chat_id);
-        f.tells_of = branch.within(&told.map(|t| t.range).collect::<Vec<_>>());
+    for f in found.iter_mut().filter(|f| f.memory.enabled && told(f)) {
+        let list = f.memory.tells_of.iter().filter(|t| t.chat_id == chat_id);
+        f.tells_of = branch.within(&list.map(|t| t.range).collect::<Vec<_>>());
     }
     let (on, off): (Vec<_>, Vec<_>) = found.into_iter().partition(|f| f.memory.enabled);
     let mut off = off.into_iter().map(|f| (f.memory.id, f)).collect();

@@ -74,6 +74,12 @@
     return title ? t('memory.place.groupNamed', { name: title }) : t('memory.place.otherGroup');
   }
 
+  /** A fact can be added here where it is clear whom it is about. */
+  function people(scope: string): { id: number; name: string }[] {
+    const c = scope.startsWith('character:') ? library.byId(Number(scope.slice('character:'.length))) : undefined;
+    return c ? [{ id: c.id, name: c.name }] : [];
+  }
+
   onMount(() => {
     void load();
     // For the names of the characters books belong to.
@@ -109,7 +115,7 @@
             <b>{b.name}</b>
             <span class="muted">{placeName(b.scope)} · {t('memory.book.count', { count: b.memories })}</span>
           </button>
-          {#if opened[b.id]}<MemoryBookBox full={opened[b.id]!} books={names} places={[{ value: b.scope, label: placeName(b.scope) }]} onreload={load} />{/if}
+          {#if opened[b.id]}<MemoryBookBox full={opened[b.id]!} books={names} people={people(b.scope)} places={[{ value: b.scope, label: placeName(b.scope) }]} onreload={load} />{/if}
         </li>
       {/each}
     </ul>

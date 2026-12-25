@@ -1084,6 +1084,7 @@ async fn a_topic_stays_one_and_knows_what_it_read() {
             let told = |first, last| memory::Told {
                 chat_id: chat,
                 range: Range { first, last },
+                source: false,
             };
             let new = NewMemory {
                 title: "The ferry".into(),
@@ -1133,6 +1134,114 @@ async fn a_topic_stays_one_and_knows_what_it_read() {
     json.as_object_mut().unwrap().remove("kind");
     old.memory_books[0].memories[0] = serde_json::from_value(json).unwrap();
     assert_eq!(old.memory_books, books);
+}
+
+#[tokio::test]
+async fn an_item_goes_along_with_its_character_and_messages() {
+    let a = world().await;
+    let b = Server::new().await;
+    let (chat, mira) = (a.chat, a.mira);
+    let last = a
+        .server
+        .w(move |c, u| {
+            let last = say(c, u, chat, "I cannot swim.", None);
+            let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+            let new = NewMemory {
+                kind: memories::MemoryKind::Fact,
+                content: "cannot swim".into(),
+                character_id: Some(mira),
+                tells_of: vec![memory::Told {
+                    chat_id: chat,
+                    range: Range { first: last, last },
+                    source: true,
+                }],
+                ..NewMemory::default()
+            };
+            let m = memory::item::create(c, u, book, new)?;
+            let at = memories::MessageRef {
+                chat_id: chat,
+                message_id: last,
+            };
+            memory::item::end(c, u, (m.id, m.rev), at)?;
+            c.execute(
+                "UPDATE messages SET status = 'streaming' WHERE id = ?1",
+                params![last],
+            )?;
+            Ok(last)
+        })
+        .await;
+    let items = |r: &Records| {
+        let all = r.memory_books.iter().flat_map(|b| &b.memories);
+        all.filter(|m| m.kind.is_item())
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let sent = a.server.send(a.one_chat()).await;
+    assert!(items(&sent.1).is_empty(), "it waits for its message");
+    b.receive(sent).await.unwrap();
+    a.server
+        .w(move |c, _| {
+            c.execute(
+                "UPDATE messages SET status = 'complete' WHERE id = ?1",
+                params![last],
+            )?;
+            Ok(())
+        })
+        .await;
+    let sent = a.server.send(a.one_chat()).await;
+    let item = items(&sent.1).remove(0);
+    let end = item.ended[0].message_id;
+    let at = sent.1.chats[0].messages.iter().position(|m| m.id == end);
+    let at = at.unwrap();
+    let who = sent
+        .1
+        .characters
+        .iter()
+        .find(|c| Some(c.meta.id) == item.character);
+    let who = who.unwrap().meta.uid.clone();
+    b.receive(sent).await.unwrap();
+    let (id, who) = (b.by_uid(item.meta.uid).await, b.by_uid(who).await);
+    b.w(move |c, u| {
+        let m = memories::memory(c, u, id)?;
+        assert_eq!(m.character_id, Some(who));
+        let from = m.learned_from.unwrap();
+        let text: String = c.query_row(
+            "SELECT content FROM message_parts WHERE message_id = ?1",
+            [from.message_id],
+            |r| r.get(0),
+        )?;
+        assert_eq!(text, "I cannot swim.");
+        let ended = m.ended[0];
+        assert_eq!(ended.chat_id, from.chat_id);
+        let before: i64 = c.query_row(
+            "SELECT count(*) FROM messages WHERE chat_id = ?1 AND id < ?2",
+            [ended.chat_id, ended.message_id],
+            |r| r.get(0),
+        )?;
+        assert_eq!((before, m.enabled), (at as i64, true));
+        Ok(())
+    })
+    .await;
+
+    // In her own book, without the chat it ended in: off, or it would count.
+    a.server
+        .w(move |c, u| {
+            let book = &memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0];
+            let patch = memory_books::BookPatch {
+                scope: Some(SettingScope::Character(mira)),
+                ..memory_books::BookPatch::default()
+            };
+            memory_books::update(c, u, book.id, book.rev, &patch)?;
+            Ok(())
+        })
+        .await;
+    let alone = Pick {
+        characters: vec![mira],
+        ..Pick::default()
+    };
+    let sent = a.server.send(alone).await;
+    let item = items(&sent.1).remove(0);
+    assert_eq!((item.enabled, item.ended.len()), (false, 0));
 }
 
 #[tokio::test]
@@ -1354,4 +1463,171 @@ async fn size_counts_what_goes_along() {
         (1, 0, 0)
     );
     assert_eq!((small.1.characters, small.1.chats), (2, 1));
+}
+
+/// A fact is copied, then changed at home, then the chat is copied again.
+#[tokio::test]
+async fn copying_again_does_not_leave_the_old_fact_beside_the_new() {
+    let a = world().await;
+    let b = Server::new().await;
+    let (chat, mira) = (a.chat, a.mira);
+    let (id, rev) = a
+        .server
+        .w(move |c, u| {
+            let at = say(c, u, chat, "I cannot swim.", None);
+            let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+            let new = NewMemory {
+                kind: memories::MemoryKind::Fact,
+                content: "cannot swim".into(),
+                character_id: Some(mira),
+                tells_of: vec![memory::Told {
+                    chat_id: chat,
+                    range: Range {
+                        first: at,
+                        last: at,
+                    },
+                    source: true,
+                }],
+                ..NewMemory::default()
+            };
+            let m = memory::item::create(c, u, book, new)?;
+            Ok((m.id, m.rev))
+        })
+        .await;
+    b.receive(a.server.send(a.one_chat()).await).await.unwrap();
+    a.server
+        .w(move |c, u| {
+            let at = say(c, u, chat, "I learned to swim.", None);
+            let r = memory::item::Rewrite {
+                content: "swims well".into(),
+                tells_of: vec![memory::Told {
+                    chat_id: chat,
+                    range: Range {
+                        first: at,
+                        last: at,
+                    },
+                    source: true,
+                }],
+                connection_id: None,
+                prompt: None,
+                changed: false,
+            };
+            let end = memories::MessageRef {
+                chat_id: chat,
+                message_id: at,
+            };
+            memory::item::replace(c, u, (id, rev), end, r)?;
+            Ok(())
+        })
+        .await;
+    let sent = a.server.send(a.one_chat()).await;
+    let (cu, mu) = {
+        let r = &sent.1;
+        let of = |id: i64| {
+            r.characters
+                .iter()
+                .find(|c| c.meta.id == id)
+                .unwrap()
+                .meta
+                .uid
+                .clone()
+        };
+        (r.chats[0].meta.uid.clone(), of(mira))
+    };
+    b.receive(sent).await.unwrap();
+    let texts = |chat: i64, who: i64| {
+        move |c: &Transaction<'_>, u: i64| {
+            let end = c.query_row(
+                "SELECT head_message_id FROM chats WHERE id = ?1",
+                [chat],
+                |r| r.get(0),
+            )?;
+            let all = memory::books_for_prompt(c, u, chat, Some(who), end)?;
+            let all = all.into_iter().filter(|f| f.memory.kind.is_item());
+            Ok(all.map(|f| f.memory.content).collect::<Vec<_>>())
+        }
+    };
+    assert_eq!(
+        a.server.w(texts(chat, mira)).await,
+        ["swims well"],
+        "sender"
+    );
+    let (c2, m2) = (b.by_uid(cu).await, b.by_uid(mu).await);
+    assert_eq!(b.w(texts(c2, m2)).await, ["swims well"], "receiver");
+    // Once more changes nothing, and what a person took back stays so.
+    let fact = |c: &Transaction<'_>, u: i64| -> rt_store::Result<memories::Memory> {
+        let id = c.query_row(
+            "SELECT id FROM memory_entries WHERE content = 'cannot swim'",
+            [],
+            |r| r.get(0),
+        )?;
+        memories::memory(c, u, id)
+    };
+    let before = b.w(fact).await;
+    assert_eq!(before.ended.len(), 1);
+    b.receive(a.server.send(a.one_chat()).await).await.unwrap();
+    assert_eq!(b.w(fact).await, before);
+    b.w(move |c, u| {
+        let patch = memories::MemoryPatch {
+            ended: Some(Vec::new()),
+            ..memories::MemoryPatch::default()
+        };
+        memories::update(c, u, before.id, before.rev, &patch)?;
+        Ok(())
+    })
+    .await;
+    b.receive(a.server.send(a.one_chat()).await).await.unwrap();
+    assert!(b.w(fact).await.ended.is_empty(), "taken back here");
+}
+
+/// A fact made here is changed on the other server, and the chat comes back.
+#[tokio::test]
+async fn a_fact_changed_on_the_other_server_ends_here_too() {
+    let a = world().await;
+    let b = Server::new().await;
+    let (chat, mira) = (a.chat, a.mira);
+    let id = a
+        .server
+        .w(move |c, u| {
+            let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+            let new = NewMemory {
+                kind: memories::MemoryKind::Fact,
+                content: "cannot swim".into(),
+                character_id: Some(mira),
+                ..NewMemory::default()
+            };
+            Ok(memory::item::create(c, u, book, new)?.id)
+        })
+        .await;
+    let sent = a.server.send(a.one_chat()).await;
+    let uid = sent.1.chats[0].meta.uid.clone();
+    b.receive(sent).await.unwrap();
+    let there = b.by_uid(uid).await;
+    b.w(move |c, u| {
+        let at = say(c, u, there, "I learned to swim.", None);
+        let old: (i64, i64) = c.query_row(
+            "SELECT id, rev FROM memory_entries WHERE content = 'cannot swim'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let at = memories::MessageRef {
+            chat_id: there,
+            message_id: at,
+        };
+        memory::item::end(c, u, old, at)?;
+        Ok(())
+    })
+    .await;
+    let back = Pick {
+        chats: vec![there],
+        ..Pick::default()
+    };
+    a.server.receive(b.send(back).await).await.unwrap();
+    a.server
+        .w(move |c, u| {
+            let m = memories::memory(c, u, id)?;
+            assert_eq!((m.ended.len(), m.ended[0].chat_id), (1, chat));
+            Ok(())
+        })
+        .await;
 }

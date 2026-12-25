@@ -95,7 +95,7 @@ pub(super) fn add(
     for m in &memories.memories {
         let origin = LoreOrigin::Memory(&m.book, m.memory.id);
         origins.push((entries.len(), origin));
-        let mut entry = memory::entry(m);
+        let mut entry = memory::entry(m, &cx.speaker.name);
         preset_prompts::place_memory(preset, &mut entry);
         entries.extend(named(vec![entry], &cx.speaker.name, &input.user_name));
     }

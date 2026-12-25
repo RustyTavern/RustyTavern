@@ -2,7 +2,7 @@
 // Rules of the memory books panel (MEM-01) that need no DOM or server: what
 // a memory covers in a chat, what it costs, and where a moved one goes.
 
-import type { Memory, TreeNode } from '../api/types';
+import type { Memory, MessageRef, TreeNode } from '../api/types';
 import { utf8Length } from '../chat/utf8';
 
 /** The same estimate as `rt_prompt::estimate_tokens`. */
@@ -21,6 +21,8 @@ export function nameOf(m: Pick<Memory, 'title' | 'content'>): string {
 export class Messages {
   private readonly byId: Map<number, TreeNode>;
   private readonly shown: Set<number>;
+  /** The branch on screen with its deleted messages. */
+  private readonly branch: Set<number>;
 
   constructor(
     tree: readonly TreeNode[],
@@ -28,15 +30,25 @@ export class Messages {
   ) {
     this.byId = new Map(tree.map((n) => [n.id, n]));
     this.shown = new Set(head === null ? [] : this.path(head));
+    this.branch = new Set(head === null ? [] : this.up(head).map((n) => n.id));
+  }
+
+  /** From a message to the first one of its branch. */
+  private up(id: number): TreeNode[] {
+    const out: TreeNode[] = [];
+    for (let at = this.byId.get(id); at; at = at.parent_id === null ? undefined : this.byId.get(at.parent_id)) out.push(at);
+    return out;
   }
 
   /** The messages up to `id` that are not deleted, oldest first. */
   path(id: number): number[] {
-    const out: number[] = [];
-    for (let at = this.byId.get(id); at; at = at.parent_id === null ? undefined : this.byId.get(at.parent_id)) {
-      if (!at.deleted) out.push(at.id);
-    }
-    return out.reverse();
+    const live = this.up(id).filter((n) => !n.deleted);
+    return live.map((n) => n.id).reverse();
+  }
+
+  /** Whether it is on the branch on screen, also when it was deleted from the middle. */
+  passed(id: number): boolean {
+    return this.branch.has(id);
   }
 
   onScreen(id: number): boolean {
@@ -68,9 +80,34 @@ export function covered(m: Pick<Memory, 'chat_id' | 'ranges'>, chat: number | nu
   return { kind: 'here', from: from + 1, to, gaps: inside.slice(from, to).includes(false), first: path[from]!, onBranch: messages.onScreen(end.last) };
 }
 
+/** A fact or relationship of one character (MEM-08), which is no part of the story in a book. */
+export function isItem(m: Pick<Memory, 'kind'>): boolean {
+  return m.kind === 'fact' || m.kind === 'relationship';
+}
+
+/** The message an item was learned from or ended at, in the shape `covered` takes. */
+export function origin(from: MessageRef | null): Pick<Memory, 'chat_id' | 'ranges'> {
+  return from ? { chat_id: from.chat_id, ranges: [{ first: from.message_id, last: from.message_id }] } : { chat_id: null, ranges: [] };
+}
+
+/** Where an item ended as far as this chat is concerned: on the branch on screen, or in another chat. The server's rule is `item::holds`. */
+export function endedHere(m: Pick<Memory, 'ended'>, chat: number | null, messages: Messages | null): MessageRef[] {
+  return m.ended.filter((e) => e.chat_id !== chat || messages?.passed(e.message_id));
+}
+
+/** An item in one line. */
+export function lineOf(m: Pick<Memory, 'title' | 'content'>): string {
+  return m.title ? `${m.title}: ${m.content}` : m.content;
+}
+
 /** What the memories that are always in the prompt here cost. */
 export function alwaysTokens(memories: readonly Memory[], chat: number | null, messages: Messages | null): number {
   const applies = (m: Memory) => {
+    if (isItem(m)) {
+      const from = m.learned_from;
+      const learned = from?.chat_id !== chat || !messages || messages.passed(from.message_id);
+      return learned && !endedHere(m, chat, messages).length;
+    }
     const c = covered(m, chat, messages);
     return c === null || c.kind === 'other' || (c.kind === 'here' && c.onBranch);
   };
@@ -81,7 +118,7 @@ export function alwaysTokens(memories: readonly Memory[], chat: number | null, m
     .filter((m) => m.enabled)
     .flatMap(used)
     .filter((m) => m.mode === 'always')
-    .reduce((sum, m) => sum + estimateTokens(m.content), 0);
+    .reduce((sum, m) => sum + estimateTokens(isItem(m) ? lineOf(m) : m.content), 0);
 }
 
 /** The memories of the book that `m` was made from, in order. */
