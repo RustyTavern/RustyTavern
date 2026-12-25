@@ -587,7 +587,13 @@ async fn the_first_window_to_claim_a_call_answers_it() {
     let g = with_tool().await;
     let (_, j) = g.generate(NEW, json!({"kind": "new"})).await;
     let event = announced(&g).await;
-    assert!(!event.to_string().contains("1d6"), "{event}");
+    // Exactly these fields, so the arguments stay out. Searching the text for
+    // "1d6" would also hit a random call id (#758).
+    assert_eq!(
+        event,
+        json!({"extension": "st-dice", "call": event["call"]}),
+        "{event}"
+    );
     let call_path = format!(
         "/api/ext/st-dice/tool-calls/{}",
         event["call"].as_str().unwrap()
