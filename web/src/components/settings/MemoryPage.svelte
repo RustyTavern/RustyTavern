@@ -3,10 +3,12 @@
      book's memories load when it is opened. -->
 <script lang="ts">
   import { onMount } from 'svelte';
+  import KeepNewest from '../memory/KeepNewest.svelte';
   import MemoryBookBox from '../memory/MemoryBookBox.svelte';
   import SceneSettings from '../memory/SceneSettings.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
+  import { keepNewest } from '../../lib/chat/summary.svelte';
   import type { ChatSummary, FullMemoryBook, MemoryBook } from '../../lib/api/types';
   import { t } from '../../lib/i18n/index.svelte';
   import { library } from '../../lib/library/library.svelte';
@@ -88,6 +90,11 @@
     {t('memory.page.hide')}
   </label>
   <p class="muted">{t('memory.page.hideHint')}</p>
+  <label class="opt">
+    {t('memory.page.keepNewest')}
+    <KeepNewest value={keepNewest(app.userSettings['history_keep_newest']?.value)} label={t('memory.page.keepNewest')} onsave={(v) => app.setUserSetting('history_keep_newest', v)} />
+  </label>
+  <p class="muted">{t('memory.page.keepNewestHint')}</p>
   <SceneSettings />
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if !books}

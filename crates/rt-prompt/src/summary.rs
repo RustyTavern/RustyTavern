@@ -33,6 +33,9 @@ pub enum Position {
 pub struct Settings {
     /// Leave the covered messages out of the history.
     pub hide_covered: bool,
+    /// This many of the newest messages stay even when covered, so the
+    /// model always sees what it answers.
+    pub keep_newest: usize,
     pub position: Position,
     pub depth: usize,
     /// Wraps the summary; `{{summary}}` marks where it goes.
@@ -43,6 +46,7 @@ impl Default for Settings {
     fn default() -> Settings {
         Settings {
             hide_covered: true,
+            keep_newest: 1,
             position: Position::BeforeHistory,
             depth: 4,
             template: DEFAULT_TEMPLATE.to_string(),
@@ -85,7 +89,9 @@ pub fn apply(input: &mut Input, summary: &Summary, settings: &Settings) {
         return;
     }
     if settings.hide_covered {
-        let n = summary.covered.min(input.history.len());
+        let n = summary
+            .covered
+            .min(input.history.len().saturating_sub(settings.keep_newest));
         input.history.drain(..n);
     }
     let text = fill(&settings.template, &summary.text);
@@ -433,11 +439,25 @@ mod tests {
     }
 
     #[test]
-    fn covering_more_than_the_history_leaves_an_empty_history() {
-        let mut i = input(2);
-        apply(&mut i, &summary(9), &Settings::default());
-        assert!(i.history.is_empty());
-        assert_eq!(i.before_history.len(), 1);
+    fn the_newest_messages_stay_when_the_summary_covers_them() {
+        let left = |turns, covered, keep_newest| {
+            let mut i = input(turns);
+            let s = Settings {
+                keep_newest,
+                ..Settings::default()
+            };
+            apply(&mut i, &summary(covered), &s);
+            assert_eq!(i.before_history.len(), 1);
+            i.history.len()
+        };
+        assert_eq!(left(6, 6, 1), 1);
+        assert_eq!(left(6, 6, 5), 5);
+        // What it does not cover counts toward the number.
+        assert_eq!(left(6, 4, 1), 2);
+        assert_eq!(left(6, 4, 3), 3);
+        // A history shorter than the number, and a summary longer than it.
+        assert_eq!(left(2, 2, 5), 2);
+        assert_eq!(left(2, 9, 1), 1);
     }
 
     #[test]

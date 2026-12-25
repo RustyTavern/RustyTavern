@@ -14,7 +14,7 @@ use rt_store::rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{JobContext, PromptContext, setting};
+use super::{JobContext, PromptContext, keep_newest, setting};
 
 /// What applies, and what the speaker's setting has kept out so far.
 pub(super) struct Loaded {
@@ -160,8 +160,9 @@ pub(super) fn entry(f: &ForPrompt) -> Entry {
 }
 
 /// Takes the messages that memories in the prompt stand in for out of the
-/// history. `used` holds the ids of the memories in the prompt. `shown`
-/// holds the ids of the messages in the history and stays in step with it.
+/// history, except the newest ones the settings keep. `used` holds the ids
+/// of the memories in the prompt. `shown` holds the ids of the messages in
+/// the history and stays in step with it.
 pub(super) fn add(
     loaded: Loaded,
     used: &HashSet<i64>,
@@ -170,12 +171,15 @@ pub(super) fn add(
     input: &mut Input,
 ) -> Vec<MemoryLeftOut> {
     let standing_in = loaded.standing_in(cx);
-    let covered: HashSet<i64> = loaded
+    let mut covered: HashSet<i64> = loaded
         .memories
         .iter()
         .filter(|f| standing_in.contains(&f.memory.id) && used.contains(&f.memory.id))
         .flat_map(|f| f.covered.iter().copied())
         .collect();
+    for id in shown.iter().rev().take(keep_newest(&cx.g.request)) {
+        covered.remove(id);
+    }
     let mut ids = shown.iter();
     input
         .history

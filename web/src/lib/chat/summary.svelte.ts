@@ -20,6 +20,7 @@ import type {
   SummaryState as Stored,
   SummaryVersion,
 } from '../api/types';
+import { app } from '../app.svelte';
 import { queue } from './generation.svelte';
 import type { ChatState } from './chat.svelte';
 
@@ -48,6 +49,23 @@ export function reach(path: readonly Pick<Message, 'id'>[], last: number, hasMor
  */
 export function covers(path: readonly Pick<Message, 'id'>[], index: number, last: number): boolean {
   return index <= path.findIndex((m) => m.id === last);
+}
+
+/**
+ * The setting `history_keep_newest`: how many of the newest messages the
+ * model gets even when a summary or memory covers them. At least one, as on
+ * the server (rt-engine prompt::keep_newest).
+ */
+export function keepNewest(value: unknown): number {
+  return typeof value === 'number' && value >= 1 ? Math.floor(value) : 1;
+}
+
+/** Whether the message at `index` is among the `keep` newest visible ones. */
+export function isNewest(path: readonly Pick<Message, 'hidden'>[], index: number, keep: number): boolean {
+  if (!path[index] || path[index].hidden) return false;
+  let after = 0;
+  for (let i = path.length - 1; i > index && after < keep; i--) if (!path[i]!.hidden) after++;
+  return after < keep;
 }
 
 /**
@@ -123,15 +141,20 @@ export class SummaryState {
     return typeof v === 'number' && v > 0 ? Math.floor(v) : 0;
   }
 
+  /** How many of the newest messages stay in requests whatever covers them: this chat's number, else the one for all chats (#854). */
+  get keepNewest(): number {
+    return keepNewest((this.chat.settings.history_keep_newest ?? app.userSettings.history_keep_newest)?.value);
+  }
+
   get active(): boolean {
     return !!this.summary && !this.summary.cleared;
   }
 
-  /** Whether the message at `index` of the chat's path is in the summary. */
+  /** Whether the message at `index` of the chat's path is left out of requests for the summary. */
   covered(index: number): boolean {
     const s = this.summary;
     if (!s || s.cleared || !this.hides || index < 0) return false;
-    return covers(this.chat.messages, index, s.last_message_id);
+    return covers(this.chat.messages, index, s.last_message_id) && !isNewest(this.chat.messages, index, this.keepNewest);
   }
 
   get reach(): Reach | null {
