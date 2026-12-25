@@ -59,6 +59,18 @@ pub struct FolderImport {
     pub lines: Vec<String>,
 }
 
+/// What turning a lorebook's entries into memories did.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct MadeMemories {
+    /// The memory books that hold them.
+    pub books: Vec<i64>,
+    pub memories: usize,
+    /// What did not carry over as it was, as sentences.
+    pub notes: Vec<String>,
+    /// The lorebook's revision now.
+    pub rev: i64,
+}
+
 /// One document read from another frontend's file, ready to store as new
 /// records. The shapes are RustyTavern's own, so a store step does not
 /// depend on which frontend the file came from.
@@ -158,6 +170,18 @@ pub trait ImportSource: Send + Sync {
         name: Option<&str>,
         hint: Option<&str>,
     ) -> Result<Document, String>;
+    /// How many entries of a stored lorebook are memories in that
+    /// frontend's own way of keeping them.
+    fn memories_in(&self, lorebook: &Value) -> usize;
+    /// Turns those entries of a lorebook into memories, in the caller's
+    /// write. The caller takes the snapshot.
+    fn make_memories(
+        &self,
+        conn: &Connection,
+        user_id: i64,
+        lorebook_id: i64,
+        base_rev: i64,
+    ) -> rt_store::Result<MadeMemories>;
 }
 
 /// Writes RustyTavern records as another frontend's files.

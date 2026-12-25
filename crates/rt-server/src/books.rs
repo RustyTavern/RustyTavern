@@ -11,7 +11,7 @@ use rt_core::settings::Scope;
 use rt_engine::books::{ChatBook, for_chat};
 use rt_store::books::{self, BookPatch, BookSummary, BookView, LinkMode, LinkView, PresetView};
 use rt_store::lore_entries::{self, BookAt, TransferMode};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
@@ -54,6 +54,10 @@ pub fn routes() -> axum::Router<AppState> {
             )),
         )
         .route("/api/lorebooks/{id}/export", routing::get(export))
+        .route(
+            "/api/lorebooks/{id}/make-memories",
+            routing::post(make_memories),
+        )
         .route("/api/presets", routing::get(presets).post(create_preset))
         .route("/api/presets/{id}/rename", routing::post(rename_preset))
         .route("/api/presets/{id}/adopt", routing::post(adopt))
@@ -89,18 +93,73 @@ pub async fn list(
     ))
 }
 
+#[derive(Debug, Serialize)]
+pub struct OneBook {
+    #[serde(flatten)]
+    pub book: BookView,
+    /// How many of its entries can be turned into memories. 0 while the
+    /// module that knows their format is off.
+    pub memory_entries: usize,
+}
+
 /// `GET /api/lorebooks/{id}`
 pub async fn get_one(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): User,
     Path(id): Path<i64>,
-) -> ApiResult<Json<BookView>> {
+) -> ApiResult<Json<OneBook>> {
     Ok(Json(
         state
             .store
-            .read(move |c| books::book(c, user.id, id))
+            .read(move |c| {
+                let book = books::book(c, user.id, id)?;
+                let mut memory_entries = 0;
+                for m in interop::modules() {
+                    if interop::enabled(c, user.id, m)? {
+                        memory_entries += m.import().memories_in(&book.data);
+                    }
+                }
+                Ok(OneBook {
+                    book,
+                    memory_entries,
+                })
+            })
             .await?,
     ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MakeMemoriesBody {
+    pub op_id: String,
+    pub base_rev: i64,
+}
+
+/// `POST /api/lorebooks/{id}/make-memories {op_id, base_rev}`: turns the
+/// entries another frontend kept as memories into a memory book, where the
+/// lorebook is attached. They move to the trash, after a snapshot.
+pub async fn make_memories(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<MakeMemoriesBody>,
+) -> ApiResult<Json<Value>> {
+    let module = interop::sillytavern(&state, user.id).await?;
+    state.store.snapshot("pre-memories").await?;
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("lorebook/{id}/make-memories"),
+        move |tx| {
+            let v = module.import().make_memories(tx, uid, id, b.base_rev)?;
+            let rev = v.rev;
+            Ok((v, Some(rev)))
+        },
+    )
+    .await
 }
 
 #[derive(Debug, Deserialize)]

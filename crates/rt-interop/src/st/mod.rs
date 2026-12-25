@@ -11,6 +11,7 @@
 pub mod chats;
 pub mod documents;
 pub mod export;
+pub mod memory_books;
 pub mod quick_replies;
 pub mod regex_scripts;
 pub mod themes;
@@ -100,6 +101,10 @@ pub struct Report {
     pub lorebooks: Counts,
     /// Books attached to characters and chats from SillyTavern's bindings.
     pub lore_attachments: usize,
+    /// Entries of the MemoryBooks extension that became memories, and the
+    /// memory books they are in.
+    pub memories: usize,
+    pub memory_books: usize,
     pub personas: Counts,
     pub presets: Counts,
     /// Quick Reply entries brought in as global quick-reply buttons.
@@ -123,6 +128,7 @@ pub async fn import_all(
     chats::import_chats(store, user_id, folder, &mut report).await?;
     documents::import_documents(store, user_id, folder, &mut report).await?;
     documents::import_lore_links(store, user_id, folder, &mut report).await?;
+    memory_books::import_memory_books(store, user_id, folder, &mut report).await?;
     quick_replies::import_quick_replies(store, user_id, folder, &mut report).await?;
     regex_scripts::import_regex_scripts(store, user_id, folder, &mut report).await?;
     Ok(report)
