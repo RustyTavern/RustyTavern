@@ -14,6 +14,8 @@
 //!   the sections prompt entries are grouped into). It is stored apart from
 //!   the document and never exported.
 
+use std::collections::{HashMap, HashSet};
+
 use serde_json::{Map, Value};
 
 /// Where an edit lands.
@@ -116,6 +118,48 @@ pub fn set(
         }
     }
     Ok(())
+}
+
+/// The character id SillyTavern keeps the order for every character under.
+const EVERY_CHARACTER: i64 = 100_001;
+
+/// The prompt order in use: each entry's identifier once and whether it is
+/// on. A document without an order lists its prompts as they are, all on.
+pub fn prompt_order(doc: &Value) -> Vec<(&str, bool)> {
+    let lists = doc.get("prompt_order").and_then(Value::as_array);
+    let order = lists
+        .and_then(|l| {
+            l.iter()
+                .find(|o| o.get("character_id").and_then(Value::as_i64) == Some(EVERY_CHARACTER))
+                .or_else(|| l.first())
+        })
+        .and_then(|o| o.get("order"))
+        .and_then(Value::as_array)
+        .or_else(|| doc.get("prompts").and_then(Value::as_array));
+    let mut seen = HashSet::new();
+    order
+        .into_iter()
+        .flatten()
+        .filter_map(|o| {
+            Some((
+                identifier(o)?,
+                o.get("enabled") != Some(&Value::Bool(false)),
+            ))
+        })
+        .filter(|(id, _)| seen.insert(*id))
+        .collect()
+}
+
+/// The entries of the `prompts` list by identifier.
+pub fn prompts_by_id(doc: &Value) -> HashMap<&str, &Value> {
+    let mut out = HashMap::new();
+    let list = doc.get("prompts").and_then(Value::as_array);
+    for p in list.into_iter().flatten() {
+        if let Some(id) = identifier(p) {
+            out.entry(id).or_insert(p);
+        }
+    }
+    out
 }
 
 fn prompts(doc: &Map<String, Value>) -> Option<&Vec<Value>> {

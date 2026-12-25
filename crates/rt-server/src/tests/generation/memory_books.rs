@@ -493,3 +493,28 @@ async fn the_routes_are_described() {
         "string"
     );
 }
+
+#[tokio::test]
+async fn a_preset_without_world_info_still_gets_the_memory() {
+    let g = setup(&["ok"], 1).await;
+    let first = say(&g, "op-mb-say001", "MESSAGE ONE").await;
+    say(&g, "op-mb-say002", "MESSAGE TWO").await;
+    let b = book(&g, "op-mb-book01", "Scenes", format!("chat:{}", g.chat)).await;
+    remember(
+        &g,
+        "op-mb-mem001",
+        b,
+        "THE SCENE",
+        (first, first),
+        json!({}),
+    )
+    .await;
+    let marker = |id: &str| json!({"identifier": id, "marker": true});
+    let main = json!({"identifier": "main", "content": "MARKER"});
+    g.use_story(json!({"prompts": [main, marker("chatHistory")]}))
+        .await;
+    let (prompt, p) = preview(&g).await;
+    assert!(!prompt.contains("MESSAGE ONE"), "{prompt}");
+    let at = |s: &str| prompt.find(s).unwrap_or_else(|| panic!("no {s}: {p}"));
+    assert!(at("MARKER") < at("THE SCENE") && at("THE SCENE") < at("MESSAGE TWO"));
+}

@@ -36,7 +36,7 @@ impl<F> Gen<F> {
         id
     }
 
-    async fn edit(&self, id: i64, op: &str, changes: Value) -> (StatusCode, Value) {
+    pub(super) async fn edit(&self, id: i64, op: &str, changes: Value) -> (StatusCode, Value) {
         let (s, _, j) = send(
             &self.h.app,
             post_local(
@@ -48,7 +48,7 @@ impl<F> Gen<F> {
         (s, j)
     }
 
-    async fn preview(&self, body: Value) -> Value {
+    pub(super) async fn preview(&self, body: Value) -> Value {
         let (s, _, j) = send(
             &self.h.app,
             post_local(&format!("/api/chats/{}/prompt", self.chat), body),
@@ -58,7 +58,7 @@ impl<F> Gen<F> {
         j
     }
 
-    async fn reply(&self, op: &str) -> Value {
+    pub(super) async fn reply(&self, op: &str) -> Value {
         let (s, j) = self.generate(op, json!({"kind": "new"})).await;
         assert_eq!(s, StatusCode::OK, "{j}");
         self.ended(&j["id"]).await
@@ -80,7 +80,7 @@ fn start_with(tool: &str) -> Value {
     json!({"type": "call", "tool": tool, "arguments": {"n": 1}})
 }
 
-fn segment<'a>(p: &'a Value, source: &str) -> &'a str {
+pub(super) fn segment<'a>(p: &'a Value, source: &str) -> &'a str {
     p["segments"]
         .as_array()
         .unwrap()

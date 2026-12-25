@@ -12,7 +12,7 @@ use rt_store::lore_uses::{LoreUse, LoreWhy};
 use rt_store::rusqlite::Connection;
 use serde_json::Value;
 
-use super::{JobContext, PromptContext, memory, rand_percent, setting};
+use super::{JobContext, PromptContext, memory, preset_prompts, rand_percent, setting};
 
 pub(super) type Loaded = Vec<crate::books::ChatBook>;
 
@@ -43,6 +43,7 @@ pub(super) struct Fired {
 pub(super) fn add(
     books: Loaded,
     memories: &mut memory::Loaded,
+    preset: &preset_prompts::Loaded,
     cx: &PromptContext,
     input: &mut Input,
 ) -> Fired {
@@ -94,11 +95,9 @@ pub(super) fn add(
     for m in &memories.memories {
         let origin = LoreOrigin::Memory(&m.book, m.memory.id);
         origins.push((entries.len(), origin));
-        entries.extend(named(
-            vec![memory::entry(m)],
-            &cx.speaker.name,
-            &input.user_name,
-        ));
+        let mut entry = memory::entry(m);
+        preset_prompts::place_memory(preset, &mut entry);
+        entries.extend(named(vec![entry], &cx.speaker.name, &input.user_name));
     }
     let mut scanned: Vec<String> = input.history.iter().map(|t| t.text.clone()).collect();
     if !cx.g.prefix.is_empty() {
@@ -139,6 +138,10 @@ pub(super) fn add(
     }
     input.lore_before = activated.before;
     input.lore_after = activated.after;
+    let memories_first = activated.before_history.into_iter();
+    input
+        .before_history
+        .extend(memories_first.map(|(source, text)| (format!("world info: {source}"), text)));
     let uses = lore_uses(&entries, &origins, &activated.used);
     let over: HashSet<i64> = activated
         .over_budget

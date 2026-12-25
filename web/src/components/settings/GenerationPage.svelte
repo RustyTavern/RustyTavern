@@ -40,7 +40,7 @@
 
   const active = $derived(app.userSettings['preset']?.value as number | undefined);
   const ours = $derived(presets.filter((p) => p.kind === 'generation'));
-  const imported = $derived(presets.filter((p) => p.kind === 'text_completion'));
+  const imported = $derived(presets.filter((p) => p.kind === 'text_completion' || p.kind === 'chat_completion'));
   /** Older settings keep all samplers in one `samplers` object; new saves
    *  use one `sampler.<name>` key each, so two tabs never collide. */
   const legacy = $derived(scope.get<Record<string, number>>('samplers', {}));
@@ -210,7 +210,7 @@
           <button class="link" onclick={() => edit(`preset:${p.id}`)}>{p.name}</button>
           <span class="muted small">{t('settings.generation.fromSillyTavern')}</span>
           <span class="grow"></span>
-          <button onclick={() => adopt(p)} title={t('settings.generation.useValuesHelp')}>{t('settings.generation.useValues')}</button>
+          {#if p.kind === 'text_completion'}<button onclick={() => adopt(p)} title={t('settings.generation.useValuesHelp')}>{t('settings.generation.useValues')}</button>{/if}
           <button class="danger" onclick={() => remove(p)}>{t('common.action.delete')}</button>
         </li>
       {/each}

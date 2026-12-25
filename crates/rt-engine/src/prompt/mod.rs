@@ -19,6 +19,7 @@ mod memory;
 mod note;
 mod options;
 mod persona;
+mod preset_prompts;
 mod preset_tools;
 mod reply;
 mod revise;
@@ -33,6 +34,7 @@ pub use job::{Job, SummaryRange};
 pub use memory::{MemoryLeftOut, MemoryLeftOutWhy};
 pub use options::format_from;
 pub use options::{DEFAULT_CONTEXT, setting};
+pub use preset_prompts::PRESET_PROMPTS;
 pub(crate) use preset_tools::from_preset;
 pub use preset_tools::{FirstCall, PRESET_TOOLS};
 pub(crate) use text::{asked, prepare_alone};
@@ -179,7 +181,8 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     revise::add(&cx, &mut input);
     instruction::add(&cx, &mut input);
     text::add(&cx, &mut input)?;
-    let fired = lore::add(books, &mut memories, &cx, &mut input);
+    let preset_order = preset_prompts::load(g);
+    let fired = lore::add(books, &mut memories, &preset_order, &cx, &mut input);
     let mut lore = Some(fired.uses);
     // These two change the history the parts before them scan or place text
     // in. A summary covers the oldest messages, so it goes last.
@@ -191,6 +194,8 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         &mut input,
     );
     summary::add(summary, &mut history.shown, &cx, &mut input);
+    // Needs what the parts before it filled in, and may take the history out.
+    preset_prompts::add(preset_order, &cx, &mut history.shown, &mut input);
     // Whoever reads the prompt adds its own text.
     if part.is_none() {
         st::add(st, &history.shown, &mut input);
@@ -205,6 +210,9 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     toolset.add(&mut input);
 
     let mut built = rt_prompt::build(&input, &images::count_with_images);
+    if edited.is_none() {
+        preset_prompts::check_room(&input, &built)?;
+    }
     if let Some(edited) = edited {
         lore = None;
         memories_left_out.clear();
