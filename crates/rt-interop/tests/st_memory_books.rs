@@ -41,6 +41,16 @@ fn scene(uid: i64, chat: &str, first: i64, last: i64) -> Value {
     })
 }
 
+/// An arc as the extension writes it: it names its scenes and no messages.
+fn arc(uid: i64, tier: i64, sources: &[&str]) -> Value {
+    json!({
+        "uid": uid, "key": ["harbor"], "comment": format!("[ARC 00{uid}] - Arc {uid}"),
+        "content": format!("The story so far, {uid}."), "constant": true, "disable": false,
+        "order": 1, "position": 0, "stmemorybooks": true, "stmbSummary": true,
+        "stmbSummaryTier": tier, "type": "arc", "stmbSourceEntryUids": sources,
+    })
+}
+
 fn plain(uid: i64) -> Value {
     json!({"uid": uid, "key": ["castle"], "comment": "Castle", "content": "A castle.",
            "order": 5, "position": 0})
@@ -241,7 +251,7 @@ async fn a_mixed_book_is_split_and_every_field_arrives() {
             with(
                 scene(2, "one", 4, 4),
                 json!({"constant": false, "disable": true, "position": 4, "depth": 2, "role": 1,
-                       "STMB_tier": 1}),
+                       "stmbSummaryTier": 1}),
             ),
             with(scene(3, "one", 5, 5), json!({"position": 1})),
             with(scene(4, "one", 5, 5), json!({"position": 6})),
@@ -293,6 +303,96 @@ async fn a_mixed_book_is_split_and_every_field_arrives() {
         .unwrap();
     let extra: Value = serde_json::from_str(&extra).unwrap();
     assert_eq!(extra["st_entry"]["keysecondary"], json!(["fog"]));
+}
+
+#[tokio::test]
+async fn an_arc_covers_what_its_scenes_cover() {
+    let env = Env::new().await;
+    env.chat("one", Some("Mem"), 9);
+    let off = json!({"disable": true, "disabledBySummaryId": 2});
+    let lost = arc(4, 1, &["0", "77"]);
+    // What the extension writes without its mark stays: clips and trackers.
+    let clip = with(plain(5), json!({"comment": "Dock [STMB Clip]"}));
+    let tracker = with(
+        plain(6),
+        json!({"comment": "Cast (STMB SidePrompt)", "STMB_tracker_lastMsgId": 4}),
+    );
+    env.book(
+        "Mem",
+        &[
+            with(scene(0, "one", 5, 6), off.clone()),
+            with(scene(1, "one", 1, 3), off),
+            arc(2, 1, &["0", "1"]),
+            lost,
+            clip,
+            tracker,
+        ],
+    );
+    let r = env.import().await;
+    assert_eq!(r.memories, 4);
+    assert!(noted(&r, "1 memory kept the text"), "{:?}", r.notes);
+    assert_eq!(
+        env.lorebooks().await[0].2,
+        ["Dock [STMB Clip]", "Cast (STMB SidePrompt)"]
+    );
+    let (chat, ids) = env.messages("one").await;
+    let b = env.only_book().await;
+    let named = |title: &str| b.memories.iter().find(|m| m.title.contains(title)).unwrap();
+    let pairs = |title: &str| {
+        let ranges = &named(title).ranges;
+        ranges.iter().map(|r| (r.first, r.last)).collect::<Vec<_>>()
+    };
+    assert!(!named("Scene 0").enabled && !named("Scene 1").enabled);
+    let m = named("Arc 2");
+    assert_eq!((m.enabled, m.tier, m.chat_id), (true, 2, Some(chat)));
+    assert_eq!(pairs("Arc 2"), [(ids[1], ids[3]), (ids[5], ids[6])]);
+    // One of its scenes is not in the book.
+    assert_eq!(pairs("Arc 4"), []);
+}
+
+#[tokio::test]
+async fn an_arc_made_later_finds_the_scenes_imported_before() {
+    let env = Env::new().await;
+    // Attached to nothing, so the scenes name the chat for the arcs too.
+    env.chat("one", None, 9);
+    let scenes = [scene(0, "one", 0, 2), scene(1, "one", 2, 4)];
+    env.book("Mem", &scenes);
+    env.import().await;
+    // Its scene is deleted here meanwhile. The arc's text still covers it.
+    let id = env.only_book().await.memories[0].id;
+    env.trash(Kind::Memory, id).await;
+    let [a, b] = scenes;
+    env.book("Mem", &[a, b, arc(2, 1, &["0", "1"])]);
+    let r = env.import().await;
+    assert_eq!(r.memories, 1, "{:?}", r.notes);
+    // Arcs that name each other cover nothing and do not hang.
+    let loop_a = arc(4, 2, &["5"]);
+    let loop_b = arc(5, 2, &["4"]);
+    let [a, b] = [scene(0, "one", 0, 2), scene(1, "one", 2, 4)];
+    env.book(
+        "Mem",
+        &[
+            a,
+            b,
+            arc(2, 1, &["0", "1"]),
+            arc(3, 2, &["2"]),
+            loop_a,
+            loop_b,
+        ],
+    );
+    let r = env.import().await;
+    assert_eq!(r.memories, 3);
+    assert!(noted(&r, "2 memories kept the text"), "{:?}", r.notes);
+
+    let (_, ids) = env.messages("one").await;
+    let b = env.only_book().await;
+    for (title, tier) in [("Arc 2", 2), ("Arc 3", 3)] {
+        let m = b.memories.iter().find(|m| m.title.contains(title)).unwrap();
+        assert_eq!(m.tier, tier);
+        // Scenes that overlap become one range.
+        assert_eq!(m.ranges.len(), 1, "{title}");
+        assert_eq!((m.ranges[0].first, m.ranges[0].last), (ids[0], ids[4]));
+    }
 }
 
 #[tokio::test]

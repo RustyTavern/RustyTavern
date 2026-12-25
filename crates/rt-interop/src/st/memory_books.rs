@@ -27,13 +27,17 @@ use super::{ImportError, Report, SOURCE, Skipped, StFolder};
 mod field {
     /// `true` on an entry the extension wrote.
     pub const MARK: &str = "stmemorybooks";
-    /// The first and last covered message, counted from 0 in the chat file.
+    /// The first and last covered message of a scene, counted from 0 in the
+    /// chat file.
     pub const FIRST: &str = "STMB_start";
     pub const LAST: &str = "STMB_end";
     /// The file name, without its ending, of the chat they are in.
     pub const CHAT: &str = "STMB_chatId";
-    /// 0 or none for a scene, 1 for an arc and so on.
-    pub const TIER: &str = "STMB_tier";
+    /// None on a scene, 1 on an arc and so on.
+    pub const TIER: &str = "stmbSummaryTier";
+    /// On an arc or higher, the numbers of the entries it sums up. It names
+    /// no chat or messages of its own.
+    pub const SOURCES: &str = "stmbSourceEntryUids";
     /// The extension's part of `extension_settings`, and the group in it
     /// that holds its switches.
     pub const SETTINGS: &str = "STMemoryBooks";
@@ -116,6 +120,80 @@ fn covers(entry: &Value) -> Option<Covers> {
         first: whole(entry.get(field::FIRST)),
         last: whole(entry.get(field::LAST)),
     })
+}
+
+/// The numbers of the entries this one sums up.
+fn sources(entry: &Value) -> Vec<String> {
+    entry
+        .get(field::SOURCES)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| match v {
+            Value::String(s) => Some(s.clone()),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The marked entries of one lorebook, with those that became memories
+/// before: an arc can sum up scenes that left the lorebook long ago.
+struct Marked<'a> {
+    user_id: i64,
+    rel: &'a str,
+    here: &'a [(String, Value)],
+}
+
+impl Marked<'_> {
+    fn entry(&self, conn: &Connection, uid: &str) -> rt_store::Result<Option<Value>> {
+        if let Some((_, e)) = self.here.iter().find(|(u, _)| u == uid) {
+            return Ok(Some(e.clone()));
+        }
+        let key = entry_ref(self.rel, uid);
+        let Some(link) = library::import_link(conn, self.user_id, SOURCE, &key)? else {
+            return Ok(None);
+        };
+        let extra: Option<String> = conn
+            .query_row(
+                "SELECT extra FROM memory_entries WHERE id = ?1 AND user_id = ?2",
+                params![link.entity_id, self.user_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(extra
+            .and_then(|x| serde_json::from_str::<Value>(&x).ok())
+            .and_then(|mut x| Some(x.get_mut("st_entry")?.take())))
+    }
+
+    /// What the scenes under an entry cover: the entry itself, or those an
+    /// arc sums up, at any depth. `None` when one of them is not known.
+    fn scenes(&self, conn: &Connection, entry: &Value) -> rt_store::Result<Option<Vec<Covers>>> {
+        if let Some(own) = covers(entry) {
+            return Ok(Some(vec![own]));
+        }
+        let mut todo = sources(entry);
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        while let Some(uid) = todo.pop() {
+            if !seen.insert(uid.clone()) {
+                continue;
+            }
+            let Some(entry) = self.entry(conn, &uid)? else {
+                return Ok(None);
+            };
+            if let Some(own) = covers(&entry) {
+                out.push(own);
+                continue;
+            }
+            let below = sources(&entry);
+            if below.is_empty() {
+                return Ok(None);
+            }
+            todo.extend(below);
+        }
+        Ok((!out.is_empty()).then_some(out))
+    }
 }
 
 /// An entry as a memory that covers nothing yet, and whether its place had
@@ -321,7 +399,7 @@ fn places(
     conn: &Connection,
     user_id: i64,
     book_id: i64,
-    picked: &[(String, Value)],
+    marked: &Marked<'_>,
 ) -> rt_store::Result<(Vec<Scope>, usize)> {
     let all: Vec<Scope> = books::links_for_book(conn, user_id, book_id)?
         .into_iter()
@@ -339,14 +417,14 @@ fn places(
     if all.is_empty() {
         // The extension can keep a book that is attached to nothing. Its
         // memories still name their chat.
-        let named: HashSet<&str> = picked
-            .iter()
-            .map(|(_, e)| text(e, field::CHAT))
-            .filter(|c| !c.is_empty())
-            .collect();
+        let mut named = HashSet::new();
+        for (_, entry) in marked.here {
+            let scenes = marked.scenes(conn, entry)?.unwrap_or_default();
+            named.extend(scenes.into_iter().filter_map(|c| c.chat));
+        }
         let found: Vec<i64> = imported_chats(conn, user_id, "?3 = ?3", 0)?
             .into_iter()
-            .filter(|c| named.contains(c.file.as_str()))
+            .filter(|c| named.contains(&c.file))
             .map(|c| c.id)
             .collect();
         return Ok(match (named.len(), found.as_slice()) {
@@ -450,6 +528,38 @@ impl Finder {
         let ok = first <= last;
         Ok(ok.then_some((chat, range)))
     }
+
+    /// The same for all the scenes of one memory, which must be in one chat.
+    /// All or nothing: a part of them would misstate what the text is about.
+    fn find_all(
+        &mut self,
+        conn: &Connection,
+        scenes: &[Covers],
+    ) -> rt_store::Result<Option<(i64, Vec<Range>)>> {
+        let mut chat = None;
+        let mut found = Vec::with_capacity(scenes.len());
+        for scene in scenes {
+            let Some((id, range)) = self.find(conn, scene)? else {
+                return Ok(None);
+            };
+            if *chat.get_or_insert(id) != id {
+                return Ok(None);
+            }
+            found.push(range);
+        }
+        found.sort_by_key(|r| r.first);
+        let mut ranges: Vec<Range> = Vec::with_capacity(found.len());
+        for range in found {
+            match ranges.last_mut() {
+                // A memory's ranges are apart, and scenes can overlap.
+                Some(before) if range.first <= before.last => {
+                    before.last = before.last.max(range.last);
+                }
+                _ => ranges.push(range),
+            }
+        }
+        Ok(chat.map(|chat| (chat, ranges)))
+    }
 }
 
 /// The memory book for `scope` made from the lorebook before, else a new
@@ -521,13 +631,6 @@ pub fn convert(
             "this lorebook has no entries made by MemoryBooks".into(),
         ));
     }
-    let (places, places_left_out) = places(conn, user_id, book_id, &picked)?;
-    if places.is_empty() {
-        return Err(StoreError::Invalid(
-            "a memory book belongs to a chat, character or group; attach this lorebook to one first, then try again"
-                .into(),
-        ));
-    }
     // The file it came from, so that an import knows the entries again.
     let file: Option<String> = conn
         .query_row(
@@ -538,6 +641,18 @@ pub fn convert(
         )
         .optional()?;
     let rel = file.clone().unwrap_or(format!("lorebook/{book_id}"));
+    let marked = Marked {
+        user_id,
+        rel: &rel,
+        here: &picked,
+    };
+    let (places, places_left_out) = places(conn, user_id, book_id, &marked)?;
+    if places.is_empty() {
+        return Err(StoreError::Invalid(
+            "a memory book belongs to a chat, character or group; attach this lorebook to one first, then try again"
+                .into(),
+        ));
+    }
     let untouched = match &file {
         Some(f) => documents::link_rev(conn, user_id, SOURCE, f)? == Some(book.rev),
         None => false,
@@ -561,9 +676,9 @@ pub fn convert(
             made.kept += 1;
             continue;
         };
-        let covers = covers(entry);
-        let found = match &covers {
-            Some(c) => finder.find(conn, c)?,
+        let about_messages = covers(entry).is_some() || !sources(entry).is_empty();
+        let found = match marked.scenes(conn, entry)? {
+            Some(scenes) => finder.find_all(conn, &scenes)?,
             None => None,
         };
         let mut first = None;
@@ -576,7 +691,7 @@ pub fn convert(
             let ranges = found
                 .iter()
                 .filter(|(chat, _)| !matches!(scope, Scope::Chat(id) if id != chat))
-                .map(|(_, range)| *range)
+                .flat_map(|(_, ranges)| ranges.iter().copied())
                 .collect();
             let new = NewMemory {
                 ranges,
@@ -598,7 +713,7 @@ pub fn convert(
             )?;
         }
         made.memories += 1;
-        made.uncovered += usize::from(covers.is_some() && found.is_none());
+        made.uncovered += usize::from(about_messages && found.is_none());
         made.moved += usize::from(moved);
         leaving.push(uid.clone());
     }

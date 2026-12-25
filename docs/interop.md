@@ -31,14 +31,15 @@ The [MemoryBooks](https://github.com/aikohanasaki/SillyTavern-MemoryBooks) exten
 | `constant`, `disable`, `order` | World Info switches and order | Always on or by keyword, on or off, order |
 | `position`, `depth`, `role` | World Info place | Place, depth and role |
 | `STMB_chatId` | The chat file's name | Which chat the memory covers |
-| `STMB_start`, `STMB_end` | First and last message, counted from 0 | The covered messages |
-| `STMB_tier` | 0 or none for a scene, 1 for an arc | Tier, counted from 1 |
-| `[STMB Clip]` at the end of a title | A clip | Part of the title; covers nothing |
+| `STMB_start`, `STMB_end` | First and last message of a scene, counted from 0 | The covered messages |
+| `stmbSummaryTier` | 1 on an arc, more above it, missing on a scene | Tier, counted from 1, so an arc is 2 |
+| `stmbSourceEntryUids` | On an arc or higher: the numbers of the entries it sums up | It covers what those cover |
+| `[STMB Clip]` or `(STMB SidePrompt)` at the end of a title | A clip, or a tracker's text. Neither has the mark | Stays in the lorebook |
 | `extension_settings.STMemoryBooks` in `settings.json` | The extension's settings | See Settings below |
 
 - **Which entries.** Only entries with the mark. The others stay in the lorebook, and so does a marked one that is empty or longer than a memory can be.
 - **Where the book goes.** Where the lorebook is attached: a chat, a character or a group. A lorebook attached in several places gives each its own memory book, except where one of them would put the same memory in a prompt twice; the wider place gets it then. One attached to nothing goes to the chat its entries name, if they all name the same one. Otherwise attach it first.
-- **Which messages.** The range is linked when one chat fits: the chat the entry names, among those that use the book, or the only one that uses it. If the chat or the range is not clear, the memory keeps its text, covers nothing and hides nothing, and the report counts it.
+- **Which messages.** The range is linked when one chat fits: the chat the entry names, among those that use the book, or the only one that uses it. An arc names no messages itself, so it covers those of its scenes, also scenes from an earlier import. If the chat or the range is not clear, or one of the scenes is missing, the memory keeps its text, covers nothing and hides nothing, and the report counts it.
 - **Places.** Before the card, after the card and at a depth carry over. Any other place becomes after the card, and the report counts it.
 - **Vectorized** entries go by their keywords.
 - **What a memory has no field for**, such as secondary keywords, probability and recursion switches, is stored with it and not used.
