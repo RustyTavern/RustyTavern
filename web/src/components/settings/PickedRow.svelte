@@ -7,7 +7,7 @@
   import SettingRow from '../ui/SettingRow.svelte';
   import Switch from '../ui/Switch.svelte';
   import { t } from '../../lib/i18n/index.svelte';
-  import { typedNumber, unsetting, valueSet, type Field } from '../../lib/settings/generationFields';
+  import { changedValue, typedNumber, unsetting, valueSet, type Field } from '../../lib/settings/generationFields';
   import type { Picked } from '../../lib/settings/picked.svelte';
   import { SaveTurn } from '../../lib/settings/saveTurn';
 
@@ -48,7 +48,7 @@
   );
 
   const own = $derived(
-    value === null || (f.control === 'switch' && picked.all && value === false)
+    (picked.all ? changedValue(settings.entries, f) : value) === null
       ? null
       : {
           note: picked.all ? t('settings.row.changed') : t('settings.row.setHere'),

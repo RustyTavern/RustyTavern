@@ -5,11 +5,11 @@
 import { app } from '../app.svelte';
 import type { PageId } from './pages';
 
-export function opens(page: PageId): { onclick: (e: MouseEvent) => void; onauxclick: (e: MouseEvent) => void } {
+export function opens(page: PageId, setting?: string): { onclick: (e: MouseEvent) => void; onauxclick: (e: MouseEvent) => void } {
   return {
-    onclick: (e) => void app.openSettingsPage(page, e),
+    onclick: (e) => void app.openSettingsPage(page, e, setting),
     onauxclick: (e) => {
-      if (e.button === 1) void app.openSettingsPage(page, e);
+      if (e.button === 1) void app.openSettingsPage(page, e, setting);
     },
   };
 }

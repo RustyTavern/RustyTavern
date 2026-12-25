@@ -886,6 +886,13 @@ class App {
     this.setSettingsAt({ ...this.settingsAt, index: true });
   }
 
+  /** Leaves the open page for what is in use and what was changed. */
+  showSettingsOverview(): void {
+    this.over = null;
+    this.settingsMark = null;
+    this.setSettingsAt({ page: null, index: true });
+  }
+
   /** Changes the page inside Settings, and brings `setting` into view on it. */
   private turnSettingsTo(page: PageId, setting?: string): void {
     this.over = null;

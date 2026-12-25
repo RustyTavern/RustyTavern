@@ -7,7 +7,7 @@
   import PickedRow from './PickedRow.svelte';
   import SettingFold from '../ui/SettingFold.svelte';
   import { t } from '../../lib/i18n/index.svelte';
-  import { SECTIONS, valueSet, type Field } from '../../lib/settings/generationFields';
+  import { changedValue, SECTIONS, valueSet, type Field } from '../../lib/settings/generationFields';
   import { Picked } from '../../lib/settings/picked.svelte';
   import { wanted } from '../../lib/settings/wanted.svelte';
 
@@ -22,7 +22,7 @@
     void untrack(() => picked.pick(place));
   });
 
-  const changed = (fields: Field[]) => fields.filter((f) => valueSet(picked.settings.entries, f.key) !== null).length;
+  const changed = (fields: Field[]) => fields.filter((f) => (picked.all ? changedValue(picked.settings.entries, f) : valueSet(picked.settings.entries, f.key)) !== null).length;
 </script>
 
 <div class="replies">

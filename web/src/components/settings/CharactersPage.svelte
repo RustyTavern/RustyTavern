@@ -4,6 +4,7 @@
   import PageFrame from './PageFrame.svelte';
   import { app } from '../../lib/app.svelte';
   import { around, t } from '../../lib/i18n/index.svelte';
+  import { CHECK_DAYS } from '../../lib/settings/stored';
   import { opens } from '../../lib/settings/opens';
 
   const checkEvery = $derived(around('settings.page.library.checkEvery', 'input', { input: '' }));
@@ -23,7 +24,7 @@
         min="1"
         step="1"
         style="width: 64px"
-        value={Number(app.userSettings['library.check_interval_days']?.value ?? 7) || 7}
+        value={Number(app.userSettings['library.check_interval_days']?.value ?? CHECK_DAYS) || CHECK_DAYS}
         onchange={(e) => {
           const v = Math.round(Number(e.currentTarget.value));
           if (Number.isFinite(v) && v >= 1) void app.setUserSetting('library.check_interval_days', v);

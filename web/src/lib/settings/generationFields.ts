@@ -138,6 +138,13 @@ export function valueSet(entries: Entries, key: string): unknown {
   return (key.startsWith(SAMPLER) ? together(entries)[key.slice(SAMPLER.length)] : null) ?? null;
 }
 
+/** What all chats have instead of the built-in value, or null. */
+export function changedValue(entries: Entries, f: Field): unknown {
+  const v = valueSet(entries, f.key);
+  const builtIn = f.control === 'switch' ? false : f.builtIn;
+  return typeof builtIn !== 'string' && v === builtIn ? null : v;
+}
+
 /** The changes that leave a place without a value of its own. */
 export function unsetting(entries: Entries, key: string): Record<string, unknown> {
   const { [key.slice(SAMPLER.length)]: old, ...rest } = together(entries);
