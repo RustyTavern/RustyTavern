@@ -437,6 +437,8 @@ export default async function activate(rt) {
   const view = { open: '', step: 'idea' };
   /** Token of a request to its job, once known. */
   const jobs = /** @type {Map<string, number>} */ (new Map());
+  /** Tokens Stop was pressed for before their job was known. */
+  const stopped = /** @type {Set<string>} */ (new Set());
 
   let drawing = false;
   function draw() {
@@ -506,12 +508,15 @@ export default async function activate(rt) {
     jobs.set(t, job.id);
     let done = job;
     try {
+      // A cancel that fails is not the end: the wait below fails too when offline, and the next look tries again.
+      if (stopped.has(t) && !ended(job)) await rt.model.cancel(job.id).catch(() => undefined);
       if (!ended(job)) done = await rt.model.wait(job.id);
     } catch {
       // Offline. It is looked up again like a request of another tab.
       jobs.delete(t);
       return lookForOthers();
     }
+    stopped.delete(t);
     const key = holderOf(t);
     if (key) {
       await store.change(key, (v) => {
@@ -556,6 +561,8 @@ export default async function activate(rt) {
     for (const a of asked) {
       const id = jobs.get(a.token);
       if (id) await rt.model.cancel(id);
+      // The server has not said its id yet: `follow` cancels it then.
+      else stopped.add(a.token);
     }
   }
 

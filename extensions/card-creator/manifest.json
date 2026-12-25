@@ -1,7 +1,7 @@
 {
   "id": "card-creator",
   "name": "Card creator",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "sdk": "^0.1.2",
   "main": "main.js",
   "description": "Build a character card with your model: answer a few questions, choose between drafts, try the character in a test chat and save it as a card.",
