@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! A memory of a scene (MEM-02): what to ask a model about a range of
-//! messages, and how to read its answer.
+//! A memory of a scene (MEM-02) or of an arc of scenes (MEM-07): what to ask
+//! a model, and how to read its answer.
 
 pub const MAX_TITLE: usize = 200;
 pub const MAX_KEYWORDS: usize = 100;
@@ -19,6 +19,20 @@ scene says. Write plain prose in the past tense, as briefly as that allows.";
 pub const FORM: &str = "Answer in this form and with nothing else:\n\n\
 Title: a short name for the scene\n\
 Keywords: 3 to 8 names, places or things from the scene, separated by commas\n\
+Memory: the memory itself";
+
+/// [`DEFAULT_PROMPT`] for combining several memories into one.
+pub const DEFAULT_COMBINE_PROMPT: &str = "Above are memories of a story between {{user}} and \
+{{char}}, in order. Write one memory of all of it that can replace them when the story goes on. \
+Say how it began, what led to what, and how things stand at the end. Keep promises, plans, \
+secrets, injuries, gifts and anything else a later scene may come back to, and leave out detail \
+that no longer matters. Use only what the memories say. Write plain prose in the past tense, \
+clearly shorter than the memories together.";
+
+/// [`FORM`] for combining several memories into one.
+pub const COMBINE_FORM: &str = "Answer in this form and with nothing else:\n\n\
+Title: a short name for this part of the story\n\
+Keywords: 3 to 8 names, places or things from the memories, separated by commas\n\
 Memory: the memory itself";
 
 /// Put before the memories that come before the scene.

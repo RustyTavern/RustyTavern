@@ -28,6 +28,8 @@ use crate::AppState;
         crate::memory::restore_memory,
         crate::memory_drafts::list,
         crate::memory_drafts::start,
+        crate::memory_drafts::start_combine,
+        crate::memory_drafts::uncombine,
         crate::memory_drafts::save,
         crate::memory_drafts::rewrite,
         crate::memory_drafts::discard,

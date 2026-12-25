@@ -3,7 +3,7 @@
 // switches, the order, the place. Each carries the revision it was based on.
 
 import { ApiError, http, newOpId } from '../api/http';
-import type { Memory, MemoryBook, TrashTarget, UpdateMemory, UpdateMemoryBook } from '../api/types';
+import type { Memory, MemoryBook, TrashTarget, UncombineMemory, UpdateMemory, UpdateMemoryBook } from '../api/types';
 import { app, errText } from '../app.svelte';
 import { t } from '../i18n/index.svelte';
 
@@ -25,6 +25,14 @@ export function updateMemory(m: Pick<Memory, 'id' | 'rev'>, patch: Omit<UpdateMe
 
 export function updateBook(b: Pick<MemoryBook, 'id' | 'rev'>, patch: Omit<UpdateMemoryBook, 'op_id' | 'base_rev'>): Promise<MemoryBook> {
   return http.post<MemoryBook>(`/api/memory/books/${b.id}/update`, { op_id: newOpId(), base_rev: b.rev, ...patch } satisfies UpdateMemoryBook);
+}
+
+/** Turns the memories that combining turned off back on, and moves the combined one to the trash. */
+export function uncombine(m: Pick<Memory, 'id' | 'rev'>, name: string): Promise<boolean> {
+  return attempt(async () => {
+    const on = await http.post<Memory[]>(`/api/memory/entries/${m.id}/uncombine`, { op_id: newOpId(), base_rev: m.rev } satisfies UncombineMemory);
+    app.toast(t('memory.combine.undone', { name, count: on.length }), 'info');
+  });
 }
 
 /** Moves a book or a memory to the trash, with a way back. */

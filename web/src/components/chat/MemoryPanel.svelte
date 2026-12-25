@@ -3,7 +3,7 @@
      its characters', what they cost, and what the last prompt had no room
      for. On top are the memories the model writes or wrote (MEM-02). -->
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import MemoryBookBox from '../memory/MemoryBookBox.svelte';
   import MemoryDraftBox from '../memory/MemoryDraftBox.svelte';
   import Select from '../ui/Select.svelte';
@@ -105,6 +105,15 @@
     };
   });
 
+  let drafts: HTMLElement | undefined = $state();
+  async function combine(book: number, memories: number[]): Promise<boolean> {
+    if (!(await attempt(() => chat.memories.combine(book, memories)))) return false;
+    // It is written at the top, which can be far from the book.
+    await tick();
+    drafts?.lastElementChild?.scrollIntoView({ block: 'nearest' });
+    return true;
+  }
+
   async function make() {
     busy = true;
     const body: CreateMemoryBook = { op_id: newOpId(), name: name.trim(), scope: place || own };
@@ -125,9 +134,13 @@
     {#if !books}
       {#if !error}<p class="muted">{t('common.state.loading')}</p>{/if}
     {:else}
-      {#each chat.memories.list as d (d.generation.id)}
-        <MemoryDraftBox {chat} draft={d} {books} {messages} />
-      {/each}
+      {#if chat.memories.list.length}
+        <div class="drafts" bind:this={drafts}>
+          {#each chat.memories.list as d (d.generation.id)}
+            <MemoryDraftBox {chat} draft={d} {books} {messages} />
+          {/each}
+        </div>
+      {/if}
       {#if books.length === 0}
         <p>{t('memory.empty')}</p>
       {:else}
@@ -144,7 +157,7 @@
         </div>
       {/if}
       {#each books as b (b.book.id)}
-        <MemoryBookBox full={b} chat={chat.id} {messages} books={names} {places} onreload={load} onleave={onclose} />
+        <MemoryBookBox full={b} chat={chat.id} {messages} books={names} {places} onreload={load} onleave={onclose} oncombine={(ids) => combine(b.book.id, ids)} />
       {/each}
       <form
         onsubmit={(e) => {
@@ -168,6 +181,7 @@
   h3 { margin: 0; font-size: var(--text-md); }
   p { margin: 0; }
   .error { color: var(--danger); }
+  .drafts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .left { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 8px 10px; font-size: var(--text-md); }
   .left ul { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
   form { display: flex; flex-wrap: wrap; gap: 6px; }

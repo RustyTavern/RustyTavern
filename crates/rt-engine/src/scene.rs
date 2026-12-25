@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Memories of a scene (MEM-02): queuing the text job that writes one. What
+//! Memories the model writes, of a scene (MEM-02) or from several others
+//! (MEM-07): queuing the text job that writes one. What
 //! it sends is read when it is queued, so the draft says which messages it
 //! was made from even if they change while it waits.
 
+use rt_core::scene_memory::{COMBINE_FORM, DEFAULT_COMBINE_PROMPT, DEFAULT_PROMPT, FORM};
 use rt_gen::Kind;
 use rt_prompt::{Format, Input, Message, Reply, Role};
-use rt_store::generations::{self as gens, GenView, HistoryTurn, SceneJob};
-use rt_store::memory::entries::Memory;
-use rt_store::memory::{Range, books, scene};
+use rt_store::generations::{self as gens, About, GenView, HistoryTurn, MemoryJob};
+use rt_store::memory::entries::{MadeFrom, Memory};
+use rt_store::memory::{Range, books, combine, scene};
 use rt_store::rusqlite::Connection;
 use rt_store::{StoreError, connections, personas, settings};
 use serde_json::{Map, Value, json};
@@ -27,7 +29,7 @@ pub struct Ask {
     pub range: Range,
     /// `None` for the chat's own book.
     pub book_id: Option<i64>,
-    /// See [`SceneJob::replaces`].
+    /// See [`MemoryJob::replaces`].
     pub replaces: Option<i64>,
 }
 
@@ -46,74 +48,177 @@ pub fn queue_job(tx: &Connection, uid: i64, chat_id: i64, ask: Ask) -> rt_store:
         Some(id) => scene::before(tx, id, chat_id, ask.range, EARLIER)?,
         None => Vec::new(),
     };
-    let scopes = crate::connection::chat_scopes(tx, uid, chat_id, None)?;
-    let resolved = settings::resolve(tx, uid, &scopes)?;
-    let value = |k: &str| resolved.get(k).map(|r| &r.value);
-    let prompt = value("memory_prompt")
-        .and_then(Value::as_str)
-        .filter(|p| !p.trim().is_empty())
-        .unwrap_or(rt_core::scene_memory::DEFAULT_PROMPT)
-        .to_string();
-    let connection = value("memory_connection").and_then(Value::as_i64);
-    let max_tokens = value("memory_max_tokens")
-        .and_then(Value::as_u64)
-        .and_then(|n| u32::try_from(n).ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(DEFAULT_MAX_TOKENS);
-
-    let char_name = rt_store::names::first_member(tx, chat_id)?;
-    let user_name = personas::for_chat(tx, uid, chat_id)?
-        .map_or(personas::FALLBACK_NAME.to_string(), |p| p.name);
+    let w = Writer::load(tx, uid, chat_id, "memory_prompt", DEFAULT_PROMPT)?;
     let text = Text {
         lines: found
             .messages
             .iter()
             .filter(|m| !m.text.trim().is_empty())
-            .map(|m| line(m, &char_name, &user_name))
+            .map(|m| line(m, &w.char_name, &w.user_name))
             .collect(),
-        earlier: earlier.iter().map(earlier_memory).collect(),
-        ask: format!(
-            "{}\n\n{}",
-            rt_core::names::fill(&prompt, &char_name, &user_name).trim(),
-            rt_core::scene_memory::FORM
-        ),
+        earlier: earlier.iter().map(titled).collect(),
+        ask: w.ask(FORM),
     };
-    let messages = Room::of(tx, uid, chat_id, connection, max_tokens)?.fit(&text)?;
-    let label = format!(
-        "Memory of {} {}",
-        found.messages.len(),
-        if found.messages.len() == 1 {
-            "message"
-        } else {
-            "messages"
-        }
-    );
-    debug_assert!(label.len() <= MAX_LABEL_CHARS);
-    queue(
+    let messages = w.fit(tx, &text)?.map_err(|t| t.of_messages())?;
+    let count = found.messages.len();
+    w.queue(
         tx,
-        uid,
-        gens::OWNER_MEMORY,
-        &TextJob {
-            chat_id: Some(chat_id),
-            connection_id: connection,
-            context: Context::None,
-            messages,
-            max_tokens: Some(max_tokens),
-            samplers: Map::new(),
-            label,
-            background: false,
-            with_replies: true,
-            detail: json!(SceneJob {
+        messages,
+        format!(
+            "Memory of {count} {}",
+            if count == 1 { "message" } else { "messages" }
+        ),
+        MemoryJob {
+            about: About::Scene {
                 range: ask.range,
-                messages: found.messages.len(),
-                read: found.fingerprint(),
-                book_id: ask.book_id,
-                prompt,
-                replaces: ask.replaces,
-                cut: false,
-            }),
+                messages: count,
+            },
+            read: found.fingerprint(),
+            book_id: ask.book_id,
+            prompt: w.prompt.clone(),
+            replaces: ask.replaces,
+            cut: false,
         },
     )
+}
+
+/// The memories to combine into one (MEM-07).
+pub struct Combine {
+    pub book_id: i64,
+    pub memories: Vec<i64>,
+    /// See [`MemoryJob::replaces`].
+    pub replaces: Option<i64>,
+}
+
+/// Queues the job that combines memories. Refuses those that do not fit the
+/// connection's context, before anything is sent.
+pub fn queue_combine(
+    tx: &Connection,
+    uid: i64,
+    chat_id: i64,
+    ask: Combine,
+) -> rt_store::Result<GenView> {
+    books::applies(tx, uid, chat_id, ask.book_id)?;
+    let found = combine::to_read(tx, uid, ask.book_id, &ask.memories)?;
+    let w = Writer::load(
+        tx,
+        uid,
+        chat_id,
+        "memory_combine_prompt",
+        DEFAULT_COMBINE_PROMPT,
+    )?;
+    let text = Text {
+        lines: found
+            .iter()
+            .map(|m| rt_core::names::fill(&titled(m), &w.char_name, &w.user_name).into_owned())
+            .collect(),
+        earlier: Vec::new(),
+        ask: w.ask(COMBINE_FORM),
+    };
+    let messages = w.fit(tx, &text)?.map_err(|t| t.of_memories())?;
+    w.queue(
+        tx,
+        messages,
+        format!("Combining {} memories", found.len()),
+        MemoryJob {
+            about: About::Combine {
+                sources: found
+                    .iter()
+                    .map(|m| MadeFrom {
+                        id: m.id,
+                        rev: m.rev,
+                        turned_off: false,
+                    })
+                    .collect(),
+            },
+            read: combine::fingerprint(&found),
+            book_id: Some(ask.book_id),
+            prompt: w.prompt.clone(),
+            replaces: ask.replaces,
+            cut: false,
+        },
+    )
+}
+
+/// The settings and names one job is written with.
+struct Writer {
+    uid: i64,
+    chat_id: i64,
+    prompt: String,
+    connection: Option<i64>,
+    max_tokens: u32,
+    char_name: String,
+    user_name: String,
+}
+
+impl Writer {
+    /// `key` is the setting that holds the prompt.
+    fn load(
+        tx: &Connection,
+        uid: i64,
+        chat_id: i64,
+        key: &str,
+        default_prompt: &str,
+    ) -> rt_store::Result<Writer> {
+        let scopes = crate::connection::chat_scopes(tx, uid, chat_id, None)?;
+        let resolved = settings::resolve(tx, uid, &scopes)?;
+        let value = |k: &str| resolved.get(k).map(|r| &r.value);
+        Ok(Writer {
+            uid,
+            chat_id,
+            prompt: value(key)
+                .and_then(Value::as_str)
+                .filter(|p| !p.trim().is_empty())
+                .unwrap_or(default_prompt)
+                .to_string(),
+            connection: value("memory_connection").and_then(Value::as_i64),
+            max_tokens: value("memory_max_tokens")
+                .and_then(Value::as_u64)
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| *n > 0)
+                .unwrap_or(DEFAULT_MAX_TOKENS),
+            char_name: rt_store::names::first_member(tx, chat_id)?,
+            user_name: personas::for_chat(tx, uid, chat_id)?
+                .map_or(personas::FALLBACK_NAME.to_string(), |p| p.name),
+        })
+    }
+
+    /// The prompt, and the form to answer in.
+    fn ask(&self, form: &str) -> String {
+        let prompt = rt_core::names::fill(&self.prompt, &self.char_name, &self.user_name);
+        format!("{}\n\n{form}", prompt.trim())
+    }
+
+    fn fit(&self, tx: &Connection, text: &Text) -> rt_store::Result<Result<Vec<Message>, TooLong>> {
+        Ok(Room::of(tx, self.uid, self.chat_id, self.connection, self.max_tokens)?.fit(text))
+    }
+
+    fn queue(
+        &self,
+        tx: &Connection,
+        messages: Vec<Message>,
+        label: String,
+        job: MemoryJob,
+    ) -> rt_store::Result<GenView> {
+        debug_assert!(label.len() <= MAX_LABEL_CHARS);
+        queue(
+            tx,
+            self.uid,
+            gens::OWNER_MEMORY,
+            &TextJob {
+                chat_id: Some(self.chat_id),
+                connection_id: self.connection,
+                context: Context::None,
+                messages,
+                max_tokens: Some(self.max_tokens),
+                samplers: Map::new(),
+                label,
+                background: false,
+                with_replies: true,
+                detail: json!(job),
+            },
+        )
+    }
 }
 
 /// A message, with the names filled in as on screen.
@@ -126,7 +231,7 @@ fn line(m: &HistoryTurn, first_member: &str, user_name: &str) -> String {
     format!("{}: {}", m.name, text.trim())
 }
 
-fn earlier_memory(m: &Memory) -> String {
+fn titled(m: &Memory) -> String {
     let text = m.content.trim();
     if m.title.is_empty() {
         text.to_string()
@@ -136,14 +241,14 @@ fn earlier_memory(m: &Memory) -> String {
 }
 
 struct Text {
-    /// The scene's messages, oldest first.
+    /// The scene's messages or the memories to combine, oldest first.
     lines: Vec<String>,
     earlier: Vec<String>,
     ask: String,
 }
 
 impl Text {
-    /// The request with the first `lines` messages and the last `earlier`
+    /// The request with the first `lines` lines and the last `earlier`
     /// memories.
     fn messages(&self, lines: usize, earlier: usize) -> Vec<Message> {
         let message = |role, content| Message { role, content };
@@ -162,6 +267,45 @@ impl Text {
         out.push(message(Role::User, self.lines[..lines].join("\n\n")));
         out.push(message(Role::User, self.ask.clone()));
         out
+    }
+}
+
+/// What does not fit the connection's context.
+struct TooLong {
+    all: usize,
+    /// The most that fit, from the first one on.
+    fits: usize,
+    context: usize,
+}
+
+const LARGER: &str =
+    "pick a connection with a larger context for memories in Settings, Memory books";
+
+impl TooLong {
+    fn of_messages(self) -> StoreError {
+        let TooLong { all, fits, context } = self;
+        StoreError::Invalid(if fits == 0 {
+            format!(
+                "not even the first of these messages fits this connection's context ({context} tokens) beside the prompt and the answer; raise the context size, or {LARGER}"
+            )
+        } else {
+            format!(
+                "these {all} messages are too long for this connection's context ({context} tokens); only the first {fits} fit, so pick fewer, or {LARGER}"
+            )
+        })
+    }
+
+    fn of_memories(self) -> StoreError {
+        let TooLong { all, fits, context } = self;
+        StoreError::Invalid(if fits < 2 {
+            format!(
+                "not even the first two of these memories fit this connection's context ({context} tokens) beside the prompt and the answer; raise the context size, or {LARGER}"
+            )
+        } else {
+            format!(
+                "these {all} memories are too long for this connection's context ({context} tokens); only the first {fits} fit, so pick fewer, or {LARGER}"
+            )
+        })
     }
 }
 
@@ -218,8 +362,8 @@ impl Room {
         built.tokens + self.answer <= self.context
     }
 
-    /// The whole scene, with as many of the memories before it as fit too.
-    fn fit(&self, t: &Text) -> rt_store::Result<Vec<Message>> {
+    /// All of the text, with as many of the memories before it as fit too.
+    fn fit(&self, t: &Text) -> Result<Vec<Message>, TooLong> {
         let all = t.lines.len();
         for earlier in (0..=t.earlier.len()).rev() {
             let messages = t.messages(all, earlier);
@@ -227,7 +371,6 @@ impl Room {
                 return Ok(messages);
             }
         }
-        // The most messages that fit, from the first one on.
         let (mut fits, mut too_many) = (0, all);
         while too_many - fits > 1 {
             let half = (fits + too_many) / 2;
@@ -237,15 +380,10 @@ impl Room {
                 too_many = half;
             }
         }
-        let context = self.context;
-        Err(StoreError::Invalid(if fits == 0 {
-            format!(
-                "not even the first of these messages fits this connection's context ({context} tokens) beside the prompt and the answer; raise the context size, or pick a connection with a larger one for memories in Settings, Memory books"
-            )
-        } else {
-            format!(
-                "these {all} messages are too long for this connection's context ({context} tokens); only the first {fits} fit, so pick fewer, or pick a connection with a larger context for memories in Settings, Memory books"
-            )
-        }))
+        Err(TooLong {
+            all,
+            fits,
+            context: self.context,
+        })
     }
 }

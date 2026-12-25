@@ -10,7 +10,7 @@ import { bookOptions, DraftEdit, stage } from './drafts.svelte';
 let stored: MemoryDraft[] = [];
 let asked = 0;
 const draft = (id: number, status: string, content = '', output = content) =>
-  ({ generation: { id, status, output, error: null } as unknown as Generation, range: { first: 1, last: 2 }, messages: 2, book_id: null, title: 'Gate', content, keywords: ['a', 'b'], cut: false }) as MemoryDraft;
+  ({ generation: { id, status, output, error: null } as unknown as Generation, range: { first: 1, last: 2 }, messages: 2, sources: [], book_id: null, title: 'Gate', content, keywords: ['a', 'b'], cut: false }) as MemoryDraft;
 
 beforeEach(() => {
   localStorage.clear();

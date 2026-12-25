@@ -73,6 +73,7 @@ pub(crate) fn copy_books(
                 links.push(MadeFrom {
                     id: *id,
                     rev: i64::from(*rev == f.rev),
+                    turned_off: f.turned_off,
                 });
             } else if elsewhere.query_row(params![f.id, from_chat], |r| r.get(0))? {
                 // In a book of a character, a group or another chat, which

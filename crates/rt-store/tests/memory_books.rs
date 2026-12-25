@@ -549,8 +549,12 @@ async fn a_copied_chat_gets_the_books_with_what_was_copied() {
         let one = entries::create(c, u, book.id, &text("one", covers(ids[0], ids[1])))?;
         let late = entries::create(c, u, book.id, &text("late", covers(ids[2], ids[3])))?;
         entries::create(c, u, book.id, &text("free", vec![]))?;
-        let from = [(one.id, 1), (one.id, 7), (late.id, 1), (trait_.id, 1)]
-            .map(|(id, rev)| MadeFrom { id, rev });
+        let from =
+            [(one.id, 1), (one.id, 7), (late.id, 1), (trait_.id, 1)].map(|(id, rev)| MadeFrom {
+                id,
+                rev,
+                turned_off: true,
+            });
         c.execute(
             "UPDATE memory_entries SET made_from = ?2 WHERE id = ?1",
             params![arc.id, serde_json::to_string(&from).unwrap()],
@@ -575,11 +579,13 @@ async fn a_copied_chat_gets_the_books_with_what_was_copied() {
         let made = |rev| MadeFrom {
             id: full[1].id,
             rev,
+            turned_off: true,
         };
         // The late scene has no copy; her book is shared by both chats.
         let shared = MadeFrom {
             id: trait_.id,
             rev: 1,
+            turned_off: true,
         };
         assert_eq!(full[0].made_from, [made(1), made(0), shared]);
         assert_eq!(entries::versions(c, u, full[0].id)?.len(), 1);

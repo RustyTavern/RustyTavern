@@ -584,7 +584,11 @@ fn memory_books_parse() {
     use rt_store::memory::entries::{MadeFrom, Memory, MemoryVersion, Mode, Place, Voice};
     use rt_store::memory::{Range, Source};
     let range = Range { first: 3, last: 9 };
-    let made = MadeFrom { id: 4, rev: 2 };
+    let made = MadeFrom {
+        id: 4,
+        rev: 2,
+        turned_off: true,
+    };
     let full = FullBook {
         book: MemoryBook {
             id: 1,

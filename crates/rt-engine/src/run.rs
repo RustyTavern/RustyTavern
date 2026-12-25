@@ -295,7 +295,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
     if cut && g.owner == gens::OWNER_MEMORY {
         let marked = engine
             .store
-            .write(Durability::Normal, move |tx| gens::cut_scene_job(tx, id))
+            .write(Durability::Normal, move |tx| gens::cut_memory_job(tx, id))
             .await;
         if let Err(e) = marked {
             tracing::warn!(error = %e, id, "could not mark a memory as cut off");

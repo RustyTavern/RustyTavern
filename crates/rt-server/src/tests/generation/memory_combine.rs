@@ -1,0 +1,446 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Combining memories into one of the next tier (MEM-07), and undoing it.
+
+use super::memory_drafts::{
+    TEXT, books, cancel, draft_ids, drafts, ok, post, prompt, refused, rewrite, save, scripted,
+    sent, set, story,
+};
+use super::*;
+
+const ARC: &[&str] = &[
+    "Title: The way in\nKeywords: gate, key\n",
+    "Memory: They got past the gate.",
+];
+const ARC_TEXT: &str = "They got past the gate.";
+
+async fn new_book(g: &Gen, op: &str, scope: &str) -> i64 {
+    let body = json!({"op_id": op, "name": op, "scope": scope});
+    ok(g, "/api/memory/books", body).await["id"]
+        .as_i64()
+        .unwrap()
+}
+
+/// A memory of the messages from `at.0` to `at.1`, by hand.
+async fn scene(g: &Gen, book: i64, title: &str, at: Option<(i64, i64)>) -> Value {
+    let ranges: Vec<Value> = at
+        .iter()
+        .map(|(first, last)| json!({"first": first, "last": last}))
+        .collect();
+    let body = json!({
+        "op_id": format!("op-mc-new-{title}"), "title": title,
+        "content": format!("{title} text."), "ranges": ranges,
+    });
+    ok(g, &format!("/api/memory/books/{book}/memories"), body).await
+}
+
+fn id(m: &Value) -> i64 {
+    m["id"].as_i64().unwrap_or_else(|| panic!("no id: {m}"))
+}
+
+fn combine_path(g: &Gen) -> String {
+    format!("/api/chats/{}/memory/combine", g.chat)
+}
+
+fn ask(op: &str, book: i64, memories: &[i64]) -> Value {
+    json!({"op_id": op, "book_id": book, "memories": memories})
+}
+
+async fn combined(g: &Gen, op: &str, book: i64, memories: &[i64]) -> i64 {
+    let job = ok(g, &combine_path(g), ask(op, book, memories)).await;
+    g.finished(id(&job)).await;
+    id(&job)
+}
+
+async fn memory(g: &Gen, id: i64) -> Value {
+    let (s, _, j) = send(&g.h.app, get(&format!("/api/memory/entries/{id}"), None)).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    j
+}
+
+async fn change(g: &Gen, op: &str, id: i64, more: Value) -> Value {
+    let mut body = json!({"op_id": op, "base_rev": memory(g, id).await["rev"]});
+    body.as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    ok(g, &format!("/api/memory/entries/{id}/update"), body).await
+}
+
+async fn trash(g: &Gen, op: &str, id: i64) {
+    let rev = memory(g, id).await["rev"].clone();
+    let body = json!({"op_id": op, "kind": "memory", "id": id, "base_rev": rev});
+    ok(g, "/api/trash/delete", body).await;
+}
+
+fn undo_path(id: i64) -> String {
+    format!("/api/memory/entries/{id}/uncombine")
+}
+
+/// The chat's own book with a memory of the first message and one of the
+/// third, and the second between them covered by neither.
+async fn two_scenes(g: &Gen) -> (Vec<i64>, i64, i64, i64) {
+    let ids = story(g).await;
+    let book = new_book(g, "op-mc-book1", &format!("chat:{}", g.chat)).await;
+    let one = id(&scene(g, book, "One", Some((ids[0], ids[0]))).await);
+    let two = id(&scene(g, book, "Two", Some((ids[2], ids[2]))).await);
+    (ids, book, one, two)
+}
+
+#[tokio::test]
+async fn an_arc_stands_in_for_its_scenes_until_it_is_undone() {
+    let g = setup(ARC, 1).await;
+    let (ids, book, one, two) = two_scenes(&g).await;
+    let off = id(&scene(&g, book, "Off", None).await);
+    change(&g, "op-mc-off01", off, json!({"enabled": false})).await;
+
+    // The order they are picked in does not matter.
+    let body = ask("op-mc-start1", book, &[off, two, one]);
+    let job = ok(&g, &combine_path(&g), body.clone()).await;
+    assert_eq!(
+        (&job["owner"], &job["priority"], &job["label"]),
+        (
+            &json!("core:memory"),
+            &json!(0),
+            &json!("Combining 3 memories")
+        )
+    );
+    assert_eq!(ok(&g, &combine_path(&g), body).await["id"], job["id"]);
+    let draft = id(&job);
+    g.finished(draft).await;
+    assert_eq!(g.fake.requests().len(), 1);
+    let asked = sent(&g, 0);
+    assert!(
+        asked.contains("One: One text.\n\nTwo: Two text.\n\nOff: Off text."),
+        "{asked}"
+    );
+    assert!(asked.contains("Above are memories of a story between You and Seraphina"));
+    assert!(!asked.contains("I am Rin."), "{asked}");
+
+    let d = drafts(&g).await.remove(0);
+    assert_eq!(
+        (&d["title"], &d["content"], &d["range"], &d["book_id"]),
+        (
+            &json!("The way in"),
+            &json!(ARC_TEXT),
+            &Value::Null,
+            &json!(book)
+        )
+    );
+    assert_eq!(d["sources"].as_array().unwrap().len(), 3);
+    let before = prompt(&g).await;
+    assert!(
+        before.contains("One text.") && !before.contains(ARC_TEXT),
+        "{before}"
+    );
+
+    let path = format!("/api/memory/drafts/{draft}/save");
+    let body = json!({"op_id": "op-mc-save01", "title": "The way in", "content": ARC_TEXT});
+    let answer = ok(&g, &path, body.clone()).await;
+    assert_eq!(ok(&g, &path, body).await, answer, "a retry saves it once");
+    let arc = &answer["memory"];
+    assert_eq!(
+        (&arc["tier"], &arc["source"], &arc["stale"], &arc["book_id"]),
+        (&json!(2), &json!("generated"), &json!(false), &json!(book))
+    );
+    assert_eq!(
+        arc["ranges"],
+        json!([{"first": ids[0], "last": ids[0]}, {"first": ids[2], "last": ids[2]}])
+    );
+    assert_eq!(
+        arc["made_from"],
+        json!([
+            {"id": one, "rev": 1, "turned_off": true},
+            {"id": two, "rev": 1, "turned_off": true},
+            {"id": off, "rev": 2, "turned_off": false},
+        ])
+    );
+    let list = books(&g).await[0]["memories"].as_array().unwrap().clone();
+    let on: Vec<(i64, bool)> = list
+        .iter()
+        .map(|m| (id(m), m["enabled"].as_bool().unwrap()))
+        .collect();
+    let arc = id(arc);
+    assert_eq!(on, [(one, false), (two, false), (off, false), (arc, true)]);
+    assert!(drafts(&g).await.is_empty());
+
+    let p = prompt(&g).await;
+    assert!(p.contains(ARC_TEXT) && !p.contains("One text."), "{p}");
+    assert!(!p.contains("I am Rin.") && !p.contains("Use the key."));
+    assert!(p.contains("The gate is shut."), "covered by neither: {p}");
+
+    let stale = json!({"op_id": "op-mc-undo00", "base_rev": 9});
+    assert_eq!(
+        post(&g, &undo_path(arc), stale).await.0,
+        StatusCode::CONFLICT
+    );
+    let body = json!({"op_id": "op-mc-undo01", "base_rev": 1});
+    let back = ok(&g, &undo_path(arc), body.clone()).await;
+    assert_eq!(ok(&g, &undo_path(arc), body).await, back, "a retry");
+    let back: Vec<i64> = back.as_array().unwrap().iter().map(id).collect();
+    assert_eq!(back, [one, two], "not the one that was off before");
+    assert_eq!(memory(&g, off).await["enabled"], false);
+    assert_eq!(prompt(&g).await, before);
+
+    // Back from the trash it is off, so not both are in the prompt.
+    let body = json!({"op_id": "op-mc-back01", "kind": "memory", "id": arc});
+    ok(&g, "/api/trash/restore", body).await;
+    assert_eq!(memory(&g, arc).await["enabled"], false);
+    assert_eq!(prompt(&g).await, before);
+}
+
+#[tokio::test]
+async fn arcs_combine_again_and_are_undone_from_the_top() {
+    let g = scripted(&[ARC, &["Title: All\nMemory: All of it."]], 1).await;
+    let (ids, book, one, two) = two_scenes(&g).await;
+    let draft = combined(&g, "op-mc-start1", book, &[one, two]).await;
+    // A second draft from the same memories, asked for before that is saved.
+    let twin = combined(&g, "op-mc-start2", book, &[one, two]).await;
+    let arc = id(&save(&g, "op-mc-save01", draft, json!({})).await["memory"]);
+    let path = format!("/api/memory/drafts/{twin}/save");
+    let body = json!({"op_id": "op-mc-save02", "content": "x"});
+    let said = refused(&g, &path, body).await;
+    assert!(said.contains("already part of"), "{said}");
+    let again = ask("op-mc-start3", book, &[one, arc]);
+    let said = refused(&g, &combine_path(&g), again).await;
+    assert!(said.contains("already part of"), "{said}");
+
+    let three = id(&scene(&g, book, "Three", Some((ids[1], ids[1]))).await);
+    let draft = combined(&g, "op-mc-start4", book, &[arc, three]).await;
+    let top = save(&g, "op-mc-save03", draft, json!({})).await["memory"].clone();
+    assert_eq!(top["tier"], 3);
+    assert_eq!(top["ranges"], json!([{"first": ids[0], "last": ids[2]}]));
+    let body = json!({"op_id": "op-mc-undo01", "base_rev": memory(&g, arc).await["rev"]});
+    let said = refused(&g, &undo_path(arc), body).await;
+    assert!(said.contains("undo that one first"), "{said}");
+    let body = json!({"op_id": "op-mc-undo02", "base_rev": memory(&g, one).await["rev"]});
+    let said = refused(&g, &undo_path(one), body).await;
+    assert!(said.contains("not made by combining"), "{said}");
+
+    // An edit at the bottom marks everything above it, a switch does not.
+    let stale = async |id| memory(&g, id).await["stale"].clone();
+    change(&g, "op-mc-edit01", one, json!({"enabled": true})).await;
+    change(&g, "op-mc-edit02", one, json!({"keywords": ["x"]})).await;
+    assert_eq!(
+        (stale(arc).await, stale(id(&top)).await),
+        (false.into(), false.into())
+    );
+    change(&g, "op-mc-edit03", one, json!({"content": "Otherwise."})).await;
+    assert_eq!(
+        (stale(arc).await, stale(id(&top)).await),
+        (true.into(), true.into())
+    );
+    assert_eq!(
+        (stale(one).await, stale(three).await),
+        (false.into(), false.into())
+    );
+    // So does bringing an earlier text back.
+    change(&g, "op-mc-edit04", arc, json!({"content": "Checked."})).await;
+    change(&g, "op-mc-edit05", id(&top), json!({"content": "Checked."})).await;
+    assert_eq!(
+        (stale(arc).await, stale(id(&top)).await),
+        (false.into(), false.into())
+    );
+    let rev = memory(&g, one).await["rev"].clone();
+    let body = json!({"op_id": "op-mc-rest01", "base_rev": rev, "rev": 1});
+    ok(&g, &format!("/api/memory/entries/{one}/restore"), body).await;
+    assert_eq!(
+        (stale(arc).await, stale(id(&top)).await),
+        (true.into(), true.into())
+    );
+
+    let body = json!({"op_id": "op-mc-undo03", "base_rev": memory(&g, id(&top)).await["rev"]});
+    let back = ok(&g, &undo_path(id(&top)), body).await;
+    let back: Vec<i64> = back.as_array().unwrap().iter().map(id).collect();
+    assert_eq!(back, [arc, three]);
+}
+
+#[tokio::test]
+async fn saving_asks_when_a_source_changed_and_marks_what_was_out_of_date() {
+    let g = setup(ARC, 1).await;
+    let (ids, book, one, two) = two_scenes(&g).await;
+    let three = id(&scene(&g, book, "Three", None).await);
+    let draft = combined(&g, "op-mc-start1", book, &[one, two, three]).await;
+    // Switches and the order are no change to what the model read.
+    change(
+        &g,
+        "op-mc-edit01",
+        one,
+        json!({"enabled": false, "order": 500}),
+    )
+    .await;
+    let rev = g.message(ids[2]).await["rev"].clone();
+    let body = json!({"op_id": "op-mc-msg01", "base_rev": rev, "text": "Break it."});
+    ok(&g, &format!("/api/messages/{}/edit", ids[2]), body).await;
+    trash(&g, "op-mc-del01", three).await;
+    let asked = save(&g, "op-mc-save01", draft, json!({})).await;
+    assert_eq!(
+        (&asked["memory"], &asked["changed"]),
+        (&Value::Null, &json!(true))
+    );
+    assert_eq!(memory(&g, two).await["enabled"], true, "nothing was saved");
+    assert_eq!(draft_ids(&g).await, [draft]);
+
+    // Written again it is about those that are left, and needs no question.
+    let next = rewrite(&g, "op-mc-again1", draft).await;
+    g.finished(next).await;
+    assert_eq!(draft_ids(&g).await, [next]);
+    assert!(!sent(&g, 1).contains("Three text."));
+    let arc = save(&g, "op-mc-save02", next, json!({})).await["memory"].clone();
+    assert_eq!(arc["stale"], true, "a source was out of date");
+    assert_eq!(
+        arc["made_from"],
+        json!([
+            {"id": two, "rev": 1, "turned_off": true},
+            {"id": one, "rev": 2, "turned_off": false},
+        ])
+    );
+}
+
+#[tokio::test]
+async fn a_changed_source_can_be_saved_anyway_but_not_none_at_all() {
+    let g = setup(ARC, 1).await;
+    let (ids, book, one, two) = two_scenes(&g).await;
+    let draft = combined(&g, "op-mc-start1", book, &[one, two]).await;
+    trash(&g, "op-mc-del01", one).await;
+    let path = format!("/api/memory/drafts/{draft}/rewrite");
+    let said = refused(&g, &path, json!({"op_id": "op-mc-again1"})).await;
+    assert!(said.contains("fewer than two"), "{said}");
+    trash(&g, "op-mc-del02", two).await;
+    let path = format!("/api/memory/drafts/{draft}/save");
+    let body = json!({"op_id": "op-mc-save01", "content": TEXT, "changed_ok": true});
+    let said = refused(&g, &path, body).await;
+    assert!(said.contains("discard this draft"), "{said}");
+    let body = json!({"op_id": "op-mc-back01", "kind": "memory", "id": two});
+    ok(&g, "/api/trash/restore", body).await;
+    let anyway = json!({"changed_ok": true});
+    let arc = save(&g, "op-mc-save02", draft, anyway).await["memory"].clone();
+    assert_eq!(arc["ranges"], json!([{"first": ids[2], "last": ids[2]}]));
+    assert_eq!(arc["source"], "manual", "the user's own text");
+    assert_eq!(arc["made_from"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn memories_that_cannot_be_one_are_refused_before_anything_is_sent() {
+    let g = setup(ARC, 1).await;
+    let (ids, book, one, two) = two_scenes(&g).await;
+    let path = combine_path(&g);
+    let hers = new_book(&g, "op-mc-book2", "character:1").await;
+    let far = id(&scene(&g, hers, "Far", None).await);
+    // A chat beside this one, and a branch beside this one.
+    let body = json!({"op_id": "op-mc-chat2", "character_id": 1});
+    let other = ok(&g, "/api/chats", body).await["chat_id"].clone();
+    let body = json!({"op_id": "op-mc-say02", "text": "Elsewhere."});
+    let said = ok(&g, &format!("/api/chats/{other}/messages"), body).await;
+    let there = id(&said["message"]);
+    let away = id(&scene(&g, book, "Away", Some((there, there))).await);
+    let path_head = format!("/api/chats/{}/head", g.chat);
+    let body = json!({"op_id": "op-mc-head1", "message_id": ids[0], "exact": true});
+    ok(&g, &path_head, body).await;
+    let side = g.say("op-mc-side1", "Another way.").await["id"]
+        .as_i64()
+        .unwrap();
+    let beside = id(&scene(&g, book, "Beside", Some((side, side))).await);
+    for (n, (memories, why)) in [
+        (vec![one], "at least two"),
+        (vec![one, one], "at least two"),
+        (vec![one, far], "pick memories of one book"),
+        (vec![one, away], "different chats"),
+        (vec![two, beside], "different branches"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let said = refused(&g, &path, ask(&format!("op-mc-bad{n:03}"), book, &memories)).await;
+        assert!(said.contains(why), "{why}: {said}");
+    }
+
+    // Too long together: says how many fit, and that many do.
+    let mut long = Vec::new();
+    for i in 0..5 {
+        let m = scene(&g, hers, &format!("Long{i}"), None).await;
+        let text = json!({"content": "many words ".repeat(120)});
+        change(&g, &format!("op-mc-long{i}"), id(&m), text).await;
+        long.push(id(&m));
+    }
+    set(&g, "op-mc-set01", "context_length", json!(2048)).await;
+    let said = refused(&g, &path, ask("op-mc-long10", hers, &long)).await;
+    assert!(said.contains("these 5 memories are too long"), "{said}");
+    let fit: usize = said
+        .split("only the first ")
+        .nth(1)
+        .and_then(|t| t.split(' ').next()?.parse().ok())
+        .unwrap();
+    assert!((2..5).contains(&fit), "{said}");
+    refused(&g, &path, ask("op-mc-long11", hers, &long[..fit + 1])).await;
+    assert!(g.fake.requests().is_empty());
+    set(
+        &g,
+        "op-mc-set02",
+        "memory_combine_prompt",
+        json!("Only {{char}}'s side."),
+    )
+    .await;
+    let draft = combined(&g, "op-mc-long12", hers, &long[..fit]).await;
+    let asked = sent(&g, 0);
+    assert!(asked.contains("Only Seraphina's side."), "{asked}");
+    assert!(asked.contains("Title: a short name"), "{asked}");
+    // It goes into the book of its sources, and covers what they do: nothing.
+    let arc = save(&g, "op-mc-save01", draft, json!({})).await["memory"].clone();
+    assert_eq!(
+        (&arc["book_id"], &arc["ranges"], &arc["chat_id"]),
+        (&json!(hers), &json!([]), &Value::Null)
+    );
+}
+
+#[tokio::test]
+async fn one_user_cannot_combine_or_undo_another_users_memories() {
+    let g = setup(ARC, 1).await;
+    let (_, book, one, two) = two_scenes(&g).await;
+    let draft = combined(&g, "op-mc-start1", book, &[one, two]).await;
+    let arc = id(&save(&g, "op-mc-save01", draft, json!({})).await["memory"]);
+    let body = json!({"op_id": "op-mc-chat2", "character_id": 1});
+    let mine = ok(&g, "/api/chats", body).await["chat_id"].clone();
+    g.h.store
+        .write(Durability::Full, move |tx| {
+            let bob = rt_store::users::create(tx, "bob", None, rt_store::users::Role::User)?
+                .unwrap()
+                .id;
+            tx.execute("UPDATE memory_books SET user_id = ?1", [bob])?;
+            tx.execute("UPDATE memory_entries SET user_id = ?1", [bob])?;
+            Ok::<_, rt_store::StoreError>(())
+        })
+        .await
+        .unwrap();
+    let path = format!("/api/chats/{mine}/memory/combine");
+    for (path, body) in [
+        (path, ask("op-mc-spy01", book, &[one, two])),
+        (
+            undo_path(arc),
+            json!({"op_id": "op-mc-spy02", "base_rev": 1}),
+        ),
+    ] {
+        let (s, j) = post(&g, &path, body).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{path}: {j}");
+    }
+}
+
+/// A combine that is stopped or cut off leaves the memories as they were.
+#[tokio::test]
+async fn a_stopped_combine_turns_nothing_off() {
+    let long: Vec<&str> = std::iter::once("Half").chain([" more"; 200]).collect();
+    let g = scripted(&[&long], 20).await;
+    let (_, book, one, two) = two_scenes(&g).await;
+    let job = ok(
+        &g,
+        &combine_path(&g),
+        ask("op-mc-start1", book, &[one, two]),
+    )
+    .await;
+    g.wait(id(&job), |j| !j["output"].as_str().unwrap_or("").is_empty())
+        .await;
+    cancel(&g, "op-mc-stop1", id(&job)).await;
+    assert_eq!(draft_ids(&g).await, [id(&job)]);
+    for m in [one, two] {
+        assert_eq!(memory(&g, m).await["enabled"], true);
+    }
+}

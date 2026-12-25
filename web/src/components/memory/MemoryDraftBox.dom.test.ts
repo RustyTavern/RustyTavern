@@ -15,7 +15,7 @@ afterAll(() => void vi.unstubAllGlobals());
 
 const shown = (status: string, over: Partial<MemoryDraft> = {}, error: string | null = null) => {
   const draft = {
-    generation: { id: 1, status, output: '', error }, range: { first: 1, last: 2 }, messages: 2, book_id: null, title: '', content: 'They met.', keywords: [], cut: false, ...over,
+    generation: { id: 1, status, output: '', error }, range: { first: 1, last: 2 }, messages: 2, sources: [], book_id: null, title: '', content: 'They met.', keywords: [], cut: false, ...over,
   } as unknown as MemoryDraft;
   const { unmount } = render(MemoryDraftBox, { chat: new ChatState(1), draft, books: [], messages: null });
   const text = screen.getByTestId('memory-draft').textContent;

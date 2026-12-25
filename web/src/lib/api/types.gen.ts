@@ -1353,7 +1353,11 @@ export type MemoryRole = "system" | "user" | "assistant";
 
 export type MessageRange = { first: number, last: number, };
 
-export type MadeFrom = { id: number, rev: number, };
+export type MadeFrom = { id: number, rev: number, 
+/**
+ * Making this memory turned that one off, so undoing it turns it on.
+ */
+turned_off: boolean, };
 
 export type MemoryBook = { id: number, name: string, 
 /**
@@ -1401,7 +1405,8 @@ ranges: Array<MessageRange>, made_from: Array<MadeFrom>, source: SummarySource,
  */
 connection_id: number | null, prompt: string | null, 
 /**
- * A covered message was edited or deleted since the text was saved.
+ * A covered message was edited or deleted since the text was saved, or a
+ * memory it was made from was edited.
  */
 stale: boolean, rev: number, created_at: number, updated_at: number, };
 
@@ -1453,13 +1458,17 @@ export type MemoryDraft = {
  */
 generation: Generation, 
 /**
- * The messages it is about.
+ * The messages it is about; null when it combines memories.
  */
-range: MessageRange, 
+range: MessageRange | null, 
 /**
  * How many of them the model read; hidden ones are left out.
  */
 messages: number, 
+/**
+ * The memories it combines, in order; empty for one about messages.
+ */
+sources: Array<MadeFrom>, 
 /**
  * The book it is for; null for the chat's own, made when it is saved
  * if there is none.
@@ -1484,13 +1493,23 @@ export type StartMemoryDraft = { op_id: string, range: MessageRange,
  */
 book_id: number | null, };
 
+export type CombineMemories = { op_id: string, 
+/**
+ * A book that applies to the chat.
+ */
+book_id: number, memories: Array<number>, };
+
+export type UncombineMemory = { op_id: string, base_rev: number, };
+
 export type SaveMemoryDraft = { op_id: string, title: string, content: string, keywords: Array<string>, mode: MemoryMode, 
 /**
- * A book that applies to the chat; null for the chat's own.
+ * A book that applies to the chat; null for the chat's own. Not read
+ * for a combined memory, which goes into the book of its sources.
  */
 book_id: number | null, 
 /**
- * Save although the messages changed since the model read them.
+ * Save although the messages or memories changed since the model read
+ * them.
  */
 changed_ok: boolean, 
 /**
@@ -1504,7 +1523,7 @@ export type SavedMemoryDraft = {
  */
 memory: Memory | null, 
 /**
- * The messages changed since the model read them.
+ * The messages or memories changed since the model read them.
  */
 changed: boolean, 
 /**

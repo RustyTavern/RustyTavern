@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Memory books (MEM-01): the chat's Memories panel and the settings page.
 // Scene memories (MEM-02): making one from selected messages, and its draft.
+// Combining several memories into one (MEM-07).
 
 export const memory = {
   menu: 'Memories…',
@@ -47,8 +48,23 @@ export const memory = {
     retry: 'Try again',
     discard: 'Discard',
     changed: 'The messages changed after the model read them. Save this text anyway, or have it written again.',
+    sources: 'Combines {names}',
+    sourcesGone: 'The memories it combines were deleted or moved',
+    sourcesChanged: 'The memories it combines changed after the model read them. Save this text anyway, or have it written again.',
+    sourcesAgainHint: 'Have the model write a new draft from the memories as they are now. This one is kept until the new one is written to its end.',
     overlaps: { one: 'Another memory in this book covers some of these messages: {names}', other: '{count} memories in this book cover some of these messages: {names}' },
     saveAnyway: 'Save anyway',
+  },
+  combine: {
+    action: 'Combine…',
+    actionNamed: 'Combine memories of {name}',
+    about: 'Pick two or more memories. The model writes one that stands for all of them, and you check it before anything is saved. The ones it was made from stay in the book, turned off.',
+    pick: 'Combine {name}',
+    start: { one: 'Combine {count} memory', other: 'Combine {count} memories' },
+    undo: 'Undo combine',
+    undoHint: 'Turns the memories that were turned off back on, and moves this one to the trash.',
+    undone: { one: 'Moved "{name}" to the trash and turned {count} memory back on.', other: 'Moved "{name}" to the trash and turned {count} memories back on.' },
+    parts: { one: 'Made from {count} memory', other: 'Made from {count} memories' },
   },
   notice: {
     draft: { one: 'A memory draft is waiting for your review.', other: '{count} memory drafts are waiting for your review.' },
@@ -70,6 +86,8 @@ export const memory = {
     about: 'Select messages in a chat, then Make a memory. These settings hold for every chat.',
     prompt: 'Memory prompt',
     promptHint: 'Instructions for the model when it writes a memory. Blank uses the built-in prompt. The form of the answer (title, keywords, text) is always asked for.',
+    combinePrompt: 'Combine prompt',
+    combinePromptHint: 'Instructions for the model when it combines memories into one. Blank uses the built-in prompt.',
     connection: 'Connection for memories',
     sameConnection: 'The one the chat replies with',
     maxTokens: 'Longest answer, in tokens',
@@ -131,6 +149,7 @@ export const memory = {
   range: {
     one: 'Message {from}',
     many: 'Messages {from} to {to}',
+    gaps: 'Messages {from} to {to}, not all of them',
     otherChat: 'Messages in {title}',
     gone: 'Its messages were deleted',
     go: 'Go to these messages',
@@ -138,7 +157,7 @@ export const memory = {
     offBranchHint: 'This memory is used only on a branch that has the last message it covers.',
   },
   stale: 'Out of date',
-  staleHint: 'A message it covers was edited or deleted. Saving the text clears this mark.',
+  staleHint: 'A message it covers was edited or deleted, or a memory it was made from was edited. Saving the text clears this mark.',
   up: 'Move {name} up',
   down: 'Move {name} down',
   edit: {

@@ -13,20 +13,20 @@ const ANSWER: &[&str] = &[
     "Memory: They met",
     " at the gate.",
 ];
-const TEXT: &str = "They met at the gate.";
+pub(super) const TEXT: &str = "They met at the gate.";
 
-async fn post(g: &Gen, path: &str, body: Value) -> (StatusCode, Value) {
+pub(super) async fn post(g: &Gen, path: &str, body: Value) -> (StatusCode, Value) {
     let (s, _, j) = send(&g.h.app, post_local(path, body)).await;
     (s, j)
 }
 
-async fn ok(g: &Gen, path: &str, body: Value) -> Value {
+pub(super) async fn ok(g: &Gen, path: &str, body: Value) -> Value {
     let (s, j) = post(g, path, body).await;
     assert_eq!(s, StatusCode::OK, "{path}: {j}");
     j
 }
 
-async fn refused(g: &Gen, path: &str, body: Value) -> String {
+pub(super) async fn refused(g: &Gen, path: &str, body: Value) -> String {
     let (s, j) = post(g, path, body).await;
     assert!(s.is_client_error(), "{path}: {j}");
     j.to_string()
@@ -38,14 +38,14 @@ async fn read(g: &Gen, path: &str) -> Value {
     j
 }
 
-async fn scripted(replies: &[&[&str]], delay_ms: u64) -> Gen {
+pub(super) async fn scripted(replies: &[&[&str]], delay_ms: u64) -> Gen {
     let fake = FakeKobold::start_script(replies, Duration::from_millis(delay_ms)).await;
     let url = fake.url();
     setup_at(fake, &url, json!({})).await
 }
 
 /// Four messages after the greeting.
-async fn story(g: &Gen) -> Vec<i64> {
+pub(super) async fn story(g: &Gen) -> Vec<i64> {
     let mut ids = Vec::new();
     for (i, text) in ["I am Rin.", "The gate is shut.", "Use the key.", "Onward."]
         .iter()
@@ -73,18 +73,18 @@ async fn written(g: &Gen, op: &str, first: i64, last: i64) -> i64 {
     id
 }
 
-async fn drafts(g: &Gen) -> Vec<Value> {
+pub(super) async fn drafts(g: &Gen) -> Vec<Value> {
     read(g, &drafts_path(g)).await.as_array().unwrap().clone()
 }
 
-async fn draft_ids(g: &Gen) -> Vec<i64> {
+pub(super) async fn draft_ids(g: &Gen) -> Vec<i64> {
     let list = drafts(g).await;
     list.iter()
         .map(|d| d["generation"]["id"].as_i64().unwrap())
         .collect()
 }
 
-async fn save(g: &Gen, op: &str, id: i64, more: Value) -> Value {
+pub(super) async fn save(g: &Gen, op: &str, id: i64, more: Value) -> Value {
     let mut body = json!({"op_id": op, "title": "The gate", "content": TEXT, "keywords": ["gate"]});
     body.as_object_mut()
         .unwrap()
@@ -92,25 +92,25 @@ async fn save(g: &Gen, op: &str, id: i64, more: Value) -> Value {
     ok(g, &format!("/api/memory/drafts/{id}/save"), body).await
 }
 
-async fn rewrite(g: &Gen, op: &str, id: i64) -> i64 {
+pub(super) async fn rewrite(g: &Gen, op: &str, id: i64) -> i64 {
     let path = format!("/api/memory/drafts/{id}/rewrite");
     ok(g, &path, json!({"op_id": op})).await["id"]
         .as_i64()
         .unwrap()
 }
 
-async fn cancel(g: &Gen, op: &str, id: i64) {
+pub(super) async fn cancel(g: &Gen, op: &str, id: i64) {
     let path = format!("/api/generations/{id}/cancel");
     ok(g, &path, json!({"op_id": op})).await;
     g.finished(id).await;
 }
 
-async fn books(g: &Gen) -> Vec<Value> {
+pub(super) async fn books(g: &Gen) -> Vec<Value> {
     let path = format!("/api/chats/{}/memory", g.chat);
     read(g, &path).await.as_array().unwrap().clone()
 }
 
-async fn prompt(g: &Gen) -> String {
+pub(super) async fn prompt(g: &Gen) -> String {
     let path = format!("/api/chats/{}/prompt", g.chat);
     ok(g, &path, json!({"kind": "new"})).await["prompt"]
         .as_str()
@@ -118,7 +118,7 @@ async fn prompt(g: &Gen) -> String {
         .to_string()
 }
 
-async fn set(g: &Gen, op: &str, key: &str, value: Value) {
+pub(super) async fn set(g: &Gen, op: &str, key: &str, value: Value) {
     let change = json!({"scope": "user", "key": key, "value": value, "base_rev": 0});
     let body = json!({"op_id": op, "changes": [change]});
     ok(g, "/api/settings", body).await;
@@ -136,7 +136,7 @@ async fn hide(g: &Gen, op: &str, id: i64, hidden: bool) {
     .await;
 }
 
-fn sent(g: &Gen, n: usize) -> String {
+pub(super) fn sent(g: &Gen, n: usize) -> String {
     g.fake.requests()[n]["prompt"].as_str().unwrap().to_string()
 }
 
@@ -616,7 +616,7 @@ async fn one_user_cannot_reach_another_users_drafts() {
     assert_eq!(read(&g, &my_drafts).await, json!([]));
     let left =
         g.h.store
-            .read(move |c| gens::scene_jobs(c, bob, chat))
+            .read(move |c| gens::memory_jobs(c, bob, chat))
             .await
             .unwrap();
     assert_eq!(left.len(), 1, "nothing of theirs changed");

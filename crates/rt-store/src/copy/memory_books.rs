@@ -240,7 +240,7 @@ impl Apply<'_> {
             .iter()
             .filter_map(|f| {
                 let id = self.known(MEMORY, Some(f.id))?;
-                Some(MadeFrom { id, rev: f.rev })
+                Some(MadeFrom { id, ..*f })
             })
             .collect();
         crate::memory::to_json(&known)

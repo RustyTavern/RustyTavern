@@ -14,6 +14,7 @@
   let connections = $state.raw<Connection[]>([]);
   const value = (key: string) => app.userSettings[key]?.value;
   const prompt = $derived(typeof value('memory_prompt') === 'string' ? (value('memory_prompt') as string) : '');
+  const combinePrompt = $derived(typeof value('memory_combine_prompt') === 'string' ? (value('memory_combine_prompt') as string) : '');
   const maxTokens = $derived(typeof value('memory_max_tokens') === 'number' ? (value('memory_max_tokens') as number) : null);
   const connection = $derived(typeof value('memory_connection') === 'number' ? String(value('memory_connection')) : '');
 
@@ -34,6 +35,11 @@
     <textarea rows="4" value={prompt} onchange={(e) => app.setUserSetting('memory_prompt', e.currentTarget.value.trim() ? e.currentTarget.value : null)}></textarea>
   </label>
   <p class="muted">{t('memory.scene.promptHint')}</p>
+  <label class="field">
+    <span>{t('memory.scene.combinePrompt')}</span>
+    <textarea rows="4" value={combinePrompt} onchange={(e) => app.setUserSetting('memory_combine_prompt', e.currentTarget.value.trim() ? e.currentTarget.value : null)}></textarea>
+  </label>
+  <p class="muted">{t('memory.scene.combinePromptHint')}</p>
   <div class="field">
     <span aria-hidden="true">{t('memory.scene.connection')}</span>
     <Select
