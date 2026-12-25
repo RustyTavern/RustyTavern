@@ -1856,7 +1856,15 @@ export type SummaryState = {
 /**
  * Null when the chat never had a summary (save with `base_rev` 0).
  */
-summary: StoredSummary | null, };
+summary: StoredSummary | null, 
+/**
+ * Summary is switched off in the prompt order, so none is sent.
+ */
+switched_off: boolean, 
+/**
+ * Automatic updates go on while it is switched off.
+ */
+auto_when_off: boolean, };
 
 export type SummaryVersion = { rev: number, content: string, last_message_id: number, content_hash: string, source: SummarySource, connection_id: number | null, prompt: string | null, 
 /**

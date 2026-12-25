@@ -10,6 +10,7 @@
   import { http, newOpId, qs } from '../../lib/api/http';
   import { ScopeSettings, num } from '../../lib/settings/scope.svelte';
   import { t } from '../../lib/i18n/index.svelte';
+  import PromptOrder from './PromptOrder.svelte';
   import PresetPicker from '../ui/PresetPicker.svelte';
   import InfoPopover from '../ui/InfoPopover.svelte';
   import Select from '../ui/Select.svelte';
@@ -24,6 +25,8 @@
     data: unknown;
     /** Settings the numbers of an imported file stand for. */
     values: Record<string, number>;
+    /** Its prompt entries give the prompt its order. */
+    has_order: boolean;
   }
 
   interface Conn {
@@ -50,6 +53,9 @@
     const v = scope.get<number | null>(`sampler.${key}`, null);
     return v ?? legacy[key] ?? '';
   }
+
+  /** Your defaults and your own presets hold a system prompt. */
+  const hasPrompt = $derived(editing === 'user' || ours.some((p) => editing === `preset:${p.id}`));
 
   /** What an empty field uses: the value in the file of the preset being
    *  edited, else `fallback`. */
@@ -191,7 +197,7 @@
   <section>
     <h2>{t('settings.generation.presetsTitle')}</h2>
     <ul>
-      <li class={{ on: editing === 'user' }} data-setting={editing === 'user' ? undefined : 'system_prompt'}>
+      <li class={{ on: editing === 'user' }} data-setting={hasPrompt ? undefined : 'system_prompt'}>
         <button class="link" onclick={() => edit('user')}>{t('settings.generation.yourDefaults')}</button>
       </li>
       {#each ours as p (p.id)}
@@ -278,10 +284,11 @@
           <input id="gen-lore_budget" type="number" min="0" value={scope.get<number | string>('lore_budget', '')} placeholder={t('settings.generation.quarterContext')} onchange={(e) => setNumber('lore_budget', e.currentTarget.value)} />
         </div>
       </div>
-      {#if editing === 'user'}
+      {#if hasPrompt}
         <h3 data-setting="system_prompt">{t('settings.generation.systemPromptTitle')} <InfoPopover name={t('settings.generation.systemPromptTitle')} text={t('settings.generation.help.systemPrompt')} /></h3>
         <ExpandBox label={t('settings.generation.systemPromptTitle')}><textarea rows="4" value={scope.get<string>('system_prompt', '')} placeholder={t('settings.generation.systemPromptPlaceholder')} onchange={(e) => scope.set('system_prompt', e.currentTarget.value.trim() ? e.currentTarget.value : null)}></textarea></ExpandBox>
       {/if}
+      {#key editing}<PromptOrder {editing} {presets} {connections} onedit={edit} />{/key}
     {/if}
   </section>
 </div>

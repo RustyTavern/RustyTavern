@@ -94,6 +94,10 @@ export class SummaryState {
   versions = $state<SummaryVersion[]>([]);
   job = $state<Generation | null>(null);
   loaded = $state(false);
+  /** Summary is off in the prompt order the chat uses (PRM-18), so none is sent. */
+  switchedOff = $state(false);
+  /** Automatic updates go on while it is. */
+  autoWhenOff = $state(false);
   /** The job whose notice in the chat was dismissed. Here, so the notice stays gone when it is drawn again. */
   dismissed = $state(0);
   /** The failed job the panel already showed. Kept on this device, so a reload does not mark it again. */
@@ -146,6 +150,12 @@ export class SummaryState {
     return keepNewest((this.chat.settings.history_keep_newest ?? app.userSettings.history_keep_newest)?.value);
   }
 
+  /** Whether the chat has automatic updates on. */
+  get automatic(): boolean {
+    const s = inUse(this.chat.settings, app.userSettings);
+    return s.summary_auto_every > 0 || s.summary_auto_idle > 0;
+  }
+
   get active(): boolean {
     return !!this.summary && !this.summary.cleared;
   }
@@ -153,7 +163,7 @@ export class SummaryState {
   /** Whether the message at `index` of the chat's path is left out of requests for the summary. */
   covered(index: number): boolean {
     const s = this.summary;
-    if (!s || s.cleared || !this.hides || index < 0) return false;
+    if (!s || s.cleared || this.switchedOff || !this.hides || index < 0) return false;
     return covers(this.chat.messages, index, s.last_message_id) && !isNewest(this.chat.messages, index, this.keepNewest);
   }
 
@@ -175,6 +185,8 @@ export class SummaryState {
       if (this.summary?.rev === before) this.summary = s.summary;
       else if (s.summary) this.take(s.summary);
       if (this.jobChanges === changes) this.job = d.generation;
+      this.switchedOff = s.switched_off;
+      this.autoWhenOff = s.auto_when_off;
       this.look();
       this.loaded = true;
       if (this.open) await this.loadVersions();

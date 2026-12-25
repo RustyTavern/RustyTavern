@@ -336,7 +336,7 @@ test('the panel fits the screen width with a memory open', { tag: '@phone' }, as
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
-test('a memory is placed before the card, after it or at a depth', { tag: '@phone' }, async ({ page }) => {
+test('a memory is placed in the prompt order or at a depth', { tag: '@phone' }, async ({ page }) => {
   const chat = await openChat(page, 'place');
   const book = (await makeBook(chat, 'Scenes')).id;
   await makeMemory(book, { title: 'Dawn', content: 'The bridge burned at dawn.' });
@@ -346,12 +346,9 @@ test('a memory is placed before the card, after it or at a depth', { tag: '@phon
   const place = row(page, 'Dawn').getByRole('combobox', { name: 'Placement' });
   const depth = row(page, 'Dawn').getByRole('spinbutton', { name: 'Depth (messages from the end)' });
   const role = row(page, 'Dawn').getByRole('combobox', { name: 'Said by' });
-  await expect(place).toContainText('After the card');
+  await expect(place).toContainText('In the prompt order');
   await expect(depth).toHaveCount(0);
   await expect(role).toHaveCount(0);
-
-  await choose(place, 'Before the card');
-  await expect.poll(async () => (await stored()).place).toBe('before_card');
 
   // Typed text is not the placement, so changing one keeps the other.
   const text = row(page, 'Dawn').getByRole('textbox', { name: 'Memory text' });
@@ -387,4 +384,6 @@ test('a memory is placed before the card, after it or at a depth', { tag: '@phon
   const there = page.locator('[data-memory]').filter({ has: page.getByRole('button', { name: 'Dawn', exact: true }) }).last();
   await there.getByRole('button', { name: 'Dawn', exact: true }).click();
   await expect(there.getByRole('spinbutton', { name: 'Depth (messages from the end)' })).toHaveValue('1');
+  await choose(there.getByRole('combobox', { name: 'Placement' }), 'In the prompt order');
+  await expect.poll(async () => (await stored()).place).toBe('after_card');
 });

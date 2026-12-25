@@ -18,9 +18,14 @@
   const NEWEST = 'history_keep_newest';
   type Texts = 'summary_template' | 'summary_prompt';
   type Counts = 'summary_keep_recent' | 'summary_depth' | 'summary_max_tokens' | 'summary_auto_every' | 'summary_auto_idle';
-  type Switches = 'summary_hide' | 'summary_auto_save';
+  type Switches = 'summary_hide' | 'summary_auto_when_off' | 'summary_auto_save';
 
-  const now = $derived(inUse(chat?.settings ?? {}, app.userSettings));
+  // The answer given with the switch in the prompt order can also be a
+  // connection's or a preset's, which the chat's summary knows.
+  const now = $derived({
+    ...inUse(chat?.settings ?? {}, app.userSettings),
+    ...(chat?.summary.loaded && !('summary_auto_when_off' in chat.settings) ? { summary_auto_when_off: chat.summary.autoWhenOff } : {}),
+  });
   const newest = $derived(chat ? chat.summary.keepNewest : keepNewest(app.userSettings[NEWEST]?.value));
 
   let connections = $state.raw<Connection[]>([]);
@@ -164,6 +169,7 @@
   </div>
   {@render count('summary_auto_every', t('summary.autoEvery'), '', 10000)}
   {@render count('summary_auto_idle', t('summary.autoIdle'), t('summary.autoHint'), 100000)}
+  {@render toggle('summary_auto_when_off', t('summary.autoWhenOff'), t('summary.autoWhenOffHint'))}
   {@render toggle('summary_auto_save', t('summary.autoSave'), t('summary.autoSaveHint'))}
 </div>
 

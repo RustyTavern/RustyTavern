@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Where a memory goes in the prompt, as for a World Info entry (#874). The
+<!-- Where a memory goes in the prompt, as for a World Info entry (#874):
+     with the other memories in the prompt order (PRM-18), or in the chat. The
      depth and role only mean something in the chat at a depth. -->
 <script lang="ts">
   import Select from '../ui/Select.svelte';
@@ -15,6 +16,9 @@
   }
   let { memory, disabled, onchange }: Props = $props();
 
+  // Before and after the card, as a SillyTavern file has it, are one place here.
+  const inChat = $derived(memory.place === 'depth');
+
   function setDepth(input: HTMLInputElement) {
     const depth = parseDepth(input.value);
     if (depth === null) app.toast(t('memory.placement.depthInvalid', { max: MAX_DEPTH }), 'error');
@@ -27,18 +31,17 @@
 <div class="pick">
   <span>{t('memory.placement.label')}</span>
   <Select
-    value={memory.place}
+    value={inChat ? 'depth' : 'order'}
     label={t('memory.placement.label')}
     {disabled}
     options={[
-      { value: 'before_card', label: t('memory.placement.beforeCard') },
-      { value: 'after_card', label: t('memory.placement.afterCard') },
+      { value: 'order', label: t('memory.placement.inOrder') },
       { value: 'depth', label: t('memory.placement.atDepth') },
     ]}
-    onchange={(v) => v !== memory.place && onchange({ place: v as MemoryPlace })}
+    onchange={(v) => (v === 'depth') !== inChat && onchange({ place: v === 'depth' ? 'depth' : 'after_card' })}
   />
 </div>
-{#if memory.place === 'depth'}
+{#if inChat}
   <label class="pick">
     <span>{t('memory.placement.depth')}</span>
     <input type="number" min="0" max={MAX_DEPTH} step="1" value={memory.depth} {disabled} onchange={(e) => setDepth(e.currentTarget)} />

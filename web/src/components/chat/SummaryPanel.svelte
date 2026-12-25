@@ -137,6 +137,9 @@
     {/if}
 
     <section>
+      {#if sum.switchedOff}
+        <p data-testid="summary-switched-off">{t('summary.switchedOff')}{#if sum.automatic}{' '}{sum.autoWhenOff ? t('summary.switchedOffKept') : t('summary.switchedOffPaused')}{/if}</p>
+      {/if}
       {#if reach?.kind === 'count'}
         <p class="muted" data-testid="summary-reach">{t('summary.covers', { count: reach.count })}</p>
       {:else if reach?.kind === 'earlier'}

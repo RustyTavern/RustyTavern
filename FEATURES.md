@@ -282,6 +282,7 @@ TauriTavern keeps SillyTavern's frontend on a Rust backend. These ideas came fro
 | PRM-15 | Request inspector: each prompt segment labeled with its source and token count, diff against the last request, secrets redacted | P1 | M2 | TT |
 | PRM-16 | Preset tool entries: declare tools, prefill a tool call, inject state as a tool result | P2 | M4 | TT |
 | PRM-17 | Fast token estimation cached per chat | P0 | M1 | TT |
+| PRM-18 | Set the order of the prompt's parts and switch parts off, for all chats, a connection or a preset, and save it as a preset | P1 | M4 | OWN |
 | AST-07 | Revise the last reply with an instruction, starting from the current swipe including manual edits | P1 | M3 | TT `/fix` |
 | AST-08 | In-app assistant that answers how-to questions from the docs and can point at or operate the UI | P3 | Later | TT |
 | MEM-12 | Hybrid recall over chat history: vector plus keyword results merged (reciprocal rank fusion) | P2 | M3 | TT |

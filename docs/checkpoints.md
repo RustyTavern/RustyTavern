@@ -210,6 +210,14 @@ On Windows, with a server on another machine:
 - [ ] Quit and start again: the window opens on the other server, and `http://127.0.0.1:8800` answers nothing on this computer.
 - [ ] Turn the other server off and start again: the page says nothing answered, and **Use this computer** opens your own library.
 
+## Prompt order (0.5)
+
+With a real model, in Settings, Reply settings, Prompt order:
+
+- [ ] Move Summary and Memories above the card in a long chat: replies still know both, and the character stays itself.
+- [ ] Move Post-history instructions or the system prompt after the chat history, on a KoboldCpp connection and on a hosted chat service: both answer normally. Some hosted services refuse or move a system message that comes late.
+- [ ] Switch Example dialogue off: replies stay in character and get shorter prompts.
+
 ## Each release
 
 - [ ] The desktop window opens with Servo, falls back to the system webview when Servo is missing, and the tray keeps the server running after the window closes.

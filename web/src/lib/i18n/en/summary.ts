@@ -91,6 +91,11 @@ export const summary = {
   autoEvery: 'Update after this many new messages',
   autoIdle: 'Update when the chat is quiet for this many minutes',
   autoHint: '0 turns it off. Replies always go first, and each update waits here for review unless the option below is on.',
+  autoWhenOff: 'Keep writing summaries while Summary is switched off',
+  autoWhenOffHint: 'For when Summary is off in the prompt order: they are written and saved as usual, and not sent. Otherwise they pause, and the next one after you switch it on starts with the messages it missed.',
+  switchedOff: 'Summary is switched off in the prompt order, so this is not sent to the model.',
+  switchedOffPaused: 'Automatic updates are paused.',
+  switchedOffKept: 'Automatic updates go on.',
   autoSave: 'Save updates without review',
   autoSaveHint: 'If you change the summary while an update runs, that update waits for review instead.',
 } as const;
