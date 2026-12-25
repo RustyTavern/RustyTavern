@@ -37,7 +37,8 @@ pub use run::{
     stored_thinking,
 };
 pub use scene::{
-    SceneJob, has_text, open_scene_job, scene_job_to_replace, scene_jobs, settle_scene_job,
+    SceneJob, cut_scene_job, has_text, open_scene_job, scene_job_to_replace, scene_jobs,
+    settle_scene_job,
 };
 pub use steps::{
     Answer, MAX_ANSWER_BYTES, NewStep, Question, Step, StepState, UNKNOWN, add_steps, answer_step,

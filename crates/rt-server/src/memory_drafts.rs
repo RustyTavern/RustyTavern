@@ -58,6 +58,8 @@ pub struct MemoryDraft {
     /// Empty until the job has ended, and when it wrote nothing.
     pub content: String,
     pub keywords: Vec<String>,
+    /// The answer stopped at the token limit, so its end is missing.
+    pub cut: bool,
 }
 
 fn view(generation: GenView, s: SceneJob) -> MemoryDraft {
@@ -74,6 +76,7 @@ fn view(generation: GenView, s: SceneJob) -> MemoryDraft {
         title: text.title,
         content: text.content,
         keywords: text.keywords,
+        cut: s.cut,
     }
 }
 
@@ -271,7 +274,8 @@ pub struct MemoryDraftOp {
 }
 
 /// Queues a new job for the same messages, as they are now, and with the
-/// settings of now. The draft shows again if that job ends without text.
+/// settings of now. The draft shows again unless that job is written to the
+/// end.
 /// Answers with the new job.
 #[utoipa::path(
     post,
@@ -281,7 +285,7 @@ pub struct MemoryDraftOp {
     request_body = MemoryDraftOp,
     responses(
         (status = 200, body = Object),
-        (status = 400, description = "Still being written, saved or discarded already, or its messages do not fit or are gone"),
+        (status = 400, description = "Still being written, saved, discarded or written again already, or its messages do not fit or are gone"),
         (status = 404, description = "No such draft"),
     )
 )]

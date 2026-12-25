@@ -258,6 +258,8 @@ pub struct MemoryDraft {
     /// Empty until the job has ended.
     pub content: String,
     pub keywords: Vec<String>,
+    /// The answer stopped at the token limit, so its end is missing.
+    pub cut: bool,
 }
 
 /// `POST /api/chats/{id}/memory/drafts`: queue a job that writes a memory

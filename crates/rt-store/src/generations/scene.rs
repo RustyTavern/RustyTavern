@@ -26,10 +26,13 @@ pub struct SceneJob {
     pub book_id: Option<i64>,
     /// The user's prompt, or the built-in one.
     pub prompt: String,
-    /// The draft this one was asked for instead of. It shows again if this
-    /// job ends without text.
+    /// The draft this one was asked for instead of. It shows again unless
+    /// this job is written to the end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<i64>,
+    /// The answer stopped at the token limit, so its end is missing.
+    #[serde(default)]
+    pub cut: bool,
 }
 
 fn state(g: &GenView) -> Result<SceneJob> {
@@ -40,6 +43,22 @@ fn state(g: &GenView) -> Result<SceneJob> {
 /// Whether a job left something to review.
 pub fn has_text(g: &GenView) -> bool {
     !g.output.trim().is_empty()
+}
+
+/// Whether a job wrote its memory to the end. Only then does it take the
+/// place of the draft it was asked for instead of: part of a memory must
+/// not cost the user a whole one.
+fn complete(g: &GenView, s: &SceneJob) -> bool {
+    g.status == "done" && has_text(g) && !s.cut
+}
+
+/// Records that the token limit ended a job's answer.
+pub fn cut_scene_job(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE generations SET detail = json_set(detail, '$.cut', json('true')) WHERE id = ?1",
+        [id],
+    )?;
+    Ok(())
 }
 
 /// The chat's jobs the user is not done with, oldest first: running ones,
@@ -69,7 +88,7 @@ pub fn scene_jobs(
         .collect::<Result<Vec<_>>>()?;
     let replaced: HashSet<i64> = jobs
         .iter()
-        .filter(|(g, _)| g.is_active() || has_text(g))
+        .filter(|(g, s)| g.is_active() || complete(g, s))
         .filter_map(|(_, s)| s.replaces)
         .collect();
     jobs.retain(|(g, _)| !replaced.contains(&g.id));
@@ -97,8 +116,15 @@ pub fn open_scene_job(conn: &Connection, user_id: i64, id: i64) -> Result<(GenVi
 }
 
 /// The draft a new job for the same scene stands in for. A failed job is
-/// done with; what it was asked for instead of is passed on.
+/// done with; what it was asked for instead of is passed on. Refused while
+/// another job stands in for the draft already.
 pub fn scene_job_to_replace(conn: &Connection, g: &GenView, s: &SceneJob) -> Result<Option<i64>> {
+    let open = scene_jobs(conn, g.user_id, g.chat()?)?;
+    if !open.iter().any(|(o, _)| o.id == g.id) {
+        return Err(StoreError::Invalid(
+            "this draft is being written again already, or was; review the new one instead".into(),
+        ));
+    }
     if has_text(g) {
         return Ok(Some(g.id));
     }
@@ -107,13 +133,15 @@ pub fn scene_job_to_replace(conn: &Connection, g: &GenView, s: &SceneJob) -> Res
 }
 
 /// The user saved or discarded a draft: it is done with, and so are those
-/// it was written instead of.
+/// it took the place of.
 pub fn settle_scene_job(conn: &Connection, user_id: i64, id: i64) -> Result<GenView> {
     let first = mark_used(conn, user_id, id)?;
     let mut g = first.clone();
-    while has_text(&g)
-        && let Some(older) = state(&g)?.replaces
-    {
+    loop {
+        let s = state(&g)?;
+        let Some(older) = s.replaces.filter(|_| complete(&g, &s)) else {
+            break;
+        };
         g = match mark_used(conn, user_id, older) {
             Ok(g) => g,
             // Cleaned up already.

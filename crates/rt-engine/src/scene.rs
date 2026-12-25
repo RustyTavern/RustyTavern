@@ -110,6 +110,7 @@ pub fn queue_job(tx: &Connection, uid: i64, chat_id: i64, ask: Ask) -> rt_store:
                 book_id: ask.book_id,
                 prompt,
                 replaces: ask.replaces,
+                cut: false,
             }),
         },
     )

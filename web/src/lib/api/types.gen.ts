@@ -1472,7 +1472,11 @@ title: string,
 /**
  * Empty until the job has ended.
  */
-content: string, keywords: Array<string>, };
+content: string, keywords: Array<string>, 
+/**
+ * The answer stopped at the token limit, so its end is missing.
+ */
+cut: boolean, };
 
 export type StartMemoryDraft = { op_id: string, range: MessageRange, 
 /**

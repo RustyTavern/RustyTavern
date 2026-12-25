@@ -501,3 +501,124 @@ async fn a_draft_survives_a_restart_and_the_cleanup() {
     assert_eq!(prune().await, 1, "a saved one goes");
     assert_eq!(draft_ids(&g).await, [half]);
 }
+
+/// Part of a memory never costs the user the whole one it was to replace.
+#[tokio::test]
+async fn a_rewrite_that_ends_early_waits_beside_the_finished_draft() {
+    let long: Vec<&str> = std::iter::once("Half").chain([" more"; 200]).collect();
+    let g = scripted(&[ANSWER, &long], 20).await;
+    let ids = story(&g).await;
+    let old = written(&g, "op-md-start1", ids[0], ids[1]).await;
+    let half = rewrite(&g, "op-md-again1", old).await;
+    assert_eq!(draft_ids(&g).await, [half], "while it is being written");
+    // From another device, which still shows the old one.
+    let path = format!("/api/memory/drafts/{old}/rewrite");
+    let said = refused(&g, &path, json!({"op_id": "op-md-again2"})).await;
+    assert!(said.contains("written again already"), "{said}");
+    g.wait(half, |j| !j["output"].as_str().unwrap_or("").is_empty())
+        .await;
+    cancel(&g, "op-md-stop1", half).await;
+    assert_eq!(draft_ids(&g).await, [old, half]);
+
+    // The same for the other ways to end early.
+    for (n, status) in ["error", "interrupted"].into_iter().enumerate() {
+        g.h.store
+            .write(Durability::Full, move |tx| {
+                tx.execute(
+                    "UPDATE generations SET status = ?2 WHERE id = ?1",
+                    (half, status),
+                )?;
+                Ok::<_, rt_store::StoreError>(n)
+            })
+            .await
+            .unwrap();
+        assert_eq!(draft_ids(&g).await, [old, half], "{status}");
+    }
+    let path = format!("/api/memory/drafts/{half}/discard");
+    ok(&g, &path, json!({"op_id": "op-md-drop1"})).await;
+    assert_eq!(draft_ids(&g).await, [old]);
+    assert_eq!(g.job(old).await["used_at"], Value::Null);
+}
+
+#[tokio::test]
+async fn an_answer_the_token_limit_cut_off_says_so() {
+    let g = setup(ANSWER, 1).await;
+    let ids = story(&g).await;
+    let whole = written(&g, "op-md-start1", ids[0], ids[1]).await;
+    set(&g, "op-md-set01", "memory_max_tokens", json!(3)).await;
+    let cut = rewrite(&g, "op-md-again1", whole).await;
+    assert_eq!(g.finished(cut).await["status"], "done");
+    let list = drafts(&g).await;
+    assert_eq!(draft_ids(&g).await, [whole, cut], "it does not replace");
+    assert_eq!(
+        (&list[0]["cut"], &list[1]["cut"], &list[1]["content"]),
+        (&json!(false), &json!(true), &json!("They met"))
+    );
+    save(&g, "op-md-save01", cut, json!({})).await;
+    assert_eq!(draft_ids(&g).await, [whole]);
+}
+
+#[tokio::test]
+async fn one_user_cannot_reach_another_users_drafts() {
+    let g = setup(ANSWER, 1).await;
+    let ids = story(&g).await;
+    let draft = written(&g, "op-md-start1", ids[0], ids[1]).await;
+    let scope = format!("chat:{}", g.chat);
+    let body = json!({"op_id": "op-md-book1", "name": "Theirs", "scope": scope});
+    let book = ok(&g, "/api/memory/books", body).await["id"].as_i64();
+    let body = json!({"op_id": "op-md-chat2", "character_id": 1});
+    let mine = ok(&g, "/api/chats", body).await["chat_id"]
+        .as_i64()
+        .unwrap();
+    let path = format!("/api/chats/{mine}/messages");
+    let said = ok(&g, &path, json!({"op_id": "op-md-mine1", "text": "Mine."})).await;
+    let my_message = said["message"]["id"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("{said}"));
+    // The chat, its draft and its book were Bob's all along.
+    let chat = g.chat;
+    let bob =
+        g.h.store
+            .write(Durability::Full, move |tx| {
+                let bob = rt_store::users::create(tx, "bob", None, rt_store::users::Role::User)?
+                    .unwrap()
+                    .id;
+                tx.execute("UPDATE chats SET user_id = ?1 WHERE id = ?2", [bob, chat])?;
+                tx.execute(
+                    "UPDATE generations SET user_id = ?1 WHERE id = ?2",
+                    [bob, draft],
+                )?;
+                tx.execute("UPDATE memory_books SET user_id = ?1", [bob])?;
+                Ok::<_, rt_store::StoreError>(bob)
+            })
+            .await
+            .unwrap();
+
+    let (s, _, j) = send(&g.h.app, get(&drafts_path(&g), None)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{j}");
+    let my_drafts = format!("/api/chats/{mine}/memory/drafts");
+    let act = |what: &str| format!("/api/memory/drafts/{draft}/{what}");
+    for (path, body) in [
+        (drafts_path(&g), ask("op-md-spy01", ids[0], ids[1], None)),
+        (my_drafts.clone(), ask("op-md-spy02", ids[0], ids[1], None)),
+        (
+            my_drafts.clone(),
+            ask("op-md-spy03", my_message, my_message, book),
+        ),
+        (act("save"), json!({"op_id": "op-md-spy04", "content": "x"})),
+        (act("rewrite"), json!({"op_id": "op-md-spy05"})),
+        (act("discard"), json!({"op_id": "op-md-spy06"})),
+    ] {
+        let (s, j) = post(&g, &path, body).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{path}: {j}");
+        assert!(!j.to_string().contains(TEXT), "{j}");
+    }
+    assert_eq!(read(&g, &my_drafts).await, json!([]));
+    let left =
+        g.h.store
+            .read(move |c| gens::scene_jobs(c, bob, chat))
+            .await
+            .unwrap();
+    assert_eq!(left.len(), 1, "nothing of theirs changed");
+    assert_eq!(g.fake.requests().len(), 1);
+}

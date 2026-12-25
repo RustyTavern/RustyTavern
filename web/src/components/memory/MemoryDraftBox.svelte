@@ -92,6 +92,8 @@
     <div class="row"><button disabled={busy} onclick={() => void run(() => chat.memories.stop(draft))}>{t('memory.draft.stop')}</button></div>
   {:else if at === 'review' && edit}
     {#if draft.generation.status === 'cancelled'}<p class="muted">{t('memory.draft.stopped')}</p>
+    {:else if draft.generation.status === 'interrupted'}<p class="error">{t('memory.draft.interrupted')}</p>
+    {:else if draft.cut}<p class="error">{t('memory.draft.limit')}</p>
     {:else if draft.generation.error}<p class="error">{t('memory.draft.cut', { error: draft.generation.error })}</p>{/if}
     <label class="field">
       <span>{t('memory.edit.title')}</span>
@@ -149,7 +151,7 @@
       <button disabled={busy} onclick={() => void discard()}>{t('memory.draft.discard')}</button>
     </div>
   {:else if at === 'failed'}
-    <p class="error">{draft.generation.error ?? t('memory.draft.empty')}</p>
+    <p class="error">{draft.generation.error ?? (draft.generation.status === 'interrupted' ? t('memory.draft.lost') : t('memory.draft.empty'))}</p>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <div class="row">
       <button disabled={busy} onclick={() => void rewrite()}>{t('memory.draft.retry')}</button>
