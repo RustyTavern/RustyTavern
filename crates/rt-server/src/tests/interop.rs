@@ -93,6 +93,13 @@ fn st_requests(chat: i64, book: i64, preset: i64) -> Vec<(&'static str, Request<
                 json!({"op_id": "op-st-off0006", "theme": {"main_text_color": "#fff"}}),
             ),
         ),
+        (
+            "make memories",
+            post_local(
+                &format!("/api/lorebooks/{book}/make-memories"),
+                json!({"op_id": "op-st-off0007", "base_rev": 1}),
+            ),
+        ),
         ("jsonl status", get("/api/jsonl/status", None)),
         (
             "jsonl start",
@@ -202,6 +209,80 @@ async fn switching_the_module_off_refuses_st_routes_and_keeps_core() {
             .unwrap()
             .contains("Seas.json")
     );
+}
+
+/// A lorebook with entries MemoryBooks wrote is turned into a memory book
+/// on request (#96).
+#[tokio::test]
+async fn marked_entries_become_memories_on_request() {
+    let h = harness(AuthMode::Local).await;
+    let me = local_user_id(&h.store).await;
+    let character = add_character(&h.store, me).await;
+    let entries = json!({"entries": {
+        "0": {"uid": 0, "key": ["sea"], "comment": "Sea", "content": "Salt."},
+        "1": {"uid": 1, "key": ["pier"], "comment": "The pier", "content": "They met.",
+              "constant": true, "order": 100, "position": 0, "stmemorybooks": true},
+    }});
+    let (s, _, j) = send(
+        &h.app,
+        post_bytes(
+            "/api/lorebooks/import?op_id=op-mb-imp00001&name=Seas",
+            entries.to_string().into_bytes(),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let id = j["id"].as_i64().unwrap();
+    let path = format!("/api/lorebooks/{id}");
+    let make = |op: &str, rev: i64| {
+        post_local(
+            &format!("/api/lorebooks/{id}/make-memories"),
+            json!({"op_id": op, "base_rev": rev}),
+        )
+    };
+    let (_, _, book) = send(&h.app, get(&path, None)).await;
+    assert_eq!(book["memory_entries"], 1);
+    let rev = book["rev"].as_i64().unwrap();
+
+    // With the module off nothing about it shows.
+    let set = switch(&h, "op-mb-sw000001", json!(false), 0).await;
+    let (_, _, book) = send(&h.app, get(&path, None)).await;
+    assert_eq!(book["memory_entries"], 0);
+    switch(&h, "op-mb-sw000002", json!(true), set).await;
+
+    // Attached to nothing, there is no place for the memories.
+    let (s, _, j) = send(&h.app, make("op-mb-make0001", rev)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+    assert!(j["message"].as_str().unwrap().contains("attach"), "{j}");
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            &format!("/api/lorebooks/{id}/attach"),
+            json!({"op_id": "op-mb-attach01", "scope": format!("character:{character}"),
+                   "base_rev": 0, "mode": "on"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+
+    let (s, _, j) = send(&h.app, make("op-mb-make0002", rev + 5)).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{j}");
+    let (s, _, done) = send(&h.app, make("op-mb-make0003", rev)).await;
+    assert_eq!(s, StatusCode::OK, "{done}");
+    assert_eq!(done["memories"], 1);
+    // A retry answers the same and makes nothing.
+    let (s, _, again) = send(&h.app, make("op-mb-make0003", rev)).await;
+    assert_eq!((s, &again), (StatusCode::OK, &done));
+
+    let (_, _, book) = send(&h.app, get(&path, None)).await;
+    assert_eq!(book["memory_entries"], 0);
+    let left = book["data"]["entries"].as_object().unwrap();
+    assert_eq!(left.keys().collect::<Vec<_>>(), ["0"]);
+    let (_, _, books) = send(&h.app, get("/api/memory/books", None)).await;
+    assert_eq!(books.as_array().unwrap().len(), 1, "{books}");
+    assert_eq!(books[0]["scope"], format!("character:{character}"));
+    assert_eq!(books[0]["memories"], 1);
+    assert!(!h.store.snapshots().unwrap().is_empty(), "snapshot first");
 }
 
 #[tokio::test]
