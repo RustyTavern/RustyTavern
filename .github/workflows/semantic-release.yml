@@ -38,7 +38,7 @@ jobs:
       actions: read
       checks: read
       pull-requests: read
-    uses: AbyssinianSystems/release-workflows/.github/workflows/start.yml@333845a27fd12ed19d8d01da8fbeb23e3d7c26ab # v1.2.0
+    uses: AbyssinianSystems/release-workflows/.github/workflows/start.yml@f263b44ed3dfff800798ba3a0fbf21e1df7a1a9e # v1.2.1
     with:
       branch: ${{ inputs.branch }}
       mode: ${{ inputs.mode }}
@@ -46,7 +46,7 @@ jobs:
   build:
     needs: start
     if: needs.start.outputs.sha != ''
-    uses: AbyssinianSystems/release-workflows/.github/workflows/build.yml@333845a27fd12ed19d8d01da8fbeb23e3d7c26ab # v1.2.0
+    uses: AbyssinianSystems/release-workflows/.github/workflows/build.yml@f263b44ed3dfff800798ba3a0fbf21e1df7a1a9e # v1.2.1
     with:
       sha: ${{ needs.start.outputs.sha }}
       tag: ${{ needs.start.outputs.tag }}
@@ -173,7 +173,7 @@ jobs:
   # failure elsewhere should show before anyone waits for them.
   build-mac:
     needs: [start, build, e2e, docker]
-    uses: AbyssinianSystems/release-workflows/.github/workflows/build.yml@333845a27fd12ed19d8d01da8fbeb23e3d7c26ab # v1.2.0
+    uses: AbyssinianSystems/release-workflows/.github/workflows/build.yml@f263b44ed3dfff800798ba3a0fbf21e1df7a1a9e # v1.2.1
     with:
       sha: ${{ needs.start.outputs.sha }}
       tag: ${{ needs.start.outputs.tag }}
@@ -190,7 +190,7 @@ jobs:
       contents: write
       actions: read
       id-token: write
-    uses: AbyssinianSystems/release-workflows/.github/workflows/finish.yml@333845a27fd12ed19d8d01da8fbeb23e3d7c26ab # v1.2.0
+    uses: AbyssinianSystems/release-workflows/.github/workflows/finish.yml@f263b44ed3dfff800798ba3a0fbf21e1df7a1a9e # v1.2.1
     with:
       sha: ${{ needs.start.outputs.sha }}
       tag: ${{ needs.start.outputs.tag }}
