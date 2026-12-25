@@ -56,6 +56,7 @@ pub mod sync;
 pub mod tag_adapters;
 pub mod tag_rules;
 pub mod tags;
+pub mod trackers;
 pub mod trash;
 pub mod users;
 

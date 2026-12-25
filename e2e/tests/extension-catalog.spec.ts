@@ -12,6 +12,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { type TestExtension, clockDir, extension, find, uninstall } from '../lib/extensions.ts';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { indexRow, openSettings } from '../lib/settings.ts';
 
 let env: Env;
 let site: HttpServer;
@@ -65,9 +66,9 @@ test.afterAll(async () => {
 async function openExtensions(page: Page, waiting?: string) {
   await page.goto('about:blank');
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  if (waiting) await expect(page.getByText(waiting)).toBeVisible();
-  await page.getByRole('button', { name: 'Extensions…', exact: true }).click();
+  await openSettings(page);
+  if (waiting) await expect(indexRow(page, 'Extensions')).toContainText(waiting);
+  await indexRow(page, 'Extensions').click();
   await expect(page.getByRole('heading', { name: 'Extensions', level: 1 })).toBeVisible();
 }
 

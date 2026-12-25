@@ -8,6 +8,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
 import { type FakeModel, startFakeModel } from '../fake-model.mjs';
+import { openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -28,8 +29,7 @@ test.afterAll(async () => {
 
 async function openPage(page: Page) {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'Regex scripts…' }).click();
+  await openSettings(page, 'Regex scripts');
   await expect(page.getByRole('heading', { name: 'Regex scripts', level: 1 })).toBeVisible();
 }
 

@@ -12,6 +12,7 @@ import { opId } from '../lib/api.ts';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch, scratch, startServer } from '../lib/server.ts';
 import { type FakeModel, startFakeModel } from '../fake-model.mjs';
+import { openSettings } from '../lib/settings.ts';
 
 const PASSWORD = 'e2e-https-password';
 
@@ -166,10 +167,9 @@ test.describe('Passwordless account on localhost', () => {
     await context.close();
   });
 
-  test('the Paired devices page explains how to listen on the network, with no QR code', async ({ page }) => {
+  test('the page of paired devices explains how to listen on the network, with no QR code', async ({ page }) => {
     await page.goto(env.server.url);
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('button', { name: 'Paired devices…' }).click();
+    await openSettings(page, 'Account and devices');
     await expect(page.getByRole('heading', { name: 'A phone cannot reach RustyTavern yet' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Pair a phone' })).toHaveCount(0);
     await expect(page.getByRole('img', { name: 'QR code with the pairing link' })).toHaveCount(0);

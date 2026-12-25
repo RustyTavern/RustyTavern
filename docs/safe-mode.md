@@ -25,7 +25,7 @@ In safe mode clients load without extensions and without custom CSS, and the ser
 
 An admin can turn safe mode off without a restart; pages loaded afterwards run extensions and custom CSS again.
 
-Custom CSS that hides the page does not count as a failed start. Add `?css=off` to the address to open one page without it, then fix it in Settings, Theme and fonts. `?extensions=off` does the same for extensions.
+Custom CSS that hides the page does not count as a failed start. Add `?css=off` to the address to open one page without it, then fix it in Settings, Appearance. `?extensions=off` does the same for extensions.
 
 ## Settings snapshots
 

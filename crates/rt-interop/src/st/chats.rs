@@ -7,14 +7,16 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use rt_core::tracker::Field;
 use rt_store::chats::{
     self as store_chats, AuthorKind, ChatKind, NewChat, NewMessage, Part, PartKind,
 };
 use rt_store::library;
 use rt_store::memory;
 use rt_store::rusqlite;
-use rt_store::{Durability, Store};
-use serde_json::Value;
+use rt_store::trackers::{self, Tracker};
+use rt_store::{Durability, Store, StoreError};
+use serde_json::{Map, Value};
 
 use super::{ImportError, Report, SOURCE, Skipped, StFolder};
 
@@ -28,6 +30,8 @@ fn now_secs() -> i64 {
 pub struct ParsedChat {
     /// The header line as it was in the file, if there was one.
     pub header_raw: Option<String>,
+    /// Trackers from our own export, as `(name, fields)`.
+    pub trackers: Vec<(String, Vec<Field>)>,
     pub messages: Vec<ParsedMessage>,
     /// Lines that were not valid JSON: (1-based line number, error).
     pub bad_lines: Vec<(usize, String)>,
@@ -50,6 +54,9 @@ pub struct ParsedMessage {
     /// The Summarize extension's text (`extra.memory`): the summary of the
     /// chat up to and including this message, when it was written here.
     pub summary: Option<String>,
+    /// What trackers held after a swipe, from our own export: by the names
+    /// of the tracker and its fields.
+    pub trackers: Vec<(usize, Map<String, Value>)>,
 }
 
 fn is_header(v: &Value) -> bool {
@@ -59,6 +66,7 @@ fn is_header(v: &Value) -> bool {
 pub fn parse_chat(text: &str) -> ParsedChat {
     let mut chat = ParsedChat {
         header_raw: None,
+        trackers: Vec::new(),
         messages: Vec::new(),
         bad_lines: Vec::new(),
     };
@@ -77,11 +85,35 @@ pub fn parse_chat(text: &str) -> ParsedChat {
         };
         if std::mem::take(&mut first) && is_header(&value) {
             chat.header_raw = Some(line.to_string());
+            chat.trackers = header_trackers(&value);
             continue;
         }
         chat.messages.push(parse_message(line, &value));
     }
     chat
+}
+
+/// A tracker that does not read is left out; its states then have nowhere to
+/// go.
+fn header_trackers(header: &Value) -> Vec<(String, Vec<Field>)> {
+    header
+        .get("chat_metadata")
+        .and_then(|m| m.get(super::export::TRACKERS_KEY))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|t| {
+            let fields = serde_json::from_value(t.get("fields")?.clone()).ok()?;
+            Some((str_at(t, "name")?.to_string(), fields))
+        })
+        .collect()
+}
+
+fn states(extra: Option<&Value>) -> Option<Map<String, Value>> {
+    extra?
+        .get(super::export::TRACKERS_KEY)?
+        .as_object()
+        .cloned()
 }
 
 fn str_at<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
@@ -184,6 +216,19 @@ fn parse_message(raw: &str, v: &Value) -> ParsedMessage {
         (swipes, active)
     };
 
+    let trackers = (0..swipes.len())
+        .filter_map(|i| {
+            let extra = if i == active_swipe {
+                extra
+            } else {
+                swipe_info
+                    .and_then(|s| s.get(i))
+                    .and_then(|s| s.get("extra"))
+            };
+            Some((i, states(extra)?))
+        })
+        .collect();
+
     ParsedMessage {
         raw: raw.to_string(),
         name: str_at(v, "name").unwrap_or_default().to_string(),
@@ -200,6 +245,7 @@ fn parse_message(raw: &str, v: &Value) -> ParsedMessage {
         avatar: str_at(v, "original_avatar")
             .or_else(|| str_at(v, "force_avatar"))
             .map(|a| a.rsplit(['/', '=']).next().unwrap_or(a).to_string()),
+        trackers,
     }
 }
 
@@ -547,6 +593,12 @@ fn apply_chat(
         .then(|| plan.members.first().map(|m| m.0))
         .flatten();
     let mut added = 0;
+    let mut found = FoundTrackers::default();
+    if skip == 0 {
+        for (name, _) in &plan.parsed.trackers {
+            found.get(tx, user_id, plan, name)?;
+        }
+    }
     for m in &plan.parsed.messages[skip..] {
         let author_id = match m.kind {
             AuthorKind::Character => m
@@ -556,7 +608,7 @@ fn apply_chat(
                 .or(single),
             _ => None,
         };
-        store_chats::append_message(
+        let id = store_chats::append_message(
             tx,
             chat_id,
             &NewMessage {
@@ -571,6 +623,16 @@ fn apply_chat(
                 created_at: m.created_at.unwrap_or_else(now_secs),
             },
         )?;
+        for (swipe, states) in &m.trackers {
+            for (name, values) in states {
+                let (Some(t), Some(values)) =
+                    (found.get(tx, user_id, plan, name)?, values.as_object())
+                else {
+                    continue;
+                };
+                trackers::import_state(tx, chat_id, id, *swipe as i64, t, values)?;
+            }
+        }
         added += 1;
     }
     import_summaries(tx, user_id, chat_id, plan)?;
@@ -584,6 +646,41 @@ fn apply_chat(
         &plan.content_hash,
     )?;
     Ok((outcome, added))
+}
+
+/// The user's trackers for the names a file uses. They stay off in the
+/// chat: a file never makes the server ask a model for something.
+#[derive(Default)]
+struct FoundTrackers(HashMap<String, Option<Tracker>>);
+
+impl FoundTrackers {
+    /// `None` when the file does not say what the tracker is, or it cannot
+    /// be stored, such as when the user has the most there can be. The
+    /// messages matter more, so the import goes on without it.
+    fn get(
+        &mut self,
+        tx: &rusqlite::Transaction<'_>,
+        user_id: i64,
+        plan: &ChatPlan,
+        name: &str,
+    ) -> rt_store::Result<Option<&Tracker>> {
+        if !self.0.contains_key(name) {
+            let fields = plan.parsed.trackers.iter().find(|(n, _)| n == name);
+            let tracker = match fields {
+                Some((_, f)) => match trackers::find_or_create(tx, user_id, name, f.clone()) {
+                    Ok(t) => Some(t),
+                    Err(StoreError::Invalid(why)) => {
+                        tracing::info!(why, "a tracker in a chat file was left out");
+                        None
+                    }
+                    Err(e) => return Err(e),
+                },
+                None => None,
+            };
+            self.0.insert(name.to_string(), tracker);
+        }
+        Ok(self.0.get(name).and_then(Option::as_ref))
+    }
 }
 
 /// Brings in the Summarize extension's summaries, oldest first, so the

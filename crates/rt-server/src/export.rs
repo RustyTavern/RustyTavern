@@ -7,7 +7,7 @@ use axum::extract::{Path, Query, State};
 use axum::response::Response;
 use rt_interop::st::export::{self, ExportChat, ExportMessage, ExportPart};
 use rt_store::rusqlite::OptionalExtension;
-use rt_store::{conversation, personas};
+use rt_store::{conversation, personas, trackers};
 use serde::Deserialize;
 
 use crate::auth::CurrentUser;
@@ -52,6 +52,7 @@ pub(crate) fn gather(
             .cloned()
             .unwrap_or_else(|| view.title.clone())
     };
+    let tracked = trackers::export(c, uid, id)?;
     let mut messages = Vec::with_capacity(view.messages.len());
     for m in &view.messages {
         let mut swipes = Vec::with_capacity(m.swipe_count.max(1) as usize);
@@ -78,6 +79,13 @@ pub(crate) fn gather(
             hidden: m.hidden,
             swipes,
             active_swipe: m.active_swipe.max(0) as usize,
+            trackers: tracked
+                .states
+                .iter()
+                .skip(tracked.states.partition_point(|s| s.message_id < m.id))
+                .take_while(|s| s.message_id == m.id)
+                .map(|s| (s.swipe_index.max(0) as usize, s.values.clone()))
+                .collect(),
         });
     }
     Ok(ExportChat {
@@ -88,6 +96,7 @@ pub(crate) fn gather(
         members,
         created_at: view.created_at,
         metadata,
+        trackers: tracked.trackers,
         messages,
     })
 }

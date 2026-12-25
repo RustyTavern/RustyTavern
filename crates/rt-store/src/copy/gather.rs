@@ -26,6 +26,7 @@ pub struct Plan {
     collections: BTreeSet<i64>,
     character_collections: BTreeSet<i64>,
     memory_books: BTreeSet<i64>,
+    trackers: BTreeSet<i64>,
     /// Hash and size of every image, to send along.
     pub blobs: Vec<(String, u64)>,
     pub size: Size,
@@ -272,6 +273,7 @@ pub fn plan(conn: &Connection, user_id: i64, pick: &Pick) -> Result<Plan> {
         &p.characters,
     )?);
     p.memory_books = memory_books::of_scopes(conn, user_id, &p.scopes())?;
+    p.trackers = trackers::of_chats(conn, user_id, &p.chats)?;
     measure(conn, &mut p)?;
     Ok(p)
 }
@@ -337,6 +339,10 @@ fn measure(conn: &Connection, p: &mut Plan) -> Result<()> {
          JOIN memory_entry_versions v ON v.entry_id = e.id
          WHERE e.deleted_at IS NULL AND e.book_id IN (SELECT value FROM json_each(?1))",
         &p.memory_books,
+    )? + sum(
+        "SELECT coalesce(sum(octet_length(value) + coalesce(octet_length(edited), 0)), 0)
+         FROM tracker_states WHERE chat_id IN (SELECT value FROM json_each(?1))",
+        &p.chats,
     )?;
     let cards = sum(
         "SELECT coalesce(sum(length(card_json) + coalesce(length(v2_companion), 0)), 0)
@@ -397,6 +403,7 @@ pub fn assign_uids(conn: &Connection, user_id: i64, p: &Plan) -> Result<()> {
         "memory_entries t WHERE t.deleted_at IS NULL AND t.book_id",
         &p.memory_books,
     )?;
+    assign(TRACKER, "trackers t WHERE t.id", &p.trackers)?;
     assign(LOREBOOK, "lorebooks t WHERE t.id", &p.lorebooks)?;
     assign(PERSONA, "personas t WHERE t.id", &p.personas)?;
     assign(PRESET, "presets t WHERE t.id", &p.presets)?;
@@ -550,6 +557,7 @@ fn read(conn: &Connection, user_id: i64, p: &Plan) -> Result<Records> {
         settings: settings_of(conn, user_id, &p.scopes())?,
         links: links(conn, user_id, p)?,
         memory_books: Vec::new(),
+        trackers: trackers::gather(conn, &p.trackers)?,
         attachments: attachments(conn, user_id, p)?,
         defaults: defaults(conn, user_id)?,
     };
@@ -691,6 +699,8 @@ fn chats(conn: &Connection, p: &Plan) -> Result<Vec<Chat>> {
                 members: Vec::new(),
                 messages: Vec::new(),
                 memory: Vec::new(),
+                trackers: Vec::new(),
+                tracker_states: Vec::new(),
             })
         },
     )?;
@@ -724,6 +734,7 @@ fn chats(conn: &Connection, p: &Plan) -> Result<Vec<Chat>> {
             m.left = last_copied(conn, m.left, &c.messages)?;
         }
         c.memory = memory(conn, id, &c.messages)?;
+        trackers::gather_chat(conn, c, &p.trackers)?;
         c.folder = conn
             .prepare_cached("SELECT folder_id FROM chat_places WHERE chat_id = ?1")?
             .query_map(params![id], |r| r.get::<_, Option<i64>>(0))?

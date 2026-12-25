@@ -7,7 +7,7 @@
 </script>
 
 <div class="copy">
-  <h1>{t('copy.title')}</h1>
+  <h1>{t('settings.index.page.copy')}</h1>
   <p class="muted">{t('copy.intro')}</p>
   <CopySend />
   <CopyReceive />

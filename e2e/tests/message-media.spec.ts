@@ -10,6 +10,7 @@ import { opId } from '../lib/api.ts';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cardPng } from '../lib/seed.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { openSettings } from '../lib/settings.ts';
 
 /** Two seconds of one color, made with ffmpeg. */
 const VIDEO = Buffer.from(
@@ -105,8 +106,7 @@ test('a site can be taken back in Settings', async ({ page }) => {
   await expect(page.getByRole('img', { name: 'A tavern' })).toBeVisible();
   const other = await page.context().newPage();
   await other.goto(env.server.url);
-  await other.getByRole('button', { name: 'Settings', exact: true }).click();
-  await other.getByRole('button', { name: 'Approved addresses…' }).click();
+  await openSettings(other, 'Approved addresses');
   const row = other.getByRole('listitem').filter({ hasText: site }).last();
   await row.getByRole('button', { name: 'Remove' }).click();
   await expect(page.getByRole('img', { name: 'A tavern' })).toHaveCount(0);

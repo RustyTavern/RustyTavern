@@ -10,6 +10,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { Api } from '../lib/api.ts';
 import { cleanScratch, cli, scratch, startServer, type Server } from '../lib/server.ts';
 import { seedStFolder } from '../lib/seed.ts';
+import { openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -69,8 +70,7 @@ test.afterAll(async () => {
 async function openWorldInfo(page: Page, book: string) {
   await page.goto('about:blank');
   await page.goto(server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await page.getByRole('button', { name: 'World Info…', exact: true }).click();
+  await openSettings(page, 'World Info');
   await page.getByRole('button', { name: book, exact: true }).click();
   await expect(page.getByRole('heading', { name: book, exact: true })).toBeVisible();
 }

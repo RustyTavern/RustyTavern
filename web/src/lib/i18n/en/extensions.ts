@@ -3,9 +3,7 @@
 // in the app where an extension shows up.
 
 export const extensions = {
-  title: 'Extensions',
   about: 'Add-ons with their own panels, message buttons and slash commands.',
-  open: 'Extensions…',
   install: {
     title: 'Install',
     about: 'Pick the folder of an extension, or its files: manifest.json and the ones it names. An extension you already have is updated.',
@@ -96,7 +94,7 @@ export const extensions = {
   },
   none: 'No extensions yet.',
   loadFailed: 'The extensions could not be loaded: {error}',
-  safeMode: 'Extensions are off in safe mode. An admin can turn safe mode off in Settings.',
+  safeMode: 'Extensions are off in safe mode. An admin can turn safe mode off in Settings, Undo settings changes.',
   offByAddress: 'Extensions are off in this tab, because its address has extensions=off.',
   loadNormally: 'Load with extensions',
   version: 'Version {version}',

@@ -7,6 +7,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { Api } from '../lib/api.ts';
 import { cleanScratch, scratch, type Server, startServer } from '../lib/server.ts';
+import { openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -28,8 +29,7 @@ test.afterAll(async () => {
 
 async function openCopy(page: Page, url: string) {
   await page.goto(url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await page.getByRole('button', { name: 'Copy characters and chats…' }).click();
+  await openSettings(page, 'Copy to another server');
   await expect(page.getByRole('heading', { name: 'Copy to another server', level: 1 })).toBeVisible();
 }
 

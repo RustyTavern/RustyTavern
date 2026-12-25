@@ -11,6 +11,7 @@ import { type Env, seededServer } from '../lib/fixtures.ts';
 import { choose } from '../lib/select.ts';
 import { cleanScratch } from '../lib/server.ts';
 import { type FakeModel, startFakeModel } from '../fake-model.mjs';
+import { indexRow, openSettings as openSettingsPage } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -54,8 +55,7 @@ async function openPanel(page: Page) {
 async function openSettings(page: Page) {
   await page.goto('about:blank');
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+  await openSettingsPage(page);
 }
 
 const books = (chat: number) => env.api.get<any[]>(`/api/chats/${chat}/memory`);
@@ -254,7 +254,7 @@ test('the settings page lists every book, sets hiding and credits MemoryBooks', 
   const chat = await openChat(page, 'page');
   await makeMemory((await makeBook(chat, 'Paged')).id, { title: 'Kept', content: 'Kept.' });
   await openSettings(page);
-  await page.getByRole('button', { name: 'Memory books…' }).click();
+  await indexRow(page, 'Memory books').click();
   await expect(page.getByText('MemoryBooks by Aiko Hanasaki')).toBeVisible();
   const line = page.getByRole('button', { name: /^Paged/ });
   await expect(line).toContainText('1 memory');
@@ -282,7 +282,7 @@ test('the newest messages stay in the prompt, as many as the settings say', { ta
 
   // For every chat.
   await openSettings(page);
-  await page.getByRole('button', { name: 'Memory books…' }).click();
+  await indexRow(page, 'Memory books').click();
   await expect(number).toHaveValue('1');
   // A value that can't be used gives way to the number in use.
   for (const typed of ['0', '-4', '']) {
@@ -381,7 +381,7 @@ test('a memory is placed before the card, after it or at a depth', { tag: '@phon
   expect(at).toBeLessThan(prompt.indexOf('echo place'));
 
   await openSettings(page);
-  await page.getByRole('button', { name: 'Memory books…' }).click();
+  await indexRow(page, 'Memory books').click();
   // Books of earlier tests are called Scenes too; this one's memory is listed last.
   await page.getByRole('button', { name: /^Scenes/ }).last().click();
   const there = page.locator('[data-memory]').filter({ has: page.getByRole('button', { name: 'Dawn', exact: true }) }).last();

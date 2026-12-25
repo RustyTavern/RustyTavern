@@ -7,6 +7,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { openSettings } from '../lib/settings.ts';
 
 let env: Env;
 
@@ -21,9 +22,7 @@ test.afterAll(async () => {
 
 async function openPage(page: Page) {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await page.getByRole('button', { name: 'Generation and presets…', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Generation and presets' })).toBeVisible();
+  await openSettings(page, 'Reply settings');
 }
 
 const FIELDS = [

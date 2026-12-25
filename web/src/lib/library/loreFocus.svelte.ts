@@ -24,7 +24,7 @@ export function canOpenLore(u: LoreUse): boolean {
 export function openLoreEntry(u: LoreUse): void {
   if (u.book_id !== undefined) {
     loreFocus.book = { id: u.book_id, entry: u.entry_id };
-    app.open({ kind: 'world_info' });
+    void app.openSettingsPage('world_info');
   } else if (u.character_id !== undefined) {
     loreFocus.card = { id: u.character_id, entry: u.entry_id };
     app.open({ kind: 'character', id: u.character_id });

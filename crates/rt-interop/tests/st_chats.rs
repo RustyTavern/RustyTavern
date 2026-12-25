@@ -377,3 +377,65 @@ async fn a_chat_without_a_summary_has_none() {
         .unwrap();
     assert_eq!(count, 0);
 }
+
+const TRACKED: &str = r#"{"user_name":"U","character_name":"Ada","chat_metadata":{"rustytavern_trackers":[{"name":"Stats","fields":[{"name":"Health","kind":"number","min":0,"max":100}]},{"name":"Broken","fields":"no"}]}}"#;
+const TRACKED_REPLY: &str = r#"{"name":"Ada","is_user":false,"is_system":false,"mes":"b","swipes":["a","b"],"swipe_id":1,"swipe_info":[{"extra":{"rustytavern_trackers":{"Stats":{"Health":90}}}},{"extra":{}}],"extra":{"rustytavern_trackers":{"Stats":{"Health":40,"Mood":"odd"},"Broken":{"x":1},"Unknown":{}}}}"#;
+
+#[tokio::test]
+async fn trackers_in_a_file_come_along_switched_off() {
+    use rt_store::trackers;
+    let (st, _data, store, user, folder) = setup().await;
+    write_first(st.path(), &[TRACKED, TRACKED_REPLY]);
+    import_all(&store, user, &folder).await.unwrap();
+    let chat = chat_id(&store, "first").await;
+    let (id, one, two) = store
+        .write(Durability::Full, move |tx| {
+            let all = trackers::of_chat(tx, user, chat)?;
+            assert_eq!(all.len(), 1, "{all:?}");
+            assert!(!all[0].on, "a file never makes the server ask a model");
+            let id = all[0].tracker.id;
+            let on = trackers::turn(tx, user, chat, id, true, 0)?;
+            let two = on.state.unwrap();
+            let shown: i64 = tx.query_row(
+                "SELECT value ->> '1' FROM tracker_states WHERE message_id = ?1 AND swipe_index = 0",
+                [two.message_id],
+                |r| r.get(0),
+            )?;
+            Ok((id, shown, two))
+        })
+        .await
+        .unwrap();
+    assert_eq!(one, 90);
+    assert_eq!((two.swipe_index, &two.values["1"]), (1, &40.into()));
+    assert_eq!(two.values.len(), 1, "what does not fit is left out");
+
+    // A longer file adds to the same tracker; a state edited here stays.
+    let seen = trackers::Seen {
+        id: two.id,
+        rev: two.rev,
+    };
+    store
+        .write(Durability::Full, move |tx| {
+            let change = [("1".to_string(), 5.into())].into_iter().collect();
+            trackers::edit(tx, user, chat, id, Some(seen), &change)
+        })
+        .await
+        .unwrap();
+    let more = r#"{"name":"U","is_user":true,"is_system":false,"mes":"c","extra":{"rustytavern_trackers":{"Stats":{"Health":30}}}}"#;
+    write_first(st.path(), &[TRACKED, TRACKED_REPLY, more]);
+    import_all(&store, user, &folder).await.unwrap();
+    let (edited, now) = store
+        .read(move |c| {
+            let edited: i64 = c.query_row(
+                "SELECT edited ->> '1' FROM tracker_states WHERE id = ?1",
+                [two.id],
+                |r| r.get(0),
+            )?;
+            Ok((edited, trackers::of_chat(c, user, chat)?))
+        })
+        .await
+        .unwrap();
+    assert_eq!(edited, 5);
+    assert_eq!(now.len(), 1);
+    assert_eq!(now[0].state.as_ref().unwrap().values["1"], 30);
+}

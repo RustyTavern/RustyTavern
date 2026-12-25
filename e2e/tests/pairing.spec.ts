@@ -7,6 +7,7 @@
 import { devices, expect, test } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -29,8 +30,7 @@ test('pairing a phone by the QR link signs it in once, and unpairing signs it ou
   await page.getByLabel('Name').fill('default');
   await page.getByLabel('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Log in' }).click();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'Paired devices…' }).click();
+  await openSettings(page, 'Account and devices');
   await page.getByRole('button', { name: 'Pair a phone' }).click();
 
   await expect(page.getByRole('img', { name: 'QR code with the pairing link' })).toBeVisible();
@@ -65,7 +65,7 @@ test('pairing a phone by the QR link signs it in once, and unpairing signs it ou
   const confirm = page.getByRole('alertdialog');
   if (await confirm.count()) await confirm.getByRole('button', { name: /Unpair/ }).click();
   await expect(page.getByRole('button', { name: 'Unpair' })).toHaveCount(0);
-  await phonePage.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
+  await openSettings(phonePage);
   await expect(phonePage.getByRole('button', { name: 'Log in' })).toBeVisible();
   expect((await phone.request.get(`${env.server.url}/api/auth/me`)).status()).toBe(401);
 
@@ -93,8 +93,7 @@ test('the pairing page offers every address on the computer, home network first'
   await page.getByLabel('Name').fill('default');
   await page.getByLabel('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Log in' }).click();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'Paired devices…' }).click();
+  await openSettings(page, 'Account and devices');
   await page.getByRole('button', { name: 'Pair a phone' }).click();
 
   const field = page.getByLabel('Address the phone will open');

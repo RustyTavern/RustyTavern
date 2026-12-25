@@ -580,7 +580,7 @@
         <div class="gen-error error" role="alert">
           {chat.genError}
           {#if fallback && (chat.failedGen || lastAsk)}<button onclick={retryOnDefault}>{t('chat.connection.retryWith', { name: fallback.name })}</button>{/if}
-          {#if /connection/i.test(chat.genError)}<button onclick={(e) => app.openSettingsPage({ kind: 'connections' }, e)}>{t('chat.view.openConnections')}</button>{/if}
+          {#if /connection/i.test(chat.genError)}<button onclick={(e) => app.openSettingsPage('connections', e)}>{t('chat.view.openConnections')}</button>{/if}
           <button class="icon" aria-label={t('common.action.dismiss')} onclick={() => (chat.genError = null)}>✕</button>
         </div>
       {/if}

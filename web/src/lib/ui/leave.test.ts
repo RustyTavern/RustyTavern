@@ -79,4 +79,23 @@ describe('leaving an editor', () => {
     off();
     expect(gs.pending('a')).toBeDefined();
   });
+
+  it('asks for every page inside the tab with unsaved changes', async () => {
+    const gs = new Guards();
+    const [css, lore, other] = [guard(true), guard(true), guard(true)];
+    gs.add('settings/appearance', css);
+    gs.add('settings/world_info', lore);
+    gs.add('settings_page:tabs', other);
+    const a = answer('discard');
+    expect(await gs.mayLeave('settings', a.ask)).toBe(true);
+    expect(a.calls).toHaveLength(2);
+    expect([css.discarded, lore.discarded, other.discarded]).toEqual([1, 1, 0]);
+    expect(gs.pending('settings/appearance')).toBeUndefined();
+  });
+
+  it('stays when one of its pages cannot be saved', async () => {
+    const gs = new Guards();
+    gs.add('settings/appearance', guard(true, false));
+    expect(await gs.mayLeave('settings', answer('save').ask)).toBe(false);
+  });
 });

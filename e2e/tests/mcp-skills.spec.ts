@@ -12,6 +12,7 @@ import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { choose } from '../lib/select.ts';
 import { cleanScratch, scratch } from '../lib/server.ts';
+import { openSettings } from '../lib/settings.ts';
 
 const FAKE_MCP = fileURLToPath(new URL('../fake-mcp.mjs', import.meta.url));
 
@@ -33,8 +34,7 @@ test.afterAll(async () => {
 
 async function openTools(page: Page) {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings' }).first().click();
-  await page.getByRole('button', { name: 'Tools…' }).click();
+  await openSettings(page, 'Tools and skills');
 }
 
 async function say(page: Page, text: string) {

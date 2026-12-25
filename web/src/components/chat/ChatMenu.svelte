@@ -97,7 +97,7 @@
 
   function openPanel(p: Panel, e: MouseEvent) {
     // First, because closing the menu takes the button out of its pane.
-    void app.openSettingsPage({ kind: 'extension', extension: p.extension, panel: p.id }, e);
+    void app.openPanel({ kind: 'extension', extension: p.extension, panel: p.id }, e);
     open = false;
   }
 

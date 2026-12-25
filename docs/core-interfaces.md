@@ -81,7 +81,7 @@ Card review (LIB-17) keeps its state in `detail`: `{ character_id, missing, acce
 
 - Priority: replies 0, a text job someone is waiting for -1 (0 for a memory the user asked for, `with_replies`), background -10 (core rule 11).
 - Reading: `GET /api/generations/{id}` as today, for the owner's user only. `POST /api/generations/{id}/used` with an `op_id` marks it used.
-- After a restart a running text job is `interrupted` and keeps its partial text; whoever asked decides whether to ask again.
+- After a restart a running text job is `interrupted` and keeps its partial text; whoever asked decides whether to ask again. An update of trackers (`core:tracker`, #94) is queued again instead.
 - Cleanup: a used result goes after one day, an unused one after 30 days.
 
 **What a request keeps.** The `request` JSON is written when the job is queued and never changes, so a job survives a restart and later edits. Its top-level keys: `settings`, `connection`, `prompt` (edited in the inspector), `speaker`, `instruction` (#97), `revise` (#187, `{ swipe_index, text }`), `shown_swipe` (#565), `text` (#566) and `summary_*`. Each issue adds its own key; none needs a migration.
@@ -111,7 +111,7 @@ A part leaves out what it does not need: the author's note only has `add`. `add`
 | 4 | World Info after the card, memories (#86) among it, then the tools for models without tool fields | No | #122 |
 | 5 | Example dialogue | Yes, first | |
 | 6 | Chat summary | No | |
-| 7 | History, with text at a depth between its messages | Oldest first | extension text #121 #126 |
+| 7 | History, with text at a depth between its messages | Oldest first | extension text #121 #126, tracker states #94 |
 | 8 | Post-history instructions | No | |
 | 9 | The reply being revised | No | #187 |
 | 10 | Instruction for this reply | No | #97 |

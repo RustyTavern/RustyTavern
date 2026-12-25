@@ -17,6 +17,7 @@ mod apply;
 mod arcs;
 mod gather;
 mod memory_books;
+mod trackers;
 
 use std::collections::BTreeSet;
 
@@ -28,6 +29,7 @@ pub use apply::{apply, damaged, has_new};
 pub use arcs::LeftOut;
 pub use gather::{Plan, assign_uids, gather, plan};
 pub use memory_books::{BookMemory, BookMemoryText, BookMemoryVersion, MemoryBook};
+pub use trackers::{ChatTracker, Tracker, TrackerState};
 
 use crate::error::Result;
 
@@ -146,6 +148,8 @@ pub struct Records {
     /// Copies made before 0.5 have none.
     #[serde(default)]
     pub memory_books: Vec<MemoryBook>,
+    #[serde(default)]
+    pub trackers: Vec<Tracker>,
     pub attachments: Vec<Attachment>,
     pub defaults: Defaults,
 }
@@ -293,6 +297,11 @@ pub struct Chat {
     /// By id, so a message always comes after its parent.
     pub messages: Vec<Message>,
     pub memory: Vec<Memory>,
+    /// Copies made before 0.5 have none.
+    #[serde(default)]
+    pub trackers: Vec<ChatTracker>,
+    #[serde(default)]
+    pub tracker_states: Vec<TrackerState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -458,6 +467,7 @@ const CHAT: &str = "chat";
 const MESSAGE: &str = "message";
 const MEMORY: &str = "memory";
 const MEMORY_BOOK: &str = "memory_book";
+const TRACKER: &str = "tracker";
 const LOREBOOK: &str = "lorebook";
 const PERSONA: &str = "persona";
 const PRESET: &str = "preset";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The fields on Settings > Generation, in one place so the page, the help
+// The fields on Settings, Reply settings, in one place so the page, the help
 // catalog test and the e2e test agree on what exists.
 
 /** Built-in values used when a field is empty. They mirror the server:

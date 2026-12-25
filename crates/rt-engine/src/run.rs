@@ -292,13 +292,14 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
         }
     }
     // A memory stands in for its messages, so one without its end must say so.
-    if cut && g.owner == gens::OWNER_MEMORY {
+    // And half an answer about trackers must not be taken for a whole one.
+    if cut && matches!(g.owner.as_str(), gens::OWNER_MEMORY | gens::OWNER_TRACKER) {
         let marked = engine
             .store
-            .write(Durability::Normal, move |tx| gens::cut_memory_job(tx, id))
+            .write(Durability::Normal, move |tx| gens::cut_job(tx, id))
             .await;
         if let Err(e) = marked {
-            tracing::warn!(error = %e, id, "could not mark a memory as cut off");
+            tracing::warn!(error = %e, id, "could not mark an answer as cut off");
         }
     }
     end(
