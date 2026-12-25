@@ -46,6 +46,8 @@ pub enum TabTarget {
     WorldInfo,
     /// Every memory book.
     Memory,
+    /// The summary settings for all chats.
+    Summaries,
     Generation,
     /// What a model may do while it writes a reply.
     Tools,
@@ -90,6 +92,7 @@ impl TabTarget {
                 | TabTarget::PromptFormat
                 | TabTarget::WorldInfo
                 | TabTarget::Memory
+                | TabTarget::Summaries
                 | TabTarget::Personas
                 | TabTarget::Regex
                 | TabTarget::Search
@@ -119,6 +122,7 @@ impl TabTarget {
             TabTarget::Inbox => "inbox".into(),
             TabTarget::WorldInfo => "world_info".into(),
             TabTarget::Memory => "memory".into(),
+            TabTarget::Summaries => "summaries".into(),
             TabTarget::Generation => "generation".into(),
             TabTarget::Tools => "tools".into(),
             TabTarget::PromptFormat => "prompt_format".into(),

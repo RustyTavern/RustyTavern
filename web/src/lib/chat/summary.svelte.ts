@@ -23,6 +23,7 @@ import type {
 import { app } from '../app.svelte';
 import { queue } from './generation.svelte';
 import type { ChatState } from './chat.svelte';
+import { inUse } from './summarySettings';
 
 /** How much of the path a summary covers, as message counts. */
 export type Reach =
@@ -132,13 +133,12 @@ export class SummaryState {
 
   /** The covered messages are left out of requests. */
   get hides(): boolean {
-    return this.chat.settings.summary_hide?.value !== false;
+    return inUse(this.chat.settings, app.userSettings).summary_hide;
   }
 
   /** How many of the newest messages a summary leaves alone (#815). */
   get keepRecent(): number {
-    const v = this.chat.settings.summary_keep_recent?.value;
-    return typeof v === 'number' && v > 0 ? Math.floor(v) : 0;
+    return inUse(this.chat.settings, app.userSettings).summary_keep_recent;
   }
 
   /** How many of the newest messages stay in requests whatever covers them: this chat's number, else the one for all chats (#854). */

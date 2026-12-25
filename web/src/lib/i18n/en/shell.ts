@@ -28,6 +28,7 @@ export const shell = {
     inbox: 'Inbox',
     worldInfo: 'World Info',
     memory: 'Memory books',
+    summaries: 'Summaries',
     generation: 'Generation',
     tools: 'Tools',
     promptFormat: 'Prompt format',

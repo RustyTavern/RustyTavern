@@ -40,6 +40,8 @@
         return import('./settings/WorldInfoPage.svelte');
       case 'memory':
         return import('./settings/MemoryPage.svelte');
+      case 'summaries':
+        return import('./settings/SummariesPage.svelte');
       case 'generation':
         return import('./settings/GenerationPage.svelte');
       case 'tools':
