@@ -15,6 +15,24 @@
       "module": "../sdk/ui/examples/word-count/main.js",
       "sha256": "ece52f0e998b9c713d7931435e126c9f958d22b9c3861b77832d8f8367d18e70",
       "page": "https://github.com/RustyTavern/RustyTavern/tree/main/sdk/ui/examples/word-count"
+    },
+    {
+      "manifest": {
+        "id": "story-clock",
+        "name": "Story clock",
+        "version": "1.0.0",
+        "sdk": "^0.1.1",
+        "main": "main.js",
+        "server": { "file": "server.wasm" },
+        "description": "Keeps the time in a story. Each reply takes ten minutes, and the model always knows what time it is.",
+        "author": "RustyTavern",
+        "permissions": ["ui:panel", "storage", "chat:read", "hook:before-prompt", "hook:after-reply"]
+      },
+      "module": "../sdk/server/examples/story-clock/main.js",
+      "sha256": "ef6fa686f68be5250419619b863dc0877cffbaeb574c56f0ee250ed44c3b59e6",
+      "server": "../sdk/server/examples/story-clock/server.wasm",
+      "server_sha256": "dac74e558c0070c975b91f4e639d337c417ceba6a306351d44ed6020e85229ae",
+      "page": "https://github.com/RustyTavern/RustyTavern/tree/main/sdk/server/examples/story-clock"
     }
   ]
 }

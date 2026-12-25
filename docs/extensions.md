@@ -6,7 +6,7 @@ Extensions add panels, message buttons, things under messages and slash commands
 
 **Install (admin).** Settings, Extensions. Before anything is installed you see what it can do, and whether it contacts other servers, costs money or changes chats. There are three ways:
 
-- **Browse the catalog…** lists extensions that were reviewed. What you download has to match the reviewed file exactly, or it is not installed.
+- **Browse the catalog…** lists extensions that were reviewed. What you download has to match the reviewed files exactly, or it is not installed.
 - **Address of an extension** takes the address of a `manifest.json`, or a folder or repository on GitHub. Nobody reviewed these, so look at who made it. An address on your own network has to be allowed first.
 - **Install from a folder…** takes the extension's folder, or its files where the browser cannot pick a folder.
 
@@ -187,15 +187,18 @@ The catalog is [`catalog/extensions.json`](../catalog/extensions.json) in this r
 | `manifest` | Your whole `manifest.json`. |
 | `module` | An `https` address of the module that never changes, so a tag or commit and not a branch. It has to answer with the file itself, not a redirect. |
 | `sha256` | From `sha256sum main.js`. |
+| `server`, `server_sha256` | The same two for the WASM file, when the manifest names a [server part](#the-server-part). Leave out `module` and `sha256` if there is only a server part. |
 | `page` | Optional: where people can read about it. |
 
-A reviewer reads the module and checks that it does what its description says and asks for no more than it needs. `cargo test -p rt-ext catalog` checks the file. Whether an extension contacts servers, costs money or changes chats is worked out from its permissions, so it is not a field.
+A reviewer reads the module, and the source of a server part, and checks that it does what its description says and asks for no more than it needs. `cargo test -p rt-ext catalog` checks the file. Whether an extension contacts servers, costs money or changes chats is worked out from its permissions, so it is not a field.
 
 A server reads the catalog from the `main` branch. `RT_EXTENSION_CATALOG` names another index file by its address, or turns the catalog off with `off`.
 
-An extension with a server part is installed from its folder, not from the catalog or an address.
+Both files have to match their hash, or nothing is installed. Servers before 0.5 list an extension with a server part as one they cannot install.
 
-An address that people install from needs only `manifest.json` with the module next to it, on the same site.
+An address that people install from needs only `manifest.json` with the files it names next to it, on the same site.
+
+After a change to the Word count or Story clock sample, raise its version in the manifest and update its entry. The test above fails until the hashes match.
 
 ## For developers of RustyTavern
 

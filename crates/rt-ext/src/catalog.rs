@@ -28,14 +28,43 @@ pub const MAX_INDEX_BYTES: usize = 4 << 20;
 /// `manifest.json` behind an address.
 pub const MAX_MANIFEST_BYTES: usize = 64 << 10;
 
-/// An extension whose module can be downloaded.
+/// A file of an extension, and what has to be in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pinned {
+    pub url: Url,
+    /// In lowercase hex.
+    pub sha256: String,
+}
+
+impl Pinned {
+    /// The file at `url`, pinned to what is in it now.
+    pub fn new(url: Url, bytes: &[u8]) -> Pinned {
+        Pinned {
+            url,
+            sha256: sha256(bytes),
+        }
+    }
+
+    pub fn is(&self, bytes: &[u8]) -> bool {
+        sha256(bytes) == self.sha256
+    }
+}
+
+/// An extension whose files can be downloaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Package {
     pub about: About,
-    /// Where its module is.
-    pub module: Url,
-    /// The SHA-256 its module must have, in lowercase hex.
-    pub sha256: String,
+    /// Its module; `None` for one with only a server part.
+    pub module: Option<Pinned>,
+    /// The WASM file for the server, when it has one.
+    pub server: Option<Pinned>,
+}
+
+/// The content of a package's files.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Files {
+    pub module: Option<Vec<u8>>,
+    pub server: Option<Vec<u8>>,
 }
 
 /// An extension that comes with RustyTavern, and its module. An update of
@@ -53,26 +82,29 @@ const INCLUDED: [Included; 1] = [Included {
 
 /// The extensions in this program, each with its module. Their module has an
 /// address without a host, because nothing is downloaded.
-pub fn included() -> &'static [(Package, Vec<u8>)] {
-    static READ: LazyLock<Vec<(Package, Vec<u8>)>> =
+pub fn included() -> &'static [(Package, Files)] {
+    static READ: LazyLock<Vec<(Package, Files)>> =
         LazyLock::new(|| INCLUDED.iter().filter_map(Included::read).collect());
     &READ
 }
 
 impl Included {
     /// `None` for a manifest with a mistake, which a test rules out.
-    fn read(&self) -> Option<(Package, Vec<u8>)> {
+    fn read(&self) -> Option<(Package, Files)> {
         let about = manifest::about(serde_json::from_str(self.manifest).ok()?).ok()?;
         // Git for Windows may have changed the line ends.
         let code = self.code.replace("\r\n", "\n").into_bytes();
         let module = Url::parse(&format!("included:{}", about.id)).ok()?;
-        let sha256 = sha256(&code);
         let package = Package {
             about,
-            module,
-            sha256,
+            module: Some(Pinned::new(module, &code)),
+            server: None,
         };
-        Some((package, code))
+        let files = Files {
+            module: Some(code),
+            server: None,
+        };
+        Some((package, files))
     }
 }
 
@@ -95,8 +127,20 @@ pub fn sha256(bytes: &[u8]) -> String {
 }
 
 impl Package {
+    /// One hash for all its files. That of the module when there is no other,
+    /// which is what servers before 0.5 stored with an installed extension.
+    pub fn sha256(&self) -> String {
+        match (&self.module, &self.server) {
+            (Some(module), None) => module.sha256.clone(),
+            (module, server) => {
+                let hash = |f: &Option<Pinned>| f.as_ref().map(|f| f.sha256.clone());
+                sha256(json!([hash(module), hash(server)]).to_string().as_bytes())
+            }
+        }
+    }
+
     /// One value for everything a person is shown before installing, and the
-    /// module. The client sends it back, so what gets installed is what was
+    /// files. The client sends it back, so what gets installed is what was
     /// on screen.
     pub fn pin(&self) -> String {
         let a = &self.about;
@@ -107,32 +151,37 @@ impl Package {
             a.description,
             a.author,
             a.needs,
-            self.sha256
+            a.server.as_ref().and_then(|s| s.every_minutes),
+            self.sha256()
         ]);
         sha256(all.to_string().as_bytes())
     }
 
-    /// Whether these bytes are the pinned module.
-    pub fn is_module(&self, bytes: &[u8]) -> bool {
-        sha256(bytes) == self.sha256
+    /// The first file whose content is not the pinned one.
+    pub fn wrong(&self, files: &Files) -> Option<&Pinned> {
+        [(&self.module, &files.module), (&self.server, &files.server)]
+            .into_iter()
+            .filter_map(|(pinned, bytes)| Some((pinned.as_ref()?, bytes)))
+            .find(|(pinned, bytes)| !bytes.as_ref().is_some_and(|b| pinned.is(b)))
+            .map(|(pinned, _)| pinned)
     }
 
-    /// The extension, ready to install, from the module's bytes.
-    pub fn open(self, bytes: Vec<u8>) -> Result<NewExtension> {
-        let Ok(code) = String::from_utf8(bytes) else {
+    /// The extension, ready to install, from the content of its files.
+    pub fn open(self, files: Files) -> Result<NewExtension> {
+        let Ok(code) = String::from_utf8(files.module.unwrap_or_default()) else {
             return Err(StoreError::Invalid(format!(
                 "{} is not a text file, so it cannot be a module",
                 self.about.main
             )));
         };
-        manifest::with_code(self.about, code, None)
+        manifest::with_code(self.about, code, files.server)
     }
 
     /// What this offers someone who has `installed`. The same version with
-    /// another module or other permissions counts as an update, because not
+    /// other files or permissions counts as an update, because not
     /// every author raises the number; an older one never does.
     pub fn compare(&self, installed: &Watched) -> Checked {
-        let same = self.sha256 == installed.sha256 && self.about.needs == installed.needs;
+        let same = self.sha256() == installed.sha256 && self.about.needs == installed.needs;
         let newer = match (
             Version::parse(&self.about.version),
             Version::parse(&installed.version),
@@ -146,7 +195,7 @@ impl Package {
         Checked::Update(Newer {
             version: self.about.version.clone(),
             needs: self.about.needs.clone(),
-            sha256: self.sha256.clone(),
+            sha256: self.sha256(),
         })
     }
 }
@@ -163,9 +212,16 @@ struct Index {
 struct RawEntry {
     /// The extension's `manifest.json`, whole.
     manifest: Value,
-    /// Its module: an address, or a path from the index.
-    module: String,
-    sha256: String,
+    /// The file `main` names: an address, or a path from the index.
+    #[serde(default)]
+    module: Option<String>,
+    #[serde(default)]
+    sha256: Option<String>,
+    /// The file `server` names, in the same way.
+    #[serde(default)]
+    server: Option<String>,
+    #[serde(default)]
+    server_sha256: Option<String>,
     #[serde(default)]
     page: Option<String>,
 }
@@ -209,30 +265,56 @@ pub fn read_index(base: &Url, bytes: &[u8]) -> std::result::Result<Vec<Entry>, S
     Ok(entries)
 }
 
-/// Checks a manifest whose files are downloaded. Only the module is: one with
-/// a part for the server comes from its folder.
-pub fn about_download(manifest: Value) -> Result<About> {
-    let about = manifest::about(manifest)?;
-    if about.server.is_some() {
-        return Err(StoreError::Invalid(format!(
-            "{} has a part that runs on the server, so download its folder and choose Install \
-             from a folder",
-            about.name
-        )));
+/// A file of an entry. `named`: the manifest names one, so the entry has to
+/// say where it is and what is in it.
+fn read_file(
+    base: &Url,
+    named: bool,
+    (field, address): (&str, Option<String>),
+    (hash_field, hash): (&str, Option<String>),
+) -> std::result::Result<Option<Pinned>, String> {
+    if !named {
+        return match address.or(hash) {
+            None => Ok(None),
+            Some(_) => Err(format!(
+                "its entry has a {field} file that its manifest does not name"
+            )),
+        };
     }
-    Ok(about)
+    let Some(address) = address else {
+        return Err(format!("its entry has no {field} address"));
+    };
+    let url = base
+        .join(&address)
+        .map_err(|e| format!("its {field} address is not valid ({e})"))?;
+    let Some(hash) = hash else {
+        return Err(format!(
+            "its entry has no {hash_field}, so nobody can tell whether the {field} file is the \
+             reviewed one"
+        ));
+    };
+    let sha256 = hash.to_ascii_lowercase();
+    if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("its {hash_field} is not a SHA-256 hash"));
+    }
+    Ok(Some(Pinned { url, sha256 }))
 }
 
 fn read_entry(base: &Url, raw: Value) -> std::result::Result<(Package, Option<Url>), String> {
     let raw: RawEntry = serde_json::from_value(raw).map_err(|e| e.to_string())?;
-    let about = about_download(raw.manifest).map_err(|e| e.user_message())?;
-    let module = base
-        .join(&raw.module)
-        .map_err(|e| format!("its module address is not valid ({e})"))?;
-    let sha256 = raw.sha256.to_ascii_lowercase();
-    if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("its sha256 is not a SHA-256 hash".into());
-    }
+    let about = manifest::about(raw.manifest).map_err(|e| e.user_message())?;
+    let module = read_file(
+        base,
+        !about.main.is_empty(),
+        ("module", raw.module),
+        ("sha256", raw.sha256),
+    )?;
+    let server = read_file(
+        base,
+        about.server.is_some(),
+        ("server", raw.server),
+        ("server_sha256", raw.server_sha256),
+    )?;
     // It becomes a link in the app.
     let page = raw
         .page
@@ -241,7 +323,7 @@ fn read_entry(base: &Url, raw: Value) -> std::result::Result<(Package, Option<Ur
     let package = Package {
         about,
         module,
-        sha256,
+        server,
     };
     Ok((package, page))
 }
@@ -296,17 +378,16 @@ fn github(page: &Url) -> Option<Url> {
     .ok()
 }
 
-/// The address of the module that the manifest at `manifest` names. It has
-/// to be on the same site, which is the one the admin chose to trust.
-pub fn module_url(manifest: &Url, about: &About) -> Result<Url> {
+/// The address of a file that `field` of the manifest at `manifest` names.
+/// It has to be on the same site, which is the one the admin chose to trust.
+pub fn file_url(manifest: &Url, field: &str, file: &str) -> Result<Url> {
     manifest
-        .join(&about.main)
+        .join(file)
         .ok()
-        .filter(|m| m.origin() == manifest.origin())
+        .filter(|f| f.origin() == manifest.origin())
         .ok_or_else(|| {
             StoreError::Invalid(format!(
-                "manifest.json: main {:?} must be a file next to it",
-                about.main
+                "manifest.json: {field} {file:?} must be a file next to it"
             ))
         })
 }
@@ -362,19 +443,30 @@ mod tests {
             let p = e
                 .package
                 .unwrap_or_else(|why| panic!("{} cannot be used: {why}", e.id));
-            assert_eq!(p.module.scheme(), "https", "{}", e.id);
-            // A module kept in this repository changes with it.
-            if let Some(path) = p.module.as_str().strip_prefix(repo.as_str()) {
-                let code = std::fs::read_to_string(root.join(path)).unwrap();
-                // Git for Windows may have changed the line ends.
-                let code = code.replace("\r\n", "\n");
-                assert_eq!(sha256(code.as_bytes()), p.sha256, "sha256 of {}", e.id);
+            for file in [&p.module, &p.server].into_iter().flatten() {
+                assert_eq!(file.url.scheme(), "https", "{}", e.id);
+                // A file kept in this repository changes with it.
+                let Some(path) = file.url.as_str().strip_prefix(repo.as_str()) else {
+                    continue;
+                };
+                let mut bytes = std::fs::read(root.join(path)).unwrap();
+                if p.server.as_ref() != Some(file) {
+                    // Git for Windows may have changed the line ends.
+                    let code = String::from_utf8(bytes).unwrap();
+                    bytes = code.replace("\r\n", "\n").into_bytes();
+                }
+                assert_eq!(sha256(&bytes), file.sha256, "the hash of {path}");
                 let beside = root.join(path).with_file_name("manifest.json");
                 let manifest: Value =
                     serde_json::from_slice(&std::fs::read(beside).unwrap()).unwrap();
                 assert_eq!(manifest::about(manifest).unwrap(), p.about, "{}", e.id);
             }
         }
+        let clock = read_index(&base(), &bytes)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.id == "story-clock");
+        assert!(clock.unwrap().package.unwrap().server.is_some());
     }
 
     #[test]
@@ -384,23 +476,73 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let bytes = std::fs::read(root.join("catalog/extensions.json")).unwrap();
         let listed = read_index(&base(), &bytes).unwrap();
-        for (p, code) in all {
+        for (p, files) in all {
             let id = p.about.id.clone();
-            assert!(p.is_module(code), "{id}");
+            assert_eq!(p.wrong(files), None, "{id}");
             // The one in the program would hide the one in the catalog.
             assert!(!listed.iter().any(|e| e.id == id), "{id} is in the catalog");
             assert!(!p.about.needs.iter().any(|n| n == "full"), "{id}");
-            p.clone().open(code.clone()).unwrap();
+            p.clone().open(files.clone()).unwrap();
         }
     }
 
+    /// An entry with a module and a server part.
+    fn clock(change: Value) -> Value {
+        let mut e = entry("clock", json!({}));
+        e["manifest"]["sdk"] = json!("^0.1.1");
+        e["manifest"]["server"] = json!({"file": "server.wasm"});
+        e["server"] = json!("https://cdn.example/clock/server.wasm");
+        e["server_sha256"] = json!(sha256(b"wasm"));
+        for (k, v) in change.as_object().unwrap() {
+            e[k] = v.clone();
+        }
+        e
+    }
+
     #[test]
-    fn one_with_a_server_part_says_how_to_install_it() {
-        let mut clock = entry("clock", json!({}));
-        clock["manifest"]["sdk"] = json!("^0.1.1");
-        clock["manifest"]["server"] = json!({"file": "server.wasm"});
-        let why = index(json!([clock])).remove(0).package.unwrap_err();
-        assert!(why.contains("Install from a folder"), "{why}");
+    fn a_server_part_needs_its_own_address_and_hash() {
+        let read = |e: Value| index(json!([e])).remove(0).package;
+        let p = read(clock(json!({}))).unwrap();
+        let server = p.server.unwrap();
+        assert_eq!(server.url.path(), "/clock/server.wasm");
+        assert!(server.is(b"wasm"));
+        for (change, says) in [
+            (json!({"server_sha256": null}), "no server_sha256"),
+            (json!({"server_sha256": "abc"}), "server_sha256 is not"),
+            (json!({"server": null}), "no server address"),
+            (json!({"sha256": null}), "no sha256"),
+            (json!({"module": null}), "no module address"),
+        ] {
+            let why = read(clock(change)).unwrap_err();
+            assert!(why.contains(says), "{why}");
+        }
+        // A file the manifest does not name would never be installed.
+        let extra = entry("notes", json!({"server": "a.wasm"}));
+        assert!(read(extra).unwrap_err().contains("does not name"));
+
+        let mut only = clock(json!({"module": null, "sha256": null}));
+        only["manifest"]["main"] = json!("");
+        assert_eq!(read(only).unwrap().module, None);
+    }
+
+    #[test]
+    fn every_file_has_to_be_the_pinned_one() {
+        let p = index(json!([clock(json!({}))])).remove(0).package.unwrap();
+        let files = |module: &[u8], server: Option<&[u8]>| Files {
+            module: Some(module.to_vec()),
+            server: server.map(<[u8]>::to_vec),
+        };
+        assert_eq!(p.wrong(&files(b"code", Some(b"wasm"))), None);
+        assert_eq!(p.wrong(&files(b"other", Some(b"wasm"))), p.module.as_ref());
+        for server in [Some(&b"other"[..]), None] {
+            assert_eq!(p.wrong(&files(b"code", server)), p.server.as_ref());
+        }
+        let mut other = p.clone();
+        other.server.as_mut().unwrap().sha256 = sha256(b"other");
+        assert_ne!(p.sha256(), other.sha256());
+        assert_ne!(p.pin(), other.pin());
+        // What is stored with an installed extension stays the same.
+        assert_eq!(package(json!({})).sha256(), sha256(b"code"));
     }
 
     #[test]
@@ -418,7 +560,15 @@ mod tests {
         let ids: Vec<_> = got.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(ids, ["good", "bad-hash", "later", "script"]);
         assert_eq!(
-            got[0].package.as_ref().unwrap().module.as_str(),
+            got[0]
+                .package
+                .as_ref()
+                .unwrap()
+                .module
+                .as_ref()
+                .unwrap()
+                .url
+                .as_str(),
             "https://raw.githubusercontent.com/RustyTavern/RustyTavern/main/x/main.js"
         );
         assert!(got[1].package.as_ref().unwrap_err().contains("sha256"));
@@ -437,15 +587,20 @@ mod tests {
     #[test]
     fn the_pin_covers_what_is_shown_and_the_module() {
         let p = package(json!({}));
-        assert!(p.is_module(b"code") && !p.is_module(b"code "));
+        let module = p.module.as_ref().unwrap();
+        assert!(module.is(b"code") && !module.is(b"code "));
         let mut more = p.clone();
         more.about.needs.push("chat:read".into());
         let mut other = p.clone();
-        other.sha256 = sha256(b"other");
+        other.module.as_mut().unwrap().sha256 = sha256(b"other");
         assert_ne!(p.pin(), more.pin());
         assert_ne!(p.pin(), other.pin());
         assert_eq!(p.pin(), package(json!({"page": "https://a.example"})).pin());
-        assert!(p.open(vec![0xff, 0xfe]).is_err());
+        let bytes = Files {
+            module: Some(vec![0xff, 0xfe]),
+            server: None,
+        };
+        assert!(p.open(bytes).is_err());
     }
 
     #[test]
@@ -511,24 +666,21 @@ mod tests {
     }
 
     #[test]
-    fn the_module_is_on_the_site_of_the_manifest() {
+    fn a_file_is_on_the_site_of_the_manifest() {
         let manifest = Url::parse("https://a.example/x/manifest.json").unwrap();
-        let mut about = package(json!({})).about;
-        let mut module = |main: &str| {
-            about.main = main.into();
-            module_url(&manifest, &about).map(|u| u.to_string())
-        };
+        let file = |name: &str| file_url(&manifest, "main", name).map(|u| u.to_string());
         assert_eq!(
-            module("./dist/m.js").unwrap(),
+            file("./dist/m.js").unwrap(),
             "https://a.example/x/dist/m.js"
         );
         for bad in [
             "https://b.example/m.js",
             "//b.example/m.js",
             "http://a.example/m.js",
+            "https://a.example:8443/m.js",
             "data:,x",
         ] {
-            assert!(module(bad).is_err(), "{bad}");
+            assert!(file(bad).is_err(), "{bad}");
         }
     }
 }
