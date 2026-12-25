@@ -9,7 +9,10 @@ use base64::Engine;
 use rt_core::settings::Scope;
 use rt_interop::st::{self, Report, StFolder, import_all, memory_books};
 use rt_store::memory::books::{self as mbooks, FullBook};
-use rt_store::memory::entries::{self, Mode, Place, Voice};
+use rt_store::memory::combine;
+use rt_store::memory::entries::{
+    self, MadeFrom, Memory, MemoryPatch, Mode, NewMemory, Place, Voice,
+};
 use rt_store::trash::{self, Kind};
 use rt_store::{Durability, Store, StoreError, books, settings, users};
 use serde_json::{Value, json};
@@ -222,6 +225,62 @@ impl Env {
             .unwrap();
     }
 
+    /// Runs `f` in one write, with the user's id.
+    async fn write<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&rt_store::rusqlite::Transaction<'_>, i64) -> rt_store::Result<T>
+        + Send
+        + 'static,
+    ) -> T {
+        let user = self.user;
+        self.store
+            .write(Durability::Full, move |tx| f(tx, user))
+            .await
+            .unwrap()
+    }
+
+    /// What is stored with a memory of its SillyTavern entry.
+    async fn st_entry(&self, id: i64) -> Value {
+        let extra: Option<String> = self
+            .store
+            .read(move |c| {
+                Ok(c.query_row(
+                    "SELECT extra FROM memory_entries WHERE id = ?1",
+                    [id],
+                    |r| r.get(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        let extra: Value = extra.map_or(Value::Null, |x| serde_json::from_str(&x).unwrap());
+        extra["st_entry"].clone()
+    }
+
+    /// Empties what is stored with a memory, as saves used to do. The
+    /// versions from before the save keep it.
+    async fn lose_entry(&self, title: &'static str) {
+        self.write(move |tx, _| {
+            let n = tx.execute(
+                "UPDATE memory_entries SET extra = NULL WHERE title = ?1",
+                [title],
+            )?;
+            assert_eq!(n, 1);
+            Ok(())
+        })
+        .await;
+    }
+
+    /// The places of the memory books that have a memory with this in its
+    /// title, and how many ranges it covers there.
+    async fn found_in(&self, title: &str) -> Vec<(Scope, usize)> {
+        let mut out = Vec::new();
+        for b in self.memory_books().await {
+            let fitting = b.memories.iter().filter(|m| m.title.contains(title));
+            out.extend(fitting.map(|m| (b.book.scope, m.ranges.len())));
+        }
+        out
+    }
+
     async fn setting(&self, key: &'static str) -> Option<Value> {
         let user = self.user;
         self.store
@@ -289,20 +348,8 @@ async fn a_mixed_book_is_split_and_every_field_arrives() {
     assert_eq!(b.memories[3].place, Place::AfterCard);
 
     // What a memory has no field for is kept with it.
-    let id = b.memories[0].id;
-    let extra: String = env
-        .store
-        .read(move |c| {
-            Ok(c.query_row(
-                "SELECT extra FROM memory_entries WHERE id = ?1",
-                [id],
-                |r| r.get(0),
-            )?)
-        })
-        .await
-        .unwrap();
-    let extra: Value = serde_json::from_str(&extra).unwrap();
-    assert_eq!(extra["st_entry"]["keysecondary"], json!(["fog"]));
+    let rest = env.st_entry(b.memories[0].id).await;
+    assert_eq!(rest["keysecondary"], json!(["fog"]));
 }
 
 #[tokio::test]
@@ -393,6 +440,190 @@ async fn an_arc_made_later_finds_the_scenes_imported_before() {
         assert_eq!(m.ranges.len(), 1, "{title}");
         assert_eq!((m.ranges[0].first, m.ranges[0].last), (ids[0], ids[4]));
     }
+}
+
+#[tokio::test]
+async fn every_change_to_a_memory_keeps_the_rest_of_its_entry() {
+    let env = Env::new().await;
+    env.chat("one", None, 9);
+    let scenes = [scene(0, "one", 0, 2), scene(1, "one", 2, 4)];
+    env.book("Mem", &scenes);
+    env.import().await;
+    let book = env.only_book().await;
+    let (book_id, a) = (book.book.id, book.memories[0].clone());
+    let (id, first) = (a.id, a.rev);
+    let rest = env.st_entry(id).await;
+    assert_eq!(rest["keysecondary"], json!(["fog"]));
+
+    let change = |rev: i64, p: MemoryPatch| {
+        env.write(move |tx, user| entries::update(tx, user, id, rev, &p))
+    };
+    let text = MemoryPatch {
+        content: Some("They met at the harbor.".into()),
+        ..MemoryPatch::default()
+    };
+    let m = change(first, text).await;
+    assert_eq!(env.st_entry(id).await, rest, "saved");
+    let off = MemoryPatch {
+        enabled: Some(false),
+        ..MemoryPatch::default()
+    };
+    let m = change(m.rev, off).await;
+    assert_eq!(env.st_entry(id).await, rest, "switched off");
+    let on = MemoryPatch {
+        enabled: Some(true),
+        ..MemoryPatch::default()
+    };
+    let m = change(m.rev, on).await;
+    let m = env
+        .write(move |tx, user| entries::restore(tx, user, id, first, m.rev))
+        .await;
+    assert_eq!(m.content, a.content);
+    assert_eq!(env.st_entry(id).await, rest, "restored");
+
+    // Combining turns the scenes off, and undoing it turns them on.
+    let made: Memory = env
+        .write(move |tx, user| {
+            let sources = [MadeFrom {
+                id,
+                rev: m.rev,
+                turned_off: false,
+            }];
+            let read = combine::Read {
+                sources: &sources,
+                covers: None,
+                at: 0,
+                changed: false,
+            };
+            let new = NewMemory {
+                content: "Both scenes.".into(),
+                ..NewMemory::default()
+            };
+            combine::create(tx, user, book_id, &read, new)
+        })
+        .await;
+    assert!(!env.only_book().await.memories[0].enabled);
+    assert_eq!(env.st_entry(id).await, rest, "combined");
+    env.write(move |tx, user| combine::undo(tx, user, made.id, made.rev))
+        .await;
+    assert!(env.only_book().await.memories[0].enabled);
+    assert_eq!(env.st_entry(id).await, rest, "taken apart");
+
+    // So an arc that arrives now still finds what its scenes cover.
+    let [a, b] = scenes;
+    env.book("Mem", &[a, b, arc(2, 1, &["0", "1"])]);
+    let r = env.import().await;
+    assert_eq!(r.memories, 1, "{:?}", r.notes);
+    let (_, ids) = env.messages("one").await;
+    let b = env.only_book().await;
+    let arc = b.memories.iter().find(|m| m.title.contains("Arc 2"));
+    let ranges = &arc.unwrap().ranges;
+    assert_eq!(ranges.len(), 1);
+    assert_eq!((ranges[0].first, ranges[0].last), (ids[0], ids[4]));
+}
+
+/// Saves used to empty the memory's column; its first version still has it.
+#[tokio::test]
+async fn an_arc_finds_a_scene_that_lost_its_entry() {
+    // With the book bound to the chat, and attached to nothing.
+    for world in [Some("Mem"), None] {
+        let env = Env::new().await;
+        env.chat("one", world, 9);
+        let scenes = [scene(0, "one", 0, 2), scene(1, "one", 2, 4)];
+        env.book("Mem", &scenes);
+        env.import().await;
+        env.lose_entry("Scene 0").await;
+
+        let [a, b] = scenes;
+        env.book("Mem", &[a, b, arc(2, 1, &["0", "1"])]);
+        let r = env.import().await;
+        assert_eq!(r.memories, 1, "{world:?} {:?}", r.notes);
+        let (_, ids) = env.messages("one").await;
+        let b = env.only_book().await;
+        let arc = b.memories.iter().find(|m| m.title.contains("Arc 2"));
+        let ranges = &arc.unwrap().ranges;
+        assert_eq!(ranges.len(), 1, "{world:?}");
+        assert_eq!((ranges[0].first, ranges[0].last), (ids[0], ids[4]));
+    }
+}
+
+#[tokio::test]
+async fn a_scene_with_no_entry_at_all_does_not_stop_an_import() {
+    let env = Env::new().await;
+    env.chat("one", Some("Mem"), 9);
+    let scenes = [scene(0, "one", 0, 2), scene(1, "one", 2, 4)];
+    env.book("Mem", &scenes);
+    env.import().await;
+    env.lose_entry("Scene 0").await;
+    env.write(|tx, _| {
+        tx.execute("UPDATE memory_entry_versions SET extra = NULL", [])?;
+        Ok(())
+    })
+    .await;
+
+    let [a, b] = scenes;
+    env.book("Mem", &[a, b, arc(2, 1, &["0", "1"])]);
+    // The settings come after the books, so they show it went on.
+    let own = json!({"moduleSettings": {"autoHideMode": "none"}});
+    std::fs::write(
+        env.path().join("settings.json"),
+        json!({"extension_settings": {"STMemoryBooks": own}}).to_string(),
+    )
+    .unwrap();
+    let r = env.import().await;
+    assert_eq!(r.memories, 1, "{:?}", r.notes);
+    assert!(noted(&r, "1 memory kept the text"), "{:?}", r.notes);
+    assert_eq!(env.setting("memory_hide").await, Some(json!(false)));
+    let b = env.only_book().await;
+    let arc = b.memories.iter().find(|m| m.title.contains("Arc 2"));
+    let arc = arc.unwrap();
+    assert_eq!(arc.content, "The story so far, 2.");
+    assert_eq!((arc.chat_id, arc.ranges.len()), (None, 0));
+}
+
+/// The lorebook is attached to nothing in all of these.
+#[tokio::test]
+async fn an_arc_never_goes_to_a_chat_its_scenes_do_not_name() {
+    // The memory book of the right chat is in the trash.
+    let env = Env::new().await;
+    env.chat("one", None, 6);
+    env.chat("two", None, 6);
+    let (a, b) = (scene(0, "one", 0, 2), scene(1, "two", 0, 2));
+    env.book("Mem", std::slice::from_ref(&a));
+    env.import().await;
+    env.book("Mem", &[a.clone(), b.clone()]);
+    env.import().await;
+    let (two, _) = env.messages("two").await;
+    let two = Scope::Chat(two);
+    env.lose_entry("Scene 1").await;
+    let books = env.memory_books().await;
+    let of_two = books.iter().find(|b| b.book.scope == two).unwrap();
+    env.trash(Kind::MemoryBook, of_two.book.id).await;
+    env.book("Mem", &[a.clone(), b, arc(2, 1, &["1"])]);
+    env.import().await;
+    assert_eq!(env.found_in("Arc 2").await, [(two, 1)]);
+
+    // A new scene in the file names another chat than the arc's scene.
+    let env = Env::new().await;
+    env.chat("one", None, 6);
+    env.chat("two", None, 6);
+    env.book("Mem", std::slice::from_ref(&a));
+    env.import().await;
+    env.lose_entry("Scene 0").await;
+    env.book(
+        "Mem",
+        &[a.clone(), arc(1, 1, &["0"]), scene(2, "two", 0, 2)],
+    );
+    let r = env.import().await;
+    assert_eq!(env.found_in("Arc 1").await, []);
+    assert!(noted(&r, "attach this lorebook"), "{:?}", r.notes);
+
+    // A new scene names no chat.
+    let nameless = with(scene(3, "", 3, 4), json!({"STMB_chatId": null}));
+    env.book("Mem", &[a, nameless]);
+    let r = env.import().await;
+    assert_eq!(env.found_in("Scene 3").await, []);
+    assert!(noted(&r, "attach this lorebook"), "{:?}", r.notes);
 }
 
 #[tokio::test]
