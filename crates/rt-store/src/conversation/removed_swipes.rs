@@ -15,7 +15,12 @@ use crate::names::{Filler, SPARE, cut};
 use crate::sync;
 
 /// The tables that hold something per swipe, keyed by `swipe_index`.
-pub(super) const PER_SWIPE: [&str; 3] = ["message_parts", "message_lore", "message_versions"];
+pub(super) const PER_SWIPE: [&str; 4] = [
+    "message_parts",
+    "message_lore",
+    "message_versions",
+    "tracker_states",
+];
 
 /// A swipe that can be put back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -34,9 +39,9 @@ pub(super) fn keep_copy(
     index: i64,
     shown: bool,
 ) -> Result<i64> {
-    conn.prepare_cached(
+    conn.prepare_cached(&format!(
         "INSERT INTO removed_swipes
-            (message_id, swipe_index, shown, parts, versions, lore, lore_at, removed_at)
+            (message_id, swipe_index, shown, parts, versions, lore, lore_at, removed_at, trackers)
          SELECT ?1, ?2, ?3,
             (SELECT json_group_array(json_object('idx', idx, 'kind', kind, 'content', content))
              FROM message_parts WHERE message_id = ?1 AND swipe_index = ?2),
@@ -46,8 +51,9 @@ pub(super) fn keep_copy(
                    WHERE message_id = ?1 AND swipe_index = ?2 ORDER BY id)),
             (SELECT entries FROM message_lore WHERE message_id = ?1 AND swipe_index = ?2),
             (SELECT recorded_at FROM message_lore WHERE message_id = ?1 AND swipe_index = ?2),
-            ?4",
-    )?
+            ?4, {}",
+        crate::trackers::REMOVED
+    ))?
     .execute(params![message_id, index, shown, now_secs()])?;
     Ok(conn.last_insert_rowid())
 }
@@ -177,7 +183,7 @@ fn make_room(conn: &Connection, message_id: i64, at: i64) -> Result<()> {
             params![message_id],
         )?;
     }
-    Ok(())
+    crate::trackers::moved(conn, message_id, |s| Some(if s >= at { s + 1 } else { s }))
 }
 
 fn put_back(conn: &Connection, id: i64, at: i64) -> Result<()> {
@@ -200,6 +206,7 @@ fn put_back(conn: &Connection, id: i64, at: i64) -> Result<()> {
          WHERE id = ?1 AND lore IS NOT NULL",
         params![id, at],
     )?;
+    conn.execute(crate::trackers::PUT_BACK, params![id, at])?;
     conn.execute("DELETE FROM removed_swipes WHERE id = ?1", params![id])?;
     Ok(())
 }

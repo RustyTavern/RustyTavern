@@ -33,7 +33,7 @@ pub fn history(conn: &Connection, chat_id: i64, upto: Option<i64>) -> Result<Vec
 }
 
 /// These messages as history turns, in the order given.
-pub(crate) fn turns(conn: &Connection, ids: &[i64]) -> Result<Vec<HistoryTurn>> {
+pub fn turns(conn: &Connection, ids: &[i64]) -> Result<Vec<HistoryTurn>> {
     let mut stmt = conn.prepare_cached(
         "SELECT author_kind, author_id, author_name, hidden, active_swipe FROM messages
          WHERE id = ?1",
@@ -79,6 +79,24 @@ pub fn history_end(conn: &Connection, g: &GenView) -> Result<Option<i64>> {
         }
         _ => Ok(conv::chat_row(conn, g.user_id, g.chat()?)?.head),
     }
+}
+
+/// The newest message of the branch that ends at `head` whose text is all
+/// there: a reply still being written is not part of the chat yet.
+pub(crate) fn written_head(
+    conn: &Connection,
+    chat_id: i64,
+    head: Option<i64>,
+) -> Result<Option<i64>> {
+    let mut found = Ok(None);
+    conv::walk_up(conn, chat_id, head, |id| match half_written(conn, id) {
+        Ok(true) => true,
+        other => {
+            found = other.map(|_| Some(id));
+            false
+        }
+    })?;
+    found
 }
 
 fn half_written(conn: &Connection, message_id: i64) -> Result<bool> {

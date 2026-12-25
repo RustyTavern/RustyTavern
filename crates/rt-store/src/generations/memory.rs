@@ -143,7 +143,7 @@ fn complete(g: &GenView, s: &MemoryJob) -> bool {
 }
 
 /// Records that the token limit ended a job's answer.
-pub fn cut_memory_job(conn: &Connection, id: i64) -> Result<()> {
+pub fn cut_job(conn: &Connection, id: i64) -> Result<()> {
     conn.execute(
         "UPDATE generations SET detail = json_set(detail, '$.cut', json('true')) WHERE id = ?1",
         [id],

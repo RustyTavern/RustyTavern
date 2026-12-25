@@ -53,6 +53,21 @@ pub fn unused(conn: &Connection, user_id: i64, owner: &str, limit: usize) -> Res
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// The newest text jobs of one owner in a chat, newest first.
+pub(crate) fn newest_of(
+    conn: &Connection,
+    chat_id: i64,
+    owner: &str,
+    limit: i64,
+) -> Result<Vec<GenView>> {
+    let mut st = conn.prepare_cached(&format!(
+        "SELECT {COLUMNS} FROM generations
+         WHERE chat_id = ?1 AND owner = ?2 AND kind = 'text' ORDER BY id DESC LIMIT ?3"
+    ))?;
+    let rows = st.query_map(params![chat_id, owner, limit], row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// How many of the owner's jobs for this user have not ended.
 pub fn active_of(conn: &Connection, user_id: i64, owner: &str) -> Result<usize> {
     Ok(conn.query_row(

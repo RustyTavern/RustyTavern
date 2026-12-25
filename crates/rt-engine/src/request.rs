@@ -30,6 +30,8 @@ const GEN_KEYS: &[&str] = &[
     "summary_template",
     "memory_hide",
     "history_keep_newest",
+    "tracker_in_prompt",
+    "tracker_depth",
     "finish_sentences",
     "finish_sentences_tokens",
     "tool_rounds",

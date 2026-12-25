@@ -2025,7 +2025,143 @@ export type ToolResultPart = {
  */
 step: number, id: string, tool: string, text: string, };
 
-export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "lore_entry" | "persona" | "preset" | "connection" | "extension_data" | "chat_folder" | "chat_collection" | "character_collection" | "mcp_server" | "skill" | "memory_book" | "memory";
+export type TrackerFieldKind = "text" | "number" | "list" | "characters";
+
+export type TrackerField = { 
+/**
+ * Names the field in a state. 0 asks for a new one.
+ */
+id: number, name: string, kind: TrackerFieldKind, 
+/**
+ * The range of a number; a missing end is open.
+ */
+min?: number, max?: number, 
+/**
+ * What is kept for each character.
+ */
+fields?: Array<TrackerField>, };
+
+export type TrackerTemplate = { 
+/**
+ * Never changes, unlike the name.
+ */
+key: string, name: string, fields: Array<TrackerField>, };
+
+export type Tracker = { id: number, name: string, fields: Array<TrackerField>, rev: number, created_at: number, updated_at: number, };
+
+export type TrackerState = { id: number, 
+/**
+ * The message it was written after, which can be before the last one.
+ */
+message_id: number, swipe_index: number, 
+/**
+ * By field id; an empty field has no entry. A number field has a
+ * number, a list its items, and a `characters` field an object by
+ * name with the values of each.
+ */
+values: Record<string, unknown>, 
+/**
+ * Somebody changed it by hand.
+ */
+edited: boolean, 
+/**
+ * Another one whenever the values change. Only good to compare: a later
+ * one can be lower.
+ */
+rev: number, updated_at: number, };
+
+export type ChatTracker = { tracker: Tracker, on: boolean, 
+/**
+ * Of the switch; 0 when it was never used in this chat.
+ */
+rev: number, 
+/**
+ * Null when the tracker is off or has no state on this branch.
+ */
+state: TrackerState | null, };
+
+export type TrackerUpdate = { 
+/**
+ * A failed one says why in `error`.
+ */
+generation: Generation, 
+/**
+ * The message it reads up to.
+ */
+message_id: number, 
+/**
+ * The ids of the trackers it updates.
+ */
+trackers: Array<number>, 
+/**
+ * The ids of trackers that are behind too, but have read up to another
+ * message. They are updated next when somebody asked, except where
+ * `needs_a_person`: there it takes one more request.
+ */
+then: Array<number>, 
+/**
+ * How many older messages had no room.
+ */
+left: number, 
+/**
+ * It started by itself.
+ */
+auto: boolean, 
+/**
+ * The answer stopped at the token limit.
+ */
+cut: boolean, };
+
+export type ChatTrackers = { 
+/**
+ * All of the user's, oldest first.
+ */
+trackers: Array<ChatTracker>, 
+/**
+ * The update that waits or runs, or the last one when it failed.
+ */
+update: TrackerUpdate | null, 
+/**
+ * Messages between automatic updates; 0 for only by hand.
+ */
+every: number, 
+/**
+ * The service wants a person to start each request, so trackers are
+ * updated only by hand.
+ */
+needs_a_person: boolean, };
+
+export type CreateTracker = { op_id: string, name: string, fields: Array<TrackerField>, };
+
+export type UpdateTracker = { op_id: string, base_rev: number, name?: string, 
+/**
+ * All of them. A field that was there keeps its values by its id.
+ */
+fields?: Array<TrackerField>, };
+
+export type TurnTracker = { op_id: string, on: boolean, base_rev: number, };
+
+export type SeenState = { id: number, rev: number, };
+
+export type EditTrackerState = { op_id: string, 
+/**
+ * Null when the tracker had no state.
+ */
+seen: SeenState | null, 
+/**
+ * The new value of each field that changes, by field id; null empties
+ * one. A `characters` field takes only the characters that change, and
+ * null for one removes them.
+ */
+values: Record<string, unknown>, };
+
+export type RunTrackers = { op_id: string, 
+/**
+ * Also write a state that is up to date anew.
+ */
+again: boolean, };
+
+export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "lore_entry" | "persona" | "preset" | "connection" | "extension_data" | "chat_folder" | "chat_collection" | "character_collection" | "mcp_server" | "skill" | "memory_book" | "memory" | "tracker";
 
 export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };
 

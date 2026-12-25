@@ -56,6 +56,11 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] Guide the next reply and Write my reply for me: a real model follows the instruction and does not mention it.
 - [ ] Revise with an instruction on an edited reply: a real model returns the whole reply with the change made, keeps the manual edits, and does not mention the instruction.
 
+## Trackers (0.5)
+
+- [ ] With your usual model, turn on Stats and Scene in a chat you know and write ten messages. The states match the story, failed updates are rare, and a reply never waits for an update.
+- [ ] The next replies take the states into account without quoting them.
+
 ## JSONL destination
 
 - [ ] SillyTavern opens a written chat and shows the same messages and swipes.

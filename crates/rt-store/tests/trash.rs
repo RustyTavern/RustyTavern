@@ -627,6 +627,8 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
         "chat_members.chat_id",
         "chat_places.chat_id",
         "chat_places.folder_id",
+        "chat_trackers.chat_id",
+        "chat_trackers.tracker_id",
         "chats.group_id",
         "connection_keys.connection_id",
         "ext_docs.space_id",
@@ -661,6 +663,9 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
         "skill_files.skill_id",
         "sources.character_id",
         "tag_rules.target_tag_id",
+        "tracker_states.chat_id",
+        "tracker_states.message_id",
+        "tracker_states.tracker_id",
     ];
     let w = world().await;
     let found = w
@@ -674,7 +679,7 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
                      'presets', 'connections', 'messages', 'card_versions', 'generations',
                      'ext_spaces', 'chat_folders', 'chat_collections',
                      'character_collections', 'mcp_servers', 'skills', 'memory_books',
-                     'memory_entries')
+                     'memory_entries', 'trackers')
                  ORDER BY 1",
             )?;
             let rows = st.query_map([], |r| r.get::<_, String>(0))?;

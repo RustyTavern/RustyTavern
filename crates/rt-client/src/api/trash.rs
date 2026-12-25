@@ -27,6 +27,7 @@ pub enum TrashKind {
     MemoryBook,
     /// One memory of a memory book.
     Memory,
+    Tracker,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

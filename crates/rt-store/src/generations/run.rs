@@ -9,8 +9,8 @@ use super::queue::SHOWN_SWIPE;
 use super::steps;
 use super::summary::{Draft, auto_save, catch_up_from, next_chunk, reopen_chunk, save_auto_draft};
 use super::{
-    AutoFinish, GenKind, GenView, Progress, emit, load, message_changed, set_message_status,
-    write_text, write_thinking,
+    AutoFinish, GenKind, GenView, OWNER_TRACKER, Progress, emit, load, message_changed,
+    set_message_status, write_text, write_thinking,
 };
 use crate::conversation::{self as conv, Tree};
 use crate::error::Result;
@@ -160,6 +160,16 @@ pub fn finish(
     // A reply that called tools is kept without text too: it is the record
     // of what ran.
     let called = steps::close(conn, &g)?;
+    let tracker = g.kind == GenKind::Text && g.owner == OWNER_TRACKER;
+    let wrong = if tracker && end == End::Done {
+        crate::trackers::settle(conn, &g, output)?
+    } else {
+        None
+    };
+    let (end, error) = match &wrong {
+        Some(why) => (End::Error, Some(why.as_str())),
+        None => (end, error),
+    };
     let status = match end {
         End::Done => "done",
         End::Cancelled => "cancelled",
@@ -175,11 +185,13 @@ pub fn finish(
     // A summary job's text, even a partial one, waits for review.
     let draft =
         (g.kind == GenKind::Summary && wrote && !chains && back.is_none()).then_some("open");
+    // The states an update wrote are stored, so nobody waits for its text.
+    let used = (tracker && end != End::Error).then(now_secs);
     conn.execute(
         "UPDATE generations SET status = ?2, output = ?3, error = ?4, finished_at = ?5,
-            draft = coalesce(?6, draft), rev = rev + 1
+            draft = coalesce(?6, draft), used_at = coalesce(?7, used_at), rev = rev + 1
          WHERE id = ?1",
-        params![id, status, output, error, now_secs(), draft],
+        params![id, status, output, error, now_secs(), draft, used],
     )?;
     if let (Some(m), Some(s)) = (g.message_id, g.swipe_index) {
         let empty = output.trim().is_empty() && !called;
@@ -212,6 +224,7 @@ pub fn finish(
                 )?;
                 lore_uses::remove_swipe(conn, m, s)?;
                 crate::message_versions::remove_swipe(conn, m, s)?;
+                crate::trackers::remove_swipe(conn, m, s)?;
                 // Back to the swipe shown before this one. Jobs queued by an
                 // older version did not record it: use the last swipe left.
                 let shown = g
