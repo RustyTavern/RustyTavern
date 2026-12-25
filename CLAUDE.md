@@ -57,7 +57,7 @@ Rust stable, edition 2024: tokio, axum, rusqlite (bundled, WAL, one writer task,
 - `Closes #n` closes the issue when the change reaches `main`. In a PR into a release branch write it too: the merge-up pull request repeats it. Use `Part of #n` when the PR does not finish the issue.
 - Linux and Windows tests run on every PR and on every push to `main` or a release branch. macOS does not run on PRs; do not add it. It runs once, as a warning, when a release branch is cut (`mac-early.yml`), and in the release build, which cannot pass without it.
 - A patch fixes the latest release only: 0.6.1 comes from `release/0.6`, made again from the tag `v0.6.0`. It takes fixes only.
-- Never auto-merge a pull request that another person wrote (Dependabot is fine). The owner reads it first, above all what it changes in `.github/` and `scripts/release/`: a pull request can edit its own checks.
+- Never auto-merge a pull request that another person wrote (Dependabot is fine). The owner reads it first, above all what it changes in `.github/` and `scripts/`: a pull request can edit its own checks.
 - No workflow may use `pull_request_target`: it runs with this repository's secrets on behalf of the pull request.
 - Never start a release, and never approve one: both are the owner's.
 
