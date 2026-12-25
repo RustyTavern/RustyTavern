@@ -37,9 +37,8 @@ pub enum Place {
     #[default]
     BeforeCard,
     AfterCard,
-    /// Right before the chat history. No lorebook asks for this; callers set
-    /// it.
-    BeforeHistory,
+    /// Among the memories. No lorebook asks for this; callers set it.
+    Memories,
     /// `depth` messages from the end of the history.
     Depth {
         depth: usize,
@@ -142,7 +141,7 @@ pub struct AtDepth {
 pub struct Activated {
     pub before: Vec<(String, String)>,
     pub after: Vec<(String, String)>,
-    pub before_history: Vec<(String, String)>,
+    pub memories: Vec<(String, String)>,
     pub depth: Vec<AtDepth>,
     /// Entries that matched but did not fit the budget, as indexes into the
     /// entries given to [`activate`].
@@ -411,7 +410,7 @@ pub fn activate(
         match e.place {
             Place::BeforeCard => out.before.push(item),
             Place::AfterCard => out.after.push(item),
-            Place::BeforeHistory => out.before_history.push(item),
+            Place::Memories => out.memories.push(item),
             Place::Depth { depth, role } => out.depth.push(AtDepth {
                 entry: i,
                 source: item.0,

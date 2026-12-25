@@ -21,6 +21,7 @@ pub mod preset;
 pub mod preset_prompts;
 pub mod preset_tools;
 pub mod preset_values;
+pub mod prompt_parts;
 pub mod retention;
 pub mod scene_memory;
 pub mod settings;

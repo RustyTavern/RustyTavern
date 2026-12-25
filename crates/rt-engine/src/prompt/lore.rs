@@ -6,13 +6,14 @@
 use std::collections::HashSet;
 
 use rt_core::names;
-use rt_prompt::lore::Entry;
+use rt_core::prompt_parts::Part;
+use rt_prompt::lore::{Entry, Place};
 use rt_prompt::{Injection, Input};
 use rt_store::lore_uses::{LoreUse, LoreWhy};
 use rt_store::rusqlite::Connection;
 use serde_json::Value;
 
-use super::{JobContext, PromptContext, memory, preset_prompts, rand_percent, setting};
+use super::{JobContext, PromptContext, memory, parts, rand_percent, setting};
 
 pub(super) type Loaded = Vec<crate::books::ChatBook>;
 
@@ -43,7 +44,7 @@ pub(super) struct Fired {
 pub(super) fn add(
     books: Loaded,
     memories: &mut memory::Loaded,
-    preset: &preset_prompts::Loaded,
+    order: &parts::Order,
     cx: &PromptContext,
     input: &mut Input,
 ) -> Fired {
@@ -92,11 +93,19 @@ pub(super) fn add(
             ));
         }
     }
+    // Off before they are matched: what is not sent takes no part of the
+    // budget and brings no other entry in.
+    for e in &mut entries {
+        e.enabled &= match e.place {
+            Place::BeforeCard => order.is_on(Part::WorldInfoBefore),
+            Place::AfterCard => order.is_on(Part::WorldInfoAfter),
+            Place::Memories | Place::Depth { .. } => true,
+        };
+    }
     for m in &memories.memories {
         let origin = LoreOrigin::Memory(&m.book, m.memory.id);
         origins.push((entries.len(), origin));
-        let mut entry = memory::entry(m, &cx.speaker.name);
-        preset_prompts::place_memory(preset, &mut entry);
+        let entry = memory::entry(m, &cx.speaker.name);
         entries.extend(named(vec![entry], &cx.speaker.name, &input.user_name));
     }
     let mut scanned: Vec<String> = input.history.iter().map(|t| t.text.clone()).collect();
@@ -138,10 +147,10 @@ pub(super) fn add(
     }
     input.lore_before = activated.before;
     input.lore_after = activated.after;
-    let memories_first = activated.before_history.into_iter();
-    input
-        .before_history
-        .extend(memories_first.map(|(source, text)| (format!("world info: {source}"), text)));
+    let placed = activated.memories.into_iter();
+    input.memories = placed
+        .map(|(source, text)| (format!("world info: {source}"), text))
+        .collect();
     let uses = lore_uses(&entries, &origins, &activated.used);
     let over: HashSet<i64> = activated
         .over_budget

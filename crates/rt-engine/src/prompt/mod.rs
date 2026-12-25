@@ -18,6 +18,7 @@ mod members;
 mod memory;
 mod note;
 mod options;
+mod parts;
 mod persona;
 mod preset_prompts;
 mod preset_tools;
@@ -190,6 +191,9 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     members::add(&cx, &mut input);
     macros::add(vars, &cx, &mut input);
     reply::add(reply, &cx, &mut input);
+    let preset_order = preset_prompts::load(g);
+    let order = parts::load(g, &preset_order);
+    order.leave_out(&mut summary, &mut memories);
     let mut history = history::add(
         history,
         &mut summary,
@@ -204,8 +208,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     revise::add(&cx, &mut input);
     instruction::add(&cx, &mut input);
     text::add(&cx, &mut input)?;
-    let preset_order = preset_prompts::load(g);
-    let fired = lore::add(books, &mut memories, &preset_order, &cx, &mut input);
+    let fired = lore::add(books, &mut memories, &order, &cx, &mut input);
     let mut lore = Some(fired.uses);
     // These two change the history the parts before them scan or place text
     // in. A summary covers the oldest messages, so it goes last.
@@ -217,8 +220,11 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         &mut input,
     );
     summary::add(summary, &mut history.shown, &cx, &mut input);
-    // Needs what the parts before it filled in, and may take the history out.
+    // These need what the parts before them filled in, and may take the
+    // history out. At most one of them gives the order.
+    let from_preset = preset_order.is_some();
     preset_prompts::add(preset_order, &cx, &mut history.shown, &mut input);
+    order.add(&mut history.shown, &mut input);
     // Whoever reads the prompt adds its own text.
     if part.is_none() {
         st::add(st, &history.shown, &mut input);
@@ -233,7 +239,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     toolset.add(&mut input);
 
     let mut built = rt_prompt::build(&input, &images::count_with_images);
-    if edited.is_none() {
+    if from_preset && edited.is_none() {
         preset_prompts::check_room(&input, &built)?;
     }
     if let Some(edited) = edited {

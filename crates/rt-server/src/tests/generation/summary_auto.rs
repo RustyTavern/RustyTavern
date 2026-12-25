@@ -628,3 +628,93 @@ async fn a_rule_for_all_chats_holds_unless_the_chat_turns_it_off() {
     assert_eq!(s, StatusCode::OK, "{j}");
     assert_eq!(rt_engine::summary::auto_once(&engine).await, 1);
 }
+
+async fn set_parts(g: &Gen, summary: bool) {
+    let rows = json!([{"part": "summary", "on": summary}]);
+    g.user_setting("prompt_parts_order", rows).await;
+}
+
+async fn auto(g: &Gen) -> usize {
+    rt_engine::summary::auto_once(&crate::engine::of(&g.h.state)).await
+}
+
+async fn state(g: &Gen) -> (bool, bool) {
+    let path = format!("/api/chats/{}/summary", g.chat);
+    let j = send(&g.h.app, get(&path, None)).await.2;
+    (
+        j["switched_off"].as_bool().unwrap(),
+        j["auto_when_off"].as_bool().unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn updates_pause_while_the_summary_is_switched_off() {
+    let g = setup(&["Sum."], 1).await;
+    set_chat_setting(&g, "op-sa-off-set", "summary_auto_every", json!(3)).await;
+    set_parts(&g, false).await;
+    assert_eq!(state(&g).await, (true, false));
+    for i in 0..5 {
+        g.say(&format!("op-sa-off-say{i}"), &format!("line {i}"))
+            .await;
+    }
+    assert_eq!(auto(&g).await, 0);
+
+    // One asked for by hand always works.
+    let body = json!({"op_id": "op-sa-off-hand", "base_rev": 0});
+    let (s, j) = post(&g, "/generate", body).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let id = j["id"].as_i64().unwrap();
+    assert_eq!(g.finished(id).await["status"], "done");
+    let body = json!({"op_id": "op-sa-off-disc", "generation_id": id});
+    assert_eq!(post(&g, "/draft/discard", body).await.0, StatusCode::OK);
+    assert_eq!(auto(&g).await, 0);
+
+    // Switched on again, the next one reads what was missed.
+    set_parts(&g, true).await;
+    assert_eq!(state(&g).await, (false, false));
+    assert_eq!(auto(&g).await, 1);
+    let id = draft(&g).await["id"].as_i64().unwrap();
+    g.finished(id).await;
+    let sent = g.fake.requests();
+    let prompt = sent.last().unwrap()["prompt"].as_str().unwrap();
+    assert!(
+        prompt.contains("line 0") && prompt.contains("line 4"),
+        "{prompt}"
+    );
+}
+
+#[tokio::test]
+async fn updates_go_on_unsent_when_asked_to() {
+    let g = setup(&["THE SUM"], 1).await;
+    set_chat_setting(&g, "op-sa-keep-set", "summary_auto_every", json!(3)).await;
+    set_chat_setting(&g, "op-sa-keep-save", "summary_auto_save", json!(true)).await;
+    set_parts(&g, false).await;
+    g.user_setting("summary_auto_when_off", json!(true)).await;
+    assert_eq!(state(&g).await, (true, true));
+    for i in 0..3 {
+        g.say(&format!("op-sa-keep-say{i}"), "hello").await;
+    }
+    assert_eq!(auto(&g).await, 1);
+    let jobs = summary_jobs(&g).await;
+    g.finished(jobs[0].id).await;
+    assert_eq!(summary(&g).await["content"], "THE SUM");
+    let sent = async || {
+        let p = g.preview(json!({"kind": "new"})).await;
+        p["prompt"].as_str().unwrap().contains("THE SUM")
+    };
+    assert!(!sent().await);
+    set_parts(&g, true).await;
+    assert!(sent().await);
+}
+
+#[tokio::test]
+async fn a_preset_with_its_own_order_does_not_pause_updates() {
+    let g = setup(&["Sum."], 1).await;
+    set_chat_setting(&g, "op-sa-pre-set", "summary_auto_every", json!(2)).await;
+    set_parts(&g, false).await;
+    g.use_story(json!({"prompts": [{"identifier": "main", "content": "MARKER"}]}))
+        .await;
+    g.say("op-sa-pre-say1", "hello").await;
+    assert_eq!(state(&g).await, (false, false));
+    assert_eq!(auto(&g).await, 1);
+}

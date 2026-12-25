@@ -117,6 +117,12 @@ impl Loaded {
         self.sift(|f| f.covered.is_empty());
     }
 
+    /// For a prompt without memories.
+    pub(super) fn clear(&mut self) {
+        self.memories.clear();
+        self.left_out.clear();
+    }
+
     /// Leaves out each memory that tells of messages of this chat that
     /// `knows` says no to.
     pub(super) fn limit(&mut self, knows: impl Fn(&[i64]) -> bool) {
@@ -178,8 +184,8 @@ pub(super) fn entry(f: &ForPrompt, speaker: &str) -> Entry {
         enabled: true,
         order: m.order,
         place: match m.place {
-            entries::Place::BeforeCard => Place::BeforeCard,
-            entries::Place::AfterCard => Place::AfterCard,
+            // The two only differ in an export to SillyTavern.
+            entries::Place::BeforeCard | entries::Place::AfterCard => Place::Memories,
             entries::Place::Depth => Place::Depth {
                 depth: m.depth.max(0) as usize,
                 role: match m.role {
