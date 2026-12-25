@@ -228,7 +228,8 @@ pub struct CreateMemory {
 pub struct UpdateMemory {
     pub op_id: String,
     pub base_rev: i64,
-    /// Moves it to another book.
+    /// Moves it to another book. A combined memory that is on takes those it
+    /// was made from along; one of those cannot move alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub book_id: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

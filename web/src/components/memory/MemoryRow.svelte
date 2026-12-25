@@ -30,6 +30,8 @@
     last?: boolean;
     /** Null on a memory inside the one it is part of, which has no place of its own. */
     onmove?: ((by: -1 | 1) => void) | null;
+    /** The one it is inside of, or one around that, is on and stands for it. */
+    held?: boolean;
     /** Whether it is picked to be combined; null while nothing is being picked. */
     picked?: boolean | null;
     onpick?: (on: boolean) => void;
@@ -41,7 +43,7 @@
     /** Called before the page goes to the covered messages. */
     onleave?: () => void;
   }
-  let { memory, chat, messages, books, all, first = false, last = false, onmove = null, picked = null, onpick, onupdate, updating = false, onreload, onleave }: Props = $props();
+  let { memory, chat, messages, books, all, first = false, last = false, onmove = null, held = false, picked = null, onpick, onupdate, updating = false, onreload, onleave }: Props = $props();
 
   let open = $state(false);
   let showVersions = $state(false);
@@ -110,7 +112,7 @@
     {#if showParts}
       <ul>
         {#each parts as p (p.id)}
-          <MemoryRow memory={p} {all} {chat} {messages} {books} {onreload} {onleave} />
+          <MemoryRow memory={p} held={held || memory.enabled} {all} {chat} {messages} {books} {onreload} {onleave} />
         {/each}
       </ul>
     {/if}
@@ -134,7 +136,8 @@
         {#if memory.mode === 'keyword' && memory.keywords.length === 0}<span class="muted small">{t('memory.mode.noKeywords')}</span>{/if}
       </div>
       <MemoryPlace {memory} disabled={busy} onchange={(patch) => void change(patch)} />
-      {#if books.length > 1}
+      <!-- One that another stands for stays in its book; the server refuses to move it alone. -->
+      {#if books.length > 1 && (onmove || (memory.enabled && !held))}
         <div class="pick">
           <span>{t('memory.edit.book')}</span>
           <Select
@@ -144,6 +147,7 @@
             options={books.map((b) => ({ value: String(b.id), label: b.name }))}
             onchange={(v) => Number(v) !== memory.book_id && void change({ book_id: Number(v) })}
           />
+          {#if parts.length}<span class="muted small">{memory.enabled ? t('memory.edit.bookCombined') : t('memory.edit.bookCombinedOff')}</span>{/if}
         </div>
       {/if}
       <div class="row">
