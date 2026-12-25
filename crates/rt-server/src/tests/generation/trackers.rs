@@ -467,7 +467,7 @@ async fn an_exported_file_brings_its_states_along() {
 #[tokio::test]
 async fn one_request_updates_trackers_that_are_at_different_messages() {
     let more = r#"{"Mood": {"Mood": "calm"}}"#;
-    let g = script(&[&["Ouch."], &[HURT], &[r#"{"Stats": {}}"#], &[more]], 1).await;
+    let g = script(&[&["Ouch."], &[HURT], &["No."], &[more]], 1).await;
     g.track("op-tr-m").await;
     g.reply_and_wait("op-tr-m-gen", "new").await;
     g.tracked(|j| !state(j).is_null()).await;
@@ -478,15 +478,16 @@ async fn one_request_updates_trackers_that_are_at_different_messages() {
     let on = json!({"op_id": "op-tr-m-on", "on": true, "base_rev": 0});
     assert_eq!(g.send_to(&path, on).await.0, StatusCode::OK);
     g.say("op-tr-m-say", "Rest a while.").await;
-    let (s, first) = g.run_trackers("op-tr-m-run").await;
-    assert_eq!(
-        (s, &first["detail"]["then"]),
-        (StatusCode::OK, &json!([mood]))
-    );
+    assert_eq!(g.run_trackers("op-tr-m-run").await.0, StatusCode::OK);
     let j = g
         .tracked(|j| j["trackers"][1]["state"]["values"]["1"] == "calm")
         .await;
     assert_eq!(state(&j)["values"]["1"], 60);
+    // The first one failed, which held up nobody and still shows.
+    let failed = &j["update"];
+    assert_eq!(failed["generation"]["status"], "error");
+    assert_ne!(failed["trackers"], json!([mood]));
+    assert_eq!(failed["then"], json!([mood]));
     let sent = g.fake.requests();
     let sent = |i: usize| sent[i]["prompt"].as_str().unwrap().to_string();
     assert!(sent(2).contains("Rest a while.") && !sent(2).contains("Ouch."));
