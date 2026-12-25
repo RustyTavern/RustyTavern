@@ -78,10 +78,10 @@ codegen-units = 1
 [profile.dev.package.cranelift-codegen]
 opt-level = 2
 
+[profile.dev.package.regalloc2]
+opt-level = 2
+
 # The embedding model's math. Without this it does not assemble for arm64
 # Linux: its half-precision instructions need functions to be inlined.
 [profile.dev.package.gemm-f16]
 opt-level = 1
-
-[profile.dev.package.regalloc2]
-opt-level = 2
