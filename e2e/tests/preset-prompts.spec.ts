@@ -115,7 +115,7 @@ test('it can be the active preset for every chat', { tag: '@phone' }, async ({ p
   await expect(page.locator('#gen-top_p')).toHaveAttribute('placeholder', 'from the backend');
 
   // Emptying a number on the Presets page takes it out, and it can come back.
-  await openSettings(page, 'Presets…');
+  await openSettings(page, 'Presets');
   const picker = page.getByRole('combobox', { name: 'Preset to edit' });
   await picker.click();
   await picker.fill('Haiku');
