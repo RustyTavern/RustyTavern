@@ -104,6 +104,8 @@ export class SummaryState {
   private seen = $state<number | null>(null);
   /** Counts job changes, so an answer that was on its way meanwhile is not put over them. */
   private jobChanges = 0;
+  /** Counts loads: a change of the prompt order starts one, and only the newest answer knows it. */
+  private loads = 0;
   /** The panel is showing. */
   open = $state(false);
   /** A hand save that lost to another tab's, with what that tab saved. */
@@ -176,6 +178,7 @@ export class SummaryState {
   async load(): Promise<void> {
     const before = this.summary?.rev;
     const changes = this.jobChanges;
+    const mine = ++this.loads;
     try {
       const [s, d] = await Promise.all([
         http.get<Stored>(`/api/chats/${this.chat.id}/summary`),
@@ -185,8 +188,10 @@ export class SummaryState {
       if (this.summary?.rev === before) this.summary = s.summary;
       else if (s.summary) this.take(s.summary);
       if (this.jobChanges === changes) this.job = d.generation;
-      this.switchedOff = s.switched_off;
-      this.autoWhenOff = s.auto_when_off;
+      if (mine === this.loads) {
+        this.switchedOff = s.switched_off;
+        this.autoWhenOff = s.auto_when_off;
+      }
       this.look();
       this.loaded = true;
       if (this.open) await this.loadVersions();

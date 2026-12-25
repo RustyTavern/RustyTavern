@@ -451,7 +451,7 @@ export const settings = {
   },
   promptOrder: {
     title: 'Prompt order',
-    help: 'What goes to the model, from top to bottom. A part that is switched off is not sent and takes no room. Tools come right before the chat history. The direction for a reply and its start always come last, and texts at a depth stay inside the chat history.',
+    help: 'What goes to the model, from top to bottom. A part that is switched off is not sent and takes no room. Once you set an order, tools come right before the chat history. The direction for a reply and its start always come last, and texts at a depth stay inside the chat history.',
     part: {
       worldInfoBefore: 'World Info before the card',
       systemPrompt: 'System prompt',
