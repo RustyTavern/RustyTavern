@@ -14,6 +14,7 @@
 //!   [`Records`], and settings that point at a connection are left out.
 
 mod apply;
+mod arcs;
 mod gather;
 mod memory_books;
 
@@ -24,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use apply::{apply, damaged, has_new};
+pub use arcs::LeftOut;
 pub use gather::{Plan, assign_uids, gather, plan};
 pub use memory_books::{BookMemory, BookMemoryText, BookMemoryVersion, MemoryBook};
 
