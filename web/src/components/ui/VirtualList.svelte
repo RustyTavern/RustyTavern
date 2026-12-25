@@ -108,6 +108,9 @@
 
   function restore() {
     if (!el || !active || el.clientHeight === 0) return;
+    // A scroll that has moved the list but whose event has not arrived yet is
+    // the reader's, not a drift to undo; its event sets the new place (#779).
+    if (Math.abs(el.scrollTop - scrollTop) > 1 && Math.abs(el.scrollTop - ownTop) > 1) return;
     if (stick) {
       el.scrollTop = el.scrollHeight;
       ownTop = el.scrollTop;
