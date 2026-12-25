@@ -678,3 +678,167 @@ async fn an_arc_covers_a_deleted_last_message() {
     go_to(&g, "op-mc-go001", ids[1]).await;
     assert_eq!(has(&g).await, ["One text."]);
 }
+
+async fn book_of(g: &Gen, id: i64) -> i64 {
+    memory(g, id).await["book_id"].as_i64().unwrap()
+}
+
+async fn move_to(g: &Gen, op: &str, id: i64, book: i64) -> Value {
+    change(g, op, id, json!({"book_id": book})).await
+}
+
+/// Two tiers in the chat's book: `[one, two, fact, low, top]`.
+async fn two_tiers(g: &Gen) -> (Vec<i64>, i64, [i64; 5]) {
+    let (ids, book, one, two) = two_scenes(g).await;
+    let fact = id(&scene(g, book, "Fact", None).await);
+    let low = arc_of(g, "low", book, &[one, two], "ARC-1").await;
+    let top = arc_of(g, "top", book, &[low, fact], "ARC-2").await;
+    (ids, book, [one, two, fact, low, top])
+}
+
+/// #869: what an arc stands for goes with it, or it could not give way.
+#[tokio::test]
+async fn an_arc_takes_its_sources_along_to_another_book() {
+    let g = setup(ARC, 1).await;
+    let (ids, book, all) = two_tiers(&g).await;
+    let [one, two, fact, low, top] = all;
+    // One in the trash goes too, and comes back into the new book.
+    trash(&g, "op-mc-del01", two).await;
+    let other = new_book(&g, "op-mc-book2", &format!("chat:{}", g.chat)).await;
+
+    // A stale revision moves nothing, and a retry moves it once.
+    let path = format!("/api/memory/entries/{top}/update");
+    let rev = memory(&g, top).await["rev"].as_i64().unwrap();
+    let stale = json!({"op_id": "op-mc-move0", "base_rev": rev - 1, "book_id": other});
+    let (s, j) = post(&g, &path, stale).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{j}");
+    assert_eq!(book_of(&g, low).await, book);
+    let body = json!({"op_id": "op-mc-move1", "base_rev": rev, "book_id": other});
+    let moved = ok(&g, &path, body.clone()).await;
+    assert_eq!(ok(&g, &path, body).await, moved);
+    assert_eq!(memory(&g, top).await, moved);
+    for m in [one, fact, low, top] {
+        assert_eq!(book_of(&g, m).await, other);
+    }
+    assert_eq!(has(&g).await, ["ARC-2"]);
+
+    // The old book can go, and the arc still gives way on another branch.
+    let read = get(&format!("/api/memory/books/{book}"), None);
+    let (_, _, j) = send(&g.h.app, read).await;
+    let body = json!({
+        "op_id": "op-mc-del02", "kind": "memory_book", "id": book,
+        "base_rev": j["book"]["rev"],
+    });
+    ok(&g, "/api/trash/delete", body).await;
+    go_to(&g, "op-mc-go001", ids[1]).await;
+    assert_eq!(has(&g).await, ["One text.", "Fact text."]);
+    go_to(&g, "op-mc-go002", ids[3]).await;
+    assert_eq!(undo(&g, "op-mc-undo1", top).await, [low, fact]);
+    assert_eq!(undo(&g, "op-mc-undo2", low).await, [one]);
+    untrash(&g, "op-mc-back1", two).await;
+    assert_eq!(book_of(&g, two).await, other);
+    assert_eq!(has(&g).await, ["One text.", "Two text.", "Fact text."]);
+}
+
+#[tokio::test]
+async fn a_source_does_not_leave_the_book_of_its_arc() {
+    let g = setup(ARC, 1).await;
+    let (_, book, [one, _, fact, low, top]) = two_tiers(&g).await;
+    let hers = new_book(&g, "op-mc-book2", "character:1").await;
+    for (n, m) in [one, fact, low].into_iter().enumerate() {
+        let rev = memory(&g, m).await["rev"].clone();
+        let body = json!({"op_id": format!("op-mc-move{n}"), "base_rev": rev, "book_id": hers});
+        let said = refused(&g, &format!("/api/memory/entries/{m}/update"), body).await;
+        assert!(said.contains("move that one, or undo it first"), "{said}");
+        // Its own book again is no move.
+        move_to(&g, &format!("op-mc-stay{n}"), m, book).await;
+    }
+    assert_eq!(has(&g).await, ["ARC-2"]);
+    // Once it is free it can.
+    undo(&g, "op-mc-undo1", top).await;
+    move_to(&g, "op-mc-move9", fact, hers).await;
+    assert_eq!(has(&g).await, ["Fact text.", "ARC-1"]);
+}
+
+/// While the arc is in the trash its sources can go elsewhere.
+#[tokio::test]
+async fn an_arc_comes_back_off_when_a_source_is_used_in_another_book() {
+    let g = setup(ARC, 1).await;
+    let (_, book, one, two) = two_scenes(&g).await;
+    let other = new_book(&g, "op-mc-book2", &format!("chat:{}", g.chat)).await;
+    let arc = arc_of(&g, "one", book, &[one, two], "ARC-1").await;
+    trash(&g, "op-mc-del01", arc).await;
+    move_to(&g, "op-mc-move1", one, other).await;
+    untrash(&g, "op-mc-back1", arc).await;
+    assert_eq!(has(&g).await, ["One text.", "Two text."]);
+    assert_eq!(memory(&g, arc).await["enabled"], false);
+
+    // Moving the arc leaves the one that is used where it is.
+    let third = new_book(&g, "op-mc-book3", &format!("chat:{}", g.chat)).await;
+    move_to(&g, "op-mc-move2", arc, third).await;
+    assert_eq!(
+        (book_of(&g, one).await, book_of(&g, two).await),
+        (other, third)
+    );
+    assert_eq!(has(&g).await, ["One text.", "Two text."]);
+
+    // One that is off there comes back beside the arc.
+    change(&g, "op-mc-on001", arc, json!({"enabled": true})).await;
+    trash(&g, "op-mc-del02", arc).await;
+    change(&g, "op-mc-off01", one, json!({"enabled": false})).await;
+    untrash(&g, "op-mc-back2", arc).await;
+    assert_eq!(book_of(&g, one).await, third);
+    assert_eq!(has(&g).await, ["ARC-1"]);
+}
+
+/// Two arcs can name the same sources once one came back from the trash.
+#[tokio::test]
+async fn an_arc_that_is_off_takes_nothing_from_the_one_in_use() {
+    let g = setup(ARC, 1).await;
+    let (_, book, one, two) = two_scenes(&g).await;
+    let first = arc_of(&g, "one", book, &[one, two], "ARC-1").await;
+    trash(&g, "op-mc-del01", first).await;
+    let second = arc_of(&g, "two", book, &[one, two], "ARC-2").await;
+    untrash(&g, "op-mc-back1", first).await;
+    let other = new_book(&g, "op-mc-book2", &format!("chat:{}", g.chat)).await;
+    move_to(&g, "op-mc-move1", first, other).await;
+    assert_eq!(book_of(&g, one).await, book);
+    let third = new_book(&g, "op-mc-book3", &format!("chat:{}", g.chat)).await;
+    move_to(&g, "op-mc-move2", second, third).await;
+    for m in [one, two] {
+        assert_eq!(book_of(&g, m).await, third);
+    }
+    assert_eq!(has(&g).await, ["ARC-2"]);
+    // The older arc is in another book, but the one in use holds them.
+    let rev = memory(&g, one).await["rev"].clone();
+    let body = json!({"op_id": "op-mc-move3", "base_rev": rev, "book_id": other});
+    let said = refused(&g, &format!("/api/memory/entries/{one}/update"), body).await;
+    assert!(said.contains("move that one, or undo it first"), "{said}");
+}
+
+/// Arcs that were moved before #869 left their sources behind.
+#[tokio::test]
+async fn moving_an_arc_brings_back_sources_it_left_behind() {
+    let g = setup(ARC, 1).await;
+    let (_, book, all) = two_tiers(&g).await;
+    let [.., top] = all;
+    let other = new_book(&g, "op-mc-book2", &format!("chat:{}", g.chat)).await;
+    let third = new_book(&g, "op-mc-book3", &format!("chat:{}", g.chat)).await;
+    g.h.store
+        .write(Durability::Full, move |tx| {
+            tx.execute(
+                "UPDATE memory_entries SET book_id = ?2 WHERE id = ?1",
+                [top, other],
+            )?;
+            Ok::<_, rt_store::StoreError>(())
+        })
+        .await
+        .unwrap();
+    // One left behind can follow by hand.
+    move_to(&g, "op-mc-move1", all[2], other).await;
+    assert_eq!(book_of(&g, all[0]).await, book);
+    move_to(&g, "op-mc-move2", top, third).await;
+    for m in all {
+        assert_eq!(book_of(&g, m).await, third);
+    }
+}

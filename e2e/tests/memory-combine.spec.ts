@@ -2,13 +2,15 @@
 
 // Combining memories into one of the next tier (MEM-07, #92): pick two in
 // the Memories panel, review what the model wrote, see it in the prompt in
-// place of both, and undo it. Also a source that changed before saving, and
+// place of both, and undo it. Moving it to another book takes both along
+// (#869). Also a source that changed before saving, and
 // the prompt setting. Runs on desktop and phone.
 
 import { expect, test, type Page } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
 import { type FakeModel, startFakeModel } from '../fake-model.mjs';
+import { choose } from '../lib/select.ts';
 import { openFold, openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
@@ -109,6 +111,33 @@ test('combine two memories, see the arc in the prompt, and undo it', { tag: '@ph
   for (const said of ['The gate happened.', 'The key happened.', `charlie ${title}`]) expect(without).toContain(said);
   for (const gone of ['They got past the gate', `bravo ${title}`]) expect(without).not.toContain(gone);
   expect((await books(chat))[0].memories).toHaveLength(2);
+});
+
+test('a combined memory moves to another book with what it was made from', { tag: '@phone' }, async ({ page }) => {
+  const { chat, made } = await scenes(page, 'moves');
+  await env.api.post('/api/memory/books', { name: 'Later', scope: `chat:${chat}` });
+  await combine(page);
+  await draft(page).getByRole('button', { name: 'Save memory' }).click();
+  const arc = panel(page).getByRole('listitem').filter({ has: page.getByRole('button', { name: 'The way in', exact: true }) });
+  await arc.getByRole('button', { name: 'Made from 2 memories' }).click();
+  // One inside it has no book of its own to pick.
+  await arc.getByRole('button', { name: 'The gate', exact: true }).click();
+  await expect(arc.getByRole('textbox', { name: 'Title' })).toHaveValue('The gate');
+  await expect(arc.getByRole('combobox', { name: 'In book' })).toHaveCount(0);
+  await arc.getByRole('button', { name: 'The gate', exact: true }).click();
+
+  await arc.getByRole('button', { name: 'The way in', exact: true }).click();
+  await expect(arc).toContainText('The memories it was made from move with it.');
+  await choose(arc.getByRole('combobox', { name: 'In book' }), 'Later');
+  await expect.poll(async () => (await books(chat)).map((b) => [b.book.name, b.memories.length])).toEqual([['Scenes', 0], ['Later', 3]]);
+  await expect(arc.getByRole('button', { name: 'Made from 2 memories' })).toBeVisible();
+  expect(await nextPrompt(chat)).toContain('They got past the gate with a stolen key.');
+
+  // Before the end of what it covers, the first of the two is used instead.
+  await env.api.post(`/api/chats/${chat}/head`, { message_id: made[0].ranges[0].last, exact: true });
+  const before = await nextPrompt(chat);
+  expect(before).toContain('The gate happened.');
+  expect(before).not.toContain('They got past the gate');
 });
 
 test('a memory that changed is asked about before saving, and later marks the arc', { tag: '@phone' }, async ({ page }) => {

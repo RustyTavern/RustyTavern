@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{Range, Source, Told, books, hash, item, json_column, to_json, topic, up_to};
+use super::{Range, Source, Told, books, combine, hash, item, json_column, to_json, topic, up_to};
 use crate::conversation::message_row;
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
@@ -787,6 +787,9 @@ pub fn update(
     let mut m = before.clone();
     if let Some(book) = p.book_id {
         m.book_id = books::book(conn, user_id, book)?.id;
+        if m.book_id != before.book_id {
+            combine::may_leave(conn, user_id, &before)?;
+        }
     }
     if let Some(t) = &p.title {
         m.title = t.trim().to_string();
@@ -850,6 +853,9 @@ pub fn update(
     let moved = m.book_id != before.book_id;
     let used = moved || m.enabled != before.enabled;
     let m = save(conn, user_id, &m, &changed)?;
+    if moved {
+        combine::bring_along(conn, user_id, &m, before.book_id)?;
+    }
     if retold {
         mark_made_from(conn, user_id, id)?;
     } else if used {
@@ -875,6 +881,20 @@ pub(crate) fn switch(conn: &Connection, user_id: i64, m: &Memory, on: bool) -> R
     let m = save(conn, user_id, &m, &changed)?;
     topic::recheck(conn, user_id, m.id)?;
     Ok(m)
+}
+
+/// Stores the book a memory is in and nothing else, also of one in the trash.
+pub(super) fn put_in_book(conn: &Connection, user_id: i64, m: &Memory) -> Result<()> {
+    conn.execute(
+        "UPDATE memory_entries SET book_id = ?2, rev = rev + 1, updated_at = ?3 WHERE id = ?1",
+        params![m.id, m.book_id, now_secs()],
+    )?;
+    match memory(conn, user_id, m.id) {
+        Ok(m) => emit(conn, user_id, &m, "updated")?,
+        Err(StoreError::NotFound(_)) => {}
+        Err(e) => return Err(e),
+    }
+    topic::recheck(conn, user_id, m.id)
 }
 
 /// Brings back what version `version` said and covered, as a new revision.

@@ -1981,7 +1981,7 @@ async fn an_arc_takes_the_place_of_scenes_that_were_copied_before() {
 async fn an_arc_does_not_stand_beside_a_scene_that_was_changed_there() {
     // Edited there, moved in the order, turned off, deleted.
     type Change = fn(&Connection, i64);
-    let changes: [(&str, Change, &[&str]); 4] = [
+    let changes: [(&str, Change, &[&str]); 5] = [
         (
             "edited",
             |c, u| edit(c, u, "Scene 1.", "Scene 1, my way."),
@@ -1993,6 +1993,20 @@ async fn an_arc_does_not_stand_beside_a_scene_that_was_changed_there() {
                 let m = with_text(c, u, "Scene 1.");
                 let patch = MemoryPatch {
                     order: Some(7),
+                    ..MemoryPatch::default()
+                };
+                memories::update(c, u, m.id, m.rev, &patch).unwrap();
+            },
+            &["Scene 1.", "Scene 2.", "Scene 3."],
+        ),
+        (
+            "in another book",
+            |c, u| {
+                let m = with_text(c, u, "Scene 1.");
+                let at = memory_books::book(c, u, m.book_id).unwrap().scope;
+                let book = memory_books::create(c, u, "Other", at, 0).unwrap().id;
+                let patch = MemoryPatch {
+                    book_id: Some(book),
                     ..MemoryPatch::default()
                 };
                 memories::update(c, u, m.id, m.rev, &patch).unwrap();
@@ -2041,6 +2055,29 @@ async fn an_arc_does_not_stand_beside_a_scene_that_was_changed_there() {
         .await;
         assert_eq!(t.there().await, left, "{what}, undone");
     }
+}
+
+/// The scenes went to another book with the arc, but stay where they are on
+/// the server that has them already.
+#[tokio::test]
+async fn an_arc_in_another_book_than_the_scenes_there_arrives_off() {
+    let t = Twice::new().await;
+    let (chat, scenes) = (t.a.chat, t.scenes);
+    t.a.server
+        .w(move |c, u| {
+            let arc = combine(c, u, chat, &scenes, "Arc.");
+            let other = memory_books::create(c, u, "Other", SettingScope::Chat(chat), 0)?.id;
+            let patch = MemoryPatch {
+                book_id: Some(other),
+                ..MemoryPatch::default()
+            };
+            let rev = memories::memory(c, u, arc)?.rev;
+            memories::update(c, u, arc, rev, &patch)
+        })
+        .await;
+    t.again().await;
+    assert_eq!(t.here().await, ["Arc."]);
+    assert_eq!(t.there().await, ["Scene 1.", "Scene 2."]);
 }
 
 #[tokio::test]

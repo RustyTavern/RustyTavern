@@ -134,7 +134,8 @@
         {#if memory.mode === 'keyword' && memory.keywords.length === 0}<span class="muted small">{t('memory.mode.noKeywords')}</span>{/if}
       </div>
       <MemoryPlace {memory} disabled={busy} onchange={(patch) => void change(patch)} />
-      {#if books.length > 1}
+      <!-- One inside another stays in its book; the server refuses to move it alone. -->
+      {#if books.length > 1 && onmove}
         <div class="pick">
           <span>{t('memory.edit.book')}</span>
           <Select
@@ -144,6 +145,7 @@
             options={books.map((b) => ({ value: String(b.id), label: b.name }))}
             onchange={(v) => Number(v) !== memory.book_id && void change({ book_id: Number(v) })}
           />
+          {#if parts.length}<span class="muted small">{t('memory.edit.bookCombined')}</span>{/if}
         </div>
       {/if}
       <div class="row">

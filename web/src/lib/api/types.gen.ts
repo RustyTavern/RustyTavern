@@ -1466,7 +1466,8 @@ character_id?: number, title?: string, keywords?: Array<string>, mode?: MemoryMo
 
 export type UpdateMemory = { op_id: string, base_rev: number, 
 /**
- * Moves it to another book.
+ * Moves it to another book. A combined memory takes those it was made
+ * from along; one of those cannot move alone.
  */
 book_id?: number, title?: string, content?: string, keywords?: Array<string>, mode?: MemoryMode, enabled?: boolean, order?: number, place?: MemoryPlace, depth?: number, role?: MemoryRole, ranges?: Array<MessageRange>, 
 /**

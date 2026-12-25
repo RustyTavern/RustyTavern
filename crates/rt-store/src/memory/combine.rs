@@ -104,17 +104,29 @@ fn is_combined(m: &Memory) -> bool {
 
 /// The memory outside the trash that this one was combined into.
 fn part_of(conn: &Connection, user_id: i64, id: i64) -> Result<Option<Memory>> {
+    part_of_in(conn, user_id, id, None)
+}
+
+/// [`part_of`], only looking in `book` if there is one. A memory can be named
+/// by two once one of those came back from the trash turned off.
+fn part_of_in(
+    conn: &Connection,
+    user_id: i64,
+    id: i64,
+    book: Option<i64>,
+) -> Result<Option<Memory>> {
     let whole: Option<i64> = conn
         .prepare_cached(
             "SELECT e.id FROM memory_entries e JOIN memory_books b ON b.id = e.book_id
              WHERE e.user_id = ?1 AND e.made_from != '[]' AND e.kind = 'memory'
                AND e.deleted_at IS NULL
                AND b.deleted_at IS NULL
+               AND (?3 IS NULL OR e.book_id = ?3)
                AND EXISTS (SELECT 1 FROM json_each(e.made_from) f
                            WHERE json_extract(f.value, '$.id') = ?2)
              ORDER BY e.id LIMIT 1",
         )?
-        .query_row(params![user_id, id], |r| r.get(0))
+        .query_row(params![user_id, id, book], |r| r.get(0))
         .optional()?;
     whole
         .map(|id| entries::memory(conn, user_id, id))
@@ -344,6 +356,64 @@ fn on_top(conn: &Connection, user_id: i64, m: &Memory) -> Result<()> {
     }
 }
 
+/// Refuses to take a memory out of the book of the combined one it is part
+/// of. Where that one does not apply, nothing would be found in its place.
+pub(super) fn may_leave(conn: &Connection, user_id: i64, m: &Memory) -> Result<()> {
+    match part_of_in(conn, user_id, m.id, Some(m.book_id))? {
+        Some(whole) => invalid(format!(
+            "\"{}\" is part of \"{}\"; move that one, or undo it first",
+            name(m),
+            name(&whole)
+        )),
+        None => Ok(()),
+    }
+}
+
+/// After `m` moved from the book `from`: takes what it was made from along,
+/// through every tier, so that it can still give way to those and be undone.
+/// Those in the trash go too, to come back beside it. Stays where it is: what
+/// another combined memory in use tells of, and what is on, or in the trash
+/// with its book, somewhere other than `from`.
+pub(super) fn bring_along(conn: &Connection, user_id: i64, m: &Memory, from: i64) -> Result<()> {
+    if !is_combined(m) {
+        return Ok(());
+    }
+    let mut tree = vec![m.id];
+    let mut todo = m.made_from.clone();
+    while let Some(f) = todo.pop() {
+        if tree.contains(&f.id) {
+            continue;
+        }
+        let Some(mut part) = entries::anywhere(conn, user_id, f.id)? else {
+            continue;
+        };
+        if part.book_id != from
+            && part.book_id != m.book_id
+            && (part.enabled || !book_there(conn, user_id, part.book_id)?)
+        {
+            continue;
+        }
+        if stood_for(conn, user_id, part.id, &tree)? {
+            continue;
+        }
+        tree.push(part.id);
+        todo.extend(part.made_from.iter().filter(|_| is_combined(&part)));
+        if part.book_id != m.book_id {
+            part.book_id = m.book_id;
+            entries::put_in_book(conn, user_id, &part)?;
+        }
+    }
+    Ok(())
+}
+
+fn book_there(conn: &Connection, user_id: i64, id: i64) -> Result<bool> {
+    match super::books::book(conn, user_id, id) {
+        Ok(_) => Ok(true),
+        Err(StoreError::NotFound(_)) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// Undoes [`create`]: turns on what it turned off and moves the combined
 /// memory to the trash, turned off, so that bringing it back does not put
 /// both in the prompt. Returns the memories turned on.
@@ -376,7 +446,9 @@ pub(crate) fn before_delete(conn: &Connection, user_id: i64, id: i64) -> Result<
 
 /// Before a memory comes back from the trash, the other way around: one
 /// that was in use turns off what it was made from. When what it tells of is
-/// in use some other way by now, it comes back turned off instead.
+/// in use some other way by now, it comes back turned off instead. So it does
+/// when one of those is used in another book by now, where it can count for
+/// other chats and speakers; one that is off there comes back beside it.
 pub(crate) fn before_restore(conn: &Connection, user_id: i64, id: i64) -> Result<()> {
     let Some(m) = entries::anywhere(conn, user_id, id)? else {
         return Ok(());
@@ -384,14 +456,26 @@ pub(crate) fn before_restore(conn: &Connection, user_id: i64, id: i64) -> Result
     if !m.enabled || !is_combined(&m) {
         return Ok(());
     }
-    if told_elsewhere(conn, user_id, &m)? {
+    if used_apart(conn, user_id, &m)? || told_elsewhere(conn, user_id, &m)? {
         turn(conn, user_id, id, false)?;
         return Ok(());
     }
     for f in m.made_from.iter().filter(|f| f.turned_off) {
         turn(conn, user_id, f.id, false)?;
     }
-    Ok(())
+    bring_along(conn, user_id, &m, m.book_id)
+}
+
+/// Whether a memory that `m` turned off is on in another book.
+fn used_apart(conn: &Connection, user_id: i64, m: &Memory) -> Result<bool> {
+    for f in m.made_from.iter().filter(|f| f.turned_off) {
+        match entries::memory(conn, user_id, f.id) {
+            Ok(part) if part.enabled && part.book_id != m.book_id => return Ok(true),
+            Ok(_) | Err(StoreError::NotFound(_)) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(false)
 }
 
 /// Whether a memory other than `m` and its direct sources, which it turns

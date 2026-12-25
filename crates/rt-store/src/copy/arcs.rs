@@ -195,8 +195,8 @@ impl Apply<'_> {
     }
 
     /// Whether the sources that are here can give way to the arc: nobody
-    /// changed them here, nothing else here that is on tells of them, and
-    /// the arc covers messages if they do.
+    /// changed them here, nothing else here that is on tells of them, they
+    /// are in the arc's book, and the arc covers messages if they do.
     fn can_replace(&self, below: &Below, sent: &Sent<'_>) -> Result<bool> {
         let but: Vec<i64> = sent
             .added
@@ -207,6 +207,7 @@ impl Apply<'_> {
         // An arc about a chat that is not in the copy covers nothing here.
         // The messages would be in the prompt again, beside it.
         let covers = below.arcs.first().is_some_and(|a| !a.ranges.is_empty());
+        let book = below.arcs.first().map(|a| a.book_id);
         for f in &below.here {
             let Some(here) = entries::anywhere(self.conn, self.user_id, f.id)? else {
                 return Ok(false);
@@ -215,6 +216,8 @@ impl Apply<'_> {
             // off. Either way what it tells of is not in the prompt by it.
             if (!here.enabled && !here.made_from.is_empty())
                 || (!covers && !here.ranges.is_empty())
+                // It moved at the sender since, and they did not here.
+                || Some(here.book_id) != book
                 || !self.untouched(f, sent)?
                 || stood_for(self.conn, self.user_id, f.id, &but)?
                 || self.apart(f.id, &but, sent)?

@@ -254,6 +254,7 @@ export const memory = {
     cancelNew: 'Cancel',
     restored: 'Your unsaved text from before is back.',
     book: 'In book',
+    bookCombined: 'The memories it was made from move with it.',
     delete: 'Delete memory',
     deleted: 'Moved "{name}" to the trash.',
     deletedCombinedOff: 'Moved "{name}" to the trash. It was off, so the memories it was made from stay on or off as they are.',
