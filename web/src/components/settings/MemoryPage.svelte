@@ -6,6 +6,7 @@
   import MemoryBookBox from '../memory/MemoryBookBox.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
+  import { keepNewest } from '../../lib/chat/summary.svelte';
   import type { ChatSummary, FullMemoryBook, MemoryBook } from '../../lib/api/types';
   import { t } from '../../lib/i18n/index.svelte';
   import { library } from '../../lib/library/library.svelte';
@@ -87,6 +88,11 @@
     {t('memory.page.hide')}
   </label>
   <p class="muted">{t('memory.page.hideHint')}</p>
+  <label class="opt">
+    {t('memory.page.keepNewest')}
+    <input type="number" min="1" max="10000" value={keepNewest(app.userSettings['history_keep_newest']?.value)} onchange={(e) => app.setUserSetting('history_keep_newest', e.currentTarget.value === '' ? null : keepNewest(Number(e.currentTarget.value)))} />
+  </label>
+  <p class="muted">{t('memory.page.keepNewestHint')}</p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if !books}
     {#if !error}<p class="muted">{t('common.state.loading')}</p>{/if}
@@ -113,6 +119,7 @@
   h1 { margin: 0; font-size: var(--text-4xl); }
   p { margin: 0; }
   .opt { display: flex; gap: 8px; align-items: center; min-height: 32px; }
+  .opt input[type='number'] { width: 6em; }
   .error { color: var(--danger); }
   ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
   li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }

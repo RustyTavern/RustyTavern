@@ -263,6 +263,48 @@ test('the settings page lists every book, sets hiding and credits MemoryBooks', 
   await expect.poll(async () => (await env.api.get<any>('/api/settings?scope=user')).entries.memory_hide?.value).toBe(false);
 });
 
+test('the newest messages stay in the prompt, as many as the settings say', { tag: '@phone' }, async ({ page }) => {
+  const chat = await openChat(page, 'newest');
+  const all = await messages(chat);
+  await makeMemory((await makeBook(chat, 'Whole')).id, { title: 'All', content: 'ALL OF IT.', ranges: [{ first: all[0].id, last: all.at(-1).id }] });
+  await env.api.post(`/api/chats/${chat}/summary`, { base_rev: 0, content: 'IN SHORT.', last_message_id: all.at(-1).id });
+  const sent = async () => {
+    const { prompt } = await env.api.post<any>(`/api/chats/${chat}/prompt`, { kind: 'new' });
+    expect(prompt).toContain('ALL OF IT.');
+    expect(prompt).toContain('IN SHORT.');
+    return ['alpha', 'bravo', 'charlie', 'delta', 'echo'].filter((w) => prompt.includes(`${w} newest`));
+  };
+  const number = page.getByRole('spinbutton', { name: 'Newest messages to always send to the model' });
+  expect(await sent()).toEqual(['echo']);
+
+  // For every chat.
+  await openSettings(page);
+  await page.getByRole('button', { name: 'Memory books…' }).click();
+  await expect(number).toHaveValue('1');
+  await number.fill('2');
+  await number.blur();
+  await expect.poll(sent).toEqual(['delta', 'echo']);
+
+  // For this chat, where the marks on the messages follow.
+  await page.goto('about:blank');
+  await page.goto(`${env.server.url}/#/chat/${chat}`);
+  const marks = page.locator('article.msg .tag[title="In the summary, so not sent to the model"]');
+  await expect(marks).toHaveCount(all.length - 2);
+  await page.getByRole('button', { name: 'Chat menu' }).click();
+  await page.getByRole('menuitem', { name: 'Summary…' }).click();
+  await page.getByRole('dialog', { name: 'Summary' }).getByText('Settings', { exact: true }).click();
+  await expect(number).toHaveValue('2');
+  await number.fill('4');
+  await number.blur();
+  await expect.poll(sent).toEqual(['bravo', 'charlie', 'delta', 'echo']);
+  await expect(marks).toHaveCount(all.length - 4);
+  // Empty: the number for every chat again.
+  await number.fill('');
+  await number.blur();
+  await expect.poll(sent).toEqual(['delta', 'echo']);
+  await expect(number).toHaveValue('2');
+});
+
 test('the panel fits the screen width with a memory open', { tag: '@phone' }, async ({ page }) => {
   const chat = await openChat(page, 'fit');
   const all = await messages(chat);

@@ -14,6 +14,15 @@ pub fn setting<'a>(req: &'a Value, key: &str) -> Option<&'a Value> {
     req.get("settings").and_then(|s| s.get(key))
 }
 
+/// How many of the newest messages stay in the history even when a summary
+/// or a memory covers them (`history_keep_newest`). At least one, so the
+/// model always sees what it answers.
+pub(super) fn keep_newest(req: &Value) -> usize {
+    setting(req, "history_keep_newest")
+        .and_then(Value::as_u64)
+        .map_or(1, |n| usize::try_from(n).unwrap_or(usize::MAX).max(1))
+}
+
 /// The instruct format for a job (PRM-02): a built-in or custom format by
 /// name, a whole format object, or `auto` (the default), which picks by
 /// the model name and falls back to plain.

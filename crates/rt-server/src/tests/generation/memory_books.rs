@@ -324,7 +324,8 @@ async fn a_memory_follows_its_branch_and_its_character() {
     .await;
     let (prompt, _) = preview(&g).await;
     assert!(prompt.contains("OWN-SCENE") && prompt.contains("HER-SCENE"));
-    assert!(!prompt.contains("alpha-line") && !prompt.contains("bravo-line"));
+    // The newest message always stays (#854).
+    assert!(!prompt.contains("alpha-line") && prompt.contains("bravo-line"));
 
     // A branch from before the last covered message.
     let side = json!({"op_id": "op-mr-side01", "text": "side-line", "parent_id": alpha});
@@ -372,6 +373,8 @@ async fn a_member_gets_no_memory_of_what_they_missed() {
                        "base_rev": rev(chat_view(&g, chat).await)});
     ok(&g, &format!("/api/chats/{chat}/members/update"), knows).await;
     let after = say(&g, "op-mg-say002", "Ann, welcome aboard.").await;
+    // The newest message always stays, so the scene ends before it.
+    say(&g, "op-mg-say003", "Cast off.").await;
 
     let own = book(&g, "op-mg-book01", "Scenes", format!("chat:{chat}")).await;
     let missed = remember(
@@ -517,4 +520,123 @@ async fn a_preset_without_world_info_still_gets_the_memory() {
     assert!(!prompt.contains("MESSAGE ONE"), "{prompt}");
     let at = |s: &str| prompt.find(s).unwrap_or_else(|| panic!("no {s}: {p}"));
     assert!(at("MARKER") < at("THE SCENE") && at("THE SCENE") < at("MESSAGE TWO"));
+}
+
+/// Which of `words` are in the next prompt.
+async fn sent<'a>(g: &Gen, body: Value, words: &[&'a str]) -> Vec<&'a str> {
+    let p = ok(g, &format!("/api/chats/{}/prompt", g.chat), body).await;
+    let prompt = p["prompt"].as_str().unwrap().to_string();
+    let there = |w: &&str| prompt.contains(&format!("{w}-line"));
+    words.iter().copied().filter(there).collect()
+}
+
+/// #854: the model has to see what it answers.
+#[tokio::test]
+async fn the_newest_messages_stay_whatever_covers_them() {
+    let g = setup(&["ok"], 1).await;
+    let words = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"];
+    let mut ids = Vec::new();
+    for (i, w) in words.iter().enumerate() {
+        ids.push(say(&g, &format!("op-kn-say00{i}"), &format!("{w}-line")).await);
+    }
+    // Hidden by the user: does not count, and does not come back.
+    let hide = json!({"op_id": "op-kn-hide01", "base_rev": 1, "hidden": true});
+    ok(&g, &format!("/api/messages/{}/edit", ids[4]), hide).await;
+    let next = || json!({"kind": "new"});
+
+    // A memory over the whole chat.
+    let scenes = book(&g, "op-kn-book01", "Scenes", format!("chat:{}", g.chat)).await;
+    let all = (ids[0], ids[5]);
+    let m = remember(&g, "op-kn-mem001", scenes, "SCENE", all, json!({})).await;
+    assert_eq!(sent(&g, next(), &words).await, ["foxtrot"]);
+    assert!(preview(&g).await.0.contains("SCENE"));
+
+    // A summary over the whole chat as well, then alone.
+    let summary = json!({"op_id": "op-kn-sum001", "base_rev": 0, "content": "SUMMARY",
+                         "last_message_id": ids[5]});
+    ok(&g, &format!("/api/chats/{}/summary", g.chat), summary).await;
+    assert_eq!(sent(&g, next(), &words).await, ["foxtrot"]);
+    set(&g, "op-kn-set001", "history_keep_newest", json!(3)).await;
+    let three = ["charlie", "delta", "foxtrot"];
+    assert_eq!(sent(&g, next(), &words).await, three);
+    let (prompt, _) = preview(&g).await;
+    assert!(prompt.contains("SCENE") && prompt.contains("SUMMARY"));
+    let off = json!({"op_id": "op-kn-upd001", "base_rev": 1, "enabled": false});
+    ok(&g, &format!("/api/memory/entries/{m}/update"), off).await;
+    assert_eq!(sent(&g, next(), &words).await, three);
+    let clear = json!({"op_id": "op-kn-clr001", "base_rev": 1});
+    ok(&g, &format!("/api/chats/{}/summary/clear", g.chat), clear).await;
+    let on = json!({"op_id": "op-kn-upd002", "base_rev": 2, "enabled": true});
+    ok(&g, &format!("/api/memory/entries/{m}/update"), on).await;
+    assert_eq!(sent(&g, next(), &words).await, three);
+}
+
+#[tokio::test]
+async fn the_number_of_newest_messages_to_keep_is_never_below_one() {
+    let g = setup(&["ok"], 1).await;
+    let words = ["alpha", "bravo"];
+    let mut ids = Vec::new();
+    for (i, w) in words.iter().enumerate() {
+        ids.push(say(&g, &format!("op-kz-say00{i}"), &format!("{w}-line")).await);
+    }
+    let summary = json!({"op_id": "op-kz-sum001", "base_rev": 0, "content": "SUMMARY",
+                         "last_message_id": ids[1]});
+    ok(&g, &format!("/api/chats/{}/summary", g.chat), summary).await;
+    let chat = format!("chat:{}", g.chat);
+    for (i, (value, want)) in [
+        (json!(0), &words[1..]),
+        (json!("many"), &words[1..]),
+        // More than the chat has.
+        (json!(5), &words[..]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let change = json!({"scope": chat, "key": "history_keep_newest", "value": value,
+                            "base_rev": i});
+        let body = json!({"op_id": format!("op-kz-set00{i}"), "changes": [change]});
+        ok(&g, "/api/settings", body).await;
+        assert_eq!(sent(&g, json!({"kind": "new"}), &words).await, want);
+    }
+}
+
+#[tokio::test]
+async fn a_swipe_counts_from_the_message_it_answers_and_keeps_its_number() {
+    let g = setup(&["ok"], 1).await;
+    let words = ["alpha", "bravo", "charlie"];
+    let mut ids = Vec::new();
+    for (i, w) in words.iter().enumerate() {
+        ids.push(say(&g, &format!("op-ks-say00{i}"), &format!("{w}-line")).await);
+    }
+    let summary = json!({"op_id": "op-ks-sum001", "base_rev": 0, "content": "SUMMARY",
+                         "last_message_id": ids[2]});
+    ok(&g, &format!("/api/chats/{}/summary", g.chat), summary).await;
+    let (_, j) = g.generate("op-ks-gen001", json!({"kind": "new"})).await;
+    let reply = g.finished(j["id"].as_i64().unwrap()).await["message_id"].clone();
+    let swipe = json!({"kind": "swipe", "target": reply});
+    assert_eq!(sent(&g, swipe.clone(), &words).await, ["charlie"]);
+
+    set(&g, "op-ks-set001", "history_keep_newest", json!(2)).await;
+    let (s, j) = g.generate("op-ks-gen002", swipe).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let id = j["id"].as_i64().unwrap();
+    g.finished(id).await;
+    let last = g.fake.requests().last().unwrap()["prompt"].to_string();
+    assert!(last.contains("bravo-line") && last.contains("charlie-line"));
+    assert!(!last.contains("alpha-line"), "{last}");
+    // The number is part of what was queued, so a later change is for the
+    // next reply.
+    let queued: String =
+        g.h.store
+            .read(move |c| {
+                Ok(
+                    c.query_row("SELECT request FROM generations WHERE id = ?1", [id], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
+            .await
+            .unwrap();
+    let queued: Value = serde_json::from_str(&queued).unwrap();
+    assert_eq!(queued["settings"]["history_keep_newest"], 2);
 }
