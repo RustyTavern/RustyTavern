@@ -437,14 +437,16 @@ class App {
   /** {{time}} and {{date}} in prompts use this device's clock offset; the device used last wins. */
   private syncTimeZone(): void {
     const offset = -new Date().getTimezoneOffset();
-    if (this.userSettings.utc_offset_minutes?.value !== offset) void this.setUserSetting('utc_offset_minutes', offset);
+    if (this.userSettings.utc_offset_minutes?.value !== offset) void this.setUserSetting('utc_offset_minutes', offset, undefined, true);
   }
 
   /**
    * Saves one user setting key with the revision this page saw, or with
    * `base_rev`, the one an editor started from. False when it was not saved.
+   * `quiet` is for saves the page makes by itself: a conflict still loads the
+   * current value, but nobody is told about a change they did not make.
    */
-  async setUserSetting(key: string, value: unknown, base_rev = this.userSettings[key]?.rev ?? 0): Promise<boolean> {
+  async setUserSetting(key: string, value: unknown, base_rev = this.userSettings[key]?.rev ?? 0, quiet = false): Promise<boolean> {
     const body: SetSettings = { op_id: newOpId(), changes: [{ scope: 'user', key, value, base_rev }] };
     try {
       const r = await outbox.send<SetResult>('settings', { path: '/api/settings', body: { ...body }, label: 'Save setting' });
@@ -454,7 +456,7 @@ class App {
       return true;
     } catch (e) {
       if (e instanceof ApiError && e.code === 'conflict') {
-        this.toast(t('shell.settingConflict.otherTab'), 'info');
+        if (!quiet) this.toast(t('shell.settingConflict.otherTab'), 'info');
         await this.loadSettings();
       }
       return false;
