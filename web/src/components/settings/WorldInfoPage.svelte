@@ -58,12 +58,17 @@
   let book = $state<Book | null>(null);
   let entry = $state<Entry | null>(null);
   let filter = $state('');
+  let bookFilter = $state('');
   let dirty = $state(false);
   /** The entry as it was when editing began; `null` for a new one. */
   let entryBase: Entry | null = null;
   /** Saving found the entry changed elsewhere: the user picks a side. */
   let entryConflict = $state(false);
 
+  const shownBooks = $derived.by(() => {
+    const f = bookFilter.trim().toLowerCase();
+    return f ? books.filter((b) => b.name.toLowerCase().includes(f)) : books;
+  });
   const active = $derived(user.get<number[]>('lorebooks', []));
   const entries = $derived.by(() => {
     if (!book) return [] as Entry[];
@@ -449,8 +454,11 @@
   <p class="muted">{t('settings.worldInfo.intro')}</p>
 
   <section data-setting={book ? 'lorebooks' : 'lorebooks lore.priority'}>
+    {#if books.length}
+      <input type="search" class="book-search" aria-label={t('settings.worldInfo.searchBooks')} placeholder={t('settings.worldInfo.searchBooks')} bind:value={bookFilter} />
+    {/if}
     <ul>
-      {#each books as b (b.id)}
+      {#each shownBooks as b (b.id)}
         <li class={{ on: book?.id === b.id }}>
           <label class="check" title={t('settings.worldInfo.useEverywhere')}><input type="checkbox" checked={active.includes(b.id)} onchange={(e) => toggleActive(b.id, e.currentTarget.checked)} /></label>
           <button class="link" onclick={() => open(b.id)}>{b.name}</button>
@@ -461,7 +469,7 @@
         </li>
       {/each}
     </ul>
-    {#if books.length === 0}<p class="muted">{t('settings.worldInfo.noBooks')}</p>{/if}
+    {#if books.length === 0}<p class="muted">{t('settings.worldInfo.noBooks')}</p>{:else if shownBooks.length === 0}<p class="muted">{t('settings.worldInfo.noBookMatch', { query: bookFilter.trim() })}</p>{/if}
     <div class="row">
       <button data-setting="lore.new" onclick={createBook}>{t('settings.worldInfo.newBook')}</button>
       {#if app.stEnabled}<label class="file" data-setting="lore.import">{t('settings.worldInfo.importJson')} <input type="file" accept=".json,application/json" onchange={(e) => importFile(e.currentTarget.files?.[0])} /></label>{/if}
