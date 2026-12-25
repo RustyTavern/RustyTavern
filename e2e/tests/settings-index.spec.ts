@@ -185,16 +185,18 @@ test('Ctrl+click and middle-click open a page in a tab of its own', async ({ pag
 });
 
 test('tabs saved before there was an index still open', { tag: '@phone' }, async ({ page }) => {
-  await page.goto(env.server.url);
   const kinds = {
     generation: 'Reply settings', prompt_format: 'Prompt', summaries: 'Long chats', devices: 'Account and devices',
     admin: 'Server', cleanup: 'Clean up', presets: 'Presets', regex: 'Regex scripts',
   };
   for (const [kind, name] of Object.entries(kinds)) {
-    await page.evaluate((k) => localStorage.setItem('rt.tabs', JSON.stringify({ tabs: [{ kind: k }], active: 0, side: null, focused: 'main' })), kind);
-    await page.reload();
-    await expect(tabs(page)).toHaveText(new RegExp(name));
-    await expect(page.getByRole('heading', { name, level: 1, exact: true })).toBeVisible();
+    // Set before the page starts: a page that is still starting saves its own tabs over them.
+    const old = await page.context().newPage();
+    await old.addInitScript((k) => localStorage.setItem('rt.tabs', JSON.stringify({ tabs: [{ kind: k }], active: 0, side: null, focused: 'main' })), kind);
+    await old.goto(env.server.url);
+    await expect(tabs(old)).toHaveText(new RegExp(name));
+    await expect(old.getByRole('heading', { name, level: 1, exact: true })).toBeVisible();
+    await old.close();
   }
 });
 
