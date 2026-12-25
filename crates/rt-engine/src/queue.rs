@@ -382,11 +382,35 @@ mod tests {
     /// is stored, and a running job is not ended there.
     #[tokio::test]
     async fn a_stopped_job_is_held_until_the_stop_is_stored() {
-        let (_dir, engine, _, id) = just_ran("queued").await;
+        let (_dir, engine, user, id) = just_ran("queued").await;
+        // The store has one writer, so this holds back the write in `let_go`.
+        let (began, started) = tokio::sync::oneshot::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let store = engine.store.clone();
+        let held = tokio::spawn(async move {
+            let wait = move |_: &rt_store::rusqlite::Transaction<'_>| {
+                let _ = began.send(());
+                let _ = released.recv();
+                Ok(())
+            };
+            store.write(Durability::Normal, wait).await
+        });
+        started.await.unwrap();
+
         assert!(engine.queue.cancel(id));
-        assert!(!engine.queue.ended(id, false));
+        let going = let_go(&engine, id);
+        tokio::pin!(going);
+        tokio::select! {
+            biased;
+            () = &mut going => panic!("it did not wait for the write"),
+            () = std::future::ready(()) => {}
+        }
         assert!(engine.queue.busy());
-        assert!(engine.queue.ended(id, true));
+
+        release.send(()).unwrap();
+        going.await;
+        held.await.unwrap().unwrap();
         assert!(!engine.queue.busy());
+        assert_eq!(status(&engine, user, id).await, "cancelled");
     }
 }
