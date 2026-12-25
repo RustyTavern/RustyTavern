@@ -358,22 +358,23 @@ fn on_top(conn: &Connection, user_id: i64, m: &Memory) -> Result<()> {
 
 /// Refuses to take a memory out of the book of the combined one it is part
 /// of. Where that one does not apply, nothing would be found in its place.
+/// One that is on beside a combined memory that is off is free to go.
 pub(super) fn may_leave(conn: &Connection, user_id: i64, m: &Memory) -> Result<()> {
     match part_of_in(conn, user_id, m.id, Some(m.book_id))? {
-        Some(whole) => invalid(format!(
+        Some(whole) if !m.enabled || stood_for(conn, user_id, m.id, &[])? => invalid(format!(
             "\"{}\" is part of \"{}\"; move that one, or undo it first",
             name(m),
             name(&whole)
         )),
-        None => Ok(()),
+        _ => Ok(()),
     }
 }
 
-/// After `m` moved from the book `from`: takes what it was made from along,
+/// After `m` moved from the book `from` or was turned on: takes what it was made from along,
 /// through every tier, so that it can still give way to those and be undone.
 /// Those in the trash go too, to come back beside it. Stays where it is: what
-/// another combined memory in use tells of, and what is on, or in the trash
-/// with its book, somewhere other than `from`.
+/// another combined memory in use tells of, what is on while `m` is off, and
+/// what is on, or in the trash with its book, somewhere other than `from`.
 pub(super) fn bring_along(conn: &Connection, user_id: i64, m: &Memory, from: i64) -> Result<()> {
     if !is_combined(m) {
         return Ok(());
@@ -393,7 +394,7 @@ pub(super) fn bring_along(conn: &Connection, user_id: i64, m: &Memory, from: i64
         {
             continue;
         }
-        if stood_for(conn, user_id, part.id, &tree)? {
+        if (part.enabled && !m.enabled) || stood_for(conn, user_id, part.id, &tree)? {
             continue;
         }
         tree.push(part.id);

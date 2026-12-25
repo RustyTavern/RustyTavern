@@ -431,8 +431,8 @@ pub async fn get_memory(
 pub struct UpdateMemory {
     pub op_id: String,
     pub base_rev: i64,
-    /// Moves it to another book. A combined memory takes those it was made
-    /// from along; one of those cannot move alone.
+    /// Moves it to another book. A combined memory that is on takes those it
+    /// was made from along; one of those cannot move alone.
     pub book_id: Option<i64>,
     pub title: Option<String>,
     /// Sending the text clears `stale`, also when it did not change.

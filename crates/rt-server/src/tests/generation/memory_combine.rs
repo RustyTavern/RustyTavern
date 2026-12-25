@@ -773,22 +773,54 @@ async fn an_arc_comes_back_off_when_a_source_is_used_in_another_book() {
     assert_eq!(has(&g).await, ["One text.", "Two text."]);
     assert_eq!(memory(&g, arc).await["enabled"], false);
 
-    // Moving the arc leaves the one that is used where it is.
+    // It is off, so moving it leaves those that are used where they are.
     let third = new_book(&g, "op-mc-book3", &format!("chat:{}", g.chat)).await;
     move_to(&g, "op-mc-move2", arc, third).await;
     assert_eq!(
         (book_of(&g, one).await, book_of(&g, two).await),
-        (other, third)
+        (other, book)
     );
     assert_eq!(has(&g).await, ["One text.", "Two text."]);
 
-    // One that is off there comes back beside the arc.
-    change(&g, "op-mc-on001", arc, json!({"enabled": true})).await;
-    trash(&g, "op-mc-del02", arc).await;
+    // Turned on by hand, it takes along what is off.
     change(&g, "op-mc-off01", one, json!({"enabled": false})).await;
+    change(&g, "op-mc-on001", arc, json!({"enabled": true})).await;
+    assert_eq!(
+        (book_of(&g, one).await, book_of(&g, two).await),
+        (third, book)
+    );
+    assert_eq!(has(&g).await, ["Two text.", "ARC-1"]);
+
+    // One that is off elsewhere comes back beside the arc.
+    change(&g, "op-mc-off02", two, json!({"enabled": false})).await;
+    trash(&g, "op-mc-del02", arc).await;
+    change(&g, "op-mc-off03", two, json!({"enabled": false})).await;
     untrash(&g, "op-mc-back2", arc).await;
-    assert_eq!(book_of(&g, one).await, third);
+    assert_eq!(book_of(&g, two).await, third);
     assert_eq!(has(&g).await, ["ARC-1"]);
+}
+
+/// An undone arc that came back stands for nothing, so moving it takes
+/// nothing out of the prompt, and its sources can move without it.
+#[tokio::test]
+async fn an_arc_that_is_off_moves_without_the_sources_in_use() {
+    let g = setup(ARC, 1).await;
+    let (_, book, one, two) = two_scenes(&g).await;
+    let arc = arc_of(&g, "one", book, &[one, two], "ARC-1").await;
+    undo(&g, "op-mc-undo1", arc).await;
+    untrash(&g, "op-mc-back1", arc).await;
+    let other = new_book(&g, "op-mc-book2", &format!("chat:{}", g.chat)).await;
+    move_to(&g, "op-mc-move1", one, other).await;
+    move_to(&g, "op-mc-move2", one, book).await;
+    // The book of another chat does not count in this one.
+    let body = json!({"op_id": "op-mc-chat2", "character_id": 1});
+    let elsewhere = ok(&g, "/api/chats", body).await["chat_id"].clone();
+    let away = new_book(&g, "op-mc-book3", &format!("chat:{elsewhere}")).await;
+    move_to(&g, "op-mc-move3", arc, away).await;
+    for m in [one, two] {
+        assert_eq!(book_of(&g, m).await, book);
+    }
+    assert_eq!(has(&g).await, ["One text.", "Two text."]);
 }
 
 /// Two arcs can name the same sources once one came back from the trash.

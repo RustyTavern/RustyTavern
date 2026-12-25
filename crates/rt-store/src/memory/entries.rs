@@ -853,7 +853,7 @@ pub fn update(
     let moved = m.book_id != before.book_id;
     let used = moved || m.enabled != before.enabled;
     let m = save(conn, user_id, &m, &changed)?;
-    if moved {
+    if moved || (m.enabled && !before.enabled) {
         combine::bring_along(conn, user_id, &m, before.book_id)?;
     }
     if retold {

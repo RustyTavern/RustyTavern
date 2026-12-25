@@ -127,7 +127,7 @@ test('a combined memory moves to another book with what it was made from', { tag
   await arc.getByRole('button', { name: 'The gate', exact: true }).click();
 
   await arc.getByRole('button', { name: 'The way in', exact: true }).click();
-  await expect(arc).toContainText('The memories it was made from move with it.');
+  await expect(arc).toContainText('In a character\'s book they are used only for that character\'s replies.');
   await choose(arc.getByRole('combobox', { name: 'In book' }), 'Later');
   await expect.poll(async () => (await books(chat)).map((b) => [b.book.name, b.memories.length])).toEqual([['Scenes', 0], ['Later', 3]]);
   await expect(arc.getByRole('button', { name: 'Made from 2 memories' })).toBeVisible();
@@ -138,6 +138,17 @@ test('a combined memory moves to another book with what it was made from', { tag
   const before = await nextPrompt(chat);
   expect(before).toContain('The gate happened.');
   expect(before).not.toContain('They got past the gate');
+
+  // Beside a combined one that is off, a memory that is on can go its own way.
+  await arc.getByRole('checkbox', { name: 'Use The way in' }).uncheck();
+  await arc.getByRole('button', { name: 'The way in', exact: true }).click();
+  await expect(arc).toContainText('It is off, so the memories it was made from that are on stay where they are.');
+  await arc.getByRole('button', { name: 'The way in', exact: true }).click();
+  await arc.getByRole('button', { name: 'Made from 2 memories' }).click();
+  await arc.getByRole('checkbox', { name: 'Use The gate' }).check();
+  await arc.getByRole('button', { name: 'The gate', exact: true }).click();
+  await choose(arc.getByRole('combobox', { name: 'In book' }), 'Scenes');
+  await expect.poll(async () => (await books(chat)).map((b) => [b.book.name, b.memories.length])).toEqual([['Scenes', 1], ['Later', 2]]);
 });
 
 test('a memory that changed is asked about before saving, and later marks the arc', { tag: '@phone' }, async ({ page }) => {
