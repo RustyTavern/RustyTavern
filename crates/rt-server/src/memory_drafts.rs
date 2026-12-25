@@ -82,7 +82,7 @@ fn view(generation: GenView, s: MemoryJob) -> MemoryDraft {
     };
     let (range, messages, sources) = match s.about {
         About::Scene { range, messages } => (Some(range), messages, Vec::new()),
-        About::Combine { sources } => (None, 0, sources),
+        About::Combine { sources, .. } => (None, 0, sources),
     };
     MemoryDraft {
         generation,
@@ -219,8 +219,9 @@ pub struct UncombineMemory {
     pub base_rev: i64,
 }
 
-/// Undoes combining: the memories it turned off are turned on again, and
-/// the combined one goes to the trash. Answers with those turned on.
+/// Undoes combining: the memories it turned off are turned on again, but
+/// for one that is part of another memory by now, and the combined one goes
+/// to the trash, turned off. Answers with those turned on.
 #[utoipa::path(
     post,
     path = "/api/memory/entries/{id}/uncombine",
@@ -329,14 +330,22 @@ pub async fn save(
         };
         let range = match (s.about, s.book_id) {
             (About::Scene { range, .. }, _) => range,
-            (About::Combine { sources }, book) => {
+            (
+                About::Combine {
+                    sources,
+                    covers,
+                    ranges,
+                },
+                book,
+            ) => {
                 let book = book.ok_or_else(|| {
                     StoreError::Invalid("this draft names no memory book; discard it".into())
                 })?;
                 let ids: Vec<i64> = sources.iter().map(|f| f.id).collect();
                 let now = combine::in_book(tx, book, &ids)?;
                 // With none left there is nothing to go ahead with.
-                if !b.changed_ok && !now.is_empty() && combine::fingerprint(&now) != s.read {
+                let changed = combine::fingerprint(&now) != s.read;
+                if changed && !b.changed_ok && !now.is_empty() {
                     let asked = SavedMemoryDraft {
                         memory: None,
                         changed: true,
@@ -344,7 +353,18 @@ pub async fn save(
                     };
                     return Ok((asked, None));
                 }
-                let memory = combine::create(tx, uid, book, &sources, new)?;
+                let memory = combine::create(
+                    tx,
+                    uid,
+                    book,
+                    &combine::Read {
+                        sources: &sources,
+                        covers: covers.map(|chat| (chat, ranges)),
+                        at: g.created_at,
+                        changed,
+                    },
+                    new,
+                )?;
                 return saved(tx, uid, id, memory);
             }
         };
@@ -437,7 +457,7 @@ pub async fn rewrite(
         let chat_id = old.chat()?;
         let range = match (&s.about, s.book_id) {
             (About::Scene { range, .. }, _) => *range,
-            (About::Combine { sources }, book) => {
+            (About::Combine { sources, .. }, book) => {
                 let book = book.unwrap_or_default();
                 let ids: Vec<i64> = sources.iter().map(|f| f.id).collect();
                 let left: Vec<i64> = combine::in_book(tx, book, &ids)?

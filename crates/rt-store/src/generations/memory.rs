@@ -26,7 +26,12 @@ pub enum About {
         messages: usize,
     },
     /// Memories of the job's book, in order.
-    Combine { sources: Vec<MadeFrom> },
+    Combine {
+        sources: Vec<MadeFrom>,
+        /// The chat and messages they covered together when they were read.
+        covers: Option<i64>,
+        ranges: Vec<Range>,
+    },
 }
 
 /// What a job was asked, kept in its `detail`.

@@ -46,7 +46,7 @@ fn ask(op: &str, book: i64, memories: &[i64]) -> Value {
     json!({"op_id": op, "book_id": book, "memories": memories})
 }
 
-async fn combined(g: &Gen, op: &str, book: i64, memories: &[i64]) -> i64 {
+pub(super) async fn combined(g: &Gen, op: &str, book: i64, memories: &[i64]) -> i64 {
     let job = ok(g, &combine_path(g), ask(op, book, memories)).await;
     g.finished(id(&job)).await;
     id(&job)
@@ -66,7 +66,7 @@ async fn change(g: &Gen, op: &str, id: i64, more: Value) -> Value {
     ok(g, &format!("/api/memory/entries/{id}/update"), body).await
 }
 
-async fn trash(g: &Gen, op: &str, id: i64) {
+pub(super) async fn trash(g: &Gen, op: &str, id: i64) {
     let rev = memory(g, id).await["rev"].clone();
     let body = json!({"op_id": op, "kind": "memory", "id": id, "base_rev": rev});
     ok(g, "/api/trash/delete", body).await;
@@ -314,7 +314,12 @@ async fn a_changed_source_can_be_saved_anyway_but_not_none_at_all() {
     ok(&g, "/api/trash/restore", body).await;
     let anyway = json!({"changed_ok": true});
     let arc = save(&g, "op-mc-save02", draft, anyway).await["memory"].clone();
-    assert_eq!(arc["ranges"], json!([{"first": ids[2], "last": ids[2]}]));
+    // Its text tells of the one that is gone too, so it covers both.
+    assert_eq!(
+        arc["ranges"],
+        json!([{"first": ids[0], "last": ids[0]}, {"first": ids[2], "last": ids[2]}])
+    );
+    assert_eq!(arc["stale"], true, "a source changed since it was read");
     assert_eq!(arc["source"], "manual", "the user's own text");
     assert_eq!(arc["made_from"].as_array().unwrap().len(), 1);
 }
@@ -443,4 +448,148 @@ async fn a_stopped_combine_turns_nothing_off() {
     for m in [one, two] {
         assert_eq!(memory(&g, m).await["enabled"], true);
     }
+}
+
+pub(super) async fn arc_of(g: &Gen, op: &str, book: i64, from: &[i64], text: &str) -> i64 {
+    let draft = combined(g, &format!("op-mc-ask-{op}"), book, from).await;
+    let body = json!({"content": text});
+    id(&save(g, &format!("op-mc-arc-{op}"), draft, body).await["memory"])
+}
+
+pub(super) async fn undo(g: &Gen, op: &str, arc: i64) -> Vec<i64> {
+    let body = json!({"op_id": op, "base_rev": memory(g, arc).await["rev"]});
+    let on = ok(g, &undo_path(arc), body).await;
+    on.as_array().unwrap().iter().map(id).collect()
+}
+
+pub(super) async fn untrash(g: &Gen, op: &str, id: i64) {
+    let body = json!({"op_id": op, "kind": "memory", "id": id});
+    ok(g, "/api/trash/restore", body).await;
+}
+
+/// Which of the texts these tests use are in the next prompt.
+async fn has(g: &Gen) -> Vec<&'static str> {
+    let p = prompt(g).await;
+    let mut all = vec!["One text.", "Two text.", "Fact text.", "ARC-1", "ARC-2"];
+    all.retain(|t| p.contains(t));
+    all
+}
+
+async fn go_to(g: &Gen, op: &str, message: i64) {
+    let body = json!({"op_id": op, "message_id": message, "exact": true});
+    ok(g, &format!("/api/chats/{}/head", g.chat), body).await;
+}
+
+/// Where an arc does not apply, what it was made from is used as if it had
+/// not been combined, through every tier.
+#[tokio::test]
+async fn on_a_branch_without_its_end_an_arc_gives_way_to_its_sources() {
+    let g = setup(ARC, 1).await;
+    let (ids, book, one, two) = two_scenes(&g).await;
+    let fact = id(&scene(&g, book, "Fact", None).await);
+    go_to(&g, "op-mc-go001", ids[1]).await;
+    assert_eq!(has(&g).await, ["One text.", "Fact text."]);
+    go_to(&g, "op-mc-go002", ids[3]).await;
+    let low = arc_of(&g, "low", book, &[one, fact], "ARC-1").await;
+    arc_of(&g, "top", book, &[low, two], "ARC-2").await;
+    assert_eq!(has(&g).await, ["ARC-2"]);
+    go_to(&g, "op-mc-go003", ids[1]).await;
+    assert_eq!(has(&g).await, ["ARC-1"], "the lower one applies here");
+    let p = prompt(&g).await;
+    assert!(!p.contains("I am Rin.") && p.contains("The gate is shut."));
+
+    // Before the first message none covers these any more; the fact stays.
+    let greeting = g.message(ids[0]).await["parent_id"].as_i64().unwrap();
+    go_to(&g, "op-mc-go004", greeting).await;
+    assert_eq!(has(&g).await, ["Fact text."]);
+}
+
+#[tokio::test]
+async fn deleting_the_last_covered_message_brings_the_other_sources_back() {
+    let g = setup(ARC, 1).await;
+    let (ids, book, one, two) = two_scenes(&g).await;
+    let fact = id(&scene(&g, book, "Fact", None).await);
+    arc_of(&g, "one", book, &[one, two, fact], "ARC-1").await;
+    let items: Vec<Value> = [
+        json!({"id": ids[2], "base_rev": g.message(ids[2]).await["rev"]}),
+        json!({"id": ids[3], "base_rev": g.message(ids[3]).await["rev"]}),
+    ]
+    .into();
+    let body = json!({"op_id": "op-mc-del01", "items": items});
+    ok(&g, &format!("/api/chats/{}/messages/delete", g.chat), body).await;
+    g.say("op-mc-later", "Later.").await;
+    assert_eq!(has(&g).await, ["One text.", "Fact text."]);
+}
+
+#[tokio::test]
+async fn a_copy_without_the_arc_uses_its_sources() {
+    let g = setup(ARC, 1).await;
+    let (ids, book, one, two) = two_scenes(&g).await;
+    let fact = id(&scene(&g, book, "Fact", None).await);
+    let low = arc_of(&g, "low", book, &[one, two], "ARC-1").await;
+    arc_of(&g, "top", book, &[low, fact], "ARC-2").await;
+    let mut n = 0;
+    let mut copied = async |upto: i64| -> Vec<(String, bool)> {
+        n += 1;
+        let body = json!({"op_id": format!("op-mc-copy{n}"), "upto": upto});
+        let path = format!("/api/chats/{}/duplicate", g.chat);
+        let copy = ok(&g, &path, body).await["chat_id"].clone();
+        let (_, _, j) = send(&g.h.app, get(&format!("/api/chats/{copy}/memory"), None)).await;
+        let list = j[0]["memories"].as_array().unwrap().iter();
+        list.map(|m| {
+            let text = m["content"].as_str().unwrap().to_string();
+            (text, m["enabled"].as_bool().unwrap())
+        })
+        .collect()
+    };
+    let on = |t: &str| (t.to_string(), true);
+    let off = |t: &str| (t.to_string(), false);
+    assert_eq!(copied(ids[1]).await, [on("One text."), on("Fact text.")]);
+    assert_eq!(
+        copied(ids[3]).await,
+        [
+            off("One text."),
+            off("Two text."),
+            off("ARC-1"),
+            off("Fact text."),
+            on("ARC-2")
+        ]
+    );
+}
+
+/// The trash never puts an arc and what it stands for in the prompt
+/// together, and never leaves both out.
+#[tokio::test]
+async fn an_arc_in_and_out_of_the_trash_is_used_or_its_sources_are() {
+    let g = setup(ARC, 1).await;
+    let (_, book, one, two) = two_scenes(&g).await;
+    let first = arc_of(&g, "one", book, &[one, two], "ARC-1").await;
+    trash(&g, "op-mc-del01", first).await;
+    assert_eq!(has(&g).await, ["One text.", "Two text."], "as with undo");
+    untrash(&g, "op-mc-back1", first).await;
+    assert_eq!(has(&g).await, ["ARC-1"], "and the other way around");
+
+    // Another arc of the same memories stands when the first comes back.
+    trash(&g, "op-mc-del02", first).await;
+    let second = arc_of(&g, "two", book, &[one, two], "ARC-2").await;
+    untrash(&g, "op-mc-back2", first).await;
+    assert_eq!(has(&g).await, ["ARC-2"]);
+    assert_eq!(undo(&g, "op-mc-undo1", first).await, [0; 0]);
+    assert_eq!(has(&g).await, ["ARC-2"]);
+
+    // A source that is in the trash meanwhile comes back turned on.
+    trash(&g, "op-mc-del03", one).await;
+    assert_eq!(undo(&g, "op-mc-undo2", second).await, [two]);
+    untrash(&g, "op-mc-back3", one).await;
+    assert_eq!(has(&g).await, ["One text.", "Two text."]);
+
+    // Part of another one, it cannot go alone.
+    let low = arc_of(&g, "low", book, &[one, two], "ARC-1").await;
+    let fact = id(&scene(&g, book, "Fact", None).await);
+    arc_of(&g, "top", book, &[low, fact], "ARC-2").await;
+    let rev = memory(&g, low).await["rev"].clone();
+    let body = json!({"op_id": "op-mc-del04", "kind": "memory", "id": low, "base_rev": rev});
+    let said = refused(&g, "/api/trash/delete", body).await;
+    assert!(said.contains("undo that one first"), "{said}");
+    assert_eq!(has(&g).await, ["ARC-2"]);
 }

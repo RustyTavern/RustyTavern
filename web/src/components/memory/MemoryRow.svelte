@@ -135,7 +135,7 @@
         {#if onmove && memory.made_from.length}
           <button disabled={busy} title={t('memory.combine.undoHint')} onclick={() => void uncombine(memory, name).then(onreload)}>{t('memory.combine.undo')}</button>
         {/if}
-        <button class="danger" disabled={busy} onclick={() => void trash('memory', memory, t('memory.edit.deleted', { name })).then(onreload)}>{t('memory.edit.delete')}</button>
+        <button class="danger" disabled={busy} onclick={() => void trash('memory', memory, memory.enabled && memory.made_from.some((f) => f.turned_off) ? t('memory.edit.deletedCombined', { name }) : t('memory.edit.deleted', { name })).then(onreload)}>{t('memory.edit.delete')}</button>
       </div>
       {#if showVersions}<MemoryVersions {memory} locked={dirty} />{/if}
     </div>

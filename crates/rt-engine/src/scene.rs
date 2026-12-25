@@ -99,7 +99,7 @@ pub fn queue_combine(
     ask: Combine,
 ) -> rt_store::Result<GenView> {
     books::applies(tx, uid, chat_id, ask.book_id)?;
-    let found = combine::to_read(tx, uid, ask.book_id, &ask.memories)?;
+    let (found, (covers, ranges)) = combine::to_read(tx, uid, ask.book_id, &ask.memories)?;
     let w = Writer::load(
         tx,
         uid,
@@ -130,6 +130,8 @@ pub fn queue_combine(
                         turned_off: false,
                     })
                     .collect(),
+                covers,
+                ranges,
             },
             read: combine::fingerprint(&found),
             book_id: Some(ask.book_id),

@@ -72,22 +72,37 @@ fn left_out(f: &ForPrompt, why: MemoryLeftOutWhy) -> MemoryLeftOut {
 }
 
 impl Loaded {
+    /// Leaves out the memories `keep` says no to. A combined one gives way to
+    /// those it was made from, for which it is asked again.
+    fn sift(&mut self, mut keep: impl FnMut(&ForPrompt) -> bool) {
+        let mut todo: Vec<ForPrompt> = std::mem::take(&mut self.memories);
+        todo.reverse();
+        while let Some(mut f) = todo.pop() {
+            if keep(&f) {
+                self.memories.push(f);
+            } else {
+                todo.extend(std::mem::take(&mut f.instead).into_iter().rev());
+            }
+        }
+    }
+
     /// For a prompt that asks for these very messages: nothing stands in
     /// for them.
     pub(super) fn drop_covering(&mut self) {
-        self.memories.retain(|f| f.covered.is_empty());
+        self.sift(|f| f.covered.is_empty());
     }
 
     /// Leaves out each memory of this chat that `knows` says no to.
     pub(super) fn limit(&mut self, knows: impl Fn(&[i64]) -> bool) {
-        let out = &mut self.left_out;
-        self.memories.retain(|f| {
+        let mut out = Vec::new();
+        self.sift(|f| {
             let ok = f.covered.is_empty() || knows(&f.covered);
             if !ok {
                 out.push(left_out(f, MemoryLeftOutWhy::NotThere));
             }
             ok
         });
+        self.left_out.extend(out);
     }
 
     /// The memories whose messages leave the history once they are in the

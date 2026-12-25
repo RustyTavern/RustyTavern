@@ -223,6 +223,9 @@ pub fn delete(conn: &Connection, user_id: i64, kind: Kind, id: i64, base_rev: i6
         return Ok(rev);
     }
     sync::check_rev(&format!("{} {id}", kind.label()), base_rev, rev, || None)?;
+    if kind == Kind::Memory {
+        crate::memory::combine::before_delete(conn, user_id, id)?;
+    }
     set_deleted(conn, user_id, kind, id, Some(now_secs()))
 }
 
@@ -241,6 +244,7 @@ pub fn restore(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<i
     }
     if kind == Kind::Memory {
         crate::memory::entries::before_restore(conn, id)?;
+        crate::memory::combine::before_restore(conn, user_id, id)?;
     }
     if kind == Kind::LoreEntry {
         // The entry goes back into its book's document and the row goes.

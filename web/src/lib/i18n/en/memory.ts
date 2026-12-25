@@ -171,6 +171,7 @@ export const memory = {
     book: 'In book',
     delete: 'Delete memory',
     deleted: 'Moved "{name}" to the trash.',
+    deletedCombined: 'Moved "{name}" to the trash. The memories it was made from are used again.',
   },
   conflict: {
     about: 'This memory was changed somewhere else. Your text is kept below.',

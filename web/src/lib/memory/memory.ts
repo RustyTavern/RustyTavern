@@ -70,12 +70,17 @@ export function covered(m: Pick<Memory, 'chat_id' | 'ranges'>, chat: number | nu
 
 /** What the memories that are always in the prompt here cost. */
 export function alwaysTokens(memories: readonly Memory[], chat: number | null, messages: Messages | null): number {
+  const applies = (m: Memory) => {
+    const c = covered(m, chat, messages);
+    return c === null || c.kind === 'other' || (c.kind === 'here' && c.onBranch);
+  };
+  // Where a combined memory does not apply, the server uses those it turned off instead.
+  const used = (m: Memory): Memory[] =>
+    applies(m) ? [m] : partsOf({ made_from: m.made_from.filter((f) => f.turned_off) }, memories).filter((x) => !x.enabled).flatMap(used);
   return memories
-    .filter((m) => {
-      if (!m.enabled || m.mode !== 'always') return false;
-      const c = covered(m, chat, messages);
-      return c === null || c.kind === 'other' || (c.kind === 'here' && c.onBranch);
-    })
+    .filter((m) => m.enabled)
+    .flatMap(used)
+    .filter((m) => m.mode === 'always')
     .reduce((sum, m) => sum + estimateTokens(m.content), 0);
 }
 

@@ -6,7 +6,7 @@ import { alwaysTokens, covered, estimateTokens, Messages, moved, nameOf, partsOf
 const node = (id: number, parent_id: number | null, deleted = false) => ({ id, parent_id, deleted }) as TreeNode;
 // 1 - 2 - 3 - 5, with 4 on a branch beside 3.
 const tree = [node(1, null), node(2, 1), node(3, 2), node(4, 2), node(5, 3)];
-const memory = (m: Partial<Memory>) => ({ enabled: true, mode: 'always', chat_id: 9, ranges: [], content: 'abcdefg', ...m }) as Memory;
+const memory = (m: Partial<Memory>) => ({ enabled: true, mode: 'always', chat_id: 9, ranges: [], made_from: [], content: 'abcdefg', ...m }) as Memory;
 
 describe('what a memory covers', () => {
   const at = (ranges: { first: number; last: number }[], messages: Messages | null = new Messages(tree, 5), chat: number | null = 9) =>
@@ -52,6 +52,11 @@ it('counts only the memories that are always in this prompt', () => {
     memory({ chat_id: 7, ranges: [{ first: 90, last: 91 }] }),
   ];
   expect(alwaysTokens(list, 9, messages)).toBe(6);
+  // An arc off this branch gives way to the scenes that are on it.
+  const scene = (id: number, last: number) => memory({ id, enabled: false, ranges: [{ first: last, last }] });
+  const arc = memory({ id: 3, content: 'a'.repeat(70), ranges: [{ first: 1, last: 4 }], made_from: [1, 2].map((id) => ({ id, rev: 1, turned_off: true })) });
+  expect(alwaysTokens([scene(1, 1), scene(2, 4), arc], 9, messages)).toBe(2);
+  expect(alwaysTokens([scene(1, 1), scene(2, 4), arc], 9, new Messages(tree, 4))).toBe(20);
 });
 
 it('lists what a memory was made from inside it, however deep, and loses none', () => {
