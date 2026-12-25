@@ -48,10 +48,9 @@ pub struct BookMemory {
     /// Where an item ended.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ended: Vec<MessageRef>,
-    /// The uids of memories a combined one was made from that are not in the
-    /// copy, by their ids. An earlier copy can have brought them.
+    /// What a combined one was made from that is not in the copy.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub left_out: Vec<(i64, String)>,
+    pub left_out: Vec<arcs::LeftOut>,
     pub updated_at: i64,
     pub now: BookMemoryText,
     pub versions: Vec<BookMemoryVersion>,

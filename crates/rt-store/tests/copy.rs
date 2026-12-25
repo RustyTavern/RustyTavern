@@ -1743,6 +1743,22 @@ fn switch(c: &Connection, user: i64, text: &str, on: bool) {
     memories::update(c, user, m.id, m.rev, &patch).unwrap();
 }
 
+fn edit(c: &Connection, user: i64, text: &str, new: &str) {
+    let m = with_text(c, user, text);
+    let patch = MemoryPatch {
+        content: Some(new.into()),
+        ..MemoryPatch::default()
+    };
+    memories::update(c, user, m.id, m.rev, &patch).unwrap();
+}
+
+/// Moves it to the trash and gives its id.
+fn delete(c: &Connection, user: i64, text: &str) -> i64 {
+    let m = with_text(c, user, text);
+    trash::delete(c, user, Kind::Memory, m.id, m.rev).unwrap();
+    m.id
+}
+
 fn undo(c: &Connection, user: i64, text: &str) {
     let m = with_text(c, user, text);
     memory::combine::undo(c, user, m.id, m.rev).unwrap();
@@ -1804,14 +1820,7 @@ async fn an_arc_does_not_stand_beside_a_scene_that_was_changed_there() {
     let changes: [(&str, Change, &[&str]); 4] = [
         (
             "edited",
-            |c, u| {
-                let m = with_text(c, u, "Scene 1.");
-                let patch = MemoryPatch {
-                    content: Some("Scene 1, my way.".into()),
-                    ..MemoryPatch::default()
-                };
-                memories::update(c, u, m.id, m.rev, &patch).unwrap();
-            },
+            |c, u| edit(c, u, "Scene 1.", "Scene 1, my way."),
             &["Scene 1, my way.", "Scene 2.", "Scene 3."],
         ),
         (
@@ -1834,8 +1843,7 @@ async fn an_arc_does_not_stand_beside_a_scene_that_was_changed_there() {
         (
             "deleted",
             |c, u| {
-                let m = with_text(c, u, "Scene 1.");
-                trash::delete(c, u, Kind::Memory, m.id, m.rev).unwrap();
+                delete(c, u, "Scene 1.");
             },
             &["Scene 2.", "Scene 3."],
         ),
@@ -1983,23 +1991,161 @@ async fn an_arc_made_on_the_other_server_replaces_the_scenes_here() {
 
 #[tokio::test]
 async fn an_arc_replaces_a_scene_that_was_deleted_at_the_sender() {
-    let t = Twice::new().await;
-    let (chat, scenes) = (t.a.chat, t.scenes);
-    t.a.server
-        .w(move |c, u| {
-            combine(c, u, chat, &scenes, "Arc.");
-            let m = with_text(c, u, "Scene 1.");
-            trash::delete(c, u, Kind::Memory, m.id, m.rev)
+    for for_good in [false, true] {
+        let t = Twice::new().await;
+        let (chat, scenes) = (t.a.chat, t.scenes);
+        t.a.server
+            .w(move |c, u| {
+                combine(c, u, chat, &scenes, "Arc.");
+                let id = delete(c, u, "Scene 1.");
+                if for_good {
+                    trash::purge(c, u, Kind::Memory, id)?;
+                }
+                Ok(())
+            })
+            .await;
+        t.again().await;
+        assert_eq!(t.there().await, ["Arc."], "for good: {for_good}");
+        t.b.w(|c, u| {
+            undo(c, u, "Arc.");
+            Ok(())
         })
         .await;
+        assert_eq!(t.there().await, ["Scene 1.", "Scene 2."]);
+    }
+}
+
+/// The person removed what the first arc tells of, so it was held back. One
+/// made from it at the sender would bring that back.
+#[tokio::test]
+async fn an_arc_over_one_that_was_held_back_is_held_back_too() {
+    for deleted in [false, true] {
+        let t = Twice::new().await;
+        t.b.w(move |c, u| {
+            for scene in ["Scene 1.", "Scene 2."] {
+                if deleted {
+                    delete(c, u, scene);
+                } else {
+                    switch(c, u, scene, false);
+                }
+            }
+            Ok(())
+        })
+        .await;
+        let (chat, scenes) = (t.a.chat, t.scenes);
+        t.a.server
+            .w(move |c, u| Ok(combine(c, u, chat, &scenes, "Arc.")))
+            .await;
+        t.again().await;
+        assert!(t.there().await.is_empty());
+        t.a.server
+            .w(move |c, u| {
+                let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+                let third = memory(c, u, book, "Scene 3.", &[]);
+                let arc = with_text(c, u, "Arc.").id;
+                Ok(combine(c, u, chat, &[arc, third], "Arc 2."))
+            })
+            .await;
+        t.again().await;
+        assert_eq!(t.there().await, ["Scene 3."], "deleted: {deleted}");
+    }
+}
+
+/// Scenes about one chat in a character's book, which comes along with
+/// another chat of theirs. The arc has no messages to stand for there.
+#[tokio::test]
+async fn an_arc_without_its_messages_leaves_the_scenes_on() {
+    let t = Twice::new().await;
+    let (chat, mira) = (t.a.chat, t.a.mira);
+    let second =
+        t.a.server
+            .w(move |c, u| {
+                let second = conv::create_chat(c, u, mira, Some("Second"))?.chat_id;
+                let book = memory_books::in_scope(c, u, SettingScope::Character(mira))?[0].id;
+                for n in ["one", "two"] {
+                    let at = say(c, u, chat, n, None);
+                    let range = Range {
+                        first: at,
+                        last: at,
+                    };
+                    memory(c, u, book, &format!("Her {n}."), &[range]);
+                }
+                Ok(second)
+            })
+            .await;
     t.again().await;
-    assert_eq!(t.there().await, ["Arc."]);
-    t.b.w(|c, u| {
-        undo(c, u, "Arc.");
-        Ok(())
-    })
-    .await;
-    assert_eq!(t.there().await, ["Scene 1.", "Scene 2."]);
+    t.a.server
+        .w(move |c, u| {
+            let book = memory_books::in_scope(c, u, SettingScope::Character(mira))?[0].id;
+            let from = ["Her one.", "Her two."].map(|t| with_text(c, u, t));
+            let read = memory::combine::Read {
+                sources: &from.each_ref().map(|m| MadeFrom {
+                    id: m.id,
+                    rev: m.rev,
+                    turned_off: false,
+                }),
+                covers: Some((chat, from.iter().flat_map(|m| m.ranges.clone()).collect())),
+                at: i64::MAX,
+                changed: false,
+            };
+            let new = NewMemory {
+                content: "Her arc.".into(),
+                ..NewMemory::default()
+            };
+            assert_eq!(
+                memory::combine::create(c, u, book, &read, new)?.chat_id,
+                Some(chat)
+            );
+            Ok(())
+        })
+        .await;
+    let pick = Pick {
+        chats: vec![second],
+        ..Pick::default()
+    };
+    let sent = t.a.server.send(pick).await;
+    t.b.receive(sent).await.unwrap();
+    for _ in 0..2 {
+        t.b.w(|c, u| {
+            assert!(!with_text(c, u, "Her arc.").enabled);
+            for scene in ["Her one.", "Her two."] {
+                let m = with_text(c, u, scene);
+                assert_eq!((m.enabled, m.ranges.len()), (true, 1), "{scene}");
+            }
+            Ok(())
+        })
+        .await;
+        t.again().await;
+    }
+}
+
+/// Only the other server changed the scene, before combining it.
+#[tokio::test]
+async fn a_scene_edited_on_the_other_server_still_gives_way_here() {
+    for edited_here in [false, true] {
+        let t = Twice::new().await;
+        let there = t.there;
+        if edited_here {
+            t.a.server
+                .w(|c, u| {
+                    edit(c, u, "Scene 1.", "Scene 1, my way.");
+                    Ok(())
+                })
+                .await;
+        }
+        t.b.w(move |c, u| {
+            edit(c, u, "Scene 1.", "Scene 1, fixed.");
+            let ids = ["Scene 1, fixed.", "Scene 2."].map(|t| with_text(c, u, t).id);
+            Ok(combine(c, u, there, &ids, "Arc."))
+        })
+        .await;
+        t.back().await;
+        if edited_here {
+            assert_eq!(t.here().await, ["Scene 1, my way.", "Scene 2."]);
+        } else {
+            assert_eq!(t.here().await, ["Arc."]);
+        }
+    }
 }
 
 /// The other server still has the arc that was undone, and it is on.

@@ -6,7 +6,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 
 use super::apply::{Apply, damaged};
 use super::memory_books::{BookMemory, MemoryBook};
@@ -15,8 +16,20 @@ use crate::error::{Result, StoreError};
 use crate::memory::combine::stood_for;
 use crate::memory::entries::{self, MadeFrom, Memory, MemoryKind};
 
+/// A memory an arc was made from that is not in the copy. An earlier copy can
+/// have brought it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftOut {
+    pub id: i64,
+    /// None once it was deleted for good, or when it was never copied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<String>,
+    /// On at the sender, beside the arc.
+    #[serde(default)]
+    pub on: bool,
+}
+
 /// Names the sources that do not come along, such as those in the trash.
-/// One that is on beside its arc is not named: it is not off here either.
 pub(super) fn leave_out(conn: &Connection, user_id: i64, books: &mut [MemoryBook]) -> Result<()> {
     let sent: HashSet<i64> = books
         .iter()
@@ -25,14 +38,16 @@ pub(super) fn leave_out(conn: &Connection, user_id: i64, books: &mut [MemoryBook
     let memories = books.iter_mut().flat_map(|b| &mut b.memories);
     for m in memories.filter(|m| m.kind == MemoryKind::Memory) {
         for f in m.now.made_from.iter().filter(|f| !sent.contains(&f.id)) {
-            match entries::memory(conn, user_id, f.id) {
-                Ok(source) if source.enabled => continue,
-                Ok(_) | Err(StoreError::NotFound(_)) => {}
+            let on = match entries::memory(conn, user_id, f.id) {
+                Ok(source) => source.enabled,
+                Err(StoreError::NotFound(_)) => false,
                 Err(e) => return Err(e),
-            }
-            if let Some(origin) = super::origin(conn, MEMORY, f.id)? {
-                m.left_out.push((f.id, origin.0));
-            }
+            };
+            m.left_out.push(LeftOut {
+                id: f.id,
+                uid: super::origin(conn, MEMORY, f.id)?.map(|o| o.0),
+                on,
+            });
         }
     }
     Ok(())
@@ -43,13 +58,8 @@ struct Sent<'a> {
     all: HashMap<i64, &'a BookMemory>,
     /// Those that were not here before.
     added: HashSet<i64>,
-}
-
-impl Sent<'_> {
-    /// Whether the sender has it on.
-    fn on(&self, id: i64) -> bool {
-        self.all.get(&id).is_some_and(|m| m.enabled)
-    }
+    /// Those that are on at the sender.
+    on: HashSet<i64>,
 }
 
 /// What an arc was made from.
@@ -61,16 +71,30 @@ struct Below {
 }
 
 impl Apply<'_> {
-    /// Finds the sources that are here but not in the copy.
+    /// Finds the sources that are here but not in the copy. One that is gone
+    /// for good there has no uid any more, but its id is not given out again.
     pub(super) fn left_out<'m>(
         &mut self,
         added: impl Iterator<Item = &'m BookMemory>,
     ) -> Result<()> {
-        for (id, uid) in added.flat_map(|m| &m.left_out) {
-            if self.known(MEMORY, Some(*id)).is_none()
-                && let Some(here) = self.find(MEMORY, uid)?
-            {
-                self.ids.insert((MEMORY, *id), here);
+        for l in added.flat_map(|m| &m.left_out) {
+            if self.known(MEMORY, Some(l.id)).is_some() {
+                continue;
+            }
+            let here = match &l.uid {
+                Some(uid) => self.find(MEMORY, uid)?,
+                None => self
+                    .conn
+                    .prepare_cached(
+                        "SELECT local_id FROM copied_records
+                         WHERE user_id = ?1 AND kind = 'memory' AND from_server = ?2
+                           AND from_id = ?3",
+                    )?
+                    .query_row(params![self.user_id, self.from_server, l.id], |r| r.get(0))
+                    .optional()?,
+            };
+            if let Some(here) = here {
+                self.ids.insert((MEMORY, l.id), here);
             }
         }
         Ok(())
@@ -81,7 +105,12 @@ impl Apply<'_> {
     /// as they are, and the arc is off instead.
     pub(super) fn arcs(&mut self, r: &Records, added: &[(i64, &BookMemory)]) -> Result<()> {
         let all = r.memory_books.iter().flat_map(|b| &b.memories);
+        let on = all.clone().flat_map(|m| {
+            let left_out = m.left_out.iter().filter(|l| l.on).map(|l| l.id);
+            left_out.chain(m.enabled.then_some(m.meta.id))
+        });
         let sent = Sent {
+            on: on.filter_map(|id| self.known(MEMORY, Some(id))).collect(),
             all: all
                 .filter_map(|m| Some((self.known(MEMORY, Some(m.meta.id))?, m)))
                 .collect(),
@@ -166,7 +195,8 @@ impl Apply<'_> {
     }
 
     /// Whether the sources that are here can give way to the arc: nobody
-    /// changed them here, and nothing else here that is on tells of them.
+    /// changed them here, nothing else here that is on tells of them, and
+    /// the arc covers messages if they do.
     fn can_replace(&self, below: &Below, sent: &Sent<'_>) -> Result<bool> {
         let but: Vec<i64> = sent
             .added
@@ -174,8 +204,18 @@ impl Apply<'_> {
             .copied()
             .chain(below.here.iter().map(|f| f.id))
             .collect();
+        // An arc about a chat that is not in the copy covers nothing here.
+        // The messages would be in the prompt again, beside it.
+        let covers = below.arcs.first().is_some_and(|a| !a.ranges.is_empty());
         for f in &below.here {
-            if !self.untouched(f, sent)?
+            let Some(here) = entries::anywhere(self.conn, self.user_id, f.id)? else {
+                return Ok(false);
+            };
+            // An arc that is off here was held back, or a person turned it
+            // off. Either way what it tells of is not in the prompt by it.
+            if (!here.enabled && !here.made_from.is_empty())
+                || (!covers && !here.ranges.is_empty())
+                || !self.untouched(f, sent)?
                 || stood_for(self.conn, self.user_id, f.id, &but)?
                 || self.apart(f.id, &but, sent)?
             {
@@ -206,9 +246,12 @@ impl Apply<'_> {
         let Some(there) = sent.all.get(&f.id) else {
             return Ok(false);
         };
-        // Both can have gone the same number of revisions.
+        // Both can have gone the same number of revisions, so what it said
+        // there at the revision it has here must be what it says here.
+        let then = there.versions.iter().filter(|v| v.rev <= here.rev);
+        let then = then.max_by_key(|v| v.rev).map_or(&there.now, |v| &v.text);
         let same = (&here.title, &here.content, &here.keywords)
-            == (&there.now.title, &there.now.content, &there.now.keywords)
+            == (&then.title, &then.content, &then.keywords)
             && (here.mode, here.order, here.place, here.depth, here.role)
                 == (
                     there.mode,
@@ -217,7 +260,12 @@ impl Apply<'_> {
                     there.depth,
                     there.role,
                 );
-        Ok(same && (here.rev < f.rev || (here.rev == f.rev && here.enabled == f.turned_off)))
+        let switched = if here.rev == f.rev {
+            here.enabled != f.turned_off
+        } else {
+            f.turned_off && !here.enabled
+        };
+        Ok(same && here.rev <= f.rev && !switched)
     }
 
     /// Whether something that the source `id` itself was made from is on
@@ -231,7 +279,7 @@ impl Apply<'_> {
             };
             for f in m.made_from.iter().filter(|f| seen.insert(f.id)) {
                 match entries::memory(self.conn, self.user_id, f.id) {
-                    Ok(part) if part.enabled && !sent.on(f.id) => return Ok(true),
+                    Ok(part) if part.enabled && !sent.on.contains(&f.id) => return Ok(true),
                     Ok(_) | Err(StoreError::NotFound(_)) => todo.push(f.id),
                     Err(e) => return Err(e),
                 }
@@ -246,7 +294,7 @@ impl Apply<'_> {
         let mut turned_off = HashSet::new();
         for f in &below.here {
             let here = entries::memory(self.conn, self.user_id, f.id)?;
-            if !here.enabled || sent.on(f.id) {
+            if !here.enabled || sent.on.contains(&f.id) {
                 continue;
             }
             let now = entries::switch(self.conn, self.user_id, &here, false)?;

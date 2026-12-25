@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use apply::{apply, damaged, has_new};
+pub use arcs::LeftOut;
 pub use gather::{Plan, assign_uids, gather, plan};
 pub use memory_books::{BookMemory, BookMemoryText, BookMemoryVersion, MemoryBook};
 
