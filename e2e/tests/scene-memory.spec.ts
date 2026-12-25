@@ -10,7 +10,7 @@ import { type Env, seededServer } from '../lib/fixtures.ts';
 import { choose } from '../lib/select.ts';
 import { cleanScratch } from '../lib/server.ts';
 import { type FakeModel, startFakeModel } from '../fake-model.mjs';
-import { openSettings } from '../lib/settings.ts';
+import { openFold, openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -193,8 +193,8 @@ test('messages that do not fit are refused, and the settings shape what is asked
   const title = 'limits';
   const chat = await newChat(title);
   await page.goto(env.server.url);
-  await openSettings(page, 'Memory books');
-  await page.getByText('Memories written by the model').click();
+  await openSettings(page, 'Long chats');
+  await openFold(page, 'More memory settings');
   const prompt = page.getByRole('textbox', { name: 'Memory prompt' });
   await prompt.fill('Write it as a sea shanty.');
   await prompt.blur();

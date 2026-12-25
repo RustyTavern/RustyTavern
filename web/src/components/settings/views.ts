@@ -15,7 +15,7 @@ const LOAD: Record<PageId, () => Promise<{ default: Component<any> }>> = {
   tools: () => import('./ToolsPage.svelte'),
   personas: () => import('./PersonasPage.svelte'),
   world_info: () => import('./WorldInfoPage.svelte'),
-  long_chats: () => import('./SummariesPage.svelte'),
+  long_chats: () => import('./LongChatsPage.svelte'),
   memory: () => import('./MemoryPage.svelte'),
   regex: () => import('./RegexPage.svelte'),
   appearance: () => import('./AppearancePage.svelte'),

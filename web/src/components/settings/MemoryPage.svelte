@@ -1,18 +1,16 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Every memory book the user has (MEM-01), and what holds for all chats. A
-     book's memories load when it is opened. -->
+<!-- Every memory book the user has (MEM-01). A book's memories load
+     when it is opened. -->
 <script lang="ts">
   import { onMount } from 'svelte';
-  import KeepNewest from '../memory/KeepNewest.svelte';
   import MemoryBookBox from '../memory/MemoryBookBox.svelte';
-  import SceneSettings from '../memory/SceneSettings.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
-  import { keepNewest } from '../../lib/chat/summary.svelte';
   import type { ChatSummary, FullMemoryBook, MemoryBook } from '../../lib/api/types';
-  import { t } from '../../lib/i18n/index.svelte';
+  import { around, t } from '../../lib/i18n/index.svelte';
   import { library } from '../../lib/library/library.svelte';
   import { onMemoryChange } from '../../lib/memory/ops';
+  import { opens } from '../../lib/settings/opens';
 
   let books = $state.raw<MemoryBook[] | null>(null);
   let opened = $state.raw<Record<number, FullMemoryBook>>({});
@@ -20,6 +18,7 @@
   let groups = $state.raw(new Map<number, string>());
   let error = $state('');
 
+  const [before, after] = $derived(around('memory.page.settings', 'page', { page: '' }));
   const names = $derived((books ?? []).map((b) => ({ id: b.id, name: b.name })));
 
   let asked = 0;
@@ -91,17 +90,7 @@
 <div class="memory">
   <h1>{t('settings.index.page.memory')}</h1>
   <p class="muted">{t('memory.page.about')}</p>
-  <label class="opt" data-setting="memory_hide">
-    <input type="checkbox" checked={app.userSettings['memory_hide']?.value !== false} onchange={(e) => app.setUserSetting('memory_hide', e.currentTarget.checked)} />
-    {t('memory.page.hide')}
-  </label>
-  <p class="muted">{t('memory.page.hideHint')}</p>
-  <label class="opt" data-setting="history_keep_newest">
-    {t('memory.page.keepNewest')}
-    <KeepNewest value={keepNewest(app.userSettings['history_keep_newest']?.value)} label={t('memory.page.keepNewest')} onsave={(v) => app.setUserSetting('history_keep_newest', v)} />
-  </label>
-  <p class="muted">{t('memory.page.keepNewestHint')}</p>
-  <SceneSettings />
+  <p class="muted">{before}<button class="link" {...opens('long_chats')}>{t('settings.index.page.longChats')}</button>{after}</p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if !books}
     {#if !error}<p class="muted">{t('common.state.loading')}</p>{/if}
@@ -127,7 +116,7 @@
   .memory { padding: 16px; max-width: 760px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding-bottom: calc(16px + var(--kb)); }
   h1 { margin: 0; font-size: var(--text-4xl); }
   p { margin: 0; }
-  .opt { display: flex; gap: 8px; align-items: center; min-height: 32px; }
+  .link { display: inline; min-height: 0; background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; }
   .error { color: var(--danger); }
   ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
   li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }

@@ -16,11 +16,12 @@
     value: string;
     onchange: (value: string) => void;
     label?: string;
+    describedby?: string;
     disabled?: boolean;
     class?: string;
     testid?: string;
   }
-  let { options, value, onchange, label, disabled = false, class: cls = '', testid }: Props = $props();
+  let { options, value, onchange, label, describedby, disabled = false, class: cls = '', testid }: Props = $props();
 
   const listId = `select-${Math.random().toString(36).slice(2)}`;
   let open = $state(false);
@@ -128,6 +129,7 @@
   aria-expanded={open}
   aria-controls={listId}
   aria-label={label}
+  aria-describedby={describedby}
   data-testid={testid}
   {disabled}
   onclick={() => (open ? close() : show())}

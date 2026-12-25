@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Summary settings for all chats (#875): set on the Summaries page, followed
+// Summary settings for all chats (#875): set on the Long chats page, followed
 // by every chat, overridden in one chat's Summary panel and cleared again.
 // Runs on desktop and phone.
 
@@ -8,7 +8,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
 import { type FakeModel, startFakeModel } from '../fake-model.mjs';
-import { openSettings } from '../lib/settings.ts';
+import { openFold, openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -67,6 +67,7 @@ async function openPage(page: Page) {
 
 test('a prompt for all chats is used, one chat overrides it, and clearing brings it back', { tag: '@phone' }, async ({ page }) => {
   await openPage(page);
+  await openFold(page, 'More summary settings');
   const all = page.getByRole('textbox', { name: 'Summary prompt' });
   await all.fill('Write it for all chats.');
   await all.blur();
@@ -83,7 +84,7 @@ test('a prompt for all chats is used, one chat overrides it, and clearing brings
   await box.fill('Write it for this chat.');
   await box.blur();
   await expect(back).toBeVisible();
-  await panel(page).getByRole('button', { name: 'Summarize' }).click();
+  await panel(page).getByRole('button', { name: 'Summarize', exact: true }).click();
   await expect(panel(page).getByRole('textbox', { name: 'Draft summary' })).toBeVisible();
   expect(model.requests.at(-1).prompt).toContain('Write it for this chat.');
   await panel(page).getByRole('button', { name: 'Discard' }).click();
@@ -93,7 +94,7 @@ test('a prompt for all chats is used, one chat overrides it, and clearing brings
   await expect(box).toBeFocused();
   await expect(back).toHaveCount(0);
   expect((await entries(`chat:${id}`)).summary_prompt).toBeUndefined();
-  await panel(page).getByRole('button', { name: 'Summarize' }).click();
+  await panel(page).getByRole('button', { name: 'Summarize', exact: true }).click();
   await expect(panel(page).getByRole('textbox', { name: 'Draft summary' })).toBeVisible();
   expect(model.requests.at(-1).prompt).toContain('Write it for all chats.');
 });
@@ -109,7 +110,7 @@ test('an open chat follows a new number for all chats until it has its own', { t
   await expect(marked(page)).toHaveCount(all.length - 3);
 
   await openPanel(page);
-  const newest = panel(page).getByRole('spinbutton', { name: 'Newest messages to always send to the model' });
+  const newest = panel(page).getByRole('spinbutton', { name: 'Always send the newest' });
   await expect(newest).toHaveValue('3');
   await newest.fill('2');
   await newest.blur();
@@ -117,7 +118,7 @@ test('an open chat follows a new number for all chats until it has its own', { t
   await env.api.setUserSetting('history_keep_newest', 4);
   await expect(panel(page).getByText('Set for this chat only.')).toHaveCount(1);
   await expect(newest).toHaveValue('2');
-  await panel(page).getByRole('button', { name: /^Use the setting for all chats: Newest messages to always/ }).click();
+  await panel(page).getByRole('button', { name: /^Use the setting for all chats: Always send the newest/ }).click();
   await expect(newest).toHaveValue('4');
   await panel(page).getByRole('button', { name: 'Close summary' }).click();
   await expect(marked(page)).toHaveCount(all.length - 4);
@@ -125,18 +126,18 @@ test('an open chat follows a new number for all chats until it has its own', { t
 
 test('a chat can turn off what is on for all chats', { tag: '@phone' }, async ({ page }) => {
   await openPage(page);
-  const every = page.getByRole('spinbutton', { name: 'Update after this many new messages' });
+  const every = page.getByRole('spinbutton', { name: 'Update the summary after' });
   await every.fill('50');
   await every.blur();
-  await page.getByRole('checkbox', { name: 'Save updates without review' }).check();
+  await page.getByRole('switch', { name: 'Save updates without review' }).check();
   await expect.poll(async () => (await entries('user')).summary_auto_save?.value).toBe(true);
   expect((await entries('user')).summary_auto_every?.value).toBe(50);
 
   const id = await newChat('off');
   await openChat(page, id, 'off');
   await openPanel(page);
-  const own = panel(page).getByRole('spinbutton', { name: 'Update after this many new messages' });
-  const save = panel(page).getByRole('checkbox', { name: 'Save updates without review' });
+  const own = panel(page).getByRole('spinbutton', { name: 'Update the summary after' });
+  const save = panel(page).getByRole('switch', { name: 'Save updates without review' });
   await expect(own).toHaveValue('50');
   await expect(save).toBeChecked();
   await own.fill('0');
@@ -145,10 +146,6 @@ test('a chat can turn off what is on for all chats', { tag: '@phone' }, async ({
   await expect.poll(async () => (await entries(`chat:${id}`)).summary_auto_save?.value).toBe(false);
   expect((await entries(`chat:${id}`)).summary_auto_every?.value).toBe(0);
   await expect(save).not.toBeChecked();
-  await expect(own).toHaveValue('0');
-});
-
-test('the page fits the screen width', { tag: '@phone' }, async ({ page }) => {
-  await openPage(page);
-  expect(await page.locator('.summaries').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(own).toHaveValue('');
+  await expect(own).toHaveAttribute('placeholder', 'Off');
 });

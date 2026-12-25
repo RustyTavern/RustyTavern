@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
-import { CHAT_CONNECTION, inUse, toStore } from './summarySettings';
+import { CHAT_CONNECTION, inUse } from './summarySettings';
 
 const entries = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).map(([k, value]) => [k, { value, rev: 1 }]));
 
@@ -36,22 +36,5 @@ describe('the summary settings in use', () => {
 
   it('a value of the wrong type is the built-in one', () => {
     expect(inUse(entries({ summary_auto_every: 'often', summary_max_tokens: 0, summary_depth: -1 }), {})).toEqual(inUse({}, {}));
-  });
-});
-
-describe('what is stored', () => {
-  it('for all chats, nothing for the built-in value', () => {
-    expect(toStore('summary_hide', true, false)).toBe(null);
-    expect(toStore('summary_max_tokens', 600, false)).toBe(null);
-    expect(toStore('summary_connection', null, false)).toBe(null);
-    expect(toStore('summary_connection', 5, false)).toBe(5);
-    expect(toStore('summary_hide', false, false)).toBe(false);
-  });
-
-  it('for a chat, always what was picked', () => {
-    expect(toStore('summary_hide', true, true)).toBe(true);
-    expect(toStore('summary_auto_every', 0, true)).toBe(0);
-    expect(toStore('summary_prompt', '', true)).toBe('');
-    expect(toStore('summary_connection', null, true)).toBe(CHAT_CONNECTION);
   });
 });

@@ -103,7 +103,7 @@ test('a word from a help text finds a setting inside a closed section', async ({
   await openSettings(page);
   await findBox(page).fill('combine prompt');
   await findBox(page).press('Enter');
-  await expect(settingsPage(page, 'Memory books')).toBeVisible();
+  await expect(settingsPage(page, 'Long chats')).toBeVisible();
   await onScreen(marked(page).getByRole('textbox', { name: 'Combine prompt' }));
 });
 

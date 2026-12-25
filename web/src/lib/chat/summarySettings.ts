@@ -36,43 +36,53 @@ export interface SummarySettings {
   summary_auto_save: boolean;
 }
 
-export type SummaryKey = keyof SummarySettings;
+/** Reads settings by key: the chat's own value, else the one for all chats, else the fallback. */
+export function reader(own: Entries, all: Entries) {
+  const value = (key: string): unknown => (own[key] ?? all[key])?.value;
+  return {
+    value,
+    flag: (key: string, fallback: boolean): boolean => {
+      const v = value(key);
+      return typeof v === 'boolean' ? v : fallback;
+    },
+    count: (key: string, fallback: number): number => {
+      const v = value(key);
+      return typeof v === 'number' && v >= 0 ? Math.floor(v) : fallback;
+    },
+    text: (key: string): string => {
+      const v = value(key);
+      return typeof v === 'string' ? v : '';
+    },
+    connection: (key: string): number | null => {
+      const v = value(key);
+      return typeof v === 'number' ? v : null;
+    },
+  };
+}
 
 export function inUse(own: Entries, all: Entries): SummarySettings {
-  const value = (key: SummaryKey): unknown => (own[key] ?? all[key])?.value;
-  const count = (key: SummaryKey, fallback: number): number => {
-    const v = value(key);
-    return typeof v === 'number' && v >= 0 ? Math.floor(v) : fallback;
-  };
-  const text = (key: SummaryKey): string => {
-    const v = value(key);
-    return typeof v === 'string' ? v : '';
-  };
-  const connection = value('summary_connection');
+  const { value, flag, count, text, connection } = reader(own, all);
   return {
-    summary_hide: value('summary_hide') !== false,
+    summary_hide: flag('summary_hide', true),
     summary_keep_recent: count('summary_keep_recent', 0),
     summary_position: value('summary_position') === 'depth' ? 'depth' : 'before_history',
     summary_depth: count('summary_depth', 4),
     summary_template: text('summary_template'),
     summary_prompt: text('summary_prompt'),
     summary_max_tokens: count('summary_max_tokens', 0) || DEFAULT_MAX_TOKENS,
-    summary_connection: typeof connection === 'number' ? connection : null,
+    summary_connection: connection('summary_connection'),
     summary_auto_every: count('summary_auto_every', 0),
     summary_auto_idle: count('summary_auto_idle', 0),
-    summary_auto_when_off: value('summary_auto_when_off') === true,
-    summary_auto_save: value('summary_auto_save') === true,
+    summary_auto_when_off: flag('summary_auto_when_off', false),
+    summary_auto_save: flag('summary_auto_save', false),
   };
 }
 
-const BUILT_IN = inUse({}, {});
-
 /**
- * What to store when the user picks `value`. For all chats the built-in
- * value is no entry at all. A chat stores what was picked even when it is
- * the same as for all chats, so it stays when that one changes.
+ * The setting `history_keep_newest`: how many of the newest messages the
+ * model gets even when a summary or memory covers them. At least one, as on
+ * the server (rt-engine prompt::keep_newest).
  */
-export function toStore<K extends SummaryKey>(key: K, value: SummarySettings[K], forChat: boolean): unknown {
-  if (!forChat) return value === BUILT_IN[key] ? null : value;
-  return key === 'summary_connection' && value === null ? CHAT_CONNECTION : value;
+export function keepNewest(value: unknown): number {
+  return typeof value === 'number' && value >= 1 ? Math.floor(value) : 1;
 }

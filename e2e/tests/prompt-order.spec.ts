@@ -9,7 +9,7 @@ import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { choose } from '../lib/select.ts';
 import { cleanScratch } from '../lib/server.ts';
-import { openSettings } from '../lib/settings.ts';
+import { openFold, openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -161,7 +161,8 @@ test('switching the summary off asks about automatic summaries', { tag: '@phone'
   await expect.poll(async () => (await stored()).summary_auto_when_off?.value).toBe(false);
 
   await openSettings(page, 'Long chats');
-  await page.getByRole('checkbox', { name: 'Keep writing summaries while Summary is switched off' }).check();
+  await openFold(page, 'More summary settings');
+  await page.getByRole('switch', { name: 'Keep writing summaries while Summary is switched off' }).check();
   await expect.poll(async () => (await stored()).summary_auto_when_off?.value).toBe(true);
 });
 

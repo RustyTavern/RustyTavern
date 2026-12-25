@@ -11,7 +11,7 @@ import { type Env, seededServer } from '../lib/fixtures.ts';
 import { choose } from '../lib/select.ts';
 import { cleanScratch } from '../lib/server.ts';
 import { type FakeModel, startFakeModel } from '../fake-model.mjs';
-import { indexRow, openSettings as openSettingsPage } from '../lib/settings.ts';
+import { indexRow, openSettings as openSettingsPage, settingsPage } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -250,7 +250,7 @@ test('lists what the last prompt had no room for', { tag: '@phone' }, async ({ p
   await expect(panel(page).getByTestId('memory-left-out')).toContainText('Long (Scenes): no room in the World Info budget');
 });
 
-test('the settings page lists every book, sets hiding and credits MemoryBooks', { tag: '@phone' }, async ({ page }) => {
+test('the settings page lists every book, leads to Long chats and credits MemoryBooks', { tag: '@phone' }, async ({ page }) => {
   const chat = await openChat(page, 'page');
   await makeMemory((await makeBook(chat, 'Paged')).id, { title: 'Kept', content: 'Kept.' });
   await openSettings(page);
@@ -260,7 +260,9 @@ test('the settings page lists every book, sets hiding and credits MemoryBooks', 
   await expect(line).toContainText('1 memory');
   await line.click();
   await expect(page.getByRole('button', { name: 'Kept', exact: true })).toBeVisible();
-  await page.getByRole('checkbox', { name: 'Hide covered messages from the model' }).uncheck();
+  await settingsPage(page, 'Memory books').getByRole('button', { name: 'Long chats' }).click();
+  await expect(settingsPage(page, 'Long chats')).toBeVisible();
+  await page.getByRole('switch', { name: 'Leave out messages a memory covers' }).uncheck();
   await expect.poll(async () => (await env.api.get<any>('/api/settings?scope=user')).entries.memory_hide?.value).toBe(false);
 });
 
@@ -277,12 +279,12 @@ test('the newest messages stay in the prompt, as many as the settings say', { ta
     expect(prompt).toContain('IN SHORT.');
     return ['alpha', 'bravo', 'charlie', 'delta', 'echo'].filter((w) => prompt.includes(`${w} newest`));
   };
-  const number = page.getByRole('spinbutton', { name: 'Newest messages to always send to the model' });
+  const number = page.getByRole('spinbutton', { name: 'Always send the newest' });
   expect(await sent()).toEqual(['echo']);
 
   // For every chat.
   await openSettings(page);
-  await indexRow(page, 'Memory books').click();
+  await indexRow(page, 'Long chats').click();
   await expect(number).toHaveValue('1');
   // A value that can't be used gives way to the number in use.
   for (const typed of ['0', '-4', '']) {
@@ -308,7 +310,7 @@ test('the newest messages stay in the prompt, as many as the settings say', { ta
   await expect.poll(sent).toEqual(['bravo', 'charlie', 'delta', 'echo']);
   await expect(marks).toHaveCount(all.length - 4);
   // Memories follow it too, so it stays when the summary hides nothing.
-  await page.getByRole('checkbox', { name: 'Hide covered messages from the model' }).uncheck();
+  await page.getByRole('switch', { name: 'Leave out messages the summary covers' }).uncheck();
   await expect(number).toHaveValue('4');
   await expect.poll(sent).toEqual(['bravo', 'charlie', 'delta', 'echo']);
   // Empty: the number for every chat again.

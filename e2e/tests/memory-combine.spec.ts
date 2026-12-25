@@ -9,7 +9,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
 import { type FakeModel, startFakeModel } from '../fake-model.mjs';
-import { openSettings } from '../lib/settings.ts';
+import { openFold, openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -136,8 +136,8 @@ test('a memory that changed is asked about before saving, and later marks the ar
 
 test('the prompt for combining is a setting', async ({ page }) => {
   await page.goto(env.server.url);
-  await openSettings(page, 'Memory books');
-  await page.getByText('Memories written by the model').click();
+  await openSettings(page, 'Long chats');
+  await openFold(page, 'More memory settings');
   const box = page.getByRole('textbox', { name: 'Combine prompt' });
   await box.fill('In one line, please.');
   await box.blur();
