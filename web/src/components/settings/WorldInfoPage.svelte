@@ -35,6 +35,8 @@
     rev: number;
     priority: number;
     data: { entries: Record<string, Entry> };
+    /** Entries that can be turned into memories (#96). */
+    memory_entries?: number;
   }
 
   const PLACES = [
@@ -386,6 +388,20 @@
     });
   }
 
+  /** Turns the entries MemoryBooks wrote into a memory book. */
+  async function makeMemories() {
+    const count = book?.memory_entries ?? 0;
+    if (!book || !count || bulkBusy) return;
+    if (!(await askConfirm(t(dirty ? 'settings.worldInfo.memories.confirmUnsaved' : 'settings.worldInfo.memories.confirm', { count })))) return;
+    if (!book) return;
+    const done = await bulk<{ memories: number; notes: string[] }>(`/api/lorebooks/${book.id}/make-memories`, { base_rev: book.rev });
+    if (!done) return;
+    entry = null;
+    entryConflict = false;
+    dirty = false;
+    app.toast([t('settings.worldInfo.memories.made', { count: done.memories }), ...done.notes].join(' '), 'info');
+  }
+
   async function restoreEntries(trash_ids: number[]) {
     if (await bulk('/api/lorebooks/entries/restore', { trash_ids })) app.toast(t('settings.worldInfo.restored'));
   }
@@ -454,6 +470,9 @@
       <div class="row">
         <h2>{book.name}</h2>
         <button onclick={renameBook}>{t('settings.worldInfo.rename')}</button>
+        {#if app.stEnabled && book.memory_entries}
+          <button onclick={makeMemories} disabled={bulkBusy}>{t('settings.worldInfo.memories.make')}</button>
+        {/if}
         <label class="priority" title={t('settings.worldInfo.priorityHelp')}>
           {t('settings.worldInfo.priority')}
           <input type="number" step="1" value={book.priority} onchange={(e) => setPriority(e.currentTarget.value)} />

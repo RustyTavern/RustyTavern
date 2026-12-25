@@ -680,6 +680,18 @@ export const settings = {
     restored: 'Restored.',
     selectEntry: 'Select {name}',
     selectAll: 'Select all shown',
+    memories: {
+      make: 'Turn into a memory book…',
+      confirm: {
+        one: 'Move {count} entry written by MemoryBooks into a memory book? It goes where this lorebook is attached. The entry moves to the trash, and the others stay here.',
+        other: 'Move {count} entries written by MemoryBooks into a memory book? It goes where this lorebook is attached. The entries move to the trash, and the others stay here.',
+      },
+      confirmUnsaved: {
+        one: 'Move {count} entry written by MemoryBooks into a memory book, and discard your unsaved entry? The memory book goes where this lorebook is attached.',
+        other: 'Move {count} entries written by MemoryBooks into a memory book, and discard your unsaved entry? The memory book goes where this lorebook is attached.',
+      },
+      made: { one: 'Made {count} memory.', other: 'Made {count} memories.' },
+    },
     bulk: {
       toolbar: 'Selected entries',
       count: { one: '{count} selected', other: '{count} selected' },
