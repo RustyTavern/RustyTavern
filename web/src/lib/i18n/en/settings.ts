@@ -131,11 +131,12 @@ export const settings = {
     },
     writing: {
       title: 'Writing replies',
-      about: 'Samplers, reply length and presets; how prompts are laid out; World Info and memory books; who you are in chats; what the model may do.',
+      about: 'Samplers, reply length and presets; how prompts are laid out; World Info, memory books and summaries; who you are in chats; what the model may do.',
       generation: 'Generation and presets…',
       promptFormat: 'Prompt format and variables…',
       worldInfo: 'World Info…',
       memory: 'Memory books…',
+      summaries: 'Summaries…',
       personas: 'Personas…',
       regex: 'Regex scripts…',
       tools: 'Tools…',

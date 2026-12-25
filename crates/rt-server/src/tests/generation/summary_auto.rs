@@ -595,3 +595,36 @@ async fn summarize_leaves_the_newest_out_unless_one_is_picked() {
         "only the greeting: {done} {third}"
     );
 }
+
+/// #875: the rules for all chats reach a chat with none of its own, and a
+/// chat can turn them off.
+#[tokio::test]
+async fn a_rule_for_all_chats_holds_unless_the_chat_turns_it_off() {
+    let g = setup(&["Sum."], 1).await;
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/settings",
+            json!({"op_id": "op-sa-all-1", "changes": [{"scope": "user", "key": "summary_auto_every", "value": 3, "base_rev": 0}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    set_chat_setting(&g, "op-sa-all-2", "summary_auto_every", json!(0)).await;
+    for i in 0..4 {
+        g.say(&format!("op-sa-all-say-{i}"), "hello").await;
+    }
+    let engine = crate::engine::of(&g.h.state);
+    assert_eq!(rt_engine::summary::auto_once(&engine).await, 0);
+
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/settings",
+            json!({"op_id": "op-sa-all-3", "changes": [{"scope": format!("chat:{}", g.chat), "key": "summary_auto_every", "value": null, "base_rev": 1}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(rt_engine::summary::auto_once(&engine).await, 1);
+}
