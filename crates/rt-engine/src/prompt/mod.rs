@@ -19,6 +19,7 @@ mod memory;
 mod note;
 mod options;
 mod persona;
+mod preset_prompts;
 mod preset_tools;
 mod reply;
 mod revise;
@@ -33,6 +34,7 @@ pub use job::{Job, SummaryRange};
 pub use memory::{MemoryLeftOut, MemoryLeftOutWhy};
 pub use options::format_from;
 pub use options::{DEFAULT_CONTEXT, setting};
+pub use preset_prompts::PRESET_PROMPTS;
 pub(crate) use preset_tools::from_preset;
 pub use preset_tools::{FirstCall, PRESET_TOOLS};
 pub(crate) use text::{asked, prepare_alone};
@@ -191,6 +193,8 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         &mut input,
     );
     summary::add(summary, &mut history.shown, &cx, &mut input);
+    // Needs what the parts before it filled in, and may take the history out.
+    preset_prompts::add(&cx, &mut history.shown, &mut input);
     // Whoever reads the prompt adds its own text.
     if part.is_none() {
         st::add(st, &history.shown, &mut input);

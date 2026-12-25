@@ -72,6 +72,23 @@ pub enum Reply {
     Text,
 }
 
+/// One place in a prompt whose order the caller gives ([`Input::order`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Piece {
+    /// Always kept. Left out when its macros leave nothing.
+    Text {
+        source: String,
+        role: Role,
+        text: String,
+    },
+    LoreBefore,
+    LoreAfter,
+    Members,
+    Examples,
+    /// The history, with what always stands right before it.
+    History,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Input {
     pub format: Format,
@@ -118,6 +135,10 @@ pub struct Input {
     pub context_length: usize,
     pub max_tokens: usize,
     pub macros: MacroEnv,
+    /// The order of the prompt's parts, for a preset that has its own. It
+    /// takes the place of the system prompt, the card and the post-history
+    /// instructions. Empty for the built-in order.
+    pub order: Vec<Piece>,
     /// Also build the prompt as messages, for chat-completion backends.
     /// Use [`Format::chat`] with it.
     pub chat: bool,
@@ -391,7 +412,9 @@ fn story_from(template: &str, input: &Input) -> String {
         .to_string()
 }
 
-fn replace_ci(text: &str, pat: &str, with: &str) -> String {
+/// `text` with every `pat` replaced. `pat` is in lower case and matches
+/// either case.
+pub fn replace_ci(text: &str, pat: &str, with: &str) -> String {
     let lower = text.to_ascii_lowercase();
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
@@ -455,18 +478,11 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
     let m = |t: &str| macros::expand(t, &mut ctx.borrow_mut());
     let budget = input.context_length.saturating_sub(input.max_tokens);
 
-    // Fixed head: system prompt and story. Always kept.
-    let mut head: Vec<Segment> = Vec::new();
-    let system = [m(&input.system_prompt), m(&story(input))]
-        .into_iter()
-        .filter(|s| !s.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let lore = |list: &[(String, String)], head: &mut Vec<Segment>| {
+    let lore = |list: &[(String, String)], out: &mut Vec<Segment>| {
         for (source, text) in list {
             if !text.trim().is_empty() {
                 let text = f.wrap(Role::System, "", &m(text), false);
-                head.push(seg(
+                out.push(seg(
                     &format!("world info: {source}"),
                     Role::System,
                     text,
@@ -475,31 +491,65 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
             }
         }
     };
-    lore(&input.lore_before, &mut head);
-    if !system.is_empty() {
-        let text = f.wrap(Role::System, "", &system, false);
-        head.push(seg("system prompt and card", Role::System, text, count));
+    let members = |out: &mut Vec<Segment>| {
+        for (name, text) in &input.members {
+            if !text.trim().is_empty() {
+                let text = format!("{name}: {}", m(text).trim());
+                out.push(seg(
+                    &format!("member card: {name}"),
+                    Role::System,
+                    f.wrap(Role::System, "", &text, false),
+                    count,
+                ));
+            }
+        }
+    };
+
+    // Fixed head, always kept: the system prompt and story, or what the
+    // given order has before the history.
+    let mut head: Vec<Segment> = Vec::new();
+    // What the given order has after the history, kept as well.
+    let mut after: Vec<Segment> = Vec::new();
+    // Where the examples go: after the history or before it, and behind how
+    // many segments there.
+    let mut examples_at = None;
+    if input.order.is_empty() {
+        lore(&input.lore_before, &mut head);
+        let system = [m(&input.system_prompt), m(&story(input))]
+            .into_iter()
+            .filter(|s| !s.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        if !system.is_empty() {
+            let text = f.wrap(Role::System, "", &system, false);
+            head.push(seg("system prompt and card", Role::System, text, count));
+        }
+        members(&mut head);
+        lore(&input.lore_after, &mut head);
     }
-    for (name, text) in &input.members {
-        if !text.trim().is_empty() {
-            let text = f.wrap(
-                Role::System,
-                "",
-                &format!("{name}: {}", m(text).trim()),
-                false,
-            );
-            head.push(seg(
-                &format!("member card: {name}"),
-                Role::System,
-                text,
-                count,
-            ));
+    let mut past_history = false;
+    for piece in &input.order {
+        let out = if past_history { &mut after } else { &mut head };
+        match piece {
+            Piece::Text { source, role, text } => {
+                let text = m(text);
+                if !text.trim().is_empty() {
+                    out.push(seg(source, *role, f.wrap(*role, "", &text, false), count));
+                }
+            }
+            Piece::LoreBefore => lore(&input.lore_before, out),
+            Piece::LoreAfter => lore(&input.lore_after, out),
+            Piece::Members => members(out),
+            Piece::Examples => examples_at = Some((past_history, out.len())),
+            Piece::History => past_history = true,
         }
     }
-    lore(&input.lore_after, &mut head);
     if !input.tools.trim().is_empty() {
         let text = f.wrap(Role::System, "", &input.tools, false);
         head.push(seg(TOOLS_SOURCE, Role::System, text, count));
+    }
+    if input.order.is_empty() {
+        examples_at = Some((false, head.len()));
     }
 
     // The tail after the history: what the model continues from.
@@ -509,8 +559,8 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
         Reply::Continue { role, name, text } => f.resume(*role, name, &m(text)),
         Reply::Text => f.open(Role::Character, ""),
     };
-    let mut tail = Vec::new();
-    if !input.post_history.trim().is_empty() {
+    let mut tail = after;
+    if input.order.is_empty() && !input.post_history.trim().is_empty() {
         let text = f.wrap(Role::System, "", &m(&input.post_history), false);
         tail.push(seg("post-history instructions", Role::System, text, count));
     }
@@ -552,8 +602,14 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
         })
         .collect();
 
+    // Without text when its macros leave nothing.
     let injection = |i: &Injection| {
-        let text = f.wrap(i.role, "", &m(&i.text), false);
+        let mut text = m(&i.text);
+        if !text.trim().is_empty() {
+            text = f.wrap(i.role, "", &text, false);
+        } else {
+            text.clear();
+        }
         seg(&i.source, i.role, text, count)
     };
     // Those always kept, by index. Their room is taken before the history
@@ -594,6 +650,7 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
                     (s, tokens)
                 }
             })
+            .filter(|(s, _)| !s.text.is_empty())
             .collect()
     };
     let mut pending: Vec<(Segment, usize)> = injected_at(0);
@@ -636,7 +693,11 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
 
     // Example dialogue fills what room is left, whole blocks only.
     let mut examples = Vec::new();
-    for block in example_blocks(&input.examples) {
+    let blocks = match examples_at {
+        Some(_) => example_blocks(&input.examples),
+        None => Vec::new(),
+    };
+    for block in blocks {
         let text = f.wrap(Role::System, "", &m(&block), false);
         let s = seg("example dialogue", Role::System, text, count);
         if s.tokens > room {
@@ -645,10 +706,13 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
         room -= s.tokens;
         examples.push(s);
     }
+    if let Some((past_history, at)) = examples_at {
+        let part = if past_history { &mut tail } else { &mut head };
+        part.splice(at..at, examples);
+    }
 
     let segments: Vec<Segment> = head
         .into_iter()
-        .chain(examples)
         .chain(before)
         .chain(kept)
         .chain(tail)
@@ -744,6 +808,98 @@ mod tests {
             macros: MacroEnv::default(),
             ..Input::default()
         }
+    }
+
+    fn piece(name: &str, role: Role, text: &str) -> Piece {
+        Piece::Text {
+            source: format!("preset: {name}"),
+            role,
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn a_given_order_is_followed() {
+        let mut i = input(2);
+        i.examples = "<START>\nSera: Hm.".into();
+        i.post_history = "Not from the preset.".into();
+        i.lore_before = vec![("a".into(), "Lore A.".into())];
+        i.lore_after = vec![("b".into(), "Lore B.".into())];
+        i.members = vec![("Bo".into(), "A smith.".into())];
+        i.before_history = vec![("summary".into(), "So far.".into())];
+        i.tools = "Call tools.".into();
+        i.instruction = "Be kind.".into();
+        i.order = vec![
+            piece("Main", Role::System, "Main {{char}}.{{setvar::x::7}}"),
+            Piece::LoreAfter,
+            Piece::Members,
+            Piece::LoreBefore,
+            piece("Empty", Role::User, "{{setvar::y::1}} "),
+            Piece::History,
+            piece("Style", Role::User, "Style {{getvar::x}}."),
+            Piece::Examples,
+            piece("Start", Role::Character, "Sure."),
+        ];
+        let b = build(&i, &estimate_tokens);
+        let sources: Vec<&str> = b.segments.iter().map(|s| s.source.as_str()).collect();
+        assert_eq!(
+            sources,
+            [
+                "preset: Main",
+                "world info: b",
+                "member card: Bo",
+                "world info: a",
+                "tools",
+                "summary",
+                "message 1",
+                "message 2",
+                "preset: Style",
+                "example dialogue",
+                "preset: Start",
+                "instruction for this reply",
+                "reply start"
+            ]
+        );
+        assert!(
+            b.prompt
+                .contains("<|im_start|>system\nMain Sera.<|im_end|>")
+        );
+        assert!(b.prompt.contains("<|im_start|>user\nStyle 7.<|im_end|>"));
+        assert!(!b.prompt.contains("guardian") && !b.prompt.contains("Not from"));
+
+        i.chat = true;
+        i.format = Format::chat(false);
+        let m = build(&i, &estimate_tokens).messages;
+        let roles: Vec<Role> = m.iter().map(|m| m.role).collect();
+        use Role::{Character, System, User};
+        assert_eq!(roles, [System, Character, User, System, Character, System]);
+        assert_eq!(m[2].content, "line 1\n\nStyle 7.");
+    }
+
+    #[test]
+    fn a_given_order_is_kept_and_the_oldest_history_makes_room() {
+        let mut i = input(200);
+        i.context_length = 700;
+        i.order = vec![
+            piece("Main", Role::System, "Main."),
+            Piece::History,
+            piece("Long", Role::System, &"word ".repeat(150)),
+        ];
+        i.examples = "<START>\nSera: Hm.".into();
+        i.injections.push(Injection {
+            source: "preset: Deep".into(),
+            text: "{{setvar::x::1}}".into(),
+            depth: 1,
+            role: Role::System,
+            keep: true,
+        });
+        let b = build(&i, &estimate_tokens);
+        assert!(b.dropped > 0 && b.tokens <= 700 - 256, "{}", b.tokens);
+        assert!(b.prompt.contains("Main.") && b.prompt.contains("word word"));
+        assert!(b.prompt.contains("line 199"));
+        let has = |s: &str| b.segments.iter().any(|x| x.source == s);
+        assert!(!has("example dialogue"), "the order has no place for it");
+        assert!(!has("preset: Deep"), "its macros leave nothing");
     }
 
     #[test]
@@ -1067,6 +1223,7 @@ mod story_tests {
             chat: false,
             tools: String::new(),
             rounds: vec![],
+            order: Vec::new(),
         };
         let built = build(&input, &estimate_tokens);
         assert!(
@@ -1121,6 +1278,7 @@ mod macro_tests {
             chat: false,
             tools: String::new(),
             rounds: vec![],
+            order: Vec::new(),
         };
         let built = build(&input, &estimate_tokens);
         assert!(

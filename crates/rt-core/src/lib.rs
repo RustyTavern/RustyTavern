@@ -16,6 +16,7 @@ pub mod names;
 pub mod net;
 pub mod png;
 pub mod preset;
+pub mod preset_prompts;
 pub mod preset_tools;
 pub mod retention;
 pub mod settings;

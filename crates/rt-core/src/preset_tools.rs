@@ -8,12 +8,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::preset;
+
 /// Where an entry keeps its tool.
 pub const FIELD: &str = "rustytavern_tool";
 /// The most entries of one preset that are used.
 pub const MAX_ENTRIES: usize = 32;
-/// The character id SillyTavern keeps the order for every character under.
-const EVERY_CHARACTER: i64 = 100_001;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -97,33 +97,11 @@ pub fn read(entry: &Value) -> Option<Result<ToolEntry, String>> {
 /// The tool entries of a preset's document that are switched on, in order.
 /// One that cannot be read is left out.
 pub fn active(doc: &Value) -> Vec<ToolEntry> {
-    let Some(prompts) = doc.get("prompts").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    let id = |v: &Value| {
-        v.get("identifier")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-    };
-    let lists = doc.get("prompt_order").and_then(Value::as_array);
-    let order = lists
-        .and_then(|l| {
-            l.iter()
-                .find(|o| o.get("character_id").and_then(Value::as_i64) == Some(EVERY_CHARACTER))
-                .or_else(|| l.first())
-        })
-        .and_then(|o| o.get("order"))
-        .and_then(Value::as_array);
-    let on: Vec<String> = match order {
-        Some(list) => list
-            .iter()
-            .filter(|o| o.get("enabled") != Some(&Value::Bool(false)))
-            .filter_map(id)
-            .collect(),
-        None => prompts.iter().filter_map(id).collect(),
-    };
-    on.iter()
-        .filter_map(|i| prompts.iter().find(|p| id(p).as_ref() == Some(i)))
+    let prompts = preset::prompts_by_id(doc);
+    preset::prompt_order(doc)
+        .into_iter()
+        .filter(|(_, on)| *on)
+        .filter_map(|(id, _)| prompts.get(id))
         .filter_map(|p| read(p)?.ok())
         .take(MAX_ENTRIES)
         .collect()
