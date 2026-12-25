@@ -19,8 +19,9 @@ pub fn setting<'a>(req: &'a Value, key: &str) -> Option<&'a Value> {
 /// model always sees what it answers.
 pub(super) fn keep_newest(req: &Value) -> usize {
     setting(req, "history_keep_newest")
-        .and_then(Value::as_u64)
-        .map_or(1, |n| usize::try_from(n).unwrap_or(usize::MAX).max(1))
+        .and_then(Value::as_f64)
+        // Rounded down, as the page does.
+        .map_or(1, |n| n.max(1.0) as usize)
 }
 
 /// The instruct format for a job (PRM-02): a built-in or custom format by

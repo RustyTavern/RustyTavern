@@ -264,6 +264,8 @@ test('the settings page lists every book, sets hiding and credits MemoryBooks', 
 });
 
 test('the newest messages stay in the prompt, as many as the settings say', { tag: '@phone' }, async ({ page }) => {
+  // The test before this one turned it off.
+  await env.api.setUserSetting('memory_hide', true);
   const chat = await openChat(page, 'newest');
   const all = await messages(chat);
   await makeMemory((await makeBook(chat, 'Whole')).id, { title: 'All', content: 'ALL OF IT.', ranges: [{ first: all[0].id, last: all.at(-1).id }] });
@@ -281,6 +283,12 @@ test('the newest messages stay in the prompt, as many as the settings say', { ta
   await openSettings(page);
   await page.getByRole('button', { name: 'Memory books…' }).click();
   await expect(number).toHaveValue('1');
+  // A value that can't be used gives way to the number in use.
+  for (const typed of ['0', '-4', '']) {
+    await number.fill(typed);
+    await number.blur();
+    await expect(number).toHaveValue('1');
+  }
   await number.fill('2');
   await number.blur();
   await expect.poll(sent).toEqual(['delta', 'echo']);
@@ -298,6 +306,10 @@ test('the newest messages stay in the prompt, as many as the settings say', { ta
   await number.blur();
   await expect.poll(sent).toEqual(['bravo', 'charlie', 'delta', 'echo']);
   await expect(marks).toHaveCount(all.length - 4);
+  // Memories follow it too, so it stays when the summary hides nothing.
+  await page.getByRole('checkbox', { name: 'Hide covered messages from the model' }).uncheck();
+  await expect(number).toHaveValue('4');
+  await expect.poll(sent).toEqual(['bravo', 'charlie', 'delta', 'echo']);
   // Empty: the number for every chat again.
   await number.fill('');
   await number.blur();

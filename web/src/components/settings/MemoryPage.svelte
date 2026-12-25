@@ -3,6 +3,7 @@
      book's memories load when it is opened. -->
 <script lang="ts">
   import { onMount } from 'svelte';
+  import KeepNewest from '../memory/KeepNewest.svelte';
   import MemoryBookBox from '../memory/MemoryBookBox.svelte';
   import SceneSettings from '../memory/SceneSettings.svelte';
   import { app, errText } from '../../lib/app.svelte';
@@ -91,7 +92,7 @@
   <p class="muted">{t('memory.page.hideHint')}</p>
   <label class="opt">
     {t('memory.page.keepNewest')}
-    <input type="number" min="1" max="10000" value={keepNewest(app.userSettings['history_keep_newest']?.value)} onchange={(e) => app.setUserSetting('history_keep_newest', e.currentTarget.value === '' ? null : keepNewest(Number(e.currentTarget.value)))} />
+    <KeepNewest value={keepNewest(app.userSettings['history_keep_newest']?.value)} label={t('memory.page.keepNewest')} onsave={(v) => app.setUserSetting('history_keep_newest', v)} />
   </label>
   <p class="muted">{t('memory.page.keepNewestHint')}</p>
   <SceneSettings />
@@ -121,7 +122,6 @@
   h1 { margin: 0; font-size: var(--text-4xl); }
   p { margin: 0; }
   .opt { display: flex; gap: 8px; align-items: center; min-height: 32px; }
-  .opt input[type='number'] { width: 6em; }
   .error { color: var(--danger); }
   ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
   li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }

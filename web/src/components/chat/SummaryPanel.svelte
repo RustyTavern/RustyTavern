@@ -5,13 +5,13 @@
      the tab loses nothing. -->
 <script lang="ts">
   import { untrack } from 'svelte';
+  import KeepNewest from '../memory/KeepNewest.svelte';
   import Select from '../ui/Select.svelte';
   import { modal } from '../../lib/ui/modal.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
   import type { Connection, StoredSummary } from '../../lib/api/types';
   import type { ChatState } from '../../lib/chat/chat.svelte';
-  import { keepNewest } from '../../lib/chat/summary.svelte';
   import { fmt, t } from '../../lib/i18n/index.svelte';
 
   let { chat }: { chat: ChatState } = $props();
@@ -238,13 +238,12 @@
         <span>{t('summary.hide')}</span>
       </label>
       <p class="muted small">{t('summary.hideHint')}</p>
-      {#if hide}
-        <label class="field">
-          <span>{t('summary.keepNewest')}</span>
-          <input type="number" min="1" max="10000" value={sum.keepNewest} onchange={(e) => setting('history_keep_newest', e.currentTarget.value === '' ? null : keepNewest(Number(e.currentTarget.value)))} />
-        </label>
-        <p class="muted small">{t('summary.keepNewestHint')}</p>
-      {/if}
+      <!-- Also with hiding off: memories follow the number too. -->
+      <label class="field">
+        <span>{t('summary.keepNewest')}</span>
+        <KeepNewest value={sum.keepNewest} label={t('summary.keepNewest')} onsave={(v) => setting('history_keep_newest', v)} />
+      </label>
+      <p class="muted small">{t('summary.keepNewestHint')}</p>
       <label class="field">
         <span>{t('summary.keepRecent')}</span>
         <input type="number" min="0" max="10000" value={sum.keepRecent} onchange={(e) => setting('summary_keep_recent', Math.max(0, Math.floor(Number(e.currentTarget.value) || 0)) || null)} />

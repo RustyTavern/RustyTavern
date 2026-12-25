@@ -572,6 +572,82 @@ async fn the_newest_messages_stay_whatever_covers_them() {
 }
 
 #[tokio::test]
+async fn five_newest_messages_stay_and_the_context_limit_still_wins() {
+    let g = setup(&["ok"], 1).await;
+    let chat = g.chat;
+    let words = ["one", "two", "three", "four", "five", "six", "seven"];
+    let mut ids = Vec::new();
+    for (i, w) in words.iter().enumerate() {
+        let text = format!("{w}-line {}", "word ".repeat(150));
+        ids.push(say(&g, &format!("op-kf-say00{i}"), &text).await);
+    }
+    set(&g, "op-kf-set001", "history_keep_newest", json!(5)).await;
+    let next = || json!({"kind": "new"});
+    // A memory alone, with a summary, then the summary alone.
+    let scenes = book(&g, "op-kf-book01", "Scenes", format!("chat:{chat}")).await;
+    let all = (ids[0], ids[6]);
+    let m = remember(&g, "op-kf-mem001", scenes, "SCENE", all, json!({})).await;
+    assert_eq!(sent(&g, next(), &words).await, words[2..]);
+    let summary = json!({"op_id": "op-kf-sum001", "base_rev": 0, "content": "SUMMARY",
+                         "last_message_id": ids[6]});
+    ok(&g, &format!("/api/chats/{chat}/summary"), summary).await;
+    assert_eq!(sent(&g, next(), &words).await, words[2..]);
+    let off = json!({"op_id": "op-kf-upd001", "base_rev": 1, "enabled": false});
+    ok(&g, &format!("/api/memory/entries/{m}/update"), off).await;
+    assert_eq!(sent(&g, next(), &words).await, words[2..]);
+
+    // No room for five: the oldest of them go first.
+    let on = json!({"op_id": "op-kf-upd002", "base_rev": 2, "enabled": true});
+    ok(&g, &format!("/api/memory/entries/{m}/update"), on).await;
+    set(&g, "op-kf-set002", "max_tokens", json!(100)).await;
+    set(&g, "op-kf-set003", "context_length", json!(900)).await;
+    let kept = sent(&g, next(), &words).await;
+    assert!((1..5).contains(&kept.len()), "{kept:?}");
+    assert_eq!(kept, words[words.len() - kept.len()..]);
+    let (prompt, _) = preview(&g).await;
+    assert!(prompt.contains("SCENE") && prompt.contains("SUMMARY"));
+}
+
+/// GRP-07: the number never brings back what a member does not know.
+#[tokio::test]
+async fn a_member_gets_no_kept_message_from_before_they_joined() {
+    let g = setup(&["Aye."], 1).await;
+    let chat = g.chat;
+    let words = ["early", "missed", "joined", "latest"];
+    let early = say(&g, "op-kg-say001", "early-line").await;
+    let missed = say(&g, "op-kg-say002", "missed-line").await;
+    let ann = named_character(&g.h.store, g.me, "Ann", "A sailor.").await;
+    let rev = |v: Value| v["rev"].clone();
+    let add = json!({"op_id": "op-kg-add001", "character_id": ann,
+                     "base_rev": rev(chat_view(&g, chat).await)});
+    ok(&g, &format!("/api/chats/{chat}/members"), add).await;
+    let knows = json!({"op_id": "op-kg-know01", "character_id": ann, "history": "summary",
+                       "base_rev": rev(chat_view(&g, chat).await)});
+    ok(&g, &format!("/api/chats/{chat}/members/update"), knows).await;
+    say(&g, "op-kg-say003", "joined-line").await;
+    let latest = say(&g, "op-kg-say004", "latest-line").await;
+    let summary = json!({"op_id": "op-kg-sum001", "base_rev": 0, "content": "SUMMARY",
+                         "last_message_id": latest});
+    ok(&g, &format!("/api/chats/{chat}/summary"), summary).await;
+    let scenes = book(&g, "op-kg-book01", "Scenes", format!("chat:{chat}")).await;
+    remember(
+        &g,
+        "op-kg-mem001",
+        scenes,
+        "SCENE",
+        (early, missed),
+        json!({}),
+    )
+    .await;
+
+    set(&g, "op-kg-set001", "history_keep_newest", json!(5)).await;
+    let hers = json!({"kind": "new", "target": ann});
+    assert_eq!(sent(&g, hers, &words).await, ["joined", "latest"]);
+    let (prompt, _) = preview_of(&g, chat, Some(ann)).await;
+    assert!(prompt.contains("SUMMARY"), "{prompt}");
+}
+
+#[tokio::test]
 async fn the_number_of_newest_messages_to_keep_is_never_below_one() {
     let g = setup(&["ok"], 1).await;
     let words = ["alpha", "bravo"];
@@ -586,6 +662,8 @@ async fn the_number_of_newest_messages_to_keep_is_never_below_one() {
     for (i, (value, want)) in [
         (json!(0), &words[1..]),
         (json!("many"), &words[1..]),
+        (json!(2.0), &words[..]),
+        (json!(1.9), &words[1..]),
         // More than the chat has.
         (json!(5), &words[..]),
     ]
