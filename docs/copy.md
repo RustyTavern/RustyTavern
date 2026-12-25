@@ -16,7 +16,7 @@ A link looks like `http://192.168.1.20:8800/#/copy/ABCD-EFGH-JKMN`. It works for
 - The characters with every card version, image, tag, source link, collection and private note, and the other characters in the chats, also ones in the trash.
 - The chats with all branches, alternate replies, edit history, attached images, the summary, members, folder and collections.
 - The lorebooks, personas and presets that the chats and characters use, and your defaults for those three. A default is only taken over where the other server has none.
-- The memory books of those chats, groups and characters, with every version of each memory.
+- The memory books of those chats, groups and characters, with every version of each memory and the SillyTavern data kept with an imported one.
 - The settings of those characters, groups, chats and presets.
 
 Never: connections and their keys, settings that choose a connection, accounts, passwords, paired devices, approved addresses, extension data, your other settings.

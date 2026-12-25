@@ -43,7 +43,7 @@ The [MemoryBooks](https://github.com/aikohanasaki/SillyTavern-MemoryBooks) exten
 - **Which messages.** The range is linked when one chat fits: the chat the entry names, among those that use the book, or the only one that uses it. An arc names no messages itself, so it covers those of its scenes, also scenes from an earlier import. If the chat or the range is not clear, or one of the scenes is missing, the memory keeps its text, covers nothing and hides nothing, and the report counts it.
 - **Places.** Before the card, after the card and at a depth carry over. Any other place becomes after the card, and the report counts it.
 - **Vectorized** entries go by their keywords.
-- **What a memory has no field for**, such as secondary keywords, probability and recursion switches, is stored with it and not used.
+- **What a memory has no field for**, such as secondary keywords, probability and recursion switches, is stored with it and not used. Copies of the memory keep it too.
 - **The entries leave the lorebook** in the same write and can be put back from the trash.
 - **Importing again** adds the entries that are new. A memory you changed or deleted stays as it is, also when its entry changed in SillyTavern. A lorebook you changed is not turned over by an import; use the button on its page.
 - **Settings.** With the extension set to hide no messages, "memories hide the messages they cover" is turned off here, unless you set it yourself. The report names the other settings, never their values.
