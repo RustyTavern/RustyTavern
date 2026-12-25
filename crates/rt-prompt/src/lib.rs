@@ -412,9 +412,7 @@ fn story_from(template: &str, input: &Input) -> String {
         .to_string()
 }
 
-/// `text` with every `pat` replaced. `pat` is in lower case and matches
-/// either case.
-pub fn replace_ci(text: &str, pat: &str, with: &str) -> String {
+fn replace_ci(text: &str, pat: &str, with: &str) -> String {
     let lower = text.to_ascii_lowercase();
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
@@ -514,12 +512,14 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
     // many segments there.
     let mut examples_at = None;
     if input.order.is_empty() {
-        lore(&input.lore_before, &mut head);
+        // Runs its macros first, so an entry before the card can use the
+        // variables the card sets.
         let system = [m(&input.system_prompt), m(&story(input))]
             .into_iter()
             .filter(|s| !s.trim().is_empty())
             .collect::<Vec<_>>()
             .join("\n\n");
+        lore(&input.lore_before, &mut head);
         if !system.is_empty() {
             let text = f.wrap(Role::System, "", &system, false);
             head.push(seg("system prompt and card", Role::System, text, count));
@@ -680,14 +680,17 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
     }
     // Injections deeper than the history that fits go right after the head,
     // deepest first, as long as they fit. Those always kept need no room.
-    for d in pulled + 1..=deepest {
-        pending.extend(injected_at(d));
-    }
-    for (s, needs) in pending {
-        if needs <= room {
-            room -= needs;
-            kept.push(s);
+    let deeper = (pulled + 1..=deepest).map(injected_at);
+    for at_depth in std::iter::once(pending).chain(deeper) {
+        let mut fits = Vec::new();
+        for (s, needs) in at_depth {
+            if needs <= room {
+                room -= needs;
+                fits.push(s);
+            }
         }
+        // `kept` is turned around as a whole below.
+        kept.extend(fits.into_iter().rev());
     }
     kept.reverse();
 
@@ -815,6 +818,45 @@ mod tests {
             source: format!("preset: {name}"),
             role,
             text: text.into(),
+        }
+    }
+
+    #[test]
+    fn lore_before_the_card_sees_variables_the_card_sets() {
+        let mut i = input(1);
+        i.description = "{{setvar::mood::calm}}Tall.".into();
+        i.lore_before = vec![("a".into(), "Mood is [{{getvar::mood}}].".into())];
+        let b = build(&i, &estimate_tokens);
+        assert!(b.prompt.contains("Mood is [calm]."), "{}", b.prompt);
+        assert_eq!(b.segments[0].source, "world info: a");
+    }
+
+    #[test]
+    fn texts_at_one_depth_keep_their_order_in_every_chat() {
+        for history in [0, 2, 4, 5] {
+            let mut i = input(history);
+            for (text, depth, keep) in [
+                ("one", 4, true),
+                ("two", 4, false),
+                ("deep", 6, true),
+                ("three", 4, true),
+            ] {
+                i.injections.push(Injection {
+                    source: text.into(),
+                    text: text.into(),
+                    depth,
+                    role: Role::System,
+                    keep,
+                });
+            }
+            let b = build(&i, &estimate_tokens);
+            let order: Vec<&str> = b
+                .segments
+                .iter()
+                .map(|s| s.source.as_str())
+                .filter(|s| ["one", "two", "three", "deep"].contains(s))
+                .collect();
+            assert_eq!(order, ["deep", "one", "two", "three"], "{history}");
         }
     }
 

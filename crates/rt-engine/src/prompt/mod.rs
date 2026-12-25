@@ -181,7 +181,8 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     revise::add(&cx, &mut input);
     instruction::add(&cx, &mut input);
     text::add(&cx, &mut input)?;
-    let fired = lore::add(books, &mut memories, &cx, &mut input);
+    let preset_order = preset_prompts::load(g);
+    let fired = lore::add(books, &mut memories, &preset_order, &cx, &mut input);
     let mut lore = Some(fired.uses);
     // These two change the history the parts before them scan or place text
     // in. A summary covers the oldest messages, so it goes last.
@@ -194,7 +195,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     );
     summary::add(summary, &mut history.shown, &cx, &mut input);
     // Needs what the parts before it filled in, and may take the history out.
-    preset_prompts::add(&cx, &mut history.shown, &mut input);
+    preset_prompts::add(preset_order, &cx, &mut history.shown, &mut input);
     // Whoever reads the prompt adds its own text.
     if part.is_none() {
         st::add(st, &history.shown, &mut input);
@@ -209,6 +210,9 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     toolset.add(&mut input);
 
     let mut built = rt_prompt::build(&input, &images::count_with_images);
+    if edited.is_none() {
+        preset_prompts::check_room(&input, &built)?;
+    }
     if let Some(edited) = edited {
         lore = None;
         memories_left_out.clear();

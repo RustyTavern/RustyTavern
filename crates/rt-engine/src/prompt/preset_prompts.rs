@@ -5,11 +5,13 @@
 //! built-in system prompt.
 
 use rt_core::preset_prompts::{CHAT_HISTORY, MAIN, POST_HISTORY, PresetPrompts, PromptEntry};
-use rt_prompt::{Injection, Input, Piece, Role, replace_ci};
-use rt_store::generations::GenKind;
+use rt_prompt::lore::{Entry, Place};
+use rt_prompt::{Built, Injection, Input, Piece, Role};
+use rt_store::generations::{GenKind, GenView};
 
 use super::PromptContext;
 use super::card::card_text;
+use crate::JobError;
 
 /// Where a queued job keeps the entries, so a preset edited while the job
 /// waits does not change its reply.
@@ -17,28 +19,56 @@ pub const PRESET_PROMPTS: &str = "preset_prompts";
 /// Where the author's note and everything else RustyTavern places at a depth
 /// stand among the entries at that depth.
 const OWN_ORDER: i64 = 100;
+const LORE_BEFORE: &str = "worldInfoBefore";
+const LORE_AFTER: &str = "worldInfoAfter";
+/// An entry longer than this, in bytes, gets no more names filled in. A card
+/// that repeats them must not use up the memory.
+const MAX_FILLED: usize = 1 << 20;
 
-/// Runs after the parts that fill in the card, the persona and the history.
-/// `shown` holds the ids of the messages in the history.
-pub(super) fn add(cx: &PromptContext, shown: &mut Vec<i64>, input: &mut Input) {
+/// The entries for this kind of reply.
+pub(super) type Loaded = Option<PresetPrompts>;
+
+pub(super) fn load(g: &GenView) -> Loaded {
     // As an entry's `injection_trigger` names them.
-    let kinds: &[&str] = match cx.g.kind {
+    let kinds: &[&str] = match g.kind {
         GenKind::New => &["normal"],
         GenKind::Swipe => &["swipe", "regenerate"],
         GenKind::Continue => &["continue"],
         GenKind::Impersonate => &["impersonate"],
         // These ask for something else than the next message.
-        GenKind::Summary | GenKind::Text | GenKind::Unknown => return,
+        GenKind::Summary | GenKind::Text | GenKind::Unknown => return None,
     };
-    let Some(preset) = cx.g.request.get(PRESET_PROMPTS) else {
-        return;
-    };
-    let Ok(mut preset) = serde_json::from_value::<PresetPrompts>(preset.clone()) else {
-        return;
-    };
+    let preset = g.request.get(PRESET_PROMPTS)?;
+    let mut preset: PresetPrompts = serde_json::from_value(preset.clone()).ok()?;
     preset.entries.retain(|e| {
-        e.triggers.is_empty() || e.triggers.iter().any(|t| kinds.contains(&t.as_str()))
+        e.triggers.is_empty()
+            || e.id == CHAT_HISTORY
+            || e.triggers.iter().any(|t| kinds.contains(&t.as_str()))
     });
+    Some(preset)
+}
+
+/// A memory can stand in for messages, so it is sent even when the preset
+/// has no place for World Info: right before the history, like the summary.
+pub(super) fn place_memory(preset: &Loaded, entry: &mut Entry) {
+    let marker = match entry.place {
+        Place::BeforeCard => LORE_BEFORE,
+        Place::AfterCard => LORE_AFTER,
+        _ => return,
+    };
+    if let Some(p) = preset
+        && !p.entries.iter().any(|e| e.id == marker)
+    {
+        entry.place = Place::BeforeHistory;
+    }
+}
+
+/// Runs after the parts that fill in the card, the persona and the history.
+/// `shown` holds the ids of the messages in the history.
+pub(super) fn add(preset: Loaded, cx: &PromptContext, shown: &mut Vec<i64>, input: &mut Input) {
+    let Some(preset) = preset else {
+        return;
+    };
     let own = Own {
         system_prompt: card_text(&cx.speaker.card, "system_prompt"),
         post_history: card_text(&cx.speaker.card, "post_history_instructions"),
@@ -48,6 +78,20 @@ pub(super) fn add(cx: &PromptContext, shown: &mut Vec<i64>, input: &mut Input) {
         shown.clear();
     }
     place(&preset, &own, input);
+}
+
+/// Refuses a prompt whose preset leaves no room for the newest message: the
+/// model would answer without it, and nothing would say so.
+pub(super) fn check_room(input: &Input, built: &Built) -> Result<(), JobError> {
+    let room = input.context_length.saturating_sub(input.max_tokens);
+    let no_message = !input.history.is_empty() && built.dropped == input.history.len();
+    if input.order.is_empty() || (built.tokens <= room && !no_message) {
+        return Ok(());
+    }
+    Err(JobError::invalid(format!(
+        "The preset's prompt entries, the character and the newest message do not fit in the context: there is room for {room} tokens beside a reply of up to {}. Raise the context size, turn off entries of the preset or pick a connection with a larger context.",
+        input.max_tokens
+    )))
 }
 
 /// The card's own instructions.
@@ -62,8 +106,8 @@ fn place(preset: &PresetPrompts, own: &Own, input: &mut Input) {
     for e in &preset.entries {
         let piece = match e.id.as_str() {
             CHAT_HISTORY => Piece::History,
-            "worldInfoBefore" => Piece::LoreBefore,
-            "worldInfoAfter" => Piece::LoreAfter,
+            LORE_BEFORE => Piece::LoreBefore,
+            LORE_AFTER => Piece::LoreAfter,
             "dialogueExamples" => Piece::Examples,
             _ => {
                 let (source, text) = text_of(e, preset, own, input);
@@ -95,6 +139,12 @@ fn place(preset: &PresetPrompts, own: &Own, input: &mut Input) {
     if !order.contains(&Piece::History) {
         order.push(Piece::History);
     }
+    // The group asked for these cards, so they do not depend on the
+    // description having a place of its own.
+    if !order.contains(&Piece::Members) {
+        let at = order.iter().position(|p| *p == Piece::History);
+        order.insert(at.unwrap_or(0), Piece::Members);
+    }
     input.order = order;
     in_chat.sort_by_key(|(order, _)| *order);
     let first = in_chat.partition_point(|(order, _)| *order <= OWN_ORDER);
@@ -116,16 +166,25 @@ fn text_of(e: &PromptEntry, preset: &PresetPrompts, own: &Own, input: &Input) ->
             text
         }
     };
+    let fields = [
+        ("{{description}}", input.description.trim()),
+        ("{{personality}}", input.personality.trim()),
+        ("{{scenario}}", input.scenario.trim()),
+        ("{{persona}}", input.persona.trim()),
+    ];
     let text = match e.id.as_str() {
         "charDescription" => input.description.clone(),
         "personaDescription" => input.persona.clone(),
         "charPersonality" => filled(
             &input.personality,
-            format(&preset.personality_format, "{{personality}}"),
+            fill(
+                &format(&preset.personality_format, "{{personality}}"),
+                &fields,
+            ),
         ),
         "scenario" => filled(
             &input.scenario,
-            format(&preset.scenario_format, "{{scenario}}"),
+            fill(&format(&preset.scenario_format, "{{scenario}}"), &fields),
         ),
         id => {
             // The setting is closer to the chat than the preset, so an entry
@@ -138,26 +197,46 @@ fn text_of(e: &PromptEntry, preset: &PresetPrompts, own: &Own, input: &Input) ->
                 POST_HISTORY => (!e.fixed).then_some((&own.post_history, "the card")),
                 _ => None,
             };
+            let text = fill(&e.text, &fields);
             match instead.filter(|(s, _)| !s.trim().is_empty()) {
                 Some((s, from)) => {
                     source.push_str(&format!(" (from {from})"));
-                    replace_ci(s, "{{original}}", &e.text)
+                    let [a, b, c, d] = fields;
+                    fill(s, &[a, b, c, d, ("{{original}}", &text)])
                 }
-                None => e.text.clone(),
+                None => text,
             }
         }
     };
-    let text = [
-        ("{{description}}", &input.description),
-        ("{{personality}}", &input.personality),
-        ("{{scenario}}", &input.scenario),
-        ("{{persona}}", &input.persona),
-    ]
-    .iter()
-    .fold(text, |text, (name, value)| {
-        replace_ci(&text, name, value.trim())
-    });
     (source, text)
+}
+
+/// Fills names in, in either case, in one pass: what was filled in is not
+/// searched again.
+fn fill(text: &str, names: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("{{") {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let name = names.iter().find(|(name, _)| {
+            rest.get(..name.len())
+                .is_some_and(|r| r.eq_ignore_ascii_case(name))
+        });
+        match name {
+            Some((name, value)) if out.len() + value.len() <= MAX_FILLED => {
+                out.push_str(value);
+                rest = &rest[name.len()..];
+            }
+            _ => {
+                // One brace, so that `{{{user}}` is still found.
+                out.push('{');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
@@ -234,6 +313,16 @@ mod tests {
     }
 
     #[test]
+    fn filled_in_text_is_not_searched_again_and_cannot_grow_without_end() {
+        let names = [("{{a}}", "[{{b}}]"), ("{{b}}", "é")];
+        assert_eq!(fill("x {{A}}{{{b}}{{c}} {{", &names), "x [{{b}}]{é{{c}} {{");
+        let big = "y".repeat(10_000);
+        let text = "{{a}}".repeat(100_000);
+        let out = fill(&text, &[("{{a}}", &big)]);
+        assert!(out.len() <= MAX_FILLED + text.len(), "{}", out.len());
+    }
+
+    #[test]
     fn a_card_replaces_main_and_post_history_unless_the_entry_forbids_it() {
         let own = Own {
             system_prompt: "Card first. {{original}}".into(),
@@ -275,7 +364,7 @@ mod tests {
             &NONE,
             card(),
         );
-        assert_eq!(i.order, [Piece::History]);
+        assert_eq!(i.order, [Piece::Members, Piece::History]);
         assert_eq!(
             i.injections,
             [

@@ -168,3 +168,18 @@ async fn a_history_that_is_off_leaves_what_rustytavern_adds() {
     assert_eq!(p["dropped"], 0, "nothing was left out for room: {p}");
     in_order(prompt, &["MARKER", "NOTE", "DEEP", "STYLE", "BE KIND"]);
 }
+
+#[tokio::test]
+async fn a_preset_that_leaves_no_room_for_the_message_is_an_error() {
+    let g = setup(&["Ok."], 1).await;
+    g.say("op-pp-say001", "HELLO").await;
+    g.user_setting("context_length", json!(4096)).await;
+    let mut doc = story();
+    doc["prompts"][0]["content"] = json!("long words ".repeat(3000));
+    g.use_story(doc).await;
+    let done = g.reply("op-pp-gen001").await;
+    assert_eq!(done["status"], "error", "{done}");
+    let text = done.to_string();
+    assert!(text.contains("Raise the context size"), "{text}");
+    assert!(g.fake.requests().is_empty());
+}
