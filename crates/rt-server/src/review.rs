@@ -111,6 +111,7 @@ fn job(character_id: i64, fields: &Map<String, Value>) -> TextJob {
         samplers: Map::from_iter([("temperature".to_string(), json!(0.3))]),
         label,
         background: false,
+        with_replies: false,
         detail: json!(Review {
             character_id,
             missing: card_review::missing(fields)

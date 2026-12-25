@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Memory books (MEM-01): the chat's Memories panel and the settings page.
+// Scene memories (MEM-02): making one from selected messages, and its draft.
 
 export const memory = {
   menu: 'Memories…',
@@ -16,6 +17,65 @@ export const memory = {
     keepNewest: 'Newest messages to always send to the model',
     keepNewestHint: 'These stay in the prompt in full, also when a memory or the summary covers them. A chat can have its own number, in its summary settings.',
     credit: 'Inspired by MemoryBooks by Aiko Hanasaki.',
+  },
+  make: {
+    action: 'Make a memory',
+    title: 'Make a memory',
+    count: { one: '{count} message', other: '{count} messages' },
+    gaps: 'The messages between the ones you selected are included.',
+    hidden: { one: '{count} hidden message is left out.', other: '{count} hidden messages are left out.' },
+    ownBook: 'This chat’s own book',
+    about: 'The model writes a title, a text and keywords. You check them before anything is saved.',
+    start: 'Write memory',
+  },
+  draft: {
+    label: 'Memory draft',
+    waiting: 'Waiting for its turn…',
+    writing: 'Writing a memory…',
+    review: 'Draft to review',
+    failed: 'This memory could not be written',
+    stop: 'Stop',
+    stopped: 'Stopped. The text so far is kept below.',
+    interrupted: 'The server stopped while this was being written, so its end is missing. Write it again, or finish it yourself.',
+    limit: 'The answer reached its length limit, so its end is missing. Raise the longest answer in Settings, Memory books, then write it again, or finish it yourself.',
+    lost: 'The server stopped before anything was written. Try again.',
+    cut: 'It ended early: {error}',
+    empty: 'The model answered with no text. Try again, or give the answer more tokens in Settings, Memory books.',
+    save: 'Save memory',
+    saved: 'Memory saved in {book}',
+    again: 'Write again',
+    againHint: 'Have the model write a new draft from the messages as they are now. This one is kept until the new one is written to its end.',
+    againConfirm: 'Write this memory again? Your changes to the draft are replaced by the new text.',
+    retry: 'Try again',
+    discard: 'Discard',
+    changed: 'The messages changed after the model read them. Save this text anyway, or have it written again.',
+    overlaps: { one: 'Another memory in this book covers some of these messages: {names}', other: '{count} memories in this book cover some of these messages: {names}' },
+    saveAnyway: 'Save anyway',
+  },
+  notice: {
+    draft: { one: 'A memory draft is waiting for your review.', other: '{count} memory drafts are waiting for your review.' },
+    failed: 'The last memory could not be written.',
+    open: 'Open memories',
+  },
+  ready: {
+    one: 'Memory draft ready in {title}',
+    several: 'Memory drafts ready in {count} chats, the newest in {title}',
+  },
+  attention: {
+    draft: 'Draft to review',
+    failed: 'Not written',
+    menuDraft: 'Chat menu, a memory draft is waiting for review',
+    menuFailed: 'Chat menu, the last memory could not be written',
+  },
+  scene: {
+    title: 'Memories written by the model',
+    about: 'Select messages in a chat, then Make a memory. These settings hold for every chat.',
+    prompt: 'Memory prompt',
+    promptHint: 'Instructions for the model when it writes a memory. Blank uses the built-in prompt. The form of the answer (title, keywords, text) is always asked for.',
+    connection: 'Connection for memories',
+    sameConnection: 'The one the chat replies with',
+    maxTokens: 'Longest answer, in tokens',
+    maxTokensHint: 'Blank uses {count}. For a model that thinks before it answers, thinking counts toward this.',
   },
   tokens: {
     total: { one: 'Memories always in the prompt use about {count} token.', other: 'Memories always in the prompt use about {count} tokens.' },

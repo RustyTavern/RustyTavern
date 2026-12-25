@@ -11,6 +11,7 @@ pub mod books;
 mod copy;
 pub mod entries;
 mod prompt;
+pub mod scene;
 pub mod summary;
 
 use rusqlite::{Connection, params};

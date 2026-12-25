@@ -26,6 +26,11 @@ use crate::AppState;
         crate::memory::update_memory,
         crate::memory::memory_versions,
         crate::memory::restore_memory,
+        crate::memory_drafts::list,
+        crate::memory_drafts::start,
+        crate::memory_drafts::save,
+        crate::memory_drafts::rewrite,
+        crate::memory_drafts::discard,
     )
 )]
 struct Doc;

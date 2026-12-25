@@ -4,6 +4,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import MemoryBookBox from '../memory/MemoryBookBox.svelte';
+  import SceneSettings from '../memory/SceneSettings.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
   import { keepNewest } from '../../lib/chat/summary.svelte';
@@ -93,6 +94,7 @@
     <input type="number" min="1" max="10000" value={keepNewest(app.userSettings['history_keep_newest']?.value)} onchange={(e) => app.setUserSetting('history_keep_newest', e.currentTarget.value === '' ? null : keepNewest(Number(e.currentTarget.value)))} />
   </label>
   <p class="muted">{t('memory.page.keepNewestHint')}</p>
+  <SceneSettings />
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if !books}
     {#if !error}<p class="muted">{t('common.state.loading')}</p>{/if}

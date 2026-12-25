@@ -19,6 +19,7 @@ pub mod preset;
 pub mod preset_prompts;
 pub mod preset_tools;
 pub mod retention;
+pub mod scene_memory;
 pub mod settings;
 pub mod tag_adapter;
 pub mod tag_suggest;

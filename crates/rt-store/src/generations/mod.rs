@@ -11,6 +11,7 @@ mod queue;
 mod requests;
 mod review;
 mod run;
+mod scene;
 mod steps;
 mod summary;
 mod text;
@@ -23,6 +24,7 @@ use crate::conversation as conv;
 use crate::error::{Result, StoreError};
 use crate::sync;
 
+pub(crate) use history::turns;
 pub use history::{HistoryTurn, history, history_end};
 pub use queue::{Enqueue, enqueue, recover, reorder, requeue, start};
 pub use requests::{
@@ -33,6 +35,10 @@ pub use review::{Review, finished_review, review, save_review, supersede_review}
 pub use run::{
     End, cancel_queued, finish, flush, flush_thinking, report_progress, set_auto_finish,
     stored_thinking,
+};
+pub use scene::{
+    SceneJob, cut_scene_job, has_text, open_scene_job, scene_job_to_replace, scene_jobs,
+    settle_scene_job,
 };
 pub use steps::{
     Answer, MAX_ANSWER_BYTES, NewStep, Question, Step, StepState, UNKNOWN, add_steps, answer_step,
@@ -54,6 +60,8 @@ pub const OWNER_CHAT: &str = "core:chat";
 pub const OWNER_SUMMARY: &str = "core:summary";
 /// Owner of card reviews.
 pub const OWNER_REVIEW: &str = "core:card-review";
+/// Owner of the jobs that write a memory of a scene.
+pub const OWNER_MEMORY: &str = "core:memory";
 
 /// SQL for a job that has not ended.
 pub(crate) const ACTIVE: &str = "status IN ('queued', 'running', 'waiting')";

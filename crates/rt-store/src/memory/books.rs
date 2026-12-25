@@ -147,6 +147,46 @@ pub fn for_chat(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Vec<Ful
     Ok(out)
 }
 
+/// The chat's own book, the oldest when it has several.
+pub fn own(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Option<MemoryBook>> {
+    let own = of_scope(conn, user_id, Scope::Chat(chat_id))?;
+    Ok(own.into_iter().next())
+}
+
+/// The chat's own book, made and named after the chat when it has none.
+pub fn own_or_new(conn: &Connection, user_id: i64, chat_id: i64) -> Result<MemoryBook> {
+    if let Some(b) = own(conn, user_id, chat_id)? {
+        return Ok(b);
+    }
+    let title: String = conn.query_row(
+        "SELECT title FROM chats WHERE id = ?1 AND user_id = ?2",
+        params![chat_id, user_id],
+        |r| r.get(0),
+    )?;
+    let name: String = title.trim().chars().take(200).collect();
+    let name = if name.is_empty() { "Memories" } else { &name };
+    create(conn, user_id, name, Scope::Chat(chat_id), 0)
+}
+
+/// Refuses a book that is not used in this chat.
+pub fn applies(conn: &Connection, user_id: i64, chat_id: i64, id: i64) -> Result<()> {
+    let found = book(conn, user_id, id)?;
+    let s = crate::books::chat_scopes(conn, user_id, chat_id)?;
+    let here = match found.scope {
+        Scope::Chat(c) => c == chat_id,
+        Scope::Group(g) => s.group_id == Some(g),
+        Scope::Character(c) => s.characters.contains(&c),
+        _ => false,
+    };
+    if here {
+        return Ok(());
+    }
+    Err(StoreError::Invalid(format!(
+        "the memory book \"{}\" is not used in this chat; pick another one",
+        found.name
+    )))
+}
+
 fn emit(conn: &Connection, user_id: i64, b: &MemoryBook, op: &str) -> Result<()> {
     sync::emit(
         conn,

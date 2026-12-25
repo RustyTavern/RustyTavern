@@ -23,7 +23,8 @@ const EMPTY: Base = { rev: 0, title: '', content: '', keywords: '' };
 
 const baseOf = (m: Memory): Base => ({ rev: m.rev, title: m.title, content: m.content, keywords: m.keywords.join('\n') });
 
-const lines = (s: string) =>
+/** The keywords typed one per line. */
+export const lines = (s: string) =>
   s
     .split('\n')
     .map((k) => k.trim())

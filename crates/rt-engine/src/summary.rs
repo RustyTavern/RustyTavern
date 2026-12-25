@@ -282,6 +282,22 @@ pub fn spawn_auto(engine: Engine) -> tokio::task::JoinHandle<()> {
     })
 }
 
+/// The context a request can use: the setting, held to what the backend
+/// reported.
+pub(crate) fn context_length(req: &Value, caps: &Value) -> u64 {
+    let of_backend = caps
+        .get("context_length")
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_CONTEXT);
+    let limit = caps
+        .get("max_context_length")
+        .and_then(Value::as_u64)
+        .unwrap_or(of_backend);
+    setting(req, "context_length")
+        .and_then(Value::as_u64)
+        .map_or(of_backend, |c| c.min(limit))
+}
+
 /// Builds a summary job's request: the summary so far, then as many of the
 /// following messages as fit, then the instructions.
 pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobError> {
@@ -341,17 +357,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     let target = engine.host.target(&user, &conn_view).await?;
     let req = &g.request;
     let caps = &conn_view.caps;
-    let backend_ctx = caps
-        .get("context_length")
-        .and_then(Value::as_u64)
-        .unwrap_or(DEFAULT_CONTEXT);
-    let ctx_limit = caps
-        .get("max_context_length")
-        .and_then(Value::as_u64)
-        .unwrap_or(backend_ctx);
-    let context_length = setting(req, "context_length")
-        .and_then(Value::as_u64)
-        .map_or(backend_ctx, |c| c.min(ctx_limit));
+    let context_length = context_length(req, caps);
     let model = setting(req, "model")
         .and_then(Value::as_str)
         .or_else(|| caps.get("model").and_then(Value::as_str))
