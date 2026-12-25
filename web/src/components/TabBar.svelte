@@ -24,6 +24,7 @@
     inbox: 'shell.page.inbox',
     world_info: 'shell.page.worldInfo',
     memory: 'shell.page.memory',
+    summaries: 'shell.page.summaries',
     generation: 'shell.page.generation',
     tools: 'shell.page.tools',
     prompt_format: 'shell.page.promptFormat',

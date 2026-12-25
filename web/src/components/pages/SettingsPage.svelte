@@ -132,6 +132,7 @@
       <button {...beside('prompt_format')}>{t('settings.page.writing.promptFormat')}</button>
       <button {...beside('world_info')}>{t('settings.page.writing.worldInfo')}</button>
       <button {...beside('memory')}>{t('settings.page.writing.memory')}</button>
+      <button {...beside('summaries')}>{t('settings.page.writing.summaries')}</button>
       <button {...beside('personas')}>{t('settings.page.writing.personas')}</button>
       <button {...beside('regex')}>{t('settings.page.writing.regex')}</button>
       <button {...beside('tools')}>{t('settings.page.writing.tools')}</button>
