@@ -49,16 +49,16 @@ pub struct BookView {
 /// Priorities are small whole numbers a person types.
 pub const MAX_PRIORITY: i64 = 1_000_000;
 
-fn priority_ok(p: i64) -> Result<i64> {
-    if p.abs() > MAX_PRIORITY {
+pub(crate) fn priority_ok(p: i64) -> Result<i64> {
+    if !(-MAX_PRIORITY..=MAX_PRIORITY).contains(&p) {
         return Err(StoreError::Invalid(format!(
-            "a lorebook priority must be between -{MAX_PRIORITY} and {MAX_PRIORITY}"
+            "a book priority must be between -{MAX_PRIORITY} and {MAX_PRIORITY}"
         )));
     }
     Ok(p)
 }
 
-fn name_ok(name: &str, what: &str) -> Result<String> {
+pub(crate) fn name_ok(name: &str, what: &str) -> Result<String> {
     let n = name.trim();
     if n.is_empty() || n.chars().count() > 200 {
         return Err(StoreError::Invalid(format!(
@@ -323,7 +323,7 @@ fn scope_parts(scope: Scope) -> Result<(&'static str, i64)> {
     }
 }
 
-fn scope_from(kind: &str, id: i64) -> Scope {
+pub(crate) fn scope_from(kind: &str, id: i64) -> Scope {
     match kind {
         "character" => Scope::Character(id),
         "group" => Scope::Group(id),
@@ -432,7 +432,7 @@ pub fn links_for_chat(conn: &Connection, user_id: i64, s: &ChatScopes) -> Result
     Ok(out)
 }
 
-fn scope_exists(conn: &Connection, user_id: i64, scope: Scope) -> Result<()> {
+pub(crate) fn scope_exists(conn: &Connection, user_id: i64, scope: Scope) -> Result<()> {
     let (kind, id) = scope_parts(scope)?;
     let (table, what) = match kind {
         "character" => ("characters", "Character"),

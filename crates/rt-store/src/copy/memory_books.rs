@@ -1,0 +1,412 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The memory books of the copied chats, groups and characters, both
+//! sides. They have the rules of the other records: what is already there
+//! stays as it is, what is missing is added.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
+
+use super::apply::{Apply, damaged};
+use super::{Chat, MEMORY, MEMORY_BOOK, MESSAGE, Meta, Records, Scope};
+use crate::books::{name_ok, priority_ok};
+use crate::error::{Result, StoreError};
+use crate::memory::entries::{self, MadeFrom, Mode, Place, Voice};
+use crate::memory::{Range, Source};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemoryBook {
+    pub meta: Meta,
+    pub name: String,
+    pub priority: i64,
+    pub scope: Scope,
+    pub updated_at: i64,
+    pub memories: Vec<BookMemory>,
+}
+
+/// One memory of a book, with its versions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BookMemory {
+    pub meta: Meta,
+    pub mode: Mode,
+    pub enabled: bool,
+    pub order: i64,
+    pub tier: i64,
+    pub place: Place,
+    pub depth: i64,
+    pub role: Voice,
+    pub stale: bool,
+    pub updated_at: i64,
+    pub now: BookMemoryText,
+    pub versions: Vec<BookMemoryVersion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BookMemoryText {
+    pub title: String,
+    pub content: String,
+    pub keywords: Vec<String>,
+    /// The chat and messages it covers, when they are in the copy.
+    pub chat: Option<i64>,
+    pub ranges: Vec<Range>,
+    pub made_from: Vec<MadeFrom>,
+    pub source: Source,
+    pub prompt: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BookMemoryVersion {
+    pub rev: i64,
+    pub text: BookMemoryText,
+    pub created_at: i64,
+}
+
+/// The ids of the books of `scopes`, outside the trash.
+pub(super) fn of_scopes(
+    conn: &Connection,
+    user_id: i64,
+    scopes: &[Scope],
+) -> Result<BTreeSet<i64>> {
+    let mut st = conn.prepare_cached(
+        "SELECT id FROM memory_books
+         WHERE user_id = ?1 AND scope_kind = ?2 AND scope_id = ?3 AND deleted_at IS NULL",
+    )?;
+    let mut out = BTreeSet::new();
+    for scope in scopes {
+        for id in st.query_map(params![user_id, scope.kind(), scope.id()], |r| r.get(0))? {
+            out.insert(id?);
+        }
+    }
+    Ok(out)
+}
+
+/// Reads the books. A memory of a copied chat whose messages are not all in
+/// the copy, because a reply is still being written, waits for the next
+/// copy. One of a chat that is not copied goes along covering nothing.
+pub(super) fn gather(
+    conn: &Connection,
+    user_id: i64,
+    ids: &BTreeSet<i64>,
+    chats: &[Chat],
+) -> Result<Vec<MemoryBook>> {
+    let copied: HashMap<i64, HashSet<i64>> = chats
+        .iter()
+        .map(|c| (c.meta.id, c.messages.iter().map(|m| m.id).collect()))
+        .collect();
+    let uid = |kind: &str, id: i64| -> Result<Option<String>> {
+        Ok(super::origin(conn, kind, id)?.map(|o| o.0))
+    };
+    let mut out = Vec::new();
+    for &id in ids {
+        let b = crate::memory::books::full(conn, user_id, id)?;
+        let Some(book_uid) = uid(MEMORY_BOOK, id)? else {
+            continue;
+        };
+        let scope = match b.book.scope {
+            rt_core::settings::Scope::Chat(id) => Scope::Chat(id),
+            rt_core::settings::Scope::Group(id) => Scope::Group(id),
+            rt_core::settings::Scope::Character(id) => Scope::Character(id),
+            _ => continue,
+        };
+        let mut memories = Vec::new();
+        for m in b.memories {
+            // Written since the uids were given out.
+            let Some(uid) = uid(MEMORY, m.id)? else {
+                continue;
+            };
+            let covers = |chat: Option<i64>, ranges: &[Range]| {
+                let have = chat.and_then(|c| copied.get(&c));
+                have.is_none_or(|have| {
+                    ranges
+                        .iter()
+                        .all(|r| have.contains(&r.first) && have.contains(&r.last))
+                })
+            };
+            if !covers(m.chat_id, &m.ranges) {
+                continue;
+            }
+            let text = |mut t: BookMemoryText| {
+                if !t.chat.is_some_and(|c| copied.contains_key(&c)) || !covers(t.chat, &t.ranges) {
+                    t.chat = None;
+                    t.ranges.clear();
+                }
+                t
+            };
+            memories.push(BookMemory {
+                meta: Meta {
+                    id: m.id,
+                    uid,
+                    rev: m.rev,
+                    created_at: m.created_at,
+                    deleted: false,
+                },
+                mode: m.mode,
+                enabled: m.enabled,
+                order: m.order,
+                tier: m.tier,
+                place: m.place,
+                depth: m.depth,
+                role: m.role,
+                stale: m.stale,
+                updated_at: m.updated_at,
+                now: text(BookMemoryText {
+                    title: m.title,
+                    content: m.content,
+                    keywords: m.keywords,
+                    chat: m.chat_id,
+                    ranges: m.ranges,
+                    made_from: m.made_from,
+                    source: m.source,
+                    prompt: m.prompt,
+                }),
+                versions: entries::version_rows(conn, m.id)?
+                    .into_iter()
+                    .map(|v| BookMemoryVersion {
+                        rev: v.rev,
+                        created_at: v.created_at,
+                        text: text(BookMemoryText {
+                            title: v.title,
+                            content: v.content,
+                            keywords: v.keywords,
+                            chat: v.chat_id,
+                            ranges: v.ranges,
+                            made_from: v.made_from,
+                            source: v.source,
+                            prompt: v.prompt,
+                        }),
+                    })
+                    .collect(),
+            });
+        }
+        out.push(MemoryBook {
+            meta: Meta {
+                id,
+                uid: book_uid,
+                rev: b.book.rev,
+                created_at: b.book.created_at,
+                deleted: false,
+            },
+            name: b.book.name,
+            priority: b.book.priority,
+            scope,
+            updated_at: b.book.updated_at,
+            memories,
+        });
+    }
+    Ok(out)
+}
+
+impl Apply<'_> {
+    /// Call it once the characters, groups and chats are in.
+    pub(super) fn memory_books(&mut self, r: &Records) -> Result<()> {
+        let mut added = Vec::new();
+        for b in &r.memory_books {
+            let Some(book) = self.memory_book(b)? else {
+                continue;
+            };
+            for m in &b.memories {
+                if let Some(id) = self.find(MEMORY, &m.meta.uid)? {
+                    self.ids.insert((MEMORY, m.meta.id), id);
+                } else {
+                    added.push((self.book_memory(book, m)?, m));
+                }
+            }
+        }
+        // Once all are here: one can be made from a memory in a later book.
+        for (id, m) in added {
+            let from = self.made_from(&m.now)?;
+            self.conn.execute(
+                "UPDATE memory_entries SET made_from = ?2 WHERE id = ?1",
+                params![id, from],
+            )?;
+            for v in &m.versions {
+                let from = self.made_from(&v.text)?;
+                self.conn.execute(
+                    "UPDATE memory_entry_versions SET made_from = ?3
+                     WHERE entry_id = ?1 AND rev = ?2",
+                    params![id, v.rev, from],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// What it was made from, by the ids here. Copies keep their revision.
+    fn made_from(&self, t: &BookMemoryText) -> Result<String> {
+        let known: Vec<MadeFrom> = t
+            .made_from
+            .iter()
+            .filter_map(|f| {
+                let id = self.known(MEMORY, Some(f.id))?;
+                Some(MadeFrom { id, rev: f.rev })
+            })
+            .collect();
+        crate::memory::to_json(&known)
+    }
+
+    /// The book here, or `None` when it or its chat is in the trash here.
+    fn memory_book(&mut self, b: &MemoryBook) -> Result<Option<i64>> {
+        if let Some(here) = self.here(MEMORY_BOOK, "memory_books", &b.meta)? {
+            return Ok((!here.trashed).then_some(here.id));
+        }
+        if matches!(b.scope, Scope::Preset(_)) {
+            return Err(damaged());
+        }
+        let place = self.local(b.scope.kind(), b.scope.id())?;
+        if let Scope::Chat(_) = b.scope {
+            let live: bool = self.conn.query_row(
+                "SELECT deleted_at IS NULL FROM chats WHERE id = ?1",
+                params![place],
+                |r| r.get(0),
+            )?;
+            if !live {
+                return Ok(None);
+            }
+        }
+        let name = checked(name_ok(&b.name, "memory book"))?;
+        self.conn.execute(
+            "INSERT INTO memory_books (user_id, name, priority, scope_kind, scope_id, rev,
+                created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                self.user_id,
+                name,
+                checked(priority_ok(b.priority))?,
+                b.scope.kind(),
+                place,
+                b.meta.rev,
+                b.meta.created_at,
+                b.updated_at
+            ],
+        )?;
+        self.note(MEMORY_BOOK, b.meta.id, &b.meta.uid, b.meta.rev)
+            .map(Some)
+    }
+
+    fn book_memory(&mut self, book: i64, m: &BookMemory) -> Result<i64> {
+        checked(entries::numbers_ok(m.order, m.depth, m.tier))?;
+        // The versions before it, and a new one after it, must fit.
+        if m.versions
+            .iter()
+            .any(|v| !(1..=m.meta.rev).contains(&v.rev))
+        {
+            return Err(damaged());
+        }
+        let now = self.checked_text(&m.now)?;
+        self.conn.execute(
+            "INSERT INTO memory_entries (user_id, book_id, chat_id, kind, title, content, keywords,
+                first_message_id, last_message_id, ranges, content_hash, source, prompt, mode,
+                enabled, sort_order, tier, place, depth, role, stale, rev, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+                ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+            params![
+                self.user_id,
+                book,
+                now.chat,
+                entries::MEMORY,
+                m.now.title,
+                m.now.content,
+                now.keywords,
+                now.ends.0,
+                now.ends.1,
+                now.ends.2,
+                now.hash,
+                m.now.source.as_str(),
+                m.now.prompt,
+                m.mode.as_str(),
+                m.enabled,
+                m.order,
+                m.tier,
+                m.place.as_str(),
+                m.depth,
+                m.role.as_str(),
+                m.stale,
+                m.meta.rev,
+                m.meta.created_at,
+                m.updated_at
+            ],
+        )?;
+        let id = self.note(MEMORY, m.meta.id, &m.meta.uid, m.meta.rev)?;
+        for v in &m.versions {
+            let t = self.checked_text(&v.text)?;
+            self.conn.execute(
+                "INSERT INTO memory_entry_versions (entry_id, rev, chat_id, title, content,
+                    keywords, first_message_id, last_message_id, ranges, content_hash, source,
+                    prompt, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                params![
+                    id,
+                    v.rev,
+                    t.chat,
+                    v.text.title,
+                    v.text.content,
+                    t.keywords,
+                    t.ends.0,
+                    t.ends.1,
+                    t.ends.2,
+                    t.hash,
+                    v.text.source.as_str(),
+                    v.text.prompt,
+                    v.created_at
+                ],
+            )?;
+        }
+        Ok(id)
+    }
+
+    fn checked_text(&self, t: &BookMemoryText) -> Result<Checked> {
+        checked(entries::text_ok(&t.title, &t.content))?;
+        let keywords = checked(entries::clean_keywords(&t.keywords))?;
+        let (chat, ranges) = self.covers(t)?;
+        Ok(Checked {
+            chat,
+            ends: entries::range_columns(&ranges)?,
+            keywords: crate::memory::to_json(&keywords)?,
+            hash: crate::memory::hash(&t.content),
+        })
+    }
+
+    /// The chat and messages here that a text covers. Nothing when that
+    /// chat is in the trash here, since its messages were not looked up.
+    fn covers(&self, t: &BookMemoryText) -> Result<(Option<i64>, Vec<Range>)> {
+        let Some(chat) = self.local_opt(super::CHAT, t.chat)? else {
+            return Ok((None, Vec::new()));
+        };
+        let ranges: Option<Vec<Range>> = t
+            .ranges
+            .iter()
+            .map(|r| {
+                Some(Range {
+                    first: self.known(MESSAGE, Some(r.first))?,
+                    last: self.known(MESSAGE, Some(r.last))?,
+                })
+            })
+            .collect();
+        match ranges.filter(|r| !r.is_empty()) {
+            None => Ok((None, Vec::new())),
+            Some(ranges) => {
+                if !entries::on_one_branch(self.conn, chat, &ranges)? {
+                    return Err(damaged());
+                }
+                Ok((Some(chat), ranges))
+            }
+        }
+    }
+}
+
+struct Checked {
+    chat: Option<i64>,
+    ends: (Option<i64>, Option<i64>, Option<String>),
+    keywords: String,
+    hash: String,
+}
+
+/// A value the user could not have saved was made up.
+fn checked<T>(r: Result<T>) -> Result<T> {
+    r.map_err(|e| match e {
+        StoreError::Invalid(_) => damaged(),
+        e => e,
+    })
+}

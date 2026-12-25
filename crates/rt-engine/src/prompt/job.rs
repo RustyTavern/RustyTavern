@@ -18,7 +18,7 @@ pub struct Job {
     pub request: TextRequest,
     pub prompt_tokens: usize,
     /// The messages the history was built from, oldest first, whether or
-    /// not they fit.
+    /// not they fit. Not those a summary or memory stands in for.
     pub shown: Vec<i64>,
     pub built: rt_prompt::Built,
     /// The lore entries in the prompt; `None` when the prompt was edited by
@@ -32,6 +32,8 @@ pub struct Job {
     pub summary: Option<SummaryRange>,
     /// What the speaker's setting kept out of the prompt (GRP-07).
     pub left_out: Option<LeftOut>,
+    /// Memories that applied and are not in the prompt (MEM-01).
+    pub memories_left_out: Vec<super::MemoryLeftOut>,
     /// For a job that can call tools (EXT-03).
     pub tools: Option<super::Toolset>,
 }
@@ -91,6 +93,7 @@ impl Job {
             lore: self.lore.clone().unwrap_or_default(),
             regex_skipped: self.regex_skipped.clone(),
             left_out: self.left_out.clone(),
+            memories_left_out: self.memories_left_out.clone(),
         }
         .redacted(self.target.key.as_deref())
     }

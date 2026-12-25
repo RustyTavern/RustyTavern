@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Memory books (MEM-01). Their memories go in as World Info entries, in
+//! [`super::lore`]. One that is always on and made it into the prompt
+//! stands in for the messages it covers.
+
+use std::collections::HashSet;
+
+use rt_prompt::lore::{Entry, Place};
+use rt_prompt::{Input, Role};
+use rt_store::memory::entries::{self, Mode, Voice};
+use rt_store::memory::{ForPrompt, books_for_prompt};
+use rt_store::rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{JobContext, PromptContext, setting};
+
+/// What applies, and what the speaker's setting has kept out so far.
+pub(super) struct Loaded {
+    pub(super) memories: Vec<ForPrompt>,
+    left_out: Vec<MemoryLeftOut>,
+}
+
+/// A memory that applied but is not in the prompt, for the inspector. One
+/// that waits for a keyword is not listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryLeftOut {
+    pub memory_id: i64,
+    /// The names when the prompt was built.
+    pub book: String,
+    pub memory: String,
+    pub why: MemoryLeftOutWhy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryLeftOutWhy {
+    /// The lore budget was used up.
+    Budget,
+    /// It covers messages the speaker was not there for (GRP-07).
+    NotThere,
+}
+
+pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> {
+    Ok(Loaded {
+        memories: books_for_prompt(c, cx.g.user_id, cx.chat_id, cx.speaker.id, cx.history_end)?,
+        left_out: Vec::new(),
+    })
+}
+
+/// The memory's title, else how it starts.
+fn label(m: &entries::Memory) -> String {
+    if !m.title.is_empty() {
+        return m.title.clone();
+    }
+    let line = m.content.trim().lines().next().unwrap_or_default();
+    let mut short: String = line.chars().take(40).collect();
+    if short.len() < line.len() {
+        short.push('…');
+    }
+    short
+}
+
+fn left_out(f: &ForPrompt, why: MemoryLeftOutWhy) -> MemoryLeftOut {
+    MemoryLeftOut {
+        memory_id: f.memory.id,
+        book: f.book.clone(),
+        memory: label(&f.memory),
+        why,
+    }
+}
+
+impl Loaded {
+    /// For a prompt that asks for these very messages: nothing stands in
+    /// for them.
+    pub(super) fn drop_covering(&mut self) {
+        self.memories.retain(|f| f.covered.is_empty());
+    }
+
+    /// Leaves out each memory of this chat that `knows` says no to.
+    pub(super) fn limit(&mut self, knows: impl Fn(&[i64]) -> bool) {
+        let out = &mut self.left_out;
+        self.memories.retain(|f| {
+            let ok = f.covered.is_empty() || knows(&f.covered);
+            if !ok {
+                out.push(left_out(f, MemoryLeftOutWhy::NotThere));
+            }
+            ok
+        });
+    }
+
+    /// Notes the memories the lore budget had no room for, by id.
+    pub(super) fn over_budget(&mut self, ids: &HashSet<i64>) {
+        let over = self.memories.iter().filter(|f| ids.contains(&f.memory.id));
+        self.left_out
+            .extend(over.map(|f| left_out(f, MemoryLeftOutWhy::Budget)));
+    }
+}
+
+/// A memory as the lore engine takes it.
+pub(super) fn entry(f: &ForPrompt) -> Entry {
+    let m = &f.memory;
+    let label = label(m);
+    Entry {
+        source: format!("{}: {label}", f.book),
+        label,
+        id: m.id.to_string(),
+        keys: m.keywords.clone(),
+        content: m.content.clone(),
+        constant: m.mode == Mode::Always,
+        enabled: true,
+        order: m.order,
+        place: match m.place {
+            entries::Place::BeforeCard => Place::BeforeCard,
+            entries::Place::AfterCard => Place::AfterCard,
+            entries::Place::Depth => Place::Depth {
+                depth: m.depth.max(0) as usize,
+                role: match m.role {
+                    Voice::System => Role::System,
+                    Voice::User => Role::User,
+                    Voice::Assistant => Role::Character,
+                },
+            },
+        },
+        probability: 100,
+        book_priority: f.book_priority,
+        ..Entry::default()
+    }
+}
+
+/// Takes the messages that always-on memories in the prompt cover out of
+/// the history, unless `memory_hide` is off. `used` holds the ids of the
+/// memories in the prompt. A keyword memory hides nothing: its messages
+/// would come and go with the topic. `shown` holds the ids of the messages
+/// in the history and stays in step with it.
+pub(super) fn add(
+    loaded: Loaded,
+    used: &HashSet<i64>,
+    shown: &mut Vec<i64>,
+    cx: &PromptContext,
+    input: &mut Input,
+) -> Vec<MemoryLeftOut> {
+    let hide = setting(&cx.g.request, "memory_hide")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    if hide {
+        let covered: HashSet<i64> = loaded
+            .memories
+            .iter()
+            .filter(|f| f.memory.mode == Mode::Always && used.contains(&f.memory.id))
+            .flat_map(|f| f.covered.iter().copied())
+            .collect();
+        let mut ids = shown.iter();
+        input
+            .history
+            .retain(|_| ids.next().is_none_or(|id| !covered.contains(id)));
+        shown.retain(|id| !covered.contains(id));
+    }
+    loaded.left_out
+}

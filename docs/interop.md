@@ -15,6 +15,11 @@ The setting is the user key `interop.sillytavern`: `false` is off, anything else
 
 Nothing is dropped on import. Data RustyTavern cannot use yet is stored as it was written, so a later version can pick it up and an export gives it back.
 
+## Memory books
+
+- `GET /api/memory/books/{id}/export` writes a memory book as a World Info file: title, text, keywords, always on or by keyword, on or off, order, position, depth and role.
+- What only RustyTavern has stays out: which messages a memory covers, its tier, what it was made from, its versions and the book's priority. In SillyTavern a memory therefore hides no messages.
+
 ## Quick Reply sets
 
 How to import them is in [slash-commands.md](slash-commands.md).

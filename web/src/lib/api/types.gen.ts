@@ -994,6 +994,10 @@ regex_skipped?: Array<RegexSkipped>,
  */
 left_out?: LeftOut, 
 /**
+ * Memories that applied and are not in this prompt.
+ */
+memories_left_out?: Array<MemoryLeftOut>, 
+/**
  * The tool calls the preset starts the reply with. Only in a preview:
  * a sent request has them with their results.
  */
@@ -1034,7 +1038,11 @@ book_id?: number,
 /**
  * The character, for a book embedded in a card.
  */
-character_id?: number, entry: string, 
+character_id?: number, 
+/**
+ * The memory, for an entry of a memory book.
+ */
+memory_id?: number, entry: string, 
 /**
  * The entry's key in a lorebook, or its index in a card's book.
  */
@@ -1336,6 +1344,108 @@ api_key?: string, command?: string, args?: Array<string>,
  * Variables to set, or with `null` to remove. The others stay.
  */
 env?: { [key in string]: string | null }, };
+
+export type MemoryMode = "always" | "keyword";
+
+export type MemoryPlace = "before_card" | "after_card" | "depth";
+
+export type MemoryRole = "system" | "user" | "assistant";
+
+export type MessageRange = { first: number, last: number, };
+
+export type MadeFrom = { id: number, rev: number, };
+
+export type MemoryBook = { id: number, name: string, 
+/**
+ * Higher priority books, lorebooks included, keep their entries first
+ * when the lore budget is short.
+ */
+priority: number, 
+/**
+ * Where it applies: `chat:<id>`, `character:<id>` or `group:<id>`.
+ */
+scope: string, 
+/**
+ * How many memories it holds.
+ */
+memories: number, rev: number, created_at: number, updated_at: number, };
+
+export type Memory = { id: number, book_id: number, 
+/**
+ * Can be empty.
+ */
+title: string, content: string, 
+/**
+ * World Info keys: plain text or `/regex/`.
+ */
+keywords: Array<string>, mode: MemoryMode, enabled: boolean, 
+/**
+ * Lower goes first in the prompt; higher is kept first when the lore
+ * budget is short.
+ */
+order: number, 
+/**
+ * 1 is a scene, 2 an arc made from scenes, and so on.
+ */
+tier: number, place: MemoryPlace, depth: number, role: MemoryRole, 
+/**
+ * The chat whose messages it covers; null when it covers none.
+ */
+chat_id: number | null, 
+/**
+ * The messages it covers, oldest first. Usually one range.
+ */
+ranges: Array<MessageRange>, made_from: Array<MadeFrom>, source: SummarySource, 
+/**
+ * The connection and prompt that wrote it; null when a person did.
+ */
+connection_id: number | null, prompt: string | null, 
+/**
+ * A covered message was edited or deleted since the text was saved.
+ */
+stale: boolean, rev: number, created_at: number, updated_at: number, };
+
+export type FullMemoryBook = { book: MemoryBook, 
+/**
+ * In order.
+ */
+memories: Array<Memory>, };
+
+export type MemoryVersion = { rev: number, title: string, content: string, keywords: Array<string>, chat_id: number | null, ranges: Array<MessageRange>, made_from: Array<MadeFrom>, source: SummarySource, connection_id: number | null, prompt: string | null, created_at: number, };
+
+export type CreateMemoryBook = { op_id: string, name: string, 
+/**
+ * `chat:<id>`, `character:<id>` or `group:<id>`.
+ */
+scope: string, priority?: number, };
+
+export type UpdateMemoryBook = { op_id: string, base_rev: number, name?: string, priority?: number, 
+/**
+ * Moves the book to another place.
+ */
+scope?: string, };
+
+export type CreateMemory = { op_id: string, content: string, title?: string, keywords?: Array<string>, mode?: MemoryMode, enabled?: boolean, order?: number, place?: MemoryPlace, depth?: number, role?: MemoryRole, ranges?: Array<MessageRange>, };
+
+export type UpdateMemory = { op_id: string, base_rev: number, 
+/**
+ * Moves it to another book.
+ */
+book_id?: number, title?: string, content?: string, keywords?: Array<string>, mode?: MemoryMode, enabled?: boolean, order?: number, place?: MemoryPlace, depth?: number, role?: MemoryRole, ranges?: Array<MessageRange>, };
+
+export type RestoreMemory = { op_id: string, base_rev: number, 
+/**
+ * The version to bring back, by its `rev`.
+ */
+rev: number, };
+
+export type MemoryLeftOutWhy = "budget" | "not_there";
+
+export type MemoryLeftOut = { memory_id: number, 
+/**
+ * The names when the prompt was built.
+ */
+book: string, memory: string, why: MemoryLeftOutWhy, };
 
 export type Entry = { value: unknown, rev: number, };
 
@@ -1670,7 +1780,7 @@ export type ToolResultPart = {
  */
 step: number, id: string, tool: string, text: string, };
 
-export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "lore_entry" | "persona" | "preset" | "connection" | "extension_data" | "chat_folder" | "chat_collection" | "character_collection" | "mcp_server" | "skill";
+export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "lore_entry" | "persona" | "preset" | "connection" | "extension_data" | "chat_folder" | "chat_collection" | "character_collection" | "mcp_server" | "skill" | "memory_book" | "memory";
 
 export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };
 

@@ -39,6 +39,64 @@ pub struct ExportChat {
     pub messages: Vec<ExportMessage>,
 }
 
+/// Where a World Info entry goes, with SillyTavern's number for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorldPlace {
+    BeforeCard = 0,
+    AfterCard = 1,
+    Depth = 4,
+}
+
+/// One entry of a world file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorldEntry {
+    /// The entry's name.
+    pub comment: String,
+    pub content: String,
+    pub keys: Vec<String>,
+    /// Always in the prompt.
+    pub constant: bool,
+    pub enabled: bool,
+    pub order: i64,
+    pub place: WorldPlace,
+    pub depth: i64,
+    /// Who says it at a depth: 0 system, 1 user, 2 assistant.
+    pub role: i64,
+}
+
+/// A SillyTavern World Info file with these entries, in this order.
+pub fn to_world_file(entries: &[WorldEntry]) -> Value {
+    let entries: Map<String, Value> = entries
+        .iter()
+        .enumerate()
+        .map(|(uid, e)| {
+            let entry = json!({
+                "uid": uid,
+                "key": e.keys,
+                "keysecondary": [],
+                "comment": e.comment,
+                "content": e.content,
+                "constant": e.constant,
+                "selective": false,
+                "selectiveLogic": 0,
+                "addMemo": true,
+                "order": e.order,
+                "position": e.place as i64,
+                "disable": !e.enabled,
+                "excludeRecursion": false,
+                "preventRecursion": false,
+                "probability": 100,
+                "useProbability": true,
+                "depth": e.depth,
+                "role": e.role,
+                "displayIndex": uid,
+            });
+            (uid.to_string(), entry)
+        })
+        .collect();
+    json!({ "entries": entries })
+}
+
 /// `2024-02-29T12:00:00.000Z` from Unix seconds, the form SillyTavern
 /// writes in `send_date` and `create_date`.
 pub fn iso_date(secs: i64) -> String {

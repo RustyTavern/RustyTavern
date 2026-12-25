@@ -643,9 +643,11 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
         "lore_entry_trash.lorebook_id",
         "lorebook_links.lorebook_id",
         "mcp_secrets.server_id",
+        "memory_entries.book_id",
         "memory_entries.chat_id",
         "memory_entries.first_message_id",
         "memory_entries.last_message_id",
+        "memory_entry_versions.entry_id",
         "message_lore.message_id",
         "message_parts.message_id",
         "message_presence.character_id",
@@ -671,7 +673,8 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
                     ('chats', 'chat_groups', 'characters', 'tags', 'lorebooks', 'personas',
                      'presets', 'connections', 'messages', 'card_versions', 'generations',
                      'ext_spaces', 'chat_folders', 'chat_collections',
-                     'character_collections', 'mcp_servers', 'skills')
+                     'character_collections', 'mcp_servers', 'skills', 'memory_books',
+                     'memory_entries')
                  ORDER BY 1",
             )?;
             let rows = st.query_map([], |r| r.get::<_, String>(0))?;

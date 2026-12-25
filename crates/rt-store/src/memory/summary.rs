@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Memory entries (ARCHITECTURE.md section 7). The first kind is the chat
-//! summary (SUM-01): one running summary per chat that covers the path from
-//! the first message to `last_message_id`. The prompt builder leaves the
+//! The chat summary (SUM-01): one running summary per chat that covers the
+//! path from the first message to `last_message_id`. The prompt builder leaves the
 //! covered messages out and puts the summary in their place; nothing about
 //! the messages themselves changes.
 //!
@@ -14,9 +13,10 @@
 use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::json;
 
+use super::{Source, hash, up};
 use crate::conversation::{chat_row, message_row};
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
@@ -25,33 +25,7 @@ use crate::sync;
 /// Longest summary accepted.
 pub const MAX_SUMMARY_BYTES: usize = 256 * 1024;
 
-const SUMMARY: &str = "summary";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum Source {
-    /// Written or edited by the user.
-    #[default]
-    Manual,
-    /// Written by a summary job (#487).
-    Generated,
-}
-
-impl Source {
-    fn as_str(self) -> &'static str {
-        match self {
-            Source::Manual => "manual",
-            Source::Generated => "generated",
-        }
-    }
-
-    fn parse(s: &str) -> Source {
-        match s {
-            "generated" => Source::Generated,
-            _ => Source::Manual,
-        }
-    }
-}
+pub(crate) const SUMMARY: &str = "summary";
 
 /// A chat's summary as clients see it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -98,10 +72,6 @@ pub struct NewSummary<'a> {
     pub source: Source,
     pub connection_id: Option<i64>,
     pub prompt: Option<&'a str>,
-}
-
-fn hash(content: &str) -> String {
-    blake3::hash(content.as_bytes()).to_hex().to_string()
 }
 
 const COLUMNS: &str = "id, chat_id, content, last_message_id, content_hash, source,
@@ -250,9 +220,9 @@ fn write(
         }
     };
     conn.execute(
-        "INSERT INTO memory_entry_versions (entry_id, rev, content, last_message_id, content_hash,
-            source, connection_id, prompt, cleared, created_at)
-         SELECT id, rev, content, last_message_id, content_hash, source, connection_id, prompt,
+        "INSERT INTO memory_entry_versions (entry_id, rev, chat_id, content, last_message_id,
+            content_hash, source, connection_id, prompt, cleared, created_at)
+         SELECT id, rev, chat_id, content, last_message_id, content_hash, source, connection_id, prompt,
             ?2, ?3
          FROM memory_entries WHERE id = ?1",
         params![id, cleared, now],
@@ -359,16 +329,7 @@ pub fn restore_summary(
 
 /// `id` and every message above it, deleted ones included.
 fn ancestors(conn: &Connection, id: i64) -> Result<HashSet<i64>> {
-    let mut st = conn.prepare_cached(
-        "WITH RECURSIVE up(id, parent_id) AS (
-             SELECT id, parent_id FROM messages WHERE id = ?1
-             UNION ALL
-             SELECT m.id, m.parent_id FROM messages m JOIN up ON m.id = up.parent_id
-         )
-         SELECT id FROM up",
-    )?;
-    let rows = st.query_map(params![id], |r| r.get(0))?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    Ok(up(conn, id)?.into_iter().collect())
 }
 
 /// The summary that applies to a prompt whose history ends at `end`, and
@@ -399,7 +360,7 @@ pub fn for_prompt(
 /// covered message says or whether it is there. The revision stays: the
 /// text did not change, and a client saving it should not get a conflict
 /// for a flag the server set.
-pub fn mark_stale(conn: &Connection, user_id: i64, chat_id: i64, ids: &[i64]) -> Result<()> {
+pub(super) fn mark_stale(conn: &Connection, user_id: i64, chat_id: i64, ids: &[i64]) -> Result<()> {
     let Some(s) = load(conn, chat_id)? else {
         return Ok(());
     };
@@ -461,26 +422,12 @@ pub fn copy_summary(
     )?;
     let id = conn.last_insert_rowid();
     conn.execute(
-        "INSERT INTO memory_entry_versions (entry_id, rev, content, last_message_id, content_hash,
-            source, connection_id, prompt, cleared, created_at)
-         SELECT id, rev, content, last_message_id, content_hash, source, connection_id, prompt,
+        "INSERT INTO memory_entry_versions (entry_id, rev, chat_id, content, last_message_id,
+            content_hash, source, connection_id, prompt, cleared, created_at)
+         SELECT id, rev, chat_id, content, last_message_id, content_hash, source, connection_id, prompt,
             0, ?2
          FROM memory_entries WHERE id = ?1",
         params![id, now],
-    )?;
-    Ok(())
-}
-
-/// Removes a chat's memory entries for good, before its messages go.
-pub(crate) fn purge_chat(conn: &Connection, chat_id: i64) -> Result<()> {
-    conn.execute(
-        "DELETE FROM memory_entry_versions
-         WHERE entry_id IN (SELECT id FROM memory_entries WHERE chat_id = ?1)",
-        params![chat_id],
-    )?;
-    conn.execute(
-        "DELETE FROM memory_entries WHERE chat_id = ?1",
-        params![chat_id],
     )?;
     Ok(())
 }

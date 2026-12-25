@@ -126,8 +126,9 @@ pub struct Activated {
     pub before: Vec<(String, String)>,
     pub after: Vec<(String, String)>,
     pub depth: Vec<(String, String, usize, Role)>,
-    /// Entries that matched but did not fit the budget.
-    pub over_budget: Vec<String>,
+    /// Entries that matched but did not fit the budget, as indexes into the
+    /// entries given to [`activate`].
+    pub over_budget: Vec<usize>,
     /// Every entry placed in the prompt and why, in insertion order.
     /// Entries left out by the budget or a probability roll are not here.
     pub used: Vec<Used>,
@@ -355,7 +356,7 @@ pub fn activate(
     for i in by_priority {
         let cost = count(&entries[i].content);
         if used + cost > s.budget {
-            out.over_budget.push(entries[i].source.clone());
+            out.over_budget.push(i);
             continue;
         }
         used += cost;
@@ -803,7 +804,7 @@ mod tests {
             &mut || 0.0,
         );
         assert_eq!(out.used.iter().map(|u| u.entry).collect::<Vec<_>>(), [1]);
-        assert_eq!(out.over_budget.len(), 1);
+        assert_eq!(out.over_budget, [0]);
     }
 
     #[test]

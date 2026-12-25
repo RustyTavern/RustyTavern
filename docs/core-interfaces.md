@@ -105,10 +105,10 @@ A part leaves out what it does not need: the author's note only has `add`. `add`
 
 | Place | Part | Trimmed to fit | Issue |
 |---|---|---|---|
-| 1 | World Info before the card | No | |
+| 1 | World Info before the card, memories (#86) among it | No | |
 | 2 | System prompt, card, scenario, persona | No | group scenario #22 |
 | 3 | Other members' cards | No | |
-| 4 | World Info after the card, then the tools for models without tool fields | No | #122 |
+| 4 | World Info after the card, memories (#86) among it, then the tools for models without tool fields | No | #122 |
 | 5 | Example dialogue | Yes, first | |
 | 6 | Chat summary | No | |
 | 7 | History, with text at a depth between its messages | Oldest first | extension text #121 #126 |

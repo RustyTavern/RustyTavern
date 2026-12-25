@@ -13,7 +13,7 @@ use rt_store::generations::{self as gens, HistoryTurn};
 use rt_store::rusqlite::Connection;
 
 use super::job::LeftOut;
-use super::{JobContext, PromptContext, summary};
+use super::{JobContext, PromptContext, memory, summary};
 
 pub(super) struct Loaded {
     /// Hidden messages already left out.
@@ -59,18 +59,19 @@ pub(super) struct Added {
     pub(super) left_out: Option<LeftOut>,
 }
 
-/// Adds the history. Takes `summary` away when it covers something the
-/// speaker may not know.
+/// Adds the history. Takes `summary` away, and each of `memories`, when it
+/// covers something the speaker may not know.
 pub(super) fn add(
     loaded: Loaded,
     summary: &mut summary::Loaded,
+    memories: &mut memory::Loaded,
     cx: &PromptContext,
     input: &mut Input,
 ) -> Added {
     let mut turns = loaded.turns;
     let left_out = loaded
         .seen
-        .map(|seen| limit(&mut turns, &seen, summary, cx));
+        .map(|seen| limit(&mut turns, &seen, summary, memories, cx));
     // Scripts change the copy of the history sent to the model; stored
     // messages stay as they are.
     let mut scripts = Prepared::new(cx.scripts, Stage::Prompt);
@@ -125,16 +126,26 @@ fn limit(
     turns: &mut Vec<HistoryTurn>,
     seen: &HashSet<i64>,
     summary: &mut summary::Loaded,
+    memories: &mut memory::Loaded,
     cx: &PromptContext,
 ) -> LeftOut {
+    let flags_for = |covered: &dyn Fn(i64) -> bool| -> Vec<knowledge::Turn> {
+        turns
+            .iter()
+            .map(|h| knowledge::Turn {
+                present: seen.contains(&h.id),
+                covered: covered(h.id),
+            })
+            .collect()
+    };
+    // The summary's rule, for each memory on its own.
+    memories.limit(|covered| {
+        let covered: HashSet<i64> = covered.iter().copied().collect();
+        let flags = flags_for(&|id| covered.contains(&id));
+        knowledge::limit(&flags, true, cx.speaker.knows).summary
+    });
     let covered = summary.as_ref().map(|(_, c)| c);
-    let flags: Vec<knowledge::Turn> = turns
-        .iter()
-        .map(|h| knowledge::Turn {
-            present: seen.contains(&h.id),
-            covered: covered.is_some_and(|c| c.contains(&h.id)),
-        })
-        .collect();
+    let flags = flags_for(&|id| covered.is_some_and(|c| c.contains(&id)));
     let kept = knowledge::limit(&flags, summary.is_some(), cx.speaker.knows);
     let mut keep = kept.keep.iter();
     turns.retain(|_| keep.next().copied().unwrap_or(true));

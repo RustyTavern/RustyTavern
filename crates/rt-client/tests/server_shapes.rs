@@ -56,6 +56,7 @@ fn lore_use_parses() {
             book: "Atlas".into(),
             book_id: Some(4),
             character_id: None,
+            memory_id: None,
             entry: "Harbor".into(),
             entry_id: "0".into(),
             why: LoreWhy::Recursion,
@@ -575,6 +576,77 @@ fn summary_parses() {
     assert!(c.cleared);
     let p: api::SummaryPosition = round_trip(&rt_prompt::summary::Position::Depth);
     assert_eq!(p, api::SummaryPosition::Depth);
+}
+
+#[test]
+fn memory_books_parse() {
+    use rt_store::memory::books::{FullBook, MemoryBook};
+    use rt_store::memory::entries::{MadeFrom, Memory, MemoryVersion, Mode, Place, Voice};
+    use rt_store::memory::{Range, Source};
+    let range = Range { first: 3, last: 9 };
+    let made = MadeFrom { id: 4, rev: 2 };
+    let full = FullBook {
+        book: MemoryBook {
+            id: 1,
+            name: "Scenes".into(),
+            priority: 2,
+            scope: rt_core::settings::Scope::Chat(5),
+            memories: 1,
+            rev: 3,
+            created_at: 10,
+            updated_at: 11,
+        },
+        memories: vec![Memory {
+            id: 7,
+            book_id: 1,
+            title: "Gate".into(),
+            content: "They met.".into(),
+            keywords: vec!["gate".into()],
+            mode: Mode::Keyword,
+            enabled: true,
+            order: 100,
+            tier: 2,
+            place: Place::Depth,
+            depth: 4,
+            role: Voice::Assistant,
+            chat_id: Some(5),
+            ranges: vec![range],
+            made_from: vec![made],
+            source: Source::Generated,
+            connection_id: Some(6),
+            prompt: Some("Sum up.".into()),
+            stale: true,
+            rev: 2,
+            created_at: 10,
+            updated_at: 11,
+        }],
+    };
+    let c: api::FullMemoryBook = round_trip(&full);
+    assert_eq!(c.book.scope, "chat:5");
+    assert_eq!(c.memories[0].place, api::MemoryPlace::Depth);
+    let c: api::MemoryVersion = round_trip(&MemoryVersion {
+        rev: 1,
+        title: String::new(),
+        content: "They met.".into(),
+        keywords: vec![],
+        chat_id: None,
+        ranges: vec![],
+        made_from: vec![],
+        source: Source::Manual,
+        connection_id: None,
+        prompt: None,
+        created_at: 10,
+    });
+    assert_eq!(c.source, api::SummarySource::Manual);
+    for mode in [Mode::Always, Mode::Keyword] {
+        let _: api::MemoryMode = round_trip(&mode);
+    }
+    for place in [Place::BeforeCard, Place::AfterCard, Place::Depth] {
+        let _: api::MemoryPlace = round_trip(&place);
+    }
+    for role in [Voice::System, Voice::User, Voice::Assistant] {
+        let _: api::MemoryRole = round_trip(&role);
+    }
 }
 
 #[test]
