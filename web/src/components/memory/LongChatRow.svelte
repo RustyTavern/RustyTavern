@@ -24,15 +24,41 @@
     return setting in chat.settings ? { note: t('summary.own'), action: t('summary.useAll'), label: t('summary.useAllNamed', { setting: name }), drop } : null;
   });
 
-  async function store(raw: unknown): Promise<void> {
-    if (!chat) {
-      await app.setUserSetting(setting, raw);
-      return;
-    }
+  const entry = () => (chat ? chat.settings : app.userSettings)[setting];
+  const revision = () => entry()?.rev ?? 0;
+
+  /** Saves from the revision `base`. The revision it is at now, or null when it was not saved. */
+  async function send(raw: unknown, base: number): Promise<number | null> {
+    if (!chat) return (await app.setUserSetting(setting, raw, base)) ? revision() : null;
     try {
-      await chat.setSetting(setting, raw);
+      await chat.setSetting(setting, raw, base);
+      return revision();
     } catch (e) {
       app.toast(errText(e), 'error');
+      return null;
+    }
+  }
+
+  let last: Promise<number | null> = Promise.resolve(null);
+  let waiting = 0;
+
+  /**
+   * One save at a time: a click on Reset first saves what was typed, and then
+   * starts from that save. When that one failed, it starts from what the
+   * person saw, so a change made elsewhere is still a conflict.
+   */
+  async function store(raw: unknown): Promise<void> {
+    const seen = revision();
+    const before = waiting ? last : null;
+    waiting++;
+    last = (async () => {
+      const mine = await before;
+      return send(raw, mine ?? seen);
+    })();
+    try {
+      await last;
+    } finally {
+      waiting--;
     }
   }
 
@@ -59,6 +85,13 @@
       else await save(typedCount(setting as CountKey, sent));
     }
     if (el.value === sent) el.value = boxed();
+  }
+
+  /** A lone "-" reads as an empty box, so leaving it is no change and "" would not clear it. */
+  function tidy(el: HTMLInputElement) {
+    if (!el.validity.badInput) return;
+    el.value = '0';
+    el.value = boxed();
   }
 
   async function saveText(el: HTMLInputElement | HTMLTextAreaElement) {
@@ -92,6 +125,7 @@
         aria-valuetext={canBeOff && value === 0 ? t('settings.row.off') : undefined}
         aria-describedby={describedby}
         onchange={(e) => void saveCount(e.currentTarget)}
+        onblur={(e) => tidy(e.currentTarget)}
       />
     {:else if control.kind === 'text'}
       <textarea {id} rows="4" value={value as string} aria-describedby={describedby} onchange={(e) => void saveText(e.currentTarget)}></textarea>

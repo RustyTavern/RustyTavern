@@ -75,6 +75,57 @@ test('a changed value is marked, and Reset brings the built-in one back', { tag:
   ]);
 });
 
+test('Reset right after typing resets, also when saving is slow', { tag: '@phone' }, async ({ page }) => {
+  await env.api.setUserSetting('history_keep_newest', 3);
+  await openPage(page);
+  const newest = row(page, 'history_keep_newest');
+  const box = page.getByRole('spinbutton', { name: 'Always send the newest' });
+  const answers: number[] = [];
+  page.on('response', (r) => r.url().endsWith('/api/settings') && r.request().method() === 'POST' && answers.push(r.status()));
+  await page.route('**/api/settings', async (route) => {
+    if (route.request().method() === 'POST') await new Promise((r) => setTimeout(r, 150));
+    await route.continue();
+  });
+  // Without leaving the box: the click on Reset does that, which saves the 7.
+  await box.fill('7');
+  await newest.getByRole('button', { name: 'Reset Always send the newest' }).click();
+  await expect.poll(() => answers).toEqual([200, 200]);
+  await expect(box).toHaveValue('1');
+  await expect(newest).not.toContainText('Changed by you');
+  expect((await stored()).history_keep_newest).toBeUndefined();
+
+  // The built-in number typed over another, then Reset.
+  await type(box, '3');
+  await expect(newest).toContainText('Changed by you');
+  await box.fill('1');
+  await newest.getByRole('button', { name: 'Reset Always send the newest' }).click();
+  await expect(newest).not.toContainText('Changed by you');
+  await expect.poll(() => answers).toEqual([200, 200, 200, 200, 200]);
+  await expect(box).toHaveValue('1');
+});
+
+test('a reset after a change made elsewhere is still a conflict', async ({ page }) => {
+  await env.api.setUserSetting('history_keep_newest', 3);
+  await openPage(page);
+  const newest = row(page, 'history_keep_newest');
+  const box = page.getByRole('spinbutton', { name: 'Always send the newest' });
+  await expect(box).toHaveValue('3');
+  // The other change is stored after this page sent nothing yet, and before its saves arrive.
+  let first = true;
+  await page.route('**/api/settings', async (route) => {
+    if (route.request().method() === 'POST' && first) {
+      first = false;
+      await env.api.setUserSetting('history_keep_newest', 5);
+    }
+    await route.continue();
+  });
+  await box.fill('7');
+  await newest.getByRole('button', { name: 'Reset Always send the newest' }).click();
+  await expect(page.getByText(/changed in another tab/).first()).toBeVisible();
+  await expect(box).toHaveValue('5');
+  expect((await stored()).history_keep_newest.value).toBe(5);
+});
+
 test('a number that is off says so', { tag: '@phone' }, async ({ page }) => {
   await openPage(page);
   const summary = page.getByRole('spinbutton', { name: 'Update the summary after' });
@@ -89,6 +140,13 @@ test('a number that is off says so', { tag: '@phone' }, async ({ page }) => {
   await expect(trackers).toHaveAttribute('placeholder', 'Off');
   await expect(trackers).toHaveAttribute('aria-valuetext', 'Off');
   expect((await stored()).tracker_every.value).toBe(0);
+
+  // A lone "-" is no number: nothing is saved, and Off shows again.
+  await summary.focus();
+  await page.keyboard.type('-');
+  await summary.blur();
+  expect(await summary.evaluate((el: HTMLInputElement) => el.validity.badInput)).toBe(false);
+  expect((await stored()).summary_auto_every).toBeUndefined();
 
   await type(summary, '20');
   await expect(row(page, 'summary_auto_every')).toContainText('Changed by you');
@@ -117,11 +175,15 @@ test('a fold counts its settings and the changed ones, and stays as it was left'
   await type(page.getByRole('spinbutton', { name: 'Tracker depth' }), '4');
   await expect(more.locator('summary')).toContainText('2 changed');
 
+  // The browser reports a fold just after it moved, so wait before leaving the page.
+  const kept = () => page.evaluate(() => localStorage.getItem('rt.folds'));
+  await expect.poll(kept).toContain('trackers');
   await openPage(page);
   await expect(more).toHaveAttribute('open');
   await expect(fold(page, 'More memory settings')).not.toHaveAttribute('open');
   await more.locator('summary').click();
   await expect(row(page, 'tracker_depth')).toBeHidden();
+  await expect.poll(kept).not.toContain('trackers');
   await openPage(page);
   await expect(more.locator('summary')).toContainText('2 changed');
   await expect(more).not.toHaveAttribute('open');
