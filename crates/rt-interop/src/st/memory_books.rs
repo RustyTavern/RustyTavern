@@ -154,16 +154,20 @@ impl Marked<'_> {
         let Some(link) = library::import_link(conn, self.user_id, SOURCE, &key)? else {
             return Ok(None);
         };
-        let extra: Option<String> = conn
+        // Saves used to drop it from the memory, but not from its versions.
+        let rest: Option<String> = conn
             .query_row(
-                "SELECT extra FROM memory_entries WHERE id = ?1 AND user_id = ?2",
+                "SELECT coalesce(e.extra -> '$.st_entry',
+                    (SELECT v.extra -> '$.st_entry' FROM memory_entry_versions v
+                     WHERE v.entry_id = e.id AND v.extra -> '$.st_entry' IS NOT NULL
+                     ORDER BY v.rev LIMIT 1))
+                 FROM memory_entries e WHERE e.id = ?1 AND e.user_id = ?2",
                 params![link.entity_id, self.user_id],
                 |r| r.get(0),
             )
-            .optional()?;
-        Ok(extra
-            .and_then(|x| serde_json::from_str::<Value>(&x).ok())
-            .and_then(|mut x| Some(x.get_mut("st_entry")?.take())))
+            .optional()?
+            .flatten();
+        Ok(rest.and_then(|x| serde_json::from_str(&x).ok()))
     }
 
     /// What the scenes under an entry cover: the entry itself, or those an

@@ -283,7 +283,9 @@ pub(super) const COLUMNS: &str = "e.id, e.book_id, e.title, e.content, e.keyword
     e.last_message_id, e.ranges, e.made_from, e.source, e.connection_id, e.prompt, e.stale,
     e.rev, e.created_at, e.updated_at, e.kind, e.extra";
 
-/// The `extra` column of a memory and of its versions.
+/// The `extra` column of a memory and of its versions. An imported memory
+/// also has `st_entry` there, what its World Info entry holds that has no
+/// field here. It is not read into a [`Memory`], so [`save`] carries it over.
 #[derive(Default, Serialize, Deserialize)]
 struct Extra {
     #[serde(default)]
@@ -697,7 +699,8 @@ pub(super) fn save(
             role = ?12, first_message_id = ?13, last_message_id = ?14, ranges = ?15,
             made_from = ?16, content_hash = ?17, source = ?18, connection_id = ?19, prompt = ?20,
             stale = (stale AND NOT ?21) OR ?22, rev = rev + 1, updated_at = ?23,
-            extra = ?24
+            extra = CASE WHEN extra -> '$.st_entry' IS NULL THEN ?24
+                ELSE json_set(coalesce(?24, '{}'), '$.st_entry', extra -> '$.st_entry') END
          WHERE id = ?1",
         params![
             m.id,
