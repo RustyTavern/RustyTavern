@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Checks a release archive as a user would get it: what is in it, its version,
+# and a few browser tests, to see that the program starts and the app loads and
+# answers on this system. The release workflow runs the whole end-to-end suite
+# on Linux besides.
+#
+#   scripts/check-archive.sh ARCHIVE VERSION FOLDER
+#
+# FOLDER is where ARCHIVE is already unpacked.
+set -euo pipefail
+
+name=$(basename "$1")
+name=${name%.zip}
+name=${name%.tar.gz}
+version=$2
+folder=$(cd "$3/$name" && pwd)
+exe=""
+if [[ "$name" == *windows* ]]; then
+  exe=.exe
+  # Node.js does not know Git Bash's paths.
+  folder=$(cygpath -m "$folder")
+fi
+cd "$(dirname "$0")/.."
+
+# One program to open at the top; the window program is in lib.
+ls -R "$folder"
+[[ "$(cd "$folder" && echo rustytavern*)" == "rustytavern$exe" ]] || { echo "::error::The top folder must hold one program, rustytavern$exe"; exit 1; }
+[[ -x "$folder/lib/rustytavern-servo$exe" ]] || { echo "::error::lib/rustytavern-servo$exe is missing"; exit 1; }
+says=$("$folder/rustytavern$exe" --version)
+echo "$says"
+[[ " $says " == *" $version "* ]] || { echo "::error::The archive for $version says: $says"; exit 1; }
+"$folder/rustytavern$exe" --help | grep -- --webview >/dev/null
+
+cd e2e
+npm ci
+npx playwright install --with-deps --only-shell chromium
+RT_BIN="$folder/rustytavern$exe" npx playwright test shell.spec.ts chat.spec.ts --project=desktop

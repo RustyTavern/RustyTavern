@@ -48,4 +48,4 @@ jobs:
       # What the release build does on this platform, the window program included.
       - name: Build the archive
         if: ${{ !cancelled() }}
-        run: scripts/package.sh aarch64-apple-darwin "early-${GITHUB_SHA::8}"
+        run: scripts/package.sh "early-${GITHUB_SHA::8}"

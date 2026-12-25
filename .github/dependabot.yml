@@ -40,20 +40,9 @@ updates:
     schedule:
       interval: monthly
     groups:
+      # Every line has to name the same commit, and the owner reads what changed
+      # there, so it gets a pull request of its own.
+      release-workflows:
+        patterns: ["AbyssinianSystems/release-workflows*"]
       actions:
         patterns: ["*"]
-  - package-ecosystem: npm
-    directory: /scripts/release
-    commit-message:
-      prefix: build
-      include: scope
-    schedule:
-      interval: monthly
-    groups:
-      release:
-        patterns: ["*"]
-    ignore:
-      # semantic-release 26 and its plugins need Node 26.13 and .nvmrc is on 24.
-      # CI never runs the release tools, so a major that breaks them looks green.
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
