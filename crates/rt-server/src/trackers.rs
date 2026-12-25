@@ -226,9 +226,12 @@ pub async fn of_chat(
     let all = state
         .store
         .read(move |c| {
-            let trackers = store::of_chat(c, uid, chat_id)?;
-            let update = store::job_shown(c, uid, chat_id)?.map(|(g, j)| view(g, j));
-            let rules = engine::rules_of(c, uid, chat_id)?;
+            // One snapshot, or an update that ends in between shows as over
+            // beside the states from before it.
+            let tx = c.unchecked_transaction()?;
+            let trackers = store::of_chat(&tx, uid, chat_id)?;
+            let update = store::job_shown(&tx, uid, chat_id)?.map(|(g, j)| view(g, j));
+            let rules = engine::rules_of(&tx, uid, chat_id)?;
             Ok(ChatTrackers {
                 trackers,
                 update,
