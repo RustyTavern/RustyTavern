@@ -21,8 +21,8 @@ const ALL: Record<PageId, string> = {
   personas: 'personas.default personas.add',
   world_info: 'lorebooks lore.priority lore.new lore.import',
   long_chats:
-    'summary_hide history_keep_newest summary_keep_recent summary_position summary_template summary_prompt summary_max_tokens summary_connection summary_auto_every summary_auto_idle summary_auto_when_off summary_auto_save',
-  memory: 'memory_hide history_keep_newest memory_prompt memory_combine_prompt memory_connection memory_max_tokens',
+    'history_keep_newest summary_auto_every summary_auto_save summary_hide summary_auto_idle summary_auto_when_off summary_keep_recent summary_connection summary_max_tokens summary_position summary_prompt summary_template memory_hide memory_connection memory_max_tokens memory_prompt memory_combine_prompt tracker_every tracker_connection tracker_max_tokens tracker_in_prompt tracker_depth',
+  memory: '',
   regex: 'regex.levels regex.add regex.import',
   appearance: 'ui.theme theme.import ui.dialogue_colors font.chat font.interface font.code ui.custom_css',
   tabs: 'notify notify.desktop ui.tab_mode ui.dialog_click_outside window.engine',
@@ -59,8 +59,8 @@ describe('the pages of Settings', () => {
     const files = readdirSync('src/components', { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.svelte'));
     const code = files.map((f) => readFileSync(join('src/components', f), 'utf8')).join('\n');
     // Anchors made from a key: `sampler.${…}`, `tool.${…}`, `font.${…}` and the
-    // rows of summary and backup settings.
-    const made = /^(sampler|tool|font)\.|^summary_|^backups\./;
+    // rows of the Long chats page and of backups.
+    const made = /^(sampler|tool|font)\.|^(summary|memory|tracker)_|^history_keep_newest$|^backups\./;
     for (const id of pages.flatMap((p) => PAGES[p].settings.map((s) => s.id))) {
       const said = new RegExp(`data-setting=(["{][^\\n>]*[\\s"'])?["']?${id.replaceAll('.', '\\.')}[\\s"']`).test(code);
       expect(said || made.test(id), id).toBe(true);

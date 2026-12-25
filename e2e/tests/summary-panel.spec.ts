@@ -69,7 +69,7 @@ test('summarize, accept, see the marker, and the next request leaves the message
   await expect(marked(page)).toHaveCount(0);
 
   model.setReply('Alpha to echo happened at the gate.');
-  await panel(page).getByRole('button', { name: 'Summarize' }).click();
+  await panel(page).getByRole('button', { name: 'Summarize', exact: true }).click();
   const draft = panel(page).getByRole('textbox', { name: 'Draft summary' });
   await expect(draft).toHaveValue('Alpha to echo happened at the gate.');
   await draft.fill('Alpha to echo happened at the gate, edited.');
@@ -159,7 +159,7 @@ test('stopping keeps the draft, and it is still there after closing and reopenin
 
   model.setReply('One two three four five six seven eight nine ten eleven twelve.');
   model.setDelay(1000);
-  await panel(page).getByRole('button', { name: 'Summarize' }).click();
+  await panel(page).getByRole('button', { name: 'Summarize', exact: true }).click();
   await expect(panel(page).locator('.stream')).toContainText('One');
   await expect(panel(page).getByText('Writing the summary…')).toBeVisible();
   await panel(page).getByRole('button', { name: 'Stop', exact: true }).click();
@@ -185,7 +185,7 @@ test('settings: covered messages can be shown to the model again', { tag: '@phon
   await expect(marked(page)).toHaveCount(3);
   await openPanel(page);
   await panel(page).getByText('Settings', { exact: true }).click();
-  await panel(page).getByLabel('Hide covered messages from the model').uncheck();
+  await panel(page).getByLabel('Leave out messages the summary covers').uncheck();
   await panel(page).getByRole('button', { name: 'Close summary' }).click();
   await expect(marked(page)).toHaveCount(0);
 });
@@ -215,14 +215,14 @@ test('settings: the longest summary goes into the request, and an empty answer i
   await open(page, title);
   await openPanel(page);
   await panel(page).getByText('Settings', { exact: true }).click();
-  const longest = panel(page).getByRole('spinbutton', { name: 'Longest summary, in tokens' });
+  const longest = panel(page).getByRole('spinbutton', { name: 'Longest summary' });
   await longest.fill('900');
   await longest.blur();
   await expect
     .poll(async () => (await env.api.get<any>(`/api/settings?scope=chat:${id}`)).entries.summary_max_tokens?.value)
     .toBe(900);
   model.setReply(' ');
-  await panel(page).getByRole('button', { name: 'Summarize' }).click();
+  await panel(page).getByRole('button', { name: 'Summarize', exact: true }).click();
   await expect(panel(page)).toContainText('The model wrote no summary.');
   expect(model.requests.at(-1).max_length).toBe(900);
   model.setReply('They met at the gate.');

@@ -7,6 +7,7 @@
 import type { TabTarget } from '../api/types';
 import { t } from '../i18n/index.svelte';
 import { SAMPLERS } from './generationFields';
+import { ROWS, SECTIONS } from './longChats';
 
 /** What decides whether someone sees a page or a setting. */
 export interface Viewer {
@@ -135,32 +136,15 @@ export const PAGES: Record<PageId, Page> = {
   long_chats: {
     title: () => t('settings.index.page.longChats'),
     kind: 'summaries',
-    settings: [
-      { id: 'summary_hide', name: () => t('summary.hide'), help: () => t('summary.hideHint') },
-      { id: 'history_keep_newest', name: () => t('summary.keepNewest'), help: () => t('summary.keepNewestHint') },
-      { id: 'summary_keep_recent', name: () => t('summary.keepRecent'), help: () => t('summary.keepRecentHint') },
-      { id: 'summary_position', name: () => t('summary.position'), help: () => `${t('summary.beforeHistory')} · ${t('summary.atDepth')}` },
-      { id: 'summary_template', name: () => t('summary.template'), help: () => t('summary.templateHint', { marker: '{{summary}}' }) },
-      { id: 'summary_prompt', name: () => t('summary.prompt'), help: () => t('summary.promptHint') },
-      { id: 'summary_max_tokens', name: () => t('summary.maxTokens'), help: () => t('summary.maxTokensHint', { count: 600 }) },
-      { id: 'summary_connection', name: () => t('summary.connection') },
-      { id: 'summary_auto_every', name: () => t('summary.autoEvery'), help: () => t('summary.autoHint') },
-      { id: 'summary_auto_idle', name: () => t('summary.autoIdle'), help: () => t('summary.autoHint') },
-      { id: 'summary_auto_when_off', name: () => t('summary.autoWhenOff'), help: () => t('summary.autoWhenOffHint') },
-      { id: 'summary_auto_save', name: () => t('summary.autoSave'), help: () => t('summary.autoSaveHint') },
-    ],
+    // The summary's depth has a row only while the summary is inside the history.
+    settings: SECTIONS.flatMap((s) => [...s.shown, ...(s.more?.keys ?? [])])
+      .filter((k) => k !== 'summary_depth')
+      .map((id) => ({ id, name: ROWS[id].name, help: ROWS[id].help })),
   },
   memory: {
     title: () => t('settings.index.page.memory'),
     kind: 'memory',
-    settings: [
-      { id: 'memory_hide', name: () => t('memory.page.hide'), help: () => t('memory.page.hideHint') },
-      { id: 'history_keep_newest', name: () => t('memory.page.keepNewest'), help: () => t('memory.page.keepNewestHint') },
-      { id: 'memory_prompt', name: () => t('memory.scene.prompt'), help: () => t('memory.scene.promptHint') },
-      { id: 'memory_combine_prompt', name: () => t('memory.scene.combinePrompt'), help: () => t('memory.scene.combinePromptHint') },
-      { id: 'memory_connection', name: () => t('memory.scene.connection') },
-      { id: 'memory_max_tokens', name: () => t('memory.scene.maxTokens'), help: () => t('memory.scene.maxTokensHint', { count: 600 }) },
-    ],
+    settings: [],
   },
   regex: {
     title: () => t('settings.index.page.regex'),

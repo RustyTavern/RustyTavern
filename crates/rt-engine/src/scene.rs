@@ -518,8 +518,7 @@ struct TooLong {
     context: usize,
 }
 
-const LARGER: &str =
-    "pick a connection with a larger context for memories in Settings, Memory books";
+const LARGER: &str = "pick a connection with a larger context for memories in Settings, Long chats";
 
 impl TooLong {
     fn of_messages(self) -> StoreError {

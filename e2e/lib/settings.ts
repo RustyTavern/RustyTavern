@@ -20,3 +20,11 @@ export async function openSettings(page: Page, name?: string): Promise<void> {
   await indexRow(page, name).click();
   await expect(settingsPage(page, name)).toBeVisible();
 }
+
+/** The fold with this name on the open page, opened if it is closed. */
+export async function openFold(page: Page, name: string): Promise<Locator> {
+  const fold = page.locator('details').filter({ has: page.locator('summary', { hasText: name }), visible: true });
+  if ((await fold.getAttribute('open')) === null) await fold.locator('summary').click();
+  await expect(fold).toHaveAttribute('open');
+  return fold;
+}

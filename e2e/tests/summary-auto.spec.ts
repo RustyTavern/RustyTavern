@@ -64,7 +64,7 @@ test('every N messages: the update waits as a draft to accept', async ({ page })
   const id = await newChat(title);
   await open(page, title);
   await openPanel(page);
-  const every = panel(page).getByRole('spinbutton', { name: 'Update after this many new messages' });
+  const every = panel(page).getByRole('spinbutton', { name: 'Update the summary after' });
   await every.fill('3');
   await every.blur();
   await expect
@@ -90,14 +90,14 @@ test('the newest messages can be left out of the summary', { tag: '@phone' }, as
   const all = (await env.api.get<any>(`/api/chats/${id}`)).messages as any[];
   await open(page, title);
   await openPanel(page);
-  const keep = panel(page).getByRole('spinbutton', { name: 'Newest messages to leave out of the summary' });
+  const keep = panel(page).getByRole('spinbutton', { name: 'Do not summarize the newest' });
   await keep.fill('2');
   await keep.blur();
   await expect
     .poll(async () => (await env.api.get<any>(`/api/settings?scope=chat:${id}`)).entries.summary_keep_recent?.value)
     .toBe(2);
   model.setReply('It began.');
-  await panel(page).getByRole('button', { name: 'Summarize' }).click();
+  await panel(page).getByRole('button', { name: 'Summarize', exact: true }).click();
   await panel(page).getByRole('button', { name: 'Accept' }).click();
   await expect(panel(page).getByTestId('summary-reach')).toHaveText(`Covers messages 1 to ${all.length - 2}`);
   expect((await env.api.get<any>(`/api/chats/${id}/summary`)).summary.last_message_id).toBe(all.at(-3).id);
@@ -108,10 +108,10 @@ test('save without review: the summary updates by itself', async ({ page }) => {
   const id = await newChat(title);
   await open(page, title);
   await openPanel(page);
-  const every = panel(page).getByRole('spinbutton', { name: 'Update after this many new messages' });
+  const every = panel(page).getByRole('spinbutton', { name: 'Update the summary after' });
   await every.fill('3');
   await every.blur();
-  const save = panel(page).getByRole('checkbox', { name: 'Save updates without review' });
+  const save = panel(page).getByRole('switch', { name: 'Save updates without review' });
   await save.check();
   await expect
     .poll(async () => (await env.api.get<any>(`/api/settings?scope=chat:${id}`)).entries.summary_auto_save?.value)

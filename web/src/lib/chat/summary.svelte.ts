@@ -23,7 +23,7 @@ import type {
 import { app } from '../app.svelte';
 import { queue } from './generation.svelte';
 import type { ChatState } from './chat.svelte';
-import { inUse } from './summarySettings';
+import { inUse, keepNewest } from './summarySettings';
 
 /** How much of the path a summary covers, as message counts. */
 export type Reach =
@@ -50,15 +50,6 @@ export function reach(path: readonly Pick<Message, 'id'>[], last: number, hasMor
  */
 export function covers(path: readonly Pick<Message, 'id'>[], index: number, last: number): boolean {
   return index <= path.findIndex((m) => m.id === last);
-}
-
-/**
- * The setting `history_keep_newest`: how many of the newest messages the
- * model gets even when a summary or memory covers them. At least one, as on
- * the server (rt-engine prompt::keep_newest).
- */
-export function keepNewest(value: unknown): number {
-  return typeof value === 'number' && value >= 1 ? Math.floor(value) : 1;
 }
 
 /** Whether the message at `index` is among the `keep` newest visible ones. */
