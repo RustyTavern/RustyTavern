@@ -239,6 +239,18 @@ export const memory = {
   staleHint: 'A message it covers was edited or deleted, or a memory it was made from was edited. Saving the text clears this mark.',
   up: 'Move {name} up',
   down: 'Move {name} down',
+  placement: {
+    label: 'Placement',
+    beforeCard: 'Before the card',
+    afterCard: 'After the card',
+    atDepth: 'In the chat, at a depth',
+    depth: 'Depth (messages from the end)',
+    depthInvalid: 'The depth must be a whole number from 0 to {max}.',
+    role: 'Said by',
+    system: 'System',
+    user: 'User',
+    assistant: 'Character',
+  },
   edit: {
     title: 'Title',
     text: 'Memory text',
