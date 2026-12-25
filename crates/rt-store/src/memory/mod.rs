@@ -147,7 +147,7 @@ pub(crate) fn purge_chat(conn: &Connection, user_id: i64, chat_id: i64) -> Resul
 }
 
 /// A JSON column of this module, which only this module writes.
-fn json_column<T: serde::de::DeserializeOwned>(
+pub(crate) fn json_column<T: serde::de::DeserializeOwned>(
     r: &rusqlite::Row<'_>,
     at: usize,
 ) -> rusqlite::Result<T> {

@@ -1071,6 +1071,89 @@ async fn memory_books_follow_the_rules_of_a_copy() {
     assert_eq!(b.count("memory_books").await, 2);
 }
 
+/// What a memory and its versions, oldest first, keep from a World Info entry.
+async fn st_entries(s: &Server, id: i64) -> Vec<Value> {
+    s.w(move |c, _| {
+        let mut st = c.prepare(
+            "SELECT extra -> '$.st_entry' FROM memory_entries WHERE id = ?1
+             UNION ALL
+             SELECT * FROM (SELECT extra -> '$.st_entry' FROM memory_entry_versions
+                 WHERE entry_id = ?1 ORDER BY rev)",
+        )?;
+        let rows = st.query_map(params![id], |r| r.get::<_, Option<String>>(0))?;
+        Ok(rows
+            .map(|t| {
+                t.unwrap()
+                    .map_or(Value::Null, |t| serde_json::from_str(&t).unwrap())
+            })
+            .collect())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn an_imported_memory_keeps_the_rest_of_its_entry() {
+    let a = world().await;
+    let scene = a.server.send(a.one_chat()).await.1.memory_books[0].memories[0]
+        .meta
+        .id;
+    let entry = |n: i64| json!({ "keysecondary": ["ash"], "probability": n, "delay": 0.1 });
+    let (now, first) = (entry(40), entry(60));
+    let (n, f) = (now.clone(), first.clone());
+    a.server
+        .w(move |c, _| {
+            // Beside what a memory has there of its own.
+            c.execute(
+                "UPDATE memory_entries SET extra = json_object('tells_of', json_array(),
+                    'st_entry', json(?2)) WHERE id = ?1",
+                params![scene, n.to_string()],
+            )?;
+            c.execute(
+                "UPDATE memory_entry_versions SET extra = json_object('st_entry', json(?2))
+                 WHERE entry_id = ?1 AND rev = 1",
+                params![scene, f.to_string()],
+            )?;
+            Ok(())
+        })
+        .await;
+
+    let b = Server::new().await;
+    let sent = a.server.send(a.one_chat()).await;
+    let uid = sent.1.memory_books[0].memories[0].meta.uid.clone();
+    b.receive(sent.clone()).await.unwrap();
+    let here = b.by_uid(uid).await;
+    let all = [now.clone(), first, Value::Null];
+    assert_eq!(st_entries(&a.server, scene).await, all);
+    assert_eq!(st_entries(&b, here).await, all);
+
+    // It stays through a change here.
+    b.w(move |c, u| {
+        let m = memories::memory(c, u, here)?;
+        let text = MemoryPatch {
+            content: Some("Changed here.".into()),
+            ..MemoryPatch::default()
+        };
+        memories::update(c, u, here, m.rev, &text)
+    })
+    .await;
+    assert_eq!(st_entries(&b, here).await[0], now);
+
+    // A copy from an older server has none.
+    let old = serde_json::to_value(&sent.1).unwrap();
+    let old = old.to_string().replace("\"st_entry\"", "\"unknown\"");
+    let c = Server::new().await;
+    c.receive((sent.0, serde_json::from_str(&old).unwrap(), sent.2))
+        .await
+        .unwrap();
+    let there = c
+        .by_uid(sent.1.memory_books[0].memories[0].meta.uid.clone())
+        .await;
+    assert_eq!(
+        st_entries(&c, there).await,
+        [Value::Null, Value::Null, Value::Null]
+    );
+}
+
 #[tokio::test]
 async fn a_topic_stays_one_and_knows_what_it_read() {
     let a = world().await;
@@ -1300,7 +1383,7 @@ async fn a_damaged_copy_adds_nothing() {
     let (from, good, images) = a.server.send(a.pick()).await;
     let b = Server::new().await;
     type Break = fn(&mut Records);
-    let breaks: [(&str, Break); 20] = [
+    let breaks: [(&str, Break); 21] = [
         ("a parent that is not there", |r| {
             r.chats[0].messages[1].parent = Some(999_999);
         }),
@@ -1341,6 +1424,9 @@ async fn a_damaged_copy_adds_nothing() {
         }),
         ("a memory without text", |r| {
             r.memory_books[0].memories[0].now.content = " ".into();
+        }),
+        ("a memory with imported data that is no entry", |r| {
+            r.memory_books[0].memories[0].now.st_entry = Some(json!("x"));
         }),
         ("a memory over two branches", |r| {
             let messages = &r.chats[0].messages;

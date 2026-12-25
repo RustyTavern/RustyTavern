@@ -14,6 +14,7 @@ use rt_store::rusqlite::{Connection, Transaction, params};
 use rt_store::trash::{self, Kind};
 use rt_store::users::{self, Role};
 use rt_store::{Durability, Store, StoreError};
+use serde_json::{Value, json};
 
 struct World {
     _dir: tempfile::TempDir,
@@ -571,6 +572,16 @@ async fn a_copied_chat_gets_the_books_with_what_was_copied() {
             params![arc.id, serde_json::to_string(&from).unwrap()],
         )?;
 
+        // Imported. A save from before #882 dropped the scene's data, and its
+        // versions still have it.
+        let st = |n| json!({ "st_entry": { "keysecondary": ["ash"], "probability": n } });
+        let set = |table: &str, id: &str, of: i64, extra: Value| {
+            let sql = format!("UPDATE {table} SET extra = ?2 WHERE {id} = ?1");
+            c.execute(&sql, params![of, extra.to_string()]).unwrap();
+        };
+        set("memory_entries", "id", arc.id, st(40));
+        set("memory_entry_versions", "entry_id", one.id, st(60));
+
         // Up to the third message: the late scene does not fit.
         let copy = conv::duplicate(c, u, chat, Some(ids[2]))?.chat_id;
         let found = books::in_scope(c, u, Scope::Chat(copy))?;
@@ -579,6 +590,21 @@ async fn a_copied_chat_gets_the_books_with_what_was_copied() {
         let full = books::full(c, u, found[0].id)?.memories;
         let texts: Vec<&str> = full.iter().map(|m| m.content.as_str()).collect();
         assert_eq!(texts, ["arc", "one", "free"]);
+        let kept = |m: &Memory| {
+            [
+                "memory_entries WHERE id",
+                "memory_entry_versions WHERE entry_id",
+            ]
+            .map(|from| {
+                let sql = format!("SELECT extra -> '$.st_entry' FROM {from} = ?1");
+                let text: Option<String> = c.query_row(&sql, params![m.id], |r| r.get(0)).unwrap();
+                text.map(|t| serde_json::from_str::<Value>(&t).unwrap())
+            })
+        };
+        let both = |v: Value| [Some(v["st_entry"].clone()), Some(v["st_entry"].clone())];
+        assert_eq!(kept(&full[0]), both(st(40)));
+        assert_eq!(kept(&full[1]), both(st(60)));
+        assert_eq!(kept(&full[2]), [None, None]);
         let there = |m: &Memory| {
             let path = books_for_prompt(c, u, copy, None, Some(m.ranges[0].last)).unwrap();
             path.iter().any(|f| f.memory.id == m.id)
