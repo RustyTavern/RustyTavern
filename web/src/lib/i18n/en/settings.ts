@@ -706,6 +706,8 @@ export const settings = {
     priority: 'Priority',
     priorityHelp: 'When the lore budget runs short, books with a higher priority keep their entries first.',
     searchEntries: 'Search entries',
+    searchBooks: 'Search lorebooks',
+    noBookMatch: 'No lorebook matches “{query}”.',
     addEntry: 'Add entry',
     entryNumber: 'Entry {uid}',
     always: 'always',
