@@ -3,16 +3,17 @@
 //! Chat summary endpoints (SUM-01). Read, save by hand, clear and restore
 //! one chat's running summary; every change is an operation with an
 //! `op_id` and a base revision. Where the summary goes in the prompt is set
-//! per chat through the settings keys `summary_hide`, `summary_position`,
-//! `summary_depth` and `summary_template`.
+//! through the settings keys `summary_hide`, `summary_position`,
+//! `summary_depth` and `summary_template`, for all chats or for one.
 //!
 //! The model can write the summary too (SUM-02): `generate` queues a
 //! summary job in the generations queue, at reply priority since the user
 //! asked for it. The job reads the summary so far and the messages after
 //! it, and leaves a draft the user edits, accepts or discards. Settings:
 //! `summary_prompt` (the instructions), `summary_connection` (a connection
-//! id to use instead of the chat's), `summary_max_tokens` and
-//! `summary_keep_recent` (how many of the newest messages to leave out).
+//! id to use instead of the chat's; anything else, such as `"chat"`, means
+//! the chat's), `summary_max_tokens` and `summary_keep_recent` (how many of
+//! the newest messages to leave out).
 //!
 //! A catch-up (MEM-05) covers a chat too long for one request: the first
 //! job takes as many messages as fit, and each job that finishes with

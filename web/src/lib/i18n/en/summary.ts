@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The chat summary panel (SUM-03).
+// The chat summary panel (SUM-03) and the summary settings for all chats (#875).
 
 export const summary = {
   menu: 'Summary…',
@@ -62,10 +62,18 @@ export const summary = {
   versionClear: 'cleared',
   covered: 'In the summary, so not sent to the model',
   settings: 'Settings',
+  settingsHint: 'This chat follows Settings, Summaries, until you change something here.',
+  own: 'Set for this chat only.',
+  useAll: 'Use the setting for all chats',
+  useAllNamed: 'Use the setting for all chats: {setting}',
+  page: {
+    title: 'Summaries',
+    about: 'How chat summaries are written and used, for all chats. A chat can have its own settings, in its menu under Summary. Those stay as they are when you change something here.',
+  },
   hide: 'Hide covered messages from the model',
   hideHint: 'The summary stands in for the messages it covers. Turn off to send both.',
   keepNewest: 'Newest messages to always send to the model',
-  keepNewestHint: 'These stay in the prompt in full, also when the summary or a memory covers them. Leave it empty to use the number for all chats, on Settings, Memory books.',
+  keepNewestHint: 'These stay in the prompt in full, also when the summary or a memory covers them. At least 1.',
   keepRecent: 'Newest messages to leave out of the summary',
   keepRecentHint: 'A new summary stops before these, and they do not count toward automatic updates. "Summarize up to here" still covers the message you pick.',
   position: 'Place the summary',
@@ -80,6 +88,7 @@ export const summary = {
   maxTokensHint: 'Blank uses {count}, and half the context is the most it can be. For a model that thinks before it answers, thinking counts toward this.',
   connection: 'Connection for summaries',
   sameConnection: 'The one this chat replies with',
+  sameConnectionAll: 'The one each chat replies with',
   autoEvery: 'Update after this many new messages',
   autoIdle: 'Update when the chat is quiet for this many minutes',
   autoHint: '0 turns it off. Replies always go first, and each update waits here for review unless the option below is on.',
