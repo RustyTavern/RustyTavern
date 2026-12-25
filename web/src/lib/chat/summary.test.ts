@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
-import { covers, lastToCover, reach } from './summary.svelte';
+import { covers, isNewest, keepNewest, lastToCover, reach } from './summary.svelte';
 
 const path = [1, 2, 3, 4, 5].map((id) => ({ id }));
 
@@ -26,6 +26,15 @@ describe('summary reach', () => {
   it('marks nothing when the summary ends before the oldest loaded message', () => {
     expect(path.map((_, i) => covers(path, i, 0))).toEqual([false, false, false, false, false]);
   });
+});
+
+it('the newest visible messages count as sent', () => {
+  const seen = path.map((m) => ({ ...m, hidden: m.id === 4 }));
+  const newest = (keep: number) => seen.filter((_, i) => isNewest(seen, i, keep)).map((m) => m.id);
+  expect(newest(1)).toEqual([5]);
+  expect(newest(2)).toEqual([3, 5]);
+  expect(newest(50)).toEqual([1, 2, 3, 5]);
+  expect([undefined, null, 0, -2, '5', 1, 5, 2.7].map(keepNewest)).toEqual([1, 1, 1, 1, 1, 1, 5, 2]);
 });
 
 it('a first summary by hand leaves the newest visible messages out', () => {

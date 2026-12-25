@@ -80,7 +80,8 @@ test('summarize, accept, see the marker, and the next request leaves the message
   expect((await env.api.get<any>(`/api/chats/${id}/summary`)).summary.source).toBe('generated');
 
   await panel(page).getByRole('button', { name: 'Close summary' }).click();
-  await expect(marked(page)).toHaveCount(count);
+  // The newest message is sent all the same (#854).
+  await expect(marked(page)).toHaveCount(count - 1);
 
   await env.api.post(`/api/chats/${id}/messages`, { text: `foxtrot ${title}` });
   const gen = await env.api.post<any>(`/api/chats/${id}/generate`, { kind: 'new' });

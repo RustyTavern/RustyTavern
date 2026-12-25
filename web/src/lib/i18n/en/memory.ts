@@ -14,6 +14,8 @@ export const memory = {
     empty: 'No memory books yet. Open a chat, then Memories in its menu, to make one.',
     hide: 'Hide covered messages from the model',
     hideHint: 'A memory that is always in the prompt stands in for the messages it covers. Turn off to send both.',
+    keepNewest: 'Newest messages to always send to the model',
+    keepNewestHint: 'These stay in the prompt in full, also when a memory or the summary covers them. A chat can have its own number, in its summary settings.',
     credit: 'Inspired by MemoryBooks by Aiko Hanasaki.',
   },
   make: {

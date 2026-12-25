@@ -8,7 +8,7 @@ use rt_prompt::Input;
 use rt_store::rusqlite::Connection;
 use serde_json::Value;
 
-use super::{JobContext, PromptContext, setting};
+use super::{JobContext, PromptContext, keep_newest, setting};
 
 /// The summary and the messages it covers.
 pub(super) type Loaded = Option<(rt_store::memory::Summary, HashSet<i64>)>;
@@ -48,6 +48,7 @@ fn summary_settings(req: &Value) -> rt_prompt::summary::Settings {
         hide_covered: setting(req, "summary_hide")
             .and_then(Value::as_bool)
             .unwrap_or(d.hide_covered),
+        keep_newest: keep_newest(req),
         position: setting(req, "summary_position")
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or(d.position),

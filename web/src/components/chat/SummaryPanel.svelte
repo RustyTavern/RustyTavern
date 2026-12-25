@@ -5,6 +5,7 @@
      the tab loses nothing. -->
 <script lang="ts">
   import { untrack } from 'svelte';
+  import KeepNewest from '../memory/KeepNewest.svelte';
   import Select from '../ui/Select.svelte';
   import { modal } from '../../lib/ui/modal.svelte';
   import { app, errText } from '../../lib/app.svelte';
@@ -237,6 +238,12 @@
         <span>{t('summary.hide')}</span>
       </label>
       <p class="muted small">{t('summary.hideHint')}</p>
+      <!-- Also with hiding off: memories follow the number too. -->
+      <label class="field">
+        <span>{t('summary.keepNewest')}</span>
+        <KeepNewest value={sum.keepNewest} label={t('summary.keepNewest')} onsave={(v) => setting('history_keep_newest', v)} />
+      </label>
+      <p class="muted small">{t('summary.keepNewestHint')}</p>
       <label class="field">
         <span>{t('summary.keepRecent')}</span>
         <input type="number" min="0" max="10000" value={sum.keepRecent} onchange={(e) => setting('summary_keep_recent', Math.max(0, Math.floor(Number(e.currentTarget.value) || 0)) || null)} />
