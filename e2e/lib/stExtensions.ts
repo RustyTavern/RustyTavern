@@ -26,12 +26,29 @@ function pinned(): string[] {
   });
 }
 
+/** GitHub sometimes answers 5xx or drops the connection, so a failed download is tried again. */
+async function download(path: string): Promise<Buffer> {
+  const tries = 6;
+  for (let n = 1; ; n++) {
+    try {
+      const res = await fetch(`${GITHUB}${path}`, { signal: AbortSignal.timeout(20_000) });
+      if (res.ok) return Buffer.from(await res.arrayBuffer());
+      // A 4xx will not change on a second try.
+      if (res.status < 500 && res.status !== 429) throw Object.assign(new Error(`${path}: ${res.status}`), { final: true });
+      throw new Error(`${path}: ${res.status}`);
+    } catch (e) {
+      if (n >= tries || (e as { final?: boolean }).final) throw e;
+      // Seen in CI output, so a failed run says why GitHub did not answer.
+      console.warn(`st-extensions mirror: try ${n} of ${tries} failed for ${path}: ${e}`);
+      await new Promise((ok) => setTimeout(ok, 1000 * 2 ** (n - 1)));
+    }
+  }
+}
+
 async function file(path: string): Promise<Buffer> {
   const kept = join(CACHE, path);
   if (existsSync(kept)) return readFileSync(kept);
-  const res = await fetch(`${GITHUB}${path}`, { signal: AbortSignal.timeout(20_000) });
-  if (!res.ok) throw new Error(`${path}: ${res.status}`);
-  const body = Buffer.from(await res.arrayBuffer());
+  const body = await download(path);
   mkdirSync(dirname(kept), { recursive: true });
   // Spec files run side by side, so nobody may see half a file.
   const part = `${kept}.${process.pid}`;

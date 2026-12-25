@@ -26,5 +26,5 @@ A packaging-only fix (no new upstream version) bumps `pkgrel` by hand.
 ## Notes
 
 - Dependencies are `gtk3` and `webkit2gtk-4.1` (the system-webview fallback) plus the C runtime. The Servo program has no shared library dependencies beyond libc.
-- Both programs go to `/usr/bin` because `rustytavern` looks for `rustytavern-servo` next to itself.
+- Both programs go to `/usr/bin` because `rustytavern` looks for `rustytavern-servo` next to itself when there is no `lib` folder there. Release archives keep it in `lib/`.
 - Not packaged yet: a desktop entry and icon, which need the icon shipped in the release archive.

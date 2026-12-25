@@ -74,6 +74,8 @@ export const summary = {
   templateHint: 'Wraps the summary in the request. {marker} marks where it goes. Blank uses the built-in wrapping.',
   prompt: 'Summary prompt',
   promptHint: 'Instructions for the model when it writes the summary. Blank uses the built-in prompt.',
+  maxTokens: 'Longest summary, in tokens',
+  maxTokensHint: 'Blank uses {count}, and half the context is the most it can be. For a model that thinks before it answers, thinking counts toward this.',
   connection: 'Connection for summaries',
   sameConnection: 'The one this chat replies with',
   autoEvery: 'Update after this many new messages',

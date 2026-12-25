@@ -282,3 +282,27 @@ test('a model that cannot be reached leaves the draft as it was', async ({ page 
   await expect(box(panel(page), 'Who do you have in mind?')).toHaveValue('A tired ferryman');
   await expect(button(panel(page), 'Write the card')).toBeEnabled();
 });
+
+test('Stop pressed before the server has answered still stops the model', async ({ page }) => {
+  await installed();
+  await newDraft(page);
+  model.setDelay(200);
+  let answer = () => {};
+  const held = new Promise<void>((go) => (answer = go));
+  await page.route('**/generate', async (route) => {
+    await held;
+    await route.continue();
+  });
+  const sent = page.waitForRequest('**/generate');
+  const cancelled = page.waitForRequest('**/generations/*/cancel');
+  await button(panel(page), 'Write the card').click();
+  await sent;
+  await button(panel(page), 'Stop').click();
+  await expect(panel(page)).toContainText('Writing');
+  answer();
+  await cancelled;
+  await expect(panel(page)).not.toContainText('Writing');
+  await expect(box(panel(page), 'Description')).toHaveValue('');
+  await button(panel(page), 'Idea').click();
+  await expect(button(panel(page), 'Write the card')).toBeEnabled();
+});

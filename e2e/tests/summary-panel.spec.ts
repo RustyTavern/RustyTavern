@@ -208,6 +208,25 @@ test('messages after the summary carry no marker when it ends before the loaded 
   await expect(marked(page)).toHaveCount(0);
 });
 
+test('settings: the longest summary goes into the request, and an empty answer is an error', { tag: '@phone' }, async ({ page }) => {
+  const title = 'length';
+  const id = await chatWithMessages(title);
+  await open(page, title);
+  await openPanel(page);
+  await panel(page).getByText('Settings', { exact: true }).click();
+  const longest = panel(page).getByRole('spinbutton', { name: 'Longest summary, in tokens' });
+  await longest.fill('900');
+  await longest.blur();
+  await expect
+    .poll(async () => (await env.api.get<any>(`/api/settings?scope=chat:${id}`)).entries.summary_max_tokens?.value)
+    .toBe(900);
+  model.setReply(' ');
+  await panel(page).getByRole('button', { name: 'Summarize' }).click();
+  await expect(panel(page)).toContainText('The model wrote no summary.');
+  expect(model.requests.at(-1).max_length).toBe(900);
+  model.setReply('They met at the gate.');
+});
+
 test('the panel fits the screen width', { tag: '@phone' }, async ({ page }) => {
   const title = 'fit';
   await chatWithMessages(title);

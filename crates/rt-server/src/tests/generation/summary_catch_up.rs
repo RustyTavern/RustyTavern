@@ -465,3 +465,34 @@ async fn stop_on_a_chunk_that_handed_over_stops_the_run() {
     assert_eq!(d["id"].as_i64(), Some(first), "{d}");
     assert_eq!(g.job(second.id).await["status"], "cancelled");
 }
+
+/// #819: an empty later chunk fails, and what was finished stays to review.
+#[tokio::test]
+async fn an_empty_later_chunk_keeps_the_finished_ones() {
+    let fake = FakeKobold::start_script(
+        &[&["The road", " began."], &[" "]],
+        Duration::from_millis(1),
+    )
+    .await;
+    let url = fake.url();
+    let g = setup_at(fake, &url, json!({})).await;
+    long_chat(&g, "op-cu-empty").await;
+    let (s, j) = catch_up(&g, "op-cu-empty-gen", 0).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+
+    let mut jobs = summary_jobs(&g).await;
+    for _ in 0..1500 {
+        if jobs.get(1).is_some_and(|j| j.status == "error") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        jobs = summary_jobs(&g).await;
+    }
+    assert_eq!(jobs.len(), 2, "nothing more was queued");
+    assert_eq!(jobs[1].status, "error");
+    assert_eq!(jobs[1].draft, None);
+    assert_eq!(jobs[0].draft, Some(gens::Draft::Open));
+    assert_eq!(jobs[0].output, "The road began.");
+    let d = draft(&g).await;
+    assert!(d["error"].as_str().unwrap().contains("accept it"), "{d}");
+}

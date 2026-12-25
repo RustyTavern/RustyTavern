@@ -183,6 +183,14 @@ Settings, Tools: set Ask you questions to **On**. In a chat, write "Ask me with 
 
 - [ ] In the Servo window, Settings, Desktop window: pick the system engine, quit from the tray and start again. The window opens with the system webview, the setting shows it as picked, and the restart note is gone. Pick the built-in engine and restart to go back.
 
+## One program to open (0.5)
+
+On Windows and macOS, with an unpacked release archive:
+
+- [ ] The top folder shows one program, `rustytavern`. Opening it shows the built-in engine's window.
+- [ ] Opening `lib/rustytavern-servo` starts RustyTavern with the same library, and no `data` folder appears in `lib`.
+- [ ] Unpack over a 0.4 folder and open `rustytavern`: Task Manager shows the window program running from `lib`.
+
 ## Window on another server (0.4)
 
 On Windows, with a server on another machine:

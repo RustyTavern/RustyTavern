@@ -40,6 +40,9 @@
     const v = chat.settings[key]?.value;
     return typeof v === 'number' && v > 0 ? v : 0;
   };
+  /** What the server uses when none is set (rt-engine summary::DEFAULT_MAX_TOKENS). */
+  const DEFAULT_MAX_TOKENS = 600;
+  const maxTokens = $derived(count('summary_max_tokens'));
   const autoEvery = $derived(count('summary_auto_every'));
   const autoIdle = $derived(count('summary_auto_idle'));
   const autoSave = $derived(chat.settings.summary_auto_save?.value === true);
@@ -267,6 +270,11 @@
         <textarea rows="4" value={prompt} onchange={(e) => setting('summary_prompt', e.currentTarget.value || null)}></textarea>
       </label>
       <p class="muted small">{t('summary.promptHint')}</p>
+      <label class="field">
+        <span>{t('summary.maxTokens')}</span>
+        <input type="number" min="1" max="100000" value={maxTokens || ''} onchange={(e) => setting('summary_max_tokens', Math.max(0, Math.floor(Number(e.currentTarget.value) || 0)) || null)} />
+      </label>
+      <p class="muted small">{t('summary.maxTokensHint', { count: DEFAULT_MAX_TOKENS })}</p>
       <div class="field">
         <span>{t('summary.connection')}</span>
         <Select

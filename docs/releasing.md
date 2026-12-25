@@ -34,7 +34,7 @@ Two more modes change nothing that lasts:
 | `x86_64-unknown-linux-gnu.tar.gz` | ubuntu-22.04 |
 | `aarch64-unknown-linux-gnu.tar.gz` | ubuntu-22.04-arm |
 
-Each archive holds `rustytavern`, the `rustytavern-servo` window program, the license and the docs.
+Each archive holds `rustytavern`, the `rustytavern-servo` window program in `lib/`, the license and the docs. The release workflow checks that `rustytavern` is the only program at the top.
 
 ### Patches
 
@@ -127,7 +127,8 @@ Windows needs Git Bash. The first Servo build takes a long time.
 - Tray, Open in browser: the same page opens in the default browser.
 - Tray, Quit: both processes exit.
 - `--webview=system`: the system webview shows the same page.
-- Rename `rustytavern-servo` away and start again: the system webview opens without an error.
+- Open `lib/rustytavern-servo`: RustyTavern starts, and its data folder is next to `rustytavern`, not in `lib`.
+- Rename `lib/rustytavern-servo` away and start again: the system webview opens without an error.
 
 ## After publishing
 
