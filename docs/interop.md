@@ -36,6 +36,7 @@ The [MemoryBooks](https://github.com/aikohanasaki/SillyTavern-MemoryBooks) exten
 | `stmbSourceEntryUids` | On an arc or higher: the numbers of the entries it sums up | It covers what those cover |
 | `[STMB Clip]` or `(STMB SidePrompt)` at the end of a title | A clip, or a tracker's text. Neither has the mark | Stays in the lorebook |
 | `extension_settings.STMemoryBooks` in `settings.json` | The extension's settings | See Settings below |
+| `moduleSettings.autoHideMode` in those settings | Which messages are hidden once a memory is made; `none` for none | See Settings below |
 
 - **Which entries.** Only entries with the mark. The others stay in the lorebook, and so does a marked one that is empty or longer than a memory can be.
 - **Where the book goes.** Where the lorebook is attached: a chat, a character or a group. A lorebook attached in several places gives each its own memory book, except where one of them would put the same memory in a prompt twice; the wider place gets it then. One attached to nothing goes to the chat its entries name, if they all name the same one. Otherwise attach it first.
