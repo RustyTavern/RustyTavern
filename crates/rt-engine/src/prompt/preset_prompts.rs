@@ -133,9 +133,9 @@ fn text_of(e: &PromptEntry, preset: &PresetPrompts, own: &Own, input: &Input) ->
             let instead = match id {
                 MAIN => match &preset.system_prompt {
                     Some(s) if !s.trim().is_empty() => Some((s, "your system prompt")),
-                    _ => Some((&own.system_prompt, "the card")).filter(|_| !e.fixed),
+                    _ => (!e.fixed).then_some((&own.system_prompt, "the card")),
                 },
-                POST_HISTORY => Some((&own.post_history, "the card")).filter(|_| !e.fixed),
+                POST_HISTORY => (!e.fixed).then_some((&own.post_history, "the card")),
                 _ => None,
             };
             match instead.filter(|(s, _)| !s.trim().is_empty()) {
