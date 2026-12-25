@@ -47,6 +47,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] An edit from a stale phone or tab gets the conflict choice and never overwrites newer text.
 - [ ] Image attachments (#114): KoboldCpp with Gemma 3 4B and its mmproj, Check again on the connection (it then says "sees images"), attach a photo, and the reply describes it. The same with no mmproj says the model cannot see images.
 - [ ] For each hosted service you have a key for (Mistral, DeepSeek, xAI, Groq, NovelAI): pick it under Connections, Check, Add, and send a message. The reply streams, Stop stops it, and nothing in the error or the prompt inspector says a setting was refused.
+- [ ] OpenAI with a model that thinks (o4-mini or any GPT-5) and with a GPT-4 model: send a few messages in one chat. No error about `stop`, and no reply goes on with a line that starts with your name.
 - [ ] A wrong key on the same service gives an error that says to fix the key, both on Check and on a reply.
 - [ ] A model that thinks (DeepSeek, Mistral with thinking, Groq qwen) shows its thinking in a block above the reply that folds when the reply starts, none of it in the reply itself, and with a very short reply length says to raise it.
 - [ ] vLLM and TabbyAPI, if you run them: Check names the server and its context size, and replies stream as text and as chat.

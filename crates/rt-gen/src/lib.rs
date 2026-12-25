@@ -9,6 +9,7 @@
 
 pub mod anthropic;
 pub mod chat;
+mod cut;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
 #[cfg(any(test, feature = "fake"))]
