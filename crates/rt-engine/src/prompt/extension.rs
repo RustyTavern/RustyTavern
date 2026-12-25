@@ -35,5 +35,6 @@ pub(super) fn add(texts: Vec<ExtensionText>, input: &mut Input) {
             text: t.text,
             depth: t.depth,
             role: Role::System,
+            keep: false,
         }));
 }

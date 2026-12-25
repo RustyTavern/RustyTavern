@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! A copied chat gets copies of its own memory books.
+
+use std::collections::HashMap;
+
+use rusqlite::{Connection, params};
+
+use super::entries::{self, Insert, MadeFrom, Memory, NewMemory};
+use super::{Range, up_to};
+use crate::error::Result;
+use crate::migrate::now_secs;
+
+/// Copies the books of a chat to a copy of it. `map` maps old message ids
+/// to the copies. A memory whose messages were not all copied stays behind.
+/// Only the current texts are copied, as revision 1.
+pub(crate) fn copy_books(
+    conn: &Connection,
+    user_id: i64,
+    from_chat: i64,
+    to_chat: i64,
+    map: &HashMap<i64, i64>,
+) -> Result<()> {
+    let now = now_secs();
+    let books: Vec<i64> = conn
+        .prepare_cached(
+            "SELECT id FROM memory_books
+             WHERE scope_kind = 'chat' AND scope_id = ?1 AND deleted_at IS NULL ORDER BY id",
+        )?
+        .query_map(params![from_chat], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut copies: HashMap<i64, (i64, i64)> = HashMap::new();
+    let mut made: Vec<(i64, Vec<MadeFrom>)> = Vec::new();
+    for book in books {
+        conn.execute(
+            "INSERT INTO memory_books (user_id, name, priority, scope_kind, scope_id, created_at,
+                updated_at)
+             SELECT user_id, name, priority, scope_kind, ?2, ?3, ?3 FROM memory_books
+             WHERE id = ?1",
+            params![book, to_chat, now],
+        )?;
+        let new_book = conn.last_insert_rowid();
+        for m in entries::of_book(conn, book)? {
+            let (chat_id, ranges) = if m.chat_id == Some(from_chat) {
+                match copied_ranges(conn, &m.ranges, map)? {
+                    Some(r) => (Some(to_chat), r),
+                    None => continue,
+                }
+            } else {
+                (m.chat_id, m.ranges.clone())
+            };
+            let (id, rev, from) = (m.id, m.rev, m.made_from.clone());
+            let extra = (id, m.stale, m.order, chat_id);
+            let new = store(conn, user_id, new_book, m, ranges, extra, now)?;
+            copies.insert(id, (new, rev));
+            if !from.is_empty() {
+                made.push((new, from));
+            }
+        }
+    }
+    // Once all are there: one can be made from a memory after it, or in
+    // another book.
+    let mut elsewhere = conn.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM memory_entries e JOIN memory_books b ON b.id = e.book_id
+             WHERE e.id = ?1 AND NOT (b.scope_kind = 'chat' AND b.scope_id = ?2))",
+    )?;
+    for (id, from) in made {
+        let mut links = Vec::with_capacity(from.len());
+        for f in from {
+            if let Some((id, rev)) = copies.get(&f.id) {
+                // The copy starts at revision 1. If the original changed
+                // since it was read, it did for the copy too.
+                links.push(MadeFrom {
+                    id: *id,
+                    rev: i64::from(*rev == f.rev),
+                });
+            } else if elsewhere.query_row(params![f.id, from_chat], |r| r.get(0))? {
+                // In a book of a character, a group or another chat, which
+                // both chats go on sharing.
+                links.push(f);
+            }
+        }
+        entries::set_made_from(conn, id, &links)?;
+    }
+    Ok(())
+}
+
+fn store(
+    conn: &Connection,
+    user_id: i64,
+    book_id: i64,
+    m: Memory,
+    ranges: Vec<Range>,
+    (from, stale, order, chat_id): (i64, bool, i64, Option<i64>),
+    now: i64,
+) -> Result<i64> {
+    let n = NewMemory {
+        content: m.content,
+        mode: m.mode,
+        enabled: m.enabled,
+        tier: m.tier,
+        place: m.place,
+        depth: m.depth,
+        role: m.role,
+        ranges,
+        source: m.source,
+        connection_id: m.connection_id,
+        prompt: m.prompt,
+        ..NewMemory::default()
+    };
+    let id = entries::insert(
+        conn,
+        &Insert {
+            user_id,
+            book_id,
+            chat_id,
+            title: &m.title,
+            keywords: &m.keywords,
+            order,
+            n: &n,
+            stale,
+            now,
+        },
+    )?;
+    conn.execute(
+        "UPDATE memory_entries SET (kind, extra) =
+             (SELECT kind, extra FROM memory_entries WHERE id = ?2)
+         WHERE id = ?1",
+        params![id, from],
+    )?;
+    Ok(id)
+}
+
+/// The ranges with the copies' ids, or `None` when a live message in them
+/// was not copied. Deleted ones may be missing: a copy of one branch
+/// leaves them out.
+fn copied_ranges(
+    conn: &Connection,
+    ranges: &[Range],
+    map: &HashMap<i64, i64>,
+) -> Result<Option<Vec<Range>>> {
+    let mut live = conn.prepare_cached("SELECT deleted_at IS NULL FROM messages WHERE id = ?1")?;
+    let mut out = Vec::with_capacity(ranges.len());
+    for r in ranges {
+        let mut ids = Vec::new();
+        for id in up_to(conn, r.last, r.first)? {
+            match map.get(&id) {
+                Some(copy) => ids.push(*copy),
+                None if live.query_row(params![id], |r| r.get(0))? => return Ok(None),
+                None => {}
+            }
+        }
+        if let (Some(&last), Some(&first)) = (ids.first(), ids.last()) {
+            out.push(Range { first, last });
+        }
+    }
+    Ok((!out.is_empty()).then_some(out))
+}

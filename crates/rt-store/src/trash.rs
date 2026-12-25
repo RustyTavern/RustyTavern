@@ -38,10 +38,13 @@ pub enum Kind {
     CharacterCollection,
     McpServer,
     Skill,
+    MemoryBook,
+    /// One memory of a memory book.
+    Memory,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 15] = [
+    pub const ALL: [Kind; 17] = [
         Kind::Chat,
         Kind::Group,
         Kind::Character,
@@ -57,6 +60,8 @@ impl Kind {
         Kind::CharacterCollection,
         Kind::McpServer,
         Kind::Skill,
+        Kind::MemoryBook,
+        Kind::Memory,
     ];
 
     fn table(self) -> &'static str {
@@ -76,6 +81,18 @@ impl Kind {
             Kind::CharacterCollection => "character_collections",
             Kind::McpServer => "mcp_servers",
             Kind::Skill => "skills",
+            Kind::MemoryBook => "memory_books",
+            Kind::Memory => "memory_entries",
+        }
+    }
+
+    /// Narrows [`Kind::table`] to the rows of this kind, for a table that
+    /// holds others too.
+    fn only(self) -> &'static str {
+        match self {
+            // The rest are chat summaries, which are cleared, not trashed.
+            Kind::Memory => " AND book_id IS NOT NULL",
+            _ => "",
         }
     }
 
@@ -89,6 +106,11 @@ impl Kind {
             // The book tells entries with the same title apart.
             Kind::LoreEntry => {
                 "t.name || ' (' || (SELECT name FROM lorebooks b WHERE b.id = t.lorebook_id) || ')'"
+            }
+            // A memory needs no title.
+            Kind::Memory => {
+                "iif(t.title = '', substr(t.content, 1, 60), t.title)
+                 || ' (' || (SELECT name FROM memory_books b WHERE b.id = t.book_id) || ')'"
             }
             _ => "t.name",
         }
@@ -112,6 +134,8 @@ impl Kind {
             Kind::CharacterCollection => "character_collection",
             Kind::McpServer => "mcp_server",
             Kind::Skill => "skill",
+            Kind::MemoryBook => "memory_book",
+            Kind::Memory => "memory",
         }
     }
 
@@ -132,6 +156,8 @@ impl Kind {
             Kind::CharacterCollection => "Character collection",
             Kind::McpServer => "MCP server",
             Kind::Skill => "Skill",
+            Kind::MemoryBook => "Memory book",
+            Kind::Memory => "Memory",
         }
     }
 }
@@ -147,8 +173,9 @@ pub struct Item {
 /// `(rev, deleted_at)` of a record the user owns.
 fn state(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<(i64, Option<i64>)> {
     let sql = format!(
-        "SELECT rev, deleted_at FROM {} WHERE id = ?1 AND user_id = ?2",
-        kind.table()
+        "SELECT rev, deleted_at FROM {} WHERE id = ?1 AND user_id = ?2{}",
+        kind.table(),
+        kind.only()
     );
     conn.query_row(&sql, params![id, user_id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?
@@ -212,6 +239,9 @@ pub fn restore(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<i
     if kind == Kind::Skill {
         crate::skills::before_restore(conn, user_id, id)?;
     }
+    if kind == Kind::Memory {
+        crate::memory::entries::before_restore(conn, id)?;
+    }
     if kind == Kind::LoreEntry {
         // The entry goes back into its book's document and the row goes.
         let revs = crate::lore_entries::restore(conn, user_id, &[id])?;
@@ -226,9 +256,10 @@ pub fn list(conn: &Connection, user_id: i64) -> Result<Vec<Item>> {
     for kind in Kind::ALL {
         let sql = format!(
             "SELECT t.id, coalesce({}, ''), t.deleted_at FROM {} t
-             WHERE t.user_id = ?1 AND t.deleted_at IS NOT NULL",
+             WHERE t.user_id = ?1 AND t.deleted_at IS NOT NULL{}",
             kind.name_sql(),
-            kind.table()
+            kind.table(),
+            kind.only()
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params![user_id], |r| {
@@ -297,7 +328,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
     }
     match kind {
         Kind::Chat => {
-            crate::memory::purge_chat(conn, id)?;
+            crate::memory::purge_chat(conn, user_id, id)?;
             crate::presence::purge_chat(conn, id)?;
             crate::conversation::removed_swipes::purge_chat(conn, id)?;
             crate::chat_shelves::purge_chat(conn, id)?;
@@ -336,6 +367,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
             conn.execute("DELETE FROM chat_members WHERE chat_id = ?1", params![id])?;
         }
         Kind::Character => {
+            crate::memory::books::purge_scope(conn, "character", id)?;
             crate::generations::purge_character(conn, id)?;
             crate::character_shelves::purge_character(conn, id)?;
             conn.execute(
@@ -395,7 +427,10 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
             crate::settings::forget_prefix(conn, user_id, &format!("tool.mcp{id}_"))?;
         }
         Kind::Skill => crate::skills::purge_rows(conn, id)?,
-        Kind::Group | Kind::LoreEntry | Kind::Persona | Kind::Connection => {}
+        Kind::Group => crate::memory::books::purge_scope(conn, "group", id)?,
+        Kind::MemoryBook => crate::memory::books::purge_rows(conn, id)?,
+        Kind::Memory => crate::memory::entries::purge_rows(conn, id)?,
+        Kind::LoreEntry | Kind::Persona | Kind::Connection => {}
     }
     let scope = match kind {
         Kind::Chat => Some("chat"),
@@ -448,8 +483,9 @@ pub fn purge_expired(conn: &Connection, retention_secs: i64) -> Result<(Vec<i64>
     let mut purged = 0;
     for kind in Kind::ALL {
         let sql = format!(
-            "SELECT id, user_id FROM {} WHERE deleted_at IS NOT NULL AND deleted_at < ?1",
-            kind.table()
+            "SELECT id, user_id FROM {} WHERE deleted_at IS NOT NULL AND deleted_at < ?1{}",
+            kind.table(),
+            kind.only()
         );
         let due: Vec<(i64, i64)> = conn
             .prepare(&sql)?

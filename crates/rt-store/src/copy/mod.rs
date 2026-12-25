@@ -15,6 +15,7 @@
 
 mod apply;
 mod gather;
+mod memory_books;
 
 use std::collections::BTreeSet;
 
@@ -24,6 +25,7 @@ use serde_json::Value;
 
 pub use apply::{apply, damaged, has_new};
 pub use gather::{Plan, assign_uids, gather, plan};
+pub use memory_books::{BookMemory, BookMemoryText, BookMemoryVersion, MemoryBook};
 
 use crate::error::Result;
 
@@ -139,6 +141,9 @@ pub struct Records {
     pub chats: Vec<Chat>,
     pub settings: Vec<Setting>,
     pub links: Vec<BookLink>,
+    /// Copies made before 0.5 have none.
+    #[serde(default)]
+    pub memory_books: Vec<MemoryBook>,
     pub attachments: Vec<Attachment>,
     pub defaults: Defaults,
 }
@@ -450,6 +455,7 @@ const GROUP: &str = "group";
 const CHAT: &str = "chat";
 const MESSAGE: &str = "message";
 const MEMORY: &str = "memory";
+const MEMORY_BOOK: &str = "memory_book";
 const LOREBOOK: &str = "lorebook";
 const PERSONA: &str = "persona";
 const PRESET: &str = "preset";

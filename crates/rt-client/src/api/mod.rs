@@ -20,6 +20,7 @@ mod extensions;
 mod generation;
 mod library;
 mod mcp;
+mod memory;
 mod settings;
 mod skills;
 mod summary;
@@ -44,6 +45,7 @@ pub use extensions::*;
 pub use generation::*;
 pub use library::*;
 pub use mcp::*;
+pub use memory::*;
 pub use rt_core::error_code::ErrorCode;
 pub use settings::*;
 pub use skills::*;
@@ -103,6 +105,7 @@ pub(crate) fn all_decls(cfg: &ts_rs::Config) -> Vec<String> {
         generation::decls(cfg),
         library::decls(cfg),
         mcp::decls(cfg),
+        memory::decls(cfg),
         settings::decls(cfg),
         skills::decls(cfg),
         summary::decls(cfg),

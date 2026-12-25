@@ -28,6 +28,7 @@ const GEN_KEYS: &[&str] = &[
     "summary_position",
     "summary_depth",
     "summary_template",
+    "memory_hide",
     "finish_sentences",
     "finish_sentences_tokens",
     "tool_rounds",

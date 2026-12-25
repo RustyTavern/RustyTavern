@@ -23,6 +23,8 @@
     character_collection: 'admin.trash.kind.characterCollection',
     mcp_server: 'admin.trash.kind.mcpServer',
     skill: 'admin.trash.kind.skill',
+    memory_book: 'admin.trash.kind.memoryBook',
+    memory: 'admin.trash.kind.memory',
   } as const satisfies Record<TrashKind, string>;
 
   let items = $state<TrashItem[]>([]);

@@ -418,6 +418,99 @@ mod tests {
         assert_eq!(conn.last_insert_rowid(), 13);
     }
 
+    /// The memory_books migration rebuilt the summaries' tables.
+    #[test]
+    fn memory_books_keep_the_summaries_there_were() {
+        let dir = tempfile::tempdir().unwrap();
+        let backups = dir.path().join("b");
+        let mut conn = Connection::open(dir.path().join("t.db")).unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        let at = MIGRATIONS
+            .iter()
+            .position(|m| m.name.contains("memory_books"))
+            .unwrap();
+        run_list(&mut conn, &backups, &MIGRATIONS[..at]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, handle, role, created_at) VALUES (1, 'a', 'user', 1);
+             INSERT INTO chats (id, user_id, kind, title, created_at, updated_at)
+                 VALUES (5, 1, 'solo', 't', 1, 1), (6, 1, 'solo', 'u', 1, 1);
+             INSERT INTO messages (id, chat_id, author_kind, author_name, created_at)
+                 VALUES (7, 5, 'user', 'A', 1), (8, 6, 'user', 'A', 1);
+             INSERT INTO memory_entries (id, user_id, chat_id, kind, content, first_message_id,
+                    last_message_id, content_hash, source, connection_id, prompt, stale, rev,
+                    created_at, updated_at, deleted_at)
+                 VALUES (11, 1, 5, 'summary', 'They met.', NULL, 7, 'h1', 'generated', 3, 'Sum.',
+                         1, 2, 10, 20, NULL),
+                        (12, 1, 6, 'summary', 'Cleared.', 8, 8, 'h2', 'manual', NULL, NULL,
+                         0, 2, 11, 21, 21);
+             INSERT INTO memory_entry_versions (entry_id, rev, content, first_message_id,
+                    last_message_id, content_hash, source, connection_id, prompt, cleared,
+                    created_at)
+                 VALUES (11, 1, 'They', NULL, 7, 'h0', 'manual', NULL, NULL, 0, 10),
+                        (11, 2, 'They met.', NULL, 7, 'h1', 'generated', 3, 'Sum.', 0, 20),
+                        (12, 1, 'Cleared.', 8, 8, 'h2', 'manual', NULL, NULL, 0, 11),
+                        (12, 2, 'Cleared.', 8, 8, 'h2', 'manual', NULL, NULL, 1, 21);
+             INSERT INTO copied_records (kind, local_id, user_id, uid)
+                 VALUES ('memory', 11, 1, 'u11'), ('memory', 12, 1, 'u12');",
+        )
+        .unwrap();
+        const OLD: [&str; 2] = [
+            "SELECT json_array(id, user_id, chat_id, kind, content, first_message_id,
+                last_message_id, content_hash, source, connection_id, prompt, stale, rev,
+                created_at, updated_at, deleted_at) FROM memory_entries ORDER BY id",
+            "SELECT json_array(entry_id, rev, content, first_message_id, last_message_id,
+                content_hash, source, connection_id, prompt, cleared, created_at)
+             FROM memory_entry_versions ORDER BY entry_id, rev",
+        ];
+        const SHAPE: &str = "SELECT name FROM sqlite_schema WHERE type IN ('index', 'trigger')
+            AND tbl_name LIKE 'memory_entr%' AND name NOT LIKE 'sqlite_%' ORDER BY name";
+        let rows = |conn: &Connection, sql: &str| -> Vec<String> {
+            let mut st = conn.prepare(sql).unwrap();
+            st.query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let before = OLD.map(|sql| rows(&conn, sql));
+        let shape = rows(&conn, SHAPE);
+        let report = run_list(&mut conn, &backups, MIGRATIONS).unwrap();
+        assert!(report.snapshot.is_some());
+        assert_eq!(OLD.map(|sql| rows(&conn, sql)), before);
+        assert_eq!((before[0].len(), before[1].len()), (2, 4));
+        let now = rows(&conn, SHAPE);
+        for name in &shape {
+            assert!(now.contains(name), "{name} is gone: {now:?}");
+        }
+        assert_eq!(
+            rows(
+                &conn,
+                "SELECT json_array(entry_id, chat_id) FROM memory_entry_versions WHERE rev = 1
+                 ORDER BY entry_id"
+            ),
+            ["[11,5]", "[12,6]"]
+        );
+        assert_eq!(
+            rows(&conn, "SELECT uid FROM copied_records ORDER BY uid").len(),
+            2
+        );
+        assert!(rows(&conn, "SELECT \"table\" FROM pragma_foreign_key_check").is_empty());
+
+        // The trigger still cleans up, and an id is never used again.
+        conn.execute_batch(
+            "DELETE FROM memory_entry_versions WHERE entry_id = 12;
+             DELETE FROM memory_entries WHERE id = 12;",
+        )
+        .unwrap();
+        assert_eq!(rows(&conn, "SELECT uid FROM copied_records"), ["u11"]);
+        let summary = "INSERT INTO memory_entries (user_id, chat_id, kind, content, content_hash,
+                                                   source, created_at, updated_at)
+                       VALUES (1, ?1, 'summary', 'x', 'h', 'manual', 1, 1)";
+        conn.execute(summary, [6]).unwrap();
+        assert_eq!(conn.last_insert_rowid(), 13);
+        // One summary per chat, as before.
+        assert!(conn.execute(summary, [5]).is_err());
+    }
+
     /// The extension_storage migration replaced the table extension state was in.
     #[test]
     fn extension_state_moves_into_spaces() {

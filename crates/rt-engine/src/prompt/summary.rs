@@ -19,8 +19,9 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
 
 /// Adds the summary and takes the messages it covers out of the history.
 /// Runs last of the parts, since it changes what the others added.
-/// `shown` holds the ids of the messages in the history.
-pub(super) fn add(loaded: Loaded, shown: &[i64], cx: &PromptContext, input: &mut Input) {
+/// `shown` holds the ids of the messages in the history and stays in step
+/// with it.
+pub(super) fn add(loaded: Loaded, shown: &mut Vec<i64>, cx: &PromptContext, input: &mut Input) {
     let Some((s, covered)) = loaded else {
         return;
     };
@@ -35,6 +36,7 @@ pub(super) fn add(loaded: Loaded, shown: &[i64], cx: &PromptContext, input: &mut
         text: s.content,
     };
     rt_prompt::summary::apply(input, &summary, &summary_settings(&cx.g.request));
+    shown.drain(..shown.len().saturating_sub(input.history.len()));
 }
 
 /// The chat's summary settings from a request's snapshot, defaults for

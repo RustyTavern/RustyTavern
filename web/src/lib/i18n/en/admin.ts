@@ -112,6 +112,8 @@ export const admin = {
       characterCollection: 'character collection',
       mcpServer: 'MCP server',
       skill: 'skill',
+      memoryBook: 'memory book',
+      memory: 'memory',
     },
   },
   cleanup: {

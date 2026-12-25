@@ -48,6 +48,9 @@ pub struct Injection {
     pub text: String,
     pub depth: usize,
     pub role: Role,
+    /// Always kept, also at a depth the history that fits does not reach:
+    /// it stands in for messages that are no longer in the history.
+    pub keep: bool,
 }
 
 /// What the next reply is.
@@ -549,10 +552,23 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
         })
         .collect();
 
+    let injection = |i: &Injection| {
+        let text = f.wrap(i.role, "", &m(&i.text), false);
+        seg(&i.source, i.role, text, count)
+    };
+    // Those always kept, by index. Their room is taken before the history
+    // gets any.
+    let always: Vec<Option<Segment>> = input
+        .injections
+        .iter()
+        .map(|i| (i.keep && !i.text.trim().is_empty()).then(|| injection(i)))
+        .collect();
+
     let fixed: usize = head
         .iter()
         .chain(&before)
         .chain(&tail)
+        .chain(always.iter().flatten())
         .map(|s| s.tokens)
         .sum();
     let mut room = budget.saturating_sub(fixed);
@@ -563,22 +579,24 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
     let mut dropped = input.history.len();
     let continuing = matches!(input.reply, Reply::Continue { .. });
     let n = input.history.len();
-    let injected_at = |depth: usize| -> Vec<Segment> {
+    // Each with the room it still needs.
+    let injected_at = |depth: usize| -> Vec<(Segment, usize)> {
         input
             .injections
             .iter()
-            .filter(|i| i.depth == depth && !i.text.trim().is_empty())
-            .map(|i| {
-                seg(
-                    &i.source,
-                    i.role,
-                    f.wrap(i.role, "", &m(&i.text), false),
-                    count,
-                )
+            .zip(&always)
+            .filter(|(i, _)| i.depth == depth && !i.text.trim().is_empty())
+            .map(|(i, kept)| match kept {
+                Some(s) => (s.clone(), 0),
+                None => {
+                    let s = injection(i);
+                    let tokens = s.tokens;
+                    (s, tokens)
+                }
             })
             .collect()
     };
-    let mut pending: Vec<Segment> = injected_at(0);
+    let mut pending: Vec<(Segment, usize)> = injected_at(0);
     let mut pulled = 0;
     let deepest = input.injections.iter().map(|i| i.depth).max().unwrap_or(0);
     for (i, turn) in input.history.iter().enumerate().rev() {
@@ -594,23 +612,23 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
             f.wrap(turn.role, &turn.name, &m(&turn.text), last),
             count,
         );
-        let cost = msg.tokens + pending.iter().map(|s| s.tokens).sum::<usize>();
+        let cost = msg.tokens + pending.iter().map(|(_, needs)| needs).sum::<usize>();
         if cost > room {
             break;
         }
         room -= cost;
-        kept.extend(pending.drain(..).rev());
+        kept.extend(pending.drain(..).rev().map(|(s, _)| s));
         kept.push(msg);
         dropped = i;
     }
     // Injections deeper than the history that fits go right after the head,
-    // deepest first, as long as they fit.
+    // deepest first, as long as they fit. Those always kept need no room.
     for d in pulled + 1..=deepest {
         pending.extend(injected_at(d));
     }
-    for s in pending {
-        if s.tokens <= room {
-            room -= s.tokens;
+    for (s, needs) in pending {
+        if needs <= room {
+            room -= needs;
             kept.push(s);
         }
     }
@@ -803,6 +821,7 @@ mod tests {
             text: "[Keep it short]".into(),
             depth: 1,
             role: Role::System,
+            keep: false,
         });
         let b = build(&i, &estimate_tokens);
         let note = b.prompt.find("[Keep it short]").unwrap();
@@ -819,9 +838,46 @@ mod tests {
             text: "[Deep]".into(),
             depth: 4,
             role: Role::System,
+            keep: false,
         });
         let b = build(&i, &estimate_tokens);
         assert!(b.prompt.find("[Deep]").unwrap() < b.prompt.find("line 0").unwrap());
+    }
+
+    #[test]
+    fn what_stands_in_for_messages_is_kept_at_any_depth() {
+        let mut i = input(200);
+        i.context_length = 600;
+        for (text, keep) in [("[Scene]", true), ("[Note]", false)] {
+            i.injections.push(Injection {
+                source: "test".into(),
+                text: format!("{text} {}", "word ".repeat(40)),
+                depth: 150,
+                role: Role::System,
+                keep,
+            });
+        }
+        let check = |i: &Input| {
+            let b = build(i, &estimate_tokens);
+            assert!(b.tokens <= 600 - 256, "{} tokens", b.tokens);
+            assert!(!b.prompt.contains("[Note]"), "{}", b.prompt);
+            assert_eq!(b.prompt.matches("[Scene]").count(), 1);
+            assert!(b.prompt.find("[Scene]") < b.prompt.find("line 199"));
+            b.dropped
+        };
+        let before = check(&i);
+        // A tool call takes room from the history, not from the scene.
+        i.rounds = vec![Round {
+            said: " I roll.<tool_call>".into(),
+            results: "nat 20 ".repeat(20),
+            preset: false,
+        }];
+        assert!(check(&i) > before);
+        // Where the history reaches, it sits at its depth.
+        i.injections[0].depth = 1;
+        let b = build(&i, &estimate_tokens);
+        let at = b.prompt.find("[Scene]");
+        assert!(b.prompt.find("line 198") < at && at < b.prompt.find("line 199"));
     }
 
     #[test]

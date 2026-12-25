@@ -24,6 +24,9 @@ pub enum TrashKind {
     CharacterCollection,
     McpServer,
     Skill,
+    MemoryBook,
+    /// One memory of a memory book.
+    Memory,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

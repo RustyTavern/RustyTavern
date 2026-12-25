@@ -337,6 +337,10 @@ pub struct PromptPreview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub left_out: Option<LeftOut>,
+    /// Memories that applied and are not in this prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub memories_left_out: Option<Vec<MemoryLeftOut>>,
     /// The tool calls the preset starts the reply with. Only in a preview:
     /// a sent request has them with their results.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -443,6 +447,10 @@ pub struct LoreUse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub character_id: Option<i64>,
+    /// The memory, for an entry of a memory book.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub memory_id: Option<i64>,
     pub entry: String,
     /// The entry's key in a lorebook, or its index in a card's book.
     pub entry_id: String,
