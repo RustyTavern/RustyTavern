@@ -16,6 +16,7 @@ cd "$(dirname "$0")/.."
 version="${1:-$(git describe --tags --always 2>/dev/null || echo dev)}"
 target="${2:-}"
 
+# macOS has bash 3.2, which calls an empty array unbound: hence the + below.
 target_args=()
 host_triple="$(rustc -vV | sed -n 's/^host: //p')"
 triple="${target:-$host_triple}"
@@ -32,9 +33,9 @@ fi
 # serves a "web UI not built" page.
 npm --prefix web ci
 npm --prefix web run build
-cargo build --release --locked -p rt-server "${target_args[@]}"
+cargo build --release --locked -p rt-server ${target_args[@]+"${target_args[@]}"}
 cargo build --release --locked --manifest-path crates/rt-servo-host/Cargo.toml \
-  --target-dir target/servo-host "${target_args[@]}"
+  --target-dir target/servo-host ${target_args[@]+"${target_args[@]}"}
 
 exe=""
 [[ "$triple" == *windows* ]] && exe=".exe"
