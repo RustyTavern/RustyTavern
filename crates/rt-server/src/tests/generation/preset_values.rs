@@ -94,40 +94,84 @@ async fn the_numbers_count_as_the_presets_own() {
         g.set_in(scope, "context_length", json!(context)).await;
         g.set_in(scope, "max_tokens", json!(length)).await;
     };
+    // The fixture has one of each.
+    let (connection, character): (i64, i64) =
+        g.h.store
+            .read(|c| {
+                let ids = "SELECT (SELECT id FROM connections), (SELECT id FROM characters)";
+                Ok(c.query_row(ids, [], |r| Ok((r.get(0)?, r.get(1)?)))?)
+            })
+            .await
+            .unwrap();
     set(Scope::User, 0.2, 2000, 20).await;
+    set(Scope::Connection(connection), 0.3, 2500, 25).await;
     g.reply("op-pv-gen001").await;
-    assert_eq!(sizes(&g, 0), json!([0.123, 3000, 77]), "over your defaults");
+    assert_eq!(sizes(&g, 0), json!([0.123, 3000, 77]), "over wider ones");
 
     set(Scope::Preset(id), 0.4, 4000, 40).await;
     g.reply("op-pv-gen002").await;
     assert_eq!(sizes(&g, 1), json!([0.4, 4000, 40]), "set on the page");
 
+    set(Scope::Character(character), 0.45, 4500, 45).await;
+    g.reply("op-pv-gen005").await;
+    assert_eq!(
+        sizes(&g, 2),
+        json!([0.45, 4500, 45]),
+        "set for the character"
+    );
+
     set(Scope::Chat(g.chat), 0.5, 5000, 50).await;
     g.reply("op-pv-gen003").await;
-    assert_eq!(sizes(&g, 2), json!([0.5, 5000, 50]), "set for the chat");
+    assert_eq!(sizes(&g, 3), json!([0.5, 5000, 50]), "set for the chat");
 
     let tab = json!({"kind": "new", "overrides": {
         "sampler.temperature": 0.6, "context_length": 6000, "max_tokens": 60}});
     let (_, j) = g.generate("op-pv-gen004", tab).await;
     g.ended(&j["id"]).await;
-    assert_eq!(sizes(&g, 3), json!([0.6, 6000, 60]), "set for the tab");
+    assert_eq!(sizes(&g, 4), json!([0.6, 6000, 60]), "set for the tab");
 }
 
 #[tokio::test]
 async fn an_off_value_turns_off_one_set_wider() {
+    let mut doc = numbers();
+    doc["top_k"] = json!(0);
+    doc["seed"] = json!(-1);
     let g = setup(&["Ok."], 1).await;
     g.say("op-pv-say001", "HELLO").await;
     g.user_setting("sampler.top_k", json!(40)).await;
     g.user_setting("sampler.min_p", json!(0.05)).await;
-    let mut doc = numbers();
-    doc["top_k"] = json!(0);
-    doc["seed"] = json!(-1);
-    g.use_story(doc).await;
+    g.use_story(doc.clone()).await;
     g.reply("op-pv-gen001").await;
     let sent = &g.fake.requests()[0];
-    assert_eq!(sent.get("top_k"), None, "{sent}");
-    assert_eq!(sent.get("sampler_seed"), None, "{sent}");
+    // KoboldCpp has a default of its own, so it is told.
+    assert_eq!(sent["top_k"], 0, "{sent}");
     assert_eq!(sent["min_p"], 0.05, "the file does not say");
+
+    let (g, _) = chat_api(vec![vec![json!({"content": "There."})]], Does::Answer).await;
+    g.say("op-pv-say001", "HELLO").await;
+    g.user_setting("sampler.top_k", json!(40)).await;
+    g.use_story(doc).await;
+    g.reply("op-pv-gen001").await;
+    let sent = g.fake.lock().unwrap()[0].clone();
+    assert_eq!(
+        (sent.get("top_k"), sent.get("seed")),
+        (None, None),
+        "{sent}"
+    );
+}
+
+#[tokio::test]
+async fn a_number_taken_out_of_the_preset_is_not_sent() {
+    let g = setup(&["Ok."], 1).await;
+    g.say("op-pv-say001", "HELLO").await;
+    let id = g.use_story(numbers()).await;
+    let change = json!([{"key": "temperature", "base_rev": 0, "value": null}]);
+    let (s, e) = g.edit(id, "op-pv-edit1", change).await;
+    assert_eq!(s, StatusCode::OK, "{e}");
+    g.reply("op-pv-gen001").await;
+    let sent = &g.fake.requests()[0];
+    assert_eq!(sent.get("temperature"), None, "{sent}");
+    assert_eq!(sent["max_length"], 77);
 }
 
 #[tokio::test]

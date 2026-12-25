@@ -93,8 +93,11 @@ What a theme is and how to import one is in [themes.md](themes.md).
   - Macros run in the order of the list, then in the entries set to a depth. A variable set in an entry at a depth is not there yet for the listed ones.
   - Not used: `wi_format`, `new_chat_prompt` and the other utility prompts, and macros RustyTavern does not know (such as `{{trim}}`), which stay in the text.
 - The numbers of an active preset are used too, as the preset's own settings: they win over your defaults and the connection, and the character, group, chat and tab win over them. A value set for the preset on the Generation page wins over the file's, and the export keeps the file's.
-  - Chat completion: `temperature`, `top_p`, `top_k`, `min_p`, `top_a`, `repetition_penalty`, `presence_penalty`, `frequency_penalty`, `seed`, `openai_max_context` and `openai_max_tokens`. A value that means "off" (such as `top_k` 0 or `seed` -1) is not sent, and turns off a value set wider.
+  - Chat completion: `temperature`, `top_p`, `top_k`, `min_p`, `top_a`, `repetition_penalty`, `presence_penalty`, `frequency_penalty`, `seed`, `openai_max_context` and `openai_max_tokens`.
   - Text completion: the sampler values, `genamt` and `max_length`.
+  - A value that means "off" (such as `top_k` 0 or `seed` -1) turns off a value set wider. Hosted chat APIs are not sent it, because many refuse the number.
+  - Claude 4.7 and later refuse `temperature`, `top_p` and `top_k`, so they are not sent there. Claude 4.6 and earlier get a temperature of at most 1.
+  - To keep a number from being sent, empty it on the Presets page. The export then leaves it out.
   - The context size is held to what the backend reports, and the reply length to half the context.
 - The editor shows a preset's plain fields (text, numbers, switches). Nested fields other than the prompt list are kept and exported but not shown.
 

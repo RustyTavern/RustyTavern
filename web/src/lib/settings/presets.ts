@@ -249,6 +249,12 @@ export function plainFields(doc: Record<string, unknown>): [string, string | num
   });
 }
 
+/** Numbers that were taken out of the document here. An edited key keeps its
+ *  revision, so they can still be shown and filled in again. */
+export function removedFields(p: Pick<Preset, 'data' | 'revs'>): string[] {
+  return Object.keys(p.revs).filter((k) => !(k in p.data) && !k.includes('/') && k !== 'prompt_order');
+}
+
 /** Where a prompt entry keeps its tool (PRM-16, `rt_core::preset_tools`). */
 export const TOOL_FIELD = 'rustytavern_tool';
 

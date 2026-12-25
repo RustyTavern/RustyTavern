@@ -107,10 +107,26 @@ test('it can be the active preset for every chat', { tag: '@phone' }, async ({ p
   const id = (await env.api.get('/api/presets')).find((p: any) => p.name === 'Haiku').id;
   await expect.poll(async () => (await env.api.get('/api/settings?scope=user')).entries.preset?.value).toBe(id);
   // Its numbers apply without copying, and show where nothing else is set.
-  await expect(page.getByRole('button', { name: 'Use values' })).toHaveCount(0);
   await page.getByRole('listitem').getByRole('button', { name: 'Haiku', exact: true }).click();
   await expect(page.locator('#gen-max_tokens')).toHaveAttribute('placeholder', '123');
   await expect(page.locator('#gen-context_length')).toHaveAttribute('placeholder', '3000');
   await expect(page.locator('#gen-temperature')).toHaveAttribute('placeholder', '0.42');
-  await expect(page.locator('#gen-top_k')).toHaveAttribute('placeholder', 'from the backend');
+  await expect(page.locator('#gen-top_k')).toHaveAttribute('placeholder', '0');
+  await expect(page.locator('#gen-top_p')).toHaveAttribute('placeholder', 'from the backend');
+
+  // Emptying a number on the Presets page takes it out, and it can come back.
+  await openSettings(page, 'Presets…');
+  const picker = page.getByRole('combobox', { name: 'Preset to edit' });
+  await picker.click();
+  await picker.fill('Haiku');
+  await page.getByRole('option', { name: 'Haiku', exact: true }).first().click();
+  const field = page.locator('label').filter({ has: page.getByText('temperature', { exact: true }) }).locator('input');
+  const file = async () => (await env.api.get(`/api/presets/${id}`)).data;
+  await field.fill('');
+  await field.press('Tab');
+  await expect.poll(async () => 'temperature' in (await file())).toBe(false);
+  await expect(field).toHaveValue('');
+  await field.fill('0.42');
+  await field.press('Tab');
+  await expect.poll(async () => (await file()).temperature).toBe(0.42);
 });

@@ -23,7 +23,7 @@
     section: string;
     data: unknown;
     /** Settings the numbers of an imported file stand for. */
-    values: Record<string, number | null>;
+    values: Record<string, number>;
   }
 
   interface Conn {
@@ -155,16 +155,6 @@
     }
   }
 
-  async function adopt(p: Preset) {
-    try {
-      await http.post(`/api/presets/${p.id}/adopt`, { op_id: newOpId() });
-      app.toast(t('settings.generation.adopted', { name: p.name }));
-      edit(`preset:${p.id}`);
-    } catch (e) {
-      app.toast(errText(e), 'error');
-    }
-  }
-
   async function remove(p: Preset) {
     if (!await askConfirm(t('settings.generation.trashConfirm', { name: p.name }))) return;
     try {
@@ -219,7 +209,6 @@
           <button class="link" onclick={() => edit(`preset:${p.id}`)}>{p.name}</button>
           <span class="muted small">{t('settings.generation.fromSillyTavern')}</span>
           <span class="grow"></span>
-          {#if p.kind === 'text_completion'}<button onclick={() => adopt(p)} title={t('settings.generation.useValuesHelp')}>{t('settings.generation.useValues')}</button>{/if}
           <button class="danger" onclick={() => remove(p)}>{t('common.action.delete')}</button>
         </li>
       {/each}

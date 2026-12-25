@@ -233,7 +233,7 @@ fn settings(target: &Target, req: &TextRequest) -> Map<String, Value> {
     } else {
         NAMES
     };
-    let mut out = map_samplers(&req.samplers, names);
+    let mut out = map_samplers(&crate::without_off(&req.samplers), names);
     if !req.stop.is_empty() {
         // OpenAI accepts at most four stop sequences.
         out.insert(

@@ -78,6 +78,25 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
     }))
 }
 
+/// Whether a model takes `temperature`, `top_p` and `top_k`. Claude 4.7 and
+/// every later model answers them with a 400, so only the older ones are
+/// listed: a name this does not know gets none, and the reply still works.
+/// Names look like `claude-opus-4-6`, `claude-sonnet-4-20250514` or
+/// `claude-3-5-haiku-latest`, with a cloud's prefix or date at times.
+fn takes_samplers(model: &str) -> bool {
+    let Some((_, name)) = model.rsplit_once("claude-") else {
+        return false;
+    };
+    let mut parts = name.split(['-', '.', '@', ':']).peekable();
+    // Claude 3 has its number before the family.
+    if let Some(n) = parts.peek().and_then(|p| p.parse::<u32>().ok()) {
+        return n <= 3;
+    }
+    let mut numbers = parts.skip(1).map(|p| p.parse::<u32>().ok());
+    // What follows the 4 is a version, a date or nothing.
+    numbers.next() == Some(Some(4)) && numbers.next().flatten().is_none_or(|n| n <= 6 || n > 1000)
+}
+
 pub fn request_body(req: &TextRequest) -> Value {
     let (system, turns) = split(&req.messages, true);
     let mut body = Map::new();
@@ -113,12 +132,18 @@ pub fn request_body(req: &TextRequest) -> Value {
         })
         .collect();
     body.insert("messages".into(), Value::Array(messages));
-    let s = &req.samplers;
+    let s = if takes_samplers(req.model.as_deref().unwrap_or_default()) {
+        crate::without_off(&req.samplers)
+    } else {
+        Map::new()
+    };
     let get = |k: &str| s.get(k).filter(|v| !v.is_null()).cloned();
-    // Recent models refuse temperature and top_p together; temperature
+    // Claude 4 models refuse temperature and top_p together; temperature
     // wins when both are set.
     if let Some(t) = get("temperature") {
-        body.insert("temperature".into(), t);
+        // The range ends at 1 here, and more is an error.
+        let over = t.as_f64().is_some_and(|t| t > 1.0);
+        body.insert("temperature".into(), if over { json!(1.0) } else { t });
     } else if let Some(p) = get("top_p") {
         body.insert("top_p".into(), p);
     }
@@ -191,7 +216,7 @@ mod tests {
         s.insert("top_p".into(), json!(0.95));
         s.insert("min_p".into(), json!(0.1));
         let body = request_body(&TextRequest {
-            model: Some("claude-x".into()),
+            model: Some("claude-sonnet-4-6".into()),
             max_tokens: 300,
             samplers: s,
             stop: vec!["\nRin:".into()],
@@ -213,6 +238,61 @@ mod tests {
         assert_eq!(body["temperature"], 0.9);
         assert!(body.get("top_p").is_none() && body.get("min_p").is_none());
         assert_eq!(body["stop_sequences"][0], "\nRin:");
+    }
+
+    #[test]
+    fn only_models_that_take_samplers_get_them() {
+        for old in [
+            "claude-3-haiku-20240307",
+            "claude-3-5-sonnet-latest",
+            "claude-sonnet-4-20250514",
+            "claude-opus-4-0",
+            "claude-opus-4-1-20250805",
+            "claude-opus-4-5@20251101",
+            "anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "anthropic/claude-sonnet-4.5",
+            "claude-haiku-4-5",
+            "claude-opus-4-6",
+        ] {
+            assert!(takes_samplers(old), "{old}");
+        }
+        for new in [
+            "claude-opus-4-7",
+            "claude-opus-4-8",
+            "claude-sonnet-5",
+            "claude-sonnet-5-6",
+            "claude-opus-5-5-20260901",
+            "claude-haiku-5-5",
+            "claude-fable-5-2",
+            "claude-next",
+            "my-model",
+            "",
+        ] {
+            assert!(!takes_samplers(new), "{new}");
+        }
+    }
+
+    #[test]
+    fn samplers_stay_within_what_the_model_takes() {
+        let body = |model: &str, samplers: Value| {
+            request_body(&TextRequest {
+                model: Some(model.into()),
+                samplers: samplers.as_object().unwrap().clone(),
+                ..TextRequest::default()
+            })
+        };
+        let hot = json!({"temperature": 1.2, "top_p": 0.9, "top_k": 40});
+        let new = body("claude-opus-4-8", hot.clone());
+        for k in ["temperature", "top_p", "top_k"] {
+            assert_eq!(new.get(k), None, "{new}");
+        }
+        let old = body("claude-opus-4-6", hot);
+        assert_eq!(
+            (&old["temperature"], &old["top_k"]),
+            (&json!(1.0), &json!(40))
+        );
+        let off = body("claude-opus-4-6", json!({"top_p": 1, "top_k": 0}));
+        assert!(off.get("top_p").is_none() && off.get("top_k").is_none());
     }
 
     fn with_image(prompt: String) -> TextRequest {

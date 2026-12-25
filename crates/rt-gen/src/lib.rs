@@ -300,6 +300,31 @@ pub(crate) fn map_samplers(
     out
 }
 
+/// What each sampler is when it is off. A seed below 0 means a random one.
+const OFF: &[(&str, f64)] = &[
+    ("top_p", 1.0),
+    ("top_k", 0.0),
+    ("min_p", 0.0),
+    ("top_a", 0.0),
+    ("typical_p", 1.0),
+    ("tfs", 1.0),
+    ("rep_pen", 1.0),
+    ("presence_penalty", 0.0),
+    ("frequency_penalty", 0.0),
+];
+
+/// `input` without the samplers that are off, for hosted chat APIs. There a
+/// sampler left out is off, and many refuse the number that says so. A
+/// backend with defaults of its own (KoboldCpp, llama.cpp, vLLM) needs it.
+pub(crate) fn without_off(input: &Map<String, Value>) -> Map<String, Value> {
+    let is_off = |k: &str, v: &Value| {
+        let n = v.as_f64();
+        OFF.contains(&(k, n.unwrap_or(f64::NAN))) || (k == "seed" && n.is_some_and(|n| n < 0.0))
+    };
+    let on = input.iter().filter(|(k, v)| !is_off(k, v));
+    on.map(|(k, v)| (k.clone(), v.clone())).collect()
+}
+
 /// A text completion request, in backend-neutral terms.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TextRequest {

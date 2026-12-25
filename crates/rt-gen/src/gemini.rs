@@ -141,7 +141,8 @@ pub fn request_body(req: &TextRequest) -> Value {
             json!({ "role": role, "parts": parts })
         })
         .collect();
-    let mut config: Map<String, Value> = crate::map_samplers(&req.samplers, NAMES);
+    let mut config: Map<String, Value> =
+        crate::map_samplers(&crate::without_off(&req.samplers), NAMES);
     config.insert("maxOutputTokens".into(), json!(req.max_tokens));
     let stop: Vec<&String> = req
         .stop

@@ -31,48 +31,34 @@ const TEXT_SAMPLERS: &[(&str, &str)] = &[
     ("seed", "seed"),
 ];
 
-/// Chat completion fields, the samplers they are, and the value that means
-/// "off". SillyTavern writes every field into every file.
-const CHAT_SAMPLERS: &[(&str, &str, Option<f64>)] = &[
-    ("temperature", "temperature", None),
-    ("top_p", "top_p", Some(1.0)),
-    ("top_k", "top_k", Some(0.0)),
-    ("min_p", "min_p", Some(0.0)),
-    ("top_a", "top_a", Some(0.0)),
-    ("repetition_penalty", "rep_pen", Some(1.0)),
-    ("presence_penalty", "presence_penalty", Some(0.0)),
-    ("frequency_penalty", "frequency_penalty", Some(0.0)),
-    ("seed", "seed", Some(-1.0)),
+/// Chat completion fields and the samplers they are.
+const CHAT_SAMPLERS: &[(&str, &str)] = &[
+    ("temperature", "temperature"),
+    ("top_p", "top_p"),
+    ("top_k", "top_k"),
+    ("min_p", "min_p"),
+    ("top_a", "top_a"),
+    ("repetition_penalty", "rep_pen"),
+    ("presence_penalty", "presence_penalty"),
+    ("frequency_penalty", "frequency_penalty"),
+    ("seed", "seed"),
 ];
 
-/// The settings a preset file of this kind holds. `Null` turns off a value
-/// set wider: sending the "off" number itself would be an error at the chat
-/// APIs that do not know the field. Kinds without numbers give nothing, and
-/// fields RustyTavern has no setting for are left out.
+/// The settings a preset file of this kind holds. Kinds without numbers give
+/// nothing, and fields RustyTavern has no setting for are left out.
 pub fn of(kind: &str, doc: &Value) -> Map<String, Value> {
-    let mut out = Map::new();
-    let number = |field: &str| doc.get(field).filter(|v| v.is_number());
-    let (length, context) = match kind {
-        "text_completion" => {
-            for (from, to) in TEXT_SAMPLERS {
-                if let Some(v) = number(from) {
-                    out.insert(format!("sampler.{to}"), v.clone());
-                }
-            }
-            ("genamt", "max_length")
-        }
-        "chat_completion" => {
-            for (from, to, off) in CHAT_SAMPLERS {
-                if let Some(v) = number(from) {
-                    let is_off = off.is_some() && v.as_f64() == *off;
-                    let v = if is_off { Value::Null } else { v.clone() };
-                    out.insert(format!("sampler.{to}"), v);
-                }
-            }
-            ("openai_max_tokens", "openai_max_context")
-        }
-        _ => return out,
+    let (samplers, length, context) = match kind {
+        "text_completion" => (TEXT_SAMPLERS, "genamt", "max_length"),
+        "chat_completion" => (CHAT_SAMPLERS, "openai_max_tokens", "openai_max_context"),
+        _ => return Map::new(),
     };
+    let number = |field: &str| doc.get(field).filter(|v| v.is_number());
+    let mut out = Map::new();
+    for (from, to) in samplers {
+        if let Some(v) = number(from) {
+            out.insert(format!("sampler.{to}"), v.clone());
+        }
+    }
     for (from, to) in [(length, "max_tokens"), (context, "context_length")] {
         if let Some(n) = number(from).and_then(Value::as_u64).filter(|n| *n > 0) {
             out.insert(to.into(), n.into());
@@ -97,10 +83,10 @@ mod tests {
         assert_eq!(
             Value::Object(of("chat_completion", &doc)),
             json!({
-                "sampler.temperature": 0.9, "sampler.top_p": null, "sampler.top_k": null,
-                "sampler.min_p": 0.05, "sampler.top_a": null, "sampler.rep_pen": 1.1,
-                "sampler.presence_penalty": null, "sampler.frequency_penalty": 0.2,
-                "sampler.seed": null, "context_length": 16384, "max_tokens": 500,
+                "sampler.temperature": 0.9, "sampler.top_p": 1, "sampler.top_k": 0,
+                "sampler.min_p": 0.05, "sampler.top_a": 0.0, "sampler.rep_pen": 1.1,
+                "sampler.presence_penalty": 0, "sampler.frequency_penalty": 0.2,
+                "sampler.seed": -1, "context_length": 16384, "max_tokens": 500,
             })
         );
     }
