@@ -2451,6 +2451,7 @@ mod locks;
 mod mcp;
 mod memory_books;
 mod names;
+mod preset_prompts;
 mod preset_tools;
 mod revise;
 mod server_extensions;

@@ -160,9 +160,13 @@ pub fn snapshot(
     // The active preset (SYS-17) sits between the connection and the
     // character, so a chat can still override one value.
     let mut preset_tools = Vec::new();
+    let mut preset_prompts = None;
     if let Some((p, _)) = crate::connection::preset(c, uid, &scopes)? {
         scopes.insert(2, Scope::Preset(p.id));
         preset_tools = rt_core::preset_tools::active(&p.data);
+        if p.kind == "chat_completion" {
+            preset_prompts = rt_core::preset_prompts::active(&p.data);
+        }
     }
     let resolved = settings::resolve(c, uid, &scopes)?;
     let mut snapshot: Map<String, Value> = GEN_KEYS
@@ -173,6 +177,17 @@ pub fn snapshot(
                 .map(|r| ((*k).to_string(), r.value.clone()))
         })
         .collect();
+    if let Some(p) = &mut preset_prompts {
+        // A system prompt set closer to the chat than the preset wins over
+        // the preset's, like any other setting.
+        let closer = |r: &&rt_core::settings::Resolved| r.from.rank() > Scope::Preset(0).rank();
+        let set = resolved.get("system_prompt").filter(closer);
+        p.system_prompt = match overrides.get("system_prompt") {
+            Some(v) => v.as_str(),
+            None => set.and_then(|r| r.value.as_str()),
+        }
+        .map(str::to_string);
+    }
     let mut samplers = merged_samplers(c, uid, &scopes)?;
     apply_overrides(&mut snapshot, &mut samplers, overrides)?;
     if samplers.is_empty() {
@@ -186,6 +201,9 @@ pub fn snapshot(
     });
     if !preset_tools.is_empty() {
         request[crate::prompt::PRESET_TOOLS] = json!(preset_tools);
+    }
+    if let Some(p) = preset_prompts {
+        request[crate::prompt::PRESET_PROMPTS] = json!(p);
     }
     Ok((connection_id, request))
 }

@@ -451,7 +451,7 @@ export const settings = {
       seed: 'A number that makes the random choices repeatable: the same seed and settings give the same reply. Empty or -1 picks a new random seed each time.',
       scanDepth: 'How many of the latest messages are searched for World Info keywords. Higher finds more entries but can bring in unrelated ones. 2 to 10 is common.',
       budget: 'The most tokens World Info may add to a request. Empty uses a quarter of the context size. Lower leaves more room for chat.',
-      systemPrompt: 'The standing instructions sent first with every request. Empty uses the card\'s own, then the built-in one. Write how the model should behave, not the story itself.',
+      systemPrompt: 'The standing instructions sent first with every request. Empty uses the card\'s own, then the built-in one. A chat completion preset sends its own instead. Write how the model should behave, not the story itself.',
     },
   },
   presets: {
