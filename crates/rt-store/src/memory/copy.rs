@@ -72,6 +72,7 @@ pub(crate) fn copy_books(
             let is_topic = m.kind == MemoryKind::Topic;
             let rest = (m.stale, m.order, chat_id);
             let new = store(conn, user_id, new_book, m, ranges, rest, now)?;
+            entries::copy_st_entry(conn, id, new)?;
             copies.insert(id, (new, rev));
             if !from.is_empty() {
                 made.push((new, is_topic, from));
