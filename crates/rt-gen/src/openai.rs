@@ -9,6 +9,7 @@
 use serde_json::{Map, Value, json};
 
 use crate::chat::{Message, Role, split};
+use crate::cut::at_stops;
 use crate::service::ChatReader;
 use crate::{
     BackendError, Caps, Kind, PROBE_TIMEOUT, Service, Target, TextRequest, TokenStream,
@@ -242,7 +243,7 @@ fn settings(target: &Target, req: &TextRequest) -> Map<String, Value> {
         };
         map_samplers(&crate::without_random_seed(&req.samplers), names)
     };
-    if !req.stop.is_empty() {
+    if !req.stop.is_empty() && !refuses_stops(target, model) {
         // OpenAI accepts at most four stop sequences.
         out.insert(
             "stop".into(),
@@ -250,6 +251,22 @@ fn settings(target: &Target, req: &TextRequest) -> Map<String, Value> {
         );
     }
     out
+}
+
+/// Whether the model answers `stop` with a 400. [`at_stops`] cuts its
+/// replies instead.
+fn refuses_stops(target: &Target, model: &str) -> bool {
+    is_openai(target) && !is_before_thinking(model)
+}
+
+/// The reply as the model writes it, cut at the stop sequences it could not
+/// be sent.
+fn cut(target: &Target, req: &TextRequest, stream: TokenStream) -> TokenStream {
+    if refuses_stops(target, req.model.as_deref().unwrap_or_default()) {
+        at_stops(stream, &req.stop)
+    } else {
+        stream
+    }
 }
 
 pub fn request_body(target: &Target, req: &TextRequest) -> Value {
@@ -275,7 +292,7 @@ pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, B
         .send()
         .await
         .map_err(|e| BackendError::from_reqwest(&url, e))?;
-    crate::sse::json_tokens(
+    let stream = crate::sse::json_tokens(
         url,
         res,
         |v| {
@@ -287,7 +304,8 @@ pub async fn stream(target: &Target, req: &TextRequest) -> Result<TokenStream, B
         },
         finish,
     )
-    .await
+    .await?;
+    Ok(cut(target, req, stream))
 }
 
 /// OpenAI itself accepts only its own fields and has replaced
@@ -319,9 +337,11 @@ const ANTHROPIC_NAMES: &[(&str, &str)] = &[("temperature", "temperature"), ("top
 
 /// The samplers an OpenAI model takes. Models that think answer
 /// `temperature`, `top_p` and the penalties with a 400, so a name this does
-/// not know gets none of them, and the reply still works. `ft:` starts the
-/// name of a tuned model.
+/// not know gets none of them, and the reply still works.
 fn openai_names(model: &str) -> &'static [(&'static str, &'static str)] {
+    if is_before_thinking(model) {
+        return OPENAI_NAMES;
+    }
     let model = model.to_lowercase();
     let name = model.strip_prefix("ft:").unwrap_or(&model);
     // These think only when asked to, which RustyTavern does not do. Only
@@ -331,17 +351,22 @@ fn openai_names(model: &str) -> &'static [(&'static str, &'static str)] {
         .iter()
         .any(|m| name.strip_prefix(m).is_some_and(dated))
     {
-        return NOT_THINKING_NAMES;
-    }
-    let old = ["gpt-3.5", "gpt-4", "chatgpt-4o", "babbage", "davinci"]
-        .iter()
-        .any(|f| name.starts_with(f));
-    // The search models refuse them too.
-    if old && !name.contains("-search") {
-        OPENAI_NAMES
+        NOT_THINKING_NAMES
     } else {
         THINKING_NAMES
     }
+}
+
+/// Whether OpenAI's `model` is of the GPT-4 kind or older, which takes every
+/// setting. `ft:` starts the name of a tuned model.
+fn is_before_thinking(model: &str) -> bool {
+    let model = model.to_lowercase();
+    let name = model.strip_prefix("ft:").unwrap_or(&model);
+    let old = ["gpt-3.5", "gpt-4", "chatgpt-4o", "babbage", "davinci"]
+        .iter()
+        .any(|f| name.starts_with(f));
+    // The search models refuse most of them too.
+    old && !name.contains("-search")
 }
 
 /// The messages, with images as `image_url` parts holding a data URL.
@@ -432,7 +457,8 @@ pub async fn stream_chat(target: &Target, req: &TextRequest) -> Result<TokenStre
         .await
         .map_err(|e| BackendError::from_reqwest(&url, e))?;
     let mut reader = ChatReader::new(target.service);
-    crate::sse::json_chunks(url, res, move |v| reader.read(v)).await
+    let stream = crate::sse::json_chunks(url, res, move |v| reader.read(v)).await?;
+    Ok(cut(target, req, stream))
 }
 
 /// `finish_reason` on the first choice; null until the last event.
@@ -577,6 +603,28 @@ mod tests {
             assert!(body.get("presence_penalty").is_none(), "{m}");
             assert!(body.get("frequency_penalty").is_none(), "{m}");
         }
+    }
+
+    #[test]
+    fn stop_sequences_go_only_to_models_that_take_them() {
+        let has = |url: &str, model: &str| {
+            let req = TextRequest {
+                model: Some(model.into()),
+                stop: vec!["\nYou:".into()],
+                ..TextRequest::default()
+            };
+            let chat = chat_body(&t(url), &req).get("stop").is_some();
+            assert_eq!(chat, request_body(&t(url), &req).get("stop").is_some());
+            chat
+        };
+        let openai = "https://api.openai.com/v1";
+        for m in ["gpt-4o", "GPT-4.1-mini", "ft:gpt-4.1-2025-04-14:me::abc"] {
+            assert!(has(openai, m), "{m}");
+        }
+        for m in ["o3", "o4-mini", "gpt-5.1", "gpt-5.4", "new-model"] {
+            assert!(!has(openai, m), "{m}");
+        }
+        assert!(has("https://openrouter.ai/api/v1", "o4-mini"));
     }
 
     #[test]
@@ -762,5 +810,59 @@ mod live_tests {
         let (key, body) = seen.lock().unwrap()[0].clone();
         assert_eq!(key.as_deref(), Some("Bearer sk-good"));
         assert_eq!(body["prompt"], "Hi");
+    }
+
+    /// A stand-in for `api.openai.com` whose `o4-mini` refuses `stop` and
+    /// writes on as the other speaker.
+    async fn openai() -> Target {
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            post(|Json(b): Json<Value>| async move {
+                if b["model"] == "o4-mini" && b.get("stop").is_some() {
+                    let m = "Unsupported parameter: 'stop' is not supported with this model.";
+                    return Err((
+                        axum::http::StatusCode::BAD_REQUEST,
+                        Json(json!({"error": {"message": m}})),
+                    ));
+                }
+                let body: String = ["Hello.", "\nYo", "u: And", " then?"]
+                    .iter()
+                    .map(|t| json!({"choices": [{"delta": {"content": t}}]}))
+                    .map(|v| format!("data: {v}\n\n"))
+                    .collect();
+                Ok(([("content-type", "text/event-stream")], body))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .resolve("api.openai.com", addr)
+            .build()
+            .unwrap();
+        let url = format!("http://api.openai.com:{}/v1", addr.port());
+        Target::new(client, &url::Url::parse(&url).unwrap(), None)
+    }
+
+    #[tokio::test]
+    async fn a_thinking_model_answers_and_is_cut_at_the_other_speaker() {
+        let target = openai().await;
+        let req = TextRequest {
+            model: Some("o4-mini".into()),
+            stop: vec!["\nYou:".into()],
+            ..TextRequest::default()
+        };
+        let chunks: Vec<crate::Chunk> = crate::stream(&target, crate::Kind::OpenaiChat, &req)
+            .await
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+            .await;
+        assert_eq!(crate::text_of(&chunks), "Hello.");
+        assert_eq!(
+            chunks.last(),
+            Some(&crate::Chunk::Finish(crate::Finish::Stop))
+        );
     }
 }
