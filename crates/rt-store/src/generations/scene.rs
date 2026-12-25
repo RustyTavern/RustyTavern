@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Scene memory jobs (MEM-02): text jobs about a range of messages. The
+//! model's answer stays on the job as written until the user saves a memory
+//! made from it or discards it. Several can wait at once.
+
+use std::collections::HashSet;
+
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
+
+use super::{COLUMNS, GenKind, GenView, OWNER_MEMORY, get, mark_used, row};
+use crate::conversation as conv;
+use crate::error::{Result, StoreError};
+use crate::memory::Range;
+
+/// What a job was asked, kept in its `detail`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SceneJob {
+    pub range: Range,
+    /// How many messages the model read.
+    pub messages: usize,
+    /// `Scene::fingerprint` of what it read.
+    pub read: String,
+    /// The book the memory is for; `None` for the chat's own.
+    pub book_id: Option<i64>,
+    /// The user's prompt, or the built-in one.
+    pub prompt: String,
+    /// The draft this one was asked for instead of. It shows again if this
+    /// job ends without text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<i64>,
+}
+
+fn state(g: &GenView) -> Result<SceneJob> {
+    serde_json::from_value(g.detail.clone())
+        .map_err(|_| StoreError::Invalid(format!("job {} does not write a memory", g.id)))
+}
+
+/// Whether a job left something to review.
+pub fn has_text(g: &GenView) -> bool {
+    !g.output.trim().is_empty()
+}
+
+/// The chat's jobs the user is not done with, oldest first: running ones,
+/// drafts that wait for review and failed ones.
+pub fn scene_jobs(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+) -> Result<Vec<(GenView, SceneJob)>> {
+    conv::chat_row(conn, user_id, chat_id)?;
+    let mut st = conn.prepare_cached(&format!(
+        "SELECT {COLUMNS} FROM generations
+         WHERE chat_id = ?1 AND user_id = ?2 AND kind = 'text' AND owner = ?3
+           AND used_at IS NULL
+         ORDER BY id"
+    ))?;
+    let mut jobs = st
+        .query_map(params![chat_id, user_id, OWNER_MEMORY], row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        // One stopped before it wrote anything leaves nothing to say.
+        .filter(|g| g.status != "cancelled" || has_text(g))
+        .map(|g| {
+            let s = state(&g)?;
+            Ok((g, s))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let replaced: HashSet<i64> = jobs
+        .iter()
+        .filter(|(g, _)| g.is_active() || has_text(g))
+        .filter_map(|(_, s)| s.replaces)
+        .collect();
+    jobs.retain(|(g, _)| !replaced.contains(&g.id));
+    Ok(jobs)
+}
+
+/// A finished job the user is not done with.
+pub fn open_scene_job(conn: &Connection, user_id: i64, id: i64) -> Result<(GenView, SceneJob)> {
+    let g = get(conn, user_id, id)?;
+    if g.kind != GenKind::Text || g.owner != OWNER_MEMORY {
+        return Err(StoreError::NotFound(format!("Memory draft {id}")));
+    }
+    if g.is_active() {
+        return Err(StoreError::Invalid(
+            "this memory is still being written; wait for it to finish or stop it first".into(),
+        ));
+    }
+    if g.used_at.is_some() {
+        return Err(StoreError::Invalid(
+            "this draft was already saved or discarded".into(),
+        ));
+    }
+    let s = state(&g)?;
+    Ok((g, s))
+}
+
+/// The draft a new job for the same scene stands in for. A failed job is
+/// done with; what it was asked for instead of is passed on.
+pub fn scene_job_to_replace(conn: &Connection, g: &GenView, s: &SceneJob) -> Result<Option<i64>> {
+    if has_text(g) {
+        return Ok(Some(g.id));
+    }
+    mark_used(conn, g.user_id, g.id)?;
+    Ok(s.replaces)
+}
+
+/// The user saved or discarded a draft: it is done with, and so are those
+/// it was written instead of.
+pub fn settle_scene_job(conn: &Connection, user_id: i64, id: i64) -> Result<GenView> {
+    let first = mark_used(conn, user_id, id)?;
+    let mut g = first.clone();
+    while has_text(&g)
+        && let Some(older) = state(&g)?.replaces
+    {
+        g = match mark_used(conn, user_id, older) {
+            Ok(g) => g,
+            // Cleaned up already.
+            Err(StoreError::NotFound(_)) => break,
+            Err(e) => return Err(e),
+        };
+    }
+    Ok(first)
+}

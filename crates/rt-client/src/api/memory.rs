@@ -239,7 +239,73 @@ pub struct MemoryLeftOut {
     pub why: MemoryLeftOutWhy,
 }
 
+/// One item of `GET /api/chats/{id}/memory/drafts`, oldest first: a memory
+/// the model writes, or wrote and that waits for review. One that ended
+/// without text failed; the job says why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct MemoryDraft {
+    /// Its id names the draft.
+    pub generation: Generation,
+    /// The messages it is about.
+    pub range: MessageRange,
+    /// How many of them the model read; hidden ones are left out.
+    pub messages: usize,
+    /// The book it is for; null for the chat's own, made when it is saved
+    /// if there is none.
+    pub book_id: Option<i64>,
+    /// Empty when the answer was not in the form asked for.
+    pub title: String,
+    /// Empty until the job has ended.
+    pub content: String,
+    pub keywords: Vec<String>,
+}
+
+/// `POST /api/chats/{id}/memory/drafts`: queue a job that writes a memory
+/// of these messages. Answers with the [`Generation`]. Uses the settings
+/// `memory_prompt`, `memory_connection` and `memory_max_tokens`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct StartMemoryDraft {
+    pub op_id: String,
+    pub range: MessageRange,
+    /// A book that applies to the chat; null for the chat's own.
+    pub book_id: Option<i64>,
+}
+
+/// `POST /api/memory/drafts/{id}/save`, with the text as the user left it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SaveMemoryDraft {
+    pub op_id: String,
+    pub title: String,
+    pub content: String,
+    pub keywords: Vec<String>,
+    pub mode: MemoryMode,
+    /// A book that applies to the chat; null for the chat's own.
+    pub book_id: Option<i64>,
+    /// Save although the messages changed since the model read them.
+    pub changed_ok: bool,
+    /// Save although other memories of the book cover some of them.
+    pub overlap_ok: bool,
+}
+
+/// The answer to [`SaveMemoryDraft`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SavedMemoryDraft {
+    /// Null when nothing was saved, for the reasons below.
+    pub memory: Option<Memory>,
+    /// The messages changed since the model read them.
+    pub changed: bool,
+    /// Memories of the book that cover some of the messages.
+    pub overlaps: Vec<Memory>,
+}
+
+/// `POST /api/memory/drafts/{id}/rewrite` (answers with the new
+/// [`Generation`]) and `/discard` (with the old one).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct MemoryDraftOp {
+    pub op_id: String,
+}
+
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; MemoryMode, MemoryPlace, MemoryRole, MessageRange, MadeFrom, MemoryBook, Memory, FullMemoryBook, MemoryVersion, CreateMemoryBook, UpdateMemoryBook, CreateMemory, UpdateMemory, RestoreMemory, MemoryLeftOutWhy, MemoryLeftOut]
+    crate::typescript::decls![cfg; MemoryMode, MemoryPlace, MemoryRole, MessageRange, MadeFrom, MemoryBook, Memory, FullMemoryBook, MemoryVersion, CreateMemoryBook, UpdateMemoryBook, CreateMemory, UpdateMemory, RestoreMemory, MemoryLeftOutWhy, MemoryLeftOut, MemoryDraft, StartMemoryDraft, SaveMemoryDraft, SavedMemoryDraft, MemoryDraftOp]
 }

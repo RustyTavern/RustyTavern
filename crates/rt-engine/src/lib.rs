@@ -12,6 +12,7 @@ pub mod prompt;
 pub mod queue;
 pub mod request;
 mod run;
+pub mod scene;
 pub mod scripts;
 pub mod sent;
 pub mod summary;

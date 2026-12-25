@@ -2450,6 +2450,7 @@ mod knowledge;
 mod locks;
 mod mcp;
 mod memory_books;
+mod memory_drafts;
 mod names;
 mod preset_tools;
 mod revise;
