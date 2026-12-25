@@ -482,6 +482,8 @@ async fn a_job_waiting_for_an_answer_survives_a_restart() {
     let (_, j) = g.generate("op-gen-t0006", json!({"kind": "new"})).await;
     let id = j["id"].as_i64().unwrap();
     let message = g.finished(id).await["message_id"].as_i64().unwrap();
+    // Until the engine lets go of the job, a stop is left to its task.
+    g.idle().await;
     let me = g.me;
     g.h.store
         .write(Durability::Full, move |tx| {
