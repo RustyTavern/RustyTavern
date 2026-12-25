@@ -4,6 +4,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import MemoryBookBox from '../memory/MemoryBookBox.svelte';
+  import SceneSettings from '../memory/SceneSettings.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
   import type { ChatSummary, FullMemoryBook, MemoryBook } from '../../lib/api/types';
@@ -87,6 +88,7 @@
     {t('memory.page.hide')}
   </label>
   <p class="muted">{t('memory.page.hideHint')}</p>
+  <SceneSettings />
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if !books}
     {#if !error}<p class="muted">{t('common.state.loading')}</p>{/if}

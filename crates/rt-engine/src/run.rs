@@ -160,6 +160,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
         .first()
         .is_some_and(|s| crate::prompt::from_preset(&s.call_id));
     let limit = crate::tools::round_limit(&g) + usize::from(prefilled);
+    let mut cut = false;
     let mut outcome: (End, Option<String>) = loop {
         let round = steps.last().map_or(0, |s| s.round as usize + 1);
         if round > 0 {
@@ -232,6 +233,10 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
             Pumped::Stopped(_) => (End::Cancelled, None),
             Pumped::Error(ref e) => (End::Error, Some(failed(e.clone()))),
         };
+        cut = matches!(
+            pumped,
+            Pumped::Full | Pumped::Ended(Some(rt_gen::Finish::Length))
+        );
         if let Pumped::Ended(Some(rt_gen::Finish::Length)) = pumped
             && let Some(budget) = finish_budget(&g, &job, written.this_round().0)
         {
@@ -284,6 +289,16 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
                 sent_view.regex_skipped.extend(out.skipped);
                 save_sent(engine, id, &sent_view).await;
             }
+        }
+    }
+    // A memory stands in for its messages, so one without its end must say so.
+    if cut && g.owner == gens::OWNER_MEMORY {
+        let marked = engine
+            .store
+            .write(Durability::Normal, move |tx| gens::cut_scene_job(tx, id))
+            .await;
+        if let Err(e) = marked {
+            tracing::warn!(error = %e, id, "could not mark a memory as cut off");
         }
     }
     end(

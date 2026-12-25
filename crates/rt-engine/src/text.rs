@@ -54,6 +54,10 @@ pub struct TextJob {
     /// aside for a reply.
     #[serde(default)]
     pub background: bool,
+    /// The user asked for it in the chat, so it takes turns with replies
+    /// instead of going behind them. Never from a client.
+    #[serde(skip)]
+    pub with_replies: bool,
     /// State the feature keeps with the job, never from a client.
     #[serde(skip)]
     pub detail: Value,
@@ -153,6 +157,8 @@ pub fn queue(
             request,
             priority: if job.background {
                 gens::BACKGROUND_PRIORITY
+            } else if job.with_replies {
+                0
             } else {
                 gens::TEXT_PRIORITY
             },

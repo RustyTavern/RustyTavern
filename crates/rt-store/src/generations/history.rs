@@ -29,12 +29,17 @@ pub fn history(conn: &Connection, chat_id: i64, upto: Option<i64>) -> Result<Vec
         true
     })?;
     ids.reverse();
+    turns(conn, &ids)
+}
+
+/// These messages as history turns, in the order given.
+pub(crate) fn turns(conn: &Connection, ids: &[i64]) -> Result<Vec<HistoryTurn>> {
     let mut stmt = conn.prepare_cached(
         "SELECT author_kind, author_id, author_name, hidden, active_swipe FROM messages
          WHERE id = ?1",
     )?;
     let mut out = Vec::with_capacity(ids.len());
-    for id in ids {
+    for &id in ids {
         let (author_kind, author_id, name, hidden, swipe) = stmt.query_row(params![id], |r| {
             Ok((
                 r.get::<_, String>(0)?,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
-import { fillRange, hasGaps, ordered, rangeBetween, toggle } from './selection';
+import { fillRange, hasGaps, ordered, rangeBetween, span, toggle } from './selection';
 
 const order = [10, 11, 12, 13, 14];
 
@@ -36,5 +36,14 @@ describe('message selection', () => {
 
   it('messages gone from the path drop out', () => {
     expect(ordered(new Set([11, 99, 13]), order)).toEqual([11, 13]);
+  });
+});
+
+describe('the run a memory is made of', () => {
+  it('goes from the first picked to the last and says when some between were not', () => {
+    const path = [1, 2, 3, 4, 5];
+    expect(span(new Set([4, 2]), path)).toEqual({ ids: [2, 3, 4], gaps: true });
+    expect(span(new Set([2, 3]), path)).toEqual({ ids: [2, 3], gaps: false });
+    expect(span(new Set([9]), path)).toBeNull();
   });
 });

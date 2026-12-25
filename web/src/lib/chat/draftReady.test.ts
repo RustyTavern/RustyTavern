@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GenerationEvent } from '../api/types';
-import { SETTLE_MS, SummaryReady } from './summaryReady.svelte';
+import { DraftReady, memoryDrafts, SETTLE_MS, summaryDrafts } from './draftReady.svelte';
 
 let shown: { id: number; text: string; run: () => void }[] = [];
 let seq = 0;
 let visible = true;
 let reviewing: number[] = [];
 let opened: number[] = [];
-let ready: SummaryReady;
+let ready: DraftReady;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -16,14 +16,14 @@ beforeEach(() => {
   visible = true;
   reviewing = [];
   opened = [];
-  ready = new SummaryReady({
+  ready = new DraftReady(summaryDrafts, {
     toast: (text, _kind, action) => (shown.push({ id: ++seq, text, run: action.run }), seq),
     dismissToast: (id) => (shown = shown.filter((x) => x.id !== id)),
     toastShown: (id) => shown.some((x) => x.id === id),
     pageVisible: () => visible,
     reviewing: (id) => reviewing.includes(id),
     chatTitle: (id) => `Chat ${id}`,
-    openSummary: (id) => opened.push(id),
+    review: (id) => opened.push(id),
   });
 });
 afterEach(() => vi.useRealTimers());
@@ -86,8 +86,8 @@ it('goes when the draft is dealt with elsewhere', () => {
 it('waits until a hidden page is looked at', () => {
   const listeners: (() => void)[] = [];
   vi.stubGlobal('document', { addEventListener: (_: string, fn: () => void) => listeners.push(fn) });
-  const host = (ready as unknown as { host: ConstructorParameters<typeof SummaryReady>[0] }).host;
-  ready = new SummaryReady(host);
+  const host = (ready as unknown as { host: ConstructorParameters<typeof DraftReady>[1] }).host;
+  ready = new DraftReady(summaryDrafts, host);
   vi.unstubAllGlobals();
   visible = false;
   for (const id of [1, 2, 3]) send('finished', id, 'open');
@@ -97,4 +97,21 @@ it('waits until a hidden page is looked at', () => {
   visible = true;
   listeners.forEach((fn) => fn());
   expect(texts()).toEqual(['Summary drafts ready in 2 chats, the newest in Chat 2']);
+});
+
+it('speaks for a memory the model wrote, until it is saved or discarded', () => {
+  const host = (ready as unknown as { host: ConstructorParameters<typeof DraftReady>[1] }).host;
+  ready = new DraftReady(memoryDrafts, host);
+  const memory = (op: string, id: number, output: string, owner = 'core:memory') =>
+    ready.apply({ op, generation: { id, chat_id: 1, kind: 'text', owner, output } } as unknown as GenerationEvent);
+  memory('finished', 1, 'They met.', 'core:tags');
+  memory('finished', 2, '');
+  settle();
+  expect(texts()).toEqual([]);
+  memory('finished', 3, 'They met.');
+  memory('finished', 4, '');
+  settle();
+  expect(texts()).toEqual(['Memory draft ready in Chat 1']);
+  memory('used', 3, 'They met.');
+  expect(texts()).toEqual([]);
 });

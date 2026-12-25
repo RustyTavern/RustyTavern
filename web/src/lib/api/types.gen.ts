@@ -1447,6 +1447,73 @@ export type MemoryLeftOut = { memory_id: number,
  */
 book: string, memory: string, why: MemoryLeftOutWhy, };
 
+export type MemoryDraft = { 
+/**
+ * Its id names the draft.
+ */
+generation: Generation, 
+/**
+ * The messages it is about.
+ */
+range: MessageRange, 
+/**
+ * How many of them the model read; hidden ones are left out.
+ */
+messages: number, 
+/**
+ * The book it is for; null for the chat's own, made when it is saved
+ * if there is none.
+ */
+book_id: number | null, 
+/**
+ * Empty when the answer was not in the form asked for.
+ */
+title: string, 
+/**
+ * Empty until the job has ended.
+ */
+content: string, keywords: Array<string>, 
+/**
+ * The answer stopped at the token limit, so its end is missing.
+ */
+cut: boolean, };
+
+export type StartMemoryDraft = { op_id: string, range: MessageRange, 
+/**
+ * A book that applies to the chat; null for the chat's own.
+ */
+book_id: number | null, };
+
+export type SaveMemoryDraft = { op_id: string, title: string, content: string, keywords: Array<string>, mode: MemoryMode, 
+/**
+ * A book that applies to the chat; null for the chat's own.
+ */
+book_id: number | null, 
+/**
+ * Save although the messages changed since the model read them.
+ */
+changed_ok: boolean, 
+/**
+ * Save although other memories of the book cover some of them.
+ */
+overlap_ok: boolean, };
+
+export type SavedMemoryDraft = { 
+/**
+ * Null when nothing was saved, for the reasons below.
+ */
+memory: Memory | null, 
+/**
+ * The messages changed since the model read them.
+ */
+changed: boolean, 
+/**
+ * Memories of the book that cover some of the messages.
+ */
+overlaps: Array<Memory>, };
+
+export type MemoryDraftOp = { op_id: string, };
+
 export type Entry = { value: unknown, rev: number, };
 
 export type ScopeView = { scope: string, entries: { [key in string]: Entry }, };

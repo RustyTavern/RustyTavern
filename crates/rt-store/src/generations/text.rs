@@ -6,7 +6,7 @@
 use rusqlite::{Connection, params};
 use serde_json::json;
 
-use super::{ACTIVE, COLUMNS, GenKind, GenView, emit, get, load, row};
+use super::{ACTIVE, COLUMNS, GenKind, GenView, OWNER_MEMORY, emit, get, load, row};
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
 
@@ -63,7 +63,8 @@ pub fn active_of(conn: &Connection, user_id: i64, owner: &str) -> Result<usize> 
 }
 
 /// Deletes finished text jobs whose time is up, with their stored
-/// requests. Returns how many.
+/// requests. A memory that waits for review stays however long that takes.
+/// Returns how many.
 pub fn prune(conn: &Connection) -> Result<usize> {
     prune_at(conn, now_secs())
 }
@@ -72,8 +73,9 @@ pub fn prune(conn: &Connection) -> Result<usize> {
 pub fn prune_at(conn: &Connection, now: i64) -> Result<usize> {
     const EXPIRED: &str = "kind = 'text'
         AND status IN ('done', 'error', 'cancelled', 'interrupted')
-        AND (used_at <= ?1 OR (used_at IS NULL AND finished_at <= ?2))";
-    let cutoffs = params![now - USED_KEEP_SECS, now - UNUSED_KEEP_SECS];
+        AND (used_at <= ?1
+             OR (used_at IS NULL AND finished_at <= ?2 AND NOT (owner = ?3 AND trim(output) != '')))";
+    let cutoffs = params![now - USED_KEEP_SECS, now - UNUSED_KEEP_SECS, OWNER_MEMORY];
     conn.execute(
         &format!(
             "DELETE FROM generation_requests

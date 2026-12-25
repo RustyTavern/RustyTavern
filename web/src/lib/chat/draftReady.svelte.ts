@@ -1,11 +1,41 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Tells the user once when a summary draft starts waiting for review (#820),
-// whichever chat or page is on screen. One toast covers every chat: a page
+// Tells the user once when a draft of a summary (#820) or a memory (MEM-02)
+// starts waiting for review, whichever chat or page is on screen. One toast covers every chat: a page
 // that slept gets all the drafts it missed at once (#736).
 
 import { SvelteMap } from 'svelte/reactivity';
 import type { GenerationEvent } from '../api/types';
 import { t } from '../i18n/index.svelte';
+import { MEMORY_JOBS } from '../memory/drafts.svelte';
+
+/** What an event says about a chat's draft. */
+export interface Step {
+  /** Its job just ended. */
+  ended: boolean;
+  /** A draft waits for review. */
+  open: boolean;
+}
+
+/** One kind of draft: which events are about it, and what the toast says. */
+export interface DraftKind {
+  read(e: GenerationEvent): Step | null;
+  one(title: string): string;
+  several(count: number, title: string): string;
+}
+
+const ends = (op: GenerationEvent['op']) => op === 'finished' || op === 'interrupted';
+
+export const summaryDrafts: DraftKind = {
+  read: ({ op, generation: g }) => (g.kind === 'summary' && (ends(op) || op === 'draft') ? { ended: ends(op), open: g.draft === 'open' } : null),
+  one: (title) => t('summary.ready.one', { title }),
+  several: (count, title) => t('summary.ready.several', { count, title }),
+};
+
+export const memoryDrafts: DraftKind = {
+  read: ({ op, generation: g }) => (g.owner === MEMORY_JOBS && (ends(op) || op === 'used') ? { ended: ends(op), open: ends(op) && g.output.trim() !== '' } : null),
+  one: (title) => t('memory.ready.one', { title }),
+  several: (count, title) => t('memory.ready.several', { count, title }),
+};
 
 /**
  * How long a finished job gets to settle. The server says "finished" first
@@ -20,13 +50,13 @@ export interface ReadyHost {
   /** The toast is still on screen. */
   toastShown(id: number): boolean;
   pageVisible(): boolean;
-  /** The chat's summary panel is on screen. */
+  /** The chat's panel with the draft is on screen. */
   reviewing(chatId: number): boolean;
   chatTitle(chatId: number): string;
-  openSummary(chatId: number): void;
+  review(chatId: number): void;
 }
 
-export class SummaryReady {
+export class DraftReady {
   /** Chats whose job just ended, with whether it left an open draft. */
   private settling = new SvelteMap<number, boolean>();
   /** Drafts that became ready while the page was hidden. */
@@ -35,20 +65,25 @@ export class SummaryReady {
   /** The chats the toast stands for, newest last. */
   private chats = $state.raw<number[]>([]);
 
-  constructor(private readonly host: ReadyHost) {
+  constructor(
+    private readonly kind: DraftKind,
+    private readonly host: ReadyHost,
+  ) {
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => this.release());
   }
 
-  apply({ op, generation: g }: GenerationEvent): void {
-    const chatId = g.chat_id;
-    if (g.kind !== 'summary' || chatId === null) return;
-    if (op === 'finished' || op === 'interrupted') {
+  apply(e: GenerationEvent): void {
+    const chatId = e.generation.chat_id;
+    const step = chatId === null ? null : this.kind.read(e);
+    if (chatId === null || !step) return;
+    if (step.ended) {
       if (!this.settling.has(chatId)) setTimeout(() => this.settled(chatId), SETTLE_MS);
-      this.settling.set(chatId, g.draft === 'open');
-    } else if (op === 'draft') {
+      // Of two that end together, one that failed does not hide the other's draft.
+      this.settling.set(chatId, step.open || this.settling.get(chatId) === true);
+    } else {
       // Outside the settling time an open draft is one edited in some tab.
-      if (this.settling.has(chatId)) this.settling.set(chatId, g.draft === 'open');
-      if (g.draft !== 'open') this.reviewed(chatId);
+      if (this.settling.has(chatId)) this.settling.set(chatId, step.open);
+      if (!step.open) this.reviewed(chatId);
     }
   }
 
@@ -94,9 +129,9 @@ export class SummaryReady {
     const newest = chats[chats.length - 1];
     if (newest === undefined) return;
     const title = this.host.chatTitle(newest);
-    this.toast = this.host.toast(chats.length === 1 ? t('summary.ready.one', { title }) : t('summary.ready.several', { count: chats.length, title }), 'info', {
+    this.toast = this.host.toast(chats.length === 1 ? this.kind.one(title) : this.kind.several(chats.length, title), 'info', {
       label: t('summary.ready.review'),
-      run: () => this.host.openSummary(newest),
+      run: () => this.host.review(newest),
     });
   }
 }

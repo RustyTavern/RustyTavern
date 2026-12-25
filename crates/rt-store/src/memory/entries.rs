@@ -21,9 +21,7 @@ use crate::sync;
 pub(crate) const MEMORY: &str = "memory";
 
 pub const MAX_CONTENT_BYTES: usize = super::MAX_SUMMARY_BYTES;
-pub const MAX_TITLE: usize = 200;
-pub const MAX_KEYWORDS: usize = 100;
-pub const MAX_KEYWORD: usize = 500;
+pub use rt_core::scene_memory::{MAX_KEYWORD, MAX_KEYWORDS, MAX_TITLE};
 pub const MAX_ORDER: i64 = 1_000_000;
 pub const MAX_DEPTH: i64 = 1000;
 pub const MAX_TIER: i64 = 100;
@@ -419,7 +417,11 @@ pub(crate) fn on_one_branch(conn: &Connection, chat_id: i64, ranges: &[Range]) -
 
 /// Checks that the ranges are of live messages on one branch of a chat the
 /// user owns, oldest first and apart. Returns the chat.
-fn covered_chat(conn: &Connection, user_id: i64, ranges: &[Range]) -> Result<Option<i64>> {
+pub(super) fn covered_chat(
+    conn: &Connection,
+    user_id: i64,
+    ranges: &[Range],
+) -> Result<Option<i64>> {
     let Some(end) = ranges.last() else {
         return Ok(None);
     };
