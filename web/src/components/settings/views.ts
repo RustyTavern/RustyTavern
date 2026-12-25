@@ -9,9 +9,9 @@ type View = Component<{ active?: boolean }>;
 
 const LOAD: Record<PageId, () => Promise<{ default: Component<any> }>> = {
   connections: () => import('../pages/ConnectionsPage.svelte'),
-  replies: () => import('./GenerationPage.svelte'),
+  replies: () => import('./ReplySettingsPage.svelte'),
   presets: () => import('./PresetsPage.svelte'),
-  prompt: () => import('./PromptFormatPage.svelte'),
+  prompt: () => import('./PromptPage.svelte'),
   tools: () => import('./ToolsPage.svelte'),
   personas: () => import('./PersonasPage.svelte'),
   world_info: () => import('./WorldInfoPage.svelte'),

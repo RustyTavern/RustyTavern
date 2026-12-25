@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { TabTarget } from '../api/types';
+import { FIELDS, SYSTEM_PROMPT } from './generationFields';
 import { findSettings, GROUPS, indexFor, PAGES, pageOfTab, pageShown, pageTab, type PageId, type Viewer } from './pages';
 
 const everyone: Viewer = { admin: false, st: true, window: false, remote: false, notify: true, systemPrompts: true };
@@ -14,9 +15,9 @@ const pages = Object.keys(PAGES) as PageId[];
 const ALL: Record<PageId, string> = {
   connections: 'connections.service connections.address connections.key connection connections.style',
   replies:
-    'preset max_tokens context_length finish_sentences finish_sentences_tokens @samplers lore_scan_depth lore_budget prompt_parts_order system_prompt',
-  presets: 'presets.edit presets.prompts presets.tools presets.import',
-  prompt: 'instruct_format instruct_templates system_prompt.import utc_offset_minutes global_variables',
+    'replies.place max_tokens context_length finish_sentences @samplers lore_scan_depth lore_budget finish_sentences_tokens',
+  presets: 'preset presets.edit presets.prompts presets.tools presets.add presets.import',
+  prompt: 'prompt.place system_prompt system_prompt.import prompt_parts_order instruct_format instruct_templates utc_offset_minutes global_variables',
   tools: 'tool.roll_dice tool.current_time tool.ask_user tool_rounds mcp skills',
   personas: 'personas.default personas.add',
   world_info: 'lorebooks lore.priority lore.new lore.import',
@@ -59,11 +60,12 @@ describe('the pages of Settings', () => {
     const files = readdirSync('src/components', { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.svelte'));
     const code = files.map((f) => readFileSync(join('src/components', f), 'utf8')).join('\n');
     // Anchors made from a key: `sampler.${…}`, `tool.${…}`, `font.${…}` and the
-    // rows of the Long chats page and of backups.
-    const made = /^(sampler|tool|font)\.|^(summary|memory|tracker)_|^history_keep_newest$|^backups\./;
+    // rows of the Long chats page, of Reply settings and of backups.
+    const rows = [...FIELDS, SYSTEM_PROMPT].map((f) => f.key);
+    const made = /^(replies|prompt)\.place$|^(sampler|tool|font)\.|^(summary|memory|tracker)_|^history_keep_newest$|^backups\./;
     for (const id of pages.flatMap((p) => PAGES[p].settings.map((s) => s.id))) {
       const said = new RegExp(`data-setting=(["{][^\\n>]*[\\s"'])?["']?${id.replaceAll('.', '\\.')}[\\s"']`).test(code);
-      expect(said || made.test(id), id).toBe(true);
+      expect(said || made.test(id) || rows.includes(id), id).toBe(true);
     }
   });
 

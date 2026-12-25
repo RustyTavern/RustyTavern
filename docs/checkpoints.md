@@ -213,7 +213,7 @@ On Windows, with a server on another machine:
 
 ## Prompt order (0.5)
 
-With a real model, in Settings, Reply settings, Prompt order:
+With a real model, in Settings, Prompt, Prompt order:
 
 - [ ] Move Summary and Memories above the card in a long chat: replies still know both, and the character stays itself.
 - [ ] Move Post-history instructions or the system prompt after the chat history, on a KoboldCpp connection and on a hosted chat service: both answer normally. Some hosted services refuse or move a system message that comes late.

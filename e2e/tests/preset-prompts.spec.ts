@@ -9,7 +9,7 @@ import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { choose } from '../lib/select.ts';
 import { cleanScratch } from '../lib/server.ts';
-import { openSettings as openSettingsPage } from '../lib/settings.ts';
+import { changeFor, openPreset, openSettings as openSettingsPage } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -99,7 +99,7 @@ test('a chat uses it: its entries show in the inspector and reach the model', { 
 });
 
 test('it can be the active preset for every chat', { tag: '@phone' }, async ({ page }) => {
-  await openSettings(page, 'Reply settings');
+  await openSettings(page, 'Presets');
   const box = page.getByRole('combobox', { name: 'Active preset' });
   await box.click();
   await box.fill('Haiku');
@@ -107,19 +107,22 @@ test('it can be the active preset for every chat', { tag: '@phone' }, async ({ p
   const id = (await env.api.get('/api/presets')).find((p: any) => p.name === 'Haiku').id;
   await expect.poll(async () => (await env.api.get('/api/settings?scope=user')).entries.preset?.value).toBe(id);
   // Its numbers apply without copying, and show where nothing else is set.
-  await page.getByRole('listitem').getByRole('button', { name: 'Haiku', exact: true }).click();
-  await expect(page.locator('#gen-max_tokens')).toHaveAttribute('placeholder', '123');
-  await expect(page.locator('#gen-context_length')).toHaveAttribute('placeholder', '3000');
-  await expect(page.locator('#gen-temperature')).toHaveAttribute('placeholder', '0.42');
-  await expect(page.locator('#gen-top_k')).toHaveAttribute('placeholder', '0');
-  await expect(page.locator('#gen-top_p')).toHaveAttribute('placeholder', 'from the backend');
+  await openPreset(page, 'Haiku');
+  await page.getByRole('button', { name: 'Edit its values' }).click();
+  const value = (key: string) => page.getByTestId(`reply-${key}`);
+  await expect(value('max_tokens')).toHaveAttribute('placeholder', '123');
+  await expect(value('context_length')).toHaveAttribute('placeholder', '3000');
+  await expect(value('sampler.temperature')).toHaveAttribute('placeholder', '0.42');
+  await expect(value('sampler.top_k')).toHaveAttribute('placeholder', '0');
+  await expect(value('sampler.top_p')).toHaveAttribute('placeholder', 'Server default');
+  // For all chats, the page says that the preset wins.
+  await changeFor(page, 'All chats');
+  await expect(page.locator('[data-setting="sampler.temperature"]')).toContainText('Haiku uses 0.42 instead.');
+  await expect(page.locator('[data-setting="sampler.top_p"]')).not.toContainText('instead');
 
   // Emptying a number on the Presets page takes it out, and it can come back.
   await openSettings(page, 'Presets');
-  const picker = page.getByRole('combobox', { name: 'Preset to edit' });
-  await picker.click();
-  await picker.fill('Haiku');
-  await page.getByRole('option', { name: 'Haiku', exact: true }).first().click();
+  await openPreset(page, 'Haiku');
   const field = page.locator('label').filter({ has: page.getByText('temperature', { exact: true }) }).locator('input');
   const file = async () => (await env.api.get(`/api/presets/${id}`)).data;
   await field.fill('');

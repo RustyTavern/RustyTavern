@@ -1698,6 +1698,34 @@ export type ScopeView = { scope: string, entries: { [key in string]: Entry }, };
 
 export type Resolved = { value: unknown, from: string, rev: number, };
 
+export type SettingSet = { value: unknown, from: string, };
+
+export type SettingAround = { 
+/**
+ * What is used when that scope sets nothing.
+ */
+wider: SettingSet | null, 
+/**
+ * What is used instead of anything that scope sets.
+ */
+closer: SettingSet | null, };
+
+export type PresetInUse = { id: number, name: string, 
+/**
+ * Its prompt entries replace the system prompt and the prompt order.
+ */
+has_order: boolean, };
+
+export type SettingsInUse = { connection: NamedRef | null, preset: PresetInUse | null, 
+/**
+ * The context size when no setting gives one.
+ */
+context_length: number | null, 
+/**
+ * By setting. One that nothing around the scope sets is not here.
+ */
+values: { [key in string]: SettingAround }, };
+
 export type SettingChange = { scope: string, key: string, 
 /**
  * `null` removes the key.

@@ -8,6 +8,7 @@ pub mod books;
 pub mod connection;
 mod error;
 pub mod images;
+pub mod layers;
 pub mod prompt;
 pub mod queue;
 pub mod request;

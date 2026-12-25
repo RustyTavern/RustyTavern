@@ -58,14 +58,17 @@ export class ScopeSettings {
     return this.setAll({ [key]: value });
   }
 
-  /** Saves several keys in one request: all of them or none. */
-  async setAll(values: Record<string, unknown>): Promise<boolean> {
+  /**
+   * Saves several keys in one request: all of them or none. `base` holds the
+   * revisions an editor started from, for keys that may have changed since.
+   */
+  async setAll(values: Record<string, unknown>, base: Record<string, number> = {}): Promise<boolean> {
     const keys = Object.keys(values);
     const { scope } = this;
     try {
       const r = await http.post<SetResult>('/api/settings', {
         op_id: newOpId(),
-        changes: keys.map((key) => ({ scope, key, value: values[key], base_rev: this.entries[key]?.rev ?? 0 })),
+        changes: keys.map((key) => ({ scope, key, value: values[key], base_rev: base[key] ?? this.entries[key]?.rev ?? 0 })),
       });
       keys.forEach((key, i) => {
         const value = values[key];

@@ -30,8 +30,8 @@ async function stControls(page: Page): Promise<Record<string, boolean>> {
   seen.jsonl = await page.getByText('Also save my chats as SillyTavern .jsonl files').isVisible();
 
   await openSettings(page, 'Presets');
-  await expect(page.getByRole('combobox', { name: 'Preset to edit' })).toBeVisible();
-  seen.presetImport = await page.getByRole('button', { name: 'Import a preset file…' }).isVisible();
+  await expect(page.getByRole('button', { name: 'Import a preset…' })).toBeVisible();
+  seen.presetImport = await page.getByText('Find from the file').isVisible();
 
   await openSettings(page, 'World Info');
   await expect(page.getByRole('button', { name: 'New lorebook' })).toBeVisible();
