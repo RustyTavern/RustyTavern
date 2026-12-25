@@ -25,6 +25,7 @@
     skill: 'admin.trash.kind.skill',
     memory_book: 'admin.trash.kind.memoryBook',
     memory: 'admin.trash.kind.memory',
+    tracker: 'admin.trash.kind.tracker',
   } as const satisfies Record<TrashKind, string>;
 
   let items = $state<TrashItem[]>([]);

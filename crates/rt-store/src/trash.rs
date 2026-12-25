@@ -41,10 +41,11 @@ pub enum Kind {
     MemoryBook,
     /// One memory of a memory book.
     Memory,
+    Tracker,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 17] = [
+    pub const ALL: [Kind; 18] = [
         Kind::Chat,
         Kind::Group,
         Kind::Character,
@@ -62,6 +63,7 @@ impl Kind {
         Kind::Skill,
         Kind::MemoryBook,
         Kind::Memory,
+        Kind::Tracker,
     ];
 
     fn table(self) -> &'static str {
@@ -83,6 +85,7 @@ impl Kind {
             Kind::Skill => "skills",
             Kind::MemoryBook => "memory_books",
             Kind::Memory => "memory_entries",
+            Kind::Tracker => "trackers",
         }
     }
 
@@ -137,6 +140,7 @@ impl Kind {
             Kind::Skill => "skill",
             Kind::MemoryBook => "memory_book",
             Kind::Memory => "memory",
+            Kind::Tracker => "tracker",
         }
     }
 
@@ -159,6 +163,7 @@ impl Kind {
             Kind::Skill => "Skill",
             Kind::MemoryBook => "Memory book",
             Kind::Memory => "Memory",
+            Kind::Tracker => "Tracker",
         }
     }
 }
@@ -345,6 +350,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
             crate::presence::purge_chat(conn, id)?;
             crate::conversation::removed_swipes::purge_chat(conn, id)?;
             crate::chat_shelves::purge_chat(conn, id)?;
+            crate::trackers::purge_chat(conn, id)?;
             conn.execute(
                 "DELETE FROM generation_requests WHERE chat_id = ?1",
                 params![id],
@@ -444,6 +450,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
         Kind::Group => crate::memory::books::purge_scope(conn, "group", id)?,
         Kind::MemoryBook => crate::memory::books::purge_rows(conn, id)?,
         Kind::Memory => crate::memory::entries::purge_rows(conn, id)?,
+        Kind::Tracker => crate::trackers::purge_rows(conn, id)?,
         Kind::LoreEntry | Kind::Persona | Kind::Connection => {}
     }
     let scope = match kind {

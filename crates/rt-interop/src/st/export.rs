@@ -5,6 +5,7 @@
 //! the current branch is written; other branches stay in RustyTavern.
 
 use rt_core::names;
+use rt_core::tracker::Field;
 use serde_json::{Map, Value, json};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -24,6 +25,9 @@ pub struct ExportMessage {
     /// Every swipe, each as its parts.
     pub swipes: Vec<Vec<ExportPart>>,
     pub active_swipe: usize,
+    /// What the chat's trackers held after a swipe, by the names of the
+    /// tracker and its fields. Swipes without any are left out.
+    pub trackers: Vec<(usize, Map<String, Value>)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -36,6 +40,8 @@ pub struct ExportChat {
     pub created_at: i64,
     /// The header line of an imported SillyTavern chat, kept as it was.
     pub metadata: Option<String>,
+    /// The trackers that `ExportMessage::trackers` names.
+    pub trackers: Vec<(String, Vec<Field>)>,
     pub messages: Vec<ExportMessage>,
 }
 
@@ -156,6 +162,47 @@ fn tools_of(parts: &[ExportPart]) -> Vec<Value> {
         .collect()
 }
 
+/// Where trackers go (MEM-09): what they are in the header's
+/// `chat_metadata`, and what they held in the `extra` of each swipe.
+pub(super) const TRACKERS_KEY: &str = "rustytavern_trackers";
+
+/// Fields as a file has them. Their ids count in one database only.
+fn fields_of(fields: &[Field]) -> Vec<Value> {
+    fields
+        .iter()
+        .map(|f| {
+            let mut v = json!(f);
+            if let Some(o) = v.as_object_mut() {
+                o.shift_remove("id");
+                if !f.fields.is_empty() {
+                    o.insert("fields".into(), json!(fields_of(&f.fields)));
+                }
+            }
+            v
+        })
+        .collect()
+}
+
+fn trackers_of(chat: &ExportChat) -> Vec<Value> {
+    chat.trackers
+        .iter()
+        .map(|(name, fields)| json!({ "name": name, "fields": fields_of(fields) }))
+        .collect()
+}
+
+fn states_of(m: &ExportMessage, swipe: usize) -> Option<&Map<String, Value>> {
+    m.trackers.iter().find(|(i, _)| *i == swipe).map(|(_, s)| s)
+}
+
+/// The `extra` of one swipe.
+fn swipe_extra(m: &ExportMessage, swipe: usize) -> Map<String, Value> {
+    let mut extra = extra_of(m.swipes.get(swipe).map_or(&[], Vec::as_slice));
+    if let Some(states) = states_of(m, swipe) {
+        extra.insert(TRACKERS_KEY.into(), json!(states));
+    }
+    extra
+}
+
 fn extra_of(parts: &[ExportPart]) -> Map<String, Value> {
     let mut extra = Map::new();
     if let Some(r) = reasoning_of(parts) {
@@ -180,6 +227,15 @@ fn header(chat: &ExportChat) -> Value {
     o.insert("character_name".into(), json!(chat.character_name));
     o.entry("create_date")
         .or_insert_with(|| json!(iso_date(chat.created_at)));
+    // An imported header can hold the trackers of the file it came from.
+    let trackers = trackers_of(chat);
+    let metadata = o.entry("chat_metadata").or_insert_with(|| json!({}));
+    if let Some(m) = metadata.as_object_mut() {
+        m.shift_remove(TRACKERS_KEY);
+        if !trackers.is_empty() {
+            m.insert(TRACKERS_KEY.into(), json!(trackers));
+        }
+    }
     h
 }
 
@@ -195,7 +251,7 @@ fn mes_of(parts: &[ExportPart], m: &ExportMessage, chat: &ExportChat) -> String 
 fn st_message(m: &ExportMessage, chat: &ExportChat) -> Value {
     let empty = Vec::new();
     let active = m.swipes.get(m.active_swipe).unwrap_or(&empty);
-    let mut extra = extra_of(active);
+    let mut extra = swipe_extra(m, m.active_swipe);
     match m.author_kind.as_str() {
         "narrator" => {
             extra.insert("type".into(), json!("narrator"));
@@ -230,7 +286,8 @@ fn st_message(m: &ExportMessage, chat: &ExportChat) -> Value {
             json!(
                 m.swipes
                     .iter()
-                    .map(|s| json!({ "send_date": date, "extra": extra_of(s) }))
+                    .enumerate()
+                    .map(|(i, _)| json!({ "send_date": date, "extra": swipe_extra(m, i) }))
                     .collect::<Vec<_>>()
             ),
         );
@@ -262,6 +319,7 @@ pub fn to_native(chat: &ExportChat) -> Value {
             "members": chat.members,
             "user_name": chat.user_name,
             "created_at": chat.created_at,
+            "trackers": trackers_of(chat),
         },
         "messages": chat.messages.iter().map(|m| json!({
             "author_kind": m.author_kind,
@@ -272,6 +330,10 @@ pub fn to_native(chat: &ExportChat) -> Value {
             "swipes": m.swipes.iter().map(|s| s.iter().map(|p| json!({
                 "kind": p.kind, "content": p.content
             })).collect::<Vec<_>>()).collect::<Vec<_>>(),
+            // One place per swipe, null for one without states.
+            "trackers": (!m.trackers.is_empty()).then(|| {
+                (0..m.swipes.len()).map(|i| states_of(m, i)).collect::<Vec<_>>()
+            }),
         })).collect::<Vec<_>>(),
     })
 }
@@ -297,6 +359,7 @@ mod tests {
             members: vec!["Mira".into()],
             created_at: 1_709_208_000,
             metadata: None,
+            trackers: vec![],
             messages: vec![
                 ExportMessage {
                     author_kind: "user".into(),
@@ -305,6 +368,7 @@ mod tests {
                     hidden: false,
                     swipes: vec![vec![part("text", "Hello."), part("image", "ab12")]],
                     active_swipe: 0,
+                    trackers: vec![],
                 },
                 ExportMessage {
                     author_kind: "character".into(),
@@ -316,6 +380,7 @@ mod tests {
                         vec![part("reasoning", "hmm"), part("text", "Second.")],
                     ],
                     active_swipe: 1,
+                    trackers: vec![],
                 },
                 ExportMessage {
                     author_kind: "narrator".into(),
@@ -324,6 +389,7 @@ mod tests {
                     hidden: false,
                     swipes: vec![vec![part("text", "Rain falls.")]],
                     active_swipe: 0,
+                    trackers: vec![],
                 },
             ],
         }
@@ -407,6 +473,34 @@ mod tests {
             kinds(1),
             [(Reasoning, "hmm".to_string()), (Text, "Second.".into())]
         );
+    }
+
+    #[test]
+    fn trackers_come_back_on_the_swipe_they_belong_to() {
+        let health = rt_core::tracker::templates()[2].fields.clone();
+        let state = |n: i64| {
+            json!({ "Stats": { "Characters": { "Mira": { "Health": n } } } })
+                .as_object()
+                .cloned()
+                .unwrap()
+        };
+        let mut c = sample();
+        c.metadata = Some(
+            json!({ "chat_metadata": { (TRACKERS_KEY): "old", "note_prompt": "x" } }).to_string(),
+        );
+        // Nothing is left of the trackers of the file it came from.
+        assert!(!to_st_jsonl(&c).contains(TRACKERS_KEY));
+        c.trackers = vec![("Stats".into(), health.clone())];
+        c.messages[1].trackers = vec![(0, state(90)), (1, state(40))];
+        c.messages[2].trackers = vec![(0, state(30))];
+        let text = to_st_jsonl(&c);
+        assert!(!text.contains(r#""id":"#), "ids mean nothing in a file");
+        let parsed = chats::parse_chat(&text);
+        assert_eq!(parsed.trackers, [("Stats".to_string(), health)]);
+        assert!(parsed.messages[0].trackers.is_empty());
+        assert_eq!(parsed.messages[1].trackers, c.messages[1].trackers);
+        assert_eq!(parsed.messages[2].trackers, c.messages[2].trackers);
+        assert!(text.contains("note_prompt"));
     }
 
     #[test]

@@ -456,7 +456,7 @@ impl Writer {
 }
 
 /// A message, with the names filled in as on screen.
-fn line(m: &HistoryTurn, first_member: &str, user_name: &str) -> String {
+pub(crate) fn line(m: &HistoryTurn, first_member: &str, user_name: &str) -> String {
     let who = match m.author_kind.as_str() {
         "character" => &m.name,
         _ => first_member,
@@ -564,15 +564,15 @@ impl TooLong {
 }
 
 /// What the connection has room for.
-struct Room {
+pub(crate) struct Room {
     format: Format,
     chat: bool,
-    context: usize,
+    pub(crate) context: usize,
     answer: usize,
 }
 
 impl Room {
-    fn of(
+    pub(crate) fn of(
         tx: &Connection,
         uid: i64,
         chat_id: i64,
@@ -600,7 +600,8 @@ impl Room {
         })
     }
 
-    fn has(&self, messages: Vec<Message>) -> bool {
+    /// Whether these fit beside the answer.
+    pub(crate) fn has(&self, messages: Vec<Message>) -> bool {
         let built = rt_prompt::build(
             &Input {
                 format: self.format.clone(),

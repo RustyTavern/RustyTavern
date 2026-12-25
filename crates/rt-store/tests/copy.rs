@@ -1631,3 +1631,81 @@ async fn a_fact_changed_on_the_other_server_ends_here_too() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn trackers_go_along_with_the_states_of_the_messages() {
+    use rt_store::trackers::{self, Seen};
+    let a = world().await;
+    let b = Server::new().await;
+    let chat = a.chat;
+    let field = |name: &str| rt_core::tracker::Field {
+        id: 0,
+        name: name.into(),
+        kind: rt_core::tracker::FieldKind::Text,
+        min: None,
+        max: None,
+        fields: Vec::new(),
+    };
+    let values = |id: &str, v: &str| -> serde_json::Map<String, Value> {
+        [(id.to_string(), json!(v))].into_iter().collect()
+    };
+    let (tracker, off) = {
+        let (place, mood) = (field("Place"), field("Mood"));
+        a.server
+            .w(move |c, u| {
+                let t = trackers::create(c, u, "Scene", vec![place])?;
+                trackers::turn(c, u, chat, t.id, true, 0)?;
+                trackers::edit(c, u, chat, t.id, None, &values("1", "a lake"))?;
+                // Not used in this chat, so it is nobody's business.
+                let off = trackers::create(c, u, "Moods", vec![mood])?;
+                Ok((t.id, off.id))
+            })
+            .await
+    };
+    let sent = a.server.send(a.one_chat()).await;
+    assert_eq!(sent.1.trackers.len(), 1);
+    assert_ne!(tracker, off);
+    let uids = (
+        sent.1.trackers[0].meta.uid.clone(),
+        sent.1.chats[0].meta.uid.clone(),
+    );
+    b.receive(sent.clone()).await.unwrap();
+    let (here, chat_b) = (b.by_uid(uids.0).await, b.by_uid(uids.1).await);
+    let state = b
+        .w(move |c, u| Ok(trackers::of_chat(c, u, chat_b)?.remove(0)))
+        .await;
+    assert!(state.on);
+    let state = state.state.unwrap();
+    assert_eq!(state.values["1"], "a lake");
+    assert!(state.edited);
+
+    // A second copy keeps what was changed here and adds the new message's.
+    let seen = Seen {
+        id: state.id,
+        rev: state.rev,
+    };
+    b.w(move |c, u| trackers::edit(c, u, chat_b, here, Some(seen), &values("1", "a hill")))
+        .await;
+    b.receive(sent.clone()).await.unwrap();
+    assert_eq!(b.count("trackers").await, 1);
+    let now = b
+        .w(move |c, u| Ok(trackers::of_chat(c, u, chat_b)?.remove(0).state.unwrap()))
+        .await;
+    assert_eq!(now.values["1"], "a hill");
+
+    // What no server of ours would send is refused as a whole.
+    let c = Server::new().await;
+    for damage in [
+        (|r: &mut Records| r.trackers[0].fields[0].name = String::new()) as fn(&mut Records),
+        |r| r.trackers[0].last_field = 0,
+        |r| r.trackers[0].last_field = i64::MAX,
+        |r| r.trackers[0].name = "x".repeat(500),
+        |r| r.chats[0].tracker_states[0].tracker = 999,
+        |r| r.chats[0].tracker_states[0].message = 999,
+    ] {
+        let mut bad = sent.clone();
+        damage(&mut bad.1);
+        assert!(c.receive(bad).await.is_err());
+        assert_eq!(c.count("trackers").await, 0);
+    }
+}

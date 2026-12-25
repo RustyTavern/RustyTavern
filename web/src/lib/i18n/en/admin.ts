@@ -114,6 +114,7 @@ export const admin = {
       skill: 'skill',
       memoryBook: 'memory book',
       memory: 'memory',
+      tracker: 'tracker',
     },
   },
   cleanup: {

@@ -1,0 +1,638 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use rt_core::tracker::{Field, templates};
+use rt_store::chats::{AuthorKind, Part, PartKind};
+use rt_store::conversation::{self as conv, Edit, NewTurn};
+use rt_store::generations::{self as gens, End, Enqueue, GenKind, GenView};
+use rt_store::library::{self, NewVersion};
+use rt_store::rusqlite::{Connection, params};
+use rt_store::trackers::{self, Plan, Seen, State, TrackerJob};
+use rt_store::trash::{self, Kind};
+use rt_store::users::{self, Role};
+use rt_store::{Durability, Result, Store, StoreError, connections};
+use serde_json::{Value, json};
+
+/// A user with a chat that starts with a greeting, inside one write.
+struct W<'a> {
+    c: &'a Connection,
+    user: i64,
+    chat: i64,
+    connection: i64,
+}
+
+fn with(f: impl FnOnce(&W<'_>) -> Result<()> + Send + 'static) {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    rt.block_on(store.write(Durability::Normal, move |c| {
+        let user = users::create(c, "alice", None, Role::User)?.unwrap().id;
+        let card = json!({"spec": "chara_card_v2", "spec_version": "2.0",
+            "data": {"name": "Mira", "first_mes": "Mira waves.", "description": ""}})
+        .to_string();
+        let (character, _) = library::create_character(
+            c,
+            user,
+            false,
+            &NewVersion {
+                spec: "v2",
+                name: "Mira",
+                creator: None,
+                image_hash: None,
+                image_animated: false,
+                card_json: card.as_bytes(),
+                v2_companion: None,
+                source_ref: None,
+                reason: "test",
+            },
+        )?;
+        let connection = connections::create(
+            c,
+            user,
+            &connections::NewConnection {
+                name: "k",
+                kind: "koboldcpp",
+                base_url: "http://127.0.0.1:9/",
+                caps: &json!({}),
+            },
+        )?
+        .id;
+        let chat = conv::create_chat(c, user, character, None)?.chat_id;
+        f(&W {
+            c,
+            user,
+            chat,
+            connection,
+        })
+    }))
+    .unwrap();
+}
+
+fn fields(key: &str) -> Vec<Field> {
+    let t = templates().into_iter().find(|t| t.key == key).unwrap();
+    t.fields
+}
+
+impl W<'_> {
+    /// Makes a tracker of a template and turns it on. The scene's place is
+    /// field 1 and its time field 2.
+    fn on(&self, key: &str) -> i64 {
+        let t = trackers::create(self.c, self.user, key, fields(key)).unwrap();
+        trackers::turn(self.c, self.user, self.chat, t.id, true, 0).unwrap();
+        t.id
+    }
+
+    fn say(&self, text: &str) -> i64 {
+        conv::append(
+            self.c,
+            self.user,
+            self.chat,
+            &NewTurn {
+                images: &[],
+                author: AuthorKind::User,
+                author_id: None,
+                author_name: "Alice",
+                text,
+                parent_id: None,
+                extra: None,
+            },
+        )
+        .unwrap()
+        .message
+        .id
+    }
+
+    fn rev(&self, message: i64) -> i64 {
+        conv::message(self.c, self.user, message).unwrap().rev
+    }
+
+    fn other_reply(&self, message: i64, text: &str) -> i64 {
+        let part = Part {
+            kind: PartKind::Text,
+            content: text.into(),
+        };
+        conv::add_swipe(self.c, self.user, message, &[part])
+            .unwrap()
+            .0
+    }
+
+    fn show(&self, message: i64, swipe: i64) {
+        conv::select_swipe(self.c, self.user, message, swipe, self.rev(message)).unwrap();
+    }
+
+    fn plan(&self, every: Option<usize>, again: bool) -> Option<Plan> {
+        trackers::plan(self.c, self.user, self.chat, every, again).unwrap()
+    }
+
+    fn queue(&self, plan: Plan) -> GenView {
+        let job = TrackerJob {
+            message_id: plan.message_id,
+            swipe_index: Some(plan.swipe_index),
+            read: plan.read,
+            trackers: plan.trackers,
+            left: 0,
+            auto: false,
+            cut: false,
+        };
+        let g = gens::enqueue(
+            self.c,
+            self.user,
+            &Enqueue {
+                chat_id: Some(self.chat),
+                kind: GenKind::Text,
+                target: None,
+                connection_id: self.connection,
+                request: json!({}),
+                priority: gens::BACKGROUND_PRIORITY,
+                revise: None,
+                owner: gens::OWNER_TRACKER.into(),
+                label: job.names(),
+                detail: job.to_detail(),
+            },
+        )
+        .unwrap();
+        assert!(gens::start(self.c, g.id, None, None).unwrap());
+        g
+    }
+
+    fn end(&self, g: &GenView, answer: &Value) -> GenView {
+        gens::finish(self.c, g.id, End::Done, &answer.to_string(), None).unwrap()
+    }
+
+    /// Runs the update that a person would start now.
+    fn update(&self, answer: Value) -> GenView {
+        self.end(&self.queue(self.plan(None, false).unwrap()), &answer)
+    }
+
+    fn state(&self, tracker: i64) -> Option<State> {
+        trackers::of_chat(self.c, self.user, self.chat)
+            .unwrap()
+            .into_iter()
+            .find(|t| t.tracker.id == tracker)
+            .unwrap()
+            .state
+    }
+
+    fn values(&self, tracker: i64) -> Value {
+        self.state(tracker)
+            .map_or(Value::Null, |s| Value::Object(s.values))
+    }
+
+    fn edit(&self, tracker: i64, changes: Value) -> Result<State> {
+        let seen = self.state(tracker).map(|s| Seen {
+            id: s.id,
+            rev: s.rev,
+        });
+        self.edit_seen(tracker, seen, changes)
+    }
+
+    fn edit_seen(&self, tracker: i64, seen: Option<Seen>, changes: Value) -> Result<State> {
+        let changes = changes.as_object().unwrap();
+        trackers::edit(self.c, self.user, self.chat, tracker, seen, changes)
+    }
+
+    fn count(&self, table: &str) -> i64 {
+        self.c
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    }
+}
+
+fn place(p: &str) -> Value {
+    json!({ "scene": { "Place": p } })
+}
+
+#[test]
+fn off_until_turned_on_and_states_wait_while_off() {
+    with(|w| {
+        let t = trackers::create(w.c, w.user, "scene", fields("scene"))?;
+        assert_eq!(w.plan(None, false), None, "off by default");
+        trackers::turn(w.c, w.user, w.chat, t.id, true, 0)?;
+        w.update(place("docks"));
+        assert_eq!(w.values(t.id), json!({"1": "docks"}));
+        assert!(matches!(
+            trackers::turn(w.c, w.user, w.chat, t.id, false, 0),
+            Err(StoreError::Conflict { current_rev: 1, .. })
+        ));
+        trackers::turn(w.c, w.user, w.chat, t.id, false, 1)?;
+        assert_eq!(w.state(t.id), None);
+        assert!(w.edit_seen(t.id, None, json!({"1": "x"})).is_err());
+        trackers::turn(w.c, w.user, w.chat, t.id, true, 2)?;
+        assert_eq!(w.values(t.id), json!({"1": "docks"}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_state_belongs_to_one_reply() {
+    with(|w| {
+        let t = w.on("scene");
+        w.update(place("docks"));
+        let m = w.say("We walk to the tavern.");
+        w.update(place("tavern"));
+        assert_eq!(w.values(t), json!({"1": "tavern"}));
+        // Another reply has none of its own yet, so the one before counts.
+        w.other_reply(m, "We walk to the castle.");
+        assert_eq!(w.values(t), json!({"1": "docks"}));
+        w.update(place("castle"));
+        assert_eq!(w.values(t), json!({"1": "castle"}));
+        w.show(m, 0);
+        assert_eq!(w.values(t), json!({"1": "tavern"}));
+        assert_eq!(w.plan(None, false), None, "up to date");
+        // Deleting the message takes the state along, and brings it back.
+        conv::delete_messages(w.c, w.user, w.chat, &[(m, w.rev(m))])?;
+        assert_eq!(w.values(t), json!({"1": "docks"}));
+        conv::undelete_messages(w.c, w.user, w.chat, &[m])?;
+        conv::switch_head(w.c, w.user, w.chat, m, true)?;
+        assert_eq!(w.values(t), json!({"1": "tavern"}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_branch_shows_its_own_state() {
+    with(|w| {
+        let t = w.on("scene");
+        let first = w.say("one");
+        w.update(place("docks"));
+        let left = w.say("left");
+        w.update(place("left"));
+        conv::switch_head(w.c, w.user, w.chat, first, true)?;
+        assert_eq!(w.values(t), json!({"1": "docks"}));
+        let right = w.say("right");
+        assert_eq!(w.values(t), json!({"1": "docks"}), "not the other branch's");
+        w.update(place("right"));
+        w.say("on");
+        assert_eq!(w.values(t), json!({"1": "right"}));
+        conv::switch_head(w.c, w.user, w.chat, left, true)?;
+        assert_eq!(w.values(t), json!({"1": "left"}));
+        conv::switch_head(w.c, w.user, w.chat, right, true)?;
+        assert_eq!(w.values(t), json!({"1": "right"}));
+        Ok(())
+    });
+}
+
+#[test]
+fn removed_replies_keep_their_states_and_an_update_follows_its_reply() {
+    with(|w| {
+        let t = w.on("scene");
+        let m = w.say("a");
+        w.update(place("a"));
+        w.other_reply(m, "b");
+        w.update(place("b"));
+        w.other_reply(m, "c");
+        // While the update for the third reply runs, the first goes.
+        let job = w.queue(w.plan(None, false).unwrap());
+        let gone = conv::delete_swipe(w.c, w.user, m, 0, w.rev(m))?.removed;
+        assert_eq!(w.count("tracker_states"), 1);
+        let back = w.queue_free_restore(m, &gone)?;
+        conv::delete_swipe(w.c, w.user, m, 0, back)?;
+        w.end(&job, &place("c"));
+        assert_eq!(w.values(t), json!({"1": "c"}));
+        w.show(m, 0);
+        assert_eq!(w.values(t), json!({"1": "b"}));
+        // Keeping one moves the others out with their states.
+        w.other_reply(m, "d");
+        let job = w.queue(w.plan(None, false).unwrap());
+        let removed = conv::keep_swipe(w.c, w.user, m, 1, w.rev(m))?.removed;
+        assert_eq!(w.values(t), json!({"1": "c"}));
+        let done = w.end(&job, &place("d"));
+        assert_eq!(
+            (done.status.as_str(), done.used_at.is_some()),
+            ("done", true)
+        );
+        assert_eq!(w.count("tracker_states"), 1, "its reply is gone");
+        conv::restore_swipes(w.c, w.user, m, &removed, w.rev(m))?;
+        w.show(m, 0);
+        assert_eq!(w.values(t), json!({"1": "b"}));
+        w.show(m, 1);
+        assert_eq!(w.values(t), json!({"1": "c"}));
+        Ok(())
+    });
+}
+
+impl W<'_> {
+    /// Puts replies back and returns the message's new revision.
+    fn queue_free_restore(&self, m: i64, ids: &[i64]) -> Result<i64> {
+        Ok(
+            conv::restore_swipes(self.c, self.user, m, ids, self.rev(m))?
+                .message
+                .rev,
+        )
+    }
+}
+
+#[test]
+fn a_bad_answer_keeps_the_last_state_and_can_be_tried_again() {
+    with(|w| {
+        let (scene, stats) = (w.on("scene"), w.on("stats"));
+        w.update(place("docks"));
+        w.say("Mira is hurt.");
+        let answer = json!({"scene": {"Place": "alley"},
+            "stats": {"Characters": {"Mira": {"Health": 500}}}});
+        let g = w.update(answer);
+        assert_eq!(g.status, "error");
+        let error = g.error.unwrap();
+        assert!(error.contains("\"stats\" was not updated and keeps its last state"));
+        assert!(error.contains("from 0 to 100"), "{error}");
+        assert!(!error.contains("scene"));
+        assert_eq!(w.values(scene), json!({"1": "alley"}));
+        assert_eq!(w.values(stats), json!({}));
+        let shown = trackers::job_shown(w.c, w.user, w.chat)?.unwrap().0;
+        assert_eq!(shown.id, g.id);
+        // Not on its own, about the same message. By hand, only what failed.
+        assert_eq!(w.plan(Some(1), false), None);
+        let plan = w.plan(None, false).unwrap();
+        assert_eq!(plan.trackers.len(), 1);
+        assert_eq!(plan.trackers[0].id, stats);
+        w.end(
+            &w.queue(plan),
+            &json!({"stats": {"Characters": {"Mira": {"Health": 50}}}}),
+        );
+        assert_eq!(w.values(stats), json!({"5": {"Mira": {"1": 50}}}));
+        assert_eq!(trackers::job_shown(w.c, w.user, w.chat)?, None);
+        Ok(())
+    });
+}
+
+#[test]
+fn automatic_updates_count_messages_since_the_last_state_or_try() {
+    with(|w| {
+        w.on("scene");
+        assert!(w.plan(Some(2), false).is_none(), "one message");
+        w.say("1");
+        let plan = w.plan(Some(2), false).unwrap();
+        assert_eq!(plan.messages.len(), 2);
+        w.end(&w.queue(plan), &place("a"));
+        let hidden = w.say("2");
+        let hide = Edit {
+            hidden: Some(true),
+            ..Edit::default()
+        };
+        conv::edit(w.c, w.user, hidden, w.rev(hidden), &hide)?;
+        w.say("3");
+        assert!(w.plan(Some(2), false).is_none(), "one is hidden");
+        w.say("4");
+        let plan = w.plan(Some(2), false).unwrap();
+        assert_eq!(plan.messages.len(), 2);
+        // Stopped by a person: not again until there is more.
+        let g = w.queue(plan);
+        gens::finish(w.c, g.id, End::Cancelled, "", None)?;
+        w.say("5");
+        assert!(w.plan(Some(2), false).is_none());
+        w.say("6");
+        assert_eq!(w.plan(Some(2), false).unwrap().messages.len(), 4);
+        Ok(())
+    });
+}
+
+#[test]
+fn an_edit_counts_and_the_next_update_starts_from_it() {
+    with(|w| {
+        let t = w.on("scene");
+        // Before any update: the state starts with the person.
+        let s = w.edit(t, json!({"1": "my place"}))?;
+        assert!(s.edited);
+        let plan = w.plan(None, false).unwrap();
+        assert_eq!(json!(plan.trackers[0].values), json!({"1": "my place"}));
+        w.end(&w.queue(plan), &json!({"scene": {"Time": "noon"}}));
+        assert_eq!(w.values(t), json!({"1": "my place", "2": "noon"}));
+        w.say("later");
+        let plan = w.plan(None, false).unwrap();
+        assert_eq!(
+            json!(plan.trackers[0].values),
+            json!({"1": "my place", "2": "noon"})
+        );
+        assert_eq!(plan.messages.len(), 1);
+        // A value that does not fit, and a state somebody else changed.
+        assert!(matches!(
+            w.edit(t, json!({"4": 5})),
+            Err(StoreError::Invalid(_))
+        ));
+        let old = Some(Seen {
+            id: s.id,
+            rev: s.rev,
+        });
+        let Err(StoreError::Conflict { current, .. }) = w.edit_seen(t, old, json!({"1": "x"}))
+        else {
+            panic!("a conflict")
+        };
+        assert_eq!(current.unwrap()["values"]["2"], "noon");
+        assert!(w.edit_seen(t, None, json!({"1": "x"})).is_err());
+        Ok(())
+    });
+}
+
+#[test]
+fn an_edit_during_an_update_wins_over_it() {
+    with(|w| {
+        let t = w.on("scene");
+        w.update(json!({"scene": {"Place": "docks", "Time": "dusk"}}));
+        w.say("on");
+        // On the state the update started from.
+        let g = w.queue(w.plan(None, false).unwrap());
+        w.edit(t, json!({"1": "pier"}))?;
+        let answer = json!({"scene": {"Place": "tavern", "Time": "night"}});
+        assert_eq!(w.end(&g, &answer).status, "done");
+        assert_eq!(w.values(t), json!({"1": "pier", "2": "night"}));
+        // Written anew from an edit, with another edit meanwhile.
+        w.edit(t, json!({"2": "dawn"}))?;
+        let g = w.queue(w.plan(None, true).unwrap());
+        w.edit(t, json!({"4": ["Ash"]}))?;
+        w.end(
+            &g,
+            &json!({"scene": {"Present": ["Bo"], "Weather": "rain"}}),
+        );
+        let all = json!({"1": "pier", "2": "dawn", "3": "rain", "4": ["Ash"]});
+        assert_eq!(w.values(t), all);
+        assert!(w.state(t).unwrap().edited);
+        Ok(())
+    });
+}
+
+#[test]
+fn an_edit_and_an_answer_that_are_too_long_together() {
+    with(|w| {
+        let t = w.on("stats");
+        w.say("on");
+        let g = w.queue(w.plan(None, false).unwrap());
+        let who = &trackers::get(w.c, w.user, t)?.fields[0];
+        let what = who
+            .fields
+            .iter()
+            .find(|f| f.kind == rt_core::tracker::FieldKind::List)
+            .unwrap();
+        let long = vec!["x".repeat(300); 60];
+        let (id, inner) = (who.id.to_string(), what.id.to_string());
+        w.edit(t, json!({ id: { "Ash": { inner: long } } }))?;
+        let mine = w.values(t);
+        let done = w.end(
+            &g,
+            &json!({ "stats": { &who.name: { "Bo": { &what.name: long } } } }),
+        );
+        assert_eq!(done.status, "error");
+        assert!(done.error.unwrap().contains("KB long"));
+        assert_eq!(w.values(t), mine);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_continued_message_is_read_again_from_the_state_before() {
+    with(|w| {
+        let t = w.on("scene");
+        w.update(place("docks"));
+        let m = w.say("We go");
+        w.update(json!({"scene": {"Time": "noon"}}));
+        let more = Edit {
+            text: Some("We go to the tavern".into()),
+            ..Edit::default()
+        };
+        conv::edit(w.c, w.user, m, w.rev(m), &more)?;
+        let plan = w.plan(Some(1), false).unwrap();
+        assert_eq!(json!(plan.trackers[0].values), json!({"1": "docks"}));
+        assert_eq!(plan.messages, [m]);
+        w.end(&w.queue(plan), &place("tavern"));
+        assert_eq!(w.values(t), json!({"1": "tavern"}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_restart_runs_the_update_again() {
+    with(|w| {
+        let t = w.on("scene");
+        let g = w.queue(w.plan(None, false).unwrap());
+        gens::flush(w.c, g.id, "{\"sce")?;
+        gens::recover(w.c)?;
+        let g = gens::get(w.c, w.user, g.id)?;
+        assert_eq!((g.status.as_str(), g.output.as_str()), ("queued", ""));
+        gens::start(w.c, g.id, None, None)?;
+        w.end(&g, &place("docks"));
+        assert_eq!(w.values(t), json!({"1": "docks"}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_tracker_deleted_or_changed_during_an_update() {
+    with(|w| {
+        let (a, b) = (w.on("scene"), w.on("scene"));
+        let plan = w.plan(None, false).unwrap();
+        // The model has to tell them apart.
+        assert_eq!(plan.trackers[1].name, "scene 2");
+        let g = w.queue(plan);
+        trash::delete(w.c, w.user, Kind::Tracker, a, 1)?;
+        let mut fields = trackers::get(w.c, w.user, b)?.fields;
+        fields.remove(1);
+        fields[0].name = "Where".into();
+        trackers::update(w.c, w.user, b, 1, None, Some(fields))?;
+        let answer = json!({"scene": {"Place": "a"}, "scene 2": {"Place": "b", "Time": "x"}});
+        assert_eq!(w.end(&g, &answer).status, "done");
+        assert_eq!(w.values(b), json!({"1": "b"}));
+        assert_eq!(w.count("tracker_states"), 1);
+        // A field that comes back does not get the old one's values.
+        let mut fields = trackers::get(w.c, w.user, b)?.fields;
+        fields.push(Field {
+            id: 0,
+            ..fields[0].clone()
+        });
+        fields.last_mut().unwrap().name = "Time".into();
+        let t = trackers::update(w.c, w.user, b, 2, Some("Place"), Some(fields))?;
+        assert_eq!(t.fields.last().unwrap().id, 6);
+        Ok(())
+    });
+}
+
+#[test]
+fn purging_a_tracker_or_a_chat_takes_everything_along() {
+    with(|w| {
+        let (a, b) = (w.on("scene"), w.on("stats"));
+        let m = w.say("x");
+        let both = json!({"scene": {"Place": "p"}, "stats": {"Characters": {"Mira": {}}}});
+        w.update(both);
+        w.other_reply(m, "y");
+        let removed = conv::delete_swipe(w.c, w.user, m, 0, w.rev(m))?.removed;
+        w.update(place("q"));
+        trash::delete(w.c, w.user, Kind::Tracker, a, 1)?;
+        trash::restore(w.c, w.user, Kind::Tracker, a)?;
+        assert_eq!(w.values(a), json!({"1": "q"}));
+        let names: Vec<_> = trackers::on_in(w.c, w.chat)?.iter().map(|t| t.id).collect();
+        assert_eq!(names, [a, b]);
+        trash::delete(w.c, w.user, Kind::Tracker, a, 3)?;
+        assert!(trash::purge(w.c, w.user, Kind::Tracker, a)?);
+        // A reply that comes back has only the tracker that is left.
+        conv::restore_swipes(w.c, w.user, m, &removed, w.rev(m))?;
+        let left: i64 = w.c.query_row(
+            "SELECT count(*) FROM tracker_states WHERE tracker_id <> ?1",
+            params![a],
+            |r| r.get(0),
+        )?;
+        assert_eq!((w.count("tracker_states"), left), (2, 2));
+        trash::delete(
+            w.c,
+            w.user,
+            Kind::Chat,
+            w.chat,
+            conv::chat_rev(w.c, w.user, w.chat)?,
+        )?;
+        assert!(trash::purge(w.c, w.user, Kind::Chat, w.chat)?);
+        assert_eq!(
+            (w.count("tracker_states"), w.count("chat_trackers")),
+            (0, 0)
+        );
+        assert_eq!(
+            trackers::list(w.c, w.user)?.len(),
+            1,
+            "a tracker is not the chat's"
+        );
+        Ok(())
+    });
+}
+
+#[test]
+fn copies_of_a_chat_have_the_states_of_their_messages() {
+    with(|w| {
+        let t = w.on("scene");
+        let m = w.say("one");
+        w.update(place("one"));
+        w.other_reply(m, "uno");
+        w.edit(t, json!({"1": "uno"}))?;
+        w.say("two");
+        w.update(place("two"));
+        let of = |chat: i64| {
+            let all = trackers::of_chat(w.c, w.user, chat).unwrap();
+            json!(all[0].state.as_ref().map(|s| &s.values))
+        };
+        let whole = conv::duplicate(w.c, w.user, w.chat, None)?.chat_id;
+        assert_eq!(of(whole), json!({"1": "two"}));
+        let branch = conv::duplicate(w.c, w.user, w.chat, Some(m))?.chat_id;
+        assert_eq!(of(branch), json!({"1": "uno"}));
+        // Each has its own from here on.
+        let s = trackers::of_chat(w.c, w.user, branch)?
+            .remove(0)
+            .state
+            .unwrap();
+        let seen = Some(Seen {
+            id: s.id,
+            rev: s.rev,
+        });
+        let changes = json!({"1": "changed"});
+        trackers::edit(w.c, w.user, branch, t, seen, changes.as_object().unwrap())?;
+        assert_eq!(of(whole), json!({"1": "two"}));
+
+        let file = trackers::export(w.c, w.user, w.chat)?;
+        assert_eq!(file.trackers.len(), 1);
+        let places: Vec<_> = file
+            .states
+            .iter()
+            .map(|s| &s.values["scene"]["Place"])
+            .collect();
+        assert_eq!(places, ["one", "uno", "two"]);
+        // The same tracker is found again, one with other fields is not.
+        let (name, fields) = file.trackers[0].clone();
+        assert_eq!(trackers::find_or_create(w.c, w.user, &name, fields)?.id, t);
+        let other = trackers::find_or_create(w.c, w.user, &name, self::fields("stats"))?;
+        assert_ne!(other.id, t);
+        Ok(())
+    });
+}

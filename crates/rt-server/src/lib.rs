@@ -61,6 +61,7 @@ pub mod themes;
 pub mod tls;
 pub mod tokens;
 pub mod tools;
+pub mod trackers;
 pub mod trash;
 pub mod updates;
 pub mod web;
@@ -292,6 +293,7 @@ pub fn router(state: AppState) -> Router {
         .merge(themes::routes())
         .merge(tokens::routes())
         .merge(tools::routes())
+        .merge(trackers::routes())
         .merge(trash::routes())
         .merge(updates::routes())
         .merge(window::routes())

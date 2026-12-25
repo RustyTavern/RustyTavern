@@ -256,6 +256,7 @@ pub fn delete_swipe(
     )?;
     crate::lore_uses::remove_swipe(conn, message_id, index)?;
     crate::message_versions::remove_swipe(conn, message_id, index)?;
+    crate::trackers::remove_swipe(conn, message_id, index)?;
     let active = if row.active_swipe > index {
         row.active_swipe - 1
     } else if shown {
@@ -315,6 +316,7 @@ pub fn keep_swipe(
             params![message_id],
         )?;
     }
+    crate::trackers::moved(conn, message_id, |s| (s == index).then_some(0))?;
     conn.execute(
         "UPDATE messages SET active_swipe = 0, rev = rev + 1 WHERE id = ?1",
         params![message_id],
