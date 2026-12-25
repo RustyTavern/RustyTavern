@@ -604,6 +604,7 @@ pub fn from_names(fields: &[Field], named: &Map<String, Value>) -> Values {
 pub fn read(output: &str, trackers: &[Asked], cut: bool) -> Vec<Result<Values, String>> {
     let mut changes: Vec<Map<String, Value>> = vec![Map::new(); trackers.len()];
     let mut readable = false;
+    let mut answered = vec![false; trackers.len()];
     let mut wrong: Option<usize> = None;
     loose_json::objects(output, |v| {
         let Some(o) = v.as_object() else { return true };
@@ -613,6 +614,7 @@ pub fn read(output: &str, trackers: &[Asked], cut: bool) -> Vec<Result<Values, S
                 continue;
             };
             named = true;
+            answered[i] = true;
             match v {
                 Value::Object(o) => changes[i].extend(o.clone()),
                 Value::Null => {}
@@ -634,7 +636,8 @@ pub fn read(output: &str, trackers: &[Asked], cut: bool) -> Vec<Result<Values, S
         .zip(changes)
         .enumerate()
         .map(|(i, (t, c))| {
-            if !readable {
+            // The part about it may be what is missing.
+            if !readable || (cut && !answered[i]) {
                 return Err(if cut {
                     "The answer stopped at its token limit. Raise the limit for tracker updates."
                         .into()

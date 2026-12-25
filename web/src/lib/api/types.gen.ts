@@ -2139,7 +2139,8 @@ export type EditTrackerState = { op_id: string,
 seen: SeenState | null, 
 /**
  * The new value of each field that changes, by field id; null empties
- * one.
+ * one. A `characters` field takes only the characters that change, and
+ * null for one removes them.
  */
 values: Record<string, unknown>, };
 

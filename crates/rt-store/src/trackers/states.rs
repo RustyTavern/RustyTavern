@@ -32,6 +32,7 @@ pub struct State {
 }
 
 /// A row as it is stored.
+#[derive(Clone)]
 pub(super) struct Row {
     pub id: i64,
     pub message_id: i64,
@@ -42,28 +43,60 @@ pub(super) struct Row {
     pub text_hash: String,
     pub rev: i64,
     pub updated_at: i64,
+    pub chat_id: i64,
+    pub tracker_id: i64,
 }
 
 impl Row {
-    pub fn counts(&self) -> &Values {
-        self.edited.as_ref().unwrap_or(&self.value)
+    /// A person wrote it and no model read the messages up to it yet. It is
+    /// then what they changed about the state before it: `value` is that
+    /// state as it was, and `edited` what they made of it.
+    pub fn by_hand(&self) -> bool {
+        self.text_hash.is_empty() && self.edited.is_some()
     }
 
-    fn state(self, t: &Tracker) -> State {
-        State {
+    fn state(self, conn: &Connection, t: &Tracker) -> Result<State> {
+        let values = self.stands(conn)?.values;
+        Ok(State {
             id: self.id,
             message_id: self.message_id,
             swipe_index: self.swipe_index,
-            values: rules::fit(&t.fields, self.counts()),
+            values: rules::fit(&t.fields, &values),
             edited: self.edited.is_some(),
             rev: self.rev,
             updated_at: self.updated_at,
+        })
+    }
+
+    /// What it holds now. An update can write or change a state further up
+    /// the branch after somebody edited this one, and what they left alone
+    /// follows it.
+    pub fn stands(&self, conn: &Connection) -> Result<Stands> {
+        let mut hands = Vec::new();
+        let mut at = Some(self.clone());
+        while let Some(r) = at.take_if(|r| r.by_hand()) {
+            at = find(conn, r.chat_id, r.message_id, r.tracker_id, true)?;
+            hands.push(r);
         }
+        let read = at.as_ref().map(|r| r.message_id);
+        let mut values = at.map(|r| r.edited.unwrap_or(r.value)).unwrap_or_default();
+        for r in hands.into_iter().rev() {
+            let mine = r.edited.unwrap_or_default();
+            values = rules::merge(&r.value, &mine, &values).unwrap_or(mine);
+        }
+        Ok(Stands { values, read })
     }
 }
 
+pub(super) struct Stands {
+    pub values: Values,
+    /// The last message a model wrote a state for. It read none after it.
+    pub read: Option<i64>,
+}
+
 const COLUMNS: &str =
-    "s.id, s.message_id, s.swipe_index, s.value, s.edited, s.text_hash, s.rev, s.updated_at";
+    "s.id, s.message_id, s.swipe_index, s.value, s.edited, s.text_hash, s.rev, s.updated_at,
+     s.chat_id, s.tracker_id";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     Ok(Row {
@@ -75,6 +108,8 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         text_hash: r.get(5)?,
         rev: r.get(6)?,
         updated_at: r.get(7)?,
+        chat_id: r.get(8)?,
+        tracker_id: r.get(9)?,
     })
 }
 
@@ -100,6 +135,17 @@ pub(super) fn at(
         ))?
         .query_row(params![message_id, swipe, tracker_id], row)
         .optional()?)
+}
+
+/// Every state of a chat, by message, reply and tracker.
+pub(super) fn of_chat(conn: &Connection, chat_id: i64) -> Result<Vec<Row>> {
+    Ok(conn
+        .prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM tracker_states s WHERE s.chat_id = ?1
+             ORDER BY s.message_id, s.swipe_index, s.tracker_id"
+        ))?
+        .query_map([chat_id], row)?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// The state that counts at `head`, or with `above` the one before it.
@@ -165,7 +211,9 @@ pub fn current(
     tracker: &Tracker,
 ) -> Result<Option<State>> {
     let Some(head) = head else { return Ok(None) };
-    Ok(find(conn, chat_id, head, tracker.id, false)?.map(|r| r.state(tracker)))
+    find(conn, chat_id, head, tracker.id, false)?
+        .map(|r| r.state(conn, tracker))
+        .transpose()
 }
 
 /// The trackers that are on in a chat with a state on the branch that ends
@@ -191,10 +239,10 @@ pub struct Seen {
     pub rev: i64,
 }
 
-/// Changes values by hand, on the state that counts for the branch on
-/// screen. When there is none yet, one starts at the last message. `seen`
-/// is the state the change was made to; when another one counts by now,
-/// it is a conflict.
+/// Changes values by hand, for the last message and the reply it shows, so
+/// no other branch or reply gets the change. `seen` is the state the change
+/// was made to, which can be of an earlier message; when another one counts
+/// by now, it is a conflict.
 pub fn edit(
     conn: &Connection,
     user_id: i64,
@@ -220,44 +268,62 @@ pub fn edit(
         rev: r.rev,
     });
     if is != seen {
+        let current = now.map(|r| r.state(conn, &tracker)).transpose()?;
         return Err(StoreError::Conflict {
             what: format!("The state of \"{}\"", tracker.name),
             current_rev: is.map_or(0, |s| s.rev),
-            current: Some(json!(now.map(|r| r.state(&tracker)))),
+            current: Some(json!(current)),
         });
     }
-    let base = now
-        .as_ref()
-        .map(|r| rules::fit(&tracker.fields, r.counts()))
-        .unwrap_or_default();
+    let base = match &now {
+        Some(r) => rules::fit(&tracker.fields, &r.stands(conn)?.values),
+        None => Values::new(),
+    };
     let edited = rules::edit(&tracker.fields, &base, changes).map_err(StoreError::Invalid)?;
     let edited = json!(edited).to_string();
+    let Some(last) = generations::written_head(conn, chat_id, Some(head))? else {
+        return Err(no_messages());
+    };
     let id = match now {
-        Some(r) => {
+        Some(r) if r.message_id >= last => {
+            // What it follows may have changed since the last edit.
+            let value = if r.by_hand() {
+                match find(conn, chat_id, r.message_id, tracker_id, true)? {
+                    Some(before) => before.stands(conn)?.values,
+                    None => Values::new(),
+                }
+            } else {
+                r.value
+            };
             conn.execute(
-                "UPDATE tracker_states SET edited = ?2, rev = rev + 1, updated_at = ?3
+                "UPDATE tracker_states SET value = ?2, edited = ?3, rev = rev + 1, updated_at = ?4
                  WHERE id = ?1",
-                params![r.id, edited, now_secs()],
+                params![r.id, json!(value).to_string(), edited, now_secs()],
             )?;
             r.id
         }
-        None => {
-            let Some(m) = generations::written_head(conn, chat_id, Some(head))? else {
-                return Err(no_messages());
-            };
-            let swipe = conv::message_row(conn, user_id, m)?.active_swipe;
+        _ => {
+            let swipe = conv::message_row(conn, user_id, last)?.active_swipe;
             conn.query_row(
                 "INSERT INTO tracker_states (chat_id, message_id, swipe_index, tracker_id, value,
                     edited, text_hash, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, '{}', ?5, '', ?6, ?6) RETURNING id",
-                params![chat_id, m, swipe, tracker_id, edited, now_secs()],
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', ?7, ?7) RETURNING id",
+                params![
+                    chat_id,
+                    last,
+                    swipe,
+                    tracker_id,
+                    json!(base).to_string(),
+                    edited,
+                    now_secs()
+                ],
                 |r| r.get(0),
             )?
         }
     };
     emit_chat(conn, user_id, chat_id, tracker_id)?;
     let row = by_id(conn, id)?.ok_or_else(|| StoreError::NotFound(format!("State {id}")))?;
-    Ok(row.state(&tracker))
+    row.state(conn, &tracker)
 }
 
 pub(super) fn no_messages() -> StoreError {

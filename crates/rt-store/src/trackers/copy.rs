@@ -10,7 +10,7 @@ use rt_core::tracker::{self as rules, Field};
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value, json};
 
-use super::{Tracker, create, list, on_in, parse};
+use super::{Tracker, create, list, on_in, states};
 use crate::error::Result;
 use crate::memory;
 use crate::message_versions;
@@ -65,17 +65,7 @@ pub struct ExportedState {
 }
 
 pub fn export(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Exported> {
-    type Row = (i64, i64, i64, String);
-    let rows: Vec<Row> = conn
-        .prepare(
-            "SELECT message_id, swipe_index, tracker_id, coalesce(edited, value)
-             FROM tracker_states WHERE chat_id = ?1
-             ORDER BY message_id, swipe_index, tracker_id",
-        )?
-        .query_map([chat_id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
+    let rows = states::of_chat(conn, chat_id)?;
     let on = on_in(conn, chat_id)?;
     if rows.is_empty() && on.is_empty() {
         return Ok(Exported::default());
@@ -83,7 +73,7 @@ pub fn export(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Exported>
     let mut out = Exported::default();
     let mut names: HashMap<i64, (String, Vec<Field>)> = HashMap::new();
     for t in list(conn, user_id)? {
-        if on.iter().any(|o| o.id == t.id) || rows.iter().any(|r| r.2 == t.id) {
+        if on.iter().any(|o| o.id == t.id) || rows.iter().any(|r| r.tracker_id == t.id) {
             let name = rules::apart(&t.name, |n| {
                 out.trackers.iter().any(|(o, _)| rules::same(o, n))
             });
@@ -91,11 +81,12 @@ pub fn export(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Exported>
             names.insert(t.id, (name, t.fields));
         }
     }
-    for (message_id, swipe_index, tracker, value) in rows {
-        let Some((name, fields)) = names.get(&tracker) else {
+    for row in rows {
+        let (message_id, swipe_index) = (row.message_id, row.swipe_index);
+        let Some((name, fields)) = names.get(&row.tracker_id) else {
             continue;
         };
-        let value = rules::by_name(fields, &parse(&value));
+        let value = rules::by_name(fields, &row.stands(conn)?.values);
         match out.states.last_mut() {
             Some(s) if (s.message_id, s.swipe_index) == (message_id, swipe_index) => {
                 s.values.insert(name.clone(), value.into());

@@ -310,7 +310,8 @@ pub fn requeue(conn: &Connection, id: i64) -> Result<bool> {
     let n = conn.execute(
         "UPDATE generations SET status = 'queued', output = '', error = NULL,
             started_at = NULL, prompt_tokens = NULL, summary_to = NULL,
-            summary_left = NULL, summary_rev = NULL, rev = rev + 1
+            summary_left = NULL, summary_rev = NULL, rev = rev + 1,
+            detail = json_remove(detail, '$.cut')
          WHERE id = ?1 AND status = 'running' AND kind IN ('summary', 'text')",
         params![id],
     )?;

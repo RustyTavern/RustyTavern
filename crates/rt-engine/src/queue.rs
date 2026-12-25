@@ -221,7 +221,8 @@ async fn dispatch(engine: &Engine) -> Result<()> {
             let (id, user) = (g.id, g.user_id);
             let replied_in = g.chat_id.filter(|_| g.kind.is_reply());
             // A reply that ended during an update is still to be read.
-            let tracked_in = replied_in.or(g.chat_id.filter(|_| g.owner == gens::OWNER_TRACKER));
+            let update = (g.owner == gens::OWNER_TRACKER).then_some(g.id);
+            let tracked_in = replied_in.or(g.chat_id.filter(|_| update.is_some()));
             run(&st, g, rx).await;
             let ran = st.queue.ended(id);
             // A cancel that arrived while the job was stepping aside was
@@ -237,7 +238,7 @@ async fn dispatch(engine: &Engine) -> Result<()> {
                 crate::summary::auto_chat(&st, user, chat).await;
             }
             if let Some(chat) = tracked_in {
-                crate::trackers::auto_chat(&st, user, chat).await;
+                crate::trackers::auto_chat(&st, user, chat, update).await;
             }
         });
     }

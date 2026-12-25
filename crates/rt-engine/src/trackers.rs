@@ -102,9 +102,34 @@ pub fn queue_update(
             "The trackers of this chat are being updated already. Wait for it, or stop it first.",
         );
     }
-    match trackers::plan(tx, uid, chat_id, None, again)? {
-        Some(plan) => send(tx, uid, chat_id, plan, false),
+    match trackers::plan(tx, uid, chat_id, None, again, None)? {
+        Some(plan) => send(tx, uid, chat_id, plan, false, again),
         None => refuse("There is nothing new to read: the trackers are up to date."),
+    }
+}
+
+/// Queues the next part of an update somebody asked for, once one part of
+/// it has ended: trackers that have read up to different messages are asked
+/// one group after the other. Not after a job that was stopped or that the
+/// model never answered, nor where a person has to start each request.
+pub fn next_part(tx: &Connection, uid: i64, ended: i64) -> rt_store::Result<Option<GenView>> {
+    let g = gens::get(tx, uid, ended)?;
+    let answered = matches!(g.status.as_str(), "done" | "error") && !g.output.trim().is_empty();
+    let (Some(chat_id), true) = (g.chat_id, answered) else {
+        return Ok(None);
+    };
+    let Ok(job) = serde_json::from_value::<TrackerJob>(g.detail) else {
+        return Ok(None);
+    };
+    if job.auto || job.then.is_empty() || trackers::running(tx, chat_id)?.is_some() {
+        return Ok(None);
+    }
+    if Settings::load(tx, uid, chat_id)?.needs_a_person(tx, uid)? {
+        return Ok(None);
+    }
+    match trackers::plan(tx, uid, chat_id, None, job.again, Some(&job.then))? {
+        Some(plan) => send(tx, uid, chat_id, plan, false, job.again).map(Some),
+        None => Ok(None),
     }
 }
 
@@ -124,7 +149,7 @@ pub fn auto_one(tx: &Connection, uid: i64, chat_id: i64) -> rt_store::Result<Opt
     {
         return Ok(None);
     }
-    let Some(plan) = trackers::plan(tx, uid, chat_id, Some(every), false)? else {
+    let Some(plan) = trackers::plan(tx, uid, chat_id, Some(every), false, None)? else {
         return Ok(None);
     };
     // Half a reply is likely to be written again.
@@ -132,14 +157,22 @@ pub fn auto_one(tx: &Connection, uid: i64, chat_id: i64) -> rt_store::Result<Opt
     if status != "complete" || s.needs_a_person(tx, uid)? {
         return Ok(None);
     }
-    send(tx, uid, chat_id, plan, true).map(Some)
+    send(tx, uid, chat_id, plan, true, false).map(Some)
 }
 
-/// Checks one chat, as when a reply in it has just ended.
-pub async fn auto_chat(engine: &Engine, uid: i64, chat_id: i64) {
+/// Checks one chat, as when a reply in it has just ended, or the update
+/// `ended`.
+pub async fn auto_chat(engine: &Engine, uid: i64, chat_id: i64, ended: Option<i64>) {
     let done = engine
         .store
-        .write(Durability::Normal, move |tx| auto_one(tx, uid, chat_id))
+        .write(Durability::Normal, move |tx| {
+            if let Some(ended) = ended
+                && let Some(g) = next_part(tx, uid, ended)?
+            {
+                return Ok(Some(g));
+            }
+            auto_one(tx, uid, chat_id)
+        })
         .await;
     match done {
         Ok(Some(g)) => {
@@ -172,6 +205,7 @@ fn send(
     chat_id: i64,
     plan: Plan,
     auto: bool,
+    again: bool,
 ) -> rt_store::Result<GenView> {
     let s = Settings::load(tx, uid, chat_id)?;
     let max_tokens = s
@@ -202,9 +236,12 @@ fn send(
         swipe_index: Some(plan.swipe_index),
         read: plan.read,
         trackers: plan.trackers,
+        then: plan.then,
+        again,
         left,
         auto,
         cut: false,
+        failed: None,
     };
     let label = format!("Updating {}", job.names());
     queue(

@@ -4,6 +4,8 @@
 //! model answered. A job covers every tracker of a chat that is behind, and
 //! writes states for one alternate reply of one message.
 
+use std::collections::HashSet;
+
 use rt_core::tracker::{self as rules, Asked, Field, Values};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -45,6 +47,12 @@ pub struct TrackerJob {
     /// Hash of the message's text that the model read.
     pub read: String,
     pub trackers: Vec<Ask>,
+    /// The trackers whose turn is next, when somebody asked for all of them.
+    #[serde(default)]
+    pub then: Vec<i64>,
+    /// `then` is written anew also where it is up to date.
+    #[serde(default)]
+    pub again: bool,
     /// How many older messages had no room in the request.
     pub left: usize,
     /// Nobody asked for it.
@@ -52,6 +60,9 @@ pub struct TrackerJob {
     /// The answer stopped at the token limit.
     #[serde(default)]
     pub cut: bool,
+    /// Whose part of the answer did not fit, once it was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<Vec<i64>>,
 }
 
 /// An update to queue.
@@ -61,6 +72,8 @@ pub struct Plan {
     pub swipe_index: i64,
     pub read: String,
     pub trackers: Vec<Ask>,
+    /// Trackers that are behind too, but have read up to another message.
+    pub then: Vec<i64>,
     /// The messages to read, newest first, without hidden ones.
     pub messages: Vec<i64>,
 }
@@ -80,24 +93,27 @@ fn newest(conn: &Connection, chat_id: i64, limit: i64) -> Result<Vec<GenView>> {
     gens::newest_of(conn, chat_id, OWNER_TRACKER, limit)
 }
 
-/// The update to show in a chat: one that runs, or the newest when it
-/// failed and nobody said that they saw it.
+/// The update to show in a chat: one that runs, or else the last one that
+/// failed and that nobody said they saw. A failure is over once each of its
+/// trackers that is still on was asked again.
 pub fn job_shown(
     conn: &Connection,
     user_id: i64,
     chat_id: i64,
 ) -> Result<Option<(GenView, TrackerJob)>> {
     conv::chat_row(conn, user_id, chat_id)?;
-    Ok(newest(conn, chat_id, 1)?
-        .into_iter()
-        .filter(|g| {
-            g.is_active()
-                || (g.used_at.is_none() && matches!(g.status.as_str(), "error" | "interrupted"))
-        })
-        .find_map(|g| {
-            let s = state(&g)?;
-            Some((g, s))
-        }))
+    let mut open: HashSet<i64> = on_in(conn, chat_id)?.iter().map(|t| t.id).collect();
+    for g in newest(conn, chat_id, ATTEMPTS)? {
+        let Some(job) = state(&g) else { continue };
+        let failed = g.used_at.is_none() && matches!(g.status.as_str(), "error" | "interrupted");
+        if g.is_active() || (failed && job.wrong().any(|id| open.contains(&id))) {
+            return Ok(Some((g, job)));
+        }
+        for a in &job.trackers {
+            open.remove(&a.id);
+        }
+    }
+    Ok(None)
 }
 
 /// How many jobs back a tracker's last attempt is looked for.
@@ -109,16 +125,22 @@ const ATTEMPTS: i64 = 20;
 /// With `every`, for an automatic update: only when that many messages came
 /// after the last state or the last try, so a model that keeps failing is
 /// not asked again about the same message. With `again`, a state that is up
-/// to date is written anew.
+/// to date is written anew. `only` leaves the other trackers out.
+///
+/// Trackers that have read up to different messages are not asked together:
+/// a model that sees a message twice may count what happens in it twice.
+/// The ones with the least to read come first.
 pub fn plan(
     conn: &Connection,
     user_id: i64,
     chat_id: i64,
     every: Option<usize>,
     again: bool,
+    only: Option<&[i64]>,
 ) -> Result<Option<Plan>> {
     let head = conv::chat_row(conn, user_id, chat_id)?.head;
-    let on = on_in(conn, chat_id)?;
+    let mut on = on_in(conn, chat_id)?;
+    on.retain(|t| only.is_none_or(|o| o.contains(&t.id)));
     if on.is_empty() {
         return Ok(None);
     }
@@ -128,38 +150,42 @@ pub fn plan(
     let swipe = conv::message_row(conn, user_id, target)?.active_swipe;
     let read = memory::hash(&message_versions::current(conn, target, swipe, "text")?);
 
-    let mut trackers: Vec<Ask> = Vec::new();
-    // The message the reading starts after, for each; `None` for the start
+    // Each with the message the reading starts after; `None` for the start
     // of the chat.
-    let mut after: Vec<Option<i64>> = Vec::new();
+    let mut behind: Vec<(Option<i64>, Ask)> = Vec::new();
     for t in on {
         let here = states::at(conn, t.id, target, swipe)?;
         if !again && here.as_ref().is_some_and(|r| r.text_hash == read) {
             continue;
         }
         let before = states::find(conn, chat_id, target, t.id, true)?;
-        after.push(before.as_ref().map(|r| r.message_id));
+        let after = match &before {
+            Some(r) => r.stands(conn)?.read,
+            None => None,
+        };
         // What a person changed here is not lost when it is written anew.
         let base = here.filter(|r| r.edited.is_some()).or(before);
-        trackers.push(Ask {
+        let values = match &base {
+            Some(r) => rules::fit(&t.fields, &r.stands(conn)?.values),
+            None => Values::new(),
+        };
+        let ask = Ask {
             id: t.id,
-            name: rules::apart(&t.name, |n| {
-                trackers.iter().any(|a| rules::same(&a.name, n))
-            }),
-            base: base.as_ref().map(|r| Base {
+            name: t.name,
+            base: base.map(|r| Base {
                 id: r.id,
                 rev: r.rev,
             }),
-            values: base
-                .map(|r| rules::fit(&t.fields, r.counts()))
-                .unwrap_or_default(),
+            values,
             fields: t.fields,
-        });
+        };
+        behind.push((after, ask));
     }
-    if trackers.is_empty() {
+    // Stable, so trackers of one group keep their order.
+    behind.sort_by_key(|(after, _)| std::cmp::Reverse(*after));
+    let Some(first) = behind.last().map(|(after, _)| *after) else {
         return Ok(None);
-    }
-    let first = after.iter().min().copied().flatten();
+    };
     let mut messages = Vec::new();
     conv::walk_up(conn, chat_id, Some(target), |id| {
         if first.is_some_and(|f| id <= f) {
@@ -168,51 +194,65 @@ pub fn plan(
         messages.push(id);
         true
     })?;
-    let mut messages = visible(conn, chat_id, messages)?;
-    if let Some(every) = every {
-        let jobs: Vec<TrackerJob> = newest(conn, chat_id, ATTEMPTS)?
+    let messages = visible(conn, chat_id, messages)?;
+    let since = |after: Option<i64>| {
+        messages
+            .iter()
+            .take_while(|id| after.is_none_or(|a| **id > a))
+            .count()
+    };
+    let jobs: Vec<TrackerJob> = match every {
+        Some(_) => newest(conn, chat_id, ATTEMPTS)?
             .iter()
             .filter_map(state)
-            .collect();
-        let mut due = false;
-        for (ask, after) in trackers.iter().zip(&after) {
-            let tried = jobs
-                .iter()
-                .find(|j| j.trackers.iter().any(|a| a.id == ask.id));
-            let tried = match tried {
-                // The same message with another text is new.
-                Some(j) if j.message_id == target => {
-                    (j.swipe_index == Some(swipe) && j.read == read).then_some(target)
-                }
-                Some(j) if messages.contains(&j.message_id) => Some(j.message_id),
-                _ => None,
-            };
-            let since = (*after).max(tried);
-            let new = messages
-                .iter()
-                .take_while(|id| since.is_none_or(|s| **id > s))
-                .count();
-            due |= new >= every.max(1);
-        }
-        if !due {
-            return Ok(None);
-        }
-    }
-    if messages.is_empty() {
+            .collect(),
+        None => Vec::new(),
+    };
+    let due = |after: Option<i64>, ask: &Ask| {
+        let Some(every) = every else { return true };
+        let tried = jobs
+            .iter()
+            .find(|j| j.trackers.iter().any(|a| a.id == ask.id));
+        let tried = match tried {
+            // The same message with another text is new.
+            Some(j) if j.message_id == target => {
+                (j.swipe_index == Some(swipe) && j.read == read).then_some(target)
+            }
+            Some(j) if messages.contains(&j.message_id) => Some(j.message_id),
+            _ => None,
+        };
+        since(after.max(tried)) >= every.max(1)
+    };
+    let Some(after) = behind
+        .iter()
+        .find(|(after, ask)| since(*after) > 0 && due(*after, ask))
+        .map(|(after, _)| *after)
+    else {
         return Ok(None);
+    };
+    let (mut trackers, mut then): (Vec<Ask>, Vec<i64>) = (Vec::new(), Vec::new());
+    for (a, mut ask) in behind {
+        if a == after {
+            ask.name = rules::apart(&ask.name, |n| {
+                trackers.iter().any(|t| rules::same(&t.name, n))
+            });
+            trackers.push(ask);
+        } else if since(a) > 0 {
+            then.push(ask.id);
+        }
     }
-    messages.shrink_to_fit();
     Ok(Some(Plan {
         message_id: target,
         swipe_index: swipe,
         read,
         trackers,
-        messages,
+        then,
+        messages: messages[..since(after)].to_vec(),
     }))
 }
 
 fn visible(conn: &Connection, chat_id: i64, ids: Vec<i64>) -> Result<Vec<i64>> {
-    let hidden: std::collections::HashSet<i64> = conn
+    let hidden: HashSet<i64> = conn
         .prepare_cached("SELECT id FROM messages WHERE chat_id = ?1 AND hidden")?
         .query_map([chat_id], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
@@ -257,7 +297,7 @@ pub(crate) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Opt
             values: &a.values,
         })
         .collect();
-    let mut wrong = Vec::new();
+    let (mut wrong, mut failed) = (Vec::new(), Vec::new());
     for (ask, answer) in job
         .trackers
         .iter()
@@ -269,26 +309,29 @@ pub(crate) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Opt
             Err(StoreError::NotFound(_)) => continue,
             Err(e) => return Err(e),
         };
+        // Turned off while the model wrote.
+        if !on_in(conn, chat_id)?.iter().any(|t| t.id == ask.id) {
+            continue;
+        }
         let theirs = match answer {
             Ok(v) => rules::fit(&tracker.fields, &v),
             Err(why) => {
+                failed.push(ask.id);
                 wrong.push(kept(ask, &why));
                 continue;
             }
         };
         let here = states::at(conn, ask.id, job.message_id, swipe)?;
-        let edited = here
-            .as_ref()
-            .and_then(|r| r.edited.as_ref().map(|e| (r, e)));
-        let new = match edited {
-            Some((row, mine)) => {
+        let new = match here.filter(|r| r.edited.is_some()) {
+            Some(row) => {
+                let mine = row.stands(conn)?.values;
                 // What the person had in front of them when they changed it.
                 let from = if ask.base.is_some_and(|b| b.id == row.id) {
                     &ask.values
                 } else {
                     &row.value
                 };
-                rules::merge(from, mine, &theirs).map(|m| (theirs, Some(m)))
+                rules::merge(from, &mine, &theirs).map(|m| (theirs, Some(m)))
             }
             None => {
                 let changed = match ask.base {
@@ -297,7 +340,7 @@ pub(crate) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Opt
                 };
                 let value = match changed {
                     Some(r) => {
-                        let mine = rules::fit(&ask.fields, r.counts());
+                        let mine = rules::fit(&ask.fields, &r.stands(conn)?.values);
                         rules::merge(&ask.values, &mine, &theirs)
                     }
                     None => Ok(theirs),
@@ -308,6 +351,7 @@ pub(crate) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Opt
         let (value, edited) = match new {
             Ok(new) => new,
             Err(why) => {
+                failed.push(ask.id);
                 wrong.push(kept(ask, &why));
                 continue;
             }
@@ -326,7 +370,35 @@ pub(crate) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Opt
             },
         )?;
     }
-    Ok((!wrong.is_empty()).then(|| wrong.join(" ")))
+    if wrong.is_empty() {
+        return Ok(None);
+    }
+    conn.execute(
+        "UPDATE generations SET detail = json_set(detail, '$.failed', json(?2)) WHERE id = ?1",
+        params![g.id, serde_json::json!(failed).to_string()],
+    )?;
+    Ok(Some(wrong.join(" ")))
+}
+
+/// Cancels the user's waiting updates that no tracker needs any more, since
+/// one was turned off or deleted.
+pub(crate) fn drop_unneeded(conn: &Connection, user_id: i64) -> Result<()> {
+    let waiting: Vec<i64> = conn
+        .prepare_cached(
+            "SELECT id FROM generations WHERE user_id = ?1 AND owner = ?2 AND status = 'queued'",
+        )?
+        .query_map(params![user_id, OWNER_TRACKER], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in waiting {
+        let g = gens::get(conn, user_id, id)?;
+        let on = on_in(conn, g.chat()?)?;
+        let needed =
+            state(&g).is_none_or(|j| j.trackers.iter().any(|a| on.iter().any(|t| t.id == a.id)));
+        if !needed {
+            gens::cancel_queued(conn, id)?;
+        }
+    }
+    Ok(())
 }
 
 /// How the places of a message's swipes change when one is removed.
@@ -373,6 +445,12 @@ pub(crate) fn moved(
 }
 
 impl TrackerJob {
+    /// The trackers a failed job left as they were.
+    fn wrong(&self) -> impl Iterator<Item = i64> {
+        let all = self.trackers.iter().map(|a| a.id);
+        all.filter(|id| self.failed.as_ref().is_none_or(|f| f.contains(id)))
+    }
+
     /// The names of the trackers it covers, for its label.
     pub fn names(&self) -> String {
         self.trackers

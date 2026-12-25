@@ -294,8 +294,9 @@ pub struct EditState {
     /// The state on screen; null when the tracker had none.
     pub seen: Option<SeenState>,
     /// The new value of each field that changes, by the field's id. Null
-    /// empties one. A `characters` field takes the whole new value: an
-    /// object by name, with an object by field id for each.
+    /// empties one. A `characters` field takes an object by name with only
+    /// what changes: for each character an object by field id, or null to
+    /// remove them. The others stay.
     #[schema(value_type = Object)]
     pub values: Map<String, Value>,
 }

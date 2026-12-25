@@ -129,7 +129,8 @@ pub struct EditTrackerState {
     /// Null when the tracker had no state.
     pub seen: Option<SeenState>,
     /// The new value of each field that changes, by field id; null empties
-    /// one.
+    /// one. A `characters` field takes only the characters that change, and
+    /// null for one removes them.
     #[ts(type = "Record<string, unknown>")]
     pub values: Map<String, Value>,
 }

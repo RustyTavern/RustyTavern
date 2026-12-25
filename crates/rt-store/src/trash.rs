@@ -236,6 +236,9 @@ pub fn delete(conn: &Connection, user_id: i64, kind: Kind, id: i64, base_rev: i6
     if kind == Kind::Memory {
         crate::memory::topic::recheck(conn, user_id, id)?;
     }
+    if kind == Kind::Tracker {
+        crate::trackers::drop_unneeded(conn, user_id)?;
+    }
     Ok(rev)
 }
 

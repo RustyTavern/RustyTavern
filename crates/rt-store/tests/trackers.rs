@@ -120,7 +120,7 @@ impl W<'_> {
     }
 
     fn plan(&self, every: Option<usize>, again: bool) -> Option<Plan> {
-        trackers::plan(self.c, self.user, self.chat, every, again).unwrap()
+        trackers::plan(self.c, self.user, self.chat, every, again, None).unwrap()
     }
 
     fn queue(&self, plan: Plan) -> GenView {
@@ -129,9 +129,12 @@ impl W<'_> {
             swipe_index: Some(plan.swipe_index),
             read: plan.read,
             trackers: plan.trackers,
+            then: plan.then,
+            again: false,
             left: 0,
             auto: false,
             cut: false,
+            failed: None,
         };
         let g = gens::enqueue(
             self.c,
@@ -633,6 +636,138 @@ fn copies_of_a_chat_have_the_states_of_their_messages() {
         assert_eq!(trackers::find_or_create(w.c, w.user, &name, fields)?.id, t);
         let other = trackers::find_or_create(w.c, w.user, &name, self::fields("stats"))?;
         assert_ne!(other.id, t);
+        Ok(())
+    });
+}
+
+#[test]
+fn an_edit_stays_on_its_branch_and_reply() {
+    with(|w| {
+        let t = w.on("scene");
+        let first = w.say("one");
+        w.update(place("docks"));
+        let m = w.say("left: to the tavern");
+        w.other_reply(m, "left: to the inn");
+        w.edit(t, json!({"1": "inn"}))?;
+        assert_eq!(w.values(t), json!({"1": "inn"}));
+        assert_eq!(w.state(t).unwrap().message_id, m);
+        w.show(m, 0);
+        assert_eq!(w.values(t), json!({"1": "docks"}));
+        conv::switch_head(w.c, w.user, w.chat, first, true)?;
+        w.say("right: we stay");
+        assert_eq!(w.values(t), json!({"1": "docks"}));
+        Ok(())
+    });
+}
+
+#[test]
+fn what_an_update_finds_shows_through_later_edits() {
+    with(|w| {
+        let t = w.on("scene");
+        w.say("We are at the docks, in the rain.");
+        let g = w.queue(w.plan(None, false).unwrap());
+        let dark = w.say("It gets dark.");
+        w.edit(t, json!({"2": "night", "3": "fog"}))?;
+        let last = w.say("Ash comes along.");
+        w.edit(t, json!({"4": ["Ash"], "3": null}))?;
+        // The update knows nothing of either edit.
+        let answer = json!({"scene": {"Place": "docks", "Weather": "rain", "Time": "noon"}});
+        w.end(&g, &answer);
+        let all = json!({"1": "docks", "2": "night", "4": ["Ash"]});
+        assert_eq!(w.values(t), all);
+        // The next one reads every message no model has read.
+        let plan = w.plan(None, false).unwrap();
+        assert_eq!(plan.messages, [last, dark]);
+        assert_eq!(json!(plan.trackers[0].values), all);
+        w.end(&w.queue(plan), &json!({}));
+        assert_eq!(w.values(t), all, "an emptied field stays empty");
+        assert_eq!(w.plan(None, false), None);
+        // A file has the same.
+        let file = trackers::export(w.c, w.user, w.chat)?;
+        assert_eq!(
+            file.states.last().unwrap().values["scene"]["Place"],
+            "docks"
+        );
+        assert_eq!(file.states[1].values["scene"]["Place"], "docks");
+        Ok(())
+    });
+}
+
+#[test]
+fn a_tracker_is_not_asked_about_messages_it_has_read() {
+    with(|w| {
+        let scene = w.on("scene");
+        w.say("1");
+        w.say("2");
+        w.update(place("docks"));
+        let stats = w.on("stats");
+        let last = w.say("3");
+        for every in [None, Some(1)] {
+            let plan = w.plan(every, false).unwrap();
+            assert_eq!(plan.trackers.len(), 1);
+            assert_eq!(plan.trackers[0].id, scene);
+            assert_eq!(plan.messages, [last]);
+            assert_eq!(plan.then, [stats]);
+        }
+        w.update(place("tavern"));
+        let plan = w.plan(Some(1), false).unwrap();
+        assert_eq!(plan.trackers[0].id, stats);
+        assert_eq!(plan.messages.len(), 4);
+        assert!(plan.then.is_empty());
+        let failed = w.end(&w.queue(plan), &json!("no"));
+        assert_eq!(failed.status, "error");
+        // From here on each goes on from its own last state, and a failure
+        // shows until its tracker was asked again.
+        w.say("4");
+        w.update(json!({}));
+        let shown = trackers::job_shown(w.c, w.user, w.chat)?.unwrap().0;
+        assert_eq!(shown.id, failed.id);
+        w.update(json!({}));
+        assert_eq!(trackers::job_shown(w.c, w.user, w.chat)?, None);
+        w.say("5");
+        assert_eq!(w.plan(Some(1), false).unwrap().trackers.len(), 2);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_cut_answer_fails_for_the_tracker_it_did_not_finish() {
+    with(|w| {
+        let (scene, stats) = (w.on("scene"), w.on("stats"));
+        let g = w.queue(w.plan(None, false).unwrap());
+        gens::cut_job(w.c, g.id)?;
+        let out = r#"{"scene": {"Place": "docks"}}
+            {"stats": {"Characters": {"Mira": {"Health": 5"#;
+        let done = gens::finish(w.c, g.id, End::Done, out, None)?;
+        assert_eq!(done.status, "error");
+        assert!(done.error.unwrap().contains("token limit"));
+        assert_eq!(w.values(scene), json!({"1": "docks"}));
+        assert_eq!(w.values(stats), Value::Null);
+        // Queued again after a restart, the next answer is a new one.
+        let g = w.queue(w.plan(None, false).unwrap());
+        gens::cut_job(w.c, g.id)?;
+        gens::recover(w.c)?;
+        gens::start(w.c, g.id, None, None)?;
+        assert_eq!(w.end(&g, &json!({})).status, "done");
+        Ok(())
+    });
+}
+
+#[test]
+fn a_tracker_turned_off_or_deleted_needs_no_update() {
+    with(|w| {
+        let (a, b) = (w.on("scene"), w.on("stats"));
+        let g = w.queue(w.plan(None, false).unwrap());
+        trackers::turn(w.c, w.user, w.chat, a, false, 1)?;
+        let answer = json!({"scene": {"Place": "docks"}});
+        assert_eq!(w.end(&g, &answer).status, "done");
+        assert_eq!(w.count("tracker_states"), 1, "only of the one that is on");
+        // Still waiting, it goes once nothing needs it.
+        w.say("on");
+        let g = w.queue(w.plan(None, false).unwrap());
+        assert!(gens::requeue(w.c, g.id)?);
+        trash::delete(w.c, w.user, Kind::Tracker, b, 1)?;
+        assert_eq!(gens::get(w.c, w.user, g.id)?.status, "cancelled");
         Ok(())
     });
 }
