@@ -118,7 +118,7 @@
   const updating = $derived(chat.memories.list.flatMap((d) => d.topic?.entry_id ?? []));
   async function update(m: Memory): Promise<void> {
     await ask(async () => {
-      if (!(await chat.memories.updateTopic(m.id))) app.toast(t('memory.topic.current', { name: m.title }), 'info');
+      if (!(await chat.memories.updateTopic(m.id))) app.toast(t(m.stale ? 'memory.topic.elsewhere' : 'memory.topic.current', { name: m.title }), 'info');
     });
   }
 

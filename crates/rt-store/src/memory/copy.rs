@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use rusqlite::{Connection, params};
 
 use super::entries::{self, Insert, MadeFrom, Memory, MemoryKind, NewMemory};
-use super::{Range, topic, up_to};
+use super::{Range, Told, copied_part, topic, up_to};
 use crate::error::Result;
 use crate::migrate::now_secs;
 
@@ -44,7 +44,7 @@ pub(crate) fn copy_books(
             params![book, to_chat, now],
         )?;
         let new_book = conn.last_insert_rowid();
-        for m in entries::of_book(conn, book)? {
+        for mut m in entries::of_book(conn, book)? {
             let (chat_id, ranges) = if m.chat_id == Some(from_chat) {
                 match copied_ranges(conn, &m.ranges, map)? {
                     Some(r) => (Some(to_chat), r),
@@ -60,10 +60,21 @@ pub(crate) fn copy_books(
             } else {
                 (m.chat_id, m.ranges.clone())
             };
+            let mut told = Vec::with_capacity(m.tells_of.len());
+            for t in &m.tells_of {
+                if t.chat_id != from_chat {
+                    told.push(*t);
+                } else if let Some(range) = copied_part(conn, t.range, |id| map.get(&id).copied())?
+                {
+                    let chat_id = to_chat;
+                    told.push(Told { chat_id, range });
+                }
+            }
+            m.tells_of = told;
             let (id, rev, from) = (m.id, m.rev, m.made_from.clone());
             let is_topic = m.kind == MemoryKind::Topic;
-            let extra = (id, m.stale, m.order, chat_id);
-            let new = store(conn, user_id, new_book, m, ranges, extra, now)?;
+            let rest = (m.stale, m.order, chat_id);
+            let new = store(conn, user_id, new_book, m, ranges, rest, now)?;
             copies.insert(id, (new, rev));
             if !from.is_empty() {
                 made.push((new, is_topic, from));
@@ -118,7 +129,7 @@ fn store(
     book_id: i64,
     m: Memory,
     ranges: Vec<Range>,
-    (from, stale, order, chat_id): (i64, bool, i64, Option<i64>),
+    (stale, order, chat_id): (bool, i64, Option<i64>),
     now: i64,
 ) -> Result<i64> {
     let n = NewMemory {
@@ -131,12 +142,13 @@ fn store(
         depth: m.depth,
         role: m.role,
         ranges,
+        tells_of: m.tells_of,
         source: m.source,
         connection_id: m.connection_id,
         prompt: m.prompt,
         ..NewMemory::default()
     };
-    let id = entries::insert(
+    entries::insert(
         conn,
         &Insert {
             user_id,
@@ -149,13 +161,7 @@ fn store(
             stale,
             now,
         },
-    )?;
-    conn.execute(
-        "UPDATE memory_entries SET extra = (SELECT extra FROM memory_entries WHERE id = ?2)
-         WHERE id = ?1",
-        params![id, from],
-    )?;
-    Ok(id)
+    )
 }
 
 /// The ranges with the copies' ids, or `None` when a live message in them

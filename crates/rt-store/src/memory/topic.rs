@@ -4,7 +4,7 @@
 //! place, that the model brings up to date from the scene memories of its
 //! book. It covers no messages. `made_from` holds every memory its text was
 //! written from, with the revision that was read, so an update reads only
-//! what is new.
+//! what is new, and `tells_of` the messages those memories covered.
 
 use std::collections::HashSet;
 
@@ -12,7 +12,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
 
 use super::entries::{self, Changed, MadeFrom, Memory, MemoryKind, NewMemory};
-use super::{Range, Source, combine, up};
+use super::{Source, Told, combine, up};
 use crate::error::{Result, StoreError};
 
 fn invalid<T>(why: impl Into<String>) -> Result<T> {
@@ -34,20 +34,13 @@ pub fn name_ok(topic: &str) -> Result<String> {
     Ok(topic)
 }
 
-/// The scene memories of a book that are in use, in its order: those that
-/// are on, or that a memory made from them stands for. One the user turned
-/// off is none of them.
-fn scenes(conn: &Connection, user_id: i64, book_id: i64) -> Result<Vec<Memory>> {
-    let mut out = Vec::new();
-    for m in entries::of_book(conn, book_id)? {
-        if m.kind == MemoryKind::Memory
-            && m.tier == 1
-            && (m.enabled || combine::stood_for(conn, user_id, m.id, &[])?)
-        {
-            out.push(m);
-        }
-    }
-    Ok(out)
+/// Whether a memory is a scene memory of the book that is in use: it is on,
+/// or a memory made from it stands for it. One the user turned off is not.
+fn in_use(conn: &Connection, user_id: i64, book_id: i64, m: &Memory) -> Result<bool> {
+    Ok(m.book_id == book_id
+        && m.kind == MemoryKind::Memory
+        && m.tier == 1
+        && (m.enabled || combine::stood_for(conn, user_id, m.id, &[])?))
 }
 
 /// Whether a memory's title or text is another one than at revision `rev`.
@@ -85,7 +78,7 @@ pub fn unread(
         None => HashSet::new(),
     };
     let mut out = Vec::new();
-    for m in scenes(conn, user_id, book_id)? {
+    for m in entries::of_book(conn, book_id)? {
         let elsewhere = m.chat_id == Some(chat_id)
             && m.ranges.last().is_some_and(|r| !branch.contains(&r.last));
         if elsewhere {
@@ -95,7 +88,7 @@ pub fn unread(
             Some(f) => retold(conn, f.id, f.rev)?,
             None => true,
         };
-        if new {
+        if new && in_use(conn, user_id, book_id, &m)? {
             out.push(m);
         }
     }
@@ -103,27 +96,100 @@ pub fn unread(
 }
 
 /// Whether a memory the entry was written from says something else now, and
-/// an update would read it.
+/// an update would read it on its branch.
 pub(super) fn behind(conn: &Connection, user_id: i64, entry: &Memory) -> Result<bool> {
-    for m in scenes(conn, user_id, entry.book_id)? {
-        if let Some(f) = entry.made_from.iter().find(|f| f.id == m.id)
-            && retold(conn, f.id, f.rev)?
-        {
-            return Ok(true);
+    for f in &entry.made_from {
+        // First: few changed, and whether one is in use takes longer to ask.
+        if !retold(conn, f.id, f.rev)? {
+            continue;
+        }
+        match entries::memory(conn, user_id, f.id) {
+            Ok(m) if in_use(conn, user_id, entry.book_id, &m)? => return Ok(true),
+            Ok(_) | Err(StoreError::NotFound(_)) => {}
+            Err(e) => return Err(e),
         }
     }
     Ok(false)
 }
 
-/// `read`, brought up to date with what was read `later`.
-pub fn together(read: &[MadeFrom], later: &[MadeFrom]) -> Vec<MadeFrom> {
-    let mut all: Vec<MadeFrom> = read
-        .iter()
-        .filter(|f| !later.iter().any(|l| l.id == f.id))
-        .copied()
-        .collect();
-    all.extend(later);
+/// Sets or clears the out of date mark of an entry.
+pub(super) fn mark(conn: &Connection, user_id: i64, entry: &Memory) -> Result<()> {
+    let stale = behind(conn, user_id, entry)?;
+    if stale != entry.stale {
+        entries::set_stale(conn, user_id, entry.id, stale)?;
+    }
+    Ok(())
+}
+
+/// After memory `id` changed, or came into use or out of it: [`mark`]s the
+/// entries written from it, or from one it stands for.
+pub(crate) fn recheck(conn: &Connection, user_id: i64, id: i64) -> Result<()> {
+    let ids: Vec<i64> = conn
+        .prepare_cached(
+            "WITH RECURSIVE below(id) AS (
+                 VALUES (?1)
+                 UNION
+                 SELECT json_extract(f.value, '$.id') FROM below
+                 JOIN memory_entries e ON e.id = below.id AND e.kind = 'memory'
+                 JOIN json_each(e.made_from) f
+             )
+             SELECT e.id FROM memory_entries e
+             WHERE e.user_id = ?2 AND e.kind = 'topic'
+               AND EXISTS (SELECT 1 FROM json_each(e.made_from) f
+                           WHERE json_extract(f.value, '$.id') IN (SELECT id FROM below))",
+        )?
+        .query_map(params![id, user_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in ids {
+        if let Some(entry) = entries::anywhere(conn, user_id, id)? {
+            mark(conn, user_id, &entry)?;
+        }
+    }
+    Ok(())
+}
+
+/// Both lists, each memory at the newest revision that was read.
+pub fn together(read: &[MadeFrom], more: &[MadeFrom]) -> Vec<MadeFrom> {
+    let mut all = read.to_vec();
+    for m in more {
+        match all.iter_mut().find(|f| f.id == m.id) {
+            Some(f) => f.rev = f.rev.max(m.rev),
+            None => all.push(*m),
+        }
+    }
     all
+}
+
+/// What a text tells of that was written from one telling of `before` and
+/// from `memories`.
+pub fn tells_of(before: &[Told], memories: &[Memory]) -> Vec<Told> {
+    let read = memories.iter().flat_map(|m| {
+        let told = |chat_id| m.ranges.iter().map(move |&range| Told { chat_id, range });
+        m.chat_id.into_iter().flat_map(told)
+    });
+    joined(before, read)
+}
+
+fn joined(before: &[Told], more: impl IntoIterator<Item = Told>) -> Vec<Told> {
+    let mut all = before.to_vec();
+    for t in more {
+        if !all.contains(&t) {
+            all.push(t);
+        }
+    }
+    all
+}
+
+/// Those of chats that are still there, of what was read `at` that time. Ids
+/// of a chat deleted for good can be given out again.
+pub fn still_there(conn: &Connection, user_id: i64, told: &[Told], at: i64) -> Result<Vec<Told>> {
+    let mut out = Vec::with_capacity(told.len());
+    for t in told {
+        if combine::still_there(conn, user_id, t.chat_id, at)? {
+            out.push(*t);
+        }
+    }
+    Ok(out)
 }
 
 /// Changes when the entry is about something else or says something else.
@@ -159,7 +225,7 @@ pub fn create(
     };
     let m = entries::create(conn, user_id, book_id, &n)?;
     if behind(conn, user_id, &m)? {
-        entries::set_stale(conn, user_id, m.id)?;
+        entries::set_stale(conn, user_id, m.id, true)?;
         return entries::memory(conn, user_id, m.id);
     }
     Ok(m)
@@ -169,6 +235,7 @@ pub fn create(
 pub struct Update {
     pub content: String,
     pub made_from: Vec<MadeFrom>,
+    pub tells_of: Vec<Told>,
     pub source: Source,
     pub connection_id: Option<i64>,
     pub prompt: Option<String>,
@@ -188,6 +255,7 @@ pub fn update(
     entries::text_ok(&m.title, &u.content)?;
     m.content = u.content;
     m.made_from = u.made_from;
+    m.tells_of = joined(&m.tells_of, u.tells_of);
     m.source = u.source;
     m.connection_id = u.connection_id;
     m.prompt = u.prompt;
@@ -199,26 +267,27 @@ pub fn update(
     entries::save(conn, user_id, &m, &changed)
 }
 
-/// The messages of a chat that the memories the entry was written from
-/// covered when they were read. An entry covers none of them, but its text
-/// tells of them. A memory deleted for good is not known any more.
-pub(super) fn tells_of(conn: &Connection, entry: &Memory, chat_id: i64) -> Result<Vec<Range>> {
-    let mut st = conn.prepare_cached(
-        "SELECT first_message_id, last_message_id, ranges, chat_id FROM memory_entry_versions
-         WHERE entry_id = ?1 ORDER BY rev <= ?2 DESC, abs(rev - ?2) LIMIT 1",
-    )?;
-    let mut out = Vec::new();
-    for f in &entry.made_from {
-        let found: Option<(Vec<Range>, Option<i64>)> = st
-            .query_row(params![f.id, f.rev], |r| {
-                Ok((entries::ranges(r, 0)?, r.get(3)?))
-            })
-            .optional()?;
-        if let Some((ranges, chat)) = found
-            && chat == Some(chat_id)
-        {
-            out.extend(ranges);
-        }
-    }
-    Ok(out)
+/// Notes that `read` says nothing about the entry, so the next update does
+/// not read it again. Its text stays as it is, without a new version. An
+/// entry that is gone or about something else by now is left alone.
+pub fn found_nothing(
+    conn: &Connection,
+    user_id: i64,
+    id: i64,
+    topic: &str,
+    read: &[MadeFrom],
+) -> Result<()> {
+    let mut m = match entry(conn, user_id, id) {
+        Ok(m) if m.title == topic => m,
+        Ok(_) | Err(StoreError::NotFound(_)) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    m.made_from = together(&m.made_from, read);
+    let changed = Changed {
+        text: false,
+        checked: true,
+        unsure: behind(conn, user_id, &m)?,
+    };
+    entries::save(conn, user_id, &m, &changed)?;
+    Ok(())
 }

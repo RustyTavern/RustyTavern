@@ -73,6 +73,31 @@ impl Range {
     }
 }
 
+/// Messages of a chat that a text tells of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Told {
+    pub chat_id: i64,
+    #[serde(flatten)]
+    pub range: Range,
+}
+
+/// The part of a range that `copy` has, by the ids it has there. `None` when
+/// it has nothing of it.
+pub(crate) fn copied_part(
+    conn: &Connection,
+    r: Range,
+    copy: impl Fn(i64) -> Option<i64>,
+) -> Result<Option<Range>> {
+    let ids: Vec<i64> = up_to(conn, r.last, r.first)?
+        .into_iter()
+        .filter_map(copy)
+        .collect();
+    Ok(match (ids.last(), ids.first()) {
+        (Some(&first), Some(&last)) => Some(Range { first, last }),
+        _ => None,
+    })
+}
+
 /// `id` and every message above it, deleted ones included, newest first.
 fn up(conn: &Connection, id: i64) -> Result<Vec<i64>> {
     up_to(conn, id, 0)

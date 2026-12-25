@@ -419,7 +419,12 @@ async fn memories_without_the_topic_save_nothing_and_do_not_block_the_rest() {
     assert_eq!(drafts(&g).await[0]["topic"]["nothing"], true);
     let path = format!("/api/memory/drafts/{draft}/discard");
     ok(&g, &path, json!({"op_id": "op-mt-drop01"})).await;
-    assert_eq!(memory(&g, entry).await, before);
+    let after = memory(&g, entry).await;
+    assert_eq!(after["content"], before["content"]);
+    assert_eq!(read_from(&after).len(), 4, "it is known that it was read");
+    let path = format!("/api/memory/entries/{entry}/versions");
+    let (_, _, list) = send(&g.h.app, get(&path, None)).await;
+    assert_eq!(list.as_array().unwrap().len(), 1, "no new version");
     assert!(drafts(&g).await.is_empty());
 }
 
@@ -538,4 +543,175 @@ async fn one_user_cannot_reach_another_users_topic() {
         let (s, j) = post(&g, &path, body).await;
         assert_eq!(s, StatusCode::NOT_FOUND, "{path}: {j}");
     }
+}
+
+/// Ann joined after the two scenes. The entry made of them is always on.
+/// Returns her id, a message she was there for, the book, both scenes and the entry.
+async fn late_ann(g: &Gen) -> (i64, i64, i64, i64, i64, i64) {
+    let (_, book, one, two) = two_scenes(g).await;
+    let chat = g.chat;
+    let ann = named_character(&g.h.store, g.me, "Ann", "A sailor.").await;
+    let rev = async || chat_view(g, chat).await["rev"].clone();
+    let add = json!({"op_id": "op-mt-add001", "character_id": ann, "base_rev": rev().await});
+    ok(g, &format!("/api/chats/{chat}/members"), add).await;
+    let knows = json!({"op_id": "op-mt-know01", "character_id": ann, "history": "present",
+                       "base_rev": rev().await});
+    ok(g, &format!("/api/chats/{chat}/members/update"), knows).await;
+    let after = id(&g.say("op-mt-say001", "Ann, welcome aboard.").await);
+    let draft = new_topic(g, "op-mt-start1", book).await;
+    let entry = saved(g, "op-mt-save01", draft).await;
+    change(g, "op-mt-always", entry, json!({"mode": "always"})).await;
+    (ann, after, book, one, two, entry)
+}
+
+async fn tells(g: &Gen, chat: i64, who: i64, text: &str) -> bool {
+    let body = json!({"kind": "new", "target": who});
+    let p = ok(g, &format!("/api/chats/{chat}/prompt"), body).await;
+    p["prompt"].as_str().unwrap().contains(text)
+}
+
+#[tokio::test]
+async fn an_update_still_tells_of_what_a_scene_covered_before() {
+    let g = setup(OATH, 1).await;
+    let (ann, after, _, one, two, entry) = late_ann(&g).await;
+    assert!(!tells(&g, g.chat, ann, TEXT).await, "control");
+    for (n, m) in [one, two].into_iter().enumerate() {
+        let more = json!({"content": format!("Now of the ship {n}."),
+                          "ranges": [{"first": after, "last": after}]});
+        change(&g, &format!("op-mt-narrow{n}"), m, more).await;
+    }
+    assert!(!tells(&g, g.chat, ann, TEXT).await, "control 2");
+    let draft = updated(&g, "op-mt-next01", entry).await;
+    let text = format!("{TEXT} And a ship.");
+    save_update(&g, "op-mt-save02", draft, entry, &text).await;
+    assert!(!tells(&g, g.chat, ann, TEXT).await);
+}
+
+#[tokio::test]
+async fn an_entry_still_tells_of_a_scene_deleted_for_good() {
+    let g = setup(OATH, 1).await;
+    let (ann, _, _, one, two, _) = late_ann(&g).await;
+    for m in [one, two] {
+        trash(&g, &format!("op-mt-del{m:03}"), m).await;
+    }
+    assert!(!tells(&g, g.chat, ann, TEXT).await, "control");
+    for m in [one, two] {
+        let body = json!({"op_id": format!("op-mt-purge{m}"), "kind": "memory", "id": m});
+        ok(&g, "/api/trash/purge", body).await;
+    }
+    assert!(!tells(&g, g.chat, ann, TEXT).await);
+}
+
+async fn copied(g: &Gen, op: &str, upto: Option<i64>) -> i64 {
+    let body = json!({"op_id": op, "upto": upto});
+    let path = format!("/api/chats/{}/duplicate", g.chat);
+    ok(g, &path, body).await["chat_id"].as_i64().unwrap()
+}
+
+#[tokio::test]
+async fn a_copy_tells_of_a_scene_that_was_in_the_trash() {
+    let g = setup(OATH, 1).await;
+    let (ann, _, _, one, two, _) = late_ann(&g).await;
+    let copy = copied(&g, "op-mt-copy01", None).await;
+    assert!(!tells(&g, copy, ann, TEXT).await, "control");
+    for m in [one, two] {
+        trash(&g, &format!("op-mt-del{m:03}"), m).await;
+    }
+    assert!(!tells(&g, g.chat, ann, TEXT).await, "control 2");
+    let copy = copied(&g, "op-mt-copy02", None).await;
+    assert!(!tells(&g, copy, ann, TEXT).await);
+}
+
+#[tokio::test]
+async fn a_copy_that_ends_inside_a_scene_tells_of_its_part() {
+    let g = setup(OATH, 1).await;
+    let (ann, after, ..) = late_ann(&g).await;
+    let last = id(&g.say("op-mt-say002", "We sail.").await);
+    let own = new_book(&g, "op-mt-book2", &format!("chat:{}", g.chat)).await;
+    let (_, _, j) = send(&g.h.app, get(&format!("/api/chats/{}", g.chat), None)).await;
+    let first = j["messages"][0]["id"].as_i64().expect("first message");
+    scene(&g, own, "Whole", Some((first, last))).await;
+    let draft = new_topic(&g, "op-mt-start2", own).await;
+    let body = json!({"op_id": "op-mt-save02", "title": "Whole", "content": "WHOLE-SECRET",
+                      "mode": "always"});
+    ok(&g, &save_path(draft), body).await;
+    assert!(!tells(&g, g.chat, ann, "WHOLE-SECRET").await, "control");
+    let copy = copied(&g, "op-mt-copy01", Some(after)).await;
+    assert!(!tells(&g, copy, ann, "WHOLE-SECRET").await);
+}
+
+#[tokio::test]
+async fn the_mark_goes_when_a_scene_is_changed_back() {
+    let g = setup(OATH, 1).await;
+    let (_, book, _, two) = two_scenes(&g).await;
+    let draft = new_topic(&g, "op-mt-start1", book).await;
+    let entry = saved(&g, "op-mt-save01", draft).await;
+    change(&g, "op-mt-edit01", two, json!({"content": "Typo."})).await;
+    change(&g, "op-mt-edit02", two, json!({"content": "Two text."})).await;
+    assert_eq!(ask_update(&g, "op-mt-none01", entry).await, Value::Null);
+    assert_eq!(memory(&g, entry).await["stale"], false);
+}
+
+#[tokio::test]
+async fn the_mark_stays_for_a_scene_on_another_branch() {
+    let g = setup(OATH, 1).await;
+    let (ids, book, _, two) = two_scenes(&g).await;
+    let draft = new_topic(&g, "op-mt-start1", book).await;
+    let entry = saved(&g, "op-mt-save01", draft).await;
+    go_to(&g, "op-mt-go0001", ids[1]).await;
+    change(&g, "op-mt-edit01", two, json!({"content": "Else."})).await;
+    assert_eq!(ask_update(&g, "op-mt-none01", entry).await, Value::Null);
+    assert_eq!(memory(&g, entry).await["stale"], true);
+    go_to(&g, "op-mt-go0002", ids[3]).await;
+    assert_ne!(ask_update(&g, "op-mt-some01", entry).await, Value::Null);
+}
+
+#[tokio::test]
+async fn a_scene_changed_while_off_marks_the_entry_once_it_is_on() {
+    let g = setup(OATH, 1).await;
+    let (_, book, one, two) = two_scenes(&g).await;
+    let draft = new_topic(&g, "op-mt-start1", book).await;
+    let entry = saved(&g, "op-mt-save01", draft).await;
+    change(&g, "op-mt-edit01", two, json!({"enabled": false})).await;
+    change(&g, "op-mt-edit02", two, json!({"content": "Else."})).await;
+    change(&g, "op-mt-edit03", two, json!({"enabled": true})).await;
+    assert_eq!(memory(&g, entry).await["stale"], true);
+    // Out of use, and back in through an arc and the trash.
+    trash(&g, "op-mt-del001", two).await;
+    assert_eq!(memory(&g, entry).await["stale"], false);
+    untrash(&g, "op-mt-back01", two).await;
+    assert_eq!(memory(&g, entry).await["stale"], true);
+    let arc = arc_of(&g, "one", book, &[one, two], "ARC-1").await;
+    assert_eq!(memory(&g, entry).await["stale"], true);
+    change(&g, "op-mt-edit04", arc, json!({"enabled": false})).await;
+    assert_eq!(memory(&g, entry).await["stale"], false);
+    change(&g, "op-mt-edit05", arc, json!({"enabled": true})).await;
+    assert_ne!(ask_update(&g, "op-mt-some01", entry).await, Value::Null);
+    assert_eq!(memory(&g, entry).await["stale"], true);
+}
+
+#[tokio::test]
+async fn an_answer_stopped_after_nothing_is_no_verdict() {
+    let long: Vec<&str> = std::iter::once("Nothing").chain([" came"; 200]).collect();
+    let g = scripted(&[&long], 400).await;
+    let (_, book, ..) = two_scenes(&g).await;
+    let job = id(&ok(&g, &topics(&g), about("op-mt-start1", book)).await);
+    g.wait(job, |j| !j["output"].as_str().unwrap_or("").is_empty())
+        .await;
+    cancel(&g, "op-mt-stop1", job).await;
+    let d = drafts(&g).await.remove(0);
+    assert_eq!(d["topic"]["nothing"], false, "{d}");
+}
+
+#[tokio::test]
+async fn what_an_update_found_nothing_in_is_not_read_again() {
+    let g = scripted(&[OATH, NOTHING, NOTHING], 1).await;
+    let (_, book, ..) = two_scenes(&g).await;
+    let draft = new_topic(&g, "op-mt-start1", book).await;
+    let entry = saved(&g, "op-mt-save01", draft).await;
+    scene(&g, book, "Three", None).await;
+    let draft = updated(&g, "op-mt-next01", entry).await;
+    let path = format!("/api/memory/drafts/{draft}/discard");
+    ok(&g, &path, json!({"op_id": "op-mt-drop01"})).await;
+    assert_eq!(ask_update(&g, "op-mt-next02", entry).await, Value::Null);
 }

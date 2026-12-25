@@ -14,7 +14,7 @@ use super::{Chat, MEMORY, MEMORY_BOOK, MESSAGE, Meta, Records, Scope};
 use crate::books::{name_ok, priority_ok};
 use crate::error::{Result, StoreError};
 use crate::memory::entries::{self, MadeFrom, MemoryKind, Mode, Place, Voice};
-use crate::memory::{Range, Source};
+use crate::memory::{Range, Source, Told, copied_part};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MemoryBook {
@@ -55,6 +55,9 @@ pub struct BookMemoryText {
     pub chat: Option<i64>,
     pub ranges: Vec<Range>,
     pub made_from: Vec<MadeFrom>,
+    /// The messages in the copy that a text about a topic tells of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tells_of: Vec<Told>,
     pub source: Source,
     pub prompt: Option<String>,
 }
@@ -135,7 +138,16 @@ pub(super) fn gather(
                     t.chat = None;
                     t.ranges.clear();
                 }
-                t
+                let mut told = Vec::with_capacity(t.tells_of.len());
+                for Told { chat_id, range } in t.tells_of {
+                    let Some(have) = copied.get(&chat_id) else {
+                        continue;
+                    };
+                    let part = copied_part(conn, range, |id| have.contains(&id).then_some(id))?;
+                    told.extend(part.map(|range| Told { chat_id, range }));
+                }
+                t.tells_of = told;
+                Ok::<_, StoreError>(t)
             };
             memories.push(BookMemory {
                 meta: Meta {
@@ -162,26 +174,30 @@ pub(super) fn gather(
                     chat: m.chat_id,
                     ranges: m.ranges,
                     made_from: m.made_from,
+                    tells_of: m.tells_of,
                     source: m.source,
                     prompt: m.prompt,
-                }),
+                })?,
                 versions: entries::version_rows(conn, m.id)?
                     .into_iter()
-                    .map(|v| BookMemoryVersion {
-                        rev: v.rev,
-                        created_at: v.created_at,
-                        text: text(BookMemoryText {
-                            title: v.title,
-                            content: v.content,
-                            keywords: v.keywords,
-                            chat: v.chat_id,
-                            ranges: v.ranges,
-                            made_from: v.made_from,
-                            source: v.source,
-                            prompt: v.prompt,
-                        }),
+                    .map(|v| {
+                        Ok(BookMemoryVersion {
+                            rev: v.rev,
+                            created_at: v.created_at,
+                            text: text(BookMemoryText {
+                                title: v.title,
+                                content: v.content,
+                                keywords: v.keywords,
+                                chat: v.chat_id,
+                                ranges: v.ranges,
+                                made_from: v.made_from,
+                                tells_of: v.tells_of,
+                                source: v.source,
+                                prompt: v.prompt,
+                            })?,
+                        })
                     })
-                    .collect(),
+                    .collect::<Result<_>>()?,
             });
         }
         out.push(MemoryBook {
@@ -302,9 +318,9 @@ impl Apply<'_> {
         self.conn.execute(
             "INSERT INTO memory_entries (user_id, book_id, chat_id, kind, title, content, keywords,
                 first_message_id, last_message_id, ranges, content_hash, source, prompt, mode,
-                enabled, sort_order, tier, place, depth, role, stale, rev, created_at, updated_at)
+                enabled, sort_order, tier, place, depth, role, stale, rev, created_at, updated_at, extra)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+                ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
             params![
                 self.user_id,
                 book,
@@ -329,7 +345,8 @@ impl Apply<'_> {
                 m.stale,
                 m.meta.rev,
                 m.meta.created_at,
-                m.updated_at
+                m.updated_at,
+                now.extra
             ],
         )?;
         let id = self.note(MEMORY, m.meta.id, &m.meta.uid, m.meta.rev)?;
@@ -338,8 +355,8 @@ impl Apply<'_> {
             self.conn.execute(
                 "INSERT INTO memory_entry_versions (entry_id, rev, chat_id, title, content,
                     keywords, first_message_id, last_message_id, ranges, content_hash, source,
-                    prompt, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                    prompt, created_at, extra)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                 params![
                     id,
                     v.rev,
@@ -353,7 +370,8 @@ impl Apply<'_> {
                     t.hash,
                     v.text.source.as_str(),
                     v.text.prompt,
-                    v.created_at
+                    v.created_at,
+                    t.extra
                 ],
             )?;
         }
@@ -363,23 +381,30 @@ impl Apply<'_> {
     fn checked_text(&self, t: &BookMemoryText) -> Result<Checked> {
         checked(entries::text_ok(&t.title, &t.content))?;
         let keywords = checked(entries::clean_keywords(&t.keywords))?;
-        let (chat, ranges) = self.covers(t)?;
+        let (chat, ranges) = self.covers(t.chat, &t.ranges)?;
+        let mut told = Vec::with_capacity(t.tells_of.len());
+        for t in &t.tells_of {
+            let (chat, ranges) = self.covers(Some(t.chat_id), &[t.range])?;
+            if let Some(chat_id) = chat {
+                told.extend(ranges.iter().map(|&range| Told { chat_id, range }));
+            }
+        }
         Ok(Checked {
             chat,
             ends: entries::range_columns(&ranges)?,
             keywords: crate::memory::to_json(&keywords)?,
             hash: crate::memory::hash(&t.content),
+            extra: entries::extra_column(&told)?,
         })
     }
 
     /// The chat and messages here that a text covers. Nothing when that
     /// chat is in the trash here, since its messages were not looked up.
-    fn covers(&self, t: &BookMemoryText) -> Result<(Option<i64>, Vec<Range>)> {
-        let Some(chat) = self.local_opt(super::CHAT, t.chat)? else {
+    fn covers(&self, chat: Option<i64>, ranges: &[Range]) -> Result<(Option<i64>, Vec<Range>)> {
+        let Some(chat) = self.local_opt(super::CHAT, chat)? else {
             return Ok((None, Vec::new()));
         };
-        let ranges: Option<Vec<Range>> = t
-            .ranges
+        let ranges: Option<Vec<Range>> = ranges
             .iter()
             .map(|r| {
                 Some(Range {
@@ -405,6 +430,7 @@ struct Checked {
     ends: (Option<i64>, Option<i64>, Option<String>),
     keywords: String,
     hash: String,
+    extra: Option<String>,
 }
 
 /// A value the user could not have saved was made up.

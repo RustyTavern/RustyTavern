@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use rusqlite::{Connection, params};
 
 use super::entries::{COLUMNS, Memory, MemoryKind, row};
-use super::{Range, topic, up};
+use super::{Range, up};
 use crate::error::Result;
 
 /// A memory that applies to a prompt.
@@ -90,8 +90,8 @@ pub fn books_for_prompt(
         .query_map(params![user_id, chat_id, speaker], |r| {
             Ok(ForPrompt {
                 memory: row(r)?,
-                book: r.get(25)?,
-                book_priority: r.get(26)?,
+                book: r.get(26)?,
+                book_priority: r.get(27)?,
                 covered: Vec::new(),
                 tells_of: Vec::new(),
                 instead: Vec::new(),
@@ -108,7 +108,8 @@ pub fn books_for_prompt(
     };
     let branch = Branch { chat_id, path };
     for f in found.iter_mut().filter(|f| f.memory.enabled && is_topic(f)) {
-        f.tells_of = branch.within(&topic::tells_of(conn, &f.memory, chat_id)?);
+        let told = f.memory.tells_of.iter().filter(|t| t.chat_id == chat_id);
+        f.tells_of = branch.within(&told.map(|t| t.range).collect::<Vec<_>>());
     }
     let (on, off): (Vec<_>, Vec<_>) = found.into_iter().partition(|f| f.memory.enabled);
     let mut off = off.into_iter().map(|f| (f.memory.id, f)).collect();

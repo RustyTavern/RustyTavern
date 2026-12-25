@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use super::{COLUMNS, GenKind, GenView, OWNER_MEMORY, get, mark_used, row};
 use crate::conversation as conv;
 use crate::error::{Result, StoreError};
-use crate::memory::Range;
 use crate::memory::entries::MadeFrom;
+use crate::memory::{Range, Told};
 
 /// What a memory job read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +49,9 @@ pub struct Topic {
     pub skipped: Vec<MadeFrom>,
     /// The memories the model read, in order.
     pub sources: Vec<MadeFrom>,
+    /// The messages that the text to write tells of.
+    #[serde(default)]
+    pub tells_of: Vec<Told>,
     /// How many more had no room.
     pub left: usize,
 }

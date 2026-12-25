@@ -226,7 +226,11 @@ pub fn delete(conn: &Connection, user_id: i64, kind: Kind, id: i64, base_rev: i6
     if kind == Kind::Memory {
         crate::memory::combine::before_delete(conn, user_id, id)?;
     }
-    set_deleted(conn, user_id, kind, id, Some(now_secs()))
+    let rev = set_deleted(conn, user_id, kind, id, Some(now_secs()))?;
+    if kind == Kind::Memory {
+        crate::memory::topic::recheck(conn, user_id, id)?;
+    }
+    Ok(rev)
 }
 
 /// Takes a record out of the trash. Returns the new revision; for a
@@ -251,7 +255,11 @@ pub fn restore(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<i
         let revs = crate::lore_entries::restore(conn, user_id, &[id])?;
         return Ok(revs.first().map_or(rev, |r| r.1));
     }
-    set_deleted(conn, user_id, kind, id, None)
+    let rev = set_deleted(conn, user_id, kind, id, None)?;
+    if kind == Kind::Memory {
+        crate::memory::topic::recheck(conn, user_id, id)?;
+    }
+    Ok(rev)
 }
 
 /// Everything in one user's trash, most recently deleted first.

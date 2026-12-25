@@ -225,6 +225,7 @@ pub fn queue_topic(
         about: About::Topic(Topic {
             topic: title,
             keywords,
+            tells_of: topic::tells_of(entry.as_ref().map_or(&[], |m| &m.tells_of), &found[..count]),
             entry_id: entry.map(|m| m.id),
             known,
             skipped,

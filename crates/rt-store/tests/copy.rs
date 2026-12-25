@@ -1080,9 +1080,15 @@ async fn a_topic_stays_one_and_knows_what_it_read() {
         .w(move |c, u| {
             let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
             let scene = memory(c, u, book, "The ferry left.", &[]);
+            let last = say(c, u, chat, "Off it goes.", None);
+            let told = |first, last| memory::Told {
+                chat_id: chat,
+                range: Range { first, last },
+            };
             let new = NewMemory {
                 title: "The ferry".into(),
                 content: "It left.".into(),
+                tells_of: vec![told(last, last)],
                 ..NewMemory::default()
             };
             let read = vec![MadeFrom {
@@ -1104,6 +1110,19 @@ async fn a_topic_stays_one_and_knows_what_it_read() {
         let m = memories::memory(c, u, topic)?;
         assert_eq!(m.kind, memories::MemoryKind::Topic);
         assert_eq!(m.made_from[0].id, scene);
+        let text = |id: i64| -> rt_store::Result<String> {
+            Ok(c.query_row(
+                "SELECT content FROM message_parts WHERE message_id = ?1",
+                [id],
+                |r| r.get(0),
+            )?)
+        };
+        let told = m.tells_of[0];
+        assert_eq!(
+            (m.tells_of.len(), text(told.range.last)?),
+            (1, "Off it goes.".into())
+        );
+        assert_eq!(memories::versions(c, u, topic)?[0].tells_of, m.tells_of);
         let new = memory::topic::unread(c, u, chat, m.book_id, &m.made_from)?;
         assert!(new.iter().all(|m| m.id != scene), "read before the copy");
         Ok(())

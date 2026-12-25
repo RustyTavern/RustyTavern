@@ -287,7 +287,7 @@ pub fn create(
     Ok(made)
 }
 
-fn still_there(conn: &Connection, user_id: i64, chat_id: i64, at: i64) -> Result<bool> {
+pub(super) fn still_there(conn: &Connection, user_id: i64, chat_id: i64, at: i64) -> Result<bool> {
     Ok(conn
         .prepare_cached(
             "SELECT EXISTS (SELECT 1 FROM chats

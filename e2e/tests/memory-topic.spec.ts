@@ -43,7 +43,7 @@ async function open(page: Page) {
   const chat = (await env.api.post<any>('/api/chats', { character_id: character })).chat_id as number;
   await env.api.post(`/api/chats/${chat}/messages`, { text: 'We stand at the gate.' });
   const book = (await env.api.post<any>('/api/memory/books', { name: 'Scenes', scope: `chat:${chat}` })).id as number;
-  const add = (title: string) => env.api.post<any>(`/api/memory/books/${book}/memories`, { title, content: `${title} happened.` });
+  const add = (title: string, ranges: { first: number; last: number }[] = []) => env.api.post<any>(`/api/memory/books/${book}/memories`, { title, content: `${title} happened.`, ranges });
   await add('The gate');
   await page.goto('about:blank');
   await page.goto(`${env.server.url}/#/chat/${chat}`);
@@ -144,4 +144,30 @@ test('an entry changed while its update waits is asked about first', async ({ pa
   await draft(page).getByRole('button', { name: 'Save anyway' }).click();
   await expect(draft(page)).toHaveCount(0);
   expect((await env.api.get<any>(`/api/memory/entries/${entry.id}`)).content).toBe(SECOND);
+});
+
+test('an update that finds nothing is not read again, and a change on another branch is named', async ({ page }) => {
+  const { chat, add } = await open(page);
+  const start = (await env.api.get<any>(`/api/chats/${chat}`)).head_message_id;
+  await env.api.post(`/api/chats/${chat}/messages`, { text: 'It rains.' });
+  const end = (await env.api.get<any>(`/api/chats/${chat}`)).head_message_id;
+  const rain = await add('The rain', [{ first: end, last: end }]);
+  await make(page);
+
+  await add('The meal');
+  model.setReply('NOTHING');
+  await update(page).click();
+  await expect(draft(page)).toContainText('says nothing about "The oath"');
+  await draft(page).getByRole('button', { name: 'Dismiss' }).click();
+  await expect(draft(page)).toHaveCount(0);
+  const sent = model.requests.length;
+  await update(page).click();
+  await expect(page.locator('.toast', { hasText: 'every scene memory in use here was read already' })).toBeVisible();
+
+  await env.api.post(`/api/chats/${chat}/head`, { message_id: start, exact: true });
+  await env.api.post(`/api/memory/entries/${rain.id}/update`, { base_rev: rain.rev, content: 'It stopped.' });
+  await expect(row(page)).toContainText('Out of date');
+  await update(page).click();
+  await expect(page.locator('.toast', { hasText: 'What changed is on another branch of this chat' })).toBeVisible();
+  expect(model.requests.length).toBe(sent);
 });

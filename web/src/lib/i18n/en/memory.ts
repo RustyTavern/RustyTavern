@@ -79,6 +79,7 @@ export const memory = {
     updateNamed: 'Update {name}',
     updateHint: 'Have the model add what the scene memories made or changed since say about it. You check the new text before it is saved.',
     current: 'Nothing new for "{name}": every scene memory in use here was read already.',
+    elsewhere: 'Nothing new for "{name}" on this branch. What changed is on another branch of this chat: switch to it, then update.',
     draftNew: 'New topic: {name}',
     draftUpdate: 'Update of {name}',
     read: { one: '{count} memory read', other: '{count} memories read' },

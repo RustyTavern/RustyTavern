@@ -101,19 +101,24 @@ pub struct TopicDraft {
     pub nothing: bool,
 }
 
-/// The text of an answer about a topic; none when it found nothing.
-fn topic_text(g: &GenView) -> Option<String> {
-    topic_memory::read(&g.output).map(str::to_string)
+/// The text of an answer about a topic; none when it found nothing. An
+/// answer that was not written to its end can only begin with that word.
+fn topic_text(g: &GenView, s: &MemoryJob) -> Option<String> {
+    if g.status == "done" && !s.cut {
+        topic_memory::read(&g.output).map(str::to_string)
+    } else {
+        Some(g.output.trim().to_string())
+    }
 }
 
 fn view(generation: GenView, s: MemoryJob) -> MemoryDraft {
-    if let About::Topic(t) = s.about {
+    if let About::Topic(t) = &s.about {
         let ended = !generation.is_active();
-        let text = topic_text(&generation);
+        let text = topic_text(&generation, &s);
         return MemoryDraft {
             range: None,
             messages: 0,
-            sources: t.sources,
+            sources: t.sources.clone(),
             topic: Some(TopicDraft {
                 name: t.topic.clone(),
                 entry_id: t.entry_id,
@@ -121,9 +126,9 @@ fn view(generation: GenView, s: MemoryJob) -> MemoryDraft {
                 nothing: ended && text.is_none(),
             }),
             book_id: s.book_id,
-            title: t.topic,
+            title: t.topic.clone(),
             content: text.filter(|_| ended).unwrap_or_default(),
-            keywords: t.keywords,
+            keywords: t.keywords.clone(),
             cut: s.cut,
             generation,
         };
@@ -379,7 +384,7 @@ pub async fn continue_topic(
     let target = format!("generation/{id}/continue");
     queue_op(&state, uid, &headers, b.op_id, target, move |tx| {
         let (old, s) = gens::open_memory_job(tx, uid, id)?;
-        let found_nothing = topic_text(&old).is_none();
+        let found_nothing = topic_text(&old, &s).is_none();
         let t = match &s.about {
             About::Topic(t) if found_nothing && t.left > 0 => t,
             _ => {
@@ -533,7 +538,7 @@ pub async fn save(
         let chat_id = g.chat()?;
         // Text the user changed is theirs, as when a stored memory is edited.
         let written = match &s.about {
-            About::Topic(_) => topic_text(&g).ok_or_else(|| {
+            About::Topic(_) => topic_text(&g, &s).ok_or_else(|| {
                 StoreError::Invalid(
                     "the memories hold nothing about this topic, so there is nothing to save; discard this draft"
                         .into(),
@@ -563,7 +568,9 @@ pub async fn save(
             (About::Scene { range, .. }, _) => range,
             (About::Topic(t), book) => {
                 let read = topic::together(&topic::together(&t.known, &t.skipped), &t.sources);
+                let tells_of = topic::still_there(tx, uid, &t.tells_of, g.created_at)?;
                 let Some(entry) = t.entry_id else {
+                    let new = NewMemory { tells_of, ..new };
                     let memory = topic::create(tx, uid, book.unwrap_or_default(), read, new)?;
                     return saved(tx, uid, id, memory);
                 };
@@ -588,6 +595,7 @@ pub async fn save(
                 let update = topic::Update {
                     content: new.content,
                     made_from: read,
+                    tells_of,
                     source: new.source,
                     connection_id: new.connection_id,
                     prompt: new.prompt,
@@ -771,7 +779,8 @@ pub async fn rewrite(
     .await
 }
 
-/// Drops a draft or a failed job. Answers with the job.
+/// Drops a draft or a failed job. The memories that an update of a topic
+/// read and found nothing in are not read again. Answers with the job.
 #[utoipa::path(
     post,
     path = "/api/memory/drafts/{id}/discard",
@@ -794,7 +803,14 @@ pub async fn discard(
     let uid = user.id;
     let target = format!("generation/{id}");
     op(&state, uid, &headers, b.op_id, target, move |tx| {
-        gens::open_memory_job(tx, uid, id)?;
+        let (g, s) = gens::open_memory_job(tx, uid, id)?;
+        let nothing = topic_text(&g, &s).is_none();
+        if let About::Topic(t) = &s.about
+            && let Some(entry) = t.entry_id.filter(|_| nothing)
+        {
+            let read = topic::together(&t.skipped, &t.sources);
+            topic::found_nothing(tx, uid, entry, &t.topic, &read)?;
+        }
         let g = gens::settle_memory_job(tx, uid, id)?;
         let rev = g.rev;
         Ok((g, Some(rev)))
