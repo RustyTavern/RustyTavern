@@ -8,6 +8,7 @@ import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { choose } from '../lib/select.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -34,8 +35,7 @@ test.afterAll(async () => {
 
 async function openConnections(page: Page) {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
-  await page.getByRole('button', { name: 'Connections…' }).click();
+  await openSettings(page, 'Connections');
   await expect(page.getByRole('heading', { name: 'Connections', level: 1 })).toBeVisible();
 }
 

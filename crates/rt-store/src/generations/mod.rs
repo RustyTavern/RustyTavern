@@ -24,10 +24,10 @@ use crate::conversation as conv;
 use crate::error::{Result, StoreError};
 use crate::sync;
 
-pub(crate) use history::turns;
-pub use history::{HistoryTurn, history, history_end};
+pub(crate) use history::written_head;
+pub use history::{HistoryTurn, history, history_end, turns};
 pub use memory::{
-    About, Facts, MemoryJob, ReadItem, ReadMessage, Topic, cut_memory_job, has_text,
+    About, Facts, MemoryJob, ReadItem, ReadMessage, Topic, cut_job, has_text,
     memory_job_to_replace, memory_jobs, open_memory_job, save_facts, settle_memory_job,
 };
 pub use queue::{Enqueue, enqueue, recover, reorder, requeue, start};
@@ -49,6 +49,7 @@ pub use summary::{
     failed_summary_job, last_auto_target, recently_changed_chats, set_summary_range, summary_job,
 };
 
+pub(crate) use text::newest_of;
 pub use text::{UNUSED_KEEP_SECS, USED_KEEP_SECS, active_of, mark_used, prune, prune_at, unused};
 
 /// Priority of a text job someone is waiting for: just behind replies.
@@ -62,6 +63,8 @@ pub const OWNER_SUMMARY: &str = "core:summary";
 pub const OWNER_REVIEW: &str = "core:card-review";
 /// Owner of the jobs that write a memory of a scene or combine several.
 pub const OWNER_MEMORY: &str = "core:memory";
+/// Owner of the jobs that bring trackers up to date.
+pub const OWNER_TRACKER: &str = "core:tracker";
 
 /// SQL for a job that has not ended.
 pub(crate) const ACTIVE: &str = "status IN ('queued', 'running', 'waiting')";

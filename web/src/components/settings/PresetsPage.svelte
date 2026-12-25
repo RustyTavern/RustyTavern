@@ -424,17 +424,18 @@
 {/snippet}
 
 <div class="presets">
-  <h1>{t('settings.presets.title')}</h1>
+  <h1>{t('settings.index.page.presets')}</h1>
   <p class="muted">{t('settings.presets.intro')}</p>
 
-  <section class="row">
+  <!-- The parts a preset does not have are found here, where another one is picked. -->
+  <section class="row" data-setting={['presets.edit', !(isChat || isOwn) && 'presets.prompts', !isOwn && 'presets.tools'].filter(Boolean).join(' ')}>
     <PresetPicker presets={presets} value={selected} label={t('settings.presets.pick')} onpick={(id) => load(id)} />
     {#if app.stEnabled}
       <label class="kind">
         <span class="small">{t('settings.presets.kindLabel')}</span>
         <Select value={importKind} options={[{ value: '', label: t('settings.presets.detect') }, ...KINDS.map((k) => ({ value: k, label: kindLabel(k) }))]} onchange={(v) => (importKind = v)} />
       </label>
-      <button type="button" onclick={() => fileInput?.click()}>{t('settings.presets.importFile')}</button>
+      <button type="button" data-setting="presets.import" onclick={() => fileInput?.click()}>{t('settings.presets.importFile')}</button>
       <input bind:this={fileInput} class="hidden" type="file" accept=".json,application/json" data-testid="preset-file" onchange={(e) => importFile(e.currentTarget.files?.[0])} />
     {/if}
   </section>
@@ -449,7 +450,7 @@
           <datalist id="preset-sections">{#each sections as s (s)}<option value={s}></option>{/each}</datalist>
         </label>
         {#if detail.kind === 'generation' || detail.kind === 'text_completion'}
-          <button type="button" onclick={(e) => app.openSettingsPage({ kind: 'generation' }, e)}>{t('settings.presets.editValues')}</button>
+          <button type="button" onclick={(e) => app.openSettingsPage('replies', e)}>{t('settings.presets.editValues')}</button>
         {/if}
         {#if detail.kind !== 'generation' && app.stEnabled}<a class="button" href={`/api/presets/${detail.id}/export`} download>{t('settings.presets.export')}</a>{/if}
         {#if isOwn}<a class="button" href={`/api/presets/${detail.id}/export`} download>{t('settings.presets.exportOwn')}</a>{/if}
@@ -467,7 +468,7 @@
     {/if}
 
     {#if isChat || isOwn}
-      <section>
+      <section data-setting={isOwn ? 'presets.prompts presets.tools' : 'presets.prompts'}>
         <h3>{isOwn ? t('settings.presets.tools.title') : t('settings.presets.prompts.title')}</h3>
         {#if isOwn}<p class="muted small">{t('settings.presets.tools.help')}</p>{/if}
         {#if rows.length || !isOwn}<p class="muted small">{t('settings.presets.prompts.help')}</p>{/if}

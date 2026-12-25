@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 
 use super::summary::summary_job;
 use super::{
-    GenKind, GenView, Revise, active_in_chat, active_text, emit, get, load, message_changed,
-    set_message_status,
+    GenKind, GenView, OWNER_TRACKER, Revise, active_in_chat, active_text, emit, get, load,
+    message_changed, set_message_status,
 };
 use crate::chats::{AuthorKind, Part, PartKind};
 use crate::conversation::{self as conv, Insert};
@@ -310,7 +310,8 @@ pub fn requeue(conn: &Connection, id: i64) -> Result<bool> {
     let n = conn.execute(
         "UPDATE generations SET status = 'queued', output = '', error = NULL,
             started_at = NULL, prompt_tokens = NULL, summary_to = NULL,
-            summary_left = NULL, summary_rev = NULL, rev = rev + 1
+            summary_left = NULL, summary_rev = NULL, rev = rev + 1,
+            detail = json_remove(detail, '$.cut')
          WHERE id = ?1 AND status = 'running' AND kind IN ('summary', 'text')",
         params![id],
     )?;
@@ -339,7 +340,8 @@ pub fn recover(conn: &Connection) -> Result<Vec<i64>> {
         let g = load(conn, id)?;
         // A catch-up chunk starts over; the chunks before it are kept, so
         // the run resumes where it stopped and repeats none of them.
-        if g.catch_up.is_some() && requeue(conn, id)? {
+        // An update of trackers leaves nothing half done either.
+        if (g.catch_up.is_some() || g.owner == OWNER_TRACKER) && requeue(conn, id)? {
             users.push(g.user_id);
             continue;
         }

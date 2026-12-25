@@ -59,6 +59,7 @@ pub fn has_new(conn: &Connection, user_id: i64, records: &Records) -> Result<boo
         uids.insert(&b.meta.uid);
         uids.extend(b.memories.iter().map(|m| m.meta.uid.as_str()));
     }
+    uids.extend(records.trackers.iter().map(|t| t.meta.uid.as_str()));
     let known: i64 = conn.query_row(
         "SELECT count(*) FROM copied_records
          WHERE user_id = ?1 AND uid IN (SELECT value FROM json_each(?2))",
@@ -207,8 +208,16 @@ impl Apply<'_> {
         for a in &r.attachments {
             self.attachment(a)?;
         }
+        self.trackers(r)?;
         for c in &r.chats {
             self.chat(c)?;
+            // Not into a chat in the trash, which is left as it is.
+            if let Some(id) = self
+                .known(CHAT, Some(c.meta.id))
+                .filter(|_| self.has_messages(c))
+            {
+                self.chat_trackers(id, c, &r.trackers)?;
+            }
         }
         self.memory_books(r)?;
         for s in &r.settings {
@@ -218,6 +227,14 @@ impl Apply<'_> {
             self.link(l)?;
         }
         self.defaults(&r.defaults)
+    }
+
+    /// Whether the messages of a chat were read; not those of one that is
+    /// in the trash here.
+    fn has_messages(&self, c: &Chat) -> bool {
+        c.messages
+            .iter()
+            .all(|m| self.ids.contains_key(&(MESSAGE, m.id)))
     }
 
     /// The id here of a record the copy must hold.

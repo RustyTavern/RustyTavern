@@ -127,7 +127,7 @@
   const failure = $derived(status?.error ? new ApiError(0, status.error).message : '');
 </script>
 
-<section class="panel">
+<section class="panel" data-setting="copy.receive">
   <h2>{t('copy.receive.title')}</h2>
   <p class="muted">{t('copy.receive.about')}</p>
 

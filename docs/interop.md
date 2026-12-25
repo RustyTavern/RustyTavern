@@ -4,7 +4,7 @@ RustyTavern reads and writes SillyTavern's data formats; it does not run SillyTa
 
 ## Turning SillyTavern support off
 
-SillyTavern support is a bundled module, on by default. Settings, SillyTavern, "SillyTavern support" turns it off for your account. While it is off:
+SillyTavern support is a bundled module, on by default. Settings, Files and SillyTavern, "SillyTavern support" turns it off for your account. While it is off:
 
 - Every SillyTavern control is hidden: preset, World Info, Quick Reply, regex and theme imports, "Export for SillyTavern" on chats, presets and lorebooks, and the JSONL destination.
 - The server answers its routes with `module_off` (HTTP 403), which says where to turn it back on, and `rustytavern import-st` refuses that account.
@@ -43,7 +43,7 @@ The [MemoryBooks](https://github.com/aikohanasaki/SillyTavern-MemoryBooks) exten
 - **Which messages.** The range is linked when one chat fits: the chat the entry names, among those that use the book, or the only one that uses it. An arc names no messages itself, so it covers those of its scenes, also scenes from an earlier import. If the chat or the range is not clear, or one of the scenes is missing, the memory keeps its text, covers nothing and hides nothing, and the report counts it.
 - **Places.** Before the card, after the card and at a depth carry over. Any other place becomes after the card, and the report counts it.
 - **Vectorized** entries go by their keywords.
-- **What a memory has no field for**, such as secondary keywords, probability and recursion switches, is stored with it and not used.
+- **What a memory has no field for**, such as secondary keywords, probability and recursion switches, is stored with it and not used. Copies of the memory keep it too.
 - **The entries leave the lorebook** in the same write and can be put back from the trash.
 - **Importing again** adds the entries that are new. A memory you changed or deleted stays as it is, also when its entry changed in SillyTavern. A lorebook you changed is not turned over by an import; use the button on its page.
 - **Settings.** With the extension set to hide no messages, "memories hide the messages they cover" is turned off here, unless you set it yourself. The report names the other settings, never their values.
@@ -92,28 +92,29 @@ What a theme is and how to import one is in [themes.md](themes.md).
   - A reply fails with a message when the entries leave no room for the newest message.
   - Macros run in the order of the list, then in the entries set to a depth. A variable set in an entry at a depth is not there yet for the listed ones.
   - Not used: `wi_format`, `new_chat_prompt` and the other utility prompts, and macros RustyTavern does not know (such as `{{trim}}`), which stay in the text.
-- The numbers of an active preset are used too, as the preset's own settings: they win over your defaults and the connection, and the character, group, chat and tab win over them. A value set for the preset on the Generation page wins over the file's, and the export keeps the file's.
+- The numbers of an active preset are used too, as the preset's own settings: they win over your defaults and the connection, and the character, group, chat and tab win over them. A value set for the preset in Reply settings wins over the file's, and the export keeps the file's.
   - Chat completion: `temperature`, `top_p`, `top_k`, `min_p`, `top_a`, `repetition_penalty`, `presence_penalty`, `frequency_penalty`, `seed`, `openai_max_context` and `openai_max_tokens`.
   - Text completion: the sampler values, `genamt` and `max_length`.
   - A value that means "off" (such as `top_k` 0 or `seed` -1) turns off a value set wider. OpenAI-compatible servers are sent it, because they can have defaults of their own. It is left out for Claude, Mistral, DeepSeek, xAI, Groq and Gemini (except `top_p` 1 on Gemini), where a value left out is off and some refuse the number. A `seed` below 0 means a random one and is left out for all of them.
   - Claude 4.7 and later refuse `temperature`, `top_p` and `top_k`, so they are not sent there. A model name RustyTavern does not recognize on a Claude connection gets none of them either. Claude 4.6 and earlier get a temperature of at most 1, and `top_p` only without a temperature.
-  - OpenAI's own API gets `temperature`, `top_p` and the penalties only for GPT-3.5 and GPT-4 models. GPT-5.2 and GPT-5.4 get `temperature` and `top_p`, because they do not think unless asked. The other models refuse all of these while they think, so they, and names RustyTavern does not recognize, get only the `seed`. The model is not checked on any other address, such as Azure OpenAI: if a reply fails there because of a number, empty it on the Presets page or the Generation page.
+  - OpenAI's own API gets `temperature`, `top_p` and the penalties only for GPT-3.5 and GPT-4 models. GPT-5.2 and GPT-5.4 get `temperature` and `top_p`, because they do not think unless asked. The other models refuse all of these while they think, so they, and names RustyTavern does not recognize, get only the `seed`. The model is not checked on any other address, such as Azure OpenAI: if a reply fails there because of a number, empty it on the Presets page or in Reply settings.
   - To keep a number from being sent, empty it on the Presets page. The export then leaves it out.
   - The context size is held to what the backend reports, and the reply length to half the context.
 - The editor shows a preset's plain fields (text, numbers, switches). Nested fields other than the prompt list are kept and exported but not shown.
 
-- RustyTavern's own presets (Settings, Generation and presets) export to a file with their settings and tool entries, and import from it, also with SillyTavern support off. The file has a `rustytavern_preset` field. Settings that name things on one server, such as lorebooks, are left out. Tool entries are entries of the `prompts` list without text, so another program that reads the list has nothing to send for them.
+- RustyTavern's own presets (Settings, Reply settings) export to a file with their settings and tool entries, and import from it, also with SillyTavern support off. The file has a `rustytavern_preset` field. Settings that name things on one server, such as lorebooks, are left out. Tool entries are entries of the `prompts` list without text, so another program that reads the list has nothing to send for them.
 
 ## Chat files (.jsonl)
 
-- "Also save my chats as SillyTavern .jsonl files" (Settings) writes a copy of each chat for tools that read SillyTavern chat files. The database stays the source of truth: files you edit in that folder are not read back.
+- "Also save my chats as SillyTavern .jsonl files" (Settings, Files and SillyTavern) writes a copy of each chat for tools that read SillyTavern chat files. The database stays the source of truth: files you edit in that folder are not read back.
 - Files RustyTavern did not write are never overwritten. A chat whose file name is taken gets another name.
 - "Export for SillyTavern (.jsonl)" in a chat's menu exports the branch you are on, with every swipe.
 - A message's earlier versions from edits stay in RustyTavern. Both exports and the JSONL destination write what each message says now.
 - Tool calls: the SillyTavern export and the JSONL destination write them to `extra.rustytavern_tools` of the message and of each swipe, and an import reads them back. SillyTavern ignores that field. Its own `tool_invocations` is not used, because SillyTavern leaves the text of a message that has it out of the prompt.
+- Trackers: both exports and the JSONL destination write the state after each swipe to `extra.rustytavern_trackers`, by the names of the tracker and its fields (in RustyTavern's own JSON as `trackers` of the message), and what the trackers are to `chat_metadata.rustytavern_trackers`. An import of a .jsonl file reads them back, uses a tracker you have with the same name and fields or makes one, and leaves it off in the chat. SillyTavern ignores both. What the WTracker extension stored is not turned into trackers.
 - Images attached to messages stay out of SillyTavern exports and the JSONL destination: the message text is written without them. RustyTavern's own chat JSON keeps them as `image` parts holding the image's content hash.
 - The Summarize extension's text (`extra.memory` on a message) becomes the chat's summary, covering through the newest message that carries one. Earlier texts are kept as versions. It applies only on a branch through that message. Importing again gives a chat that has no summary row one, and never replaces a summary that was written, edited or cleared in RustyTavern. The original `extra` stays on the message, so export carries it unchanged.
 
 ## The SillyTavern folder
 
-`rustytavern import-st` only reads. It never writes to the SillyTavern folder; only the .jsonl copy above and the PNG folder mirror (Settings, "Card files") can, each only into the folder you set, and neither changes a file it did not write.
+`rustytavern import-st` only reads. It never writes to the SillyTavern folder; only the .jsonl copy above and the PNG folder mirror (Settings, Files and SillyTavern, "Card files") can, each only into the folder you set, and neither changes a file it did not write.

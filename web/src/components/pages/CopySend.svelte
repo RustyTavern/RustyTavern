@@ -103,7 +103,7 @@
   }
 </script>
 
-<section class="panel">
+<section class="panel" data-setting="copy.send">
   <h2>{t('copy.send.title')}</h2>
   <h3>{t('copy.send.characters')}</h3>
   <CharacterPicker multiple selected={characters} onpick={(c) => (characters = toggle(characters, c.id))} />
@@ -135,7 +135,7 @@
     <div class="offer">
       {#if localOnly}
         <p>{t('copy.send.localOnly')}</p>
-        <div class="row"><button onclick={(e) => app.openSettingsPage({ kind: 'devices' } as TabTarget, e)}>{t('copy.send.openDevices')}</button></div>
+        <div class="row"><button onclick={(e) => app.openSettingsPage('account', e)}>{t('copy.send.openDevices')}</button></div>
       {/if}
       <label class="addr">{t('copy.send.address')} <input type="url" bind:value={origin} /></label>
       {#if offer.reach.addresses.length > 1}

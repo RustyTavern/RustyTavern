@@ -102,12 +102,12 @@
 </script>
 
 <div class="dev">
-  <h1>{t('settings.devices.title')}</h1>
+  <h2 data-setting="devices">{t('settings.devices.title')}</h2>
   <p class="muted">{t('settings.devices.intro')}</p>
 
   {#if localOnly}
     <section class="panel" role="note">
-      <h2>{t('settings.devices.localOnly.title')}</h2>
+      <h3>{t('settings.devices.localOnly.title')}</h3>
       <p>{t('settings.devices.localOnly.about')}</p>
       <ol>
         <li>{password[0]}<code>rustytavern user passwd {app.me?.handle ?? 'default'}</code>{password[1]}</li>
@@ -169,7 +169,7 @@
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 
-  <h2>{t('settings.devices.listTitle')}</h2>
+  <h3 data-setting="devices.list">{t('settings.devices.listTitle')}</h3>
   <ul>
     {#each devices as d (d.id)}
       <li>
@@ -187,9 +187,9 @@
 </div>
 
 <style>
-  .dev { padding: 16px; max-width: 640px; display: grid; gap: 12px; padding-bottom: calc(16px + var(--kb)); }
-  h1 { margin: 0; font-size: var(--text-4xl); }
+  .dev { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
   h2 { margin: 0; font-size: var(--text-base); }
+  h3 { margin: 0; font-size: var(--text-md); }
   p { margin: 0; }
   ol { margin: 0; padding-left: 1.3em; display: grid; gap: 4px; }
   .panel { display: grid; gap: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; }

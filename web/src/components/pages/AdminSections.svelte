@@ -229,12 +229,11 @@
 </script>
 
 <div class="admin">
-  <h1>{t('admin.title')}</h1>
   {#if error}
     <p class="error">{error} <button onclick={loadAll}>{t('common.action.retry')}</button></p>
   {/if}
 
-  <section>
+  <section data-setting="accounts">
     <h2>{t('admin.accounts.title')}</h2>
     {#if users}
       <ul class="users">
@@ -270,7 +269,7 @@
           </li>
         {/each}
       </ul>
-      <form class="add" data-credential onsubmit={(e) => (e.preventDefault(), void addUser())}>
+      <form class="add" data-setting="accounts.add" data-credential onsubmit={(e) => (e.preventDefault(), void addUser())}>
         <h3>{t('admin.accounts.addTitle')}</h3>
         <div class="row">
           <input bind:value={newHandle} placeholder={t('admin.accounts.namePlaceholder')} aria-label={t('admin.accounts.nameLabel')} autocomplete="off" spellcheck="false" />
@@ -285,7 +284,7 @@
     {/if}
   </section>
 
-  <section>
+  <section data-setting="jobs">
     <h2>{t('admin.jobs.title')}</h2>
     {#if jobs}
       <p class="small">{jobs.generating ? t('admin.jobs.generating') : t('admin.jobs.idle')}</p>
@@ -298,7 +297,7 @@
     {/if}
   </section>
 
-  <section>
+  <section data-setting="storage">
     <h2>{t('admin.storage.title')}</h2>
     {#if storage}
       <p class="small">{folderText[0]}<code>{storage.folder}</code>{folderText[1]}</p>
@@ -318,7 +317,7 @@
 
   <section>
     <h2>{t('admin.backups.title')}</h2>
-    <div class="row">
+    <div class="row" data-setting="backups">
       <button onclick={backupNow} disabled={busy}>{busy ? t('admin.backups.working') : t('admin.backups.now')}</button>
       <span class="muted small">{t('admin.backups.about')}</span>
     </div>
@@ -331,7 +330,7 @@
       <fieldset class="keep">
         <legend>{t('admin.backups.keepTitle')}</legend>
         {#each RETENTION as r (r.key)}
-          <label class="small">
+          <label class="small" data-setting={r.key}>
             <span>{t(r.label)}</span>
             <input
               type="number"
@@ -371,8 +370,7 @@
 </div>
 
 <style>
-  .admin { padding: 16px; max-width: 760px; display: grid; gap: 22px; padding-bottom: calc(16px + var(--kb, 0px)); }
-  h1 { margin: 0; font-size: var(--text-4xl); }
+  .admin { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
   h2 { margin: 0 0 6px; font-size: var(--text-base); }
   h3 { margin: 0; font-size: var(--text-md); }
   p { margin: 0; }

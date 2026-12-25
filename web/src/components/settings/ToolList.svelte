@@ -31,7 +31,7 @@
 <ul>
   {#each tools as tool (tool.name)}
     {const name = $derived(toolName(tool.name, tool.label))}
-    <li>
+    <li data-setting={`tool.${tool.name}`}>
       <div class="text">
         <b>{name}</b>
         <span class="muted about">{toolAbout(tool.name, tool.description)}</span>

@@ -1,6 +1,6 @@
 # Copying characters and chats to another server
 
-Settings, "Copy characters and chats…" takes chosen characters and chats to another RustyTavern server (OPS-14), such as the one on a phone, without the rest of the data folder.
+Settings, Copy to another server takes chosen characters and chats to another RustyTavern server (OPS-14), such as the one on a phone, without the rest of the data folder.
 
 ## How to use it
 
@@ -16,7 +16,8 @@ A link looks like `http://192.168.1.20:8800/#/copy/ABCD-EFGH-JKMN`. It works for
 - The characters with every card version, image, tag, source link, collection and private note, and the other characters in the chats, also ones in the trash.
 - The chats with all branches, alternate replies, edit history, attached images, the summary, members, folder and collections.
 - The lorebooks, personas and presets that the chats and characters use, and your defaults for those three. A default is only taken over where the other server has none.
-- The memory books of those chats, groups and characters, with every version of each memory.
+- The memory books of those chats, groups and characters, with every version of each memory and the SillyTavern data kept with an imported one.
+- The trackers that are on in those chats or have a state there, with the state of every message.
 - The settings of those characters, groups, chats and presets.
 
 Never: connections and their keys, settings that choose a connection, accounts, passwords, paired devices, approved addresses, extension data, your other settings.
@@ -30,6 +31,8 @@ Nothing on the receiving server is changed or replaced. A copy adds what is miss
 - New card versions are added to the version list; the current version stays.
 - New memories join the book that is already there. A memory about messages of a chat that is not in the copy goes along without its link to them, so it hides nothing there. That stays so when the chat is copied later.
 - A fact or relationship that ended since the last copy ends there too, unless it was changed on the receiving server. Then it stays as it is, and what replaced it stands beside it.
+- A tracker that is already there keeps its fields and its switch in each chat. New messages bring their states, and a state changed on the receiving server stays.
+- A combined memory that is new there turns off the memories it was made from, as it did on the sending side. If one of those was changed on the receiving server, or another memory there already stands for it, they all stay as they are and the combined memory arrives turned off. So it does when it is about messages of a chat that is not in the copy and they still cover those messages there. A memory it was made from that is in the trash on the sending side does not come along, so its part of the story is only in the combined memory then.
 - A record that was edited since the last copy is counted in the result and kept as it is here.
 - A character or chat in the trash stays there. One deleted for good is copied again.
 - The receiving server's tag rules apply, as in any import.

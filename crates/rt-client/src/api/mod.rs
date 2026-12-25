@@ -27,6 +27,7 @@ mod summary;
 mod sync;
 mod themes;
 mod tools;
+mod trackers;
 mod trash;
 
 use serde::{Deserialize, Serialize};
@@ -53,6 +54,7 @@ pub use summary::*;
 pub use sync::*;
 pub use themes::*;
 pub use tools::*;
+pub use trackers::*;
 pub use trash::*;
 
 /// Whether a failed request may have changed anything.
@@ -112,6 +114,7 @@ pub(crate) fn all_decls(cfg: &ts_rs::Config) -> Vec<String> {
         sync::decls(cfg),
         themes::decls(cfg),
         tools::decls(cfg),
+        trackers::decls(cfg),
         trash::decls(cfg),
     ]
     .concat()

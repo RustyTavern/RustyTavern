@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The API description, `GET /api/openapi.json`. It holds the read API that
-//! extensions build on, and memory books. A documented endpoint has `#[utoipa::path]` on its
+//! extensions build on, memory books and trackers. A documented endpoint has `#[utoipa::path]` on its
 //! handler and a line in `paths` here.
 
 use axum::Json;
@@ -39,6 +39,14 @@ use crate::AppState;
         crate::memory_facts::start,
         crate::memory_facts::accept,
         crate::memory_facts::dismiss,
+        crate::trackers::list,
+        crate::trackers::templates,
+        crate::trackers::create,
+        crate::trackers::update,
+        crate::trackers::of_chat,
+        crate::trackers::turn,
+        crate::trackers::edit,
+        crate::trackers::run,
     )
 )]
 struct Doc;

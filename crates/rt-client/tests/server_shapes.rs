@@ -782,3 +782,37 @@ fn extensions_parse() {
     let problem = client.problem.unwrap();
     assert_eq!(problem.kind, api::ExtensionProblemKind::BadAnswer);
 }
+
+#[test]
+fn trackers_parse() {
+    use rt_store::trackers::{ChatTracker, State, Tracker};
+    let fields = rt_core::tracker::templates()[2].fields.clone();
+    let server = ChatTracker {
+        tracker: Tracker {
+            id: 1,
+            name: "Stats".into(),
+            fields,
+            rev: 2,
+            created_at: 3,
+            updated_at: 4,
+        },
+        on: true,
+        rev: 1,
+        state: Some(State {
+            id: 5,
+            message_id: 6,
+            swipe_index: 0,
+            values: [("1".to_string(), serde_json::json!({ "Mira": { "2": 80 } }))]
+                .into_iter()
+                .collect(),
+            edited: false,
+            rev: 1,
+            updated_at: 7,
+        }),
+    };
+    let client: api::ChatTracker = round_trip(&server);
+    let field = &client.tracker.fields[0];
+    assert_eq!(field.kind, api::TrackerFieldKind::Characters);
+    assert_eq!(field.fields[0].max, Some(100.0));
+    assert_eq!(client.state.unwrap().values["1"]["Mira"]["2"], 80);
+}

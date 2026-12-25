@@ -28,6 +28,7 @@ mod st;
 mod summary;
 mod text;
 mod tools;
+mod tracker;
 
 pub use job::LeftOut;
 pub use job::{Job, SummaryRange};
@@ -78,7 +79,18 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     let chat_id = g.chat()?;
     let (
         (conn_view, user, speaker, scripts, ask),
-        (mut history, mut summary, mut memories, persona, books, members, vars, reply, st),
+        (
+            mut history,
+            mut summary,
+            mut memories,
+            mut trackers,
+            persona,
+            books,
+            members,
+            vars,
+            reply,
+            st,
+        ),
     ) = engine
         .store
         .read(move |c| {
@@ -98,6 +110,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
                 history::load(c, &cx)?,
                 summary::load(c, &cx)?,
                 memory::load(c, &cx)?,
+                tracker::load(c, &cx)?,
                 persona::load(c, &cx)?,
                 lore::load(c, &cx)?,
                 members::load(c, &cx)?,
@@ -118,6 +131,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         history.start_at(from);
         summary = None;
         memories.drop_covering();
+        trackers.clear();
     }
     let kind = crate::connection::kind_of(&conn_view)?;
     let target = engine.host.target(&user, &conn_view).await?;
@@ -176,8 +190,16 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     members::add(&cx, &mut input);
     macros::add(vars, &cx, &mut input);
     reply::add(reply, &cx, &mut input);
-    let mut history = history::add(history, &mut summary, &mut memories, &cx, &mut input);
+    let mut history = history::add(
+        history,
+        &mut summary,
+        &mut memories,
+        &mut trackers,
+        &cx,
+        &mut input,
+    );
     note::add(&cx, &mut input);
+    tracker::add(trackers, &cx, &mut input);
     extension::add(added, &mut input);
     revise::add(&cx, &mut input);
     instruction::add(&cx, &mut input);

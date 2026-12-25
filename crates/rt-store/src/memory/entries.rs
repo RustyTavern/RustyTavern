@@ -285,7 +285,8 @@ pub(super) const COLUMNS: &str = "e.id, e.book_id, e.title, e.content, e.keyword
 
 /// The `extra` column of a memory and of its versions. An imported memory
 /// also has `st_entry` there, what its World Info entry holds that has no
-/// field here. It is not read into a [`Memory`], so [`save`] carries it over.
+/// field here. It is not read into a [`Memory`], so [`save`] and the copies of
+/// a memory carry it over.
 #[derive(Default, Serialize, Deserialize)]
 struct Extra {
     #[serde(default)]
@@ -318,6 +319,34 @@ pub(crate) fn extra_column(
             })
         })
         .transpose()
+}
+
+/// Gives a new copy of a memory in this library what the original keeps from
+/// its World Info entry. Saves used to drop that from the memory, but not from
+/// its versions, which the copy does not get.
+pub(super) fn copy_st_entry(conn: &Connection, from: i64, to: i64) -> Result<()> {
+    let rest: Option<String> = conn
+        .prepare_cached(
+            "SELECT coalesce(e.extra -> '$.st_entry',
+                (SELECT v.extra -> '$.st_entry' FROM memory_entry_versions v
+                 WHERE v.entry_id = e.id AND v.extra -> '$.st_entry' IS NOT NULL
+                 ORDER BY v.rev LIMIT 1))
+             FROM memory_entries e WHERE e.id = ?1",
+        )?
+        .query_row(params![from], |r| r.get(0))?;
+    if let Some(rest) = rest {
+        for (table, id) in [
+            ("memory_entries", "id"),
+            ("memory_entry_versions", "entry_id"),
+        ] {
+            conn.prepare_cached(&format!(
+                "UPDATE {table} SET extra = json_set(coalesce(extra, '{{}}'), '$.st_entry',
+                    json(?2)) WHERE {id} = ?1"
+            ))?
+            .execute(params![to, rest])?;
+        }
+    }
+    Ok(())
 }
 
 /// Three columns: the outer ends, and the list when there is more than one.
@@ -402,7 +431,7 @@ pub fn memory(conn: &Connection, user_id: i64, id: i64) -> Result<Memory> {
 }
 
 /// A memory by its id, also one in the trash. None once it is gone for good.
-pub(super) fn anywhere(conn: &Connection, user_id: i64, id: i64) -> Result<Option<Memory>> {
+pub(crate) fn anywhere(conn: &Connection, user_id: i64, id: i64) -> Result<Option<Memory>> {
     Ok(conn
         .prepare_cached(&format!(
             "SELECT {COLUMNS} FROM memory_entries e WHERE e.id = ?1 AND e.user_id = ?2"
@@ -835,7 +864,7 @@ pub fn update(
 }
 
 /// Turns a memory on or off and nothing else.
-pub(super) fn switch(conn: &Connection, user_id: i64, m: &Memory, on: bool) -> Result<Memory> {
+pub(crate) fn switch(conn: &Connection, user_id: i64, m: &Memory, on: bool) -> Result<Memory> {
     let mut m = m.clone();
     m.enabled = on;
     let changed = Changed {

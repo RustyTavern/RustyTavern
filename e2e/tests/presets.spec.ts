@@ -11,6 +11,7 @@
 import { type Browser, type Page, expect, test } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -52,8 +53,7 @@ test.afterAll(async () => {
 
 async function openPresets(page: Page) {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await page.getByRole('button', { name: 'Presets…', exact: true }).click();
+  await openSettings(page, 'Presets');
   await expect(page.getByRole('heading', { name: 'Presets', exact: true })).toBeVisible();
 }
 
@@ -62,7 +62,8 @@ async function pick(page: Page, name: string) {
   await box.click();
   await box.fill(name);
   await page.getByRole('option', { name, exact: true }).click();
-  await expect(page.getByRole('heading', { name: new RegExp(`^${name}`) })).toBeVisible();
+  // The kind follows the name; the index has a group called "Story" too.
+  await expect(page.getByRole('heading', { name: new RegExp(`^${name} .`) })).toBeVisible();
 }
 
 function file(name: string, body: unknown) {
@@ -80,7 +81,7 @@ test('preset files import, go into a section, show grouped in the picker and exp
   const input = page.getByTestId('preset-file');
   await input.setInputFiles(file('Story.json', story));
   await expect(page.getByText('Imported “Story” without proxy_password')).toBeVisible();
-  await expect(page.getByRole('heading', { name: /^Story/ })).toContainText('Chat completion');
+  await expect(page.getByRole('heading', { name: /^Story ./ })).toContainText('Chat completion');
   const section = page.getByRole('combobox', { name: 'Section', exact: true });
   await section.fill('Roleplay');
   await section.press('Tab');
@@ -97,7 +98,7 @@ test('preset files import, go into a section, show grouped in the picker and exp
   await box.fill('role');
   await expect(list.getByRole('option')).toHaveCount(1);
   await list.getByRole('option', { name: 'Story' }).click();
-  await expect(page.getByRole('heading', { name: /^Story/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^Story ./ })).toBeVisible();
 
   const all: { id: number; name: string }[] = await env.api.get('/api/presets');
   storyId = all.find((p) => p.name === 'Story')!.id;
@@ -186,8 +187,7 @@ test('two tabs keep edits to different keys; a stale edit to the same key offers
   await openPresets(page);
   await pick(page, 'Story');
   const b = await staleTab(browser, env.server.url);
-  await b.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await b.getByRole('button', { name: 'Presets…', exact: true }).click();
+  await openSettings(b, 'Presets');
   await pick(b, 'Story');
 
   const field = (p: Page, key: string) => p.locator('label').filter({ has: p.getByText(key, { exact: true }) }).locator('input');

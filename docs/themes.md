@@ -1,6 +1,6 @@
 # Themes, fonts and custom CSS
 
-Settings, Theme and fonts (UI-04).
+Settings, Appearance (UI-04).
 
 ## Themes
 
@@ -18,7 +18,7 @@ Dark and light are built in. A theme is a name, a base (dark or light) and color
 
 ## Dialogue colors
 
-Off by default (UI-05). Settings, Theme and fonts turns them on for your account. Each character's spoken lines then take the main color of their picture. The character's editor can set another color or keep the theme's. Your own messages always use the theme's.
+Off by default (UI-05). Settings, Appearance turns them on for your account. Each character's spoken lines then take the main color of their picture. The character's editor can set another color or keep the theme's. Your own messages always use the theme's.
 
 A color below WCAG AA contrast on the current theme is shown lighter or darker, with the same hue. The saved color does not change.
 

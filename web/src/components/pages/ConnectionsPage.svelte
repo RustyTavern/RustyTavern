@@ -186,12 +186,12 @@
 </script>
 
 <div class="cn">
-  <h1>{t('settings.connections.title')}</h1>
+  <h1>{t('settings.index.page.connections')}</h1>
   <p class="muted">
     {#each intro as p, i (i)}{#if p.slot}<code>{CODES[p.slot]}</code>{:else}{p.text}{/if}{/each}
   </p>
 
-  <form onsubmit={probe}>
+  <form onsubmit={probe} data-setting="connections.service connections.address connections.key">
     <Select
       class="service"
       value={service}
@@ -227,7 +227,7 @@
     />
   {/if}
 
-  <ul>
+  <ul data-setting="connection connections.style">
     {#each list as c (c.id)}
       <li>
         <div class="main">

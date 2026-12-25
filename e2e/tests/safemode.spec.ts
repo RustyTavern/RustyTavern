@@ -32,7 +32,8 @@ test('--safe-mode turns it on, and an admin can turn it off from Settings', asyn
 
   await page.goto(env.server.url);
   await expect(page.getByText(banner)).toBeVisible();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  // The banner leads to the switch.
+  await page.getByRole('button', { name: 'Undo a recent settings change' }).click();
   await page.getByRole('button', { name: 'Turn off safe mode' }).click();
   await expect(page.getByText(/Safe mode is off/)).toBeVisible();
   await page.reload();

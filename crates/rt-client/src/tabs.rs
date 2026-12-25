@@ -71,6 +71,11 @@ pub enum TabTarget {
     Appearance,
     /// Install extensions and turn them on.
     Extensions,
+    /// A page of Settings in a tab of its own. The settings pages above are
+    /// older and keep their kinds, so saved tabs still open.
+    SettingsPage {
+        page: String,
+    },
     /// A panel an extension added.
     Extension {
         extension: String,
@@ -79,32 +84,6 @@ pub enum TabTarget {
 }
 
 impl TabTarget {
-    /// Pages reached from the Settings page. They open beside the front tab
-    /// and reuse the side pane when it already shows one of them.
-    pub fn is_settings_page(&self) -> bool {
-        matches!(
-            self,
-            TabTarget::Connections
-                | TabTarget::Endpoints
-                | TabTarget::Generation
-                | TabTarget::Tools
-                | TabTarget::Presets
-                | TabTarget::PromptFormat
-                | TabTarget::WorldInfo
-                | TabTarget::Memory
-                | TabTarget::Summaries
-                | TabTarget::Personas
-                | TabTarget::Regex
-                | TabTarget::Search
-                | TabTarget::Cleanup
-                | TabTarget::Appearance
-                | TabTarget::Extensions
-                | TabTarget::Admin
-                | TabTarget::Devices
-                | TabTarget::Copy
-        )
-    }
-
     pub fn key(&self) -> String {
         match self {
             TabTarget::Chat { id } => format!("chat:{id}"),
@@ -136,6 +115,7 @@ impl TabTarget {
             TabTarget::Copy => "copy".into(),
             TabTarget::Appearance => "appearance".into(),
             TabTarget::Extensions => "extensions".into(),
+            TabTarget::SettingsPage { page } => format!("settings_page:{page}"),
             TabTarget::Extension { extension, panel } => format!("extension:{extension}/{panel}"),
         }
     }
@@ -295,36 +275,6 @@ impl TabSet {
             self.active = Some(idx);
         }
         self.focused = Pane::Main;
-        self.touch(idx);
-        idx
-    }
-
-    /// Puts `target` where the tab at `idx` is, in the same pane, and closes
-    /// that tab. Used to reuse a pane instead of piling up tabs.
-    pub fn replace(&mut self, idx: usize, target: TabTarget) -> usize {
-        if idx >= self.tabs.len() {
-            return self.open(target);
-        }
-        let pane = if self.side == Some(idx) {
-            Pane::Side
-        } else {
-            Pane::Main
-        };
-        if self.tabs[idx].key() == target.key() {
-            self.focus_pane(pane);
-            return idx;
-        }
-        if self.position(&target.key()).is_some() {
-            // Already open elsewhere: drop the old tab and show that one here.
-            self.close(idx);
-            return match pane {
-                Pane::Side => self.open_beside(target),
-                Pane::Main => self.open_main(target),
-            };
-        }
-        let old = std::mem::replace(&mut self.tabs[idx], target).key();
-        self.history.retain(|k| *k != old);
-        self.focused = pane;
         self.touch(idx);
         idx
     }
@@ -612,26 +562,6 @@ mod tests {
     }
 
     #[test]
-    fn replace_reuses_the_side_pane() {
-        let mut t = split();
-        let n = t.tabs.len();
-        t.replace(t.side.unwrap(), TabTarget::Presets);
-        assert_eq!(t.side_target(), Some(&TabTarget::Presets));
-        assert_eq!(t.tabs.len(), n);
-        assert!(!t.tabs.contains(&TabTarget::Connections));
-        assert!(!t.history.contains(&"connections".to_string()));
-    }
-
-    #[test]
-    fn replace_with_an_open_tab_drops_the_old_one() {
-        let mut t = split();
-        t.replace(t.side.unwrap(), chat(1));
-        assert_eq!(t.side_target(), Some(&chat(1)));
-        assert_eq!(t.active_target(), Some(&chat(2)));
-        assert!(!t.tabs.contains(&TabTarget::Connections));
-    }
-
-    #[test]
     fn open_main_leaves_the_side_pane() {
         let mut t = TabSet::default();
         t.open(chat(1));
@@ -671,9 +601,23 @@ mod tests {
     }
 
     #[test]
-    fn settings_pages() {
-        assert!(TabTarget::WorldInfo.is_settings_page());
-        assert!(!TabTarget::Settings.is_settings_page());
-        assert!(!chat(1).is_settings_page());
+    fn settings_pages_have_a_tab_each() {
+        let page = |p: &str| TabTarget::SettingsPage { page: p.into() };
+        let mut t = TabSet::default();
+        t.open(page("keyboard"));
+        t.open(page("files"));
+        t.open(page("keyboard"));
+        assert_eq!(t.tabs, [page("keyboard"), page("files")]);
+        assert_eq!(page("files").key(), "settings_page:files");
+    }
+
+    /// A page got its own kind before Settings had an index (#761).
+    #[test]
+    fn saved_tabs_of_settings_pages_still_open() {
+        let t: TabSet = serde_json::from_str(
+            r#"{"tabs":[{"kind":"generation"},{"kind":"devices"}],"active":0,"history":["generation"],"side":1,"focused":"main"}"#,
+        )
+        .unwrap();
+        assert_eq!(t.tabs, [TabTarget::Generation, TabTarget::Devices]);
     }
 }

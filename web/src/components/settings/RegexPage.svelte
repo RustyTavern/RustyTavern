@@ -187,10 +187,10 @@
 </script>
 
 <section class="regex">
-  <h1>{t('settings.regex.title')}</h1>
+  <h1>{t('settings.index.page.regex')}</h1>
   <p class="muted small">{t('settings.regex.intro')}</p>
 
-  <div class="levels" role="tablist" aria-label={t('settings.regex.levels')}>
+  <div class="levels" data-setting="regex.levels" role="tablist" aria-label={t('settings.regex.levels')}>
     <button role="tab" aria-selected={level === 'global'} class={{ on: level === 'global' }} onclick={() => ((level = 'global'), (editing = null))}>{t('settings.regex.global')}</button>
     <button role="tab" aria-selected={level === 'character'} class={{ on: level === 'character' }} onclick={() => ((level = 'character'), (editing = null), (picking = !character))}>{character ? character.name : t('settings.regex.character')}</button>
   </div>
@@ -282,9 +282,9 @@
       </form>
     {:else}
       <div class="acts left">
-        <button class="primary" disabled={busy || !view} onclick={() => open(null)}>{t('settings.regex.add')}</button>
+        <button class="primary" data-setting="regex.add" disabled={busy || !view} onclick={() => open(null)}>{t('settings.regex.add')}</button>
         {#if app.stEnabled}
-          <label class="file">
+          <label class="file" data-setting="regex.import">
             <input type="file" accept=".json,application/json" disabled={busy} onchange={importFile} />
             <span>{t('settings.regex.importFile')}</span>
           </label>

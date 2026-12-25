@@ -233,7 +233,9 @@ pub async fn read_prompt(
 pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobError> {
     let asked = asked(g)?;
     if asked.context == Context::None {
-        return prepare_alone(engine, g, asked).await;
+        let job = prepare_alone(engine, g, asked).await?;
+        crate::trackers::may_run(g, job.kind)?;
+        return Ok(job);
     }
     let mut job = crate::prompt::prepare(engine, g).await?;
     // The answer is for whoever asked, not a reply to rewrite.

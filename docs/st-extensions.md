@@ -17,7 +17,7 @@ These are the only ones that can be installed. They are downloaded from GitHub w
 3. **Turn on (each user).** The switch shows what the extension gets. Nothing runs before you agree.
 4. **Open its panel** from the chat menu. The panel holds what the extension would add to SillyTavern's page: its menu entries, its settings and, if it reads the chat, the latest messages with what it adds to them.
 
-A tool that an extension offers is off until you turn it on in Settings, Tools.
+A tool that an extension offers is off until you turn it on in Settings, Tools and skills.
 
 ## What each one gets
 

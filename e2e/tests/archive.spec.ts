@@ -10,6 +10,7 @@ import { opId } from '../lib/api.ts';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cardPng } from '../lib/seed.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -49,8 +50,7 @@ test.afterAll(async () => {
 
 async function openArchive(page: import('@playwright/test').Page) {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'Server administration…' }).click();
+  await openSettings(page, 'Server');
   await expect(page.getByRole('heading', { name: 'Image archive' })).toBeVisible();
   await page.getByRole('spinbutton', { name: 'Days since replaced' }).fill('0');
   await page.getByRole('spinbutton', { name: 'Smallest size in KB' }).fill('0');

@@ -62,12 +62,11 @@ export const summary = {
   versionClear: 'cleared',
   covered: 'In the summary, so not sent to the model',
   settings: 'Settings',
-  settingsHint: 'This chat follows Settings, Summaries, until you change something here.',
+  settingsHint: 'This chat follows Settings, Long chats, until you change something here.',
   own: 'Set for this chat only.',
   useAll: 'Use the setting for all chats',
   useAllNamed: 'Use the setting for all chats: {setting}',
   page: {
-    title: 'Summaries',
     about: 'How chat summaries are written and used, for all chats. A chat can have its own settings, in its menu under Summary. Those stay as they are when you change something here.',
   },
   hide: 'Hide covered messages from the model',

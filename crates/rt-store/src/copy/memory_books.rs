@@ -8,14 +8,15 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use super::apply::{Apply, damaged};
-use super::{CHARACTER, Chat, MEMORY, MEMORY_BOOK, MESSAGE, Meta, Records, Scope};
+use super::{CHARACTER, Chat, MEMORY, MEMORY_BOOK, MESSAGE, Meta, Records, Scope, arcs};
 use crate::books::{name_ok, priority_ok};
 use crate::error::{Result, StoreError};
 use crate::memory::entries::{self, MadeFrom, MemoryKind, MessageRef, Mode, Place, Voice};
 use crate::memory::item;
-use crate::memory::{Range, Source, Told, copied_part};
+use crate::memory::{Range, Source, Told, copied_part, json_column};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MemoryBook {
@@ -48,6 +49,9 @@ pub struct BookMemory {
     /// Where an item ended.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ended: Vec<MessageRef>,
+    /// What a combined one was made from that is not in the copy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<arcs::LeftOut>,
     pub updated_at: i64,
     pub now: BookMemoryText,
     pub versions: Vec<BookMemoryVersion>,
@@ -67,6 +71,10 @@ pub struct BookMemoryText {
     pub tells_of: Vec<Told>,
     pub source: Source,
     pub prompt: Option<String>,
+    /// What the World Info entry of an imported memory holds that has no
+    /// field here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub st_entry: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -170,6 +178,7 @@ pub(super) fn gather(
                 t.tells_of = told;
                 Ok::<_, StoreError>(t)
             };
+            let mut kept = st_entries(conn, m.id)?;
             memories.push(BookMemory {
                 meta: Meta {
                     id: m.id,
@@ -194,6 +203,7 @@ pub(super) fn gather(
                     .into_iter()
                     .filter(|e| copied.contains_key(&e.chat_id))
                     .collect(),
+                left_out: Vec::new(),
                 updated_at: m.updated_at,
                 now: text(BookMemoryText {
                     title: m.title,
@@ -205,6 +215,7 @@ pub(super) fn gather(
                     tells_of: m.tells_of,
                     source: m.source,
                     prompt: m.prompt,
+                    st_entry: kept.remove(&None),
                 })?,
                 versions: entries::version_rows(conn, m.id)?
                     .into_iter()
@@ -222,6 +233,7 @@ pub(super) fn gather(
                                 tells_of: v.tells_of,
                                 source: v.source,
                                 prompt: v.prompt,
+                                st_entry: kept.remove(&Some(v.rev)),
                             })?,
                         })
                     })
@@ -243,7 +255,22 @@ pub(super) fn gather(
             memories,
         });
     }
+    arcs::leave_out(conn, user_id, &mut out)?;
     Ok(out)
+}
+
+/// What a memory and its versions keep from a World Info entry, by revision.
+/// The memory itself has none.
+fn st_entries(conn: &Connection, id: i64) -> Result<HashMap<Option<i64>, Value>> {
+    let mut st = conn.prepare_cached(
+        "SELECT NULL, extra -> '$.st_entry' FROM memory_entries
+         WHERE id = ?1 AND extra -> '$.st_entry' IS NOT NULL
+         UNION ALL
+         SELECT rev, extra -> '$.st_entry' FROM memory_entry_versions
+         WHERE entry_id = ?1 AND extra -> '$.st_entry' IS NOT NULL",
+    )?;
+    let rows = st.query_map(params![id], |r| Ok((r.get(0)?, json_column(r, 1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 impl Apply<'_> {
@@ -264,7 +291,8 @@ impl Apply<'_> {
             }
         }
         // Once all are here: one can be made from a memory in a later book.
-        for (id, m) in added {
+        self.left_out(added.iter().map(|a| a.1))?;
+        for &(id, m) in &added {
             let from = self.made_from(&m.now)?;
             self.conn.execute(
                 "UPDATE memory_entries SET made_from = ?2 WHERE id = ?1",
@@ -279,7 +307,7 @@ impl Apply<'_> {
                 )?;
             }
         }
-        Ok(())
+        self.arcs(r, &added)
     }
 
     /// Ends an item that is here already where it ended at the sender since.
@@ -476,7 +504,10 @@ impl Apply<'_> {
             ends: entries::range_columns(&ranges)?,
             keywords: crate::memory::to_json(&keywords)?,
             hash: crate::memory::hash(&t.content),
-            extra: entries::extra_column(&told, character, &ends)?,
+            extra: with_st_entry(
+                entries::extra_column(&told, character, &ends)?,
+                t.st_entry.as_ref(),
+            )?,
         })
     }
 
@@ -536,6 +567,22 @@ struct Checked {
     keywords: String,
     hash: String,
     extra: Option<String>,
+}
+
+/// The `extra` column with what the text keeps from a World Info entry.
+fn with_st_entry(extra: Option<String>, entry: Option<&Value>) -> Result<Option<String>> {
+    let Some(entry) = entry else {
+        return Ok(extra);
+    };
+    if !entry.is_object() {
+        return Err(damaged());
+    }
+    let mut all: Value = match extra {
+        Some(text) => serde_json::from_str(&text).map_err(|_| damaged())?,
+        None => json!({}),
+    };
+    all["st_entry"] = entry.clone();
+    crate::memory::to_json(&all).map(Some)
 }
 
 /// A value the user could not have saved was made up.

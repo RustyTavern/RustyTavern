@@ -8,6 +8,7 @@ import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 import { enable, extension, files, find, install, sample, sampleDir, trust, uninstall } from '../lib/extensions.ts';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch, until } from '../lib/server.ts';
+import { openSettings as openSettingsPage } from '../lib/settings.ts';
 
 let env: Env;
 let model: FakeModel;
@@ -31,8 +32,7 @@ test.afterAll(async () => {
 
 async function openSettings(page: Page) {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await page.getByRole('button', { name: 'Extensions…', exact: true }).click();
+  await openSettingsPage(page, 'Extensions');
   await expect(page.getByRole('heading', { name: 'Extensions', level: 1 })).toBeVisible();
 }
 
@@ -202,8 +202,7 @@ test('the address can keep extensions out of a tab', async ({ page }) => {
   await trust(env.api, 'deep');
   await enable(env.api, 'deep');
   await page.goto(`${env.server.url}/?extensions=off`);
-  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
-  await page.getByRole('button', { name: 'Extensions…', exact: true }).click();
+  await openSettingsPage(page, 'Extensions');
   await expect(page.getByText('Extensions are off in this tab')).toBeVisible();
   await card(page, 'Deep').getByRole('checkbox', { name: 'Turn on Deep' }).click();
   await until('it to be off', async () => !(await find(env.api, 'deep')).enabled);

@@ -126,7 +126,7 @@
   }
 </script>
 
-<section>
+<section data-setting="card_folder">
   <h2>{t('settings.cardFolder.title')}</h2>
   <label class="opt">
     <input
