@@ -29,13 +29,13 @@
   const revision = () => entry()?.rev ?? 0;
 
   const turn = new SaveTurn(revision, async (raw, base) => {
-    if (!chat) return app.setUserSetting(setting, raw, base);
+    if (!chat) return (await app.setUserSetting(setting, raw, base)) ? revision() : null;
     try {
       await chat.setSetting(setting, raw, base);
-      return true;
+      return revision();
     } catch (e) {
       app.toast(errText(e), 'error');
-      return false;
+      return null;
     }
   });
   const store = (raw: unknown) => turn.save(raw);

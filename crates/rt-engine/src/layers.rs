@@ -10,7 +10,7 @@ use rt_core::settings::Scope;
 use rt_store::rusqlite::Connection;
 use rt_store::{connections, settings};
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::connection::{choose, with_preset};
 use crate::request::SAMPLER_PREFIX;
@@ -61,7 +61,8 @@ pub(crate) fn layers(
         let stored = settings::scope(c, uid, from)?;
         let mut values = Map::new();
         if let Some(Value::Object(m)) = stored.get("samplers").map(|e| &e.value) {
-            for (name, v) in m {
+            // One that is null is not set, as with a `sampler.*` key.
+            for (name, v) in m.iter().filter(|(_, v)| !v.is_null()) {
                 values.insert(format!("{SAMPLER_PREFIX}{name}"), v.clone());
             }
         }
@@ -91,6 +92,7 @@ pub(crate) fn closest<'a>(layers: &'a [Layer], key: &str) -> Option<(&'a Layer, 
 /// A value and the scope that sets it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Set {
+    /// A context size is held to what the backend reports, as in a reply.
     pub value: Value,
     pub from: Scope,
 }
@@ -157,7 +159,14 @@ pub fn in_use(c: &Connection, uid: i64, scope: Scope) -> rt_store::Result<InUse>
         closest(layers, key)
             .filter(|(_, v)| !v.is_null())
             .map(|(l, v)| Set {
-                value: v.clone(),
+                value: match &connection {
+                    // A reply holds it to what the backend can take.
+                    Some(x) if key == "context_length" => {
+                        let req = json!({"settings": {"context_length": v}});
+                        crate::prompt::context_length(&req, &x.caps).into()
+                    }
+                    _ => v.clone(),
+                },
                 from: l.from,
             })
     };

@@ -12,10 +12,10 @@ function setting() {
     async (value, base) => {
       bases.push(base);
       await Promise.resolve();
-      if (base !== server.rev) return false;
+      if (base !== server.rev) return 'conflict';
       server.value = value;
       page.rev = ++server.rev;
-      return true;
+      return server.rev;
     },
   );
   return { server, page, bases, turn };
@@ -38,4 +38,24 @@ test('a change made elsewhere is not overwritten, also not by the save after it'
   s.page.rev = 1;
   await s.turn.save('mine');
   expect(s.server.value).toBe('mine');
+});
+
+test('a change that comes in right after a save is not overwritten by the one that waited', async () => {
+  // The page hears of the other change before the save it made is answered.
+  const server = { rev: 0 };
+  let shown = 0;
+  const bases: number[] = [];
+  const turn = new SaveTurn(
+    () => shown,
+    async (_, base) => {
+      bases.push(base);
+      if (base !== server.rev) return 'conflict';
+      const mine = ++server.rev;
+      if (mine === 1) shown = ++server.rev;
+      return mine;
+    },
+  );
+  const saves = [turn.save('a'), turn.save('b')];
+  expect(await Promise.all(saves)).toEqual([1, 'conflict']);
+  expect(bases).toEqual([0, 1]);
 });

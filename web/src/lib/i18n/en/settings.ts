@@ -681,7 +681,7 @@ export const settings = {
     names: 'Put "Name:" in front of each turn',
     stop: 'Extra stop strings (one per line)',
     story: 'Story layout (optional)',
-    storyHelp: '{fields} and {last} are filled in. A line whose fields are all empty is left out. Used while no prompt order is set: then that order decides.',
+    storyHelp: '{fields} and {last} are filled in. A line whose fields are all empty is left out. Used only while no prompt order is set. Once one is set, that order decides.',
     saveTemplate: 'Save template',
     entriesInstead: '{name} sends the text of its own prompt entries, so it takes no system prompt here.',
     importedPrompt: 'Use an imported system prompt',

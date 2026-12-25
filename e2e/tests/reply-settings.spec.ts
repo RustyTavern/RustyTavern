@@ -5,7 +5,7 @@
 // page says which one that is. Presets are added, copied, renamed, used and
 // deleted in one list.
 
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page, type Route, test } from '@playwright/test';
 import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { choose } from '../lib/select.ts';
@@ -214,4 +214,25 @@ test('the system prompt is edited on Prompt, and says when a preset has its own'
   await expect(row(page, 'system_prompt')).toContainText('Slow burn has its own system prompt and uses that instead.');
   await page.getByRole('button', { name: 'Reset System prompt' }).click();
   await expect.poll(async () => 'system_prompt' in (await entries())).toBe(false);
+});
+
+test('text that could not be saved stays in the box', { tag: '@phone' }, async ({ page }) => {
+  await open(page, 'Prompt');
+  const prompt = page.getByRole('textbox', { name: 'System prompt' });
+  await expect(prompt).toHaveValue('');
+  for (const fail of [(r: Route) => r.abort(), (r: Route) => r.fulfill({ status: 500, body: '' })]) {
+    const handler = (r: Route) => (r.request().method() === 'POST' ? fail(r) : r.fallback());
+    await page.route('**/api/settings', handler);
+    await prompt.fill('Long and dear to me.');
+    const failed = page.locator('.toast');
+    await prompt.press('Tab');
+    await expect(failed.first()).toBeVisible();
+    await page.waitForTimeout(200);
+    await expect(prompt).toHaveValue('Long and dear to me.');
+    await page.unroute('**/api/settings', handler);
+  }
+  await prompt.fill('Long and dear to me, still.');
+  await prompt.press('Tab');
+  await expect.poll(async () => (await entries()).system_prompt?.value).toBe('Long and dear to me, still.');
+  await env.api.setUserSetting('system_prompt', null);
 });

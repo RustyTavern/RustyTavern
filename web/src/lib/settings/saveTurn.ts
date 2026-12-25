@@ -4,29 +4,33 @@
 // one failed, it starts from what the person saw, so a change made elsewhere
 // is still a conflict.
 
+/** The new revision, `conflict` when a change made elsewhere is shown instead, or null when it was not saved. */
+export type Saved = number | 'conflict' | null;
+
 export class SaveTurn {
-  private last: Promise<number | null> = Promise.resolve(null);
+  private last: Promise<Saved> = Promise.resolve(null);
   private waiting = 0;
 
   /**
    * `revision` is the one the control shows now. `send` saves from the
-   * revision `base` and says whether it was saved.
+   * revision `base`. It gives the revision the server answered with: the one
+   * shown can already be a later change made elsewhere.
    */
   constructor(
     private readonly revision: () => number,
-    private readonly send: (value: unknown, base: number) => Promise<boolean>,
+    private readonly send: (value: unknown, base: number) => Promise<Saved>,
   ) {}
 
-  async save(value: unknown): Promise<void> {
+  async save(value: unknown): Promise<Saved> {
     const seen = this.revision();
     const before = this.waiting ? this.last : null;
     this.waiting++;
     this.last = (async () => {
       const mine = await before;
-      return (await this.send(value, mine ?? seen)) ? this.revision() : null;
+      return this.send(value, typeof mine === 'number' ? mine : seen);
     })();
     try {
-      await this.last;
+      return await this.last;
     } finally {
       this.waiting--;
     }

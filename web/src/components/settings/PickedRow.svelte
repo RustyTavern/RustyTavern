@@ -40,7 +40,11 @@
 
   const turn = new SaveTurn(
     () => settings.entries[f.key]?.rev ?? 0,
-    (raw, base) => settings.setAll(raw === null ? unsetting(settings.entries, f.key) : { [f.key]: raw }, { [f.key]: base }),
+    async (raw, base) => {
+      const revs = await settings.save(raw === null ? unsetting(settings.entries, f.key) : { [f.key]: raw }, { [f.key]: base });
+      if (!Array.isArray(revs)) return revs;
+      return raw === null ? 0 : (revs[0] ?? 0);
+    },
   );
 
   const own = $derived(
@@ -57,10 +61,14 @@
   const boxed = () => (value === null ? '' : String(value));
 
   // After a save the control shows what is stored. It may be the value from
-  // before, which redraws nothing. Anything typed meanwhile stays.
+  // before, which redraws nothing. Anything typed meanwhile stays, and so does
+  // what could not be saved.
   async function saveTyped(el: HTMLInputElement | HTMLTextAreaElement) {
     const sent = el.value;
-    if (!el.validity.badInput) await turn.save(f.control === 'number' ? typedNumber(f, sent) : sent.trim() ? sent : null);
+    if (!el.validity.badInput) {
+      const saved = await turn.save(f.control === 'number' ? typedNumber(f, sent) : sent.trim() ? sent : null);
+      if (saved === null) return;
+    }
     if (el.value === sent) el.value = boxed();
   }
 

@@ -294,6 +294,35 @@ async fn a_page_is_told_the_values_a_reply_uses() {
 }
 
 #[tokio::test]
+async fn a_page_shows_the_context_size_the_backend_can_take() {
+    use rt_core::settings::Scope;
+    let g = setup(&["Ok."], 1).await;
+    g.say("op-pv-say002", "HELLO").await;
+    let id = g.use_story(numbers()).await;
+    g.set_in(Scope::Preset(id), "context_length", json!(1_000_000))
+        .await;
+    let v = g.in_use("user").await;
+    g.reply("op-pv-gen002").await;
+    let shown = &v["values"]["context_length"]["closer"]["value"];
+    assert_eq!(shown, &sizes(&g, 0)[1]);
+    assert_ne!(shown, &json!(1_000_000));
+}
+
+#[tokio::test]
+async fn a_null_in_an_older_samplers_object_is_not_a_value() {
+    use rt_core::settings::Scope;
+    let g = setup(&["Ok."], 1).await;
+    g.say("op-pv-say003", "HELLO").await;
+    let id = g.use_story(numbers()).await;
+    g.set_in(Scope::Preset(id), "samplers", json!({"temperature": null}))
+        .await;
+    let v = g.in_use(&format!("preset:{id}")).await;
+    g.reply("op-pv-gen003").await;
+    assert_eq!(v["values"]["sampler.temperature"]["wider"]["value"], 0.123);
+    assert_eq!(sizes(&g, 0)[0], 0.123);
+}
+
+#[tokio::test]
 async fn only_places_with_reply_settings_can_be_asked_about() {
     let g = setup(&["Ok."], 1).await;
     for (scope, want) in [

@@ -58,11 +58,18 @@ export class ScopeSettings {
     return this.setAll({ [key]: value });
   }
 
+  /** Saves several keys in one request: all of them or none. */
+  async setAll(values: Record<string, unknown>): Promise<boolean> {
+    return Array.isArray(await this.save(values));
+  }
+
   /**
-   * Saves several keys in one request: all of them or none. `base` holds the
-   * revisions an editor started from, for keys that may have changed since.
+   * Like `setAll`, for an editor that has to know how it went: the new
+   * revisions, `conflict` when a change made elsewhere is shown instead, or
+   * null when nothing was saved. `base` holds the revisions the editor
+   * started from, for keys that may have changed since.
    */
-  async setAll(values: Record<string, unknown>, base: Record<string, number> = {}): Promise<boolean> {
+  async save(values: Record<string, unknown>, base: Record<string, number> = {}): Promise<number[] | 'conflict' | null> {
     const keys = Object.keys(values);
     const { scope } = this;
     try {
@@ -78,15 +85,15 @@ export class ScopeSettings {
         else if (rev >= (this.entries[key]?.rev ?? 0)) this.entries[key] = { value, rev } as Entry;
       });
       if (this.scope === 'user') await app.loadSettings();
-      return true;
+      return r.revs;
     } catch (e) {
       if (e instanceof ApiError && e.code === 'conflict') {
         app.toast(t('shell.settingConflict.elsewhere'), 'info');
         await this.load();
-      } else {
-        app.toast(errText(e), 'error');
+        return 'conflict';
       }
-      return false;
+      app.toast(errText(e), 'error');
+      return null;
     }
   }
 }
