@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Starts a built server image the way docs/docker.md says and waits until it
-# answers. CI and the Release workflow both use it.
+# answers. CI and the Cut release workflow both use it.
 #
 #   scripts/smoke-image <image>
 set -euo pipefail

@@ -1,3 +1,5 @@
+# Raised in a pull request of its own, so that a new compiler or lint cannot
+# break unrelated work. See "Raising Rust" in docs/development.md.
 [toolchain]
-channel = "stable"
+channel = "1.100.1"
 components = ["rustfmt", "clippy"]

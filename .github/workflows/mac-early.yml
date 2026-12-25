@@ -33,9 +33,8 @@ jobs:
           git init -q --object-format=sha256 .
           git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: stable
+      - name: Rust, from rust-toolchain.toml
+        run: rustup toolchain install
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
@@ -48,4 +47,4 @@ jobs:
       # What the release build does on this platform, the window program included.
       - name: Build the archive
         if: ${{ !cancelled() }}
-        run: scripts/package.sh aarch64-apple-darwin "early-${GITHUB_SHA::8}"
+        run: scripts/package.sh "early-${GITHUB_SHA::8}"

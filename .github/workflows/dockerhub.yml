@@ -1,7 +1,7 @@
 name: Docker Hub
 
 # Copies a released image from GHCR to Docker Hub, both architectures and the
-# same digests. The Release workflow calls it; run it by hand on main to copy
+# same digests. The Cut release workflow calls it; run it by hand on main to copy
 # an earlier release. Does nothing until a credential is set up
 # (docs/releasing.md).
 

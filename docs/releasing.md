@@ -1,6 +1,6 @@
 # Releasing
 
-One run of the **Cut release** workflow makes a release. It builds and tests one commit of a release branch, waits for the owner's approval, then tags that commit and publishes the files that were tested. Nothing is built twice. Only the owner starts it and only the owner approves it. Never bump versions or push tags yourself.
+One run of the **Cut release** workflow makes a release. It builds and tests one commit of a release branch, waits for the owner's approval, then tags that commit and publishes the files that were tested. Nothing is built twice. The steps are in [release-workflows](https://github.com/AbyssinianSystems/release-workflows), shared with the AbyssinianSystems projects; the image and the end-to-end suite are this repository's own. Only the owner starts it and only the owner approves it. Never bump versions or push tags yourself.
 
 `main` is the next version and is never part of this. It can be ahead, conflicting or red while a release goes out.
 
@@ -18,13 +18,13 @@ Two more modes change nothing that lasts:
 
 | Job | |
 |---|---|
-| `cut` | [semantic-release](https://semantic-release.org/) reads the commits since the last tag: `feat` or a breaking change bumps the minor (before 1.0), `fix`, `perf` and `revert` the patch. The version (`Cargo.toml`, the Servo crate, `web`, `e2e`, the lock files) and `CHANGELOG.md` are committed on top of the branch and pushed as `refs/cut/<run id>`, which is not a branch. Anything written under `Unreleased` goes first in the new section, followed by one line per merged pull request and per breaking change. |
-| `build` | `.github/workflows/release.yml` on that commit: `cargo test` on Linux, Windows and macOS, the five archives, the image for amd64 and arm64. Each archive is unpacked and started, and a browser uses the app in it. The whole end-to-end suite runs against the x86_64 Linux archive. macOS starts last, once everything else has passed. |
-| `ready` | Checks that all five archives are there and intact. |
-| `approve` | Waits for the reviewer of the `release` environment. |
-| `publish` | Tags the tested commit, points `ghcr.io/rustytavern/rustytavern` `:vX.Y.Z` and `:latest` at the images, and publishes the GitHub release with the archives and their SHA-256 files. |
+| `start` | [semantic-release](https://semantic-release.org/) reads the commits since the last tag: `feat` or a breaking change bumps the minor (before 1.0), `fix`, `perf` and `revert` the patch. It stops if a check named in `.github/release.json` has not passed on the branch. The version (`Cargo.toml`, the Servo crate, `web`, `e2e`, the lock files) and `CHANGELOG.md` are committed on top of the branch and pushed as `refs/cut/<run id>`, which is not a branch. Anything written under `Unreleased` goes first in the new section, followed by one line per merged pull request and per breaking change. |
+| `build`, `build-mac` | On each system: `scripts/setup-build.sh`, `cargo test`, `scripts/package.sh`, then `scripts/check-archive.sh` on the unpacked archive, which starts it and uses the app in a browser. macOS starts last, once everything else has passed. |
+| `e2e` | The whole end-to-end suite against the x86_64 Linux archive. |
+| `docker` | The image for amd64 and arm64, each started once. A release pushes them to GHCR without a tag. |
+| `finish` | Checks that every job passed and that the files are the ones `.github/release.json` lists. Waits for the reviewer of the `release` environment. Then it tags the tested commit, publishes the GitHub release with the archives and their SHA-256 files, and deletes `refs/cut/<run id>`. After a failure that ref stays, because a re-run needs it. |
+| `image` | Points `ghcr.io/rustytavern/rustytavern` `:vX.Y.Z` and `:latest` at the images. This is a few minutes after the release is published. |
 | `dockerhub` | Copies the image to `rustytavern/rustytavern` on Docker Hub, once that is set up. |
-| `cleanup` | Deletes `refs/cut/<run id>`. After a failure it stays, because a re-run needs it. |
 
 | Archive | Built on |
 |---|---|
@@ -65,13 +65,11 @@ The version comes from the commits, and Cut release stops if it does not belong 
 
 - **A job got no runner, or a download failed:** re-run the failed jobs of the same run, once the whole run has ended. What already passed is kept, and the commit stays the same.
 - **The code is broken on a platform:** nothing was tagged. Fix it on the release branch and run **Cut release** again.
-- **`publish` or `dockerhub` failed:** re-run the failed jobs. Every step can run twice. Tags cannot be moved or deleted.
+- **`publish`, `image` or `dockerhub` failed:** re-run the failed jobs. Every step can run twice. Tags cannot be moved or deleted.
 
-**Release** run by hand on a branch builds and tests that branch without a version.
+### The shared workflows
 
-Nothing is published to npm, so `overrides` in `scripts/release/package.json` swaps semantic-release's npm plugin for a small package it already uses. That keeps the whole npm CLI, and its security alerts, out of the release job. Remove the override if the project ever publishes to npm.
-
-Major updates of the release tools are done by hand: semantic-release 26 needs Node 26.13. After any update, run **Cut release** in `version-only` mode.
+`semantic-release.yml`, `merge-up.yml` and the `check-project` step in `ci.yml` name one full commit of release-workflows, and that step fails if they differ. Dependabot raises them in one pull request. Read what changed there before merging it, then run **Cut release** in `dry-run` mode. A problem in a shared step is fixed there, not here.
 
 ### Approval (required)
 
@@ -115,7 +113,7 @@ If the organization gets a Docker Team or Business plan or joins the [Docker-Spo
 
 ```
 scripts/package.sh                         # for this machine, into target/dist/
-scripts/package.sh x86_64-pc-windows-msvc v0.1.0
+scripts/package.sh v0.1.0                  # with a version in its name
 ```
 
 Windows needs Git Bash. The first Servo build takes a long time.

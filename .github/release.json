@@ -1,0 +1,16 @@
+{
+  "title": "RustyTavern",
+  "checks": ["fmt", "clippy", "test (ubuntu-latest)", "test (windows-latest)", "perf", "docker"],
+  "cargo": [".", "crates/rt-servo-host"],
+  "npm": ["web", "e2e"],
+  "files": [
+    "rustytavern-{tag}-x86_64-pc-windows-msvc.zip",
+    "rustytavern-{tag}-x86_64-unknown-linux-gnu.tar.gz",
+    "rustytavern-{tag}-aarch64-unknown-linux-gnu.tar.gz",
+    "rustytavern-{tag}-aarch64-apple-darwin.tar.gz",
+    "rustytavern-{tag}-x86_64-apple-darwin.tar.gz"
+  ],
+  "reviewPaths": ["Dockerfile", ".dockerignore"],
+  "approvalNote": "Go through the desktop checklist in docs/releasing.md with them.",
+  "mergeUpNote": "Migrations from the release keep their numbers; renumber the ones the target added."
+}
