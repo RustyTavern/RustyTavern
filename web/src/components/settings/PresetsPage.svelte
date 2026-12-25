@@ -27,7 +27,7 @@
     fromRows,
     members,
     move,
-    plainFields,
+    plainFields, removedFields,
     promptEntry,
     promptOrder,
     promptSections,
@@ -92,6 +92,7 @@
   let tools = $state<Tool[]>([]);
   const TYPES: ToolEntryType[] = ['declare', 'state', 'call'];
   const fields = $derived(detail ? plainFields(detail.data) : []);
+  const removed = $derived(detail ? removedFields(detail) : []);
   const sections = $derived(sectionNames(presets));
 
   /** Rows hidden inside a collapsed section. */
@@ -236,6 +237,14 @@
   }
 
   function setField(key: string, value: string | number | boolean) {
+    void save(() => [{ key, value }], key);
+  }
+
+  /** An emptied number is taken out of the preset, so it is not sent. */
+  function setNumber(key: string, input: HTMLInputElement) {
+    if (input.validity.badInput) return;
+    // Read now: the edit may run again after the field shows another value.
+    const value = input.value === '' ? null : Number(input.value);
     void save(() => [{ key, value }], key);
   }
 
@@ -511,9 +520,10 @@
     {#if detail.kind !== 'generation'}
       <section>
         <h3>{t('settings.presets.fieldsTitle')}</h3>
-        {#if fields.length === 0}
+        {#if fields.length + removed.length === 0}
           <p class="muted">{t('settings.presets.noFields')}</p>
         {:else}
+          <p class="muted small">{t('settings.presets.fieldsHelp')}</p>
           <div class="grid">
             {#each fields as [k, v] (k)}
               <label class={{ wide: typeof v === 'string' && (v.length > 60 || v.includes('\n')) }}>
@@ -521,12 +531,18 @@
                 {#if typeof v === 'boolean'}
                   <input type="checkbox" checked={v} onchange={(e) => setField(k, e.currentTarget.checked)} />
                 {:else if typeof v === 'number'}
-                  <input type="number" step="any" value={v} onchange={(e) => e.currentTarget.value !== '' && setField(k, Number(e.currentTarget.value))} />
+                  <input type="number" step="any" value={v} onchange={(e) => setNumber(k, e.currentTarget)} />
                 {:else if v.length > 60 || v.includes('\n')}
                   <ExpandBox label={k}><textarea rows="3" value={v} onchange={(e) => setField(k, e.currentTarget.value)}></textarea></ExpandBox>
                 {:else}
                   <input value={v} onchange={(e) => setField(k, e.currentTarget.value)} />
                 {/if}
+              </label>
+            {/each}
+            {#each removed as k (k)}
+              <label>
+                <span class="small mono">{k}</span>
+                <input type="number" step="any" value="" onchange={(e) => setNumber(k, e.currentTarget)} />
               </label>
             {/each}
           </div>

@@ -141,7 +141,12 @@ pub fn request_body(req: &TextRequest) -> Value {
             json!({ "role": role, "parts": parts })
         })
         .collect();
-    let mut config: Map<String, Value> = crate::map_samplers(&req.samplers, NAMES);
+    let mut config: Map<String, Value> =
+        crate::map_samplers(&crate::without_off(&req.samplers), NAMES);
+    // Left out, this is below 1 on Gemini, so 1 has to be said.
+    if let Some(p) = req.samplers.get("top_p").filter(|p| !p.is_null()) {
+        config.insert("topP".into(), p.clone());
+    }
     config.insert("maxOutputTokens".into(), json!(req.max_tokens));
     let stop: Vec<&String> = req
         .stop
@@ -300,6 +305,18 @@ mod tests {
         assert_eq!(body["contents"][1]["role"], "model");
         assert_eq!(body["generationConfig"]["topP"], 0.9);
         assert_eq!(body["generationConfig"]["maxOutputTokens"], 100);
+    }
+
+    #[test]
+    fn top_p_is_sent_when_it_is_off() {
+        let samplers = json!({"top_p": 1, "top_k": 0, "seed": -1});
+        let body = request_body(&TextRequest {
+            samplers: samplers.as_object().unwrap().clone(),
+            ..TextRequest::default()
+        });
+        let config = &body["generationConfig"];
+        assert_eq!(config["topP"], 1);
+        assert!(config.get("topK").is_none() && config.get("seed").is_none());
     }
 
     #[test]

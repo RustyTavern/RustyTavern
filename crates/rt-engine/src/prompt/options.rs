@@ -8,7 +8,7 @@ use serde_json::Value;
 /// Reply length when no setting gives one, in tokens.
 const DEFAULT_MAX_TOKENS: u64 = 300;
 /// Context size when neither a setting nor the backend gives one.
-pub const DEFAULT_CONTEXT: u64 = 4096;
+const DEFAULT_CONTEXT: u64 = 4096;
 
 pub fn setting<'a>(req: &'a Value, key: &str) -> Option<&'a Value> {
     req.get("settings").and_then(|s| s.get(key))
@@ -45,6 +45,20 @@ pub fn format_from(req: &Value, model: Option<&str>) -> Format {
     }
 }
 
+/// The context size of a job: its setting, held to what the backend
+/// reported. A backend that reports none (OpenAI's model list) sets no
+/// limit, so the setting stands.
+pub fn context_length(req: &Value, caps: &Value) -> u64 {
+    let reported = |key: &str| caps.get(key).and_then(Value::as_u64);
+    let of_backend = reported("context_length");
+    let limit = reported("max_context_length").or(of_backend);
+    match setting(req, "context_length").and_then(Value::as_u64) {
+        // Requests carry it as a u32.
+        Some(set) => set.min(limit.unwrap_or(u32::MAX.into())),
+        None => of_backend.unwrap_or(DEFAULT_CONTEXT),
+    }
+}
+
 /// The model and sizes of one request.
 pub(crate) struct Limits {
     pub(super) model: Option<String>,
@@ -55,17 +69,7 @@ pub(crate) struct Limits {
 impl Limits {
     /// The job's settings, held to what the backend reported (`caps`).
     pub(super) fn of(req: &Value, caps: &Value) -> Limits {
-        let backend_ctx = caps
-            .get("context_length")
-            .and_then(Value::as_u64)
-            .unwrap_or(DEFAULT_CONTEXT);
-        let ctx_limit = caps
-            .get("max_context_length")
-            .and_then(Value::as_u64)
-            .unwrap_or(backend_ctx);
-        let context_length = setting(req, "context_length")
-            .and_then(Value::as_u64)
-            .map_or(backend_ctx, |c| c.min(ctx_limit));
+        let context_length = context_length(req, caps);
         let model = setting(req, "model")
             .and_then(Value::as_str)
             .or_else(|| caps.get("model").and_then(Value::as_str))
@@ -93,6 +97,22 @@ impl Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_context_setting_is_held_only_to_a_reported_size() {
+        let of = |set: Value, caps: Value| {
+            context_length(&json!({"settings": {"context_length": set}}), &caps)
+        };
+        let none = json!({"context_length": null});
+        assert_eq!(of(json!(32000), none.clone()), 32000);
+        assert_eq!(of(json!(1u64 << 40), none.clone()), u64::from(u32::MAX));
+        assert_eq!(of(Value::Null, none), DEFAULT_CONTEXT);
+        assert_eq!(of(json!(32000), json!({"context_length": 8192})), 8192);
+        let caps = json!({"context_length": 8192, "max_context_length": 16384});
+        assert_eq!(of(json!(32000), caps.clone()), 16384);
+        assert_eq!(of(Value::Null, caps), 8192);
+    }
 
     #[test]
     fn a_revision_gets_room_for_the_whole_message() {
