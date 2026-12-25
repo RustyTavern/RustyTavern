@@ -9,7 +9,10 @@ use base64::Engine;
 use rt_core::settings::Scope;
 use rt_interop::st::{self, Report, StFolder, import_all, memory_books};
 use rt_store::memory::books::{self as mbooks, FullBook};
-use rt_store::memory::entries::{self, Mode, Place, Voice};
+use rt_store::memory::combine;
+use rt_store::memory::entries::{
+    self, MadeFrom, Memory, MemoryPatch, Mode, NewMemory, Place, Voice,
+};
 use rt_store::trash::{self, Kind};
 use rt_store::{Durability, Store, StoreError, books, settings, users};
 use serde_json::{Value, json};
@@ -222,6 +225,37 @@ impl Env {
             .unwrap();
     }
 
+    /// Runs `f` in one write, with the user's id.
+    async fn write<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&rt_store::rusqlite::Transaction<'_>, i64) -> rt_store::Result<T>
+        + Send
+        + 'static,
+    ) -> T {
+        let user = self.user;
+        self.store
+            .write(Durability::Full, move |tx| f(tx, user))
+            .await
+            .unwrap()
+    }
+
+    /// What is stored with a memory of its SillyTavern entry.
+    async fn st_entry(&self, id: i64) -> Value {
+        let extra: Option<String> = self
+            .store
+            .read(move |c| {
+                Ok(c.query_row(
+                    "SELECT extra FROM memory_entries WHERE id = ?1",
+                    [id],
+                    |r| r.get(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        let extra: Value = extra.map_or(Value::Null, |x| serde_json::from_str(&x).unwrap());
+        extra["st_entry"].clone()
+    }
+
     async fn setting(&self, key: &'static str) -> Option<Value> {
         let user = self.user;
         self.store
@@ -289,20 +323,8 @@ async fn a_mixed_book_is_split_and_every_field_arrives() {
     assert_eq!(b.memories[3].place, Place::AfterCard);
 
     // What a memory has no field for is kept with it.
-    let id = b.memories[0].id;
-    let extra: String = env
-        .store
-        .read(move |c| {
-            Ok(c.query_row(
-                "SELECT extra FROM memory_entries WHERE id = ?1",
-                [id],
-                |r| r.get(0),
-            )?)
-        })
-        .await
-        .unwrap();
-    let extra: Value = serde_json::from_str(&extra).unwrap();
-    assert_eq!(extra["st_entry"]["keysecondary"], json!(["fog"]));
+    let rest = env.st_entry(b.memories[0].id).await;
+    assert_eq!(rest["keysecondary"], json!(["fog"]));
 }
 
 #[tokio::test]
@@ -392,6 +414,124 @@ async fn an_arc_made_later_finds_the_scenes_imported_before() {
         // Scenes that overlap become one range.
         assert_eq!(m.ranges.len(), 1, "{title}");
         assert_eq!((m.ranges[0].first, m.ranges[0].last), (ids[0], ids[4]));
+    }
+}
+
+#[tokio::test]
+async fn every_change_to_a_memory_keeps_the_rest_of_its_entry() {
+    let env = Env::new().await;
+    env.chat("one", None, 9);
+    let scenes = [scene(0, "one", 0, 2), scene(1, "one", 2, 4)];
+    env.book("Mem", &scenes);
+    env.import().await;
+    let book = env.only_book().await;
+    let (book_id, a) = (book.book.id, book.memories[0].clone());
+    let (id, first) = (a.id, a.rev);
+    let rest = env.st_entry(id).await;
+    assert_eq!(rest["keysecondary"], json!(["fog"]));
+
+    let change = |rev: i64, p: MemoryPatch| {
+        env.write(move |tx, user| entries::update(tx, user, id, rev, &p))
+    };
+    let text = MemoryPatch {
+        content: Some("They met at the harbor.".into()),
+        ..MemoryPatch::default()
+    };
+    let m = change(first, text).await;
+    assert_eq!(env.st_entry(id).await, rest, "saved");
+    let off = MemoryPatch {
+        enabled: Some(false),
+        ..MemoryPatch::default()
+    };
+    let m = change(m.rev, off).await;
+    assert_eq!(env.st_entry(id).await, rest, "switched off");
+    let on = MemoryPatch {
+        enabled: Some(true),
+        ..MemoryPatch::default()
+    };
+    let m = change(m.rev, on).await;
+    let m = env
+        .write(move |tx, user| entries::restore(tx, user, id, first, m.rev))
+        .await;
+    assert_eq!(m.content, a.content);
+    assert_eq!(env.st_entry(id).await, rest, "restored");
+
+    // Combining turns the scenes off, and undoing it turns them on.
+    let made: Memory = env
+        .write(move |tx, user| {
+            let sources = [MadeFrom {
+                id,
+                rev: m.rev,
+                turned_off: false,
+            }];
+            let read = combine::Read {
+                sources: &sources,
+                covers: None,
+                at: 0,
+                changed: false,
+            };
+            let new = NewMemory {
+                content: "Both scenes.".into(),
+                ..NewMemory::default()
+            };
+            combine::create(tx, user, book_id, &read, new)
+        })
+        .await;
+    assert!(!env.only_book().await.memories[0].enabled);
+    assert_eq!(env.st_entry(id).await, rest, "combined");
+    env.write(move |tx, user| combine::undo(tx, user, made.id, made.rev))
+        .await;
+    assert!(env.only_book().await.memories[0].enabled);
+    assert_eq!(env.st_entry(id).await, rest, "taken apart");
+
+    // So an arc that arrives now still finds what its scenes cover.
+    let [a, b] = scenes;
+    env.book("Mem", &[a, b, arc(2, 1, &["0", "1"])]);
+    let r = env.import().await;
+    assert_eq!(r.memories, 1, "{:?}", r.notes);
+    let (_, ids) = env.messages("one").await;
+    let b = env.only_book().await;
+    let arc = b.memories.iter().find(|m| m.title.contains("Arc 2"));
+    let ranges = &arc.unwrap().ranges;
+    assert_eq!(ranges.len(), 1);
+    assert_eq!((ranges[0].first, ranges[0].last), (ids[0], ids[4]));
+}
+
+/// Before a save kept it, any change to a scene emptied the column.
+#[tokio::test]
+async fn a_scene_that_lost_its_entry_does_not_stop_an_import() {
+    // With the book bound to the chat, and attached to nothing.
+    for world in [Some("Mem"), None] {
+        let env = Env::new().await;
+        env.chat("one", world, 9);
+        let scenes = [scene(0, "one", 0, 2), scene(1, "one", 2, 4)];
+        env.book("Mem", &scenes);
+        env.import().await;
+        let id = env.only_book().await.memories[0].id;
+        env.write(move |tx, _| {
+            tx.execute("UPDATE memory_entries SET extra = NULL WHERE id = ?1", [id])?;
+            Ok(())
+        })
+        .await;
+
+        let [a, b] = scenes;
+        env.book("Mem", &[a, b, arc(2, 1, &["0", "1"])]);
+        // The settings come after the books, so they show it went on.
+        let hide = json!({"moduleSettings": {"autoHideMode": "none"}});
+        std::fs::write(
+            env.path().join("settings.json"),
+            json!({"extension_settings": {"STMemoryBooks": hide}}).to_string(),
+        )
+        .unwrap();
+        let r = env.import().await;
+        assert_eq!(r.memories, 1, "{world:?} {:?}", r.notes);
+        assert!(noted(&r, "1 memory kept the text"), "{:?}", r.notes);
+        assert_eq!(env.setting("memory_hide").await, Some(json!(false)));
+        let b = env.only_book().await;
+        let arc = b.memories.iter().find(|m| m.title.contains("Arc 2"));
+        let arc = arc.unwrap();
+        assert_eq!(arc.content, "The story so far, 2.");
+        assert_eq!((arc.chat_id, arc.ranges.len()), (None, 0));
     }
 }
 

@@ -154,13 +154,15 @@ impl Marked<'_> {
         let Some(link) = library::import_link(conn, self.user_id, SOURCE, &key)? else {
             return Ok(None);
         };
+        // Empty when the memory was changed before a save kept it.
         let extra: Option<String> = conn
             .query_row(
                 "SELECT extra FROM memory_entries WHERE id = ?1 AND user_id = ?2",
                 params![link.entity_id, self.user_id],
                 |r| r.get(0),
             )
-            .optional()?;
+            .optional()?
+            .flatten();
         Ok(extra
             .and_then(|x| serde_json::from_str::<Value>(&x).ok())
             .and_then(|mut x| Some(x.get_mut("st_entry")?.take())))
@@ -290,6 +292,12 @@ fn entry_ref(rel: &str, uid: &str) -> String {
     format!("{rel}#{uid}")
 }
 
+/// The name the memory book for a place, made from the book at `rel`, has
+/// in `import_links`.
+fn book_ref(rel: &str, scope: &str) -> String {
+    format!("{rel}#book {scope}")
+}
+
 /// The memory made from this entry before, also when it is gone since.
 fn made_before(
     conn: &Connection,
@@ -392,6 +400,36 @@ fn in_library(conn: &Connection, scope: Scope) -> rt_store::Result<bool> {
     )?)
 }
 
+/// The chat whose memory book an earlier import made from the lorebook at
+/// `rel`, when there is one such chat and both are still there.
+fn chat_before(conn: &Connection, user_id: i64, rel: &str) -> rt_store::Result<Vec<Scope>> {
+    let mut st = conn.prepare(
+        "SELECT source_ref, entity_id FROM import_links
+         WHERE user_id = ?1 AND source = ?2 AND entity = ?3
+           AND substr(source_ref, 1, length(?4)) = ?4",
+    )?;
+    let prefix = book_ref(rel, "");
+    let made: Vec<(String, i64)> = st
+        .query_map(params![user_id, SOURCE, BOOK, prefix], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut chats = Vec::new();
+    for (key, book) in made {
+        let scope = key.strip_prefix(&prefix).and_then(|s| s.parse().ok());
+        if let Some(scope @ Scope::Chat(_)) = scope
+            && in_library(conn, scope)?
+            && memory_books::book(conn, user_id, book).is_ok()
+        {
+            chats.push(scope);
+        }
+    }
+    if chats.len() != 1 {
+        chats.clear();
+    }
+    Ok(chats)
+}
+
 /// Where the memories go, and how many attachments are left out. A prompt
 /// can use the books of several places at once, so of two attachments that
 /// can meet in one chat only the wider one gets a book.
@@ -429,6 +467,8 @@ fn places(
             .collect();
         return Ok(match (named.len(), found.as_slice()) {
             (1, [chat]) => (vec![Scope::Chat(*chat)], 0),
+            // An arc whose scenes are not known any more goes beside them.
+            (0, _) => (chat_before(conn, user_id, marked.rel)?, 0),
             _ => (Vec::new(), 0),
         });
     }
@@ -571,7 +611,7 @@ fn memory_book(
     from: &books::BookView,
     scope: Scope,
 ) -> rt_store::Result<i64> {
-    let key = format!("{rel}#book {scope}");
+    let key = book_ref(rel, &scope.to_string());
     if let Some(link) = library::import_link(conn, user_id, SOURCE, &key)?
         && memory_books::book(conn, user_id, link.entity_id).is_ok()
     {
