@@ -29,6 +29,7 @@ Nothing on the receiving server is changed or replaced. A copy adds what is miss
 - Tags, collections, folders and private notes are taken over with a new character or chat, and not changed on one that is already here.
 - New card versions are added to the version list; the current version stays.
 - New memories join the book that is already there. A memory about messages of a chat that is not in the copy goes along without its link to them, so it hides nothing there. That stays so when the chat is copied later.
+- A fact or relationship that ended since the last copy ends there too, unless it was changed on the receiving server. Then it stays as it is, and what replaced it stands beside it.
 - A record that was edited since the last copy is counted in the result and kept as it is here.
 - A character or chat in the trash stays there. One deleted for good is copied again.
 - The receiving server's tag rules apply, as in any import.

@@ -14,6 +14,7 @@ use super::{CHARACTER, Chat, MEMORY, MEMORY_BOOK, MESSAGE, Meta, Records, Scope}
 use crate::books::{name_ok, priority_ok};
 use crate::error::{Result, StoreError};
 use crate::memory::entries::{self, MadeFrom, MemoryKind, MessageRef, Mode, Place, Voice};
+use crate::memory::item;
 use crate::memory::{Range, Source, Told, copied_part};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -256,6 +257,7 @@ impl Apply<'_> {
             for m in &b.memories {
                 if let Some(id) = self.find(MEMORY, &m.meta.uid)? {
                     self.ids.insert((MEMORY, m.meta.id), id);
+                    self.new_ends(id, m)?;
                 } else {
                     added.push((self.book_memory(book, m)?, m));
                 }
@@ -276,6 +278,47 @@ impl Apply<'_> {
                     params![id, v.rev, from],
                 )?;
             }
+        }
+        Ok(())
+    }
+
+    /// Ends an item that is here already where it ended at the sender since.
+    /// What took its place there is new and comes along, and would stand
+    /// beside it. One that a person changed here stays as they left it.
+    fn new_ends(&mut self, id: i64, m: &BookMemory) -> Result<()> {
+        if !m.kind.is_item() || m.ended.is_empty() {
+            return Ok(());
+        }
+        let here = match entries::memory(self.conn, self.user_id, id) {
+            Ok(here) if here.kind.is_item() => here,
+            Ok(_) => return Err(damaged()),
+            // In the trash.
+            Err(StoreError::NotFound(_)) => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let (from_there, unchanged): (bool, bool) = self.conn.query_row(
+            "SELECT from_server IS ?2, local_rev IS ?3 FROM copied_records
+             WHERE kind = 'memory' AND local_id = ?1",
+            params![id, self.from_server, here.rev],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        // One that was made here and comes back has no revision to compare
+        // with, only that it went on there.
+        let went_on =
+            here.rev < m.meta.rev && (&here.title, &here.content) == (&m.now.title, &m.now.content);
+        if !(if from_there { unchanged } else { went_on }) {
+            return Ok(());
+        }
+        let ends = self.ends_here(&m.ended)?;
+        let Some(rev) = item::add_ends(self.conn, self.user_id, here, &ends)? else {
+            return Ok(());
+        };
+        if from_there {
+            self.conn.execute(
+                "UPDATE copied_records SET from_rev = ?2, local_rev = ?3, copied_at = ?4
+                 WHERE kind = 'memory' AND local_id = ?1",
+                params![id, m.meta.rev, rev, self.now],
+            )?;
         }
         Ok(())
     }
@@ -426,6 +469,20 @@ impl Apply<'_> {
                 }));
             }
         }
+        let ends = self.ends_here(ended)?;
+        Ok(Checked {
+            lost_end: ends.len() < ended.len(),
+            chat,
+            ends: entries::range_columns(&ranges)?,
+            keywords: crate::memory::to_json(&keywords)?,
+            hash: crate::memory::hash(&t.content),
+            extra: entries::extra_column(&told, character, &ends)?,
+        })
+    }
+
+    /// Where an item ended, by the ids here. Without those in a chat that is
+    /// in the trash here.
+    fn ends_here(&self, ended: &[MessageRef]) -> Result<Vec<MessageRef>> {
         let mut ends = Vec::with_capacity(ended.len());
         for e in ended {
             let at = Range {
@@ -441,14 +498,7 @@ impl Apply<'_> {
                 });
             }
         }
-        Ok(Checked {
-            lost_end: ends.len() < ended.len(),
-            chat,
-            ends: entries::range_columns(&ranges)?,
-            keywords: crate::memory::to_json(&keywords)?,
-            hash: crate::memory::hash(&t.content),
-            extra: entries::extra_column(&told, character, &ends)?,
-        })
+        Ok(ends)
     }
 
     /// The chat and messages here that a text covers. Nothing when that

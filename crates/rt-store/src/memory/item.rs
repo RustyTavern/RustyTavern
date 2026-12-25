@@ -130,6 +130,12 @@ pub(super) fn check(
     {
         let book = books::book(conn, user_id, m.book_id)?;
         fits(conn, user_id, &book, character)?;
+        // Other chats could not tell for which branch it still holds.
+        if m.ended.iter().any(|e| book.scope != Scope::Chat(e.chat_id)) {
+            return invalid(
+                "this ended on a branch of its chat, so it cannot be used in other chats; add it as a new fact in that memory book instead",
+            );
+        }
     }
     Ok(())
 }
@@ -305,8 +311,8 @@ pub fn changed_since(conn: &Connection, chat_id: i64, read: &[(i64, &str)]) -> R
     Ok(false)
 }
 
-/// Marks an item out of date from the start: what it was learned from
-/// changed after the model read it.
+/// Marks an item out of date: what it was learned from, or ended at, changed
+/// after the model read it.
 pub fn set_stale(conn: &Connection, user_id: i64, id: i64) -> Result<Memory> {
     entries::set_stale(conn, user_id, id, true)?;
     entries::memory(conn, user_id, id)
@@ -353,6 +359,31 @@ pub fn end(
         unsure: false,
     };
     entries::save(conn, user_id, &m, &changed)
+}
+
+/// Ends an item where it ended on another server too. Gives its new
+/// revision, or `None` when it had all those ends.
+pub(crate) fn add_ends(
+    conn: &Connection,
+    user_id: i64,
+    mut m: Memory,
+    ends: &[MessageRef],
+) -> Result<Option<i64>> {
+    let before = m.ended.len();
+    for end in ends {
+        if !m.ended.contains(end) {
+            m.ended.push(*end);
+        }
+    }
+    if m.ended.len() == before {
+        return Ok(None);
+    }
+    let changed = Changed {
+        text: false,
+        checked: false,
+        unsure: false,
+    };
+    entries::save(conn, user_id, &m, &changed).map(|m| Some(m.rev))
 }
 
 /// A new text for an item, written by the model.
@@ -402,18 +433,22 @@ pub fn replace(
     Ok(new)
 }
 
-/// Marks items learned from any of `ids` out of date, those in the trash
-/// too.
+/// Marks items learned from any of `ids`, or that ended there, out of date,
+/// those in the trash too.
 pub(super) fn mark_stale(conn: &Connection, user_id: i64, chat_id: i64, ids: &[i64]) -> Result<()> {
     let hit: Vec<i64> = conn
         .prepare_cached(
             "SELECT e.id FROM memory_entries e
              WHERE e.user_id = ?1 AND e.kind IN ('fact', 'relationship') AND e.stale = 0
-               AND EXISTS (
+               AND (EXISTS (
                    SELECT 1 FROM json_each(e.extra, '$.tells_of') t JOIN json_each(?3) i
                    WHERE json_extract(t.value, '$.chat_id') = ?2
                      AND i.value BETWEEN json_extract(t.value, '$.first')
-                                     AND json_extract(t.value, '$.last'))",
+                                     AND json_extract(t.value, '$.last'))
+                 OR EXISTS (
+                   SELECT 1 FROM json_each(e.extra, '$.ended') t JOIN json_each(?3) i
+                   WHERE json_extract(t.value, '$.chat_id') = ?2
+                     AND i.value = json_extract(t.value, '$.message_id')))",
         )?
         .query_map(
             params![user_id, chat_id, serde_json::json!(ids).to_string()],
@@ -444,12 +479,5 @@ pub(crate) fn forget_character(conn: &Connection, user_id: i64, character: i64) 
         )?
         .query_map(params![character, now_secs()], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    for id in ids {
-        match entries::memory(conn, user_id, id) {
-            Ok(m) => entries::emit(conn, user_id, &m, "updated")?,
-            Err(StoreError::NotFound(_)) => {}
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(())
+    entries::tell_updated(conn, user_id, &ids)
 }

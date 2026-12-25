@@ -927,9 +927,7 @@ async fn a_copy_of_the_chat_knows_where_a_fact_ended() {
 #[tokio::test]
 async fn an_ended_fact_does_not_count_in_other_chats() {
     let (g, _, fear, who) = with_an_ended_fact().await;
-    let rev = memory(&g, fear).await["rev"].clone();
-    let path = format!("/api/memory/entries/{fear}/to-character");
-    ok(&g, &path, json!({"op_id": "op-mf-move01", "base_rev": rev})).await;
+    move_book(&g, who).await;
     let chat = json!({"op_id": "op-mf-chat01", "character_id": who});
     let other = ok(&g, "/api/chats", chat).await["chat_id"]
         .as_i64()
@@ -956,4 +954,103 @@ async fn an_ended_fact_does_not_count_in_other_chats() {
     assert!(!tells(&g, other, who, "afraid").await);
     change(&g, "op-mf-turn01", fear, json!({"enabled": true})).await;
     assert!(tells(&g, other, who, "afraid").await);
+}
+
+/// Sera's fear is learned at message 2; on branch B it is removed. Leaves
+/// branch A open, where it holds.
+async fn ended_on_the_other_branch() -> (Gen, Vec<i64>, i64, i64) {
+    let remove = r#"[{"do":"remove","note":1,"message":1}]"#;
+    let g = scripted(&[&[FOUND], &[remove]], 1).await;
+    let ids = story(&g).await.to_vec();
+    let who = sera(&g).await;
+    let d = found(&g, "op-mg-start1", ids[0], ids[2], None).await;
+    let fear = id(&ok(&g, &accept(d), nth("op-mg-yes001", 0)).await["memory"]);
+    go_to(&g, "op-mg-go0001", ids[2]).await;
+    let b = id(&g.say("op-mg-say001", "She learns to swim.").await);
+    let d = found(&g, "op-mg-start2", b, b, None).await;
+    ok(&g, &accept(d), nth("op-mg-yes002", 0)).await;
+    go_to(&g, "op-mg-go0002", ids[3]).await;
+    assert!(tells(&g, g.chat, who, "afraid").await, "holds on A");
+    (g, ids, fear, who)
+}
+
+/// Moves the chat's whole book to her.
+async fn move_book(g: &Gen, who: i64) {
+    let book = books(g).await[0]["book"].clone();
+    let b = json!({"op_id": "op-mg-move01", "base_rev": book["rev"], "scope": format!("character:{who}")});
+    ok(g, &format!("/api/memory/books/{}/update", id(&book)), b).await;
+}
+
+/// It would go where no other chat uses it, or bring it back on the branch
+/// where another took its place.
+#[tokio::test]
+async fn a_fact_that_ended_on_a_branch_does_not_move_to_every_chat() {
+    let (g, _, fear, who) = ended_on_the_other_branch().await;
+    let mine =
+        json!({"op_id": "op-mg-book01", "name": "Hers", "scope": format!("character:{who}")});
+    let hers = id(&ok(&g, "/api/memory/books", mine).await);
+    let m = memory(&g, fear).await;
+    let path = format!("/api/memory/entries/{fear}/to-character");
+    let why = refused(
+        &g,
+        &path,
+        json!({"op_id": "op-mg-move02", "base_rev": m["rev"]}),
+    )
+    .await;
+    assert!(why.contains("ended on a branch"), "{why}");
+    let path = format!("/api/memory/entries/{fear}/update");
+    let by_hand = json!({"op_id": "op-mg-move03", "base_rev": m["rev"], "book_id": hers});
+    assert!(
+        refused(&g, &path, by_hand)
+            .await
+            .contains("ended on a branch")
+    );
+    assert_eq!(memory(&g, fear).await, m);
+    assert!(tells(&g, g.chat, who, "afraid").await);
+}
+
+#[tokio::test]
+async fn an_end_whose_message_was_edited_is_marked() {
+    let (g, ids, fear, _) = with_an_ended_fact().await;
+    edit_message(&g, "op-mg-edit01", ids[2], "The water still scares her.").await;
+    assert_eq!(memory(&g, fear).await["stale"], true, "no sign of it");
+}
+
+#[tokio::test]
+async fn a_removal_read_before_an_edit_is_marked() {
+    let remove = r#"[{"do":"remove","note":1,"message":1}]"#;
+    let g = scripted(&[&[FOUND], &[remove]], 1).await;
+    let ids = story(&g).await;
+    let d = found(&g, "op-mg-start1", ids[0], ids[1], None).await;
+    let fear = id(&ok(&g, &accept(d), nth("op-mg-yes001", 0)).await["memory"]);
+    let d = found(&g, "op-mg-start2", ids[2], ids[2], None).await;
+    edit_message(&g, "op-mg-edit01", ids[2], "The water still scares her.").await;
+    ok(&g, &accept(d), nth("op-mg-yes002", 0)).await;
+    assert_eq!(memory(&g, fear).await["stale"], true, "no sign of it");
+}
+
+#[tokio::test]
+async fn a_purge_that_turns_a_fact_off_raises_its_revision() {
+    let (g, _, fear, who) = with_an_ended_fact().await;
+    move_book(&g, who).await;
+    let before = memory(&g, fear).await;
+    let (me, chat) = (g.me, g.chat);
+    g.h.store
+        .write(Durability::Full, move |tx| {
+            let rev = tx.query_row("SELECT rev FROM chats WHERE id = ?1", [chat], |r| r.get(0))?;
+            rt_store::trash::delete(tx, me, rt_store::trash::Kind::Chat, chat, rev)?;
+            rt_store::trash::purge(tx, me, rt_store::trash::Kind::Chat, chat)?;
+            Ok::<_, rt_store::StoreError>(())
+        })
+        .await
+        .unwrap();
+    let after = memory(&g, fear).await;
+    assert_eq!(
+        (&before["enabled"], &after["enabled"]),
+        (&json!(true), &json!(false))
+    );
+    assert_ne!(
+        before["rev"], after["rev"],
+        "changed under the same revision"
+    );
 }

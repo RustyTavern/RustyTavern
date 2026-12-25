@@ -186,7 +186,11 @@ test('a fact that a suggestion changed ends there, and can be used again', { tag
   expect(text).not.toContain('swims well');
 
   await old.getByRole('button', { name: 'swims badly', exact: true }).click();
+  const everywhere = old.getByRole('button', { name: `Use in every chat with ${name}` });
+  await expect(old.getByRole('button', { name: 'Use it again' })).toBeVisible();
+  await expect(everywhere).toHaveCount(0);
   await old.getByRole('button', { name: 'Use it again' }).click();
   await expect(old).not.toContainText('Ended');
+  await expect(everywhere).toBeVisible();
   expect(await prompt(chat)).toContain('swims badly');
 });

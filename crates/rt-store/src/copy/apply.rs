@@ -120,8 +120,8 @@ type Key = (&'static str, i64);
 pub(super) struct Apply<'a> {
     pub(super) conn: &'a Connection,
     pub(super) user_id: i64,
-    from_server: &'a str,
-    now: i64,
+    pub(super) from_server: &'a str,
+    pub(super) now: i64,
     images: &'a HashMap<String, u64>,
     missing: HashSet<String>,
     /// The sender's id of each record to the one here.

@@ -87,7 +87,7 @@
       <div class="row">
         <button aria-expanded={showVersions} onclick={() => (showVersions = !showVersions)}>{t('memory.versions.title')}</button>
         {#if past.length}<button disabled={busy} title={t('memory.facts.ended.undoHint')} onclick={() => void run(attempt(again))}>{t('memory.facts.ended.undo')}</button>{/if}
-        {#if movable && item.character_id !== null && !past.length}<button disabled={busy} title={t('memory.facts.toCharacterHint')} onclick={() => void run(toCharacter(item, character))}>{t('memory.facts.toCharacter', { name: character })}</button>{/if}
+        {#if movable && item.character_id !== null && !item.ended.length}<button disabled={busy} title={t('memory.facts.toCharacterHint')} onclick={() => void run(toCharacter(item, character))}>{t('memory.facts.toCharacter', { name: character })}</button>{/if}
         <button class="danger" disabled={busy} onclick={() => void run(trash('memory', item, t('memory.edit.deleted', { name: nameOf(item) })))}>{t('memory.facts.delete')}</button>
       </div>
       {#if showVersions}<MemoryVersions memory={item} locked={dirty} />{/if}

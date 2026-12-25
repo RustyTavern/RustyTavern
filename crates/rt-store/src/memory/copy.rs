@@ -219,7 +219,8 @@ fn fate(conn: &Connection, id: i64, map: &HashMap<i64, i64>) -> Result<Fate> {
 /// What an item tells of and where it ended in the copy. `None` when it stays
 /// behind: it did not happen there, had ended before, or comes from a message
 /// that is not in the copy and that its character was not there for. Without
-/// that message nothing would keep it from them.
+/// that message nothing would keep it from them, also when they know
+/// everything now and are limited later.
 fn item_in_copy(
     conn: &Connection,
     m: &Memory,

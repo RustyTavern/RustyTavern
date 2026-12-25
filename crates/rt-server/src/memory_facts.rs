@@ -357,6 +357,9 @@ fn apply(
         Change::Remove { note } => {
             let ReadItem { id, rev, .. } = f.items[note];
             item::end(tx, uid, (id, rev), at)?;
+            if changed {
+                item::set_stale(tx, uid, id)?;
+            }
             return Ok(None);
         }
     };

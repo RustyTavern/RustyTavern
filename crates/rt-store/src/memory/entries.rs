@@ -964,13 +964,16 @@ pub(super) fn forget_chat(conn: &Connection, user_id: i64, chat_id: i64) -> Resu
         params![chat_id],
     )?;
     // Without its end an item would count again, in every chat.
-    conn.execute(
-        "UPDATE memory_entries SET enabled = 0
-         WHERE extra IS NOT NULL
-           AND EXISTS (SELECT 1 FROM json_each(extra, '$.ended') t
-                       WHERE json_extract(t.value, '$.chat_id') = ?1)",
-        params![chat_id],
-    )?;
+    let off: Vec<i64> = conn
+        .prepare_cached(
+            "UPDATE memory_entries SET enabled = 0, rev = rev + 1, updated_at = ?2
+             WHERE extra IS NOT NULL
+               AND EXISTS (SELECT 1 FROM json_each(extra, '$.ended') t
+                           WHERE json_extract(t.value, '$.chat_id') = ?1)
+             RETURNING id",
+        )?
+        .query_map(params![chat_id, now_secs()], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     for table in ["memory_entries", "memory_entry_versions"] {
         for list in ["$.tells_of", "$.ended"] {
             conn.execute(
@@ -995,7 +998,13 @@ pub(super) fn forget_chat(conn: &Connection, user_id: i64, chat_id: i64) -> Resu
         )?
         .query_map(params![chat_id, now_secs()], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    for id in ids {
+    tell_updated(conn, user_id, &ids)?;
+    tell_updated(conn, user_id, &off)
+}
+
+/// Tells open clients about memories that housekeeping changed.
+pub(super) fn tell_updated(conn: &Connection, user_id: i64, ids: &[i64]) -> Result<()> {
+    for &id in ids {
         match memory(conn, user_id, id) {
             Ok(m) => emit(conn, user_id, &m, "updated")?,
             Err(StoreError::NotFound(_)) => {}

@@ -129,7 +129,7 @@ export const memory = {
     with: 'With',
     text: 'One sentence',
     ofNobody: 'A deleted character',
-    staleHint: 'The message this is from was edited or deleted. Saving the text clears this mark.',
+    staleHint: 'The message this is from or ended at was edited or deleted. Saving the text clears this mark.',
     go: 'Go to the message this is from',
     ended: {
       here: 'Ended at message {number}',
