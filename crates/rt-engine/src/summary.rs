@@ -198,9 +198,6 @@ pub fn auto_one(
     if !auto.is_on() {
         return Ok(None);
     }
-    if in_prompt(tx, uid, chat_id)?.pauses() {
-        return Ok(None);
-    }
     // A reply being written comes first, and one job or draft at a time.
     if gens::active_in_chat(tx, chat_id)?.is_some()
         || gens::summary_job(tx, uid, chat_id)?.is_some()
@@ -221,6 +218,10 @@ pub fn auto_one(
     let new = pending.messages.iter().filter(|m| m.id > after).count() as u64;
     let quiet = (now - newest).max(0) as u64;
     if auto.due(new, quiet).is_none() {
+        return Ok(None);
+    }
+    // Last, because it reads the preset too.
+    if in_prompt(tx, uid, chat_id)?.pauses() {
         return Ok(None);
     }
     // The connection the job would use, which may not be the chat's own.
