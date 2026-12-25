@@ -20,7 +20,7 @@ import tls from 'node:tls';
 import { startFakeModel } from './fake-model.mjs';
 import { adb, check, deviceLine, quietly, shell } from './lib/android.mjs';
 import { Api } from './lib/api.ts';
-import { freePort, until } from './lib/server.ts';
+import { until } from './lib/server.ts';
 
 const APP = 'io.github.rustytavern.test';
 const ACTIVITY = `${APP}/io.github.rustytavern.MainActivity`;
@@ -41,8 +41,9 @@ if (!adb('shell', 'getprop ro.kernel.qemu; getprop ro.boot.qemu').includes('1'))
 }
 
 const local = mkdtempSync(join(tmpdir(), 'rt-android-app-'));
-const port = await freePort();
-const api = new Api(`http://127.0.0.1:${port}`);
+// adb picks and holds the port (`tcp:0`), so nothing else can take it first.
+let port;
+let api;
 
 /** The fake model behind HTTPS, with a certificate from our own authority. */
 async function httpsFront(target) {
@@ -85,6 +86,33 @@ async function tap(label) {
   shell(`input tap ${(x1 + x2) >> 1} ${(y1 + y2) >> 1}`);
 }
 
+/**
+ * Adds the test model as a connection. Right after the app opens the phone's
+ * network or its trust in our authority may not be ready, and both show as
+ * `backend_unreachable`, so retry, and say which one it was if it never works.
+ */
+async function connectToModel() {
+  const { hostname, port: modelPort } = new URL(front.url);
+  await api.post('/api/endpoints/approve', { url: front.url });
+  try {
+    await until('the phone to reach the test model', () => api.post('/api/connections', { url: front.url }).then(() => true), 60_000 * SLOW);
+  } catch (e) {
+    let reachable = false;
+    try {
+      shell(`echo | nc -w 3 ${hostname} ${modelPort}`);
+      reachable = true;
+    } catch {
+      // The connection itself failed.
+    }
+    throw new Error(
+      reachable
+        ? `The phone reaches ${front.url} but the app does not accept it: it does not trust the test certificate authority.`
+        : `The phone cannot open a connection to ${front.url}: the emulator network is not up.`,
+      { cause: e },
+    );
+  }
+}
+
 const fake = await startFakeModel({ kind: 'kobold' });
 const front = await httpsFront(fake.url);
 let failed = false;
@@ -99,14 +127,15 @@ try {
   quietly(() => adb('uninstall', APP));
   adb('install', apk);
   shell(`pm grant ${APP} android.permission.POST_NOTIFICATIONS`);
-  adb('forward', `tcp:${port}`, `tcp:${APP_PORT}`);
+  port = Number(adb('forward', 'tcp:0', `tcp:${APP_PORT}`));
+  api = new Api(`http://127.0.0.1:${port}`);
   open();
   await until('the server to answer', answers, 60_000 * SLOW);
   check(true, 'opening the app starts the server');
   const page = await (await fetch(api.base)).text();
   check(/\/assets\/[^"']+\.js/.test(page), 'serves the web client');
 
-  await api.addConnection(front.url);
+  await connectToModel();
   const who = await api.post('/api/characters', { fields: { name: 'Mira' } });
   const { chat_id: chat } = await api.post('/api/chats', { character_id: who.id });
   const has = async (text) => JSON.stringify(await api.get(`/api/chats/${chat}`)).includes(text);
@@ -172,7 +201,7 @@ try {
   quietly(() => shell('dumpsys deviceidle unforce; dumpsys battery reset'));
   quietly(() => adb('uninstall', APP));
   quietly(() => shell(`rm -f ${front.device} /data/local/tmp/rt-ui.xml`));
-  quietly(() => adb('forward', '--remove', `tcp:${port}`));
+  if (port) quietly(() => adb('forward', '--remove', `tcp:${port}`));
   rmSync(local, { recursive: true, force: true });
   front.close();
   await fake.close();
