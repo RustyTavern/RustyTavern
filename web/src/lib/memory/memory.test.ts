@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
 import type { Memory, TreeNode } from '../api/types';
-import { alwaysTokens, covered, estimateTokens, Messages, moved, nameOf } from './memory';
+import { alwaysTokens, covered, estimateTokens, Messages, moved, nameOf, partsOf, topLevel } from './memory';
 
 const node = (id: number, parent_id: number | null, deleted = false) => ({ id, parent_id, deleted }) as TreeNode;
 // 1 - 2 - 3 - 5, with 4 on a branch beside 3.
 const tree = [node(1, null), node(2, 1), node(3, 2), node(4, 2), node(5, 3)];
-const memory = (m: Partial<Memory>) => ({ enabled: true, mode: 'always', chat_id: 9, ranges: [], content: 'abcdefg', ...m }) as Memory;
+const memory = (m: Partial<Memory>) => ({ enabled: true, mode: 'always', chat_id: 9, ranges: [], made_from: [], content: 'abcdefg', ...m }) as Memory;
 
 describe('what a memory covers', () => {
   const at = (ranges: { first: number; last: number }[], messages: Messages | null = new Messages(tree, 5), chat: number | null = 9) =>
     covered(memory({ ranges }), chat, messages);
 
   it('counts messages along the branch', () => {
-    expect(at([{ first: 2, last: 5 }])).toEqual({ kind: 'here', from: 2, to: 4, first: 2, onBranch: true });
-    expect(at([{ first: 1, last: 1 }, { first: 3, last: 5 }])).toMatchObject({ from: 1, to: 4 });
+    expect(at([{ first: 2, last: 5 }])).toEqual({ kind: 'here', from: 2, to: 4, gaps: false, first: 2, onBranch: true });
+    expect(at([{ first: 1, last: 1 }, { first: 3, last: 5 }])).toMatchObject({ from: 1, to: 4, gaps: true });
   });
 
   it('says when its last message is on another branch', () => {
-    expect(at([{ first: 2, last: 4 }])).toEqual({ kind: 'here', from: 2, to: 3, first: 2, onBranch: false });
+    expect(at([{ first: 2, last: 4 }])).toEqual({ kind: 'here', from: 2, to: 3, gaps: false, first: 2, onBranch: false });
   });
 
   it('skips deleted messages, and knows when all are', () => {
     const some = new Messages([node(1, null), node(2, 1, true), node(3, 2)], 3);
-    expect(at([{ first: 2, last: 3 }], some)).toEqual({ kind: 'here', from: 2, to: 2, first: 3, onBranch: true });
+    expect(at([{ first: 2, last: 3 }], some)).toEqual({ kind: 'here', from: 2, to: 2, gaps: false, first: 3, onBranch: true });
     expect(at([{ first: 2, last: 2 }], some)).toEqual({ kind: 'gone' });
   });
 
@@ -52,6 +52,23 @@ it('counts only the memories that are always in this prompt', () => {
     memory({ chat_id: 7, ranges: [{ first: 90, last: 91 }] }),
   ];
   expect(alwaysTokens(list, 9, messages)).toBe(6);
+  // An arc off this branch gives way to the scenes that are on it.
+  const scene = (id: number, last: number) => memory({ id, enabled: false, ranges: [{ first: last, last }] });
+  const arc = memory({ id: 3, content: 'a'.repeat(70), ranges: [{ first: 1, last: 4 }], made_from: [1, 2].map((id) => ({ id, rev: 1, turned_off: true })) });
+  expect(alwaysTokens([scene(1, 1), scene(2, 4), arc], 9, messages)).toBe(2);
+  expect(alwaysTokens([scene(1, 1), scene(2, 4), arc], 9, new Messages(tree, 4))).toBe(20);
+});
+
+it('lists what a memory was made from inside it, however deep, and loses none', () => {
+  const made = (id: number, ...from: number[]) => memory({ id, made_from: from.map((f) => ({ id: f, rev: 1, turned_off: true })) });
+  // 5 was made from 4 and 3, and 4 from 1, 2 and one that is gone.
+  const book = [made(1), made(2), made(4, 2, 1, 99), made(3), made(5, 4, 3), made(6)];
+  const ids = (l: Memory[]) => l.map((m) => m.id);
+  expect(ids(topLevel(book))).toEqual([5, 6]);
+  expect(ids(partsOf(book[4]!, book))).toEqual([4, 3]);
+  expect(ids(partsOf(book[2]!, book))).toEqual([1, 2]);
+  // With the arc in the trash its scenes are listed again.
+  expect(ids(topLevel(book.filter((m) => m.id < 4)))).toEqual([1, 2, 3]);
 });
 
 it('names a memory by its title, else by how it starts', () => {

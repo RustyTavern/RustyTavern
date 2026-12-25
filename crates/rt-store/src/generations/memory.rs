@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Scene memory jobs (MEM-02): text jobs about a range of messages. The
+//! Memory jobs: text jobs about a range of messages (MEM-02), or about
+//! memories to combine into one (MEM-07). The
 //! model's answer stays on the job as written until the user saves a memory
 //! made from it or discards it. Several can wait at once.
 
@@ -13,14 +14,32 @@ use super::{COLUMNS, GenKind, GenView, OWNER_MEMORY, get, mark_used, row};
 use crate::conversation as conv;
 use crate::error::{Result, StoreError};
 use crate::memory::Range;
+use crate::memory::entries::MadeFrom;
+
+/// What a memory job read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum About {
+    Scene {
+        range: Range,
+        /// How many messages the model read.
+        messages: usize,
+    },
+    /// Memories of the job's book, in order.
+    Combine {
+        sources: Vec<MadeFrom>,
+        /// The chat and messages they covered together when they were read.
+        covers: Option<i64>,
+        ranges: Vec<Range>,
+    },
+}
 
 /// What a job was asked, kept in its `detail`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SceneJob {
-    pub range: Range,
-    /// How many messages the model read.
-    pub messages: usize,
-    /// `Scene::fingerprint` of what it read.
+pub struct MemoryJob {
+    #[serde(flatten)]
+    pub about: About,
+    /// `Scene::fingerprint` or `combine::fingerprint` of what it read.
     pub read: String,
     /// The book the memory is for; `None` for the chat's own.
     pub book_id: Option<i64>,
@@ -35,7 +54,7 @@ pub struct SceneJob {
     pub cut: bool,
 }
 
-fn state(g: &GenView) -> Result<SceneJob> {
+fn state(g: &GenView) -> Result<MemoryJob> {
     serde_json::from_value(g.detail.clone())
         .map_err(|_| StoreError::Invalid(format!("job {} does not write a memory", g.id)))
 }
@@ -48,12 +67,12 @@ pub fn has_text(g: &GenView) -> bool {
 /// Whether a job wrote its memory to the end. Only then does it take the
 /// place of the draft it was asked for instead of: part of a memory must
 /// not cost the user a whole one.
-fn complete(g: &GenView, s: &SceneJob) -> bool {
+fn complete(g: &GenView, s: &MemoryJob) -> bool {
     g.status == "done" && has_text(g) && !s.cut
 }
 
 /// Records that the token limit ended a job's answer.
-pub fn cut_scene_job(conn: &Connection, id: i64) -> Result<()> {
+pub fn cut_memory_job(conn: &Connection, id: i64) -> Result<()> {
     conn.execute(
         "UPDATE generations SET detail = json_set(detail, '$.cut', json('true')) WHERE id = ?1",
         [id],
@@ -63,11 +82,11 @@ pub fn cut_scene_job(conn: &Connection, id: i64) -> Result<()> {
 
 /// The chat's jobs the user is not done with, oldest first: running ones,
 /// drafts that wait for review and failed ones.
-pub fn scene_jobs(
+pub fn memory_jobs(
     conn: &Connection,
     user_id: i64,
     chat_id: i64,
-) -> Result<Vec<(GenView, SceneJob)>> {
+) -> Result<Vec<(GenView, MemoryJob)>> {
     conv::chat_row(conn, user_id, chat_id)?;
     let mut st = conn.prepare_cached(&format!(
         "SELECT {COLUMNS} FROM generations
@@ -96,7 +115,7 @@ pub fn scene_jobs(
 }
 
 /// A finished job the user is not done with.
-pub fn open_scene_job(conn: &Connection, user_id: i64, id: i64) -> Result<(GenView, SceneJob)> {
+pub fn open_memory_job(conn: &Connection, user_id: i64, id: i64) -> Result<(GenView, MemoryJob)> {
     let g = get(conn, user_id, id)?;
     if g.kind != GenKind::Text || g.owner != OWNER_MEMORY {
         return Err(StoreError::NotFound(format!("Memory draft {id}")));
@@ -118,8 +137,8 @@ pub fn open_scene_job(conn: &Connection, user_id: i64, id: i64) -> Result<(GenVi
 /// The draft a new job for the same scene stands in for. A failed job is
 /// done with; what it was asked for instead of is passed on. Refused while
 /// another job stands in for the draft already.
-pub fn scene_job_to_replace(conn: &Connection, g: &GenView, s: &SceneJob) -> Result<Option<i64>> {
-    let open = scene_jobs(conn, g.user_id, g.chat()?)?;
+pub fn memory_job_to_replace(conn: &Connection, g: &GenView, s: &MemoryJob) -> Result<Option<i64>> {
+    let open = memory_jobs(conn, g.user_id, g.chat()?)?;
     if !open.iter().any(|(o, _)| o.id == g.id) {
         return Err(StoreError::Invalid(
             "this draft is being written again already, or was; review the new one instead".into(),
@@ -134,7 +153,7 @@ pub fn scene_job_to_replace(conn: &Connection, g: &GenView, s: &SceneJob) -> Res
 
 /// The user saved or discarded a draft: it is done with, and so are those
 /// it took the place of.
-pub fn settle_scene_job(conn: &Connection, user_id: i64, id: i64) -> Result<GenView> {
+pub fn settle_memory_job(conn: &Connection, user_id: i64, id: i64) -> Result<GenView> {
     let first = mark_used(conn, user_id, id)?;
     let mut g = first.clone();
     loop {

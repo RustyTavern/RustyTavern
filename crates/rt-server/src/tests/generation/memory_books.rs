@@ -522,6 +522,102 @@ async fn a_preset_without_world_info_still_gets_the_memory() {
     assert!(at("MARKER") < at("THE SCENE") && at("THE SCENE") < at("MESSAGE TWO"));
 }
 
+/// A combined memory follows the rule of who may know it with everything
+/// its text tells, and where it is held back its sources are not.
+#[tokio::test]
+async fn an_arc_with_a_missed_scene_gives_way_to_the_scenes_a_member_knows() {
+    use super::memory_combine as mc;
+    let g = setup(&["Title: A\nMemory: x."], 1).await;
+    let chat = g.chat;
+    let before = say(&g, "op-mg-say001", "The map is under the floor.").await;
+    let sera = chat_view(&g, chat).await["members"][0]["character_id"]
+        .as_i64()
+        .unwrap();
+    let ann = named_character(&g.h.store, g.me, "Ann", "A sailor.").await;
+    let rev = async || chat_view(&g, chat).await["rev"].clone();
+    let add = json!({"op_id": "op-mg-add001", "character_id": ann, "base_rev": rev().await});
+    ok(&g, &format!("/api/chats/{chat}/members"), add).await;
+    let knows = json!({
+        "op_id": "op-mg-know01", "character_id": ann, "history": "present",
+        "base_rev": rev().await,
+    });
+    ok(&g, &format!("/api/chats/{chat}/members/update"), knows).await;
+    let after = say(&g, "op-mg-say002", "Ann, welcome aboard.").await;
+    let own = book(&g, "op-mg-book01", "Scenes", format!("chat:{chat}")).await;
+    let missed = remember(
+        &g,
+        "op-mg-mem001",
+        own,
+        "MAP-SCENE",
+        (before, before),
+        json!({}),
+    )
+    .await;
+    let seen = remember(
+        &g,
+        "op-mg-mem002",
+        own,
+        "BOARD-SCENE",
+        (after, after),
+        json!({}),
+    )
+    .await;
+    let body = json!({"op_id": "op-mg-mem003", "content": "FACT"});
+    let path = format!("/api/memory/books/{own}/memories");
+    let fact = ok(&g, &path, body).await["id"].as_i64().unwrap();
+    let seen_by = async |who: i64| {
+        let p = preview_of(&g, chat, Some(who)).await.0;
+        let mut all = vec![
+            "MAP-SCENE",
+            "BOARD-SCENE",
+            "FACT",
+            "THE ARC",
+            "under the floor",
+        ];
+        all.retain(|t| p.contains(t));
+        all
+    };
+    assert_eq!(seen_by(ann).await, ["BOARD-SCENE", "FACT"]);
+
+    let arc = mc::arc_of(&g, "one", own, &[missed, seen, fact], "THE ARC").await;
+    assert_eq!(seen_by(ann).await, ["BOARD-SCENE", "FACT"]);
+    assert_eq!(seen_by(sera).await, ["THE ARC"]);
+    mc::undo(&g, "op-mg-undo01", arc).await;
+
+    // Saved without the missed scene, the text still tells of it.
+    let draft = mc::combined(&g, "op-mg-comb01", own, &[missed, seen, fact]).await;
+    mc::trash(&g, "op-mg-del001", missed).await;
+    let body = json!({"op_id": "op-mg-save01", "content": "THE ARC", "changed_ok": true});
+    ok(&g, &format!("/api/memory/drafts/{draft}/save"), body).await;
+    assert_eq!(seen_by(ann).await, ["BOARD-SCENE", "FACT"]);
+    assert_eq!(seen_by(sera).await, ["THE ARC"]);
+}
+
+#[tokio::test]
+async fn hidden_messages_do_not_cost_a_branch_its_scene() {
+    use super::memory_combine as mc;
+    let g = setup(&["Title: A\nMemory: x."], 1).await;
+    let chat = g.chat;
+    let mut m = Vec::new();
+    for t in ["alpha", "bravo", "charlie", "delta"] {
+        m.push(say(&g, &format!("op-hh-{t}"), t).await);
+    }
+    let own = book(&g, "op-hh-book1", "Scenes", format!("chat:{chat}")).await;
+    let one = remember(&g, "op-hh-mem01", own, "ONE-SCENE", (m[0], m[1]), json!({})).await;
+    let two = remember(&g, "op-hh-mem02", own, "TWO-SCENE", (m[2], m[3]), json!({})).await;
+    for id in &m {
+        let rev = g.message(*id).await["rev"].clone();
+        let body = json!({"op_id": format!("op-hh-hide{id}"), "base_rev": rev, "hidden": true});
+        ok(&g, &format!("/api/messages/{id}/edit"), body).await;
+    }
+    mc::arc_of(&g, "hh", own, &[one, two], "THE ARC").await;
+    let side = json!({"op_id": "op-hh-side1", "text": "aside", "parent_id": m[1]});
+    ok(&g, &format!("/api/chats/{chat}/messages"), side).await;
+    let p = preview(&g).await.0;
+    assert!(p.contains("ONE-SCENE") && p.contains("aside"), "{p}");
+    assert!(!p.contains("THE ARC") && !p.contains("TWO-SCENE"), "{p}");
+}
+
 /// Which of `words` are in the next prompt.
 async fn sent<'a>(g: &Gen, body: Value, words: &[&'a str]) -> Vec<&'a str> {
     let p = ok(g, &format!("/api/chats/{}/prompt", g.chat), body).await;

@@ -46,6 +46,8 @@ pub struct MessageRange {
 pub struct MadeFrom {
     pub id: i64,
     pub rev: i64,
+    /// Making this memory turned that one off, so undoing it turns it on.
+    pub turned_off: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -92,7 +94,8 @@ pub struct Memory {
     /// The connection and prompt that wrote it; null when a person did.
     pub connection_id: Option<i64>,
     pub prompt: Option<String>,
-    /// A covered message was edited or deleted since the text was saved.
+    /// A covered message was edited or deleted since the text was saved, or a
+    /// memory it was made from was edited.
     pub stale: bool,
     pub rev: i64,
     pub created_at: i64,
@@ -246,10 +249,12 @@ pub struct MemoryLeftOut {
 pub struct MemoryDraft {
     /// Its id names the draft.
     pub generation: Generation,
-    /// The messages it is about.
-    pub range: MessageRange,
+    /// The messages it is about; null when it combines memories.
+    pub range: Option<MessageRange>,
     /// How many of them the model read; hidden ones are left out.
     pub messages: usize,
+    /// The memories it combines, in order; empty for one about messages.
+    pub sources: Vec<MadeFrom>,
     /// The book it is for; null for the chat's own, made when it is saved
     /// if there is none.
     pub book_id: Option<i64>,
@@ -273,6 +278,27 @@ pub struct StartMemoryDraft {
     pub book_id: Option<i64>,
 }
 
+/// `POST /api/chats/{id}/memory/combine`: queue a job that writes one memory
+/// of the next tier from two or more of one book. Answers with the
+/// [`Generation`]. Uses the setting `memory_combine_prompt`, and the
+/// connection and length of [`StartMemoryDraft`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CombineMemories {
+    pub op_id: String,
+    /// A book that applies to the chat.
+    pub book_id: i64,
+    pub memories: Vec<i64>,
+}
+
+/// `POST /api/memory/entries/{id}/uncombine`: turn on what combining turned
+/// off and move the combined memory to the trash. Answers with the
+/// [`Memory`] list that was turned on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct UncombineMemory {
+    pub op_id: String,
+    pub base_rev: i64,
+}
+
 /// `POST /api/memory/drafts/{id}/save`, with the text as the user left it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct SaveMemoryDraft {
@@ -281,9 +307,11 @@ pub struct SaveMemoryDraft {
     pub content: String,
     pub keywords: Vec<String>,
     pub mode: MemoryMode,
-    /// A book that applies to the chat; null for the chat's own.
+    /// A book that applies to the chat; null for the chat's own. Not read
+    /// for a combined memory, which goes into the book of its sources.
     pub book_id: Option<i64>,
-    /// Save although the messages changed since the model read them.
+    /// Save although the messages or memories changed since the model read
+    /// them.
     pub changed_ok: bool,
     /// Save although other memories of the book cover some of them.
     pub overlap_ok: bool,
@@ -294,7 +322,7 @@ pub struct SaveMemoryDraft {
 pub struct SavedMemoryDraft {
     /// Null when nothing was saved, for the reasons below.
     pub memory: Option<Memory>,
-    /// The messages changed since the model read them.
+    /// The messages or memories changed since the model read them.
     pub changed: bool,
     /// Memories of the book that cover some of the messages.
     pub overlaps: Vec<Memory>,
@@ -309,5 +337,5 @@ pub struct MemoryDraftOp {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; MemoryMode, MemoryPlace, MemoryRole, MessageRange, MadeFrom, MemoryBook, Memory, FullMemoryBook, MemoryVersion, CreateMemoryBook, UpdateMemoryBook, CreateMemory, UpdateMemory, RestoreMemory, MemoryLeftOutWhy, MemoryLeftOut, MemoryDraft, StartMemoryDraft, SaveMemoryDraft, SavedMemoryDraft, MemoryDraftOp]
+    crate::typescript::decls![cfg; MemoryMode, MemoryPlace, MemoryRole, MessageRange, MadeFrom, MemoryBook, Memory, FullMemoryBook, MemoryVersion, CreateMemoryBook, UpdateMemoryBook, CreateMemory, UpdateMemory, RestoreMemory, MemoryLeftOutWhy, MemoryLeftOut, MemoryDraft, StartMemoryDraft, CombineMemories, UncombineMemory, SaveMemoryDraft, SavedMemoryDraft, MemoryDraftOp]
 }

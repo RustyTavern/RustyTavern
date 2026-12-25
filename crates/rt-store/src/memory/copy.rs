@@ -12,7 +12,8 @@ use crate::error::Result;
 use crate::migrate::now_secs;
 
 /// Copies the books of a chat to a copy of it. `map` maps old message ids
-/// to the copies. A memory whose messages were not all copied stays behind.
+/// to the copies. A memory whose messages were not all copied stays behind;
+/// when that is a combined one, those it was made from are used in the copy.
 /// Only the current texts are copied, as revision 1.
 pub(crate) fn copy_books(
     conn: &Connection,
@@ -31,6 +32,9 @@ pub(crate) fn copy_books(
         .collect::<rusqlite::Result<_>>()?;
     let mut copies: HashMap<i64, (i64, i64)> = HashMap::new();
     let mut made: Vec<(i64, Vec<MadeFrom>)> = Vec::new();
+    // Those that stay behind, with what each turned off.
+    let mut behind: HashMap<i64, Vec<i64>> = HashMap::new();
+    let mut free: Vec<i64> = Vec::new();
     for book in books {
         conn.execute(
             "INSERT INTO memory_books (user_id, name, priority, scope_kind, scope_id, created_at,
@@ -44,7 +48,14 @@ pub(crate) fn copy_books(
             let (chat_id, ranges) = if m.chat_id == Some(from_chat) {
                 match copied_ranges(conn, &m.ranges, map)? {
                     Some(r) => (Some(to_chat), r),
-                    None => continue,
+                    None => {
+                        let off = m.made_from.iter().filter(|f| f.turned_off);
+                        behind.insert(m.id, off.map(|f| f.id).collect());
+                        if m.enabled {
+                            free.push(m.id);
+                        }
+                        continue;
+                    }
                 }
             } else {
                 (m.chat_id, m.ranges.clone())
@@ -55,6 +66,18 @@ pub(crate) fn copy_books(
             copies.insert(id, (new, rev));
             if !from.is_empty() {
                 made.push((new, from));
+            }
+        }
+    }
+    while let Some(id) = free.pop() {
+        for part in behind.remove(&id).unwrap_or_default() {
+            if let Some((copy, _)) = copies.get(&part) {
+                conn.execute(
+                    "UPDATE memory_entries SET enabled = 1 WHERE id = ?1",
+                    params![copy],
+                )?;
+            } else {
+                free.push(part);
             }
         }
     }
@@ -73,6 +96,7 @@ pub(crate) fn copy_books(
                 links.push(MadeFrom {
                     id: *id,
                     rev: i64::from(*rev == f.rev),
+                    turned_off: f.turned_off,
                 });
             } else if elsewhere.query_row(params![f.id, from_chat], |r| r.get(0))? {
                 // In a book of a character, a group or another chat, which

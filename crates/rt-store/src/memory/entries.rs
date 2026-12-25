@@ -95,6 +95,9 @@ stored_as_text! {
 pub struct MadeFrom {
     pub id: i64,
     pub rev: i64,
+    /// Making this memory turned that one off, so undoing it turns it on.
+    #[serde(default)]
+    pub turned_off: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -126,7 +129,8 @@ pub struct Memory {
     /// The connection and prompt that wrote it; null when a person did.
     pub connection_id: Option<i64>,
     pub prompt: Option<String>,
-    /// A covered message was edited or deleted since the text was saved.
+    /// A covered message was edited or deleted since the text was saved, or a
+    /// memory it was made from was edited.
     pub stale: bool,
     pub rev: i64,
     pub created_at: i64,
@@ -315,7 +319,7 @@ pub(crate) fn version_rows(conn: &Connection, id: i64) -> Result<Vec<MemoryVersi
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-fn emit(conn: &Connection, user_id: i64, m: &Memory, op: &str) -> Result<()> {
+pub(super) fn emit(conn: &Connection, user_id: i64, m: &Memory, op: &str) -> Result<()> {
     sync::emit(
         conn,
         user_id,
@@ -600,7 +604,7 @@ fn save(conn: &Connection, user_id: i64, m: &Memory, changed: &Changed) -> Resul
     Ok(m)
 }
 
-fn current(conn: &Connection, user_id: i64, id: i64, base_rev: i64) -> Result<Memory> {
+pub(super) fn current(conn: &Connection, user_id: i64, id: i64, base_rev: i64) -> Result<Memory> {
     let m = memory(conn, user_id, id)?;
     sync::check_rev(&format!("Memory {id}"), base_rev, m.rev, || {
         serde_json::to_value(&m).ok()
@@ -659,6 +663,25 @@ pub fn update(
         checked: p.content.is_some() || p.ranges.is_some(),
         unsure: false,
     };
+    // What a model reads of a memory when it combines several.
+    let retold =
+        m.title != before.title || m.content != before.content || m.ranges != before.ranges;
+    let m = save(conn, user_id, &m, &changed)?;
+    if retold {
+        mark_made_from(conn, user_id, id)?;
+    }
+    Ok(m)
+}
+
+/// Turns a memory on or off and nothing else.
+pub(super) fn switch(conn: &Connection, user_id: i64, m: &Memory, on: bool) -> Result<Memory> {
+    let mut m = m.clone();
+    m.enabled = on;
+    let changed = Changed {
+        text: false,
+        checked: false,
+        unsure: false,
+    };
     save(conn, user_id, &m, &changed)
 }
 
@@ -694,7 +717,44 @@ pub fn restore(
         checked: false,
         unsure,
     };
-    save(conn, user_id, &m, &changed)
+    let m = save(conn, user_id, &m, &changed)?;
+    mark_made_from(conn, user_id, id)?;
+    Ok(m)
+}
+
+/// Marks every memory made from this one out of date, also through another
+/// one, and those in the trash too.
+fn mark_made_from(conn: &Connection, user_id: i64, id: i64) -> Result<()> {
+    let ids: Vec<i64> = conn
+        .prepare_cached(
+            "WITH RECURSIVE made(id) AS (
+                 VALUES (?1)
+                 UNION
+                 SELECT e.id FROM made
+                 JOIN memory_entries e ON e.user_id = ?2 AND e.made_from != '[]'
+                 JOIN json_each(e.made_from) f ON json_extract(f.value, '$.id') = made.id
+             )
+             SELECT e.id FROM made JOIN memory_entries e ON e.id = made.id
+             WHERE e.id != ?1 AND e.stale = 0",
+        )?
+        .query_map(params![id, user_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in ids {
+        set_stale(conn, user_id, id)?;
+    }
+    Ok(())
+}
+
+fn set_stale(conn: &Connection, user_id: i64, id: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE memory_entries SET stale = 1 WHERE id = ?1",
+        params![id],
+    )?;
+    match memory(conn, user_id, id) {
+        Ok(m) => emit(conn, user_id, &m, "stale"),
+        Err(StoreError::NotFound(_)) => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 /// Marks memories that cover any of `ids` out of date, those in the trash
@@ -721,17 +781,8 @@ pub(super) fn mark_stale(conn: &Connection, user_id: i64, chat_id: i64, ids: &[i
         let hit = up_to(conn, end.last, start.first)?
             .iter()
             .any(|m| ids.contains(m) && ranges.iter().any(|r| r.holds(*m)));
-        if !hit {
-            continue;
-        }
-        conn.execute(
-            "UPDATE memory_entries SET stale = 1 WHERE id = ?1",
-            params![id],
-        )?;
-        match memory(conn, user_id, id) {
-            Ok(m) => emit(conn, user_id, &m, "stale")?,
-            Err(StoreError::NotFound(_)) => {}
-            Err(e) => return Err(e),
+        if hit {
+            set_stale(conn, user_id, id)?;
         }
     }
     Ok(())

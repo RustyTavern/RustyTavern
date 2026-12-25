@@ -8,7 +8,7 @@
   import type { FullMemoryBook } from '../../lib/api/types';
   import { t } from '../../lib/i18n/index.svelte';
   import { parsePriority } from '../../lib/library/lorebookLinks';
-  import { alwaysTokens, moved, type Messages } from '../../lib/memory/memory';
+  import { alwaysTokens, moved, topLevel, type Messages } from '../../lib/memory/memory';
   import { attempt, trash, updateBook, updateMemory } from '../../lib/memory/ops';
   import { askConfirm, askText } from '../../lib/ui/dialog.svelte';
   import MemoryRow from './MemoryRow.svelte';
@@ -23,12 +23,20 @@
     places: { value: string; label: string }[];
     onreload: () => Promise<void>;
     onleave?: () => void;
+    /** Has the model combine these memories (MEM-07). True once it was asked. */
+    oncombine?: (ids: number[]) => Promise<boolean>;
   }
-  let { full, chat = null, messages = null, books, places, onreload, onleave }: Props = $props();
+  let { full, chat = null, messages = null, books, places, onreload, onleave, oncombine }: Props = $props();
 
   const book = $derived(full.book);
   const tokens = $derived(alwaysTokens(full.memories, chat, messages));
+  /** Those listed; what a memory was made from is shown inside it. */
+  const top = $derived(topLevel(full.memories));
   let adding = $state(false);
+  /** The memories picked to combine; null while not picking. */
+  let picked = $state.raw<number[] | null>(null);
+  /** One can be deleted, moved or combined elsewhere while it is picked. */
+  const picks = $derived((picked ?? []).filter((id) => top.some((m) => m.id === id)));
   let busy = $state(false);
   let root: HTMLElement | undefined = $state();
 
@@ -36,6 +44,12 @@
     busy = true;
     await attempt(() => updateBook(book, patch));
     await onreload();
+    busy = false;
+  }
+
+  async function combine() {
+    busy = true;
+    if (await oncombine?.(picks)) picked = null;
     busy = false;
   }
 
@@ -66,10 +80,10 @@
   }
 
   async function moveNow(id: number, by: -1 | 1) {
-    const from = full.memories.findIndex((m) => m.id === id);
+    const from = top.findIndex((m) => m.id === id);
     const at = document.activeElement;
     await attempt(async () => {
-      for (const o of moved(full.memories, from, from + by)) {
+      for (const o of moved(top, from, from + by)) {
         const m = full.memories.find((x) => x.id === o.id);
         if (m) await updateMemory(m, { order: o.order });
       }
@@ -104,15 +118,37 @@
     <p class="muted small">{t('memory.book.empty')}</p>
   {:else}
     <ol>
-      {#each full.memories as m, i (m.id)}
-        <MemoryRow memory={m} {chat} {messages} {books} first={i === 0} last={i === full.memories.length - 1} onmove={(by) => move(m.id, by)} {onreload} {onleave} />
+      {#each top as m, i (m.id)}
+        <MemoryRow
+          memory={m}
+          all={full.memories}
+          {chat}
+          {messages}
+          {books}
+          first={i === 0}
+          last={i === top.length - 1}
+          picked={picked ? picks.includes(m.id) : null}
+          onpick={(on) => (picked = on ? [...picks, m.id] : picks.filter((id) => id !== m.id))}
+          onmove={(by) => move(m.id, by)}
+          {onreload}
+          {onleave}
+        />
       {/each}
     </ol>
   {/if}
   {#if adding}
     <MemoryText memory={null} book={book.id} onsaved={() => ((adding = false), void onreload())} oncancel={() => (adding = false)} />
+  {:else if picked}
+    <p class="muted small">{t('memory.combine.about')}</p>
+    <div class="tools">
+      <button class="primary" disabled={busy || picks.length < 2} onclick={() => void combine()}>{t('memory.combine.start', { count: picks.length })}</button>
+      <button disabled={busy} onclick={() => (picked = null)}>{t('common.action.cancel')}</button>
+    </div>
   {:else}
-    <div><button aria-label={t('memory.addTo', { name: book.name })} onclick={() => (adding = true)}>{t('memory.add')}</button></div>
+    <div class="tools">
+      <button aria-label={t('memory.addTo', { name: book.name })} onclick={() => (adding = true)}>{t('memory.add')}</button>
+      {#if oncombine && top.length > 1}<button aria-label={t('memory.combine.actionNamed', { name: book.name })} onclick={() => (picked = [])}>{t('memory.combine.action')}</button>{/if}
+    </div>
   {/if}
 </section>
 

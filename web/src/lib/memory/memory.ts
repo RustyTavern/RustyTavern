@@ -45,8 +45,8 @@ export class Messages {
 }
 
 export type Covered =
-  /** Messages `from` to `to` of their branch; `first` is the one to go to. */
-  | { kind: 'here'; from: number; to: number; first: number; onBranch: boolean }
+  /** Messages `from` to `to` of their branch, with `gaps` when it does not cover all of those; `first` is the one to go to. */
+  | { kind: 'here'; from: number; to: number; gaps: boolean; first: number; onBranch: boolean }
   | { kind: 'gone' }
   | { kind: 'other'; chat: number; first: number };
 
@@ -64,18 +64,35 @@ export function covered(m: Pick<Memory, 'chat_id' | 'ranges'>, chat: number | nu
   const inside = path.map((id) => m.ranges.some((r) => id >= r.first && id <= r.last));
   const from = inside.indexOf(true);
   if (from < 0) return { kind: 'gone' };
-  return { kind: 'here', from: from + 1, to: inside.lastIndexOf(true) + 1, first: path[from]!, onBranch: messages.onScreen(end.last) };
+  const to = inside.lastIndexOf(true) + 1;
+  return { kind: 'here', from: from + 1, to, gaps: inside.slice(from, to).includes(false), first: path[from]!, onBranch: messages.onScreen(end.last) };
 }
 
 /** What the memories that are always in the prompt here cost. */
 export function alwaysTokens(memories: readonly Memory[], chat: number | null, messages: Messages | null): number {
+  const applies = (m: Memory) => {
+    const c = covered(m, chat, messages);
+    return c === null || c.kind === 'other' || (c.kind === 'here' && c.onBranch);
+  };
+  // Where a combined memory does not apply, the server uses those it turned off instead.
+  const used = (m: Memory): Memory[] =>
+    applies(m) ? [m] : partsOf({ made_from: m.made_from.filter((f) => f.turned_off) }, memories).filter((x) => !x.enabled).flatMap(used);
   return memories
-    .filter((m) => {
-      if (!m.enabled || m.mode !== 'always') return false;
-      const c = covered(m, chat, messages);
-      return c === null || c.kind === 'other' || (c.kind === 'here' && c.onBranch);
-    })
+    .filter((m) => m.enabled)
+    .flatMap(used)
+    .filter((m) => m.mode === 'always')
     .reduce((sum, m) => sum + estimateTokens(m.content), 0);
+}
+
+/** The memories of the book that `m` was made from, in order. */
+export function partsOf(m: Pick<Memory, 'made_from'>, book: readonly Memory[]): Memory[] {
+  return book.filter((x) => m.made_from.some((f) => f.id === x.id));
+}
+
+/** The memories that are not part of another one in the book. Only these are listed; the others are shown inside theirs. */
+export function topLevel(book: readonly Memory[]): Memory[] {
+  const parts = new Set(book.flatMap((m) => m.made_from.map((f) => f.id)));
+  return book.filter((m) => !parts.has(m.id));
 }
 
 const START = 100;

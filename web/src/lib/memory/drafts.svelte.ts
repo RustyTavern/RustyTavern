@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The memories the model writes for one chat (MEM-02). The jobs and their
+// The memories the model writes for one chat (MEM-02, MEM-07). The jobs and their
 // text live on the server until each is saved or discarded; this mirrors
 // them and sends operations. Only the user's changes to a draft stay on
 // this device until they save it.
 
 import { http, newOpId } from '../api/http';
-import type { FullMemoryBook, Generation, GenerationText, MemoryDraft, MemoryDraftOp, MemoryMode, MessageRange, SaveMemoryDraft, SavedMemoryDraft, StartMemoryDraft } from '../api/types';
+import type { CombineMemories, FullMemoryBook, Generation, GenerationText, MemoryDraft, MemoryDraftOp, MemoryMode, MessageRange, SaveMemoryDraft, SavedMemoryDraft, StartMemoryDraft } from '../api/types';
 import type { ChatState } from '../chat/chat.svelte';
 import { clearDraft, flushAll, loadDraft, saveDraft } from '../chat/drafts';
 import { queue } from '../chat/generation.svelte';
@@ -136,6 +136,11 @@ export class MemoryDrafts {
   /** Has the model write a memory of these messages. `book_id` null is the chat's own book. */
   start(range: MessageRange, book_id: number | null): Promise<Generation> {
     return this.post(`/api/chats/${this.chat.id}/memory/drafts`, { range, book_id } satisfies Omit<StartMemoryDraft, 'op_id'>);
+  }
+
+  /** Has the model write one memory from several of a book. */
+  combine(book_id: number, memories: number[]): Promise<Generation> {
+    return this.post(`/api/chats/${this.chat.id}/memory/combine`, { book_id, memories } satisfies Omit<CombineMemories, 'op_id'>);
   }
 
   /** Saves a memory from a draft, or says what to settle first. */

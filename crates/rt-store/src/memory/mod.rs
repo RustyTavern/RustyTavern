@@ -8,6 +8,7 @@
 //! out when a prompt is built.
 
 pub mod books;
+pub mod combine;
 mod copy;
 pub mod entries;
 mod prompt;

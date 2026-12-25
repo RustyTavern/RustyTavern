@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- One memory in a book (MEM-01): what it is and covers, its switches, and
-     its text and versions once opened. -->
+     its text and versions once opened. One made from others (MEM-07) holds
+     those. -->
 <script lang="ts">
   import Icon from '../ui/Icon.svelte';
   import IconButton from '../ui/IconButton.svelte';
@@ -9,8 +10,9 @@
   import type { Memory, MemoryMode } from '../../lib/api/types';
   import { search } from '../../lib/chat/search.svelte';
   import { t } from '../../lib/i18n/index.svelte';
-  import { covered, nameOf, type Messages } from '../../lib/memory/memory';
-  import { attempt, trash, updateMemory } from '../../lib/memory/ops';
+  import { covered, nameOf, partsOf, type Messages } from '../../lib/memory/memory';
+  import { attempt, trash, uncombine, updateMemory } from '../../lib/memory/ops';
+  import MemoryRow from './MemoryRow.svelte';
   import MemoryText from './MemoryText.svelte';
   import MemoryVersions from './MemoryVersions.svelte';
 
@@ -21,23 +23,33 @@
     messages: Messages | null;
     /** The books it can be in, its own included. */
     books: { id: number; name: string }[];
-    first: boolean;
-    last: boolean;
-    onmove: (by: -1 | 1) => void;
+    /** Every memory of its book. */
+    all: Memory[];
+    first?: boolean;
+    last?: boolean;
+    /** Null on a memory inside the one it is part of, which has no place of its own. */
+    onmove?: ((by: -1 | 1) => void) | null;
+    /** Whether it is picked to be combined; null while nothing is being picked. */
+    picked?: boolean | null;
+    onpick?: (on: boolean) => void;
     onreload: () => Promise<void>;
     /** Called before the page goes to the covered messages. */
     onleave?: () => void;
   }
-  let { memory, chat, messages, books, first, last, onmove, onreload, onleave }: Props = $props();
+  let { memory, chat, messages, books, all, first = false, last = false, onmove = null, picked = null, onpick, onreload, onleave }: Props = $props();
 
   let open = $state(false);
   let showVersions = $state(false);
+  let showParts = $state(false);
   let dirty = $state(false);
   let busy = $state(false);
 
   const name = $derived(nameOf(memory) || t('memory.untitled'));
+  const parts = $derived(partsOf(memory, all));
   const range = $derived(covered(memory, chat, messages));
   const tier = $derived(memory.tier === 1 ? t('memory.tier.scene') : memory.tier === 2 ? t('memory.tier.arc') : t('memory.tier.higher', { tier: memory.tier }));
+
+  const deletedText = $derived(!memory.made_from.some((f) => f.turned_off) ? 'memory.edit.deleted' : memory.enabled ? 'memory.edit.deletedCombined' : 'memory.edit.deletedCombinedOff');
 
   async function change(patch: Parameters<typeof updateMemory>[1]) {
     busy = true;
@@ -56,10 +68,16 @@
 
 <li class={{ off: !memory.enabled }} data-memory={memory.id}>
   <div class="line">
-    <input type="checkbox" aria-label={t('memory.on', { name })} bind:checked={() => memory.enabled, (on) => void change({ enabled: on })} disabled={busy} />
+    {#if picked !== null}
+      <input type="checkbox" aria-label={t('memory.combine.pick', { name })} bind:checked={() => picked, (on) => onpick?.(on)} />
+    {:else}
+      <input type="checkbox" aria-label={t('memory.on', { name })} bind:checked={() => memory.enabled, (on) => void change({ enabled: on })} disabled={busy} />
+    {/if}
     <button class="name" aria-expanded={open} onclick={() => (open = !open)}><span class={['turn', { open }]}><Icon name="chevron" size={14} /></span><span class="words">{name}</span></button>
-    <IconButton icon="up" label={t('memory.up', { name })} disabled={busy || first} onclick={() => onmove(-1)} />
-    <IconButton icon="down" label={t('memory.down', { name })} disabled={busy || last} onclick={() => onmove(1)} />
+    {#if onmove && picked === null}
+      <IconButton icon="up" label={t('memory.up', { name })} disabled={busy || first} onclick={() => onmove(-1)} />
+      <IconButton icon="down" label={t('memory.down', { name })} disabled={busy || last} onclick={() => onmove(1)} />
+    {/if}
   </div>
   <div class="facts">
     <span class="chip">{tier}</span>
@@ -68,12 +86,22 @@
       <span class="muted">{t('memory.range.gone')}</span>
     {:else if range}
       <button class="link" title={t('memory.range.go')} onclick={go}>
-        {#if range.kind === 'other'}{t('memory.range.otherChat', { title: app.chatTitle(range.chat) })}{:else if range.from === range.to}{t('memory.range.one', { from: range.from })}{:else}{t('memory.range.many', { from: range.from, to: range.to })}{/if}
+        {#if range.kind === 'other'}{t('memory.range.otherChat', { title: app.chatTitle(range.chat) })}{:else if range.from === range.to}{t('memory.range.one', { from: range.from })}{:else if range.gaps}{t('memory.range.gaps', { from: range.from, to: range.to })}{:else}{t('memory.range.many', { from: range.from, to: range.to })}{/if}
       </button>
       {#if range.kind === 'here' && !range.onBranch}<span class="muted" title={t('memory.range.offBranchHint')}>{t('memory.range.offBranch')}</span>{/if}
     {/if}
     {#if memory.stale}<span class="stale" title={t('memory.staleHint')}>{t('memory.stale')}</span>{/if}
   </div>
+  {#if parts.length}
+    <button class="link parts" aria-expanded={showParts} onclick={() => (showParts = !showParts)}><span class={['turn', { open: showParts }]}><Icon name="chevron" size={14} /></span>{t('memory.combine.parts', { count: parts.length })}</button>
+    {#if showParts}
+      <ul>
+        {#each parts as p (p.id)}
+          <MemoryRow memory={p} {all} {chat} {messages} {books} {onreload} {onleave} />
+        {/each}
+      </ul>
+    {/if}
+  {/if}
   {#if open}
     <div class="body">
       {#if memory.stale}<p class="muted small">{t('memory.staleHint')}</p>{/if}
@@ -106,7 +134,10 @@
       {/if}
       <div class="row">
         <button aria-expanded={showVersions} onclick={() => (showVersions = !showVersions)}>{t('memory.versions.title')}</button>
-        <button class="danger" disabled={busy} onclick={() => void trash('memory', memory, t('memory.edit.deleted', { name })).then(onreload)}>{t('memory.edit.delete')}</button>
+        {#if onmove && memory.made_from.length}
+          <button disabled={busy} title={t('memory.combine.undoHint')} onclick={() => void uncombine(memory, name).then(onreload)}>{t('memory.combine.undo')}</button>
+        {/if}
+        <button class="danger" disabled={busy} onclick={() => void trash('memory', memory, t(deletedText, { name })).then(onreload)}>{t('memory.edit.delete')}</button>
       </div>
       {#if showVersions}<MemoryVersions {memory} locked={dirty} />{/if}
     </div>
@@ -126,6 +157,8 @@
   .link { background: none; border: none; padding: 4px 0; color: var(--accent); font: inherit; text-align: left; overflow-wrap: anywhere; }
   .link:hover { text-decoration: underline; }
   .stale { color: var(--danger); }
+  .parts { display: flex; align-items: center; gap: 4px; margin-left: 24px; min-height: 36px; font-size: var(--text-sm); }
+  ul { list-style: none; margin: 0 0 4px 12px; padding: 0 0 0 6px; border-left: 2px solid var(--border); display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 6px 4px; }
   .pick { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; }

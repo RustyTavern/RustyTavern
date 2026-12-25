@@ -356,7 +356,11 @@ async fn world() -> World {
                     content: "A long night.".into(),
                     keywords: vec!["night".into()],
                     tier: 2,
-                    made_from: vec![MadeFrom { id: scene, rev: 2 }],
+                    made_from: vec![MadeFrom {
+                        id: scene,
+                        rev: 2,
+                        turned_off: true,
+                    }],
                     connection_id: Some(7),
                     prompt: Some("Sum up".into()),
                     source: Source::Generated,
@@ -1007,7 +1011,14 @@ async fn memory_books_follow_the_rules_of_a_copy() {
     let first = b
         .w(move |c, u| {
             let made = memories::memory(c, u, arc)?.made_from;
-            assert_eq!(made, [MadeFrom { id: scene, rev: 2 }]);
+            assert_eq!(
+                made,
+                [MadeFrom {
+                    id: scene,
+                    rev: 2,
+                    turned_off: true
+                }]
+            );
             // A text from before the copy can be brought back.
             let m = memories::restore(c, u, scene, 1, 2)?;
             assert_eq!(m.content, "They went another way.");
