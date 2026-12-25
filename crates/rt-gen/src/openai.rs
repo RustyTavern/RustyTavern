@@ -235,10 +235,10 @@ fn settings(target: &Target, req: &TextRequest) -> Map<String, Value> {
             ANTHROPIC_NAMES,
         )
     } else {
-        let names = match is_openai(target) {
-            true if takes_samplers(model) => OPENAI_NAMES,
-            true => THINKING_NAMES,
-            false => NAMES,
+        let names = if is_openai(target) {
+            openai_names(model)
+        } else {
+            NAMES
         };
         map_samplers(&crate::without_random_seed(&req.samplers), names)
     };
@@ -304,25 +304,44 @@ const OPENAI_NAMES: &[(&str, &str)] = &[
     ("seed", "seed"),
 ];
 
+/// What GPT-5.2 and GPT-5.4 take while they do not think.
+const NOT_THINKING_NAMES: &[(&str, &str)] = &[
+    ("temperature", "temperature"),
+    ("top_p", "top_p"),
+    ("seed", "seed"),
+];
+
 /// What is left for OpenAI's thinking models.
 const THINKING_NAMES: &[(&str, &str)] = &[("seed", "seed")];
 
 /// What Anthropic reads on its chat completions address.
 const ANTHROPIC_NAMES: &[(&str, &str)] = &[("temperature", "temperature"), ("top_p", "top_p")];
 
-/// Whether an OpenAI model takes `temperature`, `top_p` and the penalties.
-/// Models that think answer them with a 400: the o series and GPT-5 on, some
-/// of which take them only with thinking switched off. So only the older
-/// families are listed: a name this does not know gets none, and the reply
-/// still works. `ft:` starts the name of a tuned model.
-fn takes_samplers(model: &str) -> bool {
+/// The samplers an OpenAI model takes. Models that think answer
+/// `temperature`, `top_p` and the penalties with a 400, so a name this does
+/// not know gets none of them, and the reply still works. `ft:` starts the
+/// name of a tuned model.
+fn openai_names(model: &str) -> &'static [(&'static str, &'static str)] {
     let model = model.to_lowercase();
     let name = model.strip_prefix("ft:").unwrap_or(&model);
+    // These think only when asked to, which RustyTavern does not do. Only
+    // the plain names and their dates: `-pro` and others always think.
+    let dated = |rest: &str| rest.is_empty() || rest.starts_with("-20");
+    if ["gpt-5.2", "gpt-5.4"]
+        .iter()
+        .any(|m| name.strip_prefix(m).is_some_and(dated))
+    {
+        return NOT_THINKING_NAMES;
+    }
+    let old = ["gpt-3.5", "gpt-4", "chatgpt-4o", "babbage", "davinci"]
+        .iter()
+        .any(|f| name.starts_with(f));
     // The search models refuse them too.
-    !name.contains("-search")
-        && ["gpt-3.5", "gpt-4", "chatgpt-4o", "babbage", "davinci"]
-            .iter()
-            .any(|f| name.starts_with(f))
+    if old && !name.contains("-search") {
+        OPENAI_NAMES
+    } else {
+        THINKING_NAMES
+    }
 }
 
 /// The messages, with images as `image_url` parts holding a data URL.
@@ -534,7 +553,10 @@ mod tests {
         for m in [
             "gpt-5",
             "gpt-5-mini",
-            "gpt-5.4",
+            "gpt-5.1",
+            "gpt-5.2-pro",
+            "gpt-5.4-pro-2026-03-05",
+            "gpt-5.5",
             "gpt-6-sol",
             "o3",
             "o4-mini",
@@ -543,6 +565,17 @@ mod tests {
             "new-model",
         ] {
             assert!(!has(m), "{m}");
+        }
+        // These do not think unless asked, and refuse only the penalties.
+        for m in ["gpt-5.2", "gpt-5.4", "GPT-5.4-2026-03-05"] {
+            let body = sent("https://api.openai.com/v1", m, all.clone());
+            assert_eq!(
+                (&body["temperature"], &body["top_p"]),
+                (&json!(0.9), &json!(0.95)),
+                "{m}"
+            );
+            assert!(body.get("presence_penalty").is_none(), "{m}");
+            assert!(body.get("frequency_penalty").is_none(), "{m}");
         }
     }
 
