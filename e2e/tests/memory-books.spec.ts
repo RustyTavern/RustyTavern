@@ -86,7 +86,9 @@ test('a deleted memory is in the trash and comes back from there', async ({ page
   expect((await env.api.get<any>(path)).memories).toHaveLength(1);
 
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Trash' }).first().click();
+  // The chat's row has a "Move ... to trash" button, so the name must be exact.
+  await expect(page.getByRole('button', { name: 'Move first to trash' })).toBeVisible();
+  await page.getByRole('button', { name: 'Trash', exact: true }).click();
   const row = page.getByRole('listitem').filter({ hasText: 'The gate (Scenes)' });
   await expect(row).toContainText('memory');
   await row.getByRole('button', { name: /restore/i }).click();
