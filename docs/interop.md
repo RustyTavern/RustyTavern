@@ -88,7 +88,7 @@ What a theme is and how to import one is in [themes.md](themes.md).
 - A chat completion preset can be picked for a chat, character or group, or as the active preset. Its entries that are on then make up the prompt, in their order and with their role, and take the place of RustyTavern's system prompt and card layout. An entry that is not in the list is not sent. If the list has no Chat History, the messages go at the end; if it is switched off, they are left out.
   - Used: the markers (World Info, description, personality, scenario, persona, dialogue examples, chat history), `personality_format`, `scenario_format`, `injection_position`, `injection_depth`, `injection_order`, `injection_trigger` and `forbid_overrides`. A card's own system prompt and post-history instructions replace Main and Post-History, with `{{original}}` for the preset's text. A system prompt set closer to the chat than the preset replaces Main.
   - Added by RustyTavern: tools, the memories and the summary right before the chat history, the author's note and World Info at a depth, and the direction for one reply at the end.
-  - The Prompt order in Reply settings is not used while such a preset is active. The cards of other group members go after the description, or before the chat history when the description has no place.
+  - The Prompt order on the Prompt page is not used while such a preset is active. The cards of other group members go after the description, or before the chat history when the description has no place.
   - A reply fails with a message when the entries leave no room for the newest message.
   - Macros run in the order of the list, then in the entries set to a depth. A variable set in an entry at a depth is not there yet for the listed ones.
   - Not used: `wi_format`, `new_chat_prompt` and the other utility prompts, and macros RustyTavern does not know (such as `{{trim}}`), which stay in the text.
@@ -103,7 +103,7 @@ What a theme is and how to import one is in [themes.md](themes.md).
   - The context size is held to what the backend reports, and the reply length to half the context.
 - The editor shows a preset's plain fields (text, numbers, switches). Nested fields other than the prompt list are kept and exported but not shown.
 
-- RustyTavern's own presets (Settings, Reply settings) export to a file with their settings and tool entries, and import from it, also with SillyTavern support off. The file has a `rustytavern_preset` field. Settings that name things on one server, such as lorebooks, are left out. Tool entries are entries of the `prompts` list without text, so another program that reads the list has nothing to send for them.
+- RustyTavern's own presets (Settings, Presets) export to a file with their settings and tool entries, and import from it, also with SillyTavern support off. The file has a `rustytavern_preset` field. Settings that name things on one server, such as lorebooks, are left out. Tool entries are entries of the `prompts` list without text, so another program that reads the list has nothing to send for them.
 
 ## Chat files (.jsonl)
 

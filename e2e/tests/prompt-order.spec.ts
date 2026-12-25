@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // The order of the prompt's parts (PRM-18): parts are moved and switched off
-// on Reply settings, the model gets the prompt that way, and the page is saved
+// on Prompt, the model gets the prompt that way, and the page is saved
 // as a preset that a chat picks.
 
 import { expect, type Page, test } from '@playwright/test';
@@ -9,7 +9,7 @@ import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { choose } from '../lib/select.ts';
 import { cleanScratch } from '../lib/server.ts';
-import { openFold, openSettings } from '../lib/settings.ts';
+import { changeFor, openFold, openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -44,7 +44,7 @@ const storedParts = async () => ((await stored()).prompt_parts_order?.value ?? [
 
 async function openOrder(page: Page) {
   await page.goto(env.server.url);
-  await openSettings(page, 'Reply settings');
+  await openSettings(page, 'Prompt');
   await expect(row(page, 'Summary')).toBeVisible();
 }
 
@@ -119,7 +119,7 @@ test('the page is saved as a preset, and a chat uses that one', { tag: '@phone' 
   const ask = page.getByRole('dialog').filter({ hasText: 'Name of the new preset' });
   await ask.getByRole('textbox').fill('Summary first');
   await ask.getByRole('button', { name: 'Save' }).click();
-  await expect(page.getByRole('listitem').getByRole('button', { name: 'Summary first', exact: true })).toBeVisible();
+  await expect(page.getByText('Saved the preset "Summary first".')).toBeVisible();
 
   await order(page).getByRole('button', { name: 'Reset the order' }).click();
   await expect(order(page).getByTestId('prompt-order-from')).toHaveText('This is the built-in order.');
@@ -127,7 +127,7 @@ test('the page is saved as a preset, and a chat uses that one', { tag: '@phone' 
   expect(await sent()).toContain(CARD);
 
   // The preset kept both the order and the switch.
-  await page.getByRole('listitem').getByRole('button', { name: 'Summary first', exact: true }).click();
+  await changeFor(page, 'Summary first');
   await expect(row(page, 'Description').getByRole('checkbox')).not.toBeChecked();
   expect((await names(page))[1]).toBe('Summary');
 
@@ -199,9 +199,10 @@ test('a preset with prompt entries has its own order', { tag: '@phone' }, async 
   const id = (await env.api.get<any>('/api/presets')).find((p: any) => p.name === 'Haiku').id;
   await env.api.setUserSetting('preset', id);
   await page.goto(env.server.url);
-  await openSettings(page, 'Reply settings');
+  await openSettings(page, 'Prompt');
   await expect(order(page)).toContainText('The preset "Haiku" sets the order with its own prompt entries.');
   await expect(order(page).getByRole('checkbox')).toHaveCount(0);
+  await expect(page.locator('[data-setting="system_prompt"]')).toContainText('Haiku sends its own prompt entries instead.');
   await order(page).getByRole('button', { name: 'Open its entries' }).click();
   await expect(page.getByRole('heading', { name: /^Haiku/ })).toBeVisible();
   await expect(page.getByTestId('prompt-entry').first()).toContainText('main');

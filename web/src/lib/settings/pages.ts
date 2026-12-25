@@ -6,7 +6,7 @@
 
 import type { TabTarget } from '../api/types';
 import { t } from '../i18n/index.svelte';
-import { SAMPLERS } from './generationFields';
+import { FIELDS, SYSTEM_PROMPT } from './generationFields';
 import { ROWS, SECTIONS } from './longChats';
 
 /** What decides whether someone sees a page or a setting. */
@@ -70,35 +70,32 @@ export const PAGES: Record<PageId, Page> = {
     title: () => t('settings.index.page.replies'),
     kind: 'generation',
     settings: [
-      { id: 'preset', name: () => t('settings.generation.activeTitle') },
-      { id: 'max_tokens', name: () => t('settings.generation.replyLength'), help: () => t('settings.generation.help.replyLength') },
-      { id: 'context_length', name: () => t('settings.generation.contextSize'), help: () => t('settings.generation.help.contextSize') },
-      { id: 'finish_sentences', name: () => t('settings.generation.finishSentences'), help: () => t('settings.generation.help.finishSentences') },
-      { id: 'finish_sentences_tokens', name: () => t('settings.generation.finishBudget'), help: () => t('settings.generation.help.finishBudget') },
-      ...SAMPLERS.map((s) => ({ id: `sampler.${s.key}`, name: () => t(s.label), help: () => t(s.help) })),
-      { id: 'lore_scan_depth', name: () => t('settings.generation.scanDepth'), help: () => t('settings.generation.help.scanDepth') },
-      { id: 'lore_budget', name: () => t('settings.generation.budget'), help: () => t('settings.generation.help.budget') },
-      { id: 'prompt_parts_order', name: () => t('settings.promptOrder.title'), help: () => t('settings.promptOrder.help') },
-      { id: 'system_prompt', name: () => t('settings.generation.systemPromptTitle'), help: () => t('settings.generation.help.systemPrompt') },
+      { id: 'replies.place', name: () => t('settings.place.title'), help: () => t('settings.place.about') },
+      ...FIELDS.map((f) => ({ id: f.key, name: () => t(f.name), help: () => t(f.help) })),
     ],
   },
   presets: {
     title: () => t('settings.index.page.presets'),
     kind: 'presets',
     settings: [
+      { id: 'preset', name: () => t('settings.generation.activeTitle'), help: () => t('settings.presets.activeAbout') },
       { id: 'presets.edit', name: () => t('settings.presets.pick'), help: () => t('settings.presets.intro') },
       { id: 'presets.prompts', name: () => t('settings.presets.prompts.title'), help: () => t('settings.presets.prompts.help') },
       { id: 'presets.tools', name: () => t('settings.presets.tools.title'), help: () => t('settings.presets.tools.help') },
-      { id: 'presets.import', name: () => t('settings.presets.importFile'), when: st },
+      { id: 'presets.add', name: () => t('settings.presets.add') },
+      { id: 'presets.import', name: () => t('settings.presets.importFile') },
     ],
   },
   prompt: {
     title: () => t('settings.index.page.prompt'),
     kind: 'prompt_format',
     settings: [
+      { id: 'prompt.place', name: () => t('settings.place.title'), help: () => t('settings.place.about') },
+      { id: 'system_prompt', name: () => t(SYSTEM_PROMPT.name), help: () => t(SYSTEM_PROMPT.help) },
+      { id: 'system_prompt.import', name: () => t('settings.promptFormat.importedPrompt'), help: () => t('settings.promptFormat.importedPromptAbout'), when: (v) => v.systemPrompts },
+      { id: 'prompt_parts_order', name: () => t('settings.promptOrder.title'), help: () => t('settings.promptOrder.help') },
       { id: 'instruct_format', name: () => t('settings.promptFormat.instructTitle'), help: () => t('settings.promptFormat.instructAbout') },
       { id: 'instruct_templates', name: () => t('settings.promptFormat.templatesTitle') },
-      { id: 'system_prompt.import', name: () => t('settings.promptFormat.systemPromptTitle'), help: () => t('settings.promptFormat.systemPromptAbout'), when: (v) => v.systemPrompts },
       { id: 'utc_offset_minutes', name: () => t('settings.promptFormat.timeZoneTitle'), help: () => t('settings.promptFormat.timeZoneAbout', { time: '{{time}}', date: '{{date}}', weekday: '{{weekday}}', offset: '…' }) },
       { id: 'global_variables', name: () => t('settings.promptFormat.globalsTitle'), help: () => t('settings.promptFormat.globalsAbout', { get: '{{getglobalvar::name}}', set: '{{setglobalvar::name::value}}' }) },
     ],

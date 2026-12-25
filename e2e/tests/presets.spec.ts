@@ -11,7 +11,7 @@
 import { type Browser, type Page, expect, test } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
-import { openSettings } from '../lib/settings.ts';
+import { openPreset as pick, openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -57,15 +57,6 @@ async function openPresets(page: Page) {
   await expect(page.getByRole('heading', { name: 'Presets', exact: true })).toBeVisible();
 }
 
-async function pick(page: Page, name: string) {
-  const box = page.getByRole('combobox', { name: 'Preset to edit' });
-  await box.click();
-  await box.fill(name);
-  await page.getByRole('option', { name, exact: true }).click();
-  // The kind follows the name; the index has a group called "Story" too.
-  await expect(page.getByRole('heading', { name: new RegExp(`^${name} .`) })).toBeVisible();
-}
-
 function file(name: string, body: unknown) {
   return { name, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(body)) };
 }
@@ -90,14 +81,21 @@ test('preset files import, go into a section, show grouped in the picker and exp
   await input.setInputFiles(file('Plain.json', plain));
   await expect(page.getByRole('heading', { name: /^Plain/ })).toContainText('Instruct template');
 
+  // The list has a heading for each section.
+  await page.getByRole('button', { name: 'All presets' }).click();
+  await expect(page.getByRole('list', { name: 'From SillyTavern, Roleplay' }).getByRole('listitem')).toHaveCount(1);
+  await expect(page.getByRole('list', { name: 'From SillyTavern', exact: true }).getByRole('button', { name: 'Plain', exact: true })).toBeVisible();
+
   // The picker lists sections as groups and searches names and sections.
-  const box = page.getByRole('combobox', { name: 'Preset to edit' });
+  const box = page.getByRole('combobox', { name: 'Active preset' });
   await box.click();
-  const list = page.getByRole('listbox', { name: 'Preset to edit' });
+  const list = page.getByRole('listbox', { name: 'Active preset' });
   await expect(list.getByRole('group', { name: 'Roleplay' }).getByRole('option', { name: 'Story' })).toBeVisible();
   await box.fill('role');
   await expect(list.getByRole('option')).toHaveCount(1);
   await list.getByRole('option', { name: 'Story' }).click();
+  await expect(page.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Story', exact: true }) })).toContainText('In use');
+  await pick(page, 'Story');
   await expect(page.getByRole('heading', { name: /^Story ./ })).toBeVisible();
 
   const all: { id: number; name: string }[] = await env.api.get('/api/presets');

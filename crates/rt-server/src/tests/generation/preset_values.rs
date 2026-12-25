@@ -211,3 +211,127 @@ async fn a_waiting_reply_keeps_the_numbers_it_was_queued_with() {
     g.reply("op-pv-gen002").await;
     assert_eq!(sizes(&g, 2), json!([0.9, 2000, 9]));
 }
+
+impl<F> Gen<F> {
+    async fn in_use(&self, scope: &str) -> Value {
+        let uri = format!("/api/settings/in-use?scope={scope}");
+        let (s, _, v) = send(&self.h.app, get(&uri, None)).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        v
+    }
+}
+
+#[tokio::test]
+async fn a_page_is_told_the_values_a_reply_uses() {
+    use rt_core::settings::Scope;
+    let g = setup(&["Ok."], 1).await;
+    g.say("op-pv-say001", "HELLO").await;
+    let connection: i64 =
+        g.h.store
+            .read(|c| Ok(c.query_row("SELECT id FROM connections", [], |r| r.get(0))?))
+            .await
+            .unwrap();
+    let conn = format!("connection:{connection}");
+    let of = |v: &Value, key: &str, side: &str| v["values"][key][side].clone();
+
+    let v = g.in_use("user").await;
+    assert_eq!(v["preset"], Value::Null);
+    assert_eq!(v["connection"]["id"], connection);
+    assert_eq!(v["values"], json!({}));
+
+    // An older setting that holds the samplers in one object counts too.
+    g.user_setting("samplers", json!({"temperature": 0.2, "min_p": 0.05}))
+        .await;
+    g.user_setting("sampler.min_p", json!(0.06)).await;
+    g.user_setting("max_tokens", json!(20)).await;
+    g.set_in(Scope::Connection(connection), "max_tokens", json!(25))
+        .await;
+    let v = g.in_use(&conn).await;
+    assert_eq!(
+        of(&v, "sampler.temperature", "wider"),
+        json!({"value": 0.2, "from": "user"})
+    );
+    assert_eq!(of(&v, "sampler.min_p", "wider")["value"], 0.06);
+    assert_eq!(of(&v, "max_tokens", "wider")["value"], 20);
+    assert_eq!(of(&v, "max_tokens", "closer"), Value::Null);
+
+    // The numbers of the active preset's file win over both.
+    let id = g.use_story(numbers()).await;
+    let preset = format!("preset:{id}");
+    let v = g.in_use("user").await;
+    assert_eq!(v["preset"]["id"], id);
+    assert_eq!(v["preset"]["has_order"], false);
+    assert_eq!(
+        of(&v, "sampler.temperature", "closer"),
+        json!({"value": 0.123, "from": preset})
+    );
+    assert_eq!(of(&v, "sampler.min_p", "closer"), Value::Null);
+    let v = g.in_use(&conn).await;
+    assert_eq!(of(&v, "max_tokens", "closer")["value"], 77);
+
+    // Set for the preset, that one wins, and its file is what it falls back to.
+    g.set_in(Scope::Preset(id), "sampler.temperature", json!(0.4))
+        .await;
+    let v = g.in_use(&preset).await;
+    assert_eq!(
+        of(&v, "sampler.temperature", "wider"),
+        json!({"value": 0.123, "from": preset})
+    );
+    assert_eq!(of(&v, "sampler.min_p", "wider")["from"], "user");
+    let v = g.in_use("user").await;
+    let shown = |key| of(&v, key, "closer")["value"].clone();
+    g.reply("op-pv-gen001").await;
+    assert_eq!(
+        sizes(&g, 0),
+        json!([
+            shown("sampler.temperature"),
+            shown("context_length"),
+            shown("max_tokens")
+        ]),
+        "the page and the reply agree"
+    );
+    assert_eq!(g.fake.requests()[0]["min_p"], 0.06);
+}
+
+#[tokio::test]
+async fn a_page_shows_the_context_size_the_backend_can_take() {
+    use rt_core::settings::Scope;
+    let g = setup(&["Ok."], 1).await;
+    g.say("op-pv-say002", "HELLO").await;
+    let id = g.use_story(numbers()).await;
+    g.set_in(Scope::Preset(id), "context_length", json!(1_000_000))
+        .await;
+    let v = g.in_use("user").await;
+    g.reply("op-pv-gen002").await;
+    let shown = &v["values"]["context_length"]["closer"]["value"];
+    assert_eq!(shown, &sizes(&g, 0)[1]);
+    assert_ne!(shown, &json!(1_000_000));
+}
+
+#[tokio::test]
+async fn a_null_in_an_older_samplers_object_is_not_a_value() {
+    use rt_core::settings::Scope;
+    let g = setup(&["Ok."], 1).await;
+    g.say("op-pv-say003", "HELLO").await;
+    let id = g.use_story(numbers()).await;
+    g.set_in(Scope::Preset(id), "samplers", json!({"temperature": null}))
+        .await;
+    let v = g.in_use(&format!("preset:{id}")).await;
+    g.reply("op-pv-gen003").await;
+    assert_eq!(v["values"]["sampler.temperature"]["wider"]["value"], 0.123);
+    assert_eq!(sizes(&g, 0)[0], 0.123);
+}
+
+#[tokio::test]
+async fn only_places_with_reply_settings_can_be_asked_about() {
+    let g = setup(&["Ok."], 1).await;
+    for (scope, want) in [
+        (format!("chat:{}", g.chat), StatusCode::BAD_REQUEST),
+        ("tab".into(), StatusCode::BAD_REQUEST),
+        ("preset:999".into(), StatusCode::NOT_FOUND),
+        ("connection:999".into(), StatusCode::NOT_FOUND),
+    ] {
+        let uri = format!("/api/settings/in-use?scope={scope}");
+        assert_eq!(send(&g.h.app, get(&uri, None)).await.0, want, "{scope}");
+    }
+}

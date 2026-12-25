@@ -24,6 +24,7 @@ pub fn routes() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/api/settings", routing::get(get_scope).post(set))
         .route("/api/settings/resolve", routing::get(resolve))
+        .route("/api/settings/in-use", routing::get(in_use))
         .route(
             "/api/quick-replies/import",
             routing::post(import_quick_replies),
@@ -94,6 +95,37 @@ pub async fn resolve(
         .read(move |c| settings::resolve(c, user.id, &scopes))
         .await?;
     Ok(Json(resolved))
+}
+
+/// `GET /api/settings/in-use?scope=preset:3`: the reply settings around the
+/// scope a settings page edits, by the rules replies use.
+#[utoipa::path(
+    get,
+    path = "/api/settings/in-use",
+    tag = "settings",
+    params(("scope" = String, Query, description = "`user`, `connection:<id>` or `preset:<id>`")),
+    responses(
+        (status = 200, description = "Per setting, the value from a wider scope that is used when this one sets none, and the value from a closer scope that is used instead of this one's.", body = Object),
+        (status = 400, description = "Another scope."),
+        (status = 404, description = "No such connection or preset.")
+    )
+)]
+pub async fn in_use(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Query(q): Query<ScopeQuery>,
+) -> ApiResult<Json<rt_engine::layers::InUse>> {
+    let scope = parse_scope(&q.scope)?;
+    if !matches!(scope, Scope::User | Scope::Connection(_) | Scope::Preset(_)) {
+        return Err(ApiError::bad_request(
+            "pick your own settings, a connection or a preset: user, connection:<id> or preset:<id>",
+        ));
+    }
+    let values = state
+        .store
+        .read(move |c| rt_engine::layers::in_use(c, user.id, scope))
+        .await?;
+    Ok(Json(values))
 }
 
 #[derive(Debug, Deserialize)]

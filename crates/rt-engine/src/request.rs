@@ -7,6 +7,7 @@ use rt_core::settings::Scope;
 use rt_store::settings;
 use serde_json::{Map, Value, json};
 
+use crate::layers::{closest, layers};
 use crate::prompt::rand_percent;
 
 /// Settings that shape a reply, copied into the job when it is queued.
@@ -42,43 +43,6 @@ const GEN_KEYS: &[&str] = &[
 /// its own key so two tabs editing different samplers never conflict
 /// (rule 12).
 pub const SAMPLER_PREFIX: &str = "sampler.";
-
-/// Samplers resolved field by field: in each scope from widest to
-/// narrowest, a whole `samplers` object (older and imported settings) and
-/// then the `sampler.*` keys override single values. `file` holds the
-/// numbers of the preset's own file, which come before both in its scope.
-fn merged_samplers(
-    c: &rt_store::rusqlite::Connection,
-    uid: i64,
-    scopes: &[Scope],
-    file: &Map<String, Value>,
-) -> rt_store::Result<Map<String, Value>> {
-    let mut out = Map::new();
-    let mut ordered = scopes.to_vec();
-    ordered.sort_by_key(|s| s.rank());
-    for s in ordered {
-        if matches!(s, Scope::Preset(_)) {
-            for (k, v) in file {
-                if let Some(name) = k.strip_prefix(SAMPLER_PREFIX) {
-                    out.insert(name.to_string(), v.clone());
-                }
-            }
-        }
-        let layer = settings::scope(c, uid, s)?;
-        if let Some(Value::Object(m)) = layer.get("samplers").map(|e| &e.value) {
-            for (k, v) in m {
-                out.insert(k.clone(), v.clone());
-            }
-        }
-        for (k, e) in &layer {
-            if let Some(name) = k.strip_prefix(SAMPLER_PREFIX) {
-                out.insert(name.to_string(), e.value.clone());
-            }
-        }
-    }
-    out.retain(|_, v| !v.is_null());
-    Ok(out)
-}
 
 /// The tab scope: overrides a tab sends with its request, applied over
 /// every stored scope and kept in the job like the rest, but never saved
@@ -178,37 +142,31 @@ pub fn snapshot(
         preset_prompts = p.prompts();
         preset_values = p.values;
     }
-    let resolved = settings::resolve(c, uid, &scopes)?;
+    let layers = layers(c, uid, &scopes, &preset_values)?;
     let mut snapshot: Map<String, Value> = GEN_KEYS
         .iter()
-        .filter_map(|k| {
-            resolved
-                .get(*k)
-                .map(|r| ((*k).to_string(), r.value.clone()))
-        })
+        .filter_map(|k| closest(&layers, k).map(|(_, v)| ((*k).to_string(), v.clone())))
         .collect();
-    for (k, v) in &preset_values {
-        // A value stored for the preset, or closer to the chat, wins over
-        // the one in its file.
-        let stored = resolved
-            .get(k)
-            .is_some_and(|r| r.from.rank() >= Scope::Preset(0).rank());
-        if GEN_KEYS.contains(&k.as_str()) && !stored {
-            snapshot.insert(k.clone(), v.clone());
-        }
-    }
     if let Some(p) = &mut preset_prompts {
         // A system prompt set closer to the chat than the preset wins over
         // the preset's, like any other setting.
-        let closer = |r: &&rt_core::settings::Resolved| r.from.rank() > Scope::Preset(0).rank();
-        let set = resolved.get("system_prompt").filter(closer);
+        let set = closest(&layers, "system_prompt")
+            .filter(|(l, _)| l.from.rank() > Scope::Preset(0).rank());
         p.system_prompt = match overrides.get("system_prompt") {
             Some(v) => v.as_str(),
-            None => set.and_then(|r| r.value.as_str()),
+            None => set.and_then(|(_, v)| v.as_str()),
         }
         .map(str::to_string);
     }
-    let mut samplers = merged_samplers(c, uid, &scopes, &preset_values)?;
+    let mut samplers = Map::new();
+    for l in &layers {
+        for (k, v) in &l.values {
+            if let Some(name) = k.strip_prefix(SAMPLER_PREFIX) {
+                samplers.insert(name.to_string(), v.clone());
+            }
+        }
+    }
+    samplers.retain(|_, v| !v.is_null());
     apply_overrides(&mut snapshot, &mut samplers, overrides)?;
     if samplers.is_empty() {
         snapshot.remove("samplers");
