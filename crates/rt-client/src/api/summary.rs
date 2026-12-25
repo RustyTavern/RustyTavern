@@ -44,6 +44,10 @@ pub struct StoredSummary {
 pub struct SummaryState {
     /// Null when the chat never had a summary (save with `base_rev` 0).
     pub summary: Option<StoredSummary>,
+    /// Summary is switched off in the prompt order, so none is sent.
+    pub switched_off: bool,
+    /// Automatic updates go on while it is switched off.
+    pub auto_when_off: bool,
 }
 
 /// One row of `GET /api/chats/{id}/summary/versions`, newest first.

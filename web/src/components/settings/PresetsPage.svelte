@@ -7,7 +7,7 @@
 <script lang="ts">
   import Select from '../ui/Select.svelte';
   import ExpandBox from '../ui/ExpandBox.svelte';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http, newOpId, qs } from '../../lib/api/http';
   import { t, tDynamic, type Key } from '../../lib/i18n/index.svelte';
@@ -15,6 +15,8 @@
   import IconButton from '../ui/IconButton.svelte';
   import Icon from '../ui/Icon.svelte';
   import { PresetSaves, type Change, type Edit } from '../../lib/settings/preset-saves';
+  import { wanted } from '../../lib/settings/wanted.svelte';
+  import { RowDrag } from '../../lib/ui/rowDrag.svelte';
   import ToolEntryEditor from './ToolEntryEditor.svelte';
   import type { Tool } from '../../lib/api/types';
   import {
@@ -81,7 +83,7 @@
   let ownSection: string | null = null;
   let collapsed = $state<Record<string, boolean>>({});
   let openEntry = $state<string | null>(null);
-  let drag = $state<{ from: number; over: number } | null>(null);
+  const drag = new RowDrag((from, before) => moveRow(from, before));
   let fileInput: HTMLInputElement | undefined = $state();
 
   const rowsOf = (p: Preset): Row[] => toRows(promptOrder(p.data), promptSections(p.layout));
@@ -155,6 +157,14 @@
       app.toast(errText(e), 'error');
     }
   }
+
+  // Another page asked for a preset. This page may have been open already.
+  $effect(() => {
+    const id = wanted.preset;
+    if (id === null) return;
+    wanted.preset = null;
+    void untrack(() => load(id));
+  });
 
   onMount(() => {
     void loadList();
@@ -347,23 +357,6 @@
     return (detail && promptEntry(detail.data, id)?.name) || id;
   }
 
-  // Dragging by the handle works with a mouse, a pen and a finger: the
-  // handle captures the pointer and the row under it is the drop target.
-  function dragStart(e: PointerEvent, i: number) {
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    drag = { from: i, over: i };
-    e.preventDefault();
-  }
-
-  function dragMove(e: PointerEvent) {
-    if (!drag) return;
-    const el = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-row]');
-    if (!el) return;
-    const i = Number(el.dataset.row);
-    const box = el.getBoundingClientRect();
-    drag.over = e.clientY > box.top + box.height / 2 ? i + 1 : i;
-  }
-
   /** Moves a row to before the row now at `to`, or to the end. */
   function moveRow(from: number, to: number) {
     const target = rows[to];
@@ -372,13 +365,6 @@
       const i = now.findIndex((r) => rowKey(r) === before);
       return move(now, at, i < 0 ? now.length : i);
     });
-  }
-
-  function dragEnd() {
-    if (!drag) return;
-    const { from, over } = drag;
-    drag = null;
-    if (over !== from && over !== from + 1) moveRow(from, over);
   }
 
   function on(m: OrderItem[]): number {
@@ -472,12 +458,12 @@
         <h3>{isOwn ? t('settings.presets.tools.title') : t('settings.presets.prompts.title')}</h3>
         {#if isOwn}<p class="muted small">{t('settings.presets.tools.help')}</p>{/if}
         {#if rows.length || !isOwn}<p class="muted small">{t('settings.presets.prompts.help')}</p>{/if}
-        <ul class={['prompts', { dragging: drag !== null }]}>
+        <ul class={['prompts', { dragging: drag.now !== null }]}>
           {#each rows as r, i (rowKey(r))}
             {#if !hidden.has(i)}
               <li
                 data-row={i}
-                class={[r.kind, { off: r.kind === 'entry' && !r.item.enabled, dropBefore: drag && drag.over === i, dropAfter: drag && drag.over === rows.length && i === rows.length - 1 }]}
+                class={[r.kind, { off: r.kind === 'entry' && !r.item.enabled, dropBefore: drag.now?.over === i, dropAfter: drag.now?.over === rows.length && i === rows.length - 1 }]}
                 data-testid={r.kind === 'section' ? 'prompt-section' : 'prompt-entry'}
               >
                 <button
@@ -485,10 +471,7 @@
                   class="handle"
                   aria-label={t('settings.presets.prompts.drag')}
                   title={t('settings.presets.prompts.drag')}
-                  onpointerdown={(e) => dragStart(e, i)}
-                  onpointermove={dragMove}
-                  onpointerup={dragEnd}
-                  onpointercancel={() => (drag = null)}><Icon name="grip" /></button>
+                  {...drag.handle(i)}><Icon name="grip" /></button>
                 {#if r.kind === 'section'}
                   {@render sectionRow(r.section, i, members(rows, i))}
                 {:else}

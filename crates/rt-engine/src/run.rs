@@ -322,7 +322,7 @@ const NO_LATER_SUMMARY: &str = "The model wrote no summary for the next part, so
 
 const TOO_MANY_CALLS: &str = "The model asked for more tool calls at once than RustyTavern runs, so the reply was stopped. Regenerate to try again.";
 
-const ONLY_CALLED: &str = "The model called tools but wrote no reply. Regenerate to try again, or raise the number of tool rounds under Settings, Tools if this keeps happening.";
+const ONLY_CALLED: &str = "The model called tools but wrote no reply. Regenerate to try again, or raise the number of tool rounds under Settings, Tools and skills if this keeps happening.";
 
 /// Keeps the newest request of a job for the inspector.
 async fn save_sent(engine: &Engine, id: i64, sent: &crate::sent::Sent) {

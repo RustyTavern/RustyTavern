@@ -54,6 +54,7 @@ export interface SafeMode {
   limit: number;
 }
 
+import { changesPromptOrder } from './settings/promptParts';
 import * as tabs from './tabs';
 import { Guards, type LeaveChoice } from './ui/leave';
 
@@ -489,6 +490,7 @@ class App {
 
   private onEvent(e: Event): void {
     for (const fn of this.eventListeners) fn(e);
+    if (changesPromptOrder(e)) for (const c of allChats()) if (c.summary.loaded) void c.summary.load();
     switch (e.kind) {
       case 'chat': {
         const p = e.payload as ChatEventPayload;

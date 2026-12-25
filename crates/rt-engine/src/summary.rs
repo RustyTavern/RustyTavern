@@ -143,6 +143,46 @@ fn auto_rules(
     (auto, save)
 }
 
+/// What the order of the prompt's parts means for a chat's summary (PRM-18).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InPrompt {
+    /// It is not switched off.
+    pub on: bool,
+    /// Automatic updates go on while it is off.
+    pub keep_writing: bool,
+}
+
+impl InPrompt {
+    fn pauses(self) -> bool {
+        !self.on && !self.keep_writing
+    }
+}
+
+/// Reads it for the next reply in the chat. In a group that is one of its
+/// first member.
+pub fn in_prompt(
+    c: &rt_store::rusqlite::Connection,
+    uid: i64,
+    chat_id: i64,
+) -> rt_store::Result<InPrompt> {
+    use rt_core::prompt_parts::{KEEP_SUMMARIES, KEY, Part, PartsOrder};
+    let scopes = crate::connection::chat_scopes(c, uid, chat_id, None)?;
+    let connection = crate::connection::choose(c, uid, &scopes, None)?.map(|c| c.id);
+    let (scopes, preset) = crate::connection::with_preset(c, uid, scopes, connection)?;
+    let resolved = settings::resolve(c, uid, &scopes)?;
+    let order = match preset.and_then(|p| p.prompts()) {
+        // Its own order is used, and that one has no switch for the summary.
+        Some(_) => None,
+        None => resolved.get(KEY).and_then(|r| PartsOrder::read(&r.value)),
+    };
+    Ok(InPrompt {
+        on: order.is_none_or(|o| o.is_on(Part::Summary)),
+        keep_writing: resolved
+            .get(KEEP_SUMMARIES)
+            .is_some_and(|r| r.value == Value::Bool(true)),
+    })
+}
+
 /// Queues an automatic summary job in the chat if one is due. Everything
 /// is checked again inside the write, so a hand-started job, a reply or a
 /// draft that appeared meanwhile wins.
@@ -178,6 +218,10 @@ pub fn auto_one(
     let new = pending.messages.iter().filter(|m| m.id > after).count() as u64;
     let quiet = (now - newest).max(0) as u64;
     if auto.due(new, quiet).is_none() {
+        return Ok(None);
+    }
+    // Last, because it reads the preset too.
+    if in_prompt(tx, uid, chat_id)?.pauses() {
         return Ok(None);
     }
     // The connection the job would use, which may not be the chat's own.

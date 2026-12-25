@@ -37,7 +37,7 @@ async fn try_ask(g: &Gen, op: &str, body: Value) -> Result<Value, String> {
     .map_err(|e| e.message)
 }
 
-async fn ask(g: &Gen, op: &str, body: Value) -> i64 {
+pub(super) async fn ask(g: &Gen, op: &str, body: Value) -> i64 {
     try_ask(g, op, body).await.unwrap()["id"].as_i64().unwrap()
 }
 
@@ -719,7 +719,7 @@ async fn an_extension_cannot_fill_the_queue() {
 #[tokio::test]
 async fn a_jobs_context_keeps_the_built_in_order_under_a_chat_preset() {
     let g = setup(&["Ok."], 1).await;
-    let context = json!({"chat_id": g.chat});
+    let context = json!({"chat_id": g.chat, "context": "chat"});
     let first = ask(&g, "op-text-0001", context.clone()).await;
     g.finished(first).await;
     g.use_story(json!({"prompts": [{"identifier": "main", "content": "MARKER"}]}))

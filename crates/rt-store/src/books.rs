@@ -13,6 +13,8 @@
 use std::collections::BTreeMap;
 
 use rt_core::preset as keys;
+use rt_core::preset_prompts::PresetPrompts;
+use rt_core::prompt_parts;
 use rt_core::settings::Scope;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -578,6 +580,22 @@ pub struct PresetView {
     /// The settings an imported file's numbers stand for
     /// ([`rt_core::preset_values`]). A setting stored for the preset wins.
     pub values: Map<String, Value>,
+    /// It has prompt entries that give the prompt its order.
+    pub has_order: bool,
+}
+
+impl PresetView {
+    /// The entries that give the prompt its order, for a chat completion
+    /// preset that has some.
+    pub fn prompts(&self) -> Option<PresetPrompts> {
+        prompts(&self.kind, &self.data)
+    }
+}
+
+fn prompts(kind: &str, data: &Value) -> Option<PresetPrompts> {
+    (kind == "chat_completion")
+        .then(|| rt_core::preset_prompts::active(data))
+        .flatten()
 }
 
 pub fn list_presets(conn: &Connection, user_id: i64) -> Result<Vec<PresetView>> {
@@ -594,6 +612,7 @@ pub fn list_presets(conn: &Connection, user_id: i64) -> Result<Vec<PresetView>> 
         Ok(PresetView {
             id: r.get(0)?,
             values: rt_core::preset_values::of(&kind, &data),
+            has_order: prompts(&kind, &data).is_some(),
             kind,
             name: r.get(2)?,
             rev: r.get(3)?,
@@ -665,6 +684,37 @@ pub fn create_preset(
     let p = preset(conn, user_id, id)?;
     emit_preset(conn, user_id, &p, "created")?;
     Ok(p)
+}
+
+/// A new preset from what is set for all chats or for one connection
+/// (PRM-18): the values a preset can hold, and the order of the prompt's
+/// parts in use there, also when a connection takes it from all chats. The
+/// values it is made from stay.
+pub fn preset_from_settings(
+    conn: &Connection,
+    user_id: i64,
+    name: &str,
+    from: Scope,
+) -> Result<PresetView> {
+    match from {
+        Scope::User => {}
+        Scope::Connection(id) => {
+            crate::connections::get(conn, user_id, id)?;
+        }
+        _ => {
+            return Err(StoreError::Invalid(format!(
+                "a preset can be made from the settings of user or connection:<id>, not of {from}"
+            )));
+        }
+    }
+    let made = create_preset(conn, user_id, name, None)?;
+    let scope = Scope::Preset(made.id);
+    for (key, r) in crate::settings::resolve(conn, user_id, &[Scope::User, from])? {
+        if portable(&key) && !r.value.is_null() && (r.from == from || key == prompt_parts::KEY) {
+            crate::settings::set_latest(conn, user_id, scope, &key, &r.value)?;
+        }
+    }
+    Ok(made)
 }
 
 pub fn rename_preset(
@@ -871,6 +921,8 @@ fn portable(key: &str) -> bool {
                 | "finish_sentences_tokens"
                 | "lore_scan_depth"
                 | "lore_budget"
+                | "system_prompt"
+                | prompt_parts::KEY
         )
 }
 
@@ -911,10 +963,11 @@ pub fn import_own_preset(
     )?;
     let values = file.get(OWN_FIELD).and_then(|o| o.get("settings"));
     for (k, v) in values.and_then(Value::as_object).into_iter().flatten() {
-        let fits = if k == "samplers" {
-            v.is_object()
-        } else {
-            v.is_number() || v.is_boolean()
+        let fits = match k.as_str() {
+            "samplers" => v.is_object(),
+            "system_prompt" => v.is_string(),
+            prompt_parts::KEY => v.is_array(),
+            _ => v.is_number() || v.is_boolean(),
         };
         if portable(k) && fits {
             let scope = rt_core::settings::Scope::Preset(made.id);

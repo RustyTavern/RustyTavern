@@ -17,6 +17,7 @@ describe('the summary settings in use', () => {
       summary_connection: null,
       summary_auto_every: 0,
       summary_auto_idle: 0,
+      summary_auto_when_off: false,
       summary_auto_save: false,
     });
   });

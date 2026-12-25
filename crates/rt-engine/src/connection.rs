@@ -150,6 +150,27 @@ pub fn chat_scopes(
     Ok(scopes)
 }
 
+/// `scopes` (as [`chat_scopes`] gives them) with the connection and the
+/// active preset (SYS-17) in their place between the user's defaults and the
+/// character, so a chat can still override one value. Also gives the preset.
+pub fn with_preset(
+    c: &Connection,
+    uid: i64,
+    mut scopes: Vec<Scope>,
+    connection_id: Option<i64>,
+) -> rt_store::Result<(Vec<Scope>, Option<rt_store::books::PresetView>)> {
+    let mut at = 1;
+    if let Some(id) = connection_id {
+        scopes.insert(at, Scope::Connection(id));
+        at += 1;
+    }
+    let preset = preset(c, uid, &scopes)?.map(|(p, _)| p);
+    if let Some(p) = &preset {
+        scopes.insert(at, Scope::Preset(p.id));
+    }
+    Ok((scopes, preset))
+}
+
 /// The connection's name, even when it is in the trash.
 fn name_of(c: &Connection, uid: i64, id: i64) -> rusqlite::Result<Option<(String, bool)>> {
     c.query_row(

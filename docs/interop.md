@@ -17,7 +17,7 @@ Nothing is dropped on import. Data RustyTavern cannot use yet is stored as it wa
 
 ## Memory books
 
-- `GET /api/memory/books/{id}/export` writes a memory book as a World Info file: title, text, keywords, always on or by keyword, on or off, order, position, depth and role.
+- `GET /api/memory/books/{id}/export` writes a memory book as a World Info file: title, text, keywords, always on or by keyword, on or off, order, position, depth and role. In RustyTavern a memory is either at a depth or with the other memories in the prompt order. Before or after the card, as a file has it, is kept and exported again.
 - What only RustyTavern has stays out: which messages a memory covers, its tier, what it was made from, its versions and the book's priority. In SillyTavern a memory therefore hides no messages.
 
 ### Books made with MemoryBooks
@@ -87,12 +87,12 @@ What a theme is and how to import one is in [themes.md](themes.md).
 - Prompt sections in a chat completion preset are RustyTavern's own and are not in the export; the order and on/off state of the entries are, in SillyTavern's `prompt_order` for character id 100001 (or the first list when that one is missing).
 - A chat completion preset can be picked for a chat, character or group, or as the active preset. Its entries that are on then make up the prompt, in their order and with their role, and take the place of RustyTavern's system prompt and card layout. An entry that is not in the list is not sent. If the list has no Chat History, the messages go at the end; if it is switched off, they are left out.
   - Used: the markers (World Info, description, personality, scenario, persona, dialogue examples, chat history), `personality_format`, `scenario_format`, `injection_position`, `injection_depth`, `injection_order`, `injection_trigger` and `forbid_overrides`. A card's own system prompt and post-history instructions replace Main and Post-History, with `{{original}}` for the preset's text. A system prompt set closer to the chat than the preset replaces Main.
-  - Added by RustyTavern: tools and the summary right before the chat history, the author's note and World Info at a depth, and the direction for one reply at the end.
-  - A preset without a place for World Info still gets the memories, right before the chat history. The cards of other group members go after the description, or before the chat history when the description has no place.
+  - Added by RustyTavern: tools, the memories and the summary right before the chat history, the author's note and World Info at a depth, and the direction for one reply at the end.
+  - The Prompt order in Reply settings is not used while such a preset is active. The cards of other group members go after the description, or before the chat history when the description has no place.
   - A reply fails with a message when the entries leave no room for the newest message.
   - Macros run in the order of the list, then in the entries set to a depth. A variable set in an entry at a depth is not there yet for the listed ones.
   - Not used: `wi_format`, `new_chat_prompt` and the other utility prompts, and macros RustyTavern does not know (such as `{{trim}}`), which stay in the text.
-- The numbers of an active preset are used too, as the preset's own settings: they win over your defaults and the connection, and the character, group, chat and tab win over them. A value set for the preset in Reply settings wins over the file's, and the export keeps the file's.
+- The numbers of an active preset are used too, as the preset's own settings: they win over your defaults and the connection, and the character, group, chat and tab win over them. A preset of your own that is exported has its prompt order and switches in its `rustytavern_preset` field. A value set for the preset in Reply settings wins over the file's, and the export keeps the file's.
   - Chat completion: `temperature`, `top_p`, `top_k`, `min_p`, `top_a`, `repetition_penalty`, `presence_penalty`, `frequency_penalty`, `seed`, `openai_max_context` and `openai_max_tokens`.
   - Text completion: the sampler values, `genamt` and `max_length`.
   - A value that means "off" (such as `top_k` 0 or `seed` -1) turns off a value set wider. OpenAI-compatible servers are sent it, because they can have defaults of their own. It is left out for Claude, Mistral, DeepSeek, xAI, Groq and Gemini (except `top_p` 1 on Gemini), where a value left out is off and some refuse the number. A `seed` below 0 means a random one and is left out for all of them.

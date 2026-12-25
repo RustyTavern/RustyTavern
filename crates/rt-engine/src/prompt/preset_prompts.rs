@@ -5,7 +5,6 @@
 //! built-in system prompt.
 
 use rt_core::preset_prompts::{CHAT_HISTORY, MAIN, POST_HISTORY, PresetPrompts, PromptEntry};
-use rt_prompt::lore::{Entry, Place};
 use rt_prompt::{Built, Injection, Input, Piece, Role};
 use rt_store::generations::{GenKind, GenView};
 
@@ -48,21 +47,6 @@ pub(super) fn load(g: &GenView) -> Loaded {
     Some(preset)
 }
 
-/// A memory can stand in for messages, so it is sent even when the preset
-/// has no place for World Info: right before the history, like the summary.
-pub(super) fn place_memory(preset: &Loaded, entry: &mut Entry) {
-    let marker = match entry.place {
-        Place::BeforeCard => LORE_BEFORE,
-        Place::AfterCard => LORE_AFTER,
-        _ => return,
-    };
-    if let Some(p) = preset
-        && !p.entries.iter().any(|e| e.id == marker)
-    {
-        entry.place = Place::BeforeHistory;
-    }
-}
-
 /// Runs after the parts that fill in the card, the persona and the history.
 /// `shown` holds the ids of the messages in the history.
 pub(super) fn add(preset: Loaded, cx: &PromptContext, shown: &mut Vec<i64>, input: &mut Input) {
@@ -85,7 +69,7 @@ pub(super) fn add(preset: Loaded, cx: &PromptContext, shown: &mut Vec<i64>, inpu
 pub(super) fn check_room(input: &Input, built: &Built) -> Result<(), JobError> {
     let room = input.context_length.saturating_sub(input.max_tokens);
     let no_message = !input.history.is_empty() && built.dropped == input.history.len();
-    if input.order.is_empty() || (built.tokens <= room && !no_message) {
+    if built.tokens <= room && !no_message {
         return Ok(());
     }
     Err(JobError::invalid(format!(

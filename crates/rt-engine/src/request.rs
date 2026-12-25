@@ -12,6 +12,7 @@ use crate::prompt::rand_percent;
 /// Settings that shape a reply, copied into the job when it is queued.
 const GEN_KEYS: &[&str] = &[
     "system_prompt",
+    rt_core::prompt_parts::KEY,
     "instruct_format",
     "instruct_templates",
     "utc_offset_minutes",
@@ -159,7 +160,7 @@ pub fn snapshot(
     speaker: Option<i64>,
     overrides: &Map<String, Value>,
 ) -> rt_store::Result<(i64, Value)> {
-    let mut scopes = match chat_id {
+    let scopes = match chat_id {
         Some(id) => {
             rt_store::conversation::chat_rev(c, uid, id)?;
             crate::connection::chat_scopes(c, uid, id, speaker)?
@@ -168,18 +169,13 @@ pub fn snapshot(
     };
     let choice = crate::connection::require(c, uid, &scopes, connection_id)?;
     let connection_id = choice.id;
-    scopes.insert(1, Scope::Connection(connection_id));
-    // The active preset (SYS-17) sits between the connection and the
-    // character, so a chat can still override one value.
+    let (scopes, preset) = crate::connection::with_preset(c, uid, scopes, Some(connection_id))?;
     let mut preset_tools = Vec::new();
     let mut preset_prompts = None;
     let mut preset_values = Map::new();
-    if let Some((p, _)) = crate::connection::preset(c, uid, &scopes)? {
-        scopes.insert(2, Scope::Preset(p.id));
+    if let Some(p) = preset {
         preset_tools = rt_core::preset_tools::active(&p.data);
-        if p.kind == "chat_completion" {
-            preset_prompts = rt_core::preset_prompts::active(&p.data);
-        }
+        preset_prompts = p.prompts();
         preset_values = p.values;
     }
     let resolved = settings::resolve(c, uid, &scopes)?;

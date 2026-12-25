@@ -542,10 +542,12 @@ pub struct PresetBody {
     pub op_id: String,
     pub name: String,
     pub copy_from: Option<i64>,
+    /// `user` or `connection:<id>`: starts with what is set there.
+    pub from_settings: Option<Scope>,
 }
 
-/// `POST /api/presets {op_id, name, copy_from?}`: a generation preset. Its
-/// values are settings at scope `preset:<id>`.
+/// `POST /api/presets {op_id, name, copy_from? | from_settings?}`: a
+/// generation preset. Its values are settings at scope `preset:<id>`.
 pub async fn create_preset(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): User,
@@ -560,7 +562,15 @@ pub async fn create_preset(
         b.op_id,
         "presets/new".into(),
         move |tx| {
-            let p = books::create_preset(tx, uid, &b.name, b.copy_from)?;
+            let p = match (b.copy_from, b.from_settings) {
+                (copy_from, None) => books::create_preset(tx, uid, &b.name, copy_from)?,
+                (None, Some(from)) => books::preset_from_settings(tx, uid, &b.name, from)?,
+                (Some(_), Some(_)) => {
+                    return Err(rt_store::StoreError::Invalid(
+                        "a preset starts from copy_from or from_settings, not both".into(),
+                    ));
+                }
+            };
             let rev = p.rev;
             Ok((p, Some(rev)))
         },

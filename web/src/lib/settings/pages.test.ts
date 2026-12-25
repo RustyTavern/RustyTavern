@@ -14,14 +14,14 @@ const pages = Object.keys(PAGES) as PageId[];
 const ALL: Record<PageId, string> = {
   connections: 'connections.service connections.address connections.key connection connections.style',
   replies:
-    'preset max_tokens context_length finish_sentences finish_sentences_tokens @samplers lore_scan_depth lore_budget system_prompt',
+    'preset max_tokens context_length finish_sentences finish_sentences_tokens @samplers lore_scan_depth lore_budget prompt_parts_order system_prompt',
   presets: 'presets.edit presets.prompts presets.tools presets.import',
   prompt: 'instruct_format instruct_templates system_prompt.import utc_offset_minutes global_variables',
   tools: 'tool.roll_dice tool.current_time tool.ask_user tool_rounds mcp skills',
   personas: 'personas.default personas.add',
   world_info: 'lorebooks lore.priority lore.new lore.import',
   long_chats:
-    'summary_hide history_keep_newest summary_keep_recent summary_position summary_template summary_prompt summary_max_tokens summary_connection summary_auto_every summary_auto_idle summary_auto_save',
+    'summary_hide history_keep_newest summary_keep_recent summary_position summary_template summary_prompt summary_max_tokens summary_connection summary_auto_every summary_auto_idle summary_auto_when_off summary_auto_save',
   memory: 'memory_hide history_keep_newest memory_prompt memory_combine_prompt memory_connection memory_max_tokens',
   regex: 'regex.levels regex.add regex.import',
   appearance: 'ui.theme theme.import ui.dialogue_colors font.chat font.interface font.code ui.custom_css',

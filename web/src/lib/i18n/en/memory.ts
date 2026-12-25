@@ -240,8 +240,7 @@ export const memory = {
   down: 'Move {name} down',
   placement: {
     label: 'Placement',
-    beforeCard: 'Before the card',
-    afterCard: 'After the card',
+    inOrder: 'In the prompt order',
     atDepth: 'In the chat, at a depth',
     depth: 'Depth (messages from the end)',
     depthInvalid: 'The depth must be a whole number from 0 to {max}.',

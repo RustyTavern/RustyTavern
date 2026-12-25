@@ -32,6 +32,7 @@ export interface SummarySettings {
   summary_connection: number | null;
   summary_auto_every: number;
   summary_auto_idle: number;
+  summary_auto_when_off: boolean;
   summary_auto_save: boolean;
 }
 
@@ -59,6 +60,7 @@ export function inUse(own: Entries, all: Entries): SummarySettings {
     summary_connection: typeof connection === 'number' ? connection : null,
     summary_auto_every: count('summary_auto_every', 0),
     summary_auto_idle: count('summary_auto_idle', 0),
+    summary_auto_when_off: value('summary_auto_when_off') === true,
     summary_auto_save: value('summary_auto_save') === true,
   };
 }

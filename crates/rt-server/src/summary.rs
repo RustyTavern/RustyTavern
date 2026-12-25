@@ -64,6 +64,10 @@ type User = axum::Extension<CurrentUser>;
 pub struct SummaryState {
     /// `None` when the chat never had a summary.
     pub summary: Option<Summary>,
+    /// Summary is switched off in the prompt order, so none is sent (PRM-18).
+    pub switched_off: bool,
+    /// Automatic updates go on while it is switched off.
+    pub auto_when_off: bool,
 }
 
 /// `GET /api/chats/{id}/summary`
@@ -72,11 +76,18 @@ pub async fn get(
     axum::Extension(CurrentUser(user)): User,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<SummaryState>> {
-    let summary = state
+    let (summary, in_prompt) = state
         .store
-        .read(move |c| memory::summary(c, user.id, id))
+        .read(move |c| {
+            let summary = memory::summary(c, user.id, id)?;
+            Ok((summary, rt_engine::summary::in_prompt(c, user.id, id)?))
+        })
         .await?;
-    Ok(Json(SummaryState { summary }))
+    Ok(Json(SummaryState {
+        summary,
+        switched_off: !in_prompt.on,
+        auto_when_off: in_prompt.keep_writing,
+    }))
 }
 
 /// `GET /api/chats/{id}/summary/versions`: newest first.
