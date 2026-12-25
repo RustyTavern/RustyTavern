@@ -162,3 +162,12 @@ export function moved(list: readonly Pick<Memory, 'id' | 'order'>[], from: numbe
   const next = [...rest.slice(0, to), m, ...rest.slice(to)];
   return next.map((x, i) => ({ id: x.id, order: START + i * STEP, was: x.order })).filter((x) => x.order !== x.was).map(({ id, order }) => ({ id, order }));
 }
+
+/** The deepest a memory can be placed; the server holds the same limit. */
+export const MAX_DEPTH = 1000;
+
+/** A typed depth, or null when it is not one. */
+export function parseDepth(raw: string): number | null {
+  const n = Number(raw);
+  return raw.trim() !== '' && Number.isInteger(n) && n >= 0 && n <= MAX_DEPTH ? n : null;
+}

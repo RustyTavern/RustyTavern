@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
 import type { Memory, TreeNode } from '../api/types';
-import { alwaysTokens, covered, endedHere, estimateTokens, lineOf, Messages, moved, nameOf, partsOf, topLevel } from './memory';
+import { alwaysTokens, covered, endedHere, estimateTokens, lineOf, Messages, moved, nameOf, parseDepth, partsOf, topLevel } from './memory';
 
 const node = (id: number, parent_id: number | null, deleted = false) => ({ id, parent_id, deleted }) as TreeNode;
 // 1 - 2 - 3 - 5, with 4 on a branch beside 3.
@@ -130,5 +130,12 @@ describe('moving a memory', () => {
   it('does nothing past the ends', () => {
     expect(moved(list(1, 2), 0, -1)).toEqual([]);
     expect(moved(list(1, 2), 1, 2)).toEqual([]);
+  });
+});
+
+describe('a typed depth', () => {
+  it('is a whole number up to what the server takes', () => {
+    expect(['0', ' 7 ', '1000'].map(parseDepth)).toEqual([0, 7, 1000]);
+    expect(['', ' ', '-1', '1.5', '1001', 'x'].map(parseDepth)).toEqual([null, null, null, null, null, null]);
   });
 });

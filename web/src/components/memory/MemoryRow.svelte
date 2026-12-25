@@ -12,6 +12,7 @@
   import { t } from '../../lib/i18n/index.svelte';
   import { covered, nameOf, partsOf, type Messages } from '../../lib/memory/memory';
   import { attempt, trash, uncombine, updateMemory } from '../../lib/memory/ops';
+  import MemoryPlace from './MemoryPlace.svelte';
   import MemoryRow from './MemoryRow.svelte';
   import MemoryText from './MemoryText.svelte';
   import MemoryVersions from './MemoryVersions.svelte';
@@ -132,6 +133,7 @@
         />
         {#if memory.mode === 'keyword' && memory.keywords.length === 0}<span class="muted small">{t('memory.mode.noKeywords')}</span>{/if}
       </div>
+      <MemoryPlace {memory} disabled={busy} onchange={(patch) => void change(patch)} />
       {#if books.length > 1}
         <div class="pick">
           <span>{t('memory.edit.book')}</span>
