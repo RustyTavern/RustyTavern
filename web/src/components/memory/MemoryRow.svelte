@@ -32,11 +32,15 @@
     /** Whether it is picked to be combined; null while nothing is being picked. */
     picked?: boolean | null;
     onpick?: (on: boolean) => void;
+    /** Has the model bring an entry about a topic up to date (MEM-06). */
+    onupdate?: () => Promise<void>;
+    /** That update is being written or waits for review. */
+    updating?: boolean;
     onreload: () => Promise<void>;
     /** Called before the page goes to the covered messages. */
     onleave?: () => void;
   }
-  let { memory, chat, messages, books, all, first = false, last = false, onmove = null, picked = null, onpick, onreload, onleave }: Props = $props();
+  let { memory, chat, messages, books, all, first = false, last = false, onmove = null, picked = null, onpick, onupdate, updating = false, onreload, onleave }: Props = $props();
 
   let open = $state(false);
   let showVersions = $state(false);
@@ -45,9 +49,10 @@
   let busy = $state(false);
 
   const name = $derived(nameOf(memory) || t('memory.untitled'));
-  const parts = $derived(partsOf(memory, all));
+  const isTopic = $derived(memory.kind === 'topic');
+  const parts = $derived(isTopic ? [] : partsOf(memory, all));
   const range = $derived(covered(memory, chat, messages));
-  const tier = $derived(memory.tier === 1 ? t('memory.tier.scene') : memory.tier === 2 ? t('memory.tier.arc') : t('memory.tier.higher', { tier: memory.tier }));
+  const tier = $derived(isTopic ? t('memory.topic.chip') : memory.tier === 1 ? t('memory.tier.scene') : memory.tier === 2 ? t('memory.tier.arc') : t('memory.tier.higher', { tier: memory.tier }));
 
   const deletedText = $derived(!memory.made_from.some((f) => f.turned_off) ? 'memory.edit.deleted' : memory.enabled ? 'memory.edit.deletedCombined' : 'memory.edit.deletedCombinedOff');
 
@@ -56,6 +61,12 @@
     await attempt(() => updateMemory(memory, patch));
     // Also after a refusal, so the switches show what is stored.
     await onreload();
+    busy = false;
+  }
+
+  async function update() {
+    busy = true;
+    await onupdate?.();
     busy = false;
   }
 
@@ -91,6 +102,7 @@
       {#if range.kind === 'here' && !range.onBranch}<span class="muted" title={t('memory.range.offBranchHint')}>{t('memory.range.offBranch')}</span>{/if}
     {/if}
     {#if memory.stale}<span class="stale" title={t('memory.staleHint')}>{t('memory.stale')}</span>{/if}
+    {#if isTopic && onupdate}<button class="link" disabled={busy || updating} title={t('memory.topic.updateHint')} aria-label={t('memory.topic.updateNamed', { name })} onclick={() => void update()}>{t('memory.topic.update')}</button>{/if}
   </div>
   {#if parts.length}
     <button class="link parts" aria-expanded={showParts} onclick={() => (showParts = !showParts)}><span class={['turn', { open: showParts }]}><Icon name="chevron" size={14} /></span>{t('memory.combine.parts', { count: parts.length })}</button>
@@ -134,7 +146,7 @@
       {/if}
       <div class="row">
         <button aria-expanded={showVersions} onclick={() => (showVersions = !showVersions)}>{t('memory.versions.title')}</button>
-        {#if onmove && memory.made_from.length}
+        {#if onmove && !isTopic && memory.made_from.length}
           <button disabled={busy} title={t('memory.combine.undoHint')} onclick={() => void uncombine(memory, name).then(onreload)}>{t('memory.combine.undo')}</button>
         {/if}
         <button class="danger" disabled={busy} onclick={() => void trash('memory', memory, t(deletedText, { name })).then(onreload)}>{t('memory.edit.delete')}</button>
@@ -155,7 +167,8 @@
   .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 0 4px 4px 24px; font-size: var(--text-sm); }
   .chip { font-size: var(--text-xs); padding: 1px 8px; border-radius: var(--radius-pill); border: 1px solid var(--border); }
   .link { background: none; border: none; padding: 4px 0; color: var(--accent); font: inherit; text-align: left; overflow-wrap: anywhere; }
-  .link:hover { text-decoration: underline; }
+  .link:disabled { color: var(--muted); }
+  .link:not(:disabled):hover { text-decoration: underline; }
   .stale { color: var(--danger); }
   .parts { display: flex; align-items: center; gap: 4px; margin-left: 24px; min-height: 36px; font-size: var(--text-sm); }
   ul { list-style: none; margin: 0 0 4px 12px; padding: 0 0 0 6px; border-left: 2px solid var(--border); display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }

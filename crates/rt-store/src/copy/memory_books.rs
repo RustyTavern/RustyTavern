@@ -13,7 +13,7 @@ use super::apply::{Apply, damaged};
 use super::{Chat, MEMORY, MEMORY_BOOK, MESSAGE, Meta, Records, Scope};
 use crate::books::{name_ok, priority_ok};
 use crate::error::{Result, StoreError};
-use crate::memory::entries::{self, MadeFrom, Mode, Place, Voice};
+use crate::memory::entries::{self, MadeFrom, MemoryKind, Mode, Place, Voice};
 use crate::memory::{Range, Source};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -30,6 +30,9 @@ pub struct MemoryBook {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BookMemory {
     pub meta: Meta,
+    /// Left out by a server from before there was more than one.
+    #[serde(default)]
+    pub kind: MemoryKind,
     pub mode: Mode,
     pub enabled: bool,
     pub order: i64,
@@ -142,6 +145,7 @@ pub(super) fn gather(
                     created_at: m.created_at,
                     deleted: false,
                 },
+                kind: m.kind,
                 mode: m.mode,
                 enabled: m.enabled,
                 order: m.order,
@@ -305,7 +309,7 @@ impl Apply<'_> {
                 self.user_id,
                 book,
                 now.chat,
-                entries::MEMORY,
+                m.kind.as_str(),
                 m.now.title,
                 m.now.content,
                 now.keywords,

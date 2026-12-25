@@ -1072,6 +1072,51 @@ async fn memory_books_follow_the_rules_of_a_copy() {
 }
 
 #[tokio::test]
+async fn a_topic_stays_one_and_knows_what_it_read() {
+    let a = world().await;
+    let b = Server::new().await;
+    let chat = a.chat;
+    a.server
+        .w(move |c, u| {
+            let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+            let scene = memory(c, u, book, "The ferry left.", &[]);
+            let new = NewMemory {
+                title: "The ferry".into(),
+                content: "It left.".into(),
+                ..NewMemory::default()
+            };
+            let read = vec![MadeFrom {
+                id: scene,
+                rev: 1,
+                turned_off: false,
+            }];
+            memory::topic::create(c, u, book, read, new)?;
+            Ok(())
+        })
+        .await;
+    let sent = a.server.send(a.one_chat()).await;
+    let mut old = sent.1.clone();
+    let books = old.memory_books.clone();
+    b.receive(sent).await.unwrap();
+    let topic = b.by_uid(books[0].memories[3].meta.uid.clone()).await;
+    let scene = b.by_uid(books[0].memories[2].meta.uid.clone()).await;
+    b.w(move |c, u| {
+        let m = memories::memory(c, u, topic)?;
+        assert_eq!(m.kind, memories::MemoryKind::Topic);
+        assert_eq!(m.made_from[0].id, scene);
+        let new = memory::topic::unread(c, u, chat, m.book_id, &m.made_from)?;
+        assert!(new.iter().all(|m| m.id != scene), "read before the copy");
+        Ok(())
+    })
+    .await;
+    // From a server that knew one kind only.
+    let mut json = serde_json::to_value(&old.memory_books[0].memories[0]).unwrap();
+    json.as_object_mut().unwrap().remove("kind");
+    old.memory_books[0].memories[0] = serde_json::from_value(json).unwrap();
+    assert_eq!(old.memory_books, books);
+}
+
+#[tokio::test]
 async fn a_memory_goes_along_with_the_messages_it_covers() {
     let a = world().await;
     let (chat, mira) = (a.chat, a.mira);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Memory books (MEM-01): the chat's Memories panel and the settings page.
 // Scene memories (MEM-02): making one from selected messages, and its draft.
-// Combining several memories into one (MEM-07).
+// Combining several memories into one (MEM-07). Entries about a topic (MEM-06).
 
 export const memory = {
   menu: 'Memories…',
@@ -68,6 +68,29 @@ export const memory = {
     undone: { one: 'Moved "{name}" to the trash and turned {count} memory back on.', other: 'Moved "{name}" to the trash and turned {count} memories back on.' },
     parts: { one: 'Made from {count} memory', other: 'Made from {count} memories' },
   },
+  topic: {
+    action: 'New topic…',
+    actionNamed: 'New topic in {name}',
+    about: 'The model reads the scene memories of this book and writes one entry with what they say about the topic. You check it before anything is saved, and can bring it up to date later.',
+    name: 'Topic',
+    start: 'Write entry',
+    chip: 'Topic',
+    update: 'Update',
+    updateNamed: 'Update {name}',
+    updateHint: 'Have the model add what the scene memories made or changed since say about it. You check the new text before it is saved.',
+    current: 'Nothing new for "{name}": every scene memory in use here was read already.',
+    draftNew: 'New topic: {name}',
+    draftUpdate: 'Update of {name}',
+    read: { one: '{count} memory read', other: '{count} memories read' },
+    left: { one: '{count} memory did not fit and is left for the next update.', other: '{count} memories did not fit and are left for the next update.' },
+    nothing: { one: 'The {count} memory read says nothing about "{name}". Nothing is saved.', other: 'The {count} memories read say nothing about "{name}". Nothing is saved.' },
+    nothingLeft: { one: '{count} more memory did not fit and was not read yet.', other: '{count} more memories did not fit and were not read yet.' },
+    more: 'Read the next ones',
+    changes: 'Changes to the entry',
+    changed: 'The entry was changed after the model read it. Save this text over it anyway, or have it written again.',
+    gone: 'The entry this updates was deleted or moved. Restore it from the trash, or discard this draft.',
+    saved: 'Updated "{name}"',
+  },
   notice: {
     draft: { one: 'A memory draft is waiting for your review.', other: '{count} memory drafts are waiting for your review.' },
     failed: 'The last memory could not be written.',
@@ -104,7 +127,7 @@ export const memory = {
     title: 'Left out of the last prompt',
     item: '{memory} ({book})',
     budget: 'no room in the World Info budget',
-    notThere: 'the speaker was not there for its messages',
+    notThere: 'the speaker was not there for the messages it tells of',
   },
   book: {
     name: 'Name of the new book',

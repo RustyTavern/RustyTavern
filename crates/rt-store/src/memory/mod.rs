@@ -14,6 +14,7 @@ pub mod entries;
 mod prompt;
 pub mod scene;
 pub mod summary;
+pub mod topic;
 
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};

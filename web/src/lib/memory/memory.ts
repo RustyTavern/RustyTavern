@@ -89,9 +89,9 @@ export function partsOf(m: Pick<Memory, 'made_from'>, book: readonly Memory[]): 
   return book.filter((x) => m.made_from.some((f) => f.id === x.id));
 }
 
-/** The memories that are not part of another one in the book. Only these are listed; the others are shown inside theirs. */
+/** The memories that are not part of another one in the book. Only these are listed; the others are shown inside theirs. A topic only read the memories it was written from. */
 export function topLevel(book: readonly Memory[]): Memory[] {
-  const parts = new Set(book.flatMap((m) => m.made_from.map((f) => f.id)));
+  const parts = new Set(book.filter((m) => m.kind !== 'topic').flatMap((m) => m.made_from.map((f) => f.id)));
   return book.filter((m) => !parts.has(m.id));
 }
 

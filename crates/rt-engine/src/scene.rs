@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Memories the model writes, of a scene (MEM-02) or from several others
-//! (MEM-07): queuing the text job that writes one. What
+//! Memories the model writes, of a scene (MEM-02), from several others
+//! (MEM-07) or about a topic (MEM-06): queuing the text job that writes one. What
 //! it sends is read when it is queued, so the draft says which messages it
 //! was made from even if they change while it waits.
 
 use rt_core::scene_memory::{COMBINE_FORM, DEFAULT_COMBINE_PROMPT, DEFAULT_PROMPT, FORM};
+use rt_core::topic_memory;
 use rt_gen::Kind;
 use rt_prompt::{Format, Input, Message, Reply, Role};
-use rt_store::generations::{self as gens, About, GenView, HistoryTurn, MemoryJob};
+use rt_store::generations::{self as gens, About, GenView, HistoryTurn, MemoryJob, Topic};
 use rt_store::memory::entries::{MadeFrom, Memory};
-use rt_store::memory::{Range, books, combine, scene};
+use rt_store::memory::{Range, books, combine, scene, topic};
 use rt_store::rusqlite::Connection;
 use rt_store::{StoreError, connections, personas, settings};
 use serde_json::{Map, Value, json};
@@ -48,7 +49,7 @@ pub fn queue_job(tx: &Connection, uid: i64, chat_id: i64, ask: Ask) -> rt_store:
         Some(id) => scene::before(tx, id, chat_id, ask.range, EARLIER)?,
         None => Vec::new(),
     };
-    let w = Writer::load(tx, uid, chat_id, "memory_prompt", DEFAULT_PROMPT)?;
+    let w = Writer::load(tx, uid, chat_id, Some("memory_prompt"), DEFAULT_PROMPT)?;
     let text = Text {
         lines: found
             .messages
@@ -57,6 +58,7 @@ pub fn queue_job(tx: &Connection, uid: i64, chat_id: i64, ask: Ask) -> rt_store:
             .map(|m| line(m, &w.char_name, &w.user_name))
             .collect(),
         earlier: earlier.iter().map(titled).collect(),
+        entry: None,
         ask: w.ask(FORM),
     };
     let messages = w.fit(tx, &text)?.map_err(|t| t.of_messages())?;
@@ -108,7 +110,7 @@ pub fn queue_combine(
         tx,
         uid,
         chat_id,
-        "memory_combine_prompt",
+        Some("memory_combine_prompt"),
         DEFAULT_COMBINE_PROMPT,
     )?;
     let text = Text {
@@ -117,6 +119,7 @@ pub fn queue_combine(
             .map(|m| rt_core::names::fill(&titled(m), &w.char_name, &w.user_name).into_owned())
             .collect(),
         earlier: Vec::new(),
+        entry: None,
         ask: w.ask(COMBINE_FORM),
     };
     let messages = w.fit(tx, &text)?.map_err(|t| t.of_memories())?;
@@ -126,14 +129,7 @@ pub fn queue_combine(
         format!("Combining {} memories", found.len()),
         MemoryJob {
             about: About::Combine {
-                sources: found
-                    .iter()
-                    .map(|m| MadeFrom {
-                        id: m.id,
-                        rev: m.rev,
-                        turned_off: false,
-                    })
-                    .collect(),
+                sources: made_from(&found),
                 covers,
                 ranges,
             },
@@ -144,6 +140,115 @@ pub fn queue_combine(
             cut: false,
         },
     )
+}
+
+/// What to write about a topic (MEM-06).
+pub enum TopicAsk {
+    New {
+        book_id: i64,
+        topic: String,
+        keywords: Vec<String>,
+    },
+    /// The entry to bring up to date.
+    Update(i64),
+}
+
+/// Queues the job that writes an entry about a topic, or brings one up to
+/// date. It reads the scene memories of its book that the entry was not
+/// written from yet, the first ones when not all fit. `skipped` were read
+/// before and hold nothing. `None`, and no job, when there is nothing new
+/// for an entry.
+pub fn queue_topic(
+    tx: &Connection,
+    uid: i64,
+    chat_id: i64,
+    ask: TopicAsk,
+    skipped: Vec<MadeFrom>,
+    replaces: Option<i64>,
+) -> rt_store::Result<Option<GenView>> {
+    let (book_id, title, keywords, entry) = match ask {
+        TopicAsk::New {
+            book_id,
+            topic,
+            keywords,
+        } => (
+            book_id,
+            topic::name_ok(&topic)?,
+            rt_store::memory::entries::clean_keywords(&keywords)?,
+            None,
+        ),
+        TopicAsk::Update(id) => {
+            let m = topic::entry(tx, uid, id)?;
+            (m.book_id, topic::name_ok(&m.title)?, Vec::new(), Some(m))
+        }
+    };
+    books::applies(tx, uid, chat_id, book_id)?;
+    let known = entry.as_ref().map_or(Vec::new(), |m| m.made_from.clone());
+    let found = topic::unread(
+        tx,
+        uid,
+        chat_id,
+        book_id,
+        &topic::together(&known, &skipped),
+    )?;
+    if found.is_empty() {
+        return match entry {
+            Some(_) => Ok(None),
+            None => Err(StoreError::Invalid(
+                "this book has no scene memories to read for a topic; make one first".into(),
+            )),
+        };
+    }
+    let update = entry.is_some();
+    let default_prompt = if update {
+        topic_memory::UPDATE_PROMPT
+    } else {
+        topic_memory::NEW_PROMPT
+    };
+    let mut w = Writer::load(tx, uid, chat_id, None, default_prompt)?;
+    w.prompt = w.prompt.replace("{{topic}}", &title);
+    let named = |text: &str| rt_core::names::fill(text, &w.char_name, &w.user_name).into_owned();
+    let text = Text {
+        lines: found.iter().map(|m| named(&titled(m))).collect(),
+        earlier: Vec::new(),
+        entry: entry.as_ref().map(|m| named(m.content.trim())),
+        ask: w.ask(topic_memory::FORM),
+    };
+    let (messages, count) = w.fit_some(tx, &text)?.map_err(|t| t.of_topic(update))?;
+    let label = format!(
+        "{} a topic from {count} {}",
+        if update { "Updating" } else { "Writing about" },
+        if count == 1 { "memory" } else { "memories" }
+    );
+    let job = MemoryJob {
+        read: entry.as_ref().map(topic::fingerprint).unwrap_or_default(),
+        about: About::Topic(Topic {
+            topic: title,
+            keywords,
+            entry_id: entry.map(|m| m.id),
+            known,
+            skipped,
+            sources: made_from(&found[..count]),
+            left: found.len() - count,
+        }),
+        book_id: Some(book_id),
+        prompt: w.prompt.clone(),
+        replaces,
+        cut: false,
+    };
+    w.queue(tx, messages, label, job).map(Some)
+}
+
+/// The revisions that a job reads.
+fn made_from(memories: &[Memory]) -> Vec<MadeFrom> {
+    memories
+        .iter()
+        .map(|m| MadeFrom {
+            id: m.id,
+            rev: m.rev,
+            turned_off: false,
+        })
+        .collect()
 }
 
 /// The settings and names one job is written with.
@@ -158,12 +263,12 @@ struct Writer {
 }
 
 impl Writer {
-    /// `key` is the setting that holds the prompt.
+    /// `key` is the setting that holds the prompt, if there is one.
     fn load(
         tx: &Connection,
         uid: i64,
         chat_id: i64,
-        key: &str,
+        key: Option<&str>,
         default_prompt: &str,
     ) -> rt_store::Result<Writer> {
         let scopes = crate::connection::chat_scopes(tx, uid, chat_id, None)?;
@@ -172,7 +277,8 @@ impl Writer {
         Ok(Writer {
             uid,
             chat_id,
-            prompt: value(key)
+            prompt: key
+                .and_then(value)
                 .and_then(Value::as_str)
                 .filter(|p| !p.trim().is_empty())
                 .unwrap_or(default_prompt)
@@ -197,6 +303,20 @@ impl Writer {
 
     fn fit(&self, tx: &Connection, text: &Text) -> rt_store::Result<Result<Vec<Message>, TooLong>> {
         Ok(Room::of(tx, self.uid, self.chat_id, self.connection, self.max_tokens)?.fit(text))
+    }
+
+    /// As many of the lines as fit, from the first one on, and how many
+    /// those are.
+    fn fit_some(
+        &self,
+        tx: &Connection,
+        text: &Text,
+    ) -> rt_store::Result<Result<(Vec<Message>, usize), TooLong>> {
+        Ok(match self.fit(tx, text)? {
+            Ok(messages) => Ok((messages, text.lines.len())),
+            Err(t) if t.fits > 0 => Ok((text.messages(t.fits, 0), t.fits)),
+            Err(t) => Err(t),
+        })
     }
 
     fn queue(
@@ -247,9 +367,11 @@ fn titled(m: &Memory) -> String {
 }
 
 struct Text {
-    /// The scene's messages or the memories to combine, oldest first.
+    /// The scene's messages or the memories to read, oldest first.
     lines: Vec<String>,
     earlier: Vec<String>,
+    /// The entry to bring up to date with the lines.
+    entry: Option<String>,
     ask: String,
 }
 
@@ -268,6 +390,12 @@ impl Text {
                     rt_core::scene_memory::EARLIER,
                     nearest.join("\n\n")
                 ),
+            ));
+        }
+        if let Some(entry) = &self.entry {
+            out.push(message(
+                Role::User,
+                format!("{}\n\n{entry}", topic_memory::ENTRY),
             ));
         }
         out.push(message(Role::User, self.lines[..lines].join("\n\n")));
@@ -312,6 +440,20 @@ impl TooLong {
                 "these {all} memories are too long for this connection's context ({context} tokens); only the first {fits} fit, so pick fewer, or {LARGER}"
             )
         })
+    }
+}
+
+impl TooLong {
+    fn of_topic(self, update: bool) -> StoreError {
+        let context = self.context;
+        let beside = if update {
+            "the entry, the prompt and the answer"
+        } else {
+            "the prompt and the answer"
+        };
+        StoreError::Invalid(format!(
+            "not even the first of the memories to read fits this connection's context ({context} tokens) beside {beside}; raise the context size, or {LARGER}"
+        ))
     }
 }
 

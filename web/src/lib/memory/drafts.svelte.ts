@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The memories the model writes for one chat (MEM-02, MEM-07). The jobs and their
+// The memories the model writes for one chat (MEM-02, MEM-06, MEM-07). The jobs and their
 // text live on the server until each is saved or discarded; this mirrors
 // them and sends operations. Only the user's changes to a draft stay on
 // this device until they save it.
 
 import { http, newOpId } from '../api/http';
-import type { CombineMemories, FullMemoryBook, Generation, GenerationText, MemoryDraft, MemoryDraftOp, MemoryMode, MessageRange, SaveMemoryDraft, SavedMemoryDraft, StartMemoryDraft } from '../api/types';
+import type { CombineMemories, FullMemoryBook, Generation, GenerationText, MemoryDraft, MemoryDraftOp, MemoryMode, MessageRange, SaveMemoryDraft, SavedMemoryDraft, StartMemoryDraft, StartTopic } from '../api/types';
 import type { ChatState } from '../chat/chat.svelte';
 import { clearDraft, flushAll, loadDraft, saveDraft } from '../chat/drafts';
 import { queue } from '../chat/generation.svelte';
@@ -17,11 +17,11 @@ export const MEMORY_JOBS = 'core:memory';
 
 export type Stage = 'waiting' | 'writing' | 'review' | 'failed';
 
-/** Where a draft stands. A job cut off in the middle still left its text to review. */
+/** Where a draft stands. A job cut off in the middle still left its text to review, and one that found nothing about its topic says so there. */
 export function stage(d: MemoryDraft): Stage {
   if (d.generation.status === 'queued') return 'waiting';
   if (d.generation.status === 'running') return 'writing';
-  return d.content.trim() ? 'review' : 'failed';
+  return d.content.trim() || d.topic?.nothing ? 'review' : 'failed';
 }
 
 /** The book a new memory goes to when none is picked, as the server picks it. */
@@ -143,6 +143,21 @@ export class MemoryDrafts {
     return this.post(`/api/chats/${this.chat.id}/memory/combine`, { book_id, memories } satisfies Omit<CombineMemories, 'op_id'>);
   }
 
+  /** Has the model write an entry about a topic from the scene memories of a book. */
+  startTopic(book_id: number, topic: string, keywords: string[]): Promise<Generation> {
+    return this.post(`/api/chats/${this.chat.id}/memory/topics`, { book_id, topic, keywords } satisfies Omit<StartTopic, 'op_id'>);
+  }
+
+  /** Has the model bring an entry about a topic up to date. Null when there is nothing new to read. */
+  updateTopic(entry: number): Promise<Generation | null> {
+    return this.post(`/api/chats/${this.chat.id}/memory/topics/${entry}/update`, {} satisfies Omit<MemoryDraftOp, 'op_id'>);
+  }
+
+  /** After a draft that found nothing: reads the memories that had no room there. */
+  continueTopic(id: number): Promise<Generation> {
+    return this.post(`/api/memory/drafts/${id}/continue`, {} satisfies Omit<MemoryDraftOp, 'op_id'>);
+  }
+
   /** Saves a memory from a draft, or says what to settle first. */
   save(id: number, body: Omit<SaveMemoryDraft, 'op_id'>): Promise<SavedMemoryDraft> {
     return this.post(`/api/memory/drafts/${id}/save`, body);
@@ -186,7 +201,7 @@ export class DraftEdit {
 
   constructor(d: MemoryDraft) {
     this.key = `memory-draft:${d.generation.id}`;
-    this.written = { title: d.title, content: d.content, keywords: d.keywords.join('\n'), mode: 'always', book: d.book_id === null ? '' : String(d.book_id) };
+    this.written = { title: d.title, content: d.content, keywords: d.keywords.join('\n'), mode: d.topic ? 'keyword' : 'always', book: d.book_id === null ? '' : String(d.book_id) };
     this.fill(this.written);
   }
 
@@ -243,14 +258,15 @@ export class DraftEdit {
     clearDraft(this.key);
   }
 
-  /** `changed_ok` and `overlap_ok` say the user was told and goes ahead. */
-  body(ok: { changed: boolean; overlap: boolean }): Omit<SaveMemoryDraft, 'op_id'> {
+  /** `changed_ok` and `overlap_ok` say the user was told and goes ahead. `base_rev` is the revision of the entry an update was compared with. */
+  body(ok: { changed: boolean; overlap: boolean }, base_rev: number | null = null): Omit<SaveMemoryDraft, 'op_id'> {
     return {
       title: this.title.trim(),
       content: this.content,
       keywords: lines(this.keywords),
       mode: this.mode,
       book_id: this.book === '' ? null : Number(this.book),
+      base_rev,
       changed_ok: ok.changed,
       overlap_ok: ok.overlap,
     };

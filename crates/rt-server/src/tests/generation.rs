@@ -2452,6 +2452,7 @@ mod mcp;
 mod memory_books;
 mod memory_combine;
 mod memory_drafts;
+mod memory_topic;
 mod names;
 mod preset_prompts;
 mod preset_tools;

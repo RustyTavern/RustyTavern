@@ -11,14 +11,11 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{Range, Source, books, hash, json_column, to_json, up_to};
+use super::{Range, Source, books, hash, json_column, to_json, topic, up_to};
 use crate::conversation::message_row;
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
 use crate::sync;
-
-/// `memory_entries.kind` of a memory a person or a scene job wrote.
-pub(crate) const MEMORY: &str = "memory";
 
 pub const MAX_CONTENT_BYTES: usize = super::MAX_SUMMARY_BYTES;
 pub use rt_core::scene_memory::{MAX_KEYWORD, MAX_KEYWORDS, MAX_TITLE};
@@ -29,6 +26,19 @@ pub const MAX_TIER: i64 = 100;
 /// moved between two others without changing them.
 const ORDER_START: i64 = 100;
 const ORDER_STEP: i64 = 10;
+
+/// What a memory is about. The chat summary has a kind of its own, and no
+/// book.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum MemoryKind {
+    /// What happened, in a scene or an arc.
+    #[default]
+    Memory,
+    /// Everything about one topic, its title (MEM-06). It covers no messages.
+    Topic,
+}
 
 /// When a memory is in the prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -84,6 +94,7 @@ macro_rules! stored_as_text {
     )+};
 }
 stored_as_text! {
+    MemoryKind { Memory = "memory", Topic = "topic" }
     Mode { Always = "always", Keyword = "keyword" }
     Place { BeforeCard = "before_card", AfterCard = "after_card", Depth = "depth" }
     Voice { System = "system", User = "user", Assistant = "assistant" }
@@ -105,6 +116,7 @@ pub struct MadeFrom {
 pub struct Memory {
     pub id: i64,
     pub book_id: i64,
+    pub kind: MemoryKind,
     pub title: String,
     pub content: String,
     /// World Info keys: plain text or `/regex/`.
@@ -123,7 +135,7 @@ pub struct Memory {
     pub chat_id: Option<i64>,
     /// The messages it covers, oldest first. Usually one range.
     pub ranges: Vec<Range>,
-    /// The memories it was made from.
+    /// The memories it was made from. For a topic, all that were read for it.
     pub made_from: Vec<MadeFrom>,
     pub source: Source,
     /// The connection and prompt that wrote it; null when a person did.
@@ -156,6 +168,7 @@ pub struct MemoryVersion {
 
 #[derive(Debug, Clone)]
 pub struct NewMemory {
+    pub kind: MemoryKind,
     pub title: String,
     pub content: String,
     pub keywords: Vec<String>,
@@ -177,6 +190,7 @@ pub struct NewMemory {
 impl Default for NewMemory {
     fn default() -> NewMemory {
         NewMemory {
+            kind: MemoryKind::Memory,
             title: String::new(),
             content: String::new(),
             keywords: Vec::new(),
@@ -216,10 +230,10 @@ pub struct MemoryPatch {
 pub(super) const COLUMNS: &str = "e.id, e.book_id, e.title, e.content, e.keywords, e.mode,
     e.enabled, e.sort_order, e.tier, e.place, e.depth, e.role, e.chat_id, e.first_message_id,
     e.last_message_id, e.ranges, e.made_from, e.source, e.connection_id, e.prompt, e.stale,
-    e.rev, e.created_at, e.updated_at";
+    e.rev, e.created_at, e.updated_at, e.kind";
 
 /// Three columns: the outer ends, and the list when there is more than one.
-fn ranges(r: &Row<'_>, at: usize) -> rusqlite::Result<Vec<Range>> {
+pub(super) fn ranges(r: &Row<'_>, at: usize) -> rusqlite::Result<Vec<Range>> {
     if r.get_ref(at + 2)? != rusqlite::types::ValueRef::Null {
         return json_column(r, at + 2);
     }
@@ -265,6 +279,7 @@ pub(super) fn row(r: &Row<'_>) -> rusqlite::Result<Memory> {
         rev: r.get(21)?,
         created_at: r.get(22)?,
         updated_at: r.get(23)?,
+        kind: r.get(24)?,
     })
 }
 
@@ -287,6 +302,16 @@ pub fn memory(conn: &Connection, user_id: i64, id: i64) -> Result<Memory> {
     .query_row(params![id, user_id], row)
     .optional()?
     .ok_or_else(|| StoreError::NotFound(format!("Memory {id}")))
+}
+
+/// A memory by its id, also one in the trash. None once it is gone for good.
+pub(super) fn anywhere(conn: &Connection, user_id: i64, id: i64) -> Result<Option<Memory>> {
+    Ok(conn
+        .prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM memory_entries e WHERE e.id = ?1 AND e.user_id = ?2"
+        ))?
+        .query_row(params![id, user_id], row)
+        .optional()?)
 }
 
 /// Every stored text of a memory, newest first.
@@ -356,7 +381,7 @@ pub(crate) fn text_ok(title: &str, content: &str) -> Result<()> {
 }
 
 /// The keywords without blanks and repeats.
-pub(crate) fn clean_keywords(list: &[String]) -> Result<Vec<String>> {
+pub fn clean_keywords(list: &[String]) -> Result<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     for k in list {
         let k = k.trim();
@@ -524,7 +549,7 @@ pub(super) fn insert(conn: &Connection, i: &Insert<'_>) -> Result<i64> {
             i.user_id,
             i.book_id,
             i.chat_id,
-            MEMORY,
+            i.n.kind.as_str(),
             i.title,
             i.n.content,
             to_json(&i.keywords)?,
@@ -553,15 +578,21 @@ pub(super) fn insert(conn: &Connection, i: &Insert<'_>) -> Result<i64> {
 }
 
 /// Whether a save changes what the memory says or covers.
-struct Changed {
-    text: bool,
+pub(super) struct Changed {
+    pub text: bool,
     /// The person looked at the text or the range, so it is up to date.
-    checked: bool,
-    /// Nobody kept track of whether it still matches its messages.
-    unsure: bool,
+    pub checked: bool,
+    /// It is out of date, or nobody kept track of whether it still matches
+    /// its messages.
+    pub unsure: bool,
 }
 
-fn save(conn: &Connection, user_id: i64, m: &Memory, changed: &Changed) -> Result<Memory> {
+pub(super) fn save(
+    conn: &Connection,
+    user_id: i64,
+    m: &Memory,
+    changed: &Changed,
+) -> Result<Memory> {
     let (first, last, ranges) = range_columns(&m.ranges)?;
     conn.execute(
         "UPDATE memory_entries SET book_id = ?2, chat_id = ?3, title = ?4, content = ?5,
@@ -647,6 +678,14 @@ pub fn update(
         m.chat_id = covered_chat(conn, user_id, r)?;
         m.ranges.clone_from(r);
     }
+    if m.kind == MemoryKind::Topic {
+        if p.title.is_some() {
+            m.title = topic::name_ok(&m.title)?;
+        }
+        if !m.ranges.is_empty() {
+            return Err(invalid("an entry about a topic covers no messages".into()));
+        }
+    }
     text_ok(&m.title, &m.content)?;
     numbers_ok(m.order, m.depth, m.tier)?;
     if m.content != before.content {
@@ -689,7 +728,8 @@ pub(super) fn switch(conn: &Connection, user_id: i64, m: &Memory, on: bool) -> R
 /// The switches, order and place stay as they are now, and so does the out
 /// of date mark: an older text is no more likely to match its messages. One
 /// that covers other messages again is marked, since changes to those were
-/// not noted while it did not cover them.
+/// not noted while it did not cover them. For a topic it is known which
+/// memories that text was written from, so the mark says whether one changed.
 pub fn restore(
     conn: &Connection,
     user_id: i64,
@@ -702,7 +742,7 @@ pub fn restore(
         .into_iter()
         .find(|v| v.rev == version)
         .ok_or_else(|| StoreError::NotFound(format!("Version {version} of memory {id}")))?;
-    let unsure = v.ranges != m.ranges && !v.ranges.is_empty();
+    let mut unsure = v.ranges != m.ranges && !v.ranges.is_empty();
     m.title = v.title;
     m.content = v.content;
     m.keywords = v.keywords;
@@ -712,9 +752,13 @@ pub fn restore(
     m.source = v.source;
     m.connection_id = v.connection_id;
     m.prompt = v.prompt;
+    let topic = m.kind == MemoryKind::Topic;
+    if topic {
+        unsure = topic::behind(conn, user_id, &m)?;
+    }
     let changed = Changed {
         text: true,
-        checked: false,
+        checked: topic,
         unsure,
     };
     let m = save(conn, user_id, &m, &changed)?;
@@ -723,7 +767,8 @@ pub fn restore(
 }
 
 /// Marks every memory made from this one out of date, also through another
-/// one, and those in the trash too.
+/// one, and those in the trash too. A topic only when an update would read
+/// something new.
 fn mark_made_from(conn: &Connection, user_id: i64, id: i64) -> Result<()> {
     let ids: Vec<i64> = conn
         .prepare_cached(
@@ -740,12 +785,18 @@ fn mark_made_from(conn: &Connection, user_id: i64, id: i64) -> Result<()> {
         .query_map(params![id, user_id], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     for id in ids {
-        set_stale(conn, user_id, id)?;
+        let current = match anywhere(conn, user_id, id)? {
+            Some(m) if m.kind == MemoryKind::Topic => !topic::behind(conn, user_id, &m)?,
+            _ => false,
+        };
+        if !current {
+            set_stale(conn, user_id, id)?;
+        }
     }
     Ok(())
 }
 
-fn set_stale(conn: &Connection, user_id: i64, id: i64) -> Result<()> {
+pub(super) fn set_stale(conn: &Connection, user_id: i64, id: i64) -> Result<()> {
     conn.execute(
         "UPDATE memory_entries SET stale = 1 WHERE id = ?1",
         params![id],

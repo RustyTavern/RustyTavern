@@ -9,7 +9,7 @@
   import Select from '../ui/Select.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { http, newOpId } from '../../lib/api/http';
-  import type { ChatEventPayload, CreateMemoryBook, FullMemoryBook, GenerationEvent, MemoryLeftOut, SentRequest, SentSummary } from '../../lib/api/types';
+  import type { ChatEventPayload, CreateMemoryBook, FullMemoryBook, GenerationEvent, MemoryLeftOut, Memory, SentRequest, SentSummary } from '../../lib/api/types';
   import type { ChatState } from '../../lib/chat/chat.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { alwaysTokens, Messages } from '../../lib/memory/memory';
@@ -106,12 +106,20 @@
   });
 
   let drafts: HTMLElement | undefined = $state();
-  async function combine(book: number, memories: number[]): Promise<boolean> {
-    if (!(await attempt(() => chat.memories.combine(book, memories)))) return false;
+  async function ask(start: () => Promise<unknown>): Promise<boolean> {
+    if (!(await attempt(start))) return false;
     // It is written at the top, which can be far from the book.
     await tick();
     drafts?.lastElementChild?.scrollIntoView({ block: 'nearest' });
     return true;
+  }
+
+  /** The topic entries whose update is being written or waits for review. */
+  const updating = $derived(chat.memories.list.flatMap((d) => d.topic?.entry_id ?? []));
+  async function update(m: Memory): Promise<void> {
+    await ask(async () => {
+      if (!(await chat.memories.updateTopic(m.id))) app.toast(t('memory.topic.current', { name: m.title }), 'info');
+    });
   }
 
   async function make() {
@@ -157,7 +165,7 @@
         </div>
       {/if}
       {#each books as b (b.book.id)}
-        <MemoryBookBox full={b} chat={chat.id} {messages} books={names} {places} onreload={load} onleave={onclose} oncombine={(ids) => combine(b.book.id, ids)} />
+        <MemoryBookBox full={b} chat={chat.id} {messages} books={names} {places} onreload={load} onleave={onclose} oncombine={(ids) => ask(() => chat.memories.combine(b.book.id, ids))} ontopic={(topic, keywords) => ask(() => chat.memories.startTopic(b.book.id, topic, keywords))} onupdate={update} {updating} />
       {/each}
       <form
         onsubmit={(e) => {

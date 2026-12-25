@@ -14,7 +14,7 @@ const ARC: &[&str] = &[
 ];
 const ARC_TEXT: &str = "They got past the gate.";
 
-async fn new_book(g: &Gen, op: &str, scope: &str) -> i64 {
+pub(super) async fn new_book(g: &Gen, op: &str, scope: &str) -> i64 {
     let body = json!({"op_id": op, "name": op, "scope": scope});
     ok(g, "/api/memory/books", body).await["id"]
         .as_i64()
@@ -22,7 +22,7 @@ async fn new_book(g: &Gen, op: &str, scope: &str) -> i64 {
 }
 
 /// A memory of the messages from `at.0` to `at.1`, by hand.
-async fn scene(g: &Gen, book: i64, title: &str, at: Option<(i64, i64)>) -> Value {
+pub(super) async fn scene(g: &Gen, book: i64, title: &str, at: Option<(i64, i64)>) -> Value {
     let ranges: Vec<Value> = at
         .iter()
         .map(|(first, last)| json!({"first": first, "last": last}))
@@ -34,15 +34,15 @@ async fn scene(g: &Gen, book: i64, title: &str, at: Option<(i64, i64)>) -> Value
     ok(g, &format!("/api/memory/books/{book}/memories"), body).await
 }
 
-fn id(m: &Value) -> i64 {
+pub(super) fn id(m: &Value) -> i64 {
     m["id"].as_i64().unwrap_or_else(|| panic!("no id: {m}"))
 }
 
-fn combine_path(g: &Gen) -> String {
+pub(super) fn combine_path(g: &Gen) -> String {
     format!("/api/chats/{}/memory/combine", g.chat)
 }
 
-fn ask(op: &str, book: i64, memories: &[i64]) -> Value {
+pub(super) fn ask(op: &str, book: i64, memories: &[i64]) -> Value {
     json!({"op_id": op, "book_id": book, "memories": memories})
 }
 
@@ -52,13 +52,13 @@ pub(super) async fn combined(g: &Gen, op: &str, book: i64, memories: &[i64]) -> 
     id(&job)
 }
 
-async fn memory(g: &Gen, id: i64) -> Value {
+pub(super) async fn memory(g: &Gen, id: i64) -> Value {
     let (s, _, j) = send(&g.h.app, get(&format!("/api/memory/entries/{id}"), None)).await;
     assert_eq!(s, StatusCode::OK, "{j}");
     j
 }
 
-async fn change(g: &Gen, op: &str, id: i64, more: Value) -> Value {
+pub(super) async fn change(g: &Gen, op: &str, id: i64, more: Value) -> Value {
     let mut body = json!({"op_id": op, "base_rev": memory(g, id).await["rev"]});
     body.as_object_mut()
         .unwrap()
@@ -72,13 +72,13 @@ pub(super) async fn trash(g: &Gen, op: &str, id: i64) {
     ok(g, "/api/trash/delete", body).await;
 }
 
-fn undo_path(id: i64) -> String {
+pub(super) fn undo_path(id: i64) -> String {
     format!("/api/memory/entries/{id}/uncombine")
 }
 
 /// The chat's own book with a memory of the first message and one of the
 /// third, and the second between them covered by neither.
-async fn two_scenes(g: &Gen) -> (Vec<i64>, i64, i64, i64) {
+pub(super) async fn two_scenes(g: &Gen) -> (Vec<i64>, i64, i64, i64) {
     let ids = story(g).await;
     let book = new_book(g, "op-mc-book1", &format!("chat:{}", g.chat)).await;
     let one = id(&scene(g, book, "One", Some((ids[0], ids[0]))).await);
@@ -475,7 +475,7 @@ async fn has(g: &Gen) -> Vec<&'static str> {
     all
 }
 
-async fn go_to(g: &Gen, op: &str, message: i64) {
+pub(super) async fn go_to(g: &Gen, op: &str, message: i64) {
     let body = json!({"op_id": op, "message_id": message, "exact": true});
     ok(g, &format!("/api/chats/{}/head", g.chat), body).await;
 }

@@ -6,8 +6,8 @@ use std::collections::HashMap;
 
 use rusqlite::{Connection, params};
 
-use super::entries::{self, Insert, MadeFrom, Memory, NewMemory};
-use super::{Range, up_to};
+use super::entries::{self, Insert, MadeFrom, Memory, MemoryKind, NewMemory};
+use super::{Range, topic, up_to};
 use crate::error::Result;
 use crate::migrate::now_secs;
 
@@ -31,7 +31,7 @@ pub(crate) fn copy_books(
         .query_map(params![from_chat], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let mut copies: HashMap<i64, (i64, i64)> = HashMap::new();
-    let mut made: Vec<(i64, Vec<MadeFrom>)> = Vec::new();
+    let mut made: Vec<(i64, bool, Vec<MadeFrom>)> = Vec::new();
     // Those that stay behind, with what each turned off.
     let mut behind: HashMap<i64, Vec<i64>> = HashMap::new();
     let mut free: Vec<i64> = Vec::new();
@@ -61,11 +61,12 @@ pub(crate) fn copy_books(
                 (m.chat_id, m.ranges.clone())
             };
             let (id, rev, from) = (m.id, m.rev, m.made_from.clone());
+            let is_topic = m.kind == MemoryKind::Topic;
             let extra = (id, m.stale, m.order, chat_id);
             let new = store(conn, user_id, new_book, m, ranges, extra, now)?;
             copies.insert(id, (new, rev));
             if !from.is_empty() {
-                made.push((new, from));
+                made.push((new, is_topic, from));
             }
         }
     }
@@ -87,15 +88,17 @@ pub(crate) fn copy_books(
         "SELECT EXISTS (SELECT 1 FROM memory_entries e JOIN memory_books b ON b.id = e.book_id
              WHERE e.id = ?1 AND NOT (b.scope_kind = 'chat' AND b.scope_id = ?2))",
     )?;
-    for (id, from) in made {
+    for (id, is_topic, from) in made {
         let mut links = Vec::with_capacity(from.len());
         for f in from {
             if let Some((id, rev)) = copies.get(&f.id) {
                 // The copy starts at revision 1. If the original changed
                 // since it was read, it did for the copy too.
+                // For a topic only another text counts, as when it is updated.
+                let same = *rev == f.rev || (is_topic && !topic::retold(conn, f.id, f.rev)?);
                 links.push(MadeFrom {
                     id: *id,
-                    rev: i64::from(*rev == f.rev),
+                    rev: i64::from(same),
                     turned_off: f.turned_off,
                 });
             } else if elsewhere.query_row(params![f.id, from_chat], |r| r.get(0))? {
@@ -119,6 +122,7 @@ fn store(
     now: i64,
 ) -> Result<i64> {
     let n = NewMemory {
+        kind: m.kind,
         content: m.content,
         mode: m.mode,
         enabled: m.enabled,
@@ -147,8 +151,7 @@ fn store(
         },
     )?;
     conn.execute(
-        "UPDATE memory_entries SET (kind, extra) =
-             (SELECT kind, extra FROM memory_entries WHERE id = ?2)
+        "UPDATE memory_entries SET extra = (SELECT extra FROM memory_entries WHERE id = ?2)
          WHERE id = ?1",
         params![id, from],
     )?;
