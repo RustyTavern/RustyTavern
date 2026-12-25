@@ -49,6 +49,8 @@
   const range = $derived(covered(memory, chat, messages));
   const tier = $derived(memory.tier === 1 ? t('memory.tier.scene') : memory.tier === 2 ? t('memory.tier.arc') : t('memory.tier.higher', { tier: memory.tier }));
 
+  const deletedText = $derived(!memory.made_from.some((f) => f.turned_off) ? 'memory.edit.deleted' : memory.enabled ? 'memory.edit.deletedCombined' : 'memory.edit.deletedCombinedOff');
+
   async function change(patch: Parameters<typeof updateMemory>[1]) {
     busy = true;
     await attempt(() => updateMemory(memory, patch));
@@ -135,7 +137,7 @@
         {#if onmove && memory.made_from.length}
           <button disabled={busy} title={t('memory.combine.undoHint')} onclick={() => void uncombine(memory, name).then(onreload)}>{t('memory.combine.undo')}</button>
         {/if}
-        <button class="danger" disabled={busy} onclick={() => void trash('memory', memory, memory.enabled && memory.made_from.some((f) => f.turned_off) ? t('memory.edit.deletedCombined', { name }) : t('memory.edit.deleted', { name })).then(onreload)}>{t('memory.edit.delete')}</button>
+        <button class="danger" disabled={busy} onclick={() => void trash('memory', memory, t(deletedText, { name })).then(onreload)}>{t('memory.edit.delete')}</button>
       </div>
       {#if showVersions}<MemoryVersions {memory} locked={dirty} />{/if}
     </div>

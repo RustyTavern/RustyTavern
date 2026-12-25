@@ -593,3 +593,88 @@ async fn an_arc_in_and_out_of_the_trash_is_used_or_its_sources_are() {
     assert!(said.contains("undo that one first"), "{said}");
     assert_eq!(has(&g).await, ["ARC-2"]);
 }
+
+/// An arc that is off stands for nothing, so it keeps no source off.
+#[tokio::test]
+async fn an_arc_that_is_off_does_not_hold_back_the_sources() {
+    for undone in [true, false] {
+        let g = setup(ARC, 1).await;
+        let (_, book, one, two) = two_scenes(&g).await;
+        let first = arc_of(&g, "one", book, &[one, two], "ARC-1").await;
+        trash(&g, "op-mc-del01", first).await;
+        let second = arc_of(&g, "two", book, &[one, two], "ARC-2").await;
+        untrash(&g, "op-mc-back1", first).await;
+        assert_eq!(has(&g).await, ["ARC-2"]);
+        if undone {
+            assert_eq!(undo(&g, "op-mc-undo1", second).await, [one, two]);
+            assert_eq!(has(&g).await, ["One text.", "Two text."]);
+            continue;
+        }
+        trash(&g, "op-mc-del02", second).await;
+        assert_eq!(has(&g).await, ["One text.", "Two text."]);
+        untrash(&g, "op-mc-back2", second).await;
+        assert_eq!(has(&g).await, ["ARC-2"], "as it was before the delete");
+        // Off by hand, it goes without a change to what is in the prompt.
+        change(&g, "op-mc-off01", second, json!({"enabled": false})).await;
+        trash(&g, "op-mc-del03", second).await;
+        assert_eq!(has(&g).await, [""; 0]);
+    }
+}
+
+#[tokio::test]
+async fn arcs_of_two_tiers_come_back_from_the_trash_in_any_order() {
+    for top_first in [true, false] {
+        let g = setup(ARC, 1).await;
+        let (_, book, one, two) = two_scenes(&g).await;
+        let fact = id(&scene(&g, book, "Fact", None).await);
+        let low = arc_of(&g, "low", book, &[one, two], "ARC-1").await;
+        let top = arc_of(&g, "top", book, &[low, fact], "ARC-2").await;
+        trash(&g, "op-mc-del01", top).await;
+        trash(&g, "op-mc-del02", low).await;
+        let scenes = ["One text.", "Two text.", "Fact text."];
+        assert_eq!(has(&g).await, scenes);
+        if top_first {
+            untrash(&g, "op-mc-back1", top).await;
+            assert_eq!(has(&g).await, scenes, "it comes back turned off");
+            untrash(&g, "op-mc-back2", low).await;
+            assert_eq!(has(&g).await, ["Fact text.", "ARC-1"]);
+        } else {
+            untrash(&g, "op-mc-back1", low).await;
+            assert_eq!(has(&g).await, ["Fact text.", "ARC-1"]);
+            untrash(&g, "op-mc-back2", top).await;
+            assert_eq!(has(&g).await, ["ARC-2"]);
+        }
+    }
+}
+
+/// The scenes under the lower arc can be in another arc by then.
+#[tokio::test]
+async fn a_top_arc_stays_off_when_another_arc_tells_of_its_scenes() {
+    let g = setup(ARC, 1).await;
+    let (_, book, one, two) = two_scenes(&g).await;
+    let fact = id(&scene(&g, book, "Fact", None).await);
+    let low = arc_of(&g, "low", book, &[one, two], "LOW").await;
+    let top = arc_of(&g, "top", book, &[low, fact], "ARC-1").await;
+    trash(&g, "op-mc-del01", top).await;
+    trash(&g, "op-mc-del02", low).await;
+    arc_of(&g, "new", book, &[one, two], "ARC-2").await;
+    untrash(&g, "op-mc-back1", low).await;
+    untrash(&g, "op-mc-back2", top).await;
+    assert_eq!(has(&g).await, ["Fact text.", "ARC-2"]);
+}
+
+/// A deleted message a source ends at still decides on which branch the arc
+/// applies.
+#[tokio::test]
+async fn an_arc_covers_a_deleted_last_message() {
+    let g = setup(ARC, 1).await;
+    let (ids, book, one, two) = two_scenes(&g).await;
+    let rev = g.message(ids[2]).await["rev"].clone();
+    let body = json!({"op_id": "op-mc-del01", "items": [{"id": ids[2], "base_rev": rev}]});
+    ok(&g, &format!("/api/chats/{}/messages/delete", g.chat), body).await;
+    assert_eq!(has(&g).await, ["One text.", "Two text."]);
+    arc_of(&g, "one", book, &[one, two], "ARC-1").await;
+    assert_eq!(has(&g).await, ["ARC-1"]);
+    go_to(&g, "op-mc-go001", ids[1]).await;
+    assert_eq!(has(&g).await, ["One text."]);
+}

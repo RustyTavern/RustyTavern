@@ -84,29 +84,48 @@ fn name(m: &Memory) -> String {
     }
 }
 
-/// The memory outside the trash, other than `but`, that this one was
-/// combined into.
-fn part_of(conn: &Connection, user_id: i64, id: i64, but: Option<i64>) -> Result<Option<Memory>> {
+/// The memory outside the trash that this one was combined into.
+fn part_of(conn: &Connection, user_id: i64, id: i64) -> Result<Option<Memory>> {
     let whole: Option<i64> = conn
         .prepare_cached(
             "SELECT e.id FROM memory_entries e JOIN memory_books b ON b.id = e.book_id
              WHERE e.user_id = ?1 AND e.made_from != '[]' AND e.deleted_at IS NULL
-               AND b.deleted_at IS NULL AND e.id IS NOT ?3
+               AND b.deleted_at IS NULL
                AND EXISTS (SELECT 1 FROM json_each(e.made_from) f
                            WHERE json_extract(f.value, '$.id') = ?2)
              ORDER BY e.id LIMIT 1",
         )?
-        .query_row(params![user_id, id, but], |r| r.get(0))
+        .query_row(params![user_id, id], |r| r.get(0))
         .optional()?;
     whole
         .map(|id| entries::memory(conn, user_id, id))
         .transpose()
 }
 
+/// Whether a memory outside the trash, other than `but`, is on and tells of
+/// this one, also through others. One that is off stands for nothing.
+fn stood_for(conn: &Connection, user_id: i64, id: i64, but: &[i64]) -> Result<bool> {
+    Ok(conn
+        .prepare_cached(
+            "WITH RECURSIVE whole(id, enabled) AS (
+                 VALUES (?2, 0)
+                 UNION
+                 SELECT e.id, e.enabled FROM whole
+                 JOIN memory_entries e ON e.user_id = ?1 AND e.made_from != '[]'
+                 JOIN memory_books b ON b.id = e.book_id
+                 JOIN json_each(e.made_from) f ON json_extract(f.value, '$.id') = whole.id
+                 WHERE e.deleted_at IS NULL AND b.deleted_at IS NULL
+                   AND e.id NOT IN (SELECT value FROM json_each(?3))
+             )
+             SELECT EXISTS (SELECT 1 FROM whole WHERE enabled)",
+        )?
+        .query_row(params![user_id, id, json!(but).to_string()], |r| r.get(0))?)
+}
+
 /// Refuses memories that another one stands for already.
 fn free(conn: &Connection, user_id: i64, memories: &[Memory]) -> Result<()> {
     for m in memories {
-        if let Some(whole) = part_of(conn, user_id, m.id, None)? {
+        if let Some(whole) = part_of(conn, user_id, m.id)? {
             return invalid(format!(
                 "\"{}\" is already part of \"{}\"; combine that one, or undo it first",
                 name(m),
@@ -135,8 +154,9 @@ fn coverage(conn: &Connection, memories: &[Memory]) -> Result<(Option<i64>, Vec<
     Ok((chat.filter(|_| !ranges.is_empty()), ranges))
 }
 
-/// The messages in at least one of `parts`, as ranges apart from each other
-/// that start and end at messages that are not deleted.
+/// The messages in at least one of `parts`, as ranges apart from each other.
+/// Deleted ones count, as for a scene: a branch without the last message is
+/// one that its text does not belong to.
 fn joined(conn: &Connection, parts: &[Range]) -> Result<Vec<Range>> {
     let (Some(first), Some(last)) = (
         parts.iter().map(|r| r.first).min(),
@@ -155,13 +175,12 @@ fn joined(conn: &Connection, parts: &[Range]) -> Result<Vec<Range>> {
             "these memories cover messages of different branches; pick memories of one branch",
         );
     }
-    let mut live = conn.prepare_cached("SELECT deleted_at IS NULL FROM messages WHERE id = ?1")?;
     let mut ranges = Vec::new();
     let mut open: Option<Range> = None;
     for id in path {
         if !parts.iter().any(|r| r.holds(id)) {
             ranges.extend(open.take());
-        } else if live.query_row([id], |r| r.get(0))? {
+        } else {
             open.get_or_insert(Range {
                 first: id,
                 last: id,
@@ -281,11 +300,11 @@ fn turn(conn: &Connection, user_id: i64, id: i64, on: bool) -> Result<Option<Mem
 }
 
 /// Turns on what combining into `m` turned off, but for a memory that
-/// another one stands for by now.
+/// another one in use stands for by now.
 fn release(conn: &Connection, user_id: i64, m: &Memory) -> Result<Vec<Memory>> {
     let mut on = Vec::new();
     for f in m.made_from.iter().filter(|f| f.turned_off) {
-        if part_of(conn, user_id, f.id, Some(m.id))?.is_none() {
+        if !stood_for(conn, user_id, f.id, &[m.id])? {
             on.extend(turn(conn, user_id, f.id, true)?);
         }
     }
@@ -295,7 +314,7 @@ fn release(conn: &Connection, user_id: i64, m: &Memory) -> Result<Vec<Memory>> {
 /// Refuses to take away a combined memory that is part of another one:
 /// its own sources would be left with nothing that leads to them.
 fn on_top(conn: &Connection, user_id: i64, m: &Memory) -> Result<()> {
-    match part_of(conn, user_id, m.id, None)? {
+    match part_of(conn, user_id, m.id)? {
         Some(whole) => invalid(format!(
             "\"{}\" is part of \"{}\"; undo that one first",
             name(m),
@@ -335,27 +354,63 @@ pub(crate) fn before_delete(conn: &Connection, user_id: i64, id: i64) -> Result<
     Ok(())
 }
 
-/// Before a memory comes back from the trash, the other way around: one
-/// that was in use turns off what it was made from. When another memory
-/// stands for any of those by now, it comes back turned off instead.
-pub(crate) fn before_restore(conn: &Connection, user_id: i64, id: i64) -> Result<()> {
-    let m = conn
+/// A memory by its id, also one in the trash. None once it is gone for good.
+fn anywhere(conn: &Connection, user_id: i64, id: i64) -> Result<Option<Memory>> {
+    Ok(conn
         .prepare_cached(&format!(
             "SELECT {} FROM memory_entries e WHERE e.id = ?1 AND e.user_id = ?2",
             entries::COLUMNS
         ))?
-        .query_row(params![id, user_id], entries::row)?;
-    if !m.enabled {
+        .query_row(params![id, user_id], entries::row)
+        .optional()?)
+}
+
+/// Before a memory comes back from the trash, the other way around: one
+/// that was in use turns off what it was made from. When what it tells of is
+/// in use some other way by now, it comes back turned off instead.
+pub(crate) fn before_restore(conn: &Connection, user_id: i64, id: i64) -> Result<()> {
+    let Some(m) = anywhere(conn, user_id, id)? else {
+        return Ok(());
+    };
+    if !m.enabled || m.made_from.is_empty() {
         return Ok(());
     }
-    for f in &m.made_from {
-        if part_of(conn, user_id, f.id, Some(id))?.is_some() {
-            turn(conn, user_id, id, false)?;
-            return Ok(());
-        }
+    if told_elsewhere(conn, user_id, &m)? {
+        turn(conn, user_id, id, false)?;
+        return Ok(());
     }
     for f in m.made_from.iter().filter(|f| f.turned_off) {
         turn(conn, user_id, f.id, false)?;
     }
     Ok(())
+}
+
+/// Whether a memory other than `m` and its direct sources, which it turns
+/// off, puts what `m` tells of in the prompt: another one made from the same
+/// memories, or those a source was made from, when that source was taken
+/// apart meanwhile.
+fn told_elsewhere(conn: &Connection, user_id: i64, m: &Memory) -> Result<bool> {
+    let mut below = vec![m.id];
+    let mut todo = m.made_from.clone();
+    while let Some(f) = todo.pop() {
+        if below.contains(&f.id) {
+            continue;
+        }
+        below.push(f.id);
+        let Some(source) = anywhere(conn, user_id, f.id)? else {
+            continue;
+        };
+        for deeper in source.made_from.iter().filter(|d| d.turned_off) {
+            if anywhere(conn, user_id, deeper.id)?.is_some_and(|d| d.enabled) {
+                return Ok(true);
+            }
+        }
+        todo.extend(source.made_from);
+    }
+    for id in &below {
+        if stood_for(conn, user_id, *id, &below)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
