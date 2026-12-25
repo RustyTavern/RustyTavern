@@ -124,7 +124,7 @@ fn part_of(conn: &Connection, user_id: i64, id: i64) -> Result<Option<Memory>> {
 /// Whether a memory outside the trash, other than `but`, is on and tells of
 /// this one, also through others. One that is off stands for nothing, and
 /// so does a topic, which only read it.
-pub(super) fn stood_for(conn: &Connection, user_id: i64, id: i64, but: &[i64]) -> Result<bool> {
+pub(crate) fn stood_for(conn: &Connection, user_id: i64, id: i64, but: &[i64]) -> Result<bool> {
     Ok(conn
         .prepare_cached(
             "WITH RECURSIVE whole(id, enabled) AS (

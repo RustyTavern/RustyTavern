@@ -10,7 +10,7 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use super::apply::{Apply, damaged};
-use super::{CHARACTER, Chat, MEMORY, MEMORY_BOOK, MESSAGE, Meta, Records, Scope};
+use super::{CHARACTER, Chat, MEMORY, MEMORY_BOOK, MESSAGE, Meta, Records, Scope, arcs};
 use crate::books::{name_ok, priority_ok};
 use crate::error::{Result, StoreError};
 use crate::memory::entries::{self, MadeFrom, MemoryKind, MessageRef, Mode, Place, Voice};
@@ -48,6 +48,10 @@ pub struct BookMemory {
     /// Where an item ended.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ended: Vec<MessageRef>,
+    /// The uids of memories a combined one was made from that are not in the
+    /// copy, by their ids. An earlier copy can have brought them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<(i64, String)>,
     pub updated_at: i64,
     pub now: BookMemoryText,
     pub versions: Vec<BookMemoryVersion>,
@@ -194,6 +198,7 @@ pub(super) fn gather(
                     .into_iter()
                     .filter(|e| copied.contains_key(&e.chat_id))
                     .collect(),
+                left_out: Vec::new(),
                 updated_at: m.updated_at,
                 now: text(BookMemoryText {
                     title: m.title,
@@ -243,6 +248,7 @@ pub(super) fn gather(
             memories,
         });
     }
+    arcs::leave_out(conn, user_id, &mut out)?;
     Ok(out)
 }
 
@@ -264,7 +270,8 @@ impl Apply<'_> {
             }
         }
         // Once all are here: one can be made from a memory in a later book.
-        for (id, m) in added {
+        self.left_out(added.iter().map(|a| a.1))?;
+        for &(id, m) in &added {
             let from = self.made_from(&m.now)?;
             self.conn.execute(
                 "UPDATE memory_entries SET made_from = ?2 WHERE id = ?1",
@@ -279,7 +286,7 @@ impl Apply<'_> {
                 )?;
             }
         }
-        Ok(())
+        self.arcs(r, &added)
     }
 
     /// Ends an item that is here already where it ended at the sender since.

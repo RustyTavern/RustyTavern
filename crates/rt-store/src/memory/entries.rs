@@ -402,7 +402,7 @@ pub fn memory(conn: &Connection, user_id: i64, id: i64) -> Result<Memory> {
 }
 
 /// A memory by its id, also one in the trash. None once it is gone for good.
-pub(super) fn anywhere(conn: &Connection, user_id: i64, id: i64) -> Result<Option<Memory>> {
+pub(crate) fn anywhere(conn: &Connection, user_id: i64, id: i64) -> Result<Option<Memory>> {
     Ok(conn
         .prepare_cached(&format!(
             "SELECT {COLUMNS} FROM memory_entries e WHERE e.id = ?1 AND e.user_id = ?2"
@@ -835,7 +835,7 @@ pub fn update(
 }
 
 /// Turns a memory on or off and nothing else.
-pub(super) fn switch(conn: &Connection, user_id: i64, m: &Memory, on: bool) -> Result<Memory> {
+pub(crate) fn switch(conn: &Connection, user_id: i64, m: &Memory, on: bool) -> Result<Memory> {
     let mut m = m.clone();
     m.enabled = on;
     let changed = Changed {
