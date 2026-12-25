@@ -77,7 +77,7 @@ class Islands {
     registry.beforeReply = async (a) => {
       await Promise.all([...this.running.values()].map((r) => r.context?.island.beforeReply(a)));
     };
-    registry.sent = (m) => this.each((i) => i.sent(m));
+    registry.sent = (m) => this.each((i) => void i.sent(m));
     queue.onFinished((g) => this.each((i) => void i.received(g)));
     app.onReload(() => this.each((i) => void i.catchUp()));
     app.onAnyEvent((e) => {
