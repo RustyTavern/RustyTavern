@@ -48,6 +48,16 @@ async function openOrder(page: Page) {
   await expect(row(page, 'Summary')).toBeVisible();
 }
 
+async function openChat(page: Page) {
+  await page.goto(env.server.url);
+  // On a phone the list can be behind the page that was open last.
+  const chats = page.getByRole('button', { name: /^Chats/ }).filter({ visible: true });
+  const first = page.locator('.list .row').filter({ visible: true }).first();
+  await expect(chats.or(first).first()).toBeVisible();
+  if (!(await first.isVisible())) await chats.first().click();
+  await first.click();
+}
+
 /** The prompt the model gets for a new reply. */
 async function sent(): Promise<string> {
   const gen = await env.api.post<any>(`/api/chats/${chat}/generate`, { kind: 'new' });
@@ -121,11 +131,7 @@ test('the page is saved as a preset, and a chat uses that one', { tag: '@phone' 
   await expect(row(page, 'Description').getByRole('checkbox')).not.toBeChecked();
   expect((await names(page))[1]).toBe('Summary');
 
-  await page.goto(env.server.url);
-  const chats = page.getByRole('button', { name: /^Chats/ });
-  await expect(chats.or(page.locator('.list .row').first()).first()).toBeVisible();
-  if (!(await page.locator('.list .row').first().isVisible())) await chats.click();
-  await page.locator('.list .row').first().click();
+  await openChat(page);
   await page.getByTestId('chat-connection').click();
   const dialog = page.getByRole('dialog', { name: 'Connection and preset' });
   await choose(dialog.getByRole('combobox', { name: 'Preset for This chat' }), 'Summary first');
@@ -163,11 +169,7 @@ test('the summary panel says that it is switched off', { tag: '@phone' }, async 
   // The chat leaves the preset, so it follows the order for all chats.
   const { rev } = (await stored(`chat:${chat}`)).preset;
   await env.api.post('/api/settings', { changes: [{ scope: `chat:${chat}`, key: 'preset', value: null, base_rev: rev }] });
-  await page.goto(env.server.url);
-  const chats = page.getByRole('button', { name: /^Chats/ });
-  await expect(chats.or(page.locator('.list .row').first()).first()).toBeVisible();
-  if (!(await page.locator('.list .row').first().isVisible())) await chats.click();
-  await page.locator('.list .row').first().click();
+  await openChat(page);
   await page.getByRole('button', { name: 'Chat menu' }).click();
   await page.getByRole('menuitem', { name: 'Summary…' }).click();
   const note = page.getByTestId('summary-switched-off');
@@ -175,6 +177,16 @@ test('the summary panel says that it is switched off', { tag: '@phone' }, async 
   // Switched on elsewhere, it goes away here.
   await env.api.setUserSetting('prompt_parts_order', null);
   await expect(note).toHaveCount(0);
+});
+
+test('an open chat with a summary does not keep asking for it', { tag: '@phone' }, async ({ page }) => {
+  let asked = 0;
+  page.on('request', (r) => (asked += r.url().endsWith(`/api/chats/${chat}/summary`) ? 1 : 0));
+  await openChat(page);
+  await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible();
+  await expect.poll(() => asked).toBeGreaterThan(0);
+  await page.waitForTimeout(1000);
+  expect(asked).toBeLessThan(5);
 });
 
 test('a preset with prompt entries has its own order', { tag: '@phone' }, async ({ page }) => {

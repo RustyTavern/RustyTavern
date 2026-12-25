@@ -104,8 +104,9 @@ export class SummaryState {
   private seen = $state<number | null>(null);
   /** Counts job changes, so an answer that was on its way meanwhile is not put over them. */
   private jobChanges = 0;
-  /** Counts loads: a change of the prompt order starts one, and only the newest answer knows it. */
+  /** Counts loads, and the newest one answered: an older answer does not know a later change of the prompt order. */
   private loads = 0;
+  private answered = 0;
   /** The panel is showing. */
   open = $state(false);
   /** A hand save that lost to another tab's, with what that tab saved. */
@@ -188,7 +189,8 @@ export class SummaryState {
       if (this.summary?.rev === before) this.summary = s.summary;
       else if (s.summary) this.take(s.summary);
       if (this.jobChanges === changes) this.job = d.generation;
-      if (mine === this.loads) {
+      if (mine > this.answered) {
+        this.answered = mine;
         this.switchedOff = s.switched_off;
         this.autoWhenOff = s.auto_when_off;
       }

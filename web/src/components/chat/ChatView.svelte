@@ -2,7 +2,7 @@
 <script lang="ts">
   import Select from '../ui/Select.svelte';
   import { trapFocus } from '../../lib/ui/focusTrap';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http } from '../../lib/api/http';
   import type { Generation, Message } from '../../lib/api/types';
@@ -125,11 +125,14 @@
   const speakers = $derived(chat.activeMembers.filter((m) => !m.muted));
 
   $effect(() => {
-    if (active) {
-      void chat.loadSettings();
-      void chat.summary.load();
-      void chat.memories.load();
-    }
+    if (!active) return;
+    const shown = chat;
+    // They read what they then replace, which would run this again, forever.
+    untrack(() => {
+      void shown.loadSettings();
+      void shown.summary.load();
+      void shown.memories.load();
+    });
   });
 
   // ---- an instruction for the next reply (AST-01) --------------------------
