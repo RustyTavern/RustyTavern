@@ -625,12 +625,12 @@ adds: Array<string>, };
 
 export type ExtensionOffer = { id: string, name: string, version: string, description: string, author: string, full_access: boolean, needs: Array<string>, 
 /**
- * Stands for all of this and the module; goes back when installing.
+ * Stands for all of this and its files; goes back when installing.
  */
 pin: string, 
 /**
- * The site its module comes from; empty for one that comes with
- * RustyTavern.
+ * The site its files come from, or both when there are two; empty for
+ * one that comes with RustyTavern.
  */
 site: string, 
 /**
