@@ -240,3 +240,37 @@ test('the panel fits the screen width', { tag: '@phone' }, async ({ page }) => {
   expect(box.x + box.width).toBeLessThanOrEqual(view.width);
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
+
+test('the summary and its draft open full screen and keep their text (#938)', { tag: '@phone' }, async ({ page }) => {
+  const title = 'expand';
+  await chatWithMessages(title);
+  await open(page, title);
+  await openPanel(page);
+
+  async function roundTrip(name: string, box: ReturnType<typeof panel>) {
+    await panel(page).getByRole('button', { name: `Open ${name} full screen` }).click();
+    const full = page.getByRole('dialog', { name, exact: true });
+    await expect(full).toBeVisible();
+    await expect(box).toBeFocused();
+    const view = page.viewportSize()!;
+    expect((await box.boundingBox())!.height).toBeGreaterThan(view.height * 0.6);
+    await page.keyboard.type(' More.');
+    await full.getByRole('button', { name: 'Close full screen' }).click();
+    await expect(full).toBeHidden();
+  }
+
+  // The draft first: it is what a Summarize makes.
+  model.setReply('Alpha to echo happened at the gate.');
+  await panel(page).getByRole('button', { name: 'Summarize', exact: true }).click();
+  const draft = panel(page).getByRole('textbox', { name: 'Draft summary' });
+  await expect(draft).toHaveValue('Alpha to echo happened at the gate.');
+  await roundTrip('Draft summary', draft);
+  await expect(draft).toHaveValue('Alpha to echo happened at the gate. More.');
+
+  await panel(page).getByRole('button', { name: 'Accept' }).click();
+  const text = panel(page).getByRole('textbox', { name: 'Summary text' });
+  await expect(text).toHaveValue('Alpha to echo happened at the gate. More.');
+  await roundTrip('Summary text', text);
+  await expect(text).toHaveValue('Alpha to echo happened at the gate. More. More.');
+  await expect(panel(page).getByRole('button', { name: 'Save' })).toBeEnabled();
+});
