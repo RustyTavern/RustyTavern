@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
   import Select from '../ui/Select.svelte';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http } from '../../lib/api/http';
   import type { Generation, Message } from '../../lib/api/types';
@@ -101,10 +101,13 @@
   const speakers = $derived(chat.activeMembers.filter((m) => !m.muted));
 
   $effect(() => {
-    if (active) {
-      void chat.loadSettings();
-      void chat.summary.load();
-    }
+    if (!active) return;
+    const shown = chat;
+    // They read what they then replace, which would run this again, forever.
+    untrack(() => {
+      void shown.loadSettings();
+      void shown.summary.load();
+    });
   });
 
   // ---- an instruction for the next reply (AST-01) --------------------------
