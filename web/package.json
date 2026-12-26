@@ -15,7 +15,7 @@
     "@popperjs/core": "^2.11.8",
     "dompurify": "^3.5.2",
     "droll": "^0.2.1",
-    "jquery": "^3.8.0",
+    "jquery": "^4.1.0",
     "markdown-it": "^15.1.1",
     "uqr": "^0.1.3"
   },
