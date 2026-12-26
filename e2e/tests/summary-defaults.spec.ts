@@ -77,7 +77,7 @@ test('a prompt for all chats is used, one chat overrides it, and clearing brings
   await openChat(page, id, 'prompt');
   await openPanel(page);
   const box = panel(page).getByRole('textbox', { name: 'Summary prompt' });
-  const back = panel(page).getByRole('button', { name: 'Use the setting for all chats: Summary prompt' });
+  const back = panel(page).getByRole('button', { name: 'Reset Summary prompt to the value for all chats' });
   await expect(box).toHaveValue('Write it for all chats.');
   await expect(back).toHaveCount(0);
 
@@ -118,7 +118,7 @@ test('an open chat follows a new number for all chats until it has its own', { t
   await env.api.setUserSetting('history_keep_newest', 4);
   await expect(panel(page).getByText('Set for this chat only.')).toHaveCount(1);
   await expect(newest).toHaveValue('2');
-  await panel(page).getByRole('button', { name: /^Use the setting for all chats: Always send the newest/ }).click();
+  await panel(page).getByRole('button', { name: /^Reset Always send the newest to the value for all chats/ }).click();
   await expect(newest).toHaveValue('4');
   await panel(page).getByRole('button', { name: 'Close summary' }).click();
   await expect(marked(page)).toHaveCount(all.length - 4);
