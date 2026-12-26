@@ -38,10 +38,15 @@ export interface Renderer extends Owner {
   id: string;
 }
 
+/** What the user did with a card. */
+export type Handed = 'added' | 'updated' | 'downloaded' | null;
+
 /** A card an extension handed over, while the user decides what to do with it. */
 export interface Handover extends Owner {
   card: CardFields;
-  done: (how: 'added' | 'downloaded' | null) => void;
+  /** Names the card within its extension, to find the character it was saved as. */
+  key: string | undefined;
+  done: (how: Handed) => void;
 }
 
 export interface Command extends Owner, CommandSpec {}
@@ -81,7 +86,7 @@ class Registry {
   }
 
   /** Ends the question about a card. */
-  settle(how: 'added' | 'downloaded' | null): void {
+  settle(how: Handed): void {
     const h = this.handover;
     this.handover = null;
     h?.done(how);

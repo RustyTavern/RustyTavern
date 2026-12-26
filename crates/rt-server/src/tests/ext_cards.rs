@@ -140,3 +140,151 @@ async fn only_text_fields_and_only_with_the_grant() {
     }
     assert_eq!(characters(&h).await, 0);
 }
+
+const SAVED: &str = "/api/ext/writer/cards/saved?key=draft-1";
+
+async fn saved(h: &Harness) -> Value {
+    let (s, _, j) = send(&h.app, get(SAVED, None)).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    j["character"].clone()
+}
+
+fn save(op: &str, card: Value, base_rev: Value) -> Value {
+    json!({"op_id": op, "card": card, "image": null, "key": "draft-1", "base_rev": base_rev})
+}
+
+async fn refused(h: &Harness, body: Value) -> StatusCode {
+    let (s, _, j) = send(&h.app, post_local(ADD, body)).await;
+    assert!(!s.is_success(), "{j}");
+    s
+}
+
+fn picture(width: u32) -> String {
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(width, 2)
+        .write_to(&mut out, image::ImageFormat::Png)
+        .unwrap();
+    STANDARD.encode(out.into_inner())
+}
+
+#[tokio::test]
+async fn the_same_key_updates_the_character_it_made() {
+    let h = harness(AuthMode::Local).await;
+    running(&h, json!(["characters:create"])).await;
+    assert_eq!(saved(&h).await, Value::Null);
+    let mut first = save("op-save-0001", card(), Value::Null);
+    first["image"] = json!(picture(3));
+    let made = ok(&h, ADD, first.clone()).await;
+    assert_eq!(made["existing"], false);
+    let id = made["id"].clone();
+    let path = format!("/api/characters/{id}");
+    let (_, _, view) = send(&h.app, get(&path, None)).await;
+    let now = saved(&h).await;
+    assert_eq!(
+        now,
+        json!({"id": id, "rev": view["rev"], "name": card()["name"], "changed": false})
+    );
+
+    // What the user adds in the library is theirs.
+    let theirs = json!({"op_id": "op-edit-0001", "base_rev": now["rev"], "fields": {
+        "system_prompt": "Stay calm.", "description": "Mine",
+        "character_book": {"entries": []}}});
+    ok(&h, &format!("{path}/update"), theirs).await;
+    // The dialog was opened before that edit.
+    let body = |op: &str, rev: &Value| {
+        let mut c = card();
+        c["description"] = json!("Newer");
+        c["scenario"] = json!("");
+        save(op, c, rev.clone())
+    };
+    let stale = refused(&h, body("op-save-0002", &now["rev"])).await;
+    assert_eq!(stale, StatusCode::CONFLICT);
+    // A dialog that offered a new character does not update one.
+    let unseen = refused(&h, body("op-save-0003", &Value::Null)).await;
+    assert_eq!(unseen, StatusCode::CONFLICT);
+    assert_eq!(
+        stored(&h, &id).await["data"]["description"],
+        "Mine",
+        "a refused save changes nothing"
+    );
+
+    let now = saved(&h).await;
+    assert_eq!(now["changed"], true);
+    let again = body("op-save-0004", &now["rev"]);
+    let updated = ok(&h, ADD, again.clone()).await;
+    assert_eq!((&updated["id"], &updated["existing"]), (&id, &json!(true)));
+    assert_eq!(ok(&h, ADD, again).await, updated, "a retry applies once");
+    assert_eq!(characters(&h).await, 1);
+    let v = stored(&h, &id).await;
+    assert_eq!(v["data"]["description"], "Newer");
+    assert_eq!(v["data"]["system_prompt"], "Stay calm.");
+    assert_eq!(v["data"]["character_book"], json!({"entries": []}));
+    let (_, _, after) = send(&h.app, get(&path, None)).await;
+    assert_eq!(after["image"], view["image"], "the picture stays");
+    assert_eq!(after["rev"], updated["rev"]);
+    assert_eq!(after["versions"].as_array().unwrap().len(), 3);
+    assert_eq!(saved(&h).await["changed"], false);
+
+    // A new picture replaces the old one.
+    let mut pictured = body("op-save-0005", &after["rev"]);
+    pictured["image"] = json!(picture(5));
+    ok(&h, ADD, pictured).await;
+    let (_, _, last) = send(&h.app, get(&path, None)).await;
+    assert_ne!(last["image"], view["image"]);
+
+    // Another key is another character.
+    let mut other = save("op-save-0006", card(), Value::Null);
+    other["key"] = json!("draft-2");
+    assert_ne!(ok(&h, ADD, other).await["id"], id);
+    assert_eq!(characters(&h).await, 2);
+}
+
+#[tokio::test]
+async fn a_deleted_character_is_made_anew() {
+    let h = harness(AuthMode::Local).await;
+    running(&h, json!(["characters:create"])).await;
+    let made = ok(&h, ADD, save("op-save-0001", card(), Value::Null)).await;
+    let rev = saved(&h).await["rev"].clone();
+    let bin = json!({"op_id": "op-bin-00001", "kind": "character", "id": made["id"],
+                     "base_rev": rev});
+    ok(&h, "/api/trash/delete", bin).await;
+    assert_eq!(saved(&h).await, Value::Null);
+    let gone = refused(&h, save("op-save-0002", card(), rev)).await;
+    assert_eq!(gone, StatusCode::NOT_FOUND);
+    let next = ok(&h, ADD, save("op-save-0003", card(), Value::Null)).await;
+    assert_ne!(next["id"], made["id"]);
+    assert_eq!(saved(&h).await["id"], next["id"]);
+}
+
+#[tokio::test]
+async fn a_key_belongs_to_one_extension_and_needs_the_grant() {
+    let h = harness(AuthMode::Local).await;
+    running(&h, json!(["characters:create"])).await;
+    ok(&h, ADD, save("op-save-0001", card(), Value::Null)).await;
+    let manifest = json!({"id": "other", "name": "Other", "version": "1.0.0", "sdk": "^0.1.2",
+                          "main": "main.js", "permissions": ["characters:create"]});
+    let install = json!({"op_id": "op-other-install", "manifest": manifest,
+                         "code": "export default () => {};", "base_rev": 0});
+    ok(&h, "/api/extensions", install).await;
+    let on = json!({"op_id": "op-other-enable", "enabled": true,
+                    "granted": ["characters:create"], "base_rev": 0});
+    let path = "/api/ext/other/cards/saved?key=draft-1";
+    let (s, _, j) = send(&h.app, get(path, None)).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{j}");
+    ok(&h, "/api/extensions/other/enabled", on).await;
+    let (s, _, j) = send(&h.app, get(path, None)).await;
+    assert_eq!((s, &j["character"]), (StatusCode::OK, &Value::Null));
+    let made = ok(
+        &h,
+        "/api/ext/other/cards/add",
+        save("op-save-0002", card(), Value::Null),
+    )
+    .await;
+    assert_eq!(made["existing"], false);
+    assert_eq!(characters(&h).await, 2);
+    for key in [String::new(), "k".repeat(201)] {
+        let mut body = save("op-save-0003", card(), Value::Null);
+        body["key"] = json!(key);
+        assert_eq!(refused(&h, body).await, StatusCode::BAD_REQUEST);
+    }
+}

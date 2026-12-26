@@ -660,7 +660,7 @@ pin: string,
  */
 base_rev: number, };
 
-export type CardFields = { name: string, description: string, personality: string, scenario: string, first_mes: string, mes_example: string, alternate_greetings: Array<string>, creator_notes: string, system_prompt: string, post_history_instructions: string, tags: Array<string>, creator: string, character_version: string, };
+export type CardFields = { name: string, description?: string, personality?: string, scenario?: string, first_mes?: string, mes_example?: string, alternate_greetings?: Array<string>, creator_notes?: string, system_prompt?: string, post_history_instructions?: string, tags?: Array<string>, creator?: string, character_version?: string, };
 
 export type CardFile = { card: CardFields, 
 /**
@@ -668,7 +668,23 @@ export type CardFile = { card: CardFields,
  */
 image: string | null, };
 
-export type AddCard = { op_id: string, card: CardFields, image: string | null, };
+export type SavedCard = { 
+/**
+ * The character the card with this key was saved as.
+ */
+character: SavedCharacter | null, };
+
+export type SavedCharacter = { id: number, rev: number, name: string, 
+/**
+ * It was edited in the library after that save.
+ */
+changed: boolean, };
+
+export type AddCard = { op_id: string, card: CardFields, image: string | null, key?: string, 
+/**
+ * Revision of the character this updates, from [`SavedCard`].
+ */
+base_rev?: number, };
 
 export type StExtension = { id: string, key: string, name: string, version: string, author: string, description: string, 
 /**

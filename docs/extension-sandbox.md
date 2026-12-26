@@ -143,7 +143,7 @@ Host rules, every one tested in the spike:
 | `storage` | Its own storage (EXT-10) | Per user and extension |
 | `chat:read` | Messages of a chat on screen | Copies |
 | `chat:write` | Append, edit with base revision | Through the normal op path, `op_id` and revisions |
-| `characters:create` (0.4) | Show a card in a dialog of the app | The user adds or downloads it there; only during a press (`not_pressed`), text fields only |
+| `characters:create` (0.4) | Show a card in a dialog of the app | The user adds or downloads it there, or updates the character the same extension made from it before; only during a press (`not_pressed`), text fields only |
 | `server`, `hook:...`, `characters:read`, `net:<host>` | The part on the server (0.4, below) | `server` is added for every extension that has one |
 | `generate` | Model requests, behind chat replies | At most 4 waiting; with the chat's prompt it needs `chat:read` too |
 

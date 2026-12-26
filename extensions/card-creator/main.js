@@ -610,7 +610,7 @@ export default async function activate(rt) {
     const d = draft();
     if (!d) return;
     const id = view.open;
-    const how = await rt.characters.save(cardOf(d));
+    const how = await rt.characters.save(cardOf(d), { key: id });
     const when = Date.now();
     if (how) await change((x) => void (x.saved = when), id);
   }

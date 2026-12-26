@@ -10,6 +10,7 @@ use axum::response::{IntoResponse, Response};
 use rt_core::card::{self, CardJson};
 use rt_store::blobs;
 use rt_store::library::{self, CharacterView, ListEntry, TagView};
+use rt_store::rusqlite::Connection;
 use rt_store::server_extensions;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -391,20 +392,18 @@ pub struct ImportSource {
     pub remote_updated: Option<String>,
 }
 
-/// Turns card bytes into a new character, linked to `source` when given.
-#[allow(clippy::too_many_arguments)]
-pub async fn import_card(
-    state: &AppState,
-    uid: i64,
-    headers: &HeaderMap,
-    op_id: String,
-    target: String,
-    body: Vec<u8>,
-    reason: &'static str,
-    source: Option<ImportSource>,
-) -> ApiResult<Json<Value>> {
+/// A card file that was read, with its picture stored.
+pub(crate) struct ReadCard {
+    imported: card::ImportedCard,
+    put: Option<blobs::Put>,
+    /// Hash of the whole file.
+    hash: String,
+}
+
+/// Reads a card file and stores its picture, ready for a transaction.
+pub(crate) async fn read_card(state: &AppState, body: Vec<u8>) -> ApiResult<ReadCard> {
     let blob_store = state.store.blobs();
-    let (imported, put, hash) = tokio::task::spawn_blocking(move || -> ApiResult<_> {
+    tokio::task::spawn_blocking(move || {
         let hash = blake3::hash(&body).to_hex().to_string();
         let imported = card::import(&body).map_err(|e| {
             ApiError::bad_request(format!(
@@ -418,16 +417,37 @@ pub async fn import_card(
             }
             None => None,
         };
-        Ok((imported, put, hash))
+        Ok(ReadCard {
+            imported,
+            put,
+            hash,
+        })
     })
     .await
-    .map_err(ApiError::internal)??;
-    op(state, uid, headers, op_id, target, move |tx| {
-        if let Some(put) = &put {
-            blobs::record(tx, put)?;
-        }
-        let image = put.map(|p| p.hash.to_hex());
-        let c = &imported.card;
+    .map_err(ApiError::internal)?
+}
+
+impl ReadCard {
+    /// Its picture, recorded in this transaction, and whether it moves.
+    pub(crate) fn picture(&self, tx: &Connection) -> rt_store::Result<Option<(String, bool)>> {
+        let Some(put) = &self.put else {
+            return Ok(None);
+        };
+        blobs::record(tx, put)?;
+        Ok(Some((put.hash.to_hex(), self.imported.animated)))
+    }
+
+    /// Makes a new character of it, linked to `source` when given. Wake
+    /// `state.wake.wasm` once the transaction is through.
+    pub(crate) fn create(
+        &self,
+        tx: &Connection,
+        uid: i64,
+        reason: &str,
+        source: Option<&ImportSource>,
+    ) -> rt_store::Result<CharacterView> {
+        let image = self.picture(tx)?.map(|(hash, _)| hash);
+        let c = &self.imported.card;
         let (id, _) = library::create_character(
             tx,
             uid,
@@ -437,10 +457,10 @@ pub async fn import_card(
                 name: c.name(),
                 creator: c.creator(),
                 image_hash: image.as_deref(),
-                image_animated: imported.animated,
+                image_animated: self.imported.animated,
                 card_json: c.raw(),
-                v2_companion: imported.v2_companion.as_ref().map(CardJson::raw),
-                source_ref: source.as_ref().map(|s| s.url.as_str()),
+                v2_companion: self.imported.v2_companion.as_ref().map(CardJson::raw),
+                source_ref: source.map(|s| s.url.as_str()),
                 reason,
             },
         )?;
@@ -454,7 +474,7 @@ pub async fn import_card(
             server_extensions::IMPORT,
             &json!({ "character_id": id }),
         )?;
-        if let Some(s) = &source {
+        if let Some(s) = source {
             rt_store::sources::link(
                 tx,
                 id,
@@ -464,17 +484,35 @@ pub async fn import_card(
                     url: &s.url,
                     etag: s.etag.as_deref(),
                     remote_updated: s.remote_updated.as_deref(),
-                    remote_hash: &hash,
+                    remote_hash: &self.hash,
                     remote_card: c.raw(),
                     remote_image: image.as_deref(),
                 },
             )?;
         }
-        let view = library::character(tx, uid, id)?;
-        let rev = view.rev;
+        library::character(tx, uid, id)
+    }
+}
+
+/// Turns card bytes into a new character, linked to `source` when given.
+#[allow(clippy::too_many_arguments)]
+pub async fn import_card(
+    state: &AppState,
+    uid: i64,
+    headers: &HeaderMap,
+    op_id: String,
+    target: String,
+    body: Vec<u8>,
+    reason: &'static str,
+    source: Option<ImportSource>,
+) -> ApiResult<Json<Value>> {
+    let file = read_card(state, body).await?;
+    op(state, uid, headers, op_id, target, move |tx| {
+        let view = file.create(tx, uid, reason, source.as_ref())?;
+        let name = file.imported.card.name();
         Ok((
-            json!({ "id": id, "rev": rev, "name": c.name(), "existing": false }),
-            Some(rev),
+            json!({ "id": view.id, "rev": view.rev, "name": name, "existing": false }),
+            Some(view.rev),
         ))
     })
     .await

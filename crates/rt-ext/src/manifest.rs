@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 /// The SDK this server runs extensions with. The same number is in
 /// `sdk/ui/package.json`.
-pub const SDK_VERSION: &str = "0.1.2";
+pub const SDK_VERSION: &str = "0.1.3";
 
 pub const UI_PANEL: &str = "ui:panel";
 pub const UI_MESSAGE_ACTION: &str = "ui:message-action";

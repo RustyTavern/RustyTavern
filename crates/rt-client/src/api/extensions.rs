@@ -244,35 +244,48 @@ pub struct LookAtExtension {
     pub from: ExtensionFrom,
 }
 
-/// The fields of a card an extension wrote, named as in the card format.
+/// The fields of a card an extension wrote, named as in the card format. One
+/// that is left out stays as it is when the card updates a character.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct CardFields {
     pub name: String,
-    #[serde(default)]
-    pub description: String,
-    #[serde(default)]
-    pub personality: String,
-    #[serde(default)]
-    pub scenario: String,
-    #[serde(default)]
-    pub first_mes: String,
-    #[serde(default)]
-    pub mes_example: String,
-    #[serde(default)]
-    pub alternate_greetings: Vec<String>,
-    #[serde(default)]
-    pub creator_notes: String,
-    #[serde(default)]
-    pub system_prompt: String,
-    #[serde(default)]
-    pub post_history_instructions: String,
-    #[serde(default)]
-    pub tags: Vec<String>,
-    #[serde(default)]
-    pub creator: String,
-    #[serde(default)]
-    pub character_version: String,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub personality: Option<String>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scenario: Option<String>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_mes: Option<String>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mes_example: Option<String>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alternate_greetings: Option<Vec<String>>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_notes: Option<String>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_history_instructions: Option<String>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator: Option<String>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character_version: Option<String>,
 }
 
 /// `POST /api/ext/{id}/cards/png`, answered with the PNG card.
@@ -283,12 +296,36 @@ pub struct CardFile {
     pub image: Option<String>,
 }
 
-/// `POST /api/ext/{id}/cards/add`: a new character in the library.
+/// `GET /api/ext/{id}/cards/saved?key=`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SavedCard {
+    /// The character the card with this key was saved as.
+    pub character: Option<SavedCharacter>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SavedCharacter {
+    pub id: i64,
+    pub rev: i64,
+    pub name: String,
+    /// It was edited in the library after that save.
+    pub changed: bool,
+}
+
+/// `POST /api/ext/{id}/cards/add`: a new character in the library, or a new
+/// version of the one saved under the same key.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct AddCard {
     pub op_id: String,
     pub card: CardFields,
     pub image: Option<String>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// Revision of the character this updates, from [`SavedCard`].
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_rev: Option<i64>,
 }
 
 /// `POST /api/extension-offers/install`
@@ -488,5 +525,5 @@ pub struct ExtDocsEvent {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; Extension, ExtensionProblem, ExtensionProblemKind, CallExtension, ExtensionSource, ExtensionUpdate, ExtensionOffer, UnusableExtension, ExtensionCatalog, ExtensionFrom, LookAtExtension, InstallExtensionOffer, CardFields, CardFile, AddCard, StExtension, StExtensions, StStored, StChatData, StRole, StPlace, StPrompt, StPiece, StConnection, StToolCallEvent, InstallExtension, EnableExtension, TrustExtension, ExtensionCode, ExtUsage, SetExtValue, ExtDocContent, ExtDocChange, SetExtDocs, ExtDoc, ExtDocPage, ExtSearch, ExtHit, ExtStateEvent, ExtDocRef, ExtDocsEvent]
+    crate::typescript::decls![cfg; Extension, ExtensionProblem, ExtensionProblemKind, CallExtension, ExtensionSource, ExtensionUpdate, ExtensionOffer, UnusableExtension, ExtensionCatalog, ExtensionFrom, LookAtExtension, InstallExtensionOffer, CardFields, CardFile, SavedCard, SavedCharacter, AddCard, StExtension, StExtensions, StStored, StChatData, StRole, StPlace, StPrompt, StPiece, StConnection, StToolCallEvent, InstallExtension, EnableExtension, TrustExtension, ExtensionCode, ExtUsage, SetExtValue, ExtDocContent, ExtDocChange, SetExtDocs, ExtDoc, ExtDocPage, ExtSearch, ExtHit, ExtStateEvent, ExtDocRef, ExtDocsEvent]
 }
