@@ -125,7 +125,9 @@ pub(super) fn add(
     };
     // Matched again when a combined memory did not fit and gives way to what
     // it was made from, which has its own keywords, size and order. Each
-    // round takes at least one combined memory apart, so this ends.
+    // round takes at least one combined memory apart, so this ends. One taken
+    // apart is not tried again, also when it would fit by the end because
+    // the text of another no longer brings an entry in.
     let from_books = entries.len();
     let (origins, activated, over) = loop {
         entries.truncate(from_books);

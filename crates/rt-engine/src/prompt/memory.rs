@@ -4,7 +4,7 @@
 //! [`super::lore`]. One that is always on and made it into the prompt
 //! stands in for the messages it covers.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rt_core::facts;
 use rt_core::knowledge::History;
@@ -23,6 +23,9 @@ use super::{JobContext, PromptContext, keep_newest, setting};
 pub(super) struct Loaded {
     pub(super) memories: Vec<ForPrompt>,
     left_out: Vec<MemoryLeftOut>,
+    /// What was left out below a combined memory still in use, by its id.
+    /// It is news only once that one gives way.
+    held: HashMap<i64, Vec<MemoryLeftOut>>,
 }
 
 /// A memory that applied but is not in the prompt, for the inspector. One
@@ -49,6 +52,7 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
     let mut loaded = Loaded {
         memories: books_for_prompt(c, cx.g.user_id, cx.chat_id, cx.speaker.id, cx.history_end)?,
         left_out: Vec::new(),
+        held: HashMap::new(),
     };
     if let (Some(id), History::Present | History::Summary) = (cx.speaker.id, cx.speaker.knows) {
         // An item has a stricter rule than [`Loaded::limit`]: hidden messages
@@ -101,11 +105,8 @@ impl Loaded {
     /// a reason to give. A combined one gives way to those it was made from
     /// that `keep` allows.
     fn sift(&mut self, why: Option<MemoryLeftOutWhy>, keep: impl Fn(&ForPrompt) -> bool) {
-        let mut gone = Vec::new();
-        self.memories = sift(std::mem::take(&mut self.memories), &keep, &mut gone);
-        if let Some(why) = why {
-            self.left_out.extend(gone.iter().map(|f| left_out(f, why)));
-        }
+        let list = std::mem::take(&mut self.memories);
+        self.memories = sift(list, why, &keep, &mut self.held, &mut self.left_out);
     }
 
     /// For a prompt that asks for these very messages: nothing stands in
@@ -118,6 +119,7 @@ impl Loaded {
     pub(super) fn clear(&mut self) {
         self.memories.clear();
         self.left_out.clear();
+        self.held.clear();
     }
 
     /// Leaves out each memory that tells of messages of this chat that
@@ -169,22 +171,31 @@ impl Loaded {
 }
 
 /// Those of `list` that `keep` allows, each refused one replaced by what it
-/// was made from. The rest goes to `gone`. What a kept one was made from is
-/// asked about as well, since it can still give way later.
+/// was made from and listed in `gone`. What a kept one was made from is
+/// asked about as well, since it can still give way later; those refused
+/// wait in `held` until then.
 fn sift(
     list: Vec<ForPrompt>,
+    why: Option<MemoryLeftOutWhy>,
     keep: &impl Fn(&ForPrompt) -> bool,
-    gone: &mut Vec<ForPrompt>,
+    held: &mut HashMap<i64, Vec<MemoryLeftOut>>,
+    gone: &mut Vec<MemoryLeftOut>,
 ) -> Vec<ForPrompt> {
     let mut kept = Vec::with_capacity(list.len());
     for mut f in list {
+        let id = f.memory.id;
         let mut below = Vec::new();
-        let instead = sift(std::mem::take(&mut f.instead), keep, &mut below);
+        let instead = std::mem::take(&mut f.instead);
+        let instead = sift(instead, why, keep, held, &mut below);
         if keep(&f) {
+            if !below.is_empty() {
+                held.entry(id).or_default().append(&mut below);
+            }
             f.instead = instead;
             kept.push(f);
         } else {
-            gone.push(f);
+            gone.extend(why.map(|why| left_out(&f, why)));
+            gone.extend(held.remove(&id).into_iter().flatten());
             gone.append(&mut below);
             kept.extend(instead);
         }

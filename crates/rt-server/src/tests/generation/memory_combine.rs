@@ -978,16 +978,35 @@ async fn an_arc_without_room_does_not_tell_a_member_what_they_missed() {
     let book = new_book(&g, "op-mc-book1", &format!("chat:{}", g.chat)).await;
     let one = id(&scene(&g, book, "One", Some((late, late))).await);
     let fact = id(&scene(&g, book, "Fact", None).await);
-    arc_of(&g, "one", book, &[one, fact], &long("ARC-1")).await;
+    let arc = arc_of(&g, "one", book, &[one, fact], &long("ARC-1")).await;
     set(&g, "op-mc-room3", "lore_budget", json!(40)).await;
     let ann_has = async || {
         let body = json!({"kind": "new", "target": ann});
         let p = ok(&g, &format!("{chat}/prompt"), body).await;
-        let p = p["prompt"].as_str().unwrap().to_string();
-        ["One text.", "Fact text.", "ARC-1"].map(|t| p.contains(t))
+        let text = p["prompt"].as_str().unwrap();
+        let has = ["One text.", "Fact text.", "ARC-1"].map(|t| text.contains(t));
+        let out = p["memories_left_out"].as_array().unwrap().iter();
+        let out: Vec<_> = out
+            .map(|m| (m["memory_id"].as_i64().unwrap(), m["why"].clone()))
+            .collect();
+        (has, out)
     };
-    assert_eq!(ann_has().await, [true, true, false]);
+    let (budget, not_there) = (json!("budget"), json!("not_there"));
+    assert_eq!(
+        ann_has().await,
+        ([true, true, false], vec![(arc, budget.clone())])
+    );
     let wider = json!({"ranges": [{"first": ids[0], "last": late}]});
     change(&g, "op-mc-wide1", one, wider).await;
-    assert_eq!(ann_has().await, [false, true, false]);
+    assert_eq!(
+        ann_has().await,
+        ([false, true, false], vec![(arc, budget), (one, not_there)])
+    );
+
+    // While the arc is in use, what it was made from is no news.
+    change(&g, "op-mc-short", arc, json!({"content": "ARC-1"})).await;
+    let body = json!({"kind": "new", "target": ann});
+    let p = ok(&g, &format!("{chat}/prompt"), body).await;
+    assert!(p["prompt"].as_str().unwrap().contains("ARC-1"));
+    assert!(p.get("memories_left_out").is_none(), "{p}");
 }
