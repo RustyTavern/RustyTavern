@@ -237,7 +237,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
         {
             break finish_sentence(engine, &g, &job, budget, &mut stop, &mut written)
                 .await
-                .map_or(outcome, |(end, err)| (end, err.map(&failed)));
+                .map_or(outcome, |(end, err)| (end, err.map(failed)));
         }
         break outcome;
     };
