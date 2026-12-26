@@ -55,3 +55,16 @@ test('reply length set in Try in this tab goes out with the next reply', async (
   await expect.poll(() => openai.requests.length).toBe(2);
   expect(openai.requests[1].max_tokens ?? openai.requests[1].max_completion_tokens).not.toBe(77);
 });
+
+test('empty boxes show the number a reply would use, and none where the backend decides', async ({ page }) => {
+  await env.api.setUserSetting('sampler.temperature', 0.35);
+  await page.goto(env.server.url);
+  await page.locator('.list .row').filter({ hasText: 'Seed 000' }).click();
+  await page.getByRole('button', { name: 'Chat menu' }).click();
+  await page.getByRole('menuitem', { name: /Try in this tab/ }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('Temperature')).toHaveAttribute('placeholder', '0.35');
+  // No setting gives a number here, so none is made up.
+  await expect(dialog.getByLabel('Top P')).toHaveAttribute('placeholder', 'backend default');
+  await expect(dialog.getByLabel('Reply length (max tokens)')).toHaveAttribute('placeholder', '300');
+});

@@ -323,13 +323,26 @@ async fn a_null_in_an_older_samplers_object_is_not_a_value() {
 }
 
 #[tokio::test]
+async fn a_chat_is_told_what_is_used_below_its_own_settings() {
+    let g = setup(&["Ok."], 1).await;
+    g.say("op-pv-say004", "HELLO").await;
+    g.use_story(numbers()).await;
+    g.user_setting("sampler.min_p", json!(0.06)).await;
+    let v = g.in_use(&format!("chat:{}", g.chat)).await;
+    assert_eq!(v["values"]["sampler.temperature"]["wider"]["value"], 0.123);
+    assert_eq!(v["values"]["sampler.min_p"]["wider"]["value"], 0.06);
+    assert_eq!(v["values"]["max_tokens"]["wider"]["value"], 77);
+    g.reply("op-pv-gen004").await;
+    assert_eq!(sizes(&g, 0)[0], 0.123);
+}
+
+#[tokio::test]
 async fn only_places_with_reply_settings_can_be_asked_about() {
     let g = setup(&["Ok."], 1).await;
     for (scope, want) in [
-        (format!("chat:{}", g.chat), StatusCode::BAD_REQUEST),
-        ("tab".into(), StatusCode::BAD_REQUEST),
-        ("preset:999".into(), StatusCode::NOT_FOUND),
-        ("connection:999".into(), StatusCode::NOT_FOUND),
+        ("tab".to_string(), StatusCode::BAD_REQUEST),
+        ("preset:999".to_string(), StatusCode::NOT_FOUND),
+        ("connection:999".to_string(), StatusCode::NOT_FOUND),
     ] {
         let uri = format!("/api/settings/in-use?scope={scope}");
         assert_eq!(send(&g.h.app, get(&uri, None)).await.0, want, "{scope}");

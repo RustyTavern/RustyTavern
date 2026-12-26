@@ -103,7 +103,7 @@ pub async fn resolve(
     get,
     path = "/api/settings/in-use",
     tag = "settings",
-    params(("scope" = String, Query, description = "`user`, `connection:<id>` or `preset:<id>`")),
+    params(("scope" = String, Query, description = "`user`, `connection:<id>`, `preset:<id>` or `chat:<id>`")),
     responses(
         (status = 200, description = "Per setting, the value from a wider scope that is used when this one sets none, and the value from a closer scope that is used instead of this one's.", body = Object),
         (status = 400, description = "Another scope."),
@@ -116,9 +116,9 @@ pub async fn in_use(
     Query(q): Query<ScopeQuery>,
 ) -> ApiResult<Json<rt_engine::layers::InUse>> {
     let scope = parse_scope(&q.scope)?;
-    if !matches!(scope, Scope::User | Scope::Connection(_) | Scope::Preset(_)) {
+    if !matches!(scope, Scope::User | Scope::Connection(_) | Scope::Preset(_) | Scope::Chat(_)) {
         return Err(ApiError::bad_request(
-            "pick your own settings, a connection or a preset: user, connection:<id> or preset:<id>",
+            "pick your own settings, a connection, a preset or a chat: user, connection:<id>, preset:<id> or chat:<id>",
         ));
     }
     let values = state

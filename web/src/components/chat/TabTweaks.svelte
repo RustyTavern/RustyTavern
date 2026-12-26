@@ -8,6 +8,9 @@
   import type { ChatState } from '../../lib/chat/chat.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { tabOverrides } from '../../lib/settings/tabOverrides.svelte';
+  import { http, qs } from '../../lib/api/http';
+  import type { SettingsInUse } from '../../lib/api/types';
+  import { BUILT_IN } from '../../lib/settings/generationFields';
 
   let { chat, onclose }: { chat: ChatState; onclose: () => void } = $props();
 
@@ -29,13 +32,27 @@
   const mine = $derived(tabOverrides.get(chat.id));
   const count = $derived(Object.keys(mine).length);
 
-  /** What a reply uses without the tab value: the chat's, else the user's. */
+  // What the chat's reply uses below its own settings (the connection, the
+  // preset, the character and your defaults), worked out by the server with
+  // the rules a reply follows.
+  let inUse = $state.raw<SettingsInUse | null>(null);
+  $effect(() => {
+    const id = chat.id;
+    http
+      .get<SettingsInUse>('/api/settings/in-use' + qs({ scope: `chat:${id}` }))
+      .then((v) => id === chat.id && (inUse = v))
+      .catch(() => {});
+  });
+
+  /** What a reply uses without the tab value. Where nothing sets a number the backend decides, so no number is shown. */
   function inherited(key: string): string {
     const k = slot(key);
     // `samplers` is the older one-object form, still honored by the server.
     const old = (s: Record<string, { value: unknown }>) => (s.samplers?.value as Record<string, unknown> | undefined)?.[key];
-    const v = chat.settings[k]?.value ?? old(chat.settings) ?? app.userSettings[k]?.value ?? old(app.userSettings);
-    return typeof v === 'number' ? String(v) : t('chat.tweaks.inherited');
+    const v = chat.settings[k]?.value ?? old(chat.settings) ?? inUse?.values[k]?.wider?.value;
+    if (typeof v === 'number') return String(v);
+    if (key === 'max_tokens' && inUse) return String(BUILT_IN.maxTokens);
+    return t('chat.tweaks.inherited');
   }
 
   function set(key: string, raw: string) {

@@ -12,7 +12,7 @@ use rt_store::{connections, settings};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::connection::{choose, with_preset};
+use crate::connection::{chat_scopes, choose, with_preset};
 use crate::request::SAMPLER_PREFIX;
 
 /// What the reply settings and the system prompt are saved as, next to the
@@ -130,9 +130,14 @@ pub struct InUse {
 /// or a preset) in a new chat: the connection is the user's default and the
 /// preset the one active with it, unless `scope` is one of them.
 pub fn in_use(c: &Connection, uid: i64, scope: Scope) -> rt_store::Result<InUse> {
+    // A chat has its own wider scopes: its character, group and the like.
+    let base = match scope {
+        Scope::Chat(id) => chat_scopes(c, uid, id, None)?,
+        _ => vec![Scope::User],
+    };
     let connection = match scope {
         Scope::Connection(id) => Some(id),
-        _ => choose(c, uid, &[Scope::User], None)?
+        _ => choose(c, uid, &base, None)?
             .filter(|x| x.available)
             .map(|x| x.id),
     };
@@ -146,7 +151,7 @@ pub fn in_use(c: &Connection, uid: i64, scope: Scope) -> rt_store::Result<InUse>
             scopes.push(scope);
             (scopes, Some(rt_store::books::preset(c, uid, id)?))
         }
-        _ => with_preset(c, uid, vec![Scope::User], connection.as_ref().map(|x| x.id))?,
+        _ => with_preset(c, uid, base, connection.as_ref().map(|x| x.id))?,
     };
     let none = Map::new();
     let file = preset.as_ref().map_or(&none, |p| &p.values);
