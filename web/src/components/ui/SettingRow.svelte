@@ -50,7 +50,7 @@
     {#if own}
       <p class="own small">
         <span id="{id}-own">{own.note}</span>
-        <button aria-label={own.label} onclick={drop}>{own.action}</button>
+        <button aria-label={own.label} title={own.label} onclick={drop}>{own.action}</button>
       </p>
     {/if}
   </div>

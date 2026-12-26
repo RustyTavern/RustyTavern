@@ -22,7 +22,7 @@
   const own = $derived.by(() => {
     const drop = () => store(null);
     if (!chat) return isChanged(setting, app.userSettings) ? { note: t('settings.row.changed'), action: t('settings.row.reset'), label: t('settings.row.resetNamed', { name }), drop } : null;
-    return setting in chat.settings ? { note: t('summary.own'), action: t('summary.useAll'), label: t('summary.useAllNamed', { setting: name }), drop } : null;
+    return setting in chat.settings ? { note: t('summary.own'), action: t('settings.row.reset'), label: t('summary.resetToAll', { setting: name }), drop } : null;
   });
 
   const entry = () => (chat ? chat.settings : app.userSettings)[setting];
