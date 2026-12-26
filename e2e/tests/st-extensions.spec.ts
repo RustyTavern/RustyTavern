@@ -9,7 +9,7 @@ import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 import { find, uninstall } from '../lib/extensions.ts';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch, until } from '../lib/server.ts';
-import { type Mirror, allow, installSt, startMirror } from '../lib/stExtensions.ts';
+import { MIRROR_TIMEOUT, type Mirror, allow, installSt, startMirror } from '../lib/stExtensions.ts';
 import { openSettings } from '../lib/settings.ts';
 
 let env: Env;
@@ -18,6 +18,7 @@ let mirror: Mirror;
 let connection: number;
 
 test.beforeAll(async () => {
+  test.setTimeout(MIRROR_TIMEOUT);
   mirror = await startMirror();
   env = await seededServer('st-ext', { cards: 1, chats: 1, quickReplies: false }, { env: { RT_ST_EXTENSION_SOURCE: mirror.url } });
   model = await startFakeModel({ reply: 'The door opens.' });

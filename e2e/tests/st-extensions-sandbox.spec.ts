@@ -12,7 +12,7 @@ import { type Page, expect, test } from '@playwright/test';
 import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch, startServer } from '../lib/server.ts';
-import { type Mirror, allow, installSt, startMirror } from '../lib/stExtensions.ts';
+import { MIRROR_TIMEOUT, type Mirror, allow, installSt, startMirror } from '../lib/stExtensions.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -25,6 +25,7 @@ let canaryUrl: string;
 const hits: string[] = [];
 
 test.beforeAll(async () => {
+  test.setTimeout(MIRROR_TIMEOUT);
   mirror = await startMirror();
   env = await seededServer('st-sandbox', { cards: 1, chats: 1, quickReplies: false }, { env: { RT_ST_EXTENSION_SOURCE: mirror.url } });
   model = await startFakeModel({ reply: 'secret of the model' });
