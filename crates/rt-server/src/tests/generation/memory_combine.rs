@@ -874,3 +874,120 @@ async fn moving_an_arc_brings_back_sources_it_left_behind() {
         assert_eq!(book_of(&g, m).await, third);
     }
 }
+
+/// `text` with enough words after it to be over a budget of 40 tokens.
+fn long(text: &str) -> String {
+    format!("{text} {}", "word ".repeat(60))
+}
+
+/// What the inspector lists as left out for the budget, in its order.
+async fn over(g: &Gen) -> Vec<i64> {
+    let path = format!("/api/chats/{}/prompt", g.chat);
+    let p = ok(g, &path, json!({"kind": "new"})).await;
+    let list = p["memories_left_out"].as_array().cloned();
+    let list = list.unwrap_or_default();
+    assert!(list.iter().all(|m| m["why"] == "budget"), "{list:?}");
+    list.iter()
+        .map(|m| m["memory_id"].as_i64().unwrap())
+        .collect()
+}
+
+/// #870: the messages an arc covers came back in full and what it was made
+/// from stayed out, though that would have fit.
+#[tokio::test]
+async fn an_arc_without_room_gives_way_to_its_sources() {
+    let g = setup(ARC, 1).await;
+    let (_, book, one, two) = two_scenes(&g).await;
+    let fact = id(&scene(&g, book, "Fact", None).await);
+    set(&g, "op-mc-room1", "lore_budget", json!(40)).await;
+    let before = prompt(&g).await;
+    let arc = arc_of(&g, "one", book, &[one, two, fact], &long("ARC-1")).await;
+    assert_eq!(prompt(&g).await, before, "as if they were not combined");
+    assert_eq!(has(&g).await, ["One text.", "Two text.", "Fact text."]);
+    assert!(!before.contains("I am Rin.") && before.contains("The gate is shut."));
+    assert_eq!(over(&g).await, [arc]);
+    assert_eq!(
+        memory(&g, one).await["enabled"],
+        false,
+        "only in the prompt"
+    );
+
+    // Each by its own rule: nobody said the word this one waits for.
+    let waits = json!({"mode": "keyword", "keywords": ["harbor"]});
+    change(&g, "op-mc-word1", two, waits).await;
+    assert_eq!(has(&g).await, ["One text.", "Fact text."]);
+    assert!(prompt(&g).await.contains("Use the key."));
+
+    // One that does not fit either is left out alone.
+    let more = json!({"mode": "always", "content": long("Two text.")});
+    change(&g, "op-mc-long1", two, more).await;
+    assert_eq!(has(&g).await, ["One text.", "Fact text."]);
+    let p = prompt(&g).await;
+    assert!(
+        !p.contains("I am Rin.") && p.contains("Use the key."),
+        "{p}"
+    );
+    assert_eq!(over(&g).await, [arc, two]);
+
+    // Short enough again, it takes over.
+    change(&g, "op-mc-short", arc, json!({"content": "ARC-1"})).await;
+    assert_eq!(has(&g).await, ["ARC-1"]);
+    assert!(over(&g).await.is_empty());
+}
+
+#[tokio::test]
+async fn an_arc_without_room_gives_way_one_tier_at_a_time() {
+    let g = setup(ARC, 1).await;
+    let (_, _, [one, two, fact, low, top]) = two_tiers(&g).await;
+    set(&g, "op-mc-room2", "lore_budget", json!(40)).await;
+    assert_eq!(has(&g).await, ["ARC-2"]);
+    change(&g, "op-mc-top01", top, json!({"content": long("ARC-2")})).await;
+    assert_eq!(has(&g).await, ["Fact text.", "ARC-1"]);
+    assert_eq!(over(&g).await, [top]);
+    change(&g, "op-mc-low01", low, json!({"content": long("ARC-1")})).await;
+    assert_eq!(has(&g).await, ["One text.", "Two text.", "Fact text."]);
+    assert_eq!(over(&g).await, [top, low]);
+
+    // Nothing fits: nothing stands in for the messages.
+    for (i, m) in [one, two, fact].into_iter().enumerate() {
+        let text = json!({"content": long("Long.")});
+        change(&g, &format!("op-mc-all0{i}"), m, text).await;
+    }
+    assert!(has(&g).await.is_empty());
+    let p = prompt(&g).await;
+    assert!(p.contains("I am Rin.") && p.contains("Use the key."), "{p}");
+    let mut all = over(&g).await;
+    all.sort_unstable();
+    assert_eq!(all, [one, two, fact, low, top]);
+}
+
+/// A member may know all an arc tells, but not a source changed since.
+#[tokio::test]
+async fn an_arc_without_room_does_not_tell_a_member_what_they_missed() {
+    let g = setup(ARC, 1).await;
+    let ids = story(&g).await;
+    let ann = named_character(&g.h.store, g.me, "Ann", "A sailor.").await;
+    let chat = format!("/api/chats/{}", g.chat);
+    let rev = async || chat_view(&g, g.chat).await["rev"].clone();
+    let add = json!({"op_id": "op-mc-ann001", "character_id": ann, "base_rev": rev().await});
+    ok(&g, &format!("{chat}/members"), add).await;
+    let knows = json!({"op_id": "op-mc-ann002", "character_id": ann, "history": "present",
+                       "base_rev": rev().await});
+    ok(&g, &format!("{chat}/members/update"), knows).await;
+    let late = id(&g.say("op-mc-late1", "Ann, welcome.").await);
+    let book = new_book(&g, "op-mc-book1", &format!("chat:{}", g.chat)).await;
+    let one = id(&scene(&g, book, "One", Some((late, late))).await);
+    let fact = id(&scene(&g, book, "Fact", None).await);
+    arc_of(&g, "one", book, &[one, fact], &long("ARC-1")).await;
+    set(&g, "op-mc-room3", "lore_budget", json!(40)).await;
+    let ann_has = async || {
+        let body = json!({"kind": "new", "target": ann});
+        let p = ok(&g, &format!("{chat}/prompt"), body).await;
+        let p = p["prompt"].as_str().unwrap().to_string();
+        ["One text.", "Fact text.", "ARC-1"].map(|t| p.contains(t))
+    };
+    assert_eq!(ann_has().await, [true, true, false]);
+    let wider = json!({"ranges": [{"first": ids[0], "last": late}]});
+    change(&g, "op-mc-wide1", one, wider).await;
+    assert_eq!(ann_has().await, [false, true, false]);
+}

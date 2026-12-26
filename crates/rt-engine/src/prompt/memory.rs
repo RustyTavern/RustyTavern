@@ -97,24 +97,21 @@ fn left_out(f: &ForPrompt, why: MemoryLeftOutWhy) -> MemoryLeftOut {
 }
 
 impl Loaded {
-    /// Leaves out the memories `keep` says no to. A combined one gives way to
-    /// those it was made from, for which it is asked again.
-    fn sift(&mut self, mut keep: impl FnMut(&ForPrompt) -> bool) {
-        let mut todo: Vec<ForPrompt> = std::mem::take(&mut self.memories);
-        todo.reverse();
-        while let Some(mut f) = todo.pop() {
-            if keep(&f) {
-                self.memories.push(f);
-            } else {
-                todo.extend(std::mem::take(&mut f.instead).into_iter().rev());
-            }
+    /// Leaves out the memories `keep` says no to, and lists them if there is
+    /// a reason to give. A combined one gives way to those it was made from
+    /// that `keep` allows.
+    fn sift(&mut self, why: Option<MemoryLeftOutWhy>, keep: impl Fn(&ForPrompt) -> bool) {
+        let mut gone = Vec::new();
+        self.memories = sift(std::mem::take(&mut self.memories), &keep, &mut gone);
+        if let Some(why) = why {
+            self.left_out.extend(gone.iter().map(|f| left_out(f, why)));
         }
     }
 
     /// For a prompt that asks for these very messages: nothing stands in
     /// for them.
     pub(super) fn drop_covering(&mut self) {
-        self.sift(|f| f.covered.is_empty());
+        self.sift(None, |f| f.covered.is_empty());
     }
 
     /// For a prompt without memories.
@@ -126,15 +123,9 @@ impl Loaded {
     /// Leaves out each memory that tells of messages of this chat that
     /// `knows` says no to.
     pub(super) fn limit(&mut self, knows: impl Fn(&[i64]) -> bool) {
-        let mut out = Vec::new();
-        self.sift(|f| {
-            let ok = f.tells_of.is_empty() || knows(&f.tells_of);
-            if !ok {
-                out.push(left_out(f, MemoryLeftOutWhy::NotThere));
-            }
-            ok
+        self.sift(Some(MemoryLeftOutWhy::NotThere), |f| {
+            f.tells_of.is_empty() || knows(&f.tells_of)
         });
-        self.left_out.extend(out);
     }
 
     /// The memories whose messages leave the history once they are in the
@@ -152,12 +143,53 @@ impl Loaded {
             .collect()
     }
 
+    /// The combined memories among `ids` that have something to give way to.
+    pub(super) fn can_give_way(&self, ids: &HashSet<i64>) -> HashSet<i64> {
+        self.memories
+            .iter()
+            .filter(|f| !f.instead.is_empty() && ids.contains(&f.memory.id))
+            .map(|f| f.memory.id)
+            .collect()
+    }
+
+    /// Replaces the combined memories in `ids`, which the lore budget had no
+    /// room for, by those they were made from.
+    pub(super) fn give_way(&mut self, ids: &HashSet<i64>) {
+        self.sift(Some(MemoryLeftOutWhy::Budget), |f| {
+            !ids.contains(&f.memory.id)
+        });
+    }
+
     /// Notes the memories the lore budget had no room for, by id.
     pub(super) fn over_budget(&mut self, ids: &HashSet<i64>) {
         let over = self.memories.iter().filter(|f| ids.contains(&f.memory.id));
         self.left_out
             .extend(over.map(|f| left_out(f, MemoryLeftOutWhy::Budget)));
     }
+}
+
+/// Those of `list` that `keep` allows, each refused one replaced by what it
+/// was made from. The rest goes to `gone`. What a kept one was made from is
+/// asked about as well, since it can still give way later.
+fn sift(
+    list: Vec<ForPrompt>,
+    keep: &impl Fn(&ForPrompt) -> bool,
+    gone: &mut Vec<ForPrompt>,
+) -> Vec<ForPrompt> {
+    let mut kept = Vec::with_capacity(list.len());
+    for mut f in list {
+        let mut below = Vec::new();
+        let instead = sift(std::mem::take(&mut f.instead), keep, &mut below);
+        if keep(&f) {
+            f.instead = instead;
+            kept.push(f);
+        } else {
+            gone.push(f);
+            gone.append(&mut below);
+            kept.extend(instead);
+        }
+    }
+    kept
 }
 
 /// A memory as the lore engine takes it. The items of `speaker` go into one

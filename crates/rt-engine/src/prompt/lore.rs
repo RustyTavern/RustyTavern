@@ -101,12 +101,11 @@ pub(super) fn add(
             Place::AfterCard => order.is_on(Part::WorldInfoAfter),
             Place::Memories | Place::Depth { .. } => true,
         };
-    }
-    for m in &memories.memories {
-        let origin = LoreOrigin::Memory(&m.book, m.memory.id);
-        origins.push((entries.len(), origin));
-        let entry = memory::entry(m, &cx.speaker.name);
-        entries.extend(named(vec![entry], &cx.speaker.name, &input.user_name));
+        // Rolled here, so an entry has the same luck in every round below.
+        if e.probability < 100 {
+            let fires = rand_percent() < f64::from(e.probability);
+            e.probability = if fires { 100 } else { 0 };
+        }
     }
     let mut scanned: Vec<String> = input.history.iter().map(|t| t.text.clone()).collect();
     if !cx.g.prefix.is_empty() {
@@ -124,13 +123,40 @@ pub(super) fn add(
             .unwrap_or(cx.limits.context_length / 4) as usize,
         ..rt_prompt::lore::Settings::default()
     };
-    let activated = rt_prompt::lore::activate(
-        &entries,
-        &scanned,
-        &settings,
-        &rt_prompt::estimate_tokens,
-        &mut || rand_percent(),
-    );
+    // Matched again when a combined memory did not fit and gives way to what
+    // it was made from, which has its own keywords, size and order. Each
+    // round takes at least one combined memory apart, so this ends.
+    let from_books = entries.len();
+    let (origins, activated, over) = loop {
+        entries.truncate(from_books);
+        let mut origins = origins.clone();
+        for m in &memories.memories {
+            let origin = LoreOrigin::Memory(&m.book, m.memory.id);
+            origins.push((entries.len(), origin));
+            let entry = memory::entry(m, &cx.speaker.name);
+            entries.extend(named(vec![entry], &cx.speaker.name, &input.user_name));
+        }
+        let activated = rt_prompt::lore::activate(
+            &entries,
+            &scanned,
+            &settings,
+            &rt_prompt::estimate_tokens,
+            &mut || 0.0,
+        );
+        let over: HashSet<i64> = activated
+            .over_budget
+            .iter()
+            .filter_map(|i| match origin_of(&origins, *i)? {
+                LoreOrigin::Memory(_, id) => Some(id),
+                _ => None,
+            })
+            .collect();
+        let giving = memories.can_give_way(&over);
+        if giving.is_empty() {
+            break (origins, activated, over);
+        }
+        memories.give_way(&giving);
+    };
     let standing_in = memories.standing_in(cx);
     for e in activated.depth {
         let keep = matches!(
@@ -152,14 +178,6 @@ pub(super) fn add(
         .map(|(source, text)| (format!("world info: {source}"), text))
         .collect();
     let uses = lore_uses(&entries, &origins, &activated.used);
-    let over: HashSet<i64> = activated
-        .over_budget
-        .iter()
-        .filter_map(|i| match origin_of(&origins, *i)? {
-            LoreOrigin::Memory(_, id) => Some(id),
-            _ => None,
-        })
-        .collect();
     memories.over_budget(&over);
     Fired {
         memories: uses.iter().filter_map(|u| u.memory_id).collect(),
