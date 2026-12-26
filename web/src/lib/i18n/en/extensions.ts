@@ -50,6 +50,11 @@ export const extensions = {
     add: 'Add to library',
     download: 'Download PNG card',
     added: '{name} is in your library',
+    updates: 'You saved this card before, as {name}. Updating keeps the version before in its version history.',
+    changed: '{name} was changed in your library after that. Updating replaces those changes in the parts this card has.',
+    keepPicture: 'Without a new one, the character keeps the picture it has.',
+    update: 'Update the character',
+    updated: '{name} is updated in your library',
     open: 'Open',
   },
   effects: {

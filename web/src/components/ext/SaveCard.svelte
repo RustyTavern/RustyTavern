@@ -2,9 +2,10 @@
 <!-- A card an extension wrote (EXT-15). The app asks, not the extension:
      the user adds a picture and decides where the card goes. -->
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
-  import { http, newOpId, responseError } from '../../lib/api/http';
-  import type { AddCard, CardFile, CharacterCreated } from '../../lib/api/types';
+  import { ApiError, http, newOpId, qs, responseError } from '../../lib/api/http';
+  import type { AddCard, CardFile, CharacterCreated, SavedCard, SavedCharacter } from '../../lib/api/types';
   import { type Handover, registry } from '../../lib/ext/registry.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { library } from '../../lib/library/library.svelte';
@@ -20,6 +21,24 @@
   let error = $state('');
   /** Sent again unchanged, a request adds one character and not two. */
   let op = newOpId();
+
+  /** The character this card was saved as before. `undefined` until the server said. */
+  let saved = $state<SavedCharacter | null>();
+  let looking = $state(false);
+
+  /** Asks which character this card belongs to. Saving waits for the answer. */
+  async function look() {
+    if (from.key === undefined) return void (saved = null);
+    looking = true;
+    try {
+      const { character } = await http.get<SavedCard>(`/api/ext/${from.extension}/cards/saved` + qs({ key: from.key }));
+      saved = character;
+      op = newOpId();
+    } finally {
+      looking = false;
+    }
+  }
+  untrack(() => void look().catch((e) => (error = errText(e))));
 
   const close = () => !busy && registry.settle(null);
   const image = () => (picture ? picture.slice(picture.indexOf(',') + 1) : null);
@@ -51,10 +70,23 @@
 
   const add = () =>
     run(async () => {
-      const body: AddCard = { op_id: op, card, image: image() };
-      const { id } = await http.post<CharacterCreated>(`/api/ext/${from.extension}/cards/add`, body);
-      app.toast(t('extensions.card.added', { name: card.name }), 'info', { label: t('extensions.card.open'), run: () => app.open({ kind: 'character', id }) });
-      registry.settle('added');
+      if (saved === undefined) {
+        await look();
+        // The button said something else when it was pressed.
+        if (saved) return;
+      }
+      const before = saved;
+      const body: AddCard = { op_id: op, card, image: image(), ...(from.key === undefined ? {} : { key: from.key }), ...(before ? { base_rev: before.rev } : {}) };
+      const { id } = await http.post<CharacterCreated>(`/api/ext/${from.extension}/cards/add`, body).catch(async (e) => {
+        // Changed, added or deleted meanwhile: show how it is now, and let the user decide again.
+        if (e instanceof ApiError && (e.code === 'conflict' || e.code === 'not_found')) {
+          saved = undefined;
+          await look().catch(() => undefined);
+        }
+        throw e;
+      });
+      app.toast(t(before ? 'extensions.card.updated' : 'extensions.card.added', { name: card.name }), 'info', { label: t('extensions.card.open'), run: () => app.open({ kind: 'character', id }) });
+      registry.settle(before ? 'updated' : 'added');
       // It is saved; a list that cannot be read now is read again later.
       void library.refresh(id).catch(() => undefined);
     });
@@ -89,13 +121,16 @@
   >
     <h2 id="sc-title">{t('extensions.card.title', { name: card.name })}</h2>
     <p class="muted small">{t('extensions.card.by', { name: from.by })}</p>
+    {#if saved}
+      <p class="small">{t('extensions.card.updates', { name: saved.name })}{#if saved.changed}{' '}<strong>{t('extensions.card.changed', { name: saved.name })}</strong>{/if}</p>
+    {/if}
     <div class="picture">
       {#if picture}<img src={picture} alt={t('extensions.card.preview')} />{/if}
       <div class="row">
         <button type="button" disabled={busy} onclick={() => input?.click()}>{t('extensions.card.choose')}</button>
         {#if picture}<button type="button" disabled={busy} onclick={() => ((picture = ''), (op = newOpId()))}>{t('extensions.card.clear')}</button>{/if}
       </div>
-      <p class="muted small">{t('extensions.card.pictureHint')}</p>
+      <p class="muted small">{t(saved ? 'extensions.card.keepPicture' : 'extensions.card.pictureHint')}</p>
       <input
         bind:this={input}
         type="file"
@@ -112,7 +147,7 @@
     <div class="row end">
       <button type="button" disabled={busy} onclick={close}>{t('common.action.cancel')}</button>
       <button type="button" disabled={busy} onclick={download}>{t('extensions.card.download')}</button>
-      <button type="submit" class="primary" disabled={busy}>{t('extensions.card.add')}</button>
+      <button type="submit" class="primary" disabled={busy || looking}>{t(saved ? 'extensions.card.update' : 'extensions.card.add')}</button>
     </div>
   </form>
 </div>

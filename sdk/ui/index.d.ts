@@ -16,7 +16,7 @@ export type Activate = (rt: RustyTavern) => void | Promise<void>;
 
 export interface RustyTavern {
   readonly extension: { readonly id: string; readonly version: string };
-  /** The SDK version of this RustyTavern, such as `0.1.2`. */
+  /** The SDK version of this RustyTavern, such as `0.1.3`. */
   readonly sdk: string;
   readonly ui: Ui;
   /** Needs `storage`. */
@@ -279,8 +279,13 @@ export interface Characters {
    * what they did, or `null` when they closed the question. Only works while
    * something the user pressed is running; otherwise it rejects with
    * `not_pressed`.
+   *
+   * With a `key` (SDK 0.1.3) the app remembers which character the user made
+   * from this card. The same key again offers to update that character, with
+   * the answer `updated`; fields you leave out stay as they are in it. A key
+   * is yours alone, up to 200 characters: use the id of the draft.
    */
-  save(card: CharacterCard): Promise<'added' | 'downloaded' | null>;
+  save(card: CharacterCard, options?: { key?: string }): Promise<'added' | 'updated' | 'downloaded' | null>;
 }
 
 /** The text of a character card, named as in the card format. */

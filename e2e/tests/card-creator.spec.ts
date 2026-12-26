@@ -160,6 +160,42 @@ test('from the first question to a card in the library', { tag: '@phone' }, asyn
   expect(both[0]).toMatchObject({ spec: 'chara_card_v3', data: { name: 'Oren Vale', scenario: 'Fog on the river.', tags: ['river', 'night'], creator_notes: 'A quiet one.' } });
 });
 
+test('saving a draft again updates the character it made', { tag: '@phone' }, async ({ page }) => {
+  await installed();
+  await newDraft(page);
+  await button(panel(page), 'Write the card').click();
+  await button(panel(page), 'Use all new versions').click();
+  await expect(box(panel(page), 'Description')).toHaveValue('{{char}} rows the last ferry.');
+  await box(panel(page), 'Name').fill('Ines Marr');
+  const before = await total();
+  const dialog = page.getByRole('dialog', { name: 'Save Ines Marr' });
+  await button(panel(page), 'Save the card…').click();
+  await button(dialog, 'Add to library').click();
+  await expect(page.getByText('Ines Marr is in your library')).toBeVisible();
+  const mine = async () => (await env.api.get<any>('/api/characters')).characters.filter((c: any) => c.name === 'Ines Marr');
+  const [{ id }] = await mine();
+  const view = () => env.api.get<any>(`/api/characters/${id}`);
+
+  await box(panel(page), 'Description').fill('She rows the first ferry.');
+  await button(panel(page), 'Save the card…').click();
+  await expect(dialog).toContainText('You saved this card before, as Ines Marr.');
+  await expect(dialog).not.toContainText('was changed in your library');
+  await expect(button(dialog, 'Add to library')).toHaveCount(0);
+
+  // Someone edits the character while the dialog is open: nothing is overwritten unseen.
+  await env.api.post(`/api/characters/${id}/update`, { base_rev: (await view()).rev, fields: { scenario: 'Mine.', system_prompt: 'Stay calm.' } });
+  await button(dialog, 'Update the character').click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(dialog).toContainText('Ines Marr was changed in your library after that.');
+  expect((await view()).fields.scenario).toBe('Mine.');
+
+  await button(dialog, 'Update the character').click();
+  await expect(page.getByText('Ines Marr is updated in your library')).toBeVisible();
+  await expect(dialog).toBeHidden();
+  expect(await total()).toBe(before + 1);
+  expect((await view()).fields).toMatchObject({ description: 'She rows the first ferry.', scenario: '{{user}} is the only passenger tonight.', system_prompt: 'Stay calm.' });
+});
+
 test('a closed tab loses neither words nor the answer', async ({ page, context }) => {
   await installed();
   await newDraft(page);

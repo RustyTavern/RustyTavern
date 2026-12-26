@@ -11,7 +11,7 @@ import { findCommand } from '../chat/commands';
 import { t } from '../i18n/index.svelte';
 import { type Connection, type Method, method } from './connection';
 import { chatsInReach, currentChat } from './current';
-import { type Action, type Command, type Panel, registry } from './registry.svelte';
+import { type Action, type Command, type Panel, type Handed, registry } from './registry.svelte';
 import { rows } from './rows.svelte';
 import { type Check, Refused, bool, icon, int, json, list, messageView, num, obj, oneOf, orNull, str, unchecked, view } from './validate';
 
@@ -47,12 +47,7 @@ const cardText = str(MAX_TEXT);
 const cardFields: Check<CardFields> = (v, at) => {
   const lists = { alternate_greetings: list(cardText, 100), tags: list(name, 200) };
   const texts = { description: cardText, personality: cardText, scenario: cardText, first_mes: cardText, mes_example: cardText, creator_notes: cardText, system_prompt: cardText, post_history_instructions: cardText, creator: name, character_version: name };
-  const card = obj({ name: str(200, /\S/) }, { ...texts, ...lists })(v, at);
-  return {
-    description: '', personality: '', scenario: '', first_mes: '', mes_example: '', creator_notes: '', system_prompt: '', post_history_instructions: '', creator: '', character_version: '',
-    alternate_greetings: [], tags: [],
-    ...card,
-  };
+  return obj({ name: str(200, /\S/) }, { ...texts, ...lists })(v, at);
 };
 
 /** The error an extension gets for something that failed outside it. */
@@ -295,12 +290,12 @@ export const METHODS = new Map<string, Method<Context>>([
   // ---- characters ----
   [
     'characters.save',
-    method('characters:create', obj({ card: cardFields }), (c: Context, p) => {
+    method('characters:create', obj({ card: cardFields }, { key: str(200, /./) }), (c: Context, p) => {
       // The dialog covers the app, so it only answers something the user did.
       if (!c.connection.pressed) throw new Refused('not_pressed', 'a card can only be handed over when the user pressed something of the extension');
       if (registry.handover) throw new Refused('rate_limited', 'another card is waiting for the user');
-      return new Promise<'added' | 'downloaded' | null>((done) => {
-        registry.handover = { extension: c.extension.id, by: c.extension.name, card: p.card, done };
+      return new Promise<Handed>((done) => {
+        registry.handover = { extension: c.extension.id, by: c.extension.name, card: p.card, key: p.key, done };
       });
     }),
   ],

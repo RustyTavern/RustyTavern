@@ -315,7 +315,7 @@ export function start(port, info, load) {
   // ---- characters ----
 
   const characters = {
-    save: (card) => call('characters.save', { card }),
+    save: (card, options = {}) => call('characters.save', { card, ...options }),
   };
 
   // ---- the model ----

@@ -91,11 +91,12 @@ The types in `sdk/ui/index.d.ts` describe every call. For completion in an edito
 
 ### Handing over a card
 
-`rt.characters.save(card)` (SDK 0.1.2, needs `characters:create`) opens a dialog of the app with the card's text. The user picks a picture and then adds the character to the library or downloads a V3 PNG card. It resolves to `'added'`, `'downloaded'` or `null`.
+`rt.characters.save(card)` (SDK 0.1.2, needs `characters:create`) opens a dialog of the app with the card's text. The user picks a picture and then adds the character to the library or downloads a V3 PNG card. It resolves to `'added'`, `'updated'`, `'downloaded'` or `null`.
 
 - It works only while a press on something of the extension is being handled; otherwise it rejects with `not_pressed`.
 - A card has text fields only. A lorebook, regex scripts or other data is refused, because the dialog could not show what they do.
-- It cannot read, change or replace a character that exists.
+- `rt.characters.save(card, { key })` (SDK 0.1.3) names the card, for example with the id of your draft. The first save makes a character; the same key again offers to update that one. Fields you leave out stay as they are in it. Without a key every save makes a new character.
+- It cannot read a character, and it cannot change one that it did not make itself. The dialog says when it updates one, and whether the user changed it in between.
 
 A panel with `library: true` also gets a button in the character library.
 

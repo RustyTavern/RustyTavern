@@ -16,7 +16,7 @@ Writes a character card with you and your model, then lets you try it before it 
 - **Head-to-head** writes two versions per round. Pick the winner; in the next round a challenger tries to beat it.
 - **Token counts** are estimates. "Sent with every message" is what the card costs in each prompt.
 - **The test chat** stays in the draft. It is not in your chats or your library.
-- **Save the card…** asks for a picture, then adds the character to the library or downloads a V3 PNG card. The draft stays, so you can go on and save again; that makes another character and does not change the first.
+- **Save the card…** asks for a picture, then adds the character to the library or downloads a V3 PNG card. The draft stays, so you can go on and save again. That updates the character you saved before: its earlier version stays in the version history, and so do its picture, lorebook and other parts the draft does not have. If you deleted the character, saving makes a new one.
 - **Closing the tab** loses nothing. Drafts are on the server, and so is a request that is still being written.
 - A deleted draft can be restored for 30 days.
 - On a wide screen, open the panel **Card preview** in split view to see the card while you write.
