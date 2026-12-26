@@ -3,8 +3,8 @@
 // Combining memories into one of the next tier (MEM-07, #92): pick two in
 // the Memories panel, review what the model wrote, see it in the prompt in
 // place of both, and undo it. Moving it to another book takes both along
-// (#869). Also a source that changed before saving, and
-// the prompt setting. Runs on desktop and phone.
+// (#869), and one the World Info budget has no room for gives way to both
+// (#870). Also a source that changed before saving, and the prompt setting. Runs on desktop and phone.
 
 import { expect, test, type Page } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
@@ -172,6 +172,21 @@ test('a memory that changed is asked about before saving, and later marks the ar
   await expect(arc).not.toContainText('Out of date');
   await edit('The gate stood.');
   await expect(arc).toContainText('Out of date');
+});
+
+test('a combined memory without room gives way to what it was made from', { tag: '@phone' }, async ({ page }) => {
+  const title = 'room';
+  const { chat } = await scenes(page, title);
+  await combine(page);
+  await draft(page).getByRole('textbox', { name: 'Memory text' }).fill(`They got past the gate. ${'word '.repeat(80)}`);
+  await draft(page).getByRole('button', { name: 'Save memory' }).click();
+  await expect(draft(page)).toHaveCount(0);
+  await env.api.post('/api/settings', { changes: [{ scope: `chat:${chat}`, key: 'lore_budget', value: 40, base_rev: 0 }] });
+  const sent = await nextPrompt(chat);
+  for (const said of ['The gate happened.', 'The key happened.', `charlie ${title}`]) expect(sent).toContain(said);
+  for (const gone of ['They got past the gate.', `bravo ${title}`, `delta ${title}`]) expect(sent).not.toContain(gone);
+  const left = panel(page).getByTestId('memory-left-out').getByRole('listitem');
+  await expect(left).toHaveText(['The way in (Scenes): no room in the World Info budget']);
 });
 
 test('the prompt for combining is a setting', async ({ page }) => {
