@@ -411,7 +411,7 @@ export const chat = {
   tweaks: {
     title: 'Try in this tab',
     intro:
-      'These values go only with replies asked for from this tab, until it is closed. Other tabs and devices keep their own. Leave a box empty to use the saved value.',
+      'These values go only with replies asked for from this tab, until it is closed. Other tabs and devices keep their own. Leave a box empty to use the value shown in it.',
     field: {
       maxTokens: 'Reply length (max tokens)',
       temperature: 'Temperature',
@@ -423,7 +423,7 @@ export const chat = {
       xtc: 'XTC probability',
       seed: 'Seed',
     },
-    inherited: 'default',
+    inherited: 'backend default',
     clear: 'Clear',
     keep: 'Keep for this chat',
     keepHint: "Save these values as this chat's settings",
