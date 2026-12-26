@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Picking several messages to delete at once (#479). Pure functions over the
+// Picking several messages at once, to delete (#479) or remember (MEM-02). Pure functions over the
 // ids in path order, so the rules are tested without a DOM.
 
 /** The ids from `a` to `b` in path order, both included. Empty when either is not on the path. */
@@ -43,4 +43,12 @@ export function hasGaps(picked: ReadonlySet<number>, order: readonly number[]): 
   const at = ordered(picked, order);
   if (at.length < 2) return false;
   return order.indexOf(at[at.length - 1]!) - order.indexOf(at[0]!) + 1 > at.length;
+}
+
+/** The run of messages from the first picked to the last. Null when nothing is picked. */
+export function span(picked: ReadonlySet<number>, order: readonly number[]): { ids: number[]; gaps: boolean } | null {
+  const at = ordered(picked, order);
+  if (at.length === 0) return null;
+  const ids = rangeBetween(order, at[0]!, at[at.length - 1]!);
+  return { ids, gaps: ids.length > at.length };
 }

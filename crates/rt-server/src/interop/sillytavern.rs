@@ -9,11 +9,12 @@ use std::path::Path;
 
 use rt_interop::st::{self, export::ExportChat};
 use rt_store::Store;
+use rt_store::rusqlite::Connection;
 use serde_json::Value;
 
 use super::{
     BoxFuture, DocKind, Document, ExportTarget, File, FolderImport, ImportSource, Interop,
-    MirrorDestination, Preview,
+    MadeMemories, MirrorDestination, Preview,
 };
 
 /// The user setting; `false` turns the module off.
@@ -101,6 +102,12 @@ fn report_lines(report: &st::Report) -> Vec<String> {
         "World Info books attached to characters and chats: {}.",
         report.lore_attachments
     ));
+    if report.memories > 0 {
+        out.push(format!(
+            "MemoryBooks entries turned into memories: {}. Memory books made or added to: {}.",
+            report.memories, report.memory_books
+        ));
+    }
     let q = &report.quick_replies;
     if q.imported + q.unchanged > 0 {
         out.push(format!(
@@ -221,6 +228,26 @@ impl ImportSource for SillyTavern {
                 })
             }
         }
+    }
+
+    fn memories_in(&self, lorebook: &Value) -> usize {
+        st::memory_books::count(lorebook)
+    }
+
+    fn make_memories(
+        &self,
+        conn: &Connection,
+        user_id: i64,
+        lorebook_id: i64,
+        base_rev: i64,
+    ) -> rt_store::Result<MadeMemories> {
+        let made = st::memory_books::convert(conn, user_id, lorebook_id, base_rev)?;
+        Ok(MadeMemories {
+            notes: st::memory_books::notes(&made),
+            books: made.books,
+            memories: made.memories,
+            rev: made.rev,
+        })
     }
 }
 

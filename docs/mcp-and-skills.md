@@ -1,6 +1,6 @@
 # MCP servers and skills
 
-Both give a model more to work with (EXT-04). They are on Settings, Tools, and belong to the user who adds them. Tool calling itself is in [core-interfaces.md](core-interfaces.md), section 5.
+Both give a model more to work with (EXT-04). They are on Settings, Tools and skills, and belong to the user who adds them. Tool calling itself is in [core-interfaces.md](core-interfaces.md), section 5.
 
 ## MCP servers
 

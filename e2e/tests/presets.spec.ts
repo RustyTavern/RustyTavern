@@ -11,6 +11,7 @@
 import { type Browser, type Page, expect, test } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { openPreset as pick, openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -52,17 +53,8 @@ test.afterAll(async () => {
 
 async function openPresets(page: Page) {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await page.getByRole('button', { name: 'Presets…', exact: true }).click();
+  await openSettings(page, 'Presets');
   await expect(page.getByRole('heading', { name: 'Presets', exact: true })).toBeVisible();
-}
-
-async function pick(page: Page, name: string) {
-  const box = page.getByRole('combobox', { name: 'Preset to edit' });
-  await box.click();
-  await box.fill(name);
-  await page.getByRole('option', { name, exact: true }).click();
-  await expect(page.getByRole('heading', { name: new RegExp(`^${name}`) })).toBeVisible();
 }
 
 function file(name: string, body: unknown) {
@@ -80,7 +72,7 @@ test('preset files import, go into a section, show grouped in the picker and exp
   const input = page.getByTestId('preset-file');
   await input.setInputFiles(file('Story.json', story));
   await expect(page.getByText('Imported “Story” without proxy_password')).toBeVisible();
-  await expect(page.getByRole('heading', { name: /^Story/ })).toContainText('Chat completion');
+  await expect(page.getByRole('heading', { name: /^Story ./ })).toContainText('Chat completion');
   const section = page.getByRole('combobox', { name: 'Section', exact: true });
   await section.fill('Roleplay');
   await section.press('Tab');
@@ -89,15 +81,22 @@ test('preset files import, go into a section, show grouped in the picker and exp
   await input.setInputFiles(file('Plain.json', plain));
   await expect(page.getByRole('heading', { name: /^Plain/ })).toContainText('Instruct template');
 
+  // The list has a heading for each section.
+  await page.getByRole('button', { name: 'All presets' }).click();
+  await expect(page.getByRole('list', { name: 'From SillyTavern, Roleplay' }).getByRole('listitem')).toHaveCount(1);
+  await expect(page.getByRole('list', { name: 'From SillyTavern', exact: true }).getByRole('button', { name: 'Plain', exact: true })).toBeVisible();
+
   // The picker lists sections as groups and searches names and sections.
-  const box = page.getByRole('combobox', { name: 'Preset to edit' });
+  const box = page.getByRole('combobox', { name: 'Active preset' });
   await box.click();
-  const list = page.getByRole('listbox', { name: 'Preset to edit' });
+  const list = page.getByRole('listbox', { name: 'Active preset' });
   await expect(list.getByRole('group', { name: 'Roleplay' }).getByRole('option', { name: 'Story' })).toBeVisible();
   await box.fill('role');
   await expect(list.getByRole('option')).toHaveCount(1);
   await list.getByRole('option', { name: 'Story' }).click();
-  await expect(page.getByRole('heading', { name: /^Story/ })).toBeVisible();
+  await expect(page.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Story', exact: true }) })).toContainText('In use');
+  await pick(page, 'Story');
+  await expect(page.getByRole('heading', { name: /^Story ./ })).toBeVisible();
 
   const all: { id: number; name: string }[] = await env.api.get('/api/presets');
   storyId = all.find((p) => p.name === 'Story')!.id;
@@ -186,8 +185,7 @@ test('two tabs keep edits to different keys; a stale edit to the same key offers
   await openPresets(page);
   await pick(page, 'Story');
   const b = await staleTab(browser, env.server.url);
-  await b.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await b.getByRole('button', { name: 'Presets…', exact: true }).click();
+  await openSettings(b, 'Presets');
   await pick(b, 'Story');
 
   const field = (p: Page, key: string) => p.locator('label').filter({ has: p.getByText(key, { exact: true }) }).locator('input');
@@ -203,7 +201,9 @@ test('two tabs keep edits to different keys; a stale edit to the same key offers
   let out = await exported(storyId);
   expect([out.openai_max_context, out.temperature]).toEqual([8000, 0.5]);
 
-  // Same key from the stale tab: keep mine.
+  // Same key from the stale tab: keep mine. This tab must have heard of the
+  // last value first, or it is the one that asks.
+  await expect(field(page, 'temperature')).toHaveValue('0.5');
   await set(page, 'temperature', '1.5');
   await expect.poll(async () => (await exported(storyId)).temperature).toBe(1.5);
   await set(b, 'temperature', '0.1');
@@ -213,6 +213,7 @@ test('two tabs keep edits to different keys; a stale edit to the same key offers
   await expect.poll(async () => (await exported(storyId)).temperature).toBe(0.1);
 
   // And take theirs.
+  await expect(field(page, 'temperature')).toHaveValue('0.1');
   await set(page, 'temperature', '1.7');
   await expect.poll(async () => (await exported(storyId)).temperature).toBe(1.7);
   await set(b, 'temperature', '0.3');

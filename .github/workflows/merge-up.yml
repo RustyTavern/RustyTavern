@@ -1,0 +1,30 @@
+name: Merge up
+
+# Brings what lands on a release branch, and every released tag, to main. The
+# steps are in https://github.com/AbyssinianSystems/release-workflows, at the
+# commit named below. semantic-release.yml and ci.yml have to name the same one.
+
+on:
+  workflow_run:
+    # The names of ci.yml and semantic-release.yml.
+    workflows: [CI, Cut release]
+    types: [completed]
+  workflow_dispatch:
+
+# One at a time. A run that waits is replaced by a newer one, which sees the same.
+concurrency:
+  group: merge-up
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  merge-up:
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
+      issues: write
+      id-token: write
+    uses: AbyssinianSystems/release-workflows/.github/workflows/merge-up.yml@f263b44ed3dfff800798ba3a0fbf21e1df7a1a9e # v1.2.1

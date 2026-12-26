@@ -23,45 +23,51 @@ RustyTavern is a self-hosted chat frontend for LLM roleplay, written from scratc
 
 ## Stack
 
-Rust stable, edition 2024: tokio, axum, rusqlite (bundled, WAL, one writer task, reads from a pool), reqwest, serde, tracing, thiserror in libraries and anyhow only in the binary, blake3, zstd, png/image, wasmtime, utoipa. Web client: Svelte 5, TypeScript, Vite in `web/`, embedded in the binary, PWA, mobile first. Desktop: `rt-desktop` (tray, system webview through `wry`); Servo runs as the separate `rustytavern-servo` program (`crates/rt-servo-host`, its own workspace). `--headless` runs the server only.
+Rust at the version in `rust-toolchain.toml` (raised in a PR of its own, `docs/development.md`), edition 2024: tokio, axum, rusqlite (bundled, WAL, one writer task, reads from a pool), reqwest, serde, tracing, thiserror in libraries and anyhow only in the binary, blake3, zstd, png/image, wasmtime, utoipa. Web client: Svelte 5, TypeScript, Vite in `web/`, embedded in the binary, PWA, mobile first. Desktop: `rt-desktop` (tray, system webview through `wry`); Servo runs as the separate `rustytavern-servo` program (`crates/rt-servo-host`, its own workspace). `--headless` runs the server only.
 
 ## Commits and branches
 
-- Every commit and every PR title is a [Conventional Commit](https://www.conventionalcommits.org/): `type(scope): description`, type one of `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`; scope optional; `!` before the colon for a breaking change. The PR title becomes the merge commit and the release note, so write it for a user. `feat` releases a minor version, `fix` and `perf` a patch.
-- Every branch follows [Conventional Branch](https://conventionalbranch.org/): `<prefix>/<lowercase-words-with-hyphens>`, prefix `feat`, `fix`, `hotfix`, `release`, `chore`, or an agent prefix such as `claude`. A cloud session's assigned `claude/...` branch already complies. The `0.2/*` branches are the one exception; name a new release branch `release/<version>-<theme>`.
-- The `commit-msg` and `pre-push` hooks and the `fmt` check enforce both (`scripts/conventions.mjs`). Commits made before a branch had the checker are left alone; do not rewrite them.
-- Releases are cut by the Cut release workflow (`docs/releasing.md`), in two runs: one builds and tests, the second merges, tags and drafts. Do not bump versions or tag by hand. Only the owner starts either run.
+- Every PR title is a [Conventional Commit](https://www.conventionalcommits.org/): `type(scope): description`, type one of `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`; scope optional; `!` before the colon for a breaking change. The title becomes the squash commit and the release note, so write it for a user. `feat` releases a minor version, `fix` and `perf` a patch.
+- Every branch follows [Conventional Branch](https://conventionalbranch.org/): `<prefix>/<lowercase-words-with-hyphens>`, prefix `feat`, `fix`, `hotfix`, `chore`, or an agent prefix such as `claude`. A cloud session's assigned `claude/...` branch already complies. `release/X.Y` is a release's branch; `merge-up/X.Y` belongs to the workflow that merges it into `main`.
+- Use a new branch for every work pull request, and don't reuse a name after its pull request merges. If your session was assigned one branch, create another `claude/` branch for the next pull request. Release branches and Dependabot are exempt. This is permission to create and push another branch for the next pull request. It overrides a standing git instruction to restart the same branch.
+- The `fmt` check enforces the title and the branch name (`scripts/conventions.mjs`). The `commit-msg` hook holds commits to the same form locally; CI does not check them.
+- Releases are cut by the Cut release workflow (`docs/releasing.md`), in one run that builds, tests and then waits for the owner before it tags and publishes. Do not bump versions or tag by hand. Only the owner says when a release branch is cut and starts a release.
 
 ## How a task runs
 
 1. **Start.** Fresh container: `scripts/setup` (skip if `web/node_modules` exists). Read the issue and its acceptance criteria. Read only the docs and `ARCHITECTURE.md` sections the index below points to for your area; do not read whole design docs to rediscover conventions. A structural change needs its `ARCHITECTURE.md` section read first.
-2. **Branch.** One issue per branch and PR. Parallel work in one checkout uses `git worktree`.
-3. **Build it** (commit as above) with tests: every storage, sync and generation rule gets one, especially conflict and crash paths (kill mid-stream, stale rev, retried `op_id`). Anything a person can click or call also gets an end-to-end test in `e2e/tests/`.
-4. **Before pushing:** `scripts/sync-main`. It merges main, renumbers your new migration and runs `scripts/preflight`. The pre-push hook runs `preflight --fast`.
-5. **Open the PR** from the template (Why, What, How to test, acceptance criteria ticked), `Closes #n`. Turn on auto-merge (merge commit): once the required checks pass the PR joins the merge queue, which runs them again on top of `main` and the PRs ahead of it. A PR that fails in the queue is taken out; fix it and it rejoins. Then end the turn: do not poll CI. A failed run wakes the thread; if the PR is red, fix it, otherwise leave it.
-6. **Merge** as soon as the required checks pass. The owner has given standing approval: do not ask.
+2. **Branch** from `main`. Only a fix for the version being finished branches from its `release/X.Y`. One issue per branch and PR, and no PR on top of another open PR: wait for the lower one to merge. Parallel work in one checkout uses `git worktree`.
+3. **Build it** with tests: every storage, sync and generation rule gets one, especially conflict and crash paths (kill mid-stream, stale rev, retried `op_id`). Anything a person can click or call also gets an end-to-end test in `e2e/tests/`.
+4. **Before pushing:** `scripts/sync-main` (with `--base release/X.Y` for a fix that goes there). It merges the base branch, renumbers your new migration and runs `scripts/preflight`. The pre-push hook runs `preflight --fast`. Do not repeat the full suite locally.
+5. **Open the PR** against `main` from the template, with `Closes #n`. Turn on auto-merge (squash): `gh api -X PUT repos/RustyTavern/RustyTavern/pulls/<n>/ccr/auto_merge -f merge_method=squash`. If the project's slots list checks that are not required, leave auto-merge off. Merge once every check is green: `gh api -X PUT repos/RustyTavern/RustyTavern/pulls/N/merge -f merge_method=squash -f sha=<the commit you checked>`. Leave it off on a draft. Then end the turn: do not poll CI, and do not ask before merging. A failed run wakes the thread; if the PR is red, fix it, otherwise leave it.
+6. **After the merge,** schedule one check for when CI on the branch you merged into should be done, and one more if it is still running. Your thread stays open until CI passes on your commit or on a later one that contains it. If it is red, fix it with a small PR or revert, and tell the coordinator.
 
-**Release branches.** A release (or a theme of one) collects its pull requests on a branch named `release/<version>-<theme>` (for example `release/0.3-steering`; the digit after `release/` keeps it apart from the `release/vX.Y.Z` branches Cut release makes). It reaches `main` through the release's integration branch, `release/<version>`, in one PR. The 0.2 branches (`0.2/memory`, `0.2/group-chat`, `0.2/polish`) are the older form of the same thing. Why: macOS runners are often never acquired, and a merge queue run on every PR timed out at 15 minutes (#490). Pull requests into a release branch run Linux only and merge by auto-merge with no queue. Windows gates once, on the release branch's PR to `main`; macOS runs after the merge. When a brief names a base branch:
+**Green** means every check on the PR has passed, required or not. A check that also fails on the base branch is no exception: that branch gets fixed first, and the PR waits.
 
-- Each release has one integration branch, `release/<version>` (now `release/0.3`). Theme branches merge into it regularly, not only at the end, and it is what reaches `main`.
-- When a release is planned, list the themes each issue touches. An issue that needs more than one theme starts on the integration branch. An issue that waits for work on another branch gets the `blocked-on` label, and loses it when that work is on its base branch.
-- Branch from the named base, run `scripts/sync-main --base <branch>`, and open the PR with that branch as its base. Never merge `main` into an issue branch. With no base named, use `main`; a hotfix for a shipped release goes to `main`.
-- The release PR to `main` is opened as a draft by the Cut release workflow, run with the integration branch in its `branch` field (`docs/releasing.md`). That run builds and tests its commit on every platform, macOS included, and stops. A second run, in `publish` mode, waits for the owner's approval on GitHub (never approve it for them), then merges the PR and tags the same SHA. Never open, mark ready, merge or turn on auto-merge for a release PR by hand.
-- `release/<version>-<theme>` and `0.2/*` require the same checks as `main` but have no merge queue. Turn on auto-merge (merge commit). If it is refused, merge once every check on the PR has passed: `gh api -X PUT repos/RustyTavern/RustyTavern/pulls/<n>/merge -f merge_method=merge`.
-- Every push to `release/<version>-<theme>` also runs Windows and macOS. They never fail the run there; look at them to catch a platform break early, macOS above all, because nothing gates on it until the release run. If one is red, open a `bug` issue and fix it on the branch before the PR to `main`.
-- Write `Part of #n`, not `Closes #n`: GitHub closes issues only on merges to `main`, so add `Closes #n` for each to the draft release PR.
-- The release PR to `main` still goes through the merge queue, which runs Windows once on the combined change. The release does not wait for macOS on `main`: its own commit already passed.
-- Bring `main` in through a PR into the release branch (`scripts/sync-main`, no `--base`), at least before the release; Cut release refuses a branch that is behind `main`. Check that no migration from the two sides rebuilds the same table: the later rebuild would drop the other's columns.
-- The owner creates the branch ruleset for a new `release/<version>-<theme>` branch (cloud sessions cannot write rulesets): pattern `release/[0-9]*`, `main`'s required checks, no merge queue.
+**Main and release branches**
 
-Repo: `RustyTavern/RustyTavern`. `main` takes changes only through PRs merged with a merge commit; no force-pushes; `v*` tags never move. Work is tracked in GitHub issues and the RustyTavern GitHub Project.
+- `main` is the next version and always takes work. It is not what users run: the tags are. Everything on `main` when a release branch is cut ships in that release, so merge only finished changes, or keep them switched off.
+- `release/X.Y` is cut from `main` when the owner says so, to finish that version while work goes on. One is out at a time. Only what that version needs goes there, in a PR into it, squash merged. The one exception: a patch may need the last version's branch again while the next one's is out.
+- Neither waits for the other. A fix on `release/X.Y` reaches `main` through a pull request the release app opens from `merge-up/X.Y`. It is the only kind merged with a merge commit: a squash would leave `main` without the branch's commits. Never cherry-pick, and never rebase one onto the other.
+- If that pull request conflicts or is red, an issue labeled `merge-up` says so, and it is fixed on `main`'s side: merge `main` into `merge-up/X.Y`, resolve, push there. Never merge `main` into `release/X.Y`. The next release cannot be made until the last tag is in `main`.
+- A migration from the release branch keeps its number, because it ships first; on `merge-up/X.Y`, renumber the ones `main` added after it. Check that none from the two sides rebuilds the same table: the later rebuild would drop the other's columns.
+- There is no merge queue and a PR need not be up to date; to resolve a conflict, merge the base branch into yours. Never force-push.
+- Two open PRs that each add a migration can both pass with the same number and break the branch once both are in. Put them in order with `blocked-on`, and run `scripts/sync-main` on the second after the first merges.
+- When a release is planned, list the areas each issue touches. An issue that waits for another gets the `blocked-on` label, and loses it when that work lands.
+- `Closes #n` closes the issue when the change reaches `main`. In a PR into a release branch write it too: the merge-up pull request repeats it. Use `Part of #n` when the PR does not finish the issue.
+- Linux and Windows tests run on every PR and on every push to `main` or a release branch. macOS does not run on PRs; do not add it. It runs once, as a warning, when a release branch is cut (`mac-early.yml`), and in the release build, which cannot pass without it.
+- A patch fixes the latest release only: 0.6.1 comes from `release/0.6`, made again from the tag `v0.6.0`. It takes fixes only.
+- Never auto-merge a pull request that another person wrote (Dependabot is fine). The owner reads it first, above all what it changes in `.github/` and `scripts/`: a pull request can edit its own checks.
+- No workflow may use `pull_request_target`: it runs with this repository's secrets on behalf of the pull request.
+- Never start a release, and never approve one: both are the owner's.
+
+Repo: `RustyTavern/RustyTavern`. `main` takes changes only through PRs; `v*` tags never move. Work is tracked in GitHub issues and the RustyTavern GitHub Project. The website repo (`rustytavern.github.io`) has no releases, so its PRs go to `main`.
 
 The `issue-to-pr` and `ship-pr` skills in `.claude/skills/` walk through these steps.
 
 ## Standing rules
 
 - No em dashes anywhere: code, comments, docs, commits, PR text, UI strings. Plain, concise sentences; lead with the result.
-- A PR whose only red check fails the same way on `main`, with a diff that does not touch that code, may merge (admin or auto-merge). Open or reference one separate issue to fix `main`; do not fix it in this PR.
 - Log every bug you find as a GitHub issue with the `bug` label and repro steps on scratch data, even when the same PR fixes it.
 - Only stop processes you started, by process id. Never kill by name.
 - Commits use the GitHub noreply address (`scripts/setup` sets it in the repository config) and are unsigned. Never change global git config.
@@ -78,7 +84,7 @@ The `issue-to-pr` and `ship-pr` skills in `.claude/skills/` walk through these s
 
 Use them at these points only, so the cost stays worth it. The rust-cli-skills pack is written for CLI tools; apply what fits a server and ignore the rest.
 
-- `rust-hazard-audit` (anthropic-skills): PRs touching storage, sync, generation, concurrency or auth, and once on each release branch before its PR to `main`.
+- `rust-hazard-audit` (anthropic-skills): PRs touching storage, sync, generation, concurrency or auth, and once on each release branch before its release.
 - rust-cli-skills `rust-performance` and `rust-memory`: only for a measured problem.
 - rust-cli-skills `rust-filesystem`: changes to backups or the data folder.
 - Docs, UI and routine fixes: none.
@@ -96,7 +102,7 @@ Use them at these points only, so the cost stays worth it. The rust-cli-skills p
 scripts/setup [--warm]                    # fresh checkout: git config, Linux libs, npm, web build (--warm: compile too)
 scripts/update [--server-only] [branch]   # fetch, checkout (fail closed), fast-forward, build web and release binary (Windows: update.ps1, update.cmd)
 scripts/preflight [--fast|--full]         # CI checks for what this branch changed
-scripts/sync-main [--base <branch>]       # merge main (or the base), renumber migration, preflight
+scripts/sync-main [--base release/X.Y]    # merge main (or the release branch), renumber migration, preflight
 cargo test -p <crate>                     # one crate; the workspace takes ~8 min CPU cold
 npm --prefix web run check | test | build
 cargo run -p rt-perf --release -- check   # counts vs perf/baseline.json; `bless` writes it
@@ -104,7 +110,7 @@ npm --prefix e2e test                     # needs web/dist and `cargo build -p r
 cargo run -p rt-server -- --data-dir /tmp/rt-data --headless --port 8800
 ```
 
-The server embeds `web/dist`, so build the web client first. Required checks: `fmt`, `clippy`, `test` (Linux, Windows, macOS), `perf`, `docker`. Pull requests run `test` on Linux only and report the Windows and macOS legs as skipped; the merge queue adds Windows; pushes to `main` and to release branches run all three (non-blocking on release branches). A macOS failure on `main` is a `bug` to fix next; a macOS job cancelled without a runner is not a failure (#490), so rerun it. The Servo window program is outside the workspace (`docs/desktop.md`).
+The server embeds `web/dist`, so build the web client first. Required checks: `fmt`, `clippy`, `test` (Linux and Windows), `perf`, `docker`. The rest (`web`, `e2e`, `android`, CodeQL) count too: see **Green** above. The Servo window program is outside the workspace (`docs/desktop.md`).
 
 ## Where things are
 

@@ -273,7 +273,7 @@ async fn import_st(store: &Store, path: &std::path::Path, user: &str) -> anyhow:
         .await?;
     anyhow::ensure!(
         on,
-        "SillyTavern support is turned off for \"{}\". Turn it on in Settings, under SillyTavern, then run this again.",
+        "SillyTavern support is turned off for \"{}\". Turn it on in Settings, Files and SillyTavern, then run this again.",
         account.handle
     );
     let source = SILLYTAVERN.import();

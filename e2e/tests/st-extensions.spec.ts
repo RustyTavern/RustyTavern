@@ -10,6 +10,7 @@ import { find, uninstall } from '../lib/extensions.ts';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch, until } from '../lib/server.ts';
 import { type Mirror, allow, installSt, startMirror } from '../lib/stExtensions.ts';
+import { openSettings } from '../lib/settings.ts';
 
 let env: Env;
 let model: FakeModel;
@@ -71,8 +72,7 @@ async function run(page: Page, line: string) {
 
 test('an admin allows them and installs Dice, and a user agrees to what it gets', async ({ page }) => {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await page.getByRole('button', { name: 'Extensions…', exact: true }).click();
+  await openSettings(page, 'Extensions');
   const section = page.getByTestId('st-extensions');
   const toggle = section.getByRole('checkbox', { name: 'Allow on this server' });
   // Off until an admin says so, and nothing can be installed before.

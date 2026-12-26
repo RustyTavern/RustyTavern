@@ -60,6 +60,7 @@ export class Island {
   private readonly ended = new Map<number, Generation>();
   private turn = 0;
   private reading = false;
+  private lastRead: Promise<void> = Promise.resolve();
   private again = false;
 
   constructor(
@@ -115,7 +116,20 @@ export class Island {
   }
 
   /** Reads the open chat again and tells the island all of it. */
-  private async reread(): Promise<void> {
+  private reread(): Promise<void> {
+    return (this.lastRead = this.readAgain());
+  }
+
+  /** Once the open chat is not being read any more. */
+  private async settled(): Promise<void> {
+    // A read that a newer one replaced ends early, so wait for that one too.
+    // `reading` would not do: it stays set when the island ends in between.
+    let read;
+    do await (read = this.lastRead);
+    while (read !== this.lastRead);
+  }
+
+  private async readAgain(): Promise<void> {
     const id = this.chatId;
     const turn = ++this.turn;
     let next: ChatState | null = null;
@@ -250,8 +264,14 @@ export class Island {
   }
 
   /** The user wrote a message on this device. */
-  sent(m: Message): void {
+  async sent(m: Message): Promise<void> {
     if (m.chat_id !== this.chatId) return;
+    if (this.reading) {
+      // The pages it has so far may be from before this message.
+      this.again = true;
+      await this.settled();
+      if (m.chat_id !== this.chatId) return;
+    }
     this.apply(m);
     this.happened('MESSAGE_SENT', m.id);
     this.happened('USER_MESSAGE_RENDERED', m.id);
@@ -262,7 +282,10 @@ export class Island {
     if (a.chatId !== this.chatId || !this.started) return;
     if (a.kind === 'swipe') this.happened('MESSAGE_SWIPED', a.target ?? null);
     if (!this.about.interceptor || !this.may('prompt')) return;
-    const work = this.run('before-reply', { before: a.kind === 'swipe' ? (a.target ?? null) : null, type: TYPES[a.kind] });
+    const work = this.settled().then(() => {
+      if (a.chatId !== this.chatId) return;
+      return this.run('before-reply', { before: a.kind === 'swipe' ? (a.target ?? null) : null, type: TYPES[a.kind] });
+    });
     const enough = new Promise((r) => setTimeout(r, BEFORE_REPLY));
     // Without it the reply uses what the extension added last time.
     await Promise.race([work, enough]).catch((e: unknown) => console.error(`${this.extension.name}:`, e));

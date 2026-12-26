@@ -111,10 +111,11 @@ pub fn save_review(conn: &Connection, id: i64, r: &Review) -> Result<GenView> {
     Ok(g)
 }
 
-/// Deletes a character's reviews, which quote its card. Call it when the
-/// character is deleted for good.
+/// Deletes a character's reviews, which quote its card, and the jobs that
+/// looked for facts about it. Call it when the character is deleted for good.
 pub(crate) fn purge_character(conn: &Connection, character_id: i64) -> Result<()> {
-    const OF: &str = "kind = 'text' AND json_extract(detail, '$.character_id') = ?1";
+    const OF: &str = "kind = 'text' AND (json_extract(detail, '$.character_id') = ?1
+        OR json_extract(detail, '$.facts_of') = ?1)";
     conn.execute(
         &format!(
             "DELETE FROM generation_requests

@@ -1,0 +1,30 @@
+name: Rust version age
+
+# A reminder to raise the pinned Rust version. Not part of CI, so a new Rust
+# never turns a pull request red.
+
+on:
+  schedule:
+    - cron: "0 14 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  age:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The pinned version is at most two releases behind
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pinned="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/rust-toolchain.toml?ref=$GITHUB_SHA" | sed -n 's/^channel = "\(.*\)"$/\1/p')"
+          stable="$(curl -fsSL https://static.rust-lang.org/dist/channel-rust-stable.toml | grep -A1 '^\[pkg\.rust\]$' | sed -n 's/^version = "\([0-9.]*\) .*/\1/p')"
+          [[ "$pinned" =~ ^1\.[0-9]+\.[0-9]+$ && "$stable" =~ ^1\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Could not read the versions: pinned '$pinned', newest '$stable'."; exit 1; }
+          minor() { cut -d. -f2 <<<"$1"; }
+          behind=$(( $(minor "$stable") - $(minor "$pinned") ))
+          echo "Pinned: $pinned. Newest: $stable. Behind by $behind."
+          (( behind <= 2 )) || { echo "::error::Rust $pinned is $behind releases behind $stable. Raise it as docs/development.md says."; exit 1; }

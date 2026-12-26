@@ -318,6 +318,67 @@ async fn a_failed_auto_job_shows_its_error_and_is_not_retried() {
     assert_eq!(s, StatusCode::OK, "{j}");
 }
 
+/// #814: what did not fit in one update is picked up by the next, without
+/// waiting for as many new messages again.
+#[tokio::test]
+async fn messages_an_update_left_out_count_toward_the_next() {
+    let g = setup(&["Sum."], 1).await;
+    let long = "long words ".repeat(120);
+    for i in 0..6 {
+        g.say(&format!("op-sa-l-{i}"), &long).await;
+    }
+    set_chat_setting(&g, "op-sa-l-ctx", "context_length", json!(1600)).await;
+    set_chat_setting(&g, "op-sa-l-max", "summary_max_tokens", json!(100)).await;
+    set_chat_setting(&g, "op-sa-l-save", "summary_auto_save", json!(true)).await;
+    set_chat_setting(&g, "op-sa-l-every", "summary_auto_every", json!(2)).await;
+    let engine = crate::engine::of(&g.h.state);
+    let mut reached = 0;
+    let mut runs = 0;
+    while rt_engine::summary::auto_once(&engine).await == 1 {
+        let id = summary_jobs(&g).await.last().unwrap().id;
+        let done = g.wait(id, |j| j["draft"] == "accepted").await;
+        let to = done["summary_to"].as_i64().unwrap();
+        assert!(to > reached, "each update gets further: {done}");
+        reached = to;
+        runs += 1;
+        assert!(runs < 10, "it ends");
+    }
+    assert!(runs > 1, "one update could not cover them all");
+    let last = summary_jobs(&g).await.pop().unwrap();
+    assert!(last.summary_left < Some(2), "{:?}", last.summary_left);
+}
+
+/// Clearing the summary is not undone by messages the last update left out.
+#[tokio::test]
+async fn a_cleared_summary_is_not_written_back_without_new_messages() {
+    let g = setup(&["Sum."], 1).await;
+    let long = "long words ".repeat(120);
+    for i in 0..6 {
+        g.say(&format!("op-sa-c-{i}"), &long).await;
+    }
+    set_chat_setting(&g, "op-sa-c-ctx", "context_length", json!(1600)).await;
+    set_chat_setting(&g, "op-sa-c-max", "summary_max_tokens", json!(100)).await;
+    set_chat_setting(&g, "op-sa-c-save", "summary_auto_save", json!(true)).await;
+    set_chat_setting(&g, "op-sa-c-every", "summary_auto_every", json!(2)).await;
+    let engine = crate::engine::of(&g.h.state);
+    assert_eq!(rt_engine::summary::auto_once(&engine).await, 1);
+    let id = summary_jobs(&g).await.last().unwrap().id;
+    let done = g.wait(id, |j| j["draft"] == "accepted").await;
+    assert!(done["summary_left"].as_i64() >= Some(2), "{done}");
+    let (s, j) = post(
+        &g,
+        "/clear",
+        json!({"op_id": "op-sa-c-clear", "base_rev": 1}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(rt_engine::summary::auto_once(&engine).await, 0);
+    for i in 6..8 {
+        g.say(&format!("op-sa-c-{i}"), "more").await;
+    }
+    assert_eq!(rt_engine::summary::auto_once(&engine).await, 1);
+}
+
 #[tokio::test]
 async fn a_restart_never_runs_an_auto_job_twice() {
     let tokens: Vec<String> = (0..30).map(|i| format!("r{i} ")).collect();
@@ -440,4 +501,220 @@ async fn novelai_only_summarizes_when_asked() {
         rt_engine::summary::auto_once(&crate::engine::of(&g.h.state)).await,
         1
     );
+}
+
+/// #815: the newest messages stay out of the summary, in the request, and
+/// out of the count.
+#[tokio::test]
+async fn the_newest_messages_can_be_left_out() {
+    let g = setup(&["Sum."], 1).await;
+    set_chat_setting(&g, "op-sa-k-every", "summary_auto_every", json!(3)).await;
+    set_chat_setting(&g, "op-sa-k-keep", "summary_keep_recent", json!(2)).await;
+    let engine = crate::engine::of(&g.h.state);
+    // With the greeting: three new messages, but only one that counts.
+    g.say("op-sa-k-1", "first").await;
+    let second = g.say("op-sa-k-2", "second").await["id"].as_i64();
+    assert_eq!(rt_engine::summary::auto_once(&engine).await, 0);
+    g.say("op-sa-k-3", "third").await;
+    g.say("op-sa-k-4", "fourth").await;
+    assert_eq!(rt_engine::summary::auto_once(&engine).await, 1);
+    let id = draft(&g).await["id"].as_i64().unwrap();
+    let done = g.finished(id).await;
+    assert_eq!(done["summary_to"].as_i64(), second, "{done}");
+    let sent = g.fake.requests().last().unwrap()["prompt"].to_string();
+    assert!(sent.contains("second") && !sent.contains("third"), "{sent}");
+    let (s, j) = post(
+        &g,
+        "/draft/accept",
+        json!({"op_id": "op-sa-k-acc", "generation_id": id, "base_rev": 0}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+
+    // The reply gets the summary and the two kept messages.
+    let (s, reply) = g.generate("op-sa-k-gen", json!({"kind": "new"})).await;
+    assert_eq!(s, StatusCode::OK, "{reply}");
+    g.finished(reply["id"].as_i64().unwrap()).await;
+    let sent = g.fake.requests().last().unwrap()["prompt"].to_string();
+    assert!(!sent.contains("second"), "{sent}");
+    for kept in ["Sum.", "third", "fourth"] {
+        assert!(sent.contains(kept), "{kept}: {sent}");
+    }
+}
+
+/// Summarize follows the setting; a picked message does not.
+#[tokio::test]
+async fn summarize_leaves_the_newest_out_unless_one_is_picked() {
+    let g = setup(&["Sum."], 1).await;
+    set_chat_setting(&g, "op-sa-m-keep", "summary_keep_recent", json!(3)).await;
+    g.say("op-sa-m-1", "first").await;
+    let second = g.say("op-sa-m-2", "second").await;
+    let (s, j) = post(
+        &g,
+        "/generate",
+        json!({"op_id": "op-sa-m-none", "base_rev": 0, "catch_up": true}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+    assert!(j["message"].as_str().unwrap().contains("newest 3"), "{j}");
+    // A stale tab hears that first, so it reloads.
+    let (s, j) = post(
+        &g,
+        "/generate",
+        json!({"op_id": "op-sa-m-stale", "base_rev": 7, "catch_up": true}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{j}");
+    let (s, j) = post(
+        &g,
+        "/generate",
+        json!({"op_id": "op-sa-m-pick", "base_rev": 0, "to_message_id": second["id"]}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let id = j["id"].as_i64().unwrap();
+    assert_eq!(g.finished(id).await["summary_to"], second["id"]);
+    post(
+        &g,
+        "/draft/discard",
+        json!({"op_id": "op-sa-m-disc", "generation_id": id}),
+    )
+    .await;
+
+    let third = g.say("op-sa-m-3", "third").await;
+    let (s, j) = post(
+        &g,
+        "/generate",
+        json!({"op_id": "op-sa-m-rest", "base_rev": 0, "catch_up": true}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let done = g.finished(j["id"].as_i64().unwrap()).await;
+    assert!(
+        done["summary_to"].as_i64() < second["id"].as_i64(),
+        "only the greeting: {done} {third}"
+    );
+}
+
+/// #875: the rules for all chats reach a chat with none of its own, and a
+/// chat can turn them off.
+#[tokio::test]
+async fn a_rule_for_all_chats_holds_unless_the_chat_turns_it_off() {
+    let g = setup(&["Sum."], 1).await;
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/settings",
+            json!({"op_id": "op-sa-all-1", "changes": [{"scope": "user", "key": "summary_auto_every", "value": 3, "base_rev": 0}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    set_chat_setting(&g, "op-sa-all-2", "summary_auto_every", json!(0)).await;
+    for i in 0..4 {
+        g.say(&format!("op-sa-all-say-{i}"), "hello").await;
+    }
+    let engine = crate::engine::of(&g.h.state);
+    assert_eq!(rt_engine::summary::auto_once(&engine).await, 0);
+
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/settings",
+            json!({"op_id": "op-sa-all-3", "changes": [{"scope": format!("chat:{}", g.chat), "key": "summary_auto_every", "value": null, "base_rev": 1}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(rt_engine::summary::auto_once(&engine).await, 1);
+}
+
+async fn set_parts(g: &Gen, summary: bool) {
+    let rows = json!([{"part": "summary", "on": summary}]);
+    g.user_setting("prompt_parts_order", rows).await;
+}
+
+async fn auto(g: &Gen) -> usize {
+    rt_engine::summary::auto_once(&crate::engine::of(&g.h.state)).await
+}
+
+async fn state(g: &Gen) -> (bool, bool) {
+    let path = format!("/api/chats/{}/summary", g.chat);
+    let j = send(&g.h.app, get(&path, None)).await.2;
+    (
+        j["switched_off"].as_bool().unwrap(),
+        j["auto_when_off"].as_bool().unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn updates_pause_while_the_summary_is_switched_off() {
+    let g = setup(&["Sum."], 1).await;
+    set_chat_setting(&g, "op-sa-off-set", "summary_auto_every", json!(3)).await;
+    set_parts(&g, false).await;
+    assert_eq!(state(&g).await, (true, false));
+    for i in 0..5 {
+        g.say(&format!("op-sa-off-say{i}"), &format!("line {i}"))
+            .await;
+    }
+    assert_eq!(auto(&g).await, 0);
+
+    // One asked for by hand always works.
+    let body = json!({"op_id": "op-sa-off-hand", "base_rev": 0});
+    let (s, j) = post(&g, "/generate", body).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let id = j["id"].as_i64().unwrap();
+    assert_eq!(g.finished(id).await["status"], "done");
+    let body = json!({"op_id": "op-sa-off-disc", "generation_id": id});
+    assert_eq!(post(&g, "/draft/discard", body).await.0, StatusCode::OK);
+    assert_eq!(auto(&g).await, 0);
+
+    // Switched on again, the next one reads what was missed.
+    set_parts(&g, true).await;
+    assert_eq!(state(&g).await, (false, false));
+    assert_eq!(auto(&g).await, 1);
+    let id = draft(&g).await["id"].as_i64().unwrap();
+    g.finished(id).await;
+    let sent = g.fake.requests();
+    let prompt = sent.last().unwrap()["prompt"].as_str().unwrap();
+    assert!(
+        prompt.contains("line 0") && prompt.contains("line 4"),
+        "{prompt}"
+    );
+}
+
+#[tokio::test]
+async fn updates_go_on_unsent_when_asked_to() {
+    let g = setup(&["THE SUM"], 1).await;
+    set_chat_setting(&g, "op-sa-keep-set", "summary_auto_every", json!(3)).await;
+    set_chat_setting(&g, "op-sa-keep-save", "summary_auto_save", json!(true)).await;
+    set_parts(&g, false).await;
+    g.user_setting("summary_auto_when_off", json!(true)).await;
+    assert_eq!(state(&g).await, (true, true));
+    for i in 0..3 {
+        g.say(&format!("op-sa-keep-say{i}"), "hello").await;
+    }
+    assert_eq!(auto(&g).await, 1);
+    let jobs = summary_jobs(&g).await;
+    g.finished(jobs[0].id).await;
+    assert_eq!(summary(&g).await["content"], "THE SUM");
+    let sent = async || {
+        let p = g.preview(json!({"kind": "new"})).await;
+        p["prompt"].as_str().unwrap().contains("THE SUM")
+    };
+    assert!(!sent().await);
+    set_parts(&g, true).await;
+    assert!(sent().await);
+}
+
+#[tokio::test]
+async fn a_preset_with_its_own_order_does_not_pause_updates() {
+    let g = setup(&["Sum."], 1).await;
+    set_chat_setting(&g, "op-sa-pre-set", "summary_auto_every", json!(2)).await;
+    set_parts(&g, false).await;
+    g.use_story(json!({"prompts": [{"identifier": "main", "content": "MARKER"}]}))
+        .await;
+    g.say("op-sa-pre-say1", "hello").await;
+    assert_eq!(state(&g).await, (false, false));
+    assert_eq!(auto(&g).await, 1);
 }

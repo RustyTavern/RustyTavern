@@ -12,6 +12,7 @@
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, CSRF_HEADER, http, newOpId, qs, responseError } from '../../lib/api/http';
   import { loreFocus } from '../../lib/library/loreFocus.svelte';
+  import { guardKey, insideSettings } from '../../lib/settings/place';
   import { ScopeSettings } from '../../lib/settings/scope.svelte';
   import { t } from '../../lib/i18n/index.svelte';
 
@@ -35,6 +36,8 @@
     rev: number;
     priority: number;
     data: { entries: Record<string, Entry> };
+    /** Entries that can be turned into memories (#96). */
+    memory_entries?: number;
   }
 
   const PLACES = [
@@ -55,12 +58,17 @@
   let book = $state<Book | null>(null);
   let entry = $state<Entry | null>(null);
   let filter = $state('');
+  let bookFilter = $state('');
   let dirty = $state(false);
   /** The entry as it was when editing began; `null` for a new one. */
   let entryBase: Entry | null = null;
   /** Saving found the entry changed elsewhere: the user picks a side. */
   let entryConflict = $state(false);
 
+  const shownBooks = $derived.by(() => {
+    const f = bookFilter.trim().toLowerCase();
+    return f ? books.filter((b) => b.name.toLowerCase().includes(f)) : books;
+  });
   const active = $derived(user.get<number[]>('lorebooks', []));
   const entries = $derived.by(() => {
     if (!book) return [] as Entry[];
@@ -114,9 +122,11 @@
   }
 
   // This page stays alive while hidden, so a request can arrive at any time.
+  // It is meant for the page inside Settings, not for one in its own tab.
+  const inside = insideSettings();
   $effect(() => {
     const want = loreFocus.book;
-    if (!want) return;
+    if (!want || !inside) return;
     loreFocus.book = null;
     untrack(() => void show(want.id, want.entry));
   });
@@ -125,7 +135,7 @@
 
   onMount(() => {
     // Closing this tab with an unsaved entry asks first.
-    const stopGuard = app.guards.add('world_info', {
+    const stopGuard = app.guards.add(guardKey('world_info'), {
       dirty: () => dirty && !!entry,
       save: saveEntry,
       discard: () => {
@@ -386,6 +396,20 @@
     });
   }
 
+  /** Turns the entries MemoryBooks wrote into a memory book. */
+  async function makeMemories() {
+    const count = book?.memory_entries ?? 0;
+    if (!book || !count || bulkBusy) return;
+    if (!(await askConfirm(t(dirty ? 'settings.worldInfo.memories.confirmUnsaved' : 'settings.worldInfo.memories.confirm', { count })))) return;
+    if (!book) return;
+    const done = await bulk<{ memories: number; notes: string[] }>(`/api/lorebooks/${book.id}/make-memories`, { base_rev: book.rev });
+    if (!done) return;
+    entry = null;
+    entryConflict = false;
+    dirty = false;
+    app.toast([t('settings.worldInfo.memories.made', { count: done.memories }), ...done.notes].join(' '), 'info');
+  }
+
   async function restoreEntries(trash_ids: number[]) {
     if (await bulk('/api/lorebooks/entries/restore', { trash_ids })) app.toast(t('settings.worldInfo.restored'));
   }
@@ -426,12 +450,15 @@
 </script>
 
 <div class="wi">
-  <h1>{t('settings.worldInfo.title')}</h1>
+  <h1>{t('settings.index.page.worldInfo')}</h1>
   <p class="muted">{t('settings.worldInfo.intro')}</p>
 
-  <section>
+  <section data-setting={book ? 'lorebooks' : 'lorebooks lore.priority'}>
+    {#if books.length}
+      <input type="search" class="book-search" aria-label={t('settings.worldInfo.searchBooks')} placeholder={t('settings.worldInfo.searchBooks')} bind:value={bookFilter} />
+    {/if}
     <ul>
-      {#each books as b (b.id)}
+      {#each shownBooks as b (b.id)}
         <li class={{ on: book?.id === b.id }}>
           <label class="check" title={t('settings.worldInfo.useEverywhere')}><input type="checkbox" checked={active.includes(b.id)} onchange={(e) => toggleActive(b.id, e.currentTarget.checked)} /></label>
           <button class="link" onclick={() => open(b.id)}>{b.name}</button>
@@ -442,10 +469,10 @@
         </li>
       {/each}
     </ul>
-    {#if books.length === 0}<p class="muted">{t('settings.worldInfo.noBooks')}</p>{/if}
+    {#if books.length === 0}<p class="muted">{t('settings.worldInfo.noBooks')}</p>{:else if shownBooks.length === 0}<p class="muted">{t('settings.worldInfo.noBookMatch', { query: bookFilter.trim() })}</p>{/if}
     <div class="row">
-      <button onclick={createBook}>{t('settings.worldInfo.newBook')}</button>
-      {#if app.stEnabled}<label class="file">{t('settings.worldInfo.importJson')} <input type="file" accept=".json,application/json" onchange={(e) => importFile(e.currentTarget.files?.[0])} /></label>{/if}
+      <button data-setting="lore.new" onclick={createBook}>{t('settings.worldInfo.newBook')}</button>
+      {#if app.stEnabled}<label class="file" data-setting="lore.import">{t('settings.worldInfo.importJson')} <input type="file" accept=".json,application/json" onchange={(e) => importFile(e.currentTarget.files?.[0])} /></label>{/if}
     </div>
   </section>
 
@@ -454,7 +481,10 @@
       <div class="row">
         <h2>{book.name}</h2>
         <button onclick={renameBook}>{t('settings.worldInfo.rename')}</button>
-        <label class="priority" title={t('settings.worldInfo.priorityHelp')}>
+        {#if app.stEnabled && book.memory_entries}
+          <button onclick={makeMemories} disabled={bulkBusy}>{t('settings.worldInfo.memories.make')}</button>
+        {/if}
+        <label class="priority" data-setting="lore.priority" title={t('settings.worldInfo.priorityHelp')}>
           {t('settings.worldInfo.priority')}
           <input type="number" step="1" value={book.priority} onchange={(e) => setPriority(e.currentTarget.value)} />
         </label>

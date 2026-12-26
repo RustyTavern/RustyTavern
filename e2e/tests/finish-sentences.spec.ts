@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Finish cut-off sentences (#491): turned on in Settings > Generation, a
+// Finish cut-off sentences (#491): turned on in Settings, Reply settings, a
 // reply cut off by a tiny reply length is completed to the end of its
 // sentence, in the same message, from the same prompt.
 
@@ -8,6 +8,7 @@ import { expect, test } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
 import { type FakeModel, startFakeModel } from '../fake-model.mjs';
+import { openSettings } from '../lib/settings.ts';
 
 let env: Env;
 let kobold: FakeModel;
@@ -26,15 +27,12 @@ test.afterAll(async () => {
 
 test('a reply cut off by the reply length ends at a sentence boundary', async ({ page }) => {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await page.getByRole('button', { name: 'Generation and presets…', exact: true }).click();
+  await openSettings(page, 'Reply settings');
 
-  const length = page.getByRole('spinbutton', { name: 'Reply length (tokens)' });
+  const length = page.getByRole('spinbutton', { name: 'Reply length' });
   await length.fill('3');
   await length.blur();
-  await page.getByTestId('gen-finish_sentences').click();
-  await page.getByRole('listbox').getByRole('option', { name: 'On', exact: true }).click();
-  await expect(page.getByTestId('gen-finish_sentences')).toContainText('On');
+  await page.getByRole('switch', { name: 'Finish cut-off sentences' }).check();
   await expect
     .poll(async () => {
       const v = await env.api.get<any>('/api/settings?scope=user');

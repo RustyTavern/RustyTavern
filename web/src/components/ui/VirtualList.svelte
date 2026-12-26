@@ -108,6 +108,9 @@
 
   function restore() {
     if (!el || !active || el.clientHeight === 0) return;
+    // The reader may have scrolled before their scroll event reached us; a
+    // restore from the old anchor (or back to the bottom) would undo that.
+    if (Math.abs(el.scrollTop - scrollTop) > 1 && Math.abs(el.scrollTop - ownTop) > 1) remember();
     if (stick) {
       el.scrollTop = el.scrollHeight;
       ownTop = el.scrollTop;

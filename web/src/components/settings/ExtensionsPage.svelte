@@ -170,13 +170,13 @@
 </script>
 
 <div class="extensions">
-  <h1>{t('extensions.title')}</h1>
+  <h1>{t('settings.index.page.extensions')}</h1>
   {#if safe}<p class="note" role="status">{t('extensions.safeMode')}</p>{/if}
   {#if extensionsOff && !safe}
     <p class="note" role="status">{t('extensions.offByAddress')} <button onclick={loadNormally}>{t('extensions.loadNormally')}</button></p>
   {/if}
 
-  <section>
+  <section data-setting="extensions.install">
     <h2>{t('extensions.install.title')}</h2>
     {#if admin}
       {#if missing.length}
@@ -188,7 +188,7 @@
           </div>
         {/each}
       {/if}
-      <div class="row">
+      <div class="row" data-setting="extensions.catalog">
         <button disabled={browsing} onclick={() => (browsing = true)}>{t('extensions.install.browse')}</button>
         {#if installed?.some((e) => e.source)}
           <button disabled={busy} onclick={checkUpdates}>{t('extensions.source.check')}</button>
@@ -199,6 +199,7 @@
       {/if}
       <form
         class="address"
+        data-setting="extensions.address"
         onsubmit={(ev) => {
           ev.preventDefault();
           looking = { from: { url: address.trim() } };
@@ -211,7 +212,7 @@
         </div>
         <p id="ext-address-about" class="muted small">{t('extensions.install.addressAbout')}</p>
       </form>
-      <h3>{t('extensions.install.filesTitle')}</h3>
+      <h3 data-setting="extensions.files">{t('extensions.install.filesTitle')}</h3>
       <p class="muted">{t('extensions.install.about')}</p>
       <div class="row">
         <button disabled={busy} onclick={() => folderInput?.click()}>{t('extensions.install.folder')}</button>
@@ -317,7 +318,7 @@
       <div class="row">
         <span class="muted small">{t('extensions.panels')}</span>
         {#each panels as p (p.id)}
-          <button onclick={(ev) => void app.openSettingsPage({ kind: 'extension', extension: e.id, panel: p.id }, ev)}>{p.title}</button>
+          <button onclick={(ev) => void app.openPanel({ kind: 'extension', extension: e.id, panel: p.id }, ev)}>{p.title}</button>
         {/each}
       </div>
     {/if}

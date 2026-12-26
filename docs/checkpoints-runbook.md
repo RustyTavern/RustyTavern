@@ -68,7 +68,7 @@ Start-Process $url
 
 Only after the scratch folder checks pass in CI.
 
-- [ ] In Settings, "Chat files for SillyTavern", tick the box, enter a scratch folder, press Start writing, wait for `N of N chats up to date`. Copy one written file into `<ST>\chats\<Character>\rt-check.jsonl`, open it in SillyTavern, compare messages and swipes, then delete it. Differs: say which message or swipe is wrong by position (for example "message 14, swipe 2 of 3 missing"), not its text.
+- [ ] In Settings, Files and SillyTavern, "Chat files for SillyTavern", tick the box, enter a scratch folder, press Start writing, wait for `N of N chats up to date`. Copy one written file into `<ST>\chats\<Character>\rt-check.jsonl`, open it in SillyTavern, compare messages and swipes, then delete it. Differs: say which message or swipe is wrong by position (for example "message 14, swipe 2 of 3 missing"), not its text.
 - [ ] Only then, if wanted: point it at the live SillyTavern chats folder.
 
 ## D. Pairing a real phone
@@ -80,7 +80,7 @@ $server = Start-Process $rt -ArgumentList "--headless","--data-dir",$data,"--hos
 (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.PrefixOrigin -eq "Dhcp" }).IPAddress
 ```
 
-Allow the Windows Firewall prompt for private networks. Open `$url`, log in as `default`, then Settings, "Paired devices…", "Pair a phone".
+Allow the Windows Firewall prompt for private networks. Open `$url`, log in as `default`, then Settings, "Account and devices", "Pair a phone".
 
 - [ ] The address under the QR code is the LAN address printed above. Differs: send both.
 - [ ] Scan with the phone's camera on the same Wi-Fi: RustyTavern opens signed in. Differs: send what the phone showed, the phone model and browser.

@@ -69,7 +69,7 @@ test('summarize, accept, see the marker, and the next request leaves the message
   await expect(marked(page)).toHaveCount(0);
 
   model.setReply('Alpha to echo happened at the gate.');
-  await panel(page).getByRole('button', { name: 'Summarize' }).click();
+  await panel(page).getByRole('button', { name: 'Summarize', exact: true }).click();
   const draft = panel(page).getByRole('textbox', { name: 'Draft summary' });
   await expect(draft).toHaveValue('Alpha to echo happened at the gate.');
   await draft.fill('Alpha to echo happened at the gate, edited.');
@@ -80,7 +80,8 @@ test('summarize, accept, see the marker, and the next request leaves the message
   expect((await env.api.get<any>(`/api/chats/${id}/summary`)).summary.source).toBe('generated');
 
   await panel(page).getByRole('button', { name: 'Close summary' }).click();
-  await expect(marked(page)).toHaveCount(count);
+  // The newest message is sent all the same (#854).
+  await expect(marked(page)).toHaveCount(count - 1);
 
   await env.api.post(`/api/chats/${id}/messages`, { text: `foxtrot ${title}` });
   const gen = await env.api.post<any>(`/api/chats/${id}/generate`, { kind: 'new' });
@@ -158,7 +159,7 @@ test('stopping keeps the draft, and it is still there after closing and reopenin
 
   model.setReply('One two three four five six seven eight nine ten eleven twelve.');
   model.setDelay(1000);
-  await panel(page).getByRole('button', { name: 'Summarize' }).click();
+  await panel(page).getByRole('button', { name: 'Summarize', exact: true }).click();
   await expect(panel(page).locator('.stream')).toContainText('One');
   await expect(panel(page).getByText('Writing the summary…')).toBeVisible();
   await panel(page).getByRole('button', { name: 'Stop', exact: true }).click();
@@ -184,9 +185,47 @@ test('settings: covered messages can be shown to the model again', { tag: '@phon
   await expect(marked(page)).toHaveCount(3);
   await openPanel(page);
   await panel(page).getByText('Settings', { exact: true }).click();
-  await panel(page).getByLabel('Hide covered messages from the model').uncheck();
+  await panel(page).getByLabel('Leave out messages the summary covers').uncheck();
   await panel(page).getByRole('button', { name: 'Close summary' }).click();
   await expect(marked(page)).toHaveCount(0);
+});
+
+test('messages after the summary carry no marker when it ends before the loaded ones', { tag: '@phone' }, async ({ page }) => {
+  const title = 'long';
+  const id = await chatWithMessages(title);
+  const last = (await messages(id))[2].id;
+  await env.api.post(`/api/chats/${id}/summary`, { base_rev: 0, content: 'Short.', last_message_id: last });
+  // More than one page, so the summary's last message is not loaded.
+  for (let i = 0; i < 70; i++) await env.api.post(`/api/chats/${id}/messages`, { text: `filler ${i}` });
+  await env.api.post(`/api/chats/${id}/messages`, { text: `echo ${title}, again` });
+  await page.goto(env.server.url);
+  const chats = page.getByRole('button', { name: /^Chats/ });
+  if (await chats.isVisible()) await chats.click();
+  await page.locator('.list .row').first().click();
+  await expect(page.getByText(`echo ${title}, again`, { exact: true })).toBeVisible();
+  await openPanel(page);
+  await expect(panel(page).getByTestId('summary-reach')).toHaveText('Covers the earlier messages in this chat');
+  await panel(page).getByRole('button', { name: 'Close summary' }).click();
+  await expect(marked(page)).toHaveCount(0);
+});
+
+test('settings: the longest summary goes into the request, and an empty answer is an error', { tag: '@phone' }, async ({ page }) => {
+  const title = 'length';
+  const id = await chatWithMessages(title);
+  await open(page, title);
+  await openPanel(page);
+  await panel(page).getByText('Settings', { exact: true }).click();
+  const longest = panel(page).getByRole('spinbutton', { name: 'Longest summary' });
+  await longest.fill('900');
+  await longest.blur();
+  await expect
+    .poll(async () => (await env.api.get<any>(`/api/settings?scope=chat:${id}`)).entries.summary_max_tokens?.value)
+    .toBe(900);
+  model.setReply(' ');
+  await panel(page).getByRole('button', { name: 'Summarize', exact: true }).click();
+  await expect(panel(page)).toContainText('The model wrote no summary.');
+  expect(model.requests.at(-1).max_length).toBe(900);
+  model.setReply('They met at the gate.');
 });
 
 test('the panel fits the screen width', { tag: '@phone' }, async ({ page }) => {

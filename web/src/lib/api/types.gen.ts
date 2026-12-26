@@ -625,12 +625,12 @@ adds: Array<string>, };
 
 export type ExtensionOffer = { id: string, name: string, version: string, description: string, author: string, full_access: boolean, needs: Array<string>, 
 /**
- * Stands for all of this and the module; goes back when installing.
+ * Stands for all of this and its files; goes back when installing.
  */
 pin: string, 
 /**
- * The site its module comes from; empty for one that comes with
- * RustyTavern.
+ * The site its files come from, or both when there are two; empty for
+ * one that comes with RustyTavern.
  */
 site: string, 
 /**
@@ -994,6 +994,10 @@ regex_skipped?: Array<RegexSkipped>,
  */
 left_out?: LeftOut, 
 /**
+ * Memories that applied and are not in this prompt.
+ */
+memories_left_out?: Array<MemoryLeftOut>, 
+/**
  * The tool calls the preset starts the reply with. Only in a preview:
  * a sent request has them with their results.
  */
@@ -1034,7 +1038,11 @@ book_id?: number,
 /**
  * The character, for a book embedded in a card.
  */
-character_id?: number, entry: string, 
+character_id?: number, 
+/**
+ * The memory, for an entry of a memory book.
+ */
+memory_id?: number, entry: string, 
 /**
  * The entry's key in a lorebook, or its index in a card's book.
  */
@@ -1337,11 +1345,387 @@ api_key?: string, command?: string, args?: Array<string>,
  */
 env?: { [key in string]: string | null }, };
 
+export type MemoryKind = "memory" | "topic" | "fact" | "relationship";
+
+export type MemoryMode = "always" | "keyword";
+
+export type MemoryPlace = "before_card" | "after_card" | "depth";
+
+export type MemoryRole = "system" | "user" | "assistant";
+
+export type MessageRange = { first: number, last: number, };
+
+export type MessageRef = { chat_id: number, message_id: number, };
+
+export type MadeFrom = { id: number, rev: number, 
+/**
+ * Making this memory turned that one off, so undoing it turns it on.
+ */
+turned_off: boolean, };
+
+export type MemoryBook = { id: number, name: string, 
+/**
+ * Higher priority books, lorebooks included, keep their entries first
+ * when the lore budget is short.
+ */
+priority: number, 
+/**
+ * Where it applies: `chat:<id>`, `character:<id>` or `group:<id>`.
+ */
+scope: string, 
+/**
+ * How many memories it holds.
+ */
+memories: number, rev: number, created_at: number, updated_at: number, };
+
+export type Memory = { id: number, book_id: number, kind: MemoryKind, 
+/**
+ * Can be empty.
+ */
+title: string, content: string, 
+/**
+ * World Info keys: plain text or `/regex/`.
+ */
+keywords: Array<string>, mode: MemoryMode, enabled: boolean, 
+/**
+ * Lower goes first in the prompt; higher is kept first when the lore
+ * budget is short.
+ */
+order: number, 
+/**
+ * 1 is a scene, 2 an arc made from scenes, and so on.
+ */
+tier: number, place: MemoryPlace, depth: number, role: MemoryRole, 
+/**
+ * The chat whose messages it covers; null when it covers none.
+ */
+chat_id: number | null, 
+/**
+ * The messages it covers, oldest first. Usually one range.
+ */
+ranges: Array<MessageRange>, 
+/**
+ * The memories it was made from. For a topic, all that were read for it.
+ */
+made_from: Array<MadeFrom>, 
+/**
+ * Whom a fact or relationship is about: only their replies get it. Null
+ * for other kinds, and once that character is gone for good.
+ */
+character_id: number | null, 
+/**
+ * The message a fact or relationship is from, when there is one.
+ */
+learned_from: MessageRef | null, 
+/**
+ * Where a fact or relationship stopped holding: it does not count on a
+ * branch with one of these messages, and goes on counting on the others.
+ */
+ended: Array<MessageRef>, source: SummarySource, 
+/**
+ * The connection and prompt that wrote it; null when a person did.
+ */
+connection_id: number | null, prompt: string | null, 
+/**
+ * A covered message was edited or deleted since the text was saved, or a
+ * memory it was made from was edited.
+ */
+stale: boolean, rev: number, created_at: number, updated_at: number, };
+
+export type FullMemoryBook = { book: MemoryBook, 
+/**
+ * In order.
+ */
+memories: Array<Memory>, };
+
+export type MemoryVersion = { rev: number, title: string, content: string, keywords: Array<string>, chat_id: number | null, ranges: Array<MessageRange>, made_from: Array<MadeFrom>, source: SummarySource, connection_id: number | null, prompt: string | null, created_at: number, };
+
+export type CreateMemoryBook = { op_id: string, name: string, 
+/**
+ * `chat:<id>`, `character:<id>` or `group:<id>`.
+ */
+scope: string, priority?: number, };
+
+export type UpdateMemoryBook = { op_id: string, base_rev: number, name?: string, priority?: number, 
+/**
+ * Moves the book to another place.
+ */
+scope?: string, };
+
+export type CreateMemory = { op_id: string, content: string, 
+/**
+ * `memory` by default, or `fact` or `relationship`, which take no
+ * keywords, place or ranges.
+ */
+kind?: MemoryKind, 
+/**
+ * Whom a fact or relationship is about. Not needed in the book of a
+ * character.
+ */
+character_id?: number, title?: string, keywords?: Array<string>, mode?: MemoryMode, enabled?: boolean, order?: number, place?: MemoryPlace, depth?: number, role?: MemoryRole, ranges?: Array<MessageRange>, };
+
+export type UpdateMemory = { op_id: string, base_rev: number, 
+/**
+ * Moves it to another book. A combined memory that is on takes those it
+ * was made from along; one of those cannot move alone.
+ */
+book_id?: number, title?: string, content?: string, keywords?: Array<string>, mode?: MemoryMode, enabled?: boolean, order?: number, place?: MemoryPlace, depth?: number, role?: MemoryRole, ranges?: Array<MessageRange>, 
+/**
+ * Where a fact or relationship goes on not holding. Can only leave out
+ * some of its `ended`, which makes it count there again.
+ */
+ended?: Array<MessageRef>, };
+
+export type RestoreMemory = { op_id: string, base_rev: number, 
+/**
+ * The version to bring back, by its `rev`.
+ */
+rev: number, };
+
+export type MemoryLeftOutWhy = "budget" | "not_there";
+
+export type MemoryLeftOut = { memory_id: number, 
+/**
+ * The names when the prompt was built.
+ */
+book: string, memory: string, why: MemoryLeftOutWhy, };
+
+export type MemoryDraft = { 
+/**
+ * Its id names the draft.
+ */
+generation: Generation, 
+/**
+ * The messages it is about; null when it combines memories or is about
+ * a topic.
+ */
+range: MessageRange | null, 
+/**
+ * How many of them the model read; hidden ones are left out.
+ */
+messages: number, 
+/**
+ * The memories it combines, or that were read for its topic, in order;
+ * empty for one about messages.
+ */
+sources: Array<MadeFrom>, 
+/**
+ * Set when it is about a topic.
+ */
+topic: TopicDraft | null, 
+/**
+ * Set when it looks for facts about a character. It has no text to
+ * save then.
+ */
+facts: FactsDraft | null, 
+/**
+ * The book it is for; null for the chat's own, made when it is saved
+ * if there is none.
+ */
+book_id: number | null, 
+/**
+ * Empty when the answer was not in the form asked for.
+ */
+title: string, 
+/**
+ * Empty until the job has ended.
+ */
+content: string, keywords: Array<string>, 
+/**
+ * The answer stopped at the token limit, so its end is missing.
+ */
+cut: boolean, };
+
+export type TopicDraft = { 
+/**
+ * The topic when it was asked for.
+ */
+name: string, 
+/**
+ * The entry it updates; null for a new one.
+ */
+entry_id: number | null, 
+/**
+ * How many memories had no room, and are left for the next update.
+ */
+left: number, 
+/**
+ * The model found nothing about the topic in the memories it read, so
+ * there is nothing to save.
+ */
+nothing: boolean, };
+
+export type FactsDraft = { character_id: number, 
+/**
+ * Their name when it was asked.
+ */
+character: string, 
+/**
+ * Empty until the job has ended, and when it found nothing.
+ */
+proposals: Array<FactProposal>, 
+/**
+ * The model's answer could be read. True while it is being written.
+ */
+readable: boolean, };
+
+export type FactAction = "add" | "change" | "remove";
+
+export type FactState = "open" | "accepted" | "dismissed";
+
+export type FactProposal = { 
+/**
+ * Its place in the answer, which names it to accept or dismiss it.
+ */
+index: number, action: FactAction, 
+/**
+ * `fact` or `relationship`.
+ */
+kind: MemoryKind, 
+/**
+ * Whom a relationship is with; empty for a fact.
+ */
+title: string, 
+/**
+ * The new text; empty to remove one.
+ */
+content: string, 
+/**
+ * The stored item it changes or removes, as the model read it.
+ */
+item: FactItem | null, 
+/**
+ * That item is another one by now, so accepting this is a conflict.
+ */
+changed: boolean, 
+/**
+ * The message it was found in, when the model named one.
+ */
+message_id: number | null, state: FactState, };
+
+export type FactItem = { id: number, rev: number, content: string, };
+
+export type FindFacts = { op_id: string, range: MessageRange, 
+/**
+ * Needed in a group.
+ */
+character_id: number | null, };
+
+export type SettleFact = { op_id: string, 
+/**
+ * The proposal's `index`.
+ */
+index: number, };
+
+export type SettledFact = { 
+/**
+ * The item added, also in place of the one it changes, which ends; null
+ * when one was removed or the proposal was dismissed.
+ */
+memory: Memory | null, 
+/**
+ * How many proposals are still open. With none left the draft is done
+ * with.
+ */
+open: number, };
+
+export type MoveToCharacter = { op_id: string, base_rev: number, };
+
+export type StartMemoryDraft = { op_id: string, range: MessageRange, 
+/**
+ * A book that applies to the chat; null for the chat's own.
+ */
+book_id: number | null, };
+
+export type CombineMemories = { op_id: string, 
+/**
+ * A book that applies to the chat.
+ */
+book_id: number, memories: Array<number>, };
+
+export type StartTopic = { op_id: string, 
+/**
+ * A book that applies to the chat.
+ */
+book_id: number, 
+/**
+ * Becomes the title.
+ */
+topic: string, keywords: Array<string>, };
+
+export type UncombineMemory = { op_id: string, base_rev: number, };
+
+export type SaveMemoryDraft = { op_id: string, title: string, content: string, keywords: Array<string>, mode: MemoryMode, 
+/**
+ * A book that applies to the chat; null for the chat's own. Not read
+ * for a combined memory or a topic, which go into the book of their
+ * sources.
+ */
+book_id: number | null, 
+/**
+ * The revision of the entry that a topic's update is based on.
+ */
+base_rev: number | null, 
+/**
+ * Save although the messages, the memories or the entry to update
+ * changed since the model read them.
+ */
+changed_ok: boolean, 
+/**
+ * Save although other memories of the book cover some of them.
+ */
+overlap_ok: boolean, };
+
+export type SavedMemoryDraft = { 
+/**
+ * Null when nothing was saved, for the reasons below.
+ */
+memory: Memory | null, 
+/**
+ * The messages, the memories or the entry to update changed since the
+ * model read them.
+ */
+changed: boolean, 
+/**
+ * Memories of the book that cover some of the messages.
+ */
+overlaps: Array<Memory>, };
+
+export type MemoryDraftOp = { op_id: string, };
+
 export type Entry = { value: unknown, rev: number, };
 
 export type ScopeView = { scope: string, entries: { [key in string]: Entry }, };
 
 export type Resolved = { value: unknown, from: string, rev: number, };
+
+export type SettingSet = { value: unknown, from: string, };
+
+export type SettingAround = { 
+/**
+ * What is used when that scope sets nothing.
+ */
+wider: SettingSet | null, 
+/**
+ * What is used instead of anything that scope sets.
+ */
+closer: SettingSet | null, };
+
+export type PresetInUse = { id: number, name: string, 
+/**
+ * Its prompt entries replace the system prompt and the prompt order.
+ */
+has_order: boolean, };
+
+export type SettingsInUse = { connection: NamedRef | null, preset: PresetInUse | null, 
+/**
+ * The context size when no setting gives one.
+ */
+context_length: number | null, 
+/**
+ * By setting. One that nothing around the scope sets is not here.
+ */
+values: { [key in string]: SettingAround }, };
 
 export type SettingChange = { scope: string, key: string, 
 /**
@@ -1501,7 +1885,15 @@ export type SummaryState = {
 /**
  * Null when the chat never had a summary (save with `base_rev` 0).
  */
-summary: StoredSummary | null, };
+summary: StoredSummary | null, 
+/**
+ * Summary is switched off in the prompt order, so none is sent.
+ */
+switched_off: boolean, 
+/**
+ * Automatic updates go on while it is switched off.
+ */
+auto_when_off: boolean, };
 
 export type SummaryVersion = { rev: number, content: string, last_message_id: number, content_hash: string, source: SummarySource, connection_id: number | null, prompt: string | null, 
 /**
@@ -1526,7 +1918,8 @@ export type GenerateSummary = { op_id: string,
  */
 base_rev: number, 
 /**
- * The last message to cover; the newest message by default.
+ * The last message to cover; by default the newest one that the
+ * `summary_keep_recent` setting does not leave out.
  */
 to_message_id?: number, 
 /**
@@ -1669,13 +2062,149 @@ export type ToolResultPart = {
  */
 step: number, id: string, tool: string, text: string, };
 
-export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "lore_entry" | "persona" | "preset" | "connection" | "extension_data" | "chat_folder" | "chat_collection" | "character_collection" | "mcp_server" | "skill";
+export type TrackerFieldKind = "text" | "number" | "list" | "characters";
+
+export type TrackerField = { 
+/**
+ * Names the field in a state. 0 asks for a new one.
+ */
+id: number, name: string, kind: TrackerFieldKind, 
+/**
+ * The range of a number; a missing end is open.
+ */
+min?: number, max?: number, 
+/**
+ * What is kept for each character.
+ */
+fields?: Array<TrackerField>, };
+
+export type TrackerTemplate = { 
+/**
+ * Never changes, unlike the name.
+ */
+key: string, name: string, fields: Array<TrackerField>, };
+
+export type Tracker = { id: number, name: string, fields: Array<TrackerField>, rev: number, created_at: number, updated_at: number, };
+
+export type TrackerState = { id: number, 
+/**
+ * The message it was written after, which can be before the last one.
+ */
+message_id: number, swipe_index: number, 
+/**
+ * By field id; an empty field has no entry. A number field has a
+ * number, a list its items, and a `characters` field an object by
+ * name with the values of each.
+ */
+values: Record<string, unknown>, 
+/**
+ * Somebody changed it by hand.
+ */
+edited: boolean, 
+/**
+ * Another one whenever the values change. Only good to compare: a later
+ * one can be lower.
+ */
+rev: number, updated_at: number, };
+
+export type ChatTracker = { tracker: Tracker, on: boolean, 
+/**
+ * Of the switch; 0 when it was never used in this chat.
+ */
+rev: number, 
+/**
+ * Null when the tracker is off or has no state on this branch.
+ */
+state: TrackerState | null, };
+
+export type TrackerUpdate = { 
+/**
+ * A failed one says why in `error`.
+ */
+generation: Generation, 
+/**
+ * The message it reads up to.
+ */
+message_id: number, 
+/**
+ * The ids of the trackers it updates.
+ */
+trackers: Array<number>, 
+/**
+ * The ids of trackers that are behind too, but have read up to another
+ * message. They are updated next when somebody asked, except where
+ * `needs_a_person`: there it takes one more request.
+ */
+then: Array<number>, 
+/**
+ * How many older messages had no room.
+ */
+left: number, 
+/**
+ * It started by itself.
+ */
+auto: boolean, 
+/**
+ * The answer stopped at the token limit.
+ */
+cut: boolean, };
+
+export type ChatTrackers = { 
+/**
+ * All of the user's, oldest first.
+ */
+trackers: Array<ChatTracker>, 
+/**
+ * The update that waits or runs, or the last one when it failed.
+ */
+update: TrackerUpdate | null, 
+/**
+ * Messages between automatic updates; 0 for only by hand.
+ */
+every: number, 
+/**
+ * The service wants a person to start each request, so trackers are
+ * updated only by hand.
+ */
+needs_a_person: boolean, };
+
+export type CreateTracker = { op_id: string, name: string, fields: Array<TrackerField>, };
+
+export type UpdateTracker = { op_id: string, base_rev: number, name?: string, 
+/**
+ * All of them. A field that was there keeps its values by its id.
+ */
+fields?: Array<TrackerField>, };
+
+export type TurnTracker = { op_id: string, on: boolean, base_rev: number, };
+
+export type SeenState = { id: number, rev: number, };
+
+export type EditTrackerState = { op_id: string, 
+/**
+ * Null when the tracker had no state.
+ */
+seen: SeenState | null, 
+/**
+ * The new value of each field that changes, by field id; null empties
+ * one. A `characters` field takes only the characters that change, and
+ * null for one removes them.
+ */
+values: Record<string, unknown>, };
+
+export type RunTrackers = { op_id: string, 
+/**
+ * Also write a state that is up to date anew.
+ */
+again: boolean, };
+
+export type TrashKind = "chat" | "group" | "character" | "tag" | "lorebook" | "lore_entry" | "persona" | "preset" | "connection" | "extension_data" | "chat_folder" | "chat_collection" | "character_collection" | "mcp_server" | "skill" | "memory_book" | "memory" | "tracker";
 
 export type TrashItem = { kind: TrashKind, id: number, name: string, deleted_at: number, };
 
 export type TrashTarget = { op_id: string, kind: TrashKind, id: number, base_rev?: number, };
 
-export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "creator", name: string, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "generation" } | { "kind": "tools" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" } | { "kind": "copy" } | { "kind": "appearance" } | { "kind": "extensions" } | { "kind": "extension", extension: string, panel: string, };
+export type TabTarget = { "kind": "chat", id: number, } | { "kind": "library" } | { "kind": "settings" } | { "kind": "trash" } | { "kind": "endpoints" } | { "kind": "connections" } | { "kind": "character", id: number, } | { "kind": "creator", name: string, } | { "kind": "tags" } | { "kind": "queue" } | { "kind": "link_library" } | { "kind": "inbox" } | { "kind": "world_info" } | { "kind": "memory" } | { "kind": "summaries" } | { "kind": "generation" } | { "kind": "tools" } | { "kind": "prompt_format" } | { "kind": "personas" } | { "kind": "regex" } | { "kind": "presets" } | { "kind": "search" } | { "kind": "cleanup" } | { "kind": "admin" } | { "kind": "devices" } | { "kind": "copy" } | { "kind": "appearance" } | { "kind": "extensions" } | { "kind": "settings_page", page: string, } | { "kind": "extension", extension: string, panel: string, };
 
 export type Pane = "main" | "side";
 

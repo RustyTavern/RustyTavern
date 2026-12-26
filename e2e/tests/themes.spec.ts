@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch, startServer } from '../lib/server.ts';
+import { openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -30,8 +31,7 @@ const background = (page: Page) => page.locator('body').evaluate((el) => getComp
 const isBackground = (page: Page, color: string) => expect.poll(() => background(page)).toBe(color);
 
 async function openAppearance(page: Page) {
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'Theme and fonts…' }).click();
+  await openSettings(page, 'Appearance');
   await expect(page.getByRole('heading', { name: 'Appearance', level: 1 })).toBeVisible();
 }
 
@@ -73,7 +73,7 @@ test('a SillyTavern theme imports, says what it ignored, and can be deleted and 
   await page.getByRole('button', { name: 'Delete the theme Harbor Paper' }).click();
   await isBackground(page, DARK);
   await expect(page.getByRole('radio', { name: 'Harbor Paper' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await isBackground(page, HARBOR);
 
   await page.getByLabel('Import SillyTavern theme').setInputFiles({ name: 'preset.json', mimeType: 'application/json', buffer: Buffer.from('{"temp": 1}') });

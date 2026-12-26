@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use rt_ext::catalog::{self as cat, Entry, Package};
-use rt_ext::manifest::MAX_CODE_BYTES;
+use rt_ext::catalog::{self as cat, Entry, Files, Package, Pinned};
+use rt_ext::manifest::{MAX_CODE_BYTES, MAX_SERVER_BYTES};
 use rt_store::extension_sources::{self as sources, Checked, Origin, Watched};
 use rt_store::extensions::{self as ext, FULL_ACCESS};
 use rt_store::{Durability, StoreError, sync};
@@ -153,6 +153,28 @@ async fn fetch(
     Ok(net::get_file(&client, max).await)
 }
 
+/// [`fetch`] for a file of an extension.
+async fn fetch_part(state: &AppState, vouch: Vouch, url: &Url, max: usize) -> ApiResult<Vec<u8>> {
+    fetch(state, vouch, url, max)
+        .await?
+        .map_err(|e| download_failed(url, &e))
+}
+
+/// Downloads the files of a catalog entry. The operator's word covers each
+/// file only when that file is on the catalog's own site.
+async fn fetch_files(state: &AppState, package: &Package) -> ApiResult<Files> {
+    let mut files = Files::default();
+    if let Some(Pinned { url, .. }) = &package.module {
+        let vouch = state.catalog.vouch(url);
+        files.module = Some(fetch_part(state, vouch, url, MAX_CODE_BYTES).await?);
+    }
+    if let Some(Pinned { url, .. }) = &package.server {
+        let vouch = state.catalog.vouch(url);
+        files.server = Some(fetch_part(state, vouch, url, MAX_SERVER_BYTES).await?);
+    }
+    Ok(files)
+}
+
 /// What a request or a check is about.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -163,31 +185,29 @@ pub enum Wanted {
     Url(String),
 }
 
-/// A package with where it came from. For an address the module is already
-/// here, because its hash is not known without it.
+/// A package with where it came from. For an address the files are already
+/// here, because their hashes are not known without them.
 struct Found {
     package: Package,
     origin: Origin,
-    vouch: Vouch,
     page: Option<Url>,
-    code: Option<Vec<u8>>,
+    files: Option<Files>,
 }
 
-/// The extension with this id that comes with RustyTavern, and its module.
-fn included_one(id: &str) -> Option<&'static (Package, Vec<u8>)> {
+/// The extension with this id that comes with RustyTavern, and its files.
+fn included_one(id: &str) -> Option<&'static (Package, Files)> {
     cat::included().iter().find(|(p, _)| p.about.id == id)
 }
 
 async fn find(state: &AppState, user_id: Option<i64>, from: &Wanted) -> ApiResult<Found> {
     match from {
         Wanted::Catalog(id) => {
-            if let Some((package, code)) = included_one(id) {
+            if let Some((package, files)) = included_one(id) {
                 return Ok(Found {
                     package: package.clone(),
                     origin: Origin::Catalog,
-                    vouch: Vouch::Nobody,
                     page: None,
-                    code: Some(code.clone()),
+                    files: Some(files.clone()),
                 });
             }
             let entries = state.catalog.entries(state, false).await?;
@@ -199,9 +219,8 @@ async fn find(state: &AppState, user_id: Option<i64>, from: &Wanted) -> ApiResul
                 Ok(p) => Ok(Found {
                     package: p.clone(),
                     origin: Origin::Catalog,
-                    vouch: state.catalog.vouch(&p.module),
                     page: entry.page.clone(),
-                    code: None,
+                    files: None,
                 }),
                 Err(why) => Err(ApiError::bad_request(format!("{}: {why}", entry.name))),
             }
@@ -209,27 +228,41 @@ async fn find(state: &AppState, user_id: Option<i64>, from: &Wanted) -> ApiResul
         Wanted::Url(raw) => {
             let url = cat::manifest_url(raw)?;
             let vouch = user_id.map_or(Vouch::Nobody, Vouch::User);
-            let bytes = fetch(state, vouch, &url, cat::MAX_MANIFEST_BYTES)
-                .await?
-                .map_err(|e| download_failed(&url, &e))?;
+            let bytes = fetch_part(state, vouch, &url, cat::MAX_MANIFEST_BYTES).await?;
             let manifest: Value = serde_json::from_slice(&bytes).map_err(|e| {
                 ApiError::bad_request(format!("{url} is not a manifest.json ({e})."))
             })?;
-            let about = cat::about_download(manifest)?;
-            let module = cat::module_url(&url, &about)?;
-            let code = fetch(state, vouch, &module, MAX_CODE_BYTES)
-                .await?
-                .map_err(|e| download_failed(&module, &e))?;
+            let about = rt_ext::manifest::about(manifest)?;
+            // Both addresses are checked before anything more is downloaded.
+            let module = match about.main.as_str() {
+                "" => None,
+                main => Some(cat::file_url(&url, "main", main)?),
+            };
+            let server = match &about.server {
+                None => None,
+                Some(s) => Some(cat::file_url(&url, "server.file", &s.file)?),
+            };
+            let mut files = Files::default();
+            let mut package = Package {
+                about,
+                module: None,
+                server: None,
+            };
+            if let Some(at) = module {
+                let bytes = fetch_part(state, vouch, &at, MAX_CODE_BYTES).await?;
+                package.module = Some(Pinned::new(at, &bytes));
+                files.module = Some(bytes);
+            }
+            if let Some(at) = server {
+                let bytes = fetch_part(state, vouch, &at, MAX_SERVER_BYTES).await?;
+                package.server = Some(Pinned::new(at, &bytes));
+                files.server = Some(bytes);
+            }
             Ok(Found {
-                package: Package {
-                    about,
-                    module,
-                    sha256: cat::sha256(&code),
-                },
+                package,
                 origin: Origin::Url(url.to_string()),
-                vouch,
                 page: None,
-                code: Some(code),
+                files: Some(files),
             })
         }
     }
@@ -247,10 +280,18 @@ pub struct Offer {
     pub needs: Vec<String>,
     /// Goes back with the install request.
     pub pin: String,
-    /// The site its module comes from; empty for one that comes with
-    /// RustyTavern.
+    /// The site its files come from, or both when there are two; empty for
+    /// one that comes with RustyTavern.
     pub site: String,
     pub page: Option<String>,
+}
+
+/// The sites that a package's files come from.
+fn sites(p: &Package) -> String {
+    let files = [&p.module, &p.server].into_iter().flatten();
+    let mut sites: Vec<String> = files.map(|f| site(&f.url)).collect();
+    sites.dedup();
+    sites.join(", ")
 }
 
 fn offer(p: &Package, page: Option<&Url>) -> Offer {
@@ -264,7 +305,7 @@ fn offer(p: &Package, page: Option<&Url>) -> Offer {
         full_access: a.needs.iter().any(|n| n == FULL_ACCESS),
         needs: a.needs.clone(),
         pin: p.pin(),
-        site: site(&p.module),
+        site: sites(p),
         page: page.map(Url::to_string),
     }
 }
@@ -392,21 +433,19 @@ pub async fn install(
     if package.pin() != b.pin {
         return Err(not_as_shown(package));
     }
-    let code = match found.code {
-        Some(code) => code,
-        None => fetch(&state, found.vouch, &package.module, MAX_CODE_BYTES)
-            .await?
-            .map_err(|e| download_failed(&package.module, &e))?,
+    let files = match found.files {
+        Some(files) => files,
+        None => fetch_files(&state, &package).await?,
     };
-    if !package.is_module(&code) {
-        // The entry and its module may both have moved on since the index
+    if let Some(wrong) = package.wrong(&files) {
+        // The entry and its files may all have moved on since the index
         // was fetched. Then this is a newer version, not a wrong file.
         state.catalog.entries(&state, true).await?;
         let now = find(&state, Some(uid), &b.from).await?.package;
         if now.pin() != b.pin {
             return Err(not_as_shown(now));
         }
-        let (name, site) = (&package.about.name, site(&package.module));
+        let (name, site) = (&package.about.name, site(&wrong.url));
         tracing::warn!(extension = %package.about.id, %site, "a download did not match its pinned hash");
         return Err(ApiError::new(
             StatusCode::BAD_GATEWAY,
@@ -419,8 +458,11 @@ pub async fn install(
         .with_details(json!({ "name": name, "site": site, "reason": "wrong hash" }))
         .with_variant("hash"));
     }
-    let sha256 = package.sha256.clone();
-    let new = package.open(code)?;
+    let sha256 = package.sha256();
+    let new = package.open(files)?;
+    if let Some(wasm) = &new.server {
+        crate::ext_server::check(&state, wasm.clone()).await?;
+    }
     let target = format!("extension/{}/install", new.id);
     let origin = found.origin;
     change(&state, uid, &headers, b.op_id, target, move |tx| {

@@ -8,7 +8,7 @@ use rt_prompt::Input;
 use rt_store::rusqlite::Connection;
 use serde_json::Value;
 
-use super::{JobContext, PromptContext, setting};
+use super::{JobContext, PromptContext, keep_newest, setting};
 
 /// The summary and the messages it covers.
 pub(super) type Loaded = Option<(rt_store::memory::Summary, HashSet<i64>)>;
@@ -19,8 +19,9 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
 
 /// Adds the summary and takes the messages it covers out of the history.
 /// Runs last of the parts, since it changes what the others added.
-/// `shown` holds the ids of the messages in the history.
-pub(super) fn add(loaded: Loaded, shown: &[i64], cx: &PromptContext, input: &mut Input) {
+/// `shown` holds the ids of the messages in the history and stays in step
+/// with it.
+pub(super) fn add(loaded: Loaded, shown: &mut Vec<i64>, cx: &PromptContext, input: &mut Input) {
     let Some((s, covered)) = loaded else {
         return;
     };
@@ -35,6 +36,7 @@ pub(super) fn add(loaded: Loaded, shown: &[i64], cx: &PromptContext, input: &mut
         text: s.content,
     };
     rt_prompt::summary::apply(input, &summary, &summary_settings(&cx.g.request));
+    shown.drain(..shown.len().saturating_sub(input.history.len()));
 }
 
 /// The chat's summary settings from a request's snapshot, defaults for
@@ -46,6 +48,7 @@ fn summary_settings(req: &Value) -> rt_prompt::summary::Settings {
         hide_covered: setting(req, "summary_hide")
             .and_then(Value::as_bool)
             .unwrap_or(d.hide_covered),
+        keep_newest: keep_newest(req),
         position: setting(req, "summary_position")
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or(d.position),

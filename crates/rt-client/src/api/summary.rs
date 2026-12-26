@@ -44,6 +44,10 @@ pub struct StoredSummary {
 pub struct SummaryState {
     /// Null when the chat never had a summary (save with `base_rev` 0).
     pub summary: Option<StoredSummary>,
+    /// Summary is switched off in the prompt order, so none is sent.
+    pub switched_off: bool,
+    /// Automatic updates go on while it is switched off.
+    pub auto_when_off: bool,
 }
 
 /// One row of `GET /api/chats/{id}/summary/versions`, newest first.
@@ -103,7 +107,8 @@ pub struct GenerateSummary {
     /// The summary revision this tab saw, 0 when there is none; stale is a
     /// 409.
     pub base_rev: i64,
-    /// The last message to cover; the newest message by default.
+    /// The last message to cover; by default the newest one that the
+    /// `summary_keep_recent` setting does not leave out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub to_message_id: Option<i64>,

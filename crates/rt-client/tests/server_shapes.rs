@@ -56,6 +56,7 @@ fn lore_use_parses() {
             book: "Atlas".into(),
             book_id: Some(4),
             character_id: None,
+            memory_id: None,
             entry: "Harbor".into(),
             entry_id: "0".into(),
             why: LoreWhy::Recursion,
@@ -578,6 +579,105 @@ fn summary_parses() {
 }
 
 #[test]
+fn memory_books_parse() {
+    use rt_store::memory::books::{FullBook, MemoryBook};
+    use rt_store::memory::entries::{
+        MadeFrom, Memory, MemoryKind, MemoryVersion, MessageRef, Mode, Place, Voice,
+    };
+    use rt_store::memory::{Range, Source};
+    let range = Range { first: 3, last: 9 };
+    let made = MadeFrom {
+        id: 4,
+        rev: 2,
+        turned_off: true,
+    };
+    let full = FullBook {
+        book: MemoryBook {
+            id: 1,
+            name: "Scenes".into(),
+            priority: 2,
+            scope: rt_core::settings::Scope::Chat(5),
+            memories: 1,
+            rev: 3,
+            created_at: 10,
+            updated_at: 11,
+        },
+        memories: vec![Memory {
+            id: 7,
+            book_id: 1,
+            kind: MemoryKind::Topic,
+            title: "Gate".into(),
+            content: "They met.".into(),
+            keywords: vec!["gate".into()],
+            mode: Mode::Keyword,
+            enabled: true,
+            order: 100,
+            tier: 2,
+            place: Place::Depth,
+            depth: 4,
+            role: Voice::Assistant,
+            chat_id: Some(5),
+            ranges: vec![range],
+            made_from: vec![made],
+            tells_of: Vec::new(),
+            character_id: Some(8),
+            learned_from: Some(MessageRef {
+                chat_id: 5,
+                message_id: 9,
+            }),
+            ended: vec![MessageRef {
+                chat_id: 5,
+                message_id: 12,
+            }],
+            source: Source::Generated,
+            connection_id: Some(6),
+            prompt: Some("Sum up.".into()),
+            stale: true,
+            rev: 2,
+            created_at: 10,
+            updated_at: 11,
+        }],
+    };
+    let c: api::FullMemoryBook = round_trip(&full);
+    assert_eq!(c.book.scope, "chat:5");
+    assert_eq!(c.memories[0].place, api::MemoryPlace::Depth);
+    assert_eq!(c.memories[0].character_id, Some(8));
+    assert_eq!(c.memories[0].learned_from.unwrap().message_id, 9);
+    let c: api::MemoryVersion = round_trip(&MemoryVersion {
+        rev: 1,
+        title: String::new(),
+        content: "They met.".into(),
+        keywords: vec![],
+        chat_id: None,
+        ranges: vec![],
+        made_from: vec![],
+        tells_of: Vec::new(),
+        source: Source::Manual,
+        connection_id: None,
+        prompt: None,
+        created_at: 10,
+    });
+    assert_eq!(c.source, api::SummarySource::Manual);
+    for kind in [
+        MemoryKind::Memory,
+        MemoryKind::Topic,
+        MemoryKind::Fact,
+        MemoryKind::Relationship,
+    ] {
+        let _: api::MemoryKind = round_trip(&kind);
+    }
+    for mode in [Mode::Always, Mode::Keyword] {
+        let _: api::MemoryMode = round_trip(&mode);
+    }
+    for place in [Place::BeforeCard, Place::AfterCard, Place::Depth] {
+        let _: api::MemoryPlace = round_trip(&place);
+    }
+    for role in [Voice::System, Voice::User, Voice::Assistant] {
+        let _: api::MemoryRole = round_trip(&role);
+    }
+}
+
+#[test]
 fn extension_storage_parses() {
     use rt_ext::storage::{DocChange, DocView, FullDoc, Hit, Page, Query, Revs, Usage};
     let doc = DocView {
@@ -681,4 +781,38 @@ fn extensions_parse() {
     assert_eq!((client.rev, client.user_rev), (3, 4));
     let problem = client.problem.unwrap();
     assert_eq!(problem.kind, api::ExtensionProblemKind::BadAnswer);
+}
+
+#[test]
+fn trackers_parse() {
+    use rt_store::trackers::{ChatTracker, State, Tracker};
+    let fields = rt_core::tracker::templates()[2].fields.clone();
+    let server = ChatTracker {
+        tracker: Tracker {
+            id: 1,
+            name: "Stats".into(),
+            fields,
+            rev: 2,
+            created_at: 3,
+            updated_at: 4,
+        },
+        on: true,
+        rev: 1,
+        state: Some(State {
+            id: 5,
+            message_id: 6,
+            swipe_index: 0,
+            values: [("1".to_string(), serde_json::json!({ "Mira": { "2": 80 } }))]
+                .into_iter()
+                .collect(),
+            edited: false,
+            rev: 1,
+            updated_at: 7,
+        }),
+    };
+    let client: api::ChatTracker = round_trip(&server);
+    let field = &client.tracker.fields[0];
+    assert_eq!(field.kind, api::TrackerFieldKind::Characters);
+    assert_eq!(field.fields[0].max, Some(100.0));
+    assert_eq!(client.state.unwrap().values["1"]["Mira"]["2"], 80);
 }

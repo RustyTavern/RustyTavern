@@ -8,15 +8,18 @@ pub mod books;
 pub mod connection;
 mod error;
 pub mod images;
+pub mod layers;
 pub mod prompt;
 pub mod queue;
 pub mod request;
 mod run;
+pub mod scene;
 pub mod scripts;
 pub mod sent;
 pub mod summary;
 pub mod text;
 pub mod tools;
+pub mod trackers;
 
 use std::sync::Arc;
 

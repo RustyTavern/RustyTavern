@@ -239,8 +239,8 @@ pub async fn claim(
             StatusCode::GONE,
             error,
             &format!(
-                "{what} On a device that is signed in, open Settings, Paired devices and make \
-                 a new code, then scan it again."
+                "{what} On a device that is signed in, open Settings, Account and devices \
+                 and make a new code, then scan it again."
             ),
         )
     };

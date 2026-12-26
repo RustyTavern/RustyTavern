@@ -7,11 +7,13 @@ use rt_core::settings::Scope;
 use rt_store::settings;
 use serde_json::{Map, Value, json};
 
+use crate::layers::{closest, layers};
 use crate::prompt::rand_percent;
 
 /// Settings that shape a reply, copied into the job when it is queued.
 const GEN_KEYS: &[&str] = &[
     "system_prompt",
+    rt_core::prompt_parts::KEY,
     "instruct_format",
     "instruct_templates",
     "utc_offset_minutes",
@@ -28,6 +30,10 @@ const GEN_KEYS: &[&str] = &[
     "summary_position",
     "summary_depth",
     "summary_template",
+    "memory_hide",
+    "history_keep_newest",
+    "tracker_in_prompt",
+    "tracker_depth",
     "finish_sentences",
     "finish_sentences_tokens",
     "tool_rounds",
@@ -37,34 +43,6 @@ const GEN_KEYS: &[&str] = &[
 /// its own key so two tabs editing different samplers never conflict
 /// (rule 12).
 pub const SAMPLER_PREFIX: &str = "sampler.";
-
-/// Samplers resolved field by field: in each scope from widest to
-/// narrowest, a whole `samplers` object (older and imported settings) and
-/// then the `sampler.*` keys override single values.
-fn merged_samplers(
-    c: &rt_store::rusqlite::Connection,
-    uid: i64,
-    scopes: &[Scope],
-) -> rt_store::Result<Map<String, Value>> {
-    let mut out = Map::new();
-    let mut ordered = scopes.to_vec();
-    ordered.sort_by_key(|s| s.rank());
-    for s in ordered {
-        let layer = settings::scope(c, uid, s)?;
-        if let Some(Value::Object(m)) = layer.get("samplers").map(|e| &e.value) {
-            for (k, v) in m {
-                out.insert(k.clone(), v.clone());
-            }
-        }
-        for (k, e) in &layer {
-            if let Some(name) = k.strip_prefix(SAMPLER_PREFIX) {
-                out.insert(name.to_string(), e.value.clone());
-            }
-        }
-    }
-    out.retain(|_, v| !v.is_null());
-    Ok(out)
-}
 
 /// The tab scope: overrides a tab sends with its request, applied over
 /// every stored scope and kept in the job like the rest, but never saved
@@ -146,7 +124,7 @@ pub fn snapshot(
     speaker: Option<i64>,
     overrides: &Map<String, Value>,
 ) -> rt_store::Result<(i64, Value)> {
-    let mut scopes = match chat_id {
+    let scopes = match chat_id {
         Some(id) => {
             rt_store::conversation::chat_rev(c, uid, id)?;
             crate::connection::chat_scopes(c, uid, id, speaker)?
@@ -155,24 +133,40 @@ pub fn snapshot(
     };
     let choice = crate::connection::require(c, uid, &scopes, connection_id)?;
     let connection_id = choice.id;
-    scopes.insert(1, Scope::Connection(connection_id));
-    // The active preset (SYS-17) sits between the connection and the
-    // character, so a chat can still override one value.
+    let (scopes, preset) = crate::connection::with_preset(c, uid, scopes, Some(connection_id))?;
     let mut preset_tools = Vec::new();
-    if let Some((p, _)) = crate::connection::preset(c, uid, &scopes)? {
-        scopes.insert(2, Scope::Preset(p.id));
+    let mut preset_prompts = None;
+    let mut preset_values = Map::new();
+    if let Some(p) = preset {
         preset_tools = rt_core::preset_tools::active(&p.data);
+        preset_prompts = p.prompts();
+        preset_values = p.values;
     }
-    let resolved = settings::resolve(c, uid, &scopes)?;
+    let layers = layers(c, uid, &scopes, &preset_values)?;
     let mut snapshot: Map<String, Value> = GEN_KEYS
         .iter()
-        .filter_map(|k| {
-            resolved
-                .get(*k)
-                .map(|r| ((*k).to_string(), r.value.clone()))
-        })
+        .filter_map(|k| closest(&layers, k).map(|(_, v)| ((*k).to_string(), v.clone())))
         .collect();
-    let mut samplers = merged_samplers(c, uid, &scopes)?;
+    if let Some(p) = &mut preset_prompts {
+        // A system prompt set closer to the chat than the preset wins over
+        // the preset's, like any other setting.
+        let set = closest(&layers, "system_prompt")
+            .filter(|(l, _)| l.from.rank() > Scope::Preset(0).rank());
+        p.system_prompt = match overrides.get("system_prompt") {
+            Some(v) => v.as_str(),
+            None => set.and_then(|(_, v)| v.as_str()),
+        }
+        .map(str::to_string);
+    }
+    let mut samplers = Map::new();
+    for l in &layers {
+        for (k, v) in &l.values {
+            if let Some(name) = k.strip_prefix(SAMPLER_PREFIX) {
+                samplers.insert(name.to_string(), v.clone());
+            }
+        }
+    }
+    samplers.retain(|_, v| !v.is_null());
     apply_overrides(&mut snapshot, &mut samplers, overrides)?;
     if samplers.is_empty() {
         snapshot.remove("samplers");
@@ -185,6 +179,9 @@ pub fn snapshot(
     });
     if !preset_tools.is_empty() {
         request[crate::prompt::PRESET_TOOLS] = json!(preset_tools);
+    }
+    if let Some(p) = preset_prompts {
+        request[crate::prompt::PRESET_PROMPTS] = json!(p);
     }
     Ok((connection_id, request))
 }

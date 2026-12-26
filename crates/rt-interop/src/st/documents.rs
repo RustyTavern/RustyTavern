@@ -10,7 +10,7 @@ use rt_store::rusqlite;
 use rt_store::{Durability, Store};
 use serde_json::{Map, Value};
 
-use super::{Counts, ImportError, Report, SOURCE, Skipped, StFolder};
+use super::{Counts, ImportError, Report, SOURCE, Skipped, StFolder, memory_books};
 
 /// SillyTavern preset folders and the preset kind they hold.
 pub const PRESET_DIRS: &[(&str, &str)] = &[
@@ -351,6 +351,7 @@ pub async fn import_documents(
         let name = stem(&path);
         let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
         let data = text.clone();
+        let (rel_new, rel_known) = (rel.clone(), rel.clone());
         let outcome = upsert(
             store,
             user_id,
@@ -360,8 +361,14 @@ pub async fn import_documents(
                 table: DocTable::Lorebooks,
                 content_hash: hash,
             },
-            move |tx| documents::create_lorebook(tx, user_id, &name, &text),
-            move |tx, id| documents::update_lorebook(tx, id, &data),
+            move |tx| {
+                let text = memory_books::without_known(tx, user_id, &rel_new, &text)?;
+                documents::create_lorebook(tx, user_id, &name, &text)
+            },
+            move |tx, id| {
+                let data = memory_books::without_known(tx, user_id, &rel_known, &data)?;
+                documents::update_lorebook(tx, id, &data)
+            },
         )
         .await?;
         count(&mut report.lorebooks, &mut report.notes, &rel, outcome);

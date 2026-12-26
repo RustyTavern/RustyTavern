@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The fields on Settings > Generation, in one place so the page, the help
-// catalog test and the e2e test agree on what exists.
+// The fields on Settings, Reply settings, in one place so the page, the find
+// box and the tests agree on what exists. Pure apart from the texts.
+
+import type { Entry } from '../api/types';
+import type { PlainKey } from '../i18n/index.svelte';
 
 /** Built-in values used when a field is empty. They mirror the server:
  *  `DEFAULT_MAX_TOKENS` and the `lore_scan_depth` fallback in
@@ -37,14 +40,122 @@ export const SAMPLERS = [
   { key: 'seed', label: 'settings.generation.sampler.seed', help: 'settings.generation.help.seed', step: 1 },
 ] as const;
 
-/** Every help key on the page, for the catalog test. */
-export const HELP_KEYS = [
-  'settings.generation.help.replyLength',
-  'settings.generation.help.contextSize',
-  ...SAMPLERS.map((s) => s.help),
-  'settings.generation.help.scanDepth',
-  'settings.generation.help.budget',
-  'settings.generation.help.systemPrompt',
-  'settings.generation.help.finishSentences',
-  'settings.generation.help.finishBudget',
-] as const;
+const SAMPLER = 'sampler.';
+
+export interface Field {
+  /** The key it is saved as. */
+  key: string;
+  name: PlainKey;
+  help: PlainKey;
+  /** A line shown on the page itself, for the common ones. */
+  short?: PlainKey;
+  control: 'number' | 'switch' | 'text';
+  unit?: 'tokens' | 'messages';
+  min?: number;
+  max?: number;
+  step?: number;
+  /** What is used when nothing sets it: a number, or a text that says it. */
+  builtIn?: number | PlainKey;
+}
+
+const sampler = (key: (typeof SAMPLERS)[number]['key'], short?: PlainKey): Field => {
+  const s = SAMPLERS.find((x) => x.key === key)!;
+  return { key: SAMPLER + key, name: s.label, help: s.help, short, control: 'number', step: s.step, builtIn: 'settings.generation.serverDefault' };
+};
+
+/** The samplers most people change. The others are in a fold. */
+const COMMON = ['temperature', 'min_p', 'top_p', 'rep_pen'] as const;
+
+export interface FieldSection {
+  id: 'length' | 'style' | 'samplers' | 'limits';
+  title: PlainKey;
+  fold?: true;
+  fields: Field[];
+}
+
+export const SECTIONS: FieldSection[] = [
+  {
+    id: 'length',
+    title: 'settings.generation.section.length',
+    fields: [
+      { key: 'max_tokens', name: 'settings.generation.replyLength', help: 'settings.generation.help.replyLength', short: 'settings.generation.short.replyLength', control: 'number', unit: 'tokens', min: 1, max: 16_384, step: 1, builtIn: BUILT_IN.maxTokens },
+      { key: 'context_length', name: 'settings.generation.contextSize', help: 'settings.generation.help.contextSize', short: 'settings.generation.short.contextSize', control: 'number', unit: 'tokens', min: 256, max: 1_048_576, step: 1, builtIn: 'settings.generation.serverDefault' },
+      { key: 'finish_sentences', name: 'settings.generation.finishSentences', help: 'settings.generation.help.finishSentences', short: 'settings.generation.short.finishSentences', control: 'switch' },
+    ],
+  },
+  {
+    id: 'style',
+    title: 'settings.generation.section.style',
+    fields: [
+      sampler('temperature', 'settings.generation.short.temperature'),
+      sampler('min_p', 'settings.generation.short.minP'),
+      sampler('top_p', 'settings.generation.short.topP'),
+      sampler('rep_pen', 'settings.generation.short.repPen'),
+    ],
+  },
+  {
+    id: 'samplers',
+    title: 'settings.generation.section.samplers',
+    fold: true,
+    fields: SAMPLERS.filter((s) => !(COMMON as readonly string[]).includes(s.key)).map((s) => sampler(s.key)),
+  },
+  {
+    id: 'limits',
+    title: 'settings.generation.section.limits',
+    fold: true,
+    fields: [
+      { key: 'lore_scan_depth', name: 'settings.generation.scanDepth', help: 'settings.generation.help.scanDepth', control: 'number', unit: 'messages', min: 0, max: 1000, step: 1, builtIn: BUILT_IN.scanDepth },
+      { key: 'lore_budget', name: 'settings.generation.budget', help: 'settings.generation.help.budget', control: 'number', unit: 'tokens', min: 0, step: 1, builtIn: 'settings.generation.quarterContext' },
+      { key: 'finish_sentences_tokens', name: 'settings.generation.finishBudget', help: 'settings.generation.help.finishBudget', control: 'number', unit: 'tokens', ...FINISH_BUDGET, step: 1, builtIn: BUILT_IN.finishBudget },
+    ],
+  },
+];
+
+export const FIELDS: Field[] = SECTIONS.flatMap((s) => s.fields);
+
+/** On the Prompt page. */
+export const SYSTEM_PROMPT: Field = {
+  key: 'system_prompt',
+  name: 'settings.generation.systemPromptTitle',
+  help: 'settings.generation.help.systemPrompt',
+  control: 'text',
+  builtIn: 'settings.generation.systemPromptPlaceholder',
+};
+
+type Entries = Record<string, Entry>;
+
+/** Older settings keep all samplers in one `samplers` object. New saves use
+ *  one key each, so two tabs never collide. */
+function together(entries: Entries): Record<string, unknown> {
+  const v = entries['samplers']?.value;
+  return v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
+}
+
+/** What a place itself sets, or null. */
+export function valueSet(entries: Entries, key: string): unknown {
+  const own = entries[key]?.value;
+  if (own !== undefined && own !== null) return own;
+  return (key.startsWith(SAMPLER) ? together(entries)[key.slice(SAMPLER.length)] : null) ?? null;
+}
+
+/** What all chats have instead of the built-in value, or null. */
+export function changedValue(entries: Entries, f: Field): unknown {
+  const v = valueSet(entries, f.key);
+  const builtIn = f.control === 'switch' ? false : f.builtIn;
+  return typeof builtIn !== 'string' && v === builtIn ? null : v;
+}
+
+/** The changes that leave a place without a value of its own. */
+export function unsetting(entries: Entries, key: string): Record<string, unknown> {
+  const { [key.slice(SAMPLER.length)]: old, ...rest } = together(entries);
+  if (!key.startsWith(SAMPLER) || old === undefined) return { [key]: null };
+  return { [key]: null, samplers: Object.keys(rest).length ? rest : null };
+}
+
+/** The number a box with `typed` in it stands for; null when it is empty. */
+export function typedNumber(f: Field, typed: string): number | null {
+  const n = Number(typed);
+  if (!typed.trim() || !Number.isFinite(n)) return null;
+  const whole = f.step === 1 ? Math.trunc(n) : n;
+  return Math.min(f.max ?? Infinity, Math.max(f.min ?? -Infinity, whole));
+}

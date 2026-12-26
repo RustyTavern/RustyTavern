@@ -11,6 +11,7 @@ import { Api } from '../lib/api.ts';
 import { enable, extension, find, install } from '../lib/extensions.ts';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch, cli, startServer } from '../lib/server.ts';
+import { indexRow, openSettings as openSettingsPage } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -105,8 +106,7 @@ function hostile(canaryUrl: string, app: string, chat: number): string {
 
 async function openSettings(page: Page) {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
-  await page.getByRole('button', { name: 'Extensions…', exact: true }).click();
+  await openSettingsPage(page, 'Extensions');
 }
 
 test('it reaches no network, no app data and nothing it was not granted', async ({ page }) => {
@@ -167,10 +167,10 @@ test('safe mode turns every extension off, and only an admin installs', async ({
     await p.getByLabel(/user|name|handle/i).first().fill(user);
     await p.getByLabel(/password/i).first().fill(user === 'rin' ? 'rin password' : 'admin password');
     await p.getByRole('button', { name: /log in|sign in/i }).click();
-    await p.getByRole('button', { name: 'Settings', exact: true }).first().click();
+    await openSettingsPage(p);
   }
   await signIn(page, 'default');
-  await page.getByRole('button', { name: 'Extensions…', exact: true }).click();
+  await indexRow(page, 'Extensions').click();
   await expect(page.getByText('Extensions are off in safe mode.').first()).toBeVisible();
   await expect(page.getByRole('article', { name: 'Plain' })).toBeVisible();
   await expect(page.locator('iframe')).toHaveCount(0);
@@ -182,7 +182,7 @@ test('safe mode turns every extension off, and only an admin installs', async ({
 
   const other = await (await browser.newContext()).newPage();
   await signIn(other, 'rin');
-  await other.getByRole('button', { name: 'Extensions…', exact: true }).click();
+  await indexRow(other, 'Extensions').click();
   await expect(other.getByText('An admin of this server installs extensions.')).toBeVisible();
   await expect(other.getByRole('button', { name: /Uninstall|Install from/ })).toHaveCount(0);
   // The admin turned it on for their own account only.

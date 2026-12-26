@@ -1,0 +1,646 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Memory books (MEM-01): revisions and versions, what a memory covers and
+//! where it applies, the out of date mark, the trash and copies of a chat.
+
+use rt_core::settings::Scope;
+use rt_store::chats::AuthorKind;
+use rt_store::conversation::{self as conv, Edit, NewTurn};
+use rt_store::library::{self, NewVersion};
+use rt_store::memory::books::{self, BookPatch};
+use rt_store::memory::entries::{self, MadeFrom, Memory, MemoryPatch, Mode, NewMemory, Place};
+use rt_store::memory::{self, NewSummary, Range, Source, books_for_prompt};
+use rt_store::rusqlite::{Connection, Transaction, params};
+use rt_store::trash::{self, Kind};
+use rt_store::users::{self, Role};
+use rt_store::{Durability, Store, StoreError};
+use serde_json::{Value, json};
+
+struct World {
+    _dir: tempfile::TempDir,
+    store: Store,
+}
+
+/// Runs `f` with the user, a second user, a character and a chat with it
+/// that has only the greeting.
+async fn with(
+    f: impl FnOnce(&Transaction<'_>, i64, i64, i64, i64) -> rt_store::Result<()> + Send + 'static,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let w = World {
+        store: Store::open(dir.path()).unwrap(),
+        _dir: dir,
+    };
+    w.store
+        .write(Durability::Full, |tx| {
+            let user = users::create(tx, "alice", None, Role::User)?.unwrap().id;
+            let other = users::create(tx, "bob", None, Role::User)?.unwrap().id;
+            let sera = character(tx, user, "Seraphina");
+            let chat = conv::create_chat(tx, user, sera, None)?.chat_id;
+            f(tx, user, other, sera, chat)
+        })
+        .await
+        .unwrap();
+}
+
+fn character(c: &Connection, user: i64, name: &str) -> i64 {
+    let card = format!(
+        r#"{{"spec":"chara_card_v2","spec_version":"2.0","data":{{"name":"{name}","first_mes":"Welcome."}}}}"#
+    );
+    let v = NewVersion {
+        spec: "v2",
+        name,
+        creator: None,
+        image_hash: None,
+        image_animated: false,
+        card_json: card.as_bytes(),
+        v2_companion: None,
+        source_ref: None,
+        reason: "test",
+    };
+    library::create_character(c, user, false, &v).unwrap().0
+}
+
+fn say_after(c: &Connection, user: i64, chat: i64, text: &str, parent: Option<i64>) -> i64 {
+    let turn = NewTurn {
+        images: &[],
+        author: AuthorKind::User,
+        author_id: None,
+        author_name: "Alice",
+        text,
+        parent_id: parent,
+        extra: None,
+    };
+    conv::append(c, user, chat, &turn).unwrap().message.id
+}
+
+fn say(c: &Connection, user: i64, chat: i64, text: &str) -> i64 {
+    say_after(c, user, chat, text, None)
+}
+
+fn covers(first: i64, last: i64) -> Vec<Range> {
+    vec![Range { first, last }]
+}
+
+fn text(content: &str, ranges: Vec<Range>) -> NewMemory {
+    NewMemory {
+        content: content.into(),
+        ranges,
+        ..NewMemory::default()
+    }
+}
+
+fn titles(c: &Connection, user: i64, chat: i64, who: Option<i64>, end: i64) -> Vec<String> {
+    books_for_prompt(c, user, chat, who, Some(end))
+        .unwrap()
+        .into_iter()
+        .map(|f| f.memory.content)
+        .collect()
+}
+
+fn invalid<T: std::fmt::Debug>(r: rt_store::Result<T>, says: &str) {
+    let err = r.unwrap_err();
+    assert!(
+        matches!(&err, StoreError::Invalid(m) if m.contains(says)),
+        "{err}"
+    );
+}
+
+fn missing<T: std::fmt::Debug>(r: rt_store::Result<T>) {
+    let err = r.unwrap_err();
+    assert!(matches!(err, StoreError::NotFound(_)), "{err}");
+}
+
+fn events(c: &Connection, kind: &str) -> i64 {
+    c.query_row(
+        "SELECT count(*) FROM events WHERE kind = ?1",
+        params![kind],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn books_have_one_place_and_a_place_has_several() {
+    with(|c, u, bob, sera, chat| {
+        let a = books::create(c, u, " Scenes ", Scope::Chat(chat), 0)?;
+        assert_eq!((a.name.as_str(), a.rev, a.memories), ("Scenes", 1, 0));
+        let b = books::create(c, u, "Facts", Scope::Chat(chat), 5)?;
+        let s = books::create(c, u, "Sera", Scope::Character(sera), 0)?;
+        let ids = |l: Vec<books::MemoryBook>| l.iter().map(|b| b.id).collect::<Vec<_>>();
+        assert_eq!(ids(books::in_scope(c, u, Scope::Chat(chat))?), [a.id, b.id]);
+        assert_eq!(ids(books::list(c, u)?), [a.id, b.id, s.id]);
+        let full = books::for_chat(c, u, chat)?;
+        assert_eq!(full.len(), 3, "the character's book too");
+
+        invalid(
+            books::create(c, u, "x", Scope::User, 0),
+            "cannot be attached",
+        );
+        invalid(books::create(c, u, "  ", Scope::Chat(chat), 0), "name");
+        for priority in [i64::MIN, i64::MAX, 1_000_001] {
+            let r = books::create(c, u, "x", Scope::Chat(chat), priority);
+            invalid(r, "priority must be between");
+        }
+        missing(books::create(c, u, "x", Scope::Chat(999), 0));
+        // Another user sees and reaches none of it.
+        missing(books::create(c, bob, "x", Scope::Chat(chat), 0));
+        missing(books::full(c, bob, a.id));
+        assert!(books::list(c, bob)?.is_empty());
+
+        let moved = BookPatch {
+            scope: Some(Scope::Character(sera)),
+            ..BookPatch::default()
+        };
+        let a = books::update(c, u, a.id, 1, &moved)?;
+        assert_eq!((a.scope, a.rev), (Scope::Character(sera), 2));
+        assert_eq!(a.name, "Scenes");
+        let err = books::update(c, u, a.id, 1, &BookPatch::default()).unwrap_err();
+        match err {
+            StoreError::Conflict { current, .. } => {
+                assert_eq!(current.unwrap()["name"], "Scenes");
+            }
+            e => panic!("{e}"),
+        }
+        assert!(events(c, "memory_book") >= 4);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_memory_keeps_every_text_and_restores_any() {
+    with(|c, u, bob, _, chat| {
+        let id = say(c, u, chat, "one");
+        let book = books::create(c, u, "Scenes", Scope::Chat(chat), 0)?.id;
+        let first = NewMemory {
+            title: "Gate".into(),
+            keywords: vec![" gate ".into(), "gate".into(), String::new()],
+            source: Source::Generated,
+            connection_id: Some(4),
+            prompt: Some("Write it.".into()),
+            ..text("They met.", covers(id, id))
+        };
+        let m = entries::create(c, u, book, &first)?;
+        assert_eq!((m.rev, m.order, m.mode), (1, 100, Mode::Always));
+        assert_eq!(m.keywords, ["gate"]);
+        assert_eq!(m.chat_id, Some(chat));
+        assert!(m.enabled);
+        assert_eq!(entries::create(c, u, book, &text("B", vec![]))?.order, 110);
+        missing(entries::create(c, bob, book, &text("B", vec![])));
+
+        // A switch alone is a revision without a version.
+        let off = MemoryPatch {
+            enabled: Some(false),
+            mode: Some(Mode::Keyword),
+            place: Some(Place::Depth),
+            order: Some(7),
+            ..MemoryPatch::default()
+        };
+        let m = entries::update(c, u, m.id, 1, &off)?;
+        assert_eq!((m.rev, m.enabled, m.source), (2, false, Source::Generated));
+        assert_eq!(entries::versions(c, u, m.id)?.len(), 1);
+
+        let edit = MemoryPatch {
+            content: Some("They met twice.".into()),
+            keywords: Some(vec![]),
+            ranges: Some(vec![]),
+            ..MemoryPatch::default()
+        };
+        let m = entries::update(c, u, m.id, 2, &edit)?;
+        assert_eq!(
+            (m.rev, m.source, m.connection_id),
+            (3, Source::Manual, None)
+        );
+        assert_eq!((m.prompt, m.chat_id), (None, None));
+        let revs = |v: Vec<entries::MemoryVersion>| v.iter().map(|v| v.rev).collect::<Vec<_>>();
+        assert_eq!(revs(entries::versions(c, u, m.id)?), [3, 1]);
+
+        // Stale: refused, with what is there now.
+        match entries::update(c, u, m.id, 2, &edit).unwrap_err() {
+            StoreError::Conflict { current, .. } => {
+                assert_eq!(current.unwrap()["content"], "They met twice.");
+            }
+            e => panic!("{e}"),
+        }
+        assert!(matches!(
+            entries::restore(c, u, m.id, 1, 2).unwrap_err(),
+            StoreError::Conflict { .. }
+        ));
+        missing(entries::restore(c, u, m.id, 2, 3));
+
+        let m = entries::restore(c, u, m.id, 1, 3)?;
+        assert_eq!((m.rev, m.content.as_str()), (4, "They met."));
+        assert_eq!((m.title.as_str(), m.keywords.len()), ("Gate", 1));
+        assert_eq!((m.ranges, m.chat_id), (covers(id, id), Some(chat)));
+        assert_eq!((m.source, m.connection_id), (Source::Generated, Some(4)));
+        // The switches are not part of the text.
+        assert_eq!((m.enabled, m.mode, m.order), (false, Mode::Keyword, 7));
+        assert_eq!(revs(entries::versions(c, u, m.id)?), [4, 3, 1]);
+
+        invalid(entries::create(c, u, book, &text(" \n", vec![])), "empty");
+        let big = "x".repeat(entries::MAX_CONTENT_BYTES + 1);
+        invalid(entries::create(c, u, book, &text(&big, vec![])), "at most");
+        let deep = MemoryPatch {
+            depth: Some(-1),
+            ..MemoryPatch::default()
+        };
+        invalid(entries::update(c, u, m.id, 4, &deep), "depth");
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn what_it_covers_is_on_one_branch_of_one_chat() {
+    with(|c, u, bob, sera, chat| {
+        let ids: Vec<i64> = (0..5).map(|_| say(c, u, chat, "line")).collect();
+        let side = say_after(c, u, chat, "side", Some(ids[1]));
+        let elsewhere = conv::create_chat(c, u, sera, None)?.chat_id;
+        let far = say(c, u, elsewhere, "far");
+        let theirs = character(c, bob, "Bo");
+        let theirs = conv::create_chat(c, bob, theirs, None)?.chat_id;
+        let theirs = say(c, bob, theirs, "secret");
+        let book = books::create(c, u, "Scenes", Scope::Chat(chat), 0)?.id;
+
+        let two = vec![
+            Range {
+                first: ids[0],
+                last: ids[1],
+            },
+            Range {
+                first: ids[3],
+                last: ids[4],
+            },
+        ];
+        let m = entries::create(c, u, book, &text("Both.", two.clone()))?;
+        assert_eq!(m.ranges, two);
+        let used = books_for_prompt(c, u, chat, None, Some(ids[4]))?;
+        let mut covered = used[0].covered.clone();
+        covered.sort_unstable();
+        assert_eq!(covered, [ids[0], ids[1], ids[3], ids[4]]);
+
+        for bad in [
+            covers(ids[1], ids[0]),
+            covers(ids[3], side),
+            covers(far, ids[4]),
+            covers(ids[0], far),
+            vec![two[1], two[0]],
+            vec![covers(ids[0], ids[2])[0], covers(ids[2], ids[3])[0]],
+        ] {
+            let r = entries::create(c, u, book, &text("x", bad.clone()));
+            assert!(matches!(r, Err(StoreError::Invalid(_))), "{bad:?}: {r:?}");
+        }
+        missing(entries::create(
+            c,
+            u,
+            book,
+            &text("x", covers(theirs, theirs)),
+        ));
+        missing(entries::create(c, u, book, &text("x", covers(9999, 9999))));
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn where_a_memory_applies() {
+    with(|c, u, _, sera, chat| {
+        let a = say(c, u, chat, "a");
+        let b = say(c, u, chat, "b");
+        let side = say_after(c, u, chat, "side", Some(a));
+        let own = books::create(c, u, "Own", Scope::Chat(chat), 0)?.id;
+        let hers = books::create(c, u, "Hers", Scope::Character(sera), 0)?.id;
+        entries::create(c, u, own, &text("plain", vec![]))?;
+        entries::create(c, u, own, &text("up to b", covers(a, b)))?;
+        entries::create(c, u, hers, &text("hers, b", covers(b, b)))?;
+        let off = entries::create(c, u, own, &text("off", vec![]))?;
+        let patch = MemoryPatch {
+            enabled: Some(false),
+            ..MemoryPatch::default()
+        };
+        entries::update(c, u, off.id, 1, &patch)?;
+
+        assert_eq!(
+            titles(c, u, chat, Some(sera), b),
+            ["plain", "up to b", "hers, b"]
+        );
+        // The other branch did not get to b.
+        assert_eq!(titles(c, u, chat, Some(sera), side), ["plain"]);
+        assert_eq!(titles(c, u, chat, Some(sera), a), ["plain"]);
+        // Someone else replies.
+        assert_eq!(titles(c, u, chat, None, b), ["plain", "up to b"]);
+        // Another chat with her: her book always counts, covering nothing.
+        let next = conv::create_chat(c, u, sera, None)?.chat_id;
+        let end = say(c, u, next, "hi");
+        let used = books_for_prompt(c, u, next, Some(sera), Some(end))?;
+        assert_eq!(used.len(), 1);
+        assert!(used[0].covered.is_empty());
+
+        // With her in the trash her memories still count in this chat, and
+        // its list says so.
+        let listed = || -> rt_store::Result<Vec<i64>> {
+            let books = books::for_chat(c, u, chat)?;
+            Ok(books.iter().map(|b| b.book.id).collect())
+        };
+        assert_eq!(listed()?, [own, hers]);
+        let rev = c.query_row("SELECT rev FROM characters WHERE id = ?1", [sera], |r| {
+            r.get(0)
+        })?;
+        trash::delete(c, u, Kind::Character, sera, rev)?;
+        assert_eq!(titles(c, u, chat, Some(sera), b).len(), 3);
+        assert_eq!(listed()?, [own, hers]);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn changing_a_covered_message_marks_it_out_of_date() {
+    with(|c, u, _, _, chat| {
+        let ids: Vec<i64> = (0..4).map(|_| say(c, u, chat, "line")).collect();
+        let side = say_after(c, u, chat, "side", Some(ids[0]));
+        let book = books::create(c, u, "Scenes", Scope::Chat(chat), 0)?.id;
+        let m = entries::create(c, u, book, &text("ab", covers(ids[0], ids[1])))?;
+        let gap = vec![covers(ids[0], ids[0])[0], covers(ids[3], ids[3])[0]];
+        let gap = entries::create(c, u, book, &text("a d", gap))?;
+        let stale = |id: i64| entries::memory(c, u, id).unwrap().stale;
+        let change = |id: i64, rev: i64| {
+            let e = Edit {
+                text: Some("changed".into()),
+                ..Edit::default()
+            };
+            conv::edit(c, u, id, rev, &e).unwrap();
+        };
+        change(ids[2], 1);
+        change(side, 1);
+        assert!(!stale(m.id) && !stale(gap.id));
+        change(ids[1], 1);
+        assert!(stale(m.id) && !stale(gap.id), "only the one that covers it");
+        let now = entries::memory(c, u, m.id)?;
+        assert_eq!((now.rev, now.content.as_str()), (1, "ab"));
+
+        // A switch or an older text does not make it right again.
+        let title = MemoryPatch {
+            title: Some("t".into()),
+            ..MemoryPatch::default()
+        };
+        assert!(entries::update(c, u, m.id, 1, &title)?.stale);
+        assert!(entries::restore(c, u, m.id, 1, 2)?.stale);
+        let same = MemoryPatch {
+            content: Some("ab".into()),
+            ..MemoryPatch::default()
+        };
+        assert!(!entries::update(c, u, m.id, 3, &same)?.stale);
+
+        // One that covers other messages again: a change to those was not
+        // noted while it did not cover them.
+        let moved = entries::create(c, u, book, &text("moved", covers(ids[2], ids[2])))?;
+        let to = |ranges| MemoryPatch {
+            ranges: Some(ranges),
+            ..MemoryPatch::default()
+        };
+        entries::update(c, u, moved.id, 1, &to(covers(ids[3], ids[3])))?;
+        change(ids[2], 2);
+        assert!(!stale(moved.id));
+        assert!(entries::restore(c, u, moved.id, 1, 2)?.stale);
+        // The same messages: they were watched all along.
+        assert!(!entries::update(c, u, moved.id, 3, &to(covers(ids[2], ids[2])))?.stale);
+        assert!(!entries::restore(c, u, moved.id, 1, 4)?.stale);
+        entries::update(c, u, moved.id, 5, &to(vec![]))?;
+
+        // Deleting does it too, also for one in the trash.
+        trash::delete(c, u, Kind::Memory, gap.id, 1)?;
+        conv::delete_messages(c, u, chat, &[(ids[3], 1)])?;
+        trash::restore(c, u, Kind::Memory, gap.id)?;
+        assert!(stale(gap.id));
+        // Its other fields can still change with that message gone.
+        let g = entries::memory(c, u, gap.id)?;
+        entries::update(c, u, g.id, g.rev, &title)?;
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn trash_restore_and_purge() {
+    with(|c, u, bob, sera, chat| {
+        let a = say(c, u, chat, "a");
+        memory::save_summary(
+            c,
+            u,
+            chat,
+            0,
+            &NewSummary {
+                content: "Sum.",
+                last_message_id: a,
+                source: Source::Manual,
+                connection_id: None,
+                prompt: None,
+            },
+        )?;
+        let summary: i64 = c.query_row(
+            "SELECT id FROM memory_entries WHERE kind = 'summary'",
+            [],
+            |r| r.get(0),
+        )?;
+        memory::clear_summary(c, u, chat, 1)?;
+        // A summary is not a memory: the trash neither shows nor takes it.
+        assert!(trash::list(c, u)?.is_empty());
+        missing(trash::delete(c, u, Kind::Memory, summary, 2));
+        missing(trash::purge(c, u, Kind::Memory, summary));
+
+        let book = books::create(c, u, "Scenes", Scope::Chat(chat), 0)?;
+        let m = entries::create(c, u, book.id, &text("They met at the gate.", covers(a, a)))?;
+        missing(trash::delete(c, bob, Kind::Memory, m.id, 1));
+        assert!(matches!(
+            trash::delete(c, u, Kind::Memory, m.id, 9).unwrap_err(),
+            StoreError::Conflict { .. }
+        ));
+        trash::delete(c, u, Kind::Memory, m.id, 1)?;
+        missing(entries::memory(c, u, m.id));
+        assert!(titles(c, u, chat, None, a).is_empty());
+        let names: Vec<String> = trash::list(c, u)?.into_iter().map(|i| i.name).collect();
+        assert_eq!(names, ["They met at the gate. (Scenes)"]);
+        assert_eq!(books::book(c, u, book.id)?.memories, 0);
+
+        trash::delete(c, u, Kind::MemoryBook, book.id, 1)?;
+        invalid(
+            trash::restore(c, u, Kind::Memory, m.id),
+            "restore the book first",
+        );
+        trash::restore(c, u, Kind::MemoryBook, book.id)?;
+        assert_eq!(trash::restore(c, u, Kind::Memory, m.id)?, 3);
+        assert_eq!(titles(c, u, chat, None, a), ["They met at the gate."]);
+        trash::delete(c, u, Kind::MemoryBook, book.id, 3)?;
+        assert!(titles(c, u, chat, None, a).is_empty());
+        missing(entries::memory(c, u, m.id));
+        trash::restore(c, u, Kind::MemoryBook, book.id)?;
+
+        // Her book remembers this chat, and stays when the chat goes.
+        let hers = books::create(c, u, "Hers", Scope::Character(sera), 0)?;
+        let told = |chat_id| memory::Told {
+            chat_id,
+            range: covers(a, a)[0],
+            source: false,
+        };
+        let new = NewMemory {
+            tells_of: vec![told(chat), told(chat + 1)],
+            ..text("Kept.", covers(a, a))
+        };
+        let kept = entries::create(c, u, hers.id, &new)?;
+        let rev: i64 = c.query_row("SELECT rev FROM chats WHERE id = ?1", [chat], |r| r.get(0))?;
+        trash::delete(c, u, Kind::Chat, chat, rev)?;
+        assert!(trash::purge(c, u, Kind::Chat, chat)?);
+        missing(books::book(c, u, book.id));
+        let kept = entries::memory(c, u, kept.id)?;
+        assert_eq!((kept.chat_id, kept.ranges.len()), (None, 0));
+        assert_eq!(kept.rev, 2, "open tabs take the change");
+        assert!(entries::versions(c, u, kept.id)?[0].ranges.is_empty());
+        assert_eq!(kept.tells_of, [told(chat + 1)]);
+        assert_eq!(entries::versions(c, u, kept.id)?[0].tells_of, kept.tells_of);
+
+        let count = |sql: &str| -> i64 { c.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(count("SELECT count(*) FROM memory_entries"), 1);
+        assert_eq!(count("SELECT count(*) FROM memory_entry_versions"), 1);
+
+        // A cleanup pass takes what is old, and only from the trash.
+        trash::delete(c, u, Kind::Memory, kept.id, kept.rev)?;
+        c.execute(
+            "UPDATE memory_entries SET deleted_at = 1 WHERE deleted_at IS NOT NULL",
+            [],
+        )?;
+        assert_eq!(trash::purge_expired(c, 1000)?.1, 1);
+        assert_eq!(count("SELECT count(*) FROM memory_entry_versions"), 0);
+        assert_eq!(count("SELECT count(*) FROM memory_books"), 1);
+
+        // Its character goes for good, and so does the book.
+        let rev: i64 = c.query_row("SELECT rev FROM characters WHERE id = ?1", [sera], |r| {
+            r.get(0)
+        })?;
+        trash::delete(c, u, Kind::Character, sera, rev)?;
+        assert!(trash::purge(c, u, Kind::Character, sera)?);
+        assert_eq!(count("SELECT count(*) FROM memory_books"), 0);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_cleared_summary_survives_the_cleanup_pass() {
+    with(|c, u, _, _, chat| {
+        let a = say(c, u, chat, "a");
+        let new = NewSummary {
+            content: "Sum.",
+            last_message_id: a,
+            source: Source::Manual,
+            connection_id: None,
+            prompt: None,
+        };
+        memory::save_summary(c, u, chat, 0, &new)?;
+        memory::clear_summary(c, u, chat, 1)?;
+        c.execute("UPDATE memory_entries SET deleted_at = 1", [])?;
+        assert_eq!(trash::purge_expired(c, 1000)?.1, 0);
+        assert_eq!(memory::summary_versions(c, u, chat)?.len(), 2);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_copied_chat_gets_the_books_with_what_was_copied() {
+    with(|c, u, _, sera, chat| {
+        let ids: Vec<i64> = (0..4).map(|_| say(c, u, chat, "line")).collect();
+        let book = books::create(c, u, "Scenes", Scope::Chat(chat), 3)?;
+        let gone = books::create(c, u, "Gone", Scope::Chat(chat), 0)?;
+        trash::delete(c, u, Kind::MemoryBook, gone.id, 1)?;
+        let hers = books::create(c, u, "Hers", Scope::Character(sera), 0)?;
+        let trait_ = entries::create(c, u, hers.id, &text("trait", vec![]))?;
+        // The arc has the lower id and comes first, before its scenes.
+        let arc = entries::create(c, u, book.id, &text("arc", covers(ids[0], ids[1])))?;
+        let one = entries::create(c, u, book.id, &text("one", covers(ids[0], ids[1])))?;
+        let late = entries::create(c, u, book.id, &text("late", covers(ids[2], ids[3])))?;
+        entries::create(c, u, book.id, &text("free", vec![]))?;
+        let from =
+            [(one.id, 1), (one.id, 7), (late.id, 1), (trait_.id, 1)].map(|(id, rev)| MadeFrom {
+                id,
+                rev,
+                turned_off: true,
+            });
+        c.execute(
+            "UPDATE memory_entries SET made_from = ?2 WHERE id = ?1",
+            params![arc.id, serde_json::to_string(&from).unwrap()],
+        )?;
+
+        // Imported. A save from before #882 dropped the scene's data, and its
+        // versions still have it.
+        let st = |n| json!({ "st_entry": { "keysecondary": ["ash"], "probability": n } });
+        let set = |table: &str, id: &str, of: i64, extra: Value| {
+            let sql = format!("UPDATE {table} SET extra = ?2 WHERE {id} = ?1");
+            c.execute(&sql, params![of, extra.to_string()]).unwrap();
+        };
+        set("memory_entries", "id", arc.id, st(40));
+        set("memory_entry_versions", "entry_id", one.id, st(60));
+
+        // Up to the third message: the late scene does not fit.
+        let copy = conv::duplicate(c, u, chat, Some(ids[2]))?.chat_id;
+        let found = books::in_scope(c, u, Scope::Chat(copy))?;
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].name.as_str(), found[0].priority), ("Scenes", 3));
+        let full = books::full(c, u, found[0].id)?.memories;
+        let texts: Vec<&str> = full.iter().map(|m| m.content.as_str()).collect();
+        assert_eq!(texts, ["arc", "one", "free"]);
+        let kept = |m: &Memory| {
+            [
+                "memory_entries WHERE id",
+                "memory_entry_versions WHERE entry_id",
+            ]
+            .map(|from| {
+                let sql = format!("SELECT extra -> '$.st_entry' FROM {from} = ?1");
+                let text: Option<String> = c.query_row(&sql, params![m.id], |r| r.get(0)).unwrap();
+                text.map(|t| serde_json::from_str::<Value>(&t).unwrap())
+            })
+        };
+        let both = |v: Value| [Some(v["st_entry"].clone()), Some(v["st_entry"].clone())];
+        assert_eq!(kept(&full[0]), both(st(40)));
+        assert_eq!(kept(&full[1]), both(st(60)));
+        assert_eq!(kept(&full[2]), [None, None]);
+        let there = |m: &Memory| {
+            let path = books_for_prompt(c, u, copy, None, Some(m.ranges[0].last)).unwrap();
+            path.iter().any(|f| f.memory.id == m.id)
+        };
+        assert_eq!(full[0].chat_id, Some(copy));
+        assert!(there(&full[0]) && full[0].ranges != covers(ids[0], ids[1]));
+        // The scene's copy starts over at 1; one read at another revision
+        // still counts as changed.
+        let made = |rev| MadeFrom {
+            id: full[1].id,
+            rev,
+            turned_off: true,
+        };
+        // The late scene has no copy; her book is shared by both chats.
+        let shared = MadeFrom {
+            id: trait_.id,
+            rev: 1,
+            turned_off: true,
+        };
+        assert_eq!(full[0].made_from, [made(1), made(0), shared]);
+        assert_eq!(entries::versions(c, u, full[0].id)?.len(), 1);
+
+        // The copy and the original go their own ways.
+        let patch = MemoryPatch {
+            content: Some("changed".into()),
+            ..MemoryPatch::default()
+        };
+        entries::update(c, u, full[1].id, 1, &patch)?;
+        assert_eq!(entries::memory(c, u, one.id)?.content, "one");
+
+        // A deleted message inside the range is no reason to leave it out.
+        conv::delete_messages(c, u, chat, &[(ids[0], 1)])?;
+        let copy = conv::duplicate(c, u, chat, Some(ids[2]))?.chat_id;
+        let found = books::in_scope(c, u, Scope::Chat(copy))?;
+        assert_eq!(books::full(c, u, found[0].id)?.memories.len(), 3);
+        Ok(())
+    })
+    .await;
+}

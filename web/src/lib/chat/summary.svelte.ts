@@ -20,8 +20,10 @@ import type {
   SummaryState as Stored,
   SummaryVersion,
 } from '../api/types';
+import { app } from '../app.svelte';
 import { queue } from './generation.svelte';
 import type { ChatState } from './chat.svelte';
+import { inUse, keepNewest } from './summarySettings';
 
 /** How much of the path a summary covers, as message counts. */
 export type Reach =
@@ -31,8 +33,7 @@ export type Reach =
 
 /**
  * Where the summary ends on the messages loaded here. `hasMore` says older
- * messages exist that are not loaded: a summary that ends before the first
- * loaded one still covers everything shown.
+ * messages exist that are not loaded: the summary may end among those.
  */
 export function reach(path: readonly Pick<Message, 'id'>[], last: number, hasMore: boolean): Reach {
   const at = path.findIndex((m) => m.id === last);
@@ -42,15 +43,32 @@ export function reach(path: readonly Pick<Message, 'id'>[], last: number, hasMor
   return { kind: 'none' };
 }
 
-/** Whether the message at `index` is inside the summary's reach. */
-export function covers(path: readonly Pick<Message, 'id'>[], index: number, last: number, hasMore: boolean): boolean {
-  const r = reach(path, last, hasMore);
-  if (r.kind === 'none') return false;
-  if (r.kind === 'earlier') {
-    const at = path.findIndex((m) => m.id === last);
-    return at < 0 || index <= at;
-  }
-  return index < r.count;
+/**
+ * Whether the message at `index` is inside the summary's reach. When its last
+ * message is not loaded, it ends before every loaded one or is on another
+ * branch, so none of them are (#813).
+ */
+export function covers(path: readonly Pick<Message, 'id'>[], index: number, last: number): boolean {
+  return index <= path.findIndex((m) => m.id === last);
+}
+
+/** Whether the message at `index` is among the `keep` newest visible ones. */
+export function isNewest(path: readonly Pick<Message, 'hidden'>[], index: number, keep: number): boolean {
+  if (!path[index] || path[index].hidden) return false;
+  let after = 0;
+  for (let i = path.length - 1; i > index && after < keep; i--) if (!path[i]!.hidden) after++;
+  return after < keep;
+}
+
+/**
+ * The last message a first summary written by hand covers: the newest one
+ * that is not among the `keep` to leave out. It has to cover something, so
+ * the oldest loaded message is the least; null when the newest will do.
+ */
+export function lastToCover(path: readonly Pick<Message, 'id' | 'hidden'>[], keep: number): number | null {
+  if (keep === 0) return null;
+  const visible = path.filter((m) => !m.hidden);
+  return visible[Math.max(0, visible.length - keep - 1)]?.id ?? null;
 }
 
 function ended(g: Generation): boolean {
@@ -67,6 +85,19 @@ export class SummaryState {
   versions = $state<SummaryVersion[]>([]);
   job = $state<Generation | null>(null);
   loaded = $state(false);
+  /** Summary is off in the prompt order the chat uses (PRM-18), so none is sent. */
+  switchedOff = $state(false);
+  /** Automatic updates go on while it is. */
+  autoWhenOff = $state(false);
+  /** The job whose notice in the chat was dismissed. Here, so the notice stays gone when it is drawn again. */
+  dismissed = $state(0);
+  /** The failed job the panel already showed. Kept on this device, so a reload does not mark it again. */
+  private seen = $state<number | null>(null);
+  /** Counts job changes, so an answer that was on its way meanwhile is not put over them. */
+  private jobChanges = 0;
+  /** Counts loads, and the newest one answered: an older answer does not know a later change of the prompt order. */
+  private loads = 0;
+  private answered = 0;
   /** The panel is showing. */
   open = $state(false);
   /** A hand save that lost to another tab's, with what that tab saved. */
@@ -76,22 +107,58 @@ export class SummaryState {
   /** The draft edit in flight, which Accept waits for so it cannot bring the job back. */
   private editing: Promise<void> = Promise.resolve();
 
+  // The chat builds this before its own id is set, so nothing here may read it.
   constructor(private readonly chat: ChatState) {}
+
+  private get seenKey(): string {
+    return `rt.summary.seen.${this.chat.id}`;
+  }
+
+  /** What about the summary needs the user: a draft to review, or a failed update they have not looked at. */
+  get attention(): 'draft' | 'failed' | null {
+    const g = this.job;
+    if (!g || !ended(g)) return null;
+    if (g.draft === 'open') return 'draft';
+    return g.status === 'error' && g.id !== (this.seen ?? Number(globalThis.localStorage?.getItem(this.seenKey))) ? 'failed' : null;
+  }
+
+  /** The open panel shows why an update failed, so it needs no mark any more. */
+  private look(): void {
+    if (!this.open || this.attention !== 'failed' || !this.job) return;
+    this.seen = this.job.id;
+    globalThis.localStorage?.setItem(this.seenKey, String(this.seen));
+  }
 
   /** The covered messages are left out of requests. */
   get hides(): boolean {
-    return this.chat.settings.summary_hide?.value !== false;
+    return inUse(this.chat.settings, app.userSettings).summary_hide;
+  }
+
+  /** How many of the newest messages a summary leaves alone (#815). */
+  get keepRecent(): number {
+    return inUse(this.chat.settings, app.userSettings).summary_keep_recent;
+  }
+
+  /** How many of the newest messages stay in requests whatever covers them: this chat's number, else the one for all chats (#854). */
+  get keepNewest(): number {
+    return keepNewest((this.chat.settings.history_keep_newest ?? app.userSettings.history_keep_newest)?.value);
+  }
+
+  /** Whether the chat has automatic updates on. */
+  get automatic(): boolean {
+    const s = inUse(this.chat.settings, app.userSettings);
+    return s.summary_auto_every > 0 || s.summary_auto_idle > 0;
   }
 
   get active(): boolean {
     return !!this.summary && !this.summary.cleared;
   }
 
-  /** Whether the message at `index` of the chat's path is in the summary. */
+  /** Whether the message at `index` of the chat's path is left out of requests for the summary. */
   covered(index: number): boolean {
     const s = this.summary;
-    if (!s || s.cleared || !this.hides) return false;
-    return covers(this.chat.messages, index, s.last_message_id, this.chat.hasMore);
+    if (!s || s.cleared || this.switchedOff || !this.hides || index < 0) return false;
+    return covers(this.chat.messages, index, s.last_message_id) && !isNewest(this.chat.messages, index, this.keepNewest);
   }
 
   get reach(): Reach | null {
@@ -102,6 +169,8 @@ export class SummaryState {
 
   async load(): Promise<void> {
     const before = this.summary?.rev;
+    const changes = this.jobChanges;
+    const mine = ++this.loads;
     try {
       const [s, d] = await Promise.all([
         http.get<Stored>(`/api/chats/${this.chat.id}/summary`),
@@ -110,7 +179,13 @@ export class SummaryState {
       // An event may have brought a newer one while this was on its way.
       if (this.summary?.rev === before) this.summary = s.summary;
       else if (s.summary) this.take(s.summary);
-      this.job = d.generation;
+      if (this.jobChanges === changes) this.job = d.generation;
+      if (mine > this.answered) {
+        this.answered = mine;
+        this.switchedOff = s.switched_off;
+        this.autoWhenOff = s.auto_when_off;
+      }
+      this.look();
       this.loaded = true;
       if (this.open) await this.loadVersions();
     } catch {
@@ -129,6 +204,7 @@ export class SummaryState {
   async show(): Promise<void> {
     this.open = true;
     this.error = null;
+    this.look();
     await this.load();
     await this.loadVersions();
   }
@@ -148,11 +224,13 @@ export class SummaryState {
 
   applyJob(g: Generation): void {
     if (this.job && this.job.id === g.id && this.job.rev > g.rev) return;
+    this.jobChanges++;
     if (g.draft === 'accepted' || g.draft === 'discarded') {
       if (this.job?.id === g.id) this.job = null;
       return;
     }
     this.job = g;
+    this.look();
   }
 
   /** Text the running job just wrote. Pieces carry their offset; a gap means refetch. */
@@ -183,7 +261,7 @@ export class SummaryState {
    * here, or null when nothing was saved.
    */
   async save(content: string, seen: number, force = false): Promise<StoredSummary | null> {
-    const last = this.summary?.last_message_id ?? this.chat.head;
+    const last = this.summary?.last_message_id ?? lastToCover(this.chat.messages, this.keepRecent) ?? this.chat.head;
     if (last === null) return null;
     const base = force ? (this.conflict?.theirs.rev ?? this.summary?.rev ?? 0) : seen;
     const body: SaveSummary = { op_id: newOpId(), base_rev: base, content, last_message_id: last };
@@ -288,6 +366,7 @@ export class SummaryState {
     this.error = null;
     try {
       this.take(await http.post<StoredSummary>(`/api/chats/${this.chat.id}/summary/draft/accept`, body));
+      this.jobChanges++;
       this.job = null;
       await this.loadVersions();
       return true;
@@ -308,6 +387,7 @@ export class SummaryState {
     const body: DiscardSummaryDraft = { op_id: newOpId(), generation_id: g.id };
     try {
       await http.post(`/api/chats/${this.chat.id}/summary/draft/discard`, body);
+      this.jobChanges++;
       this.job = null;
     } catch (e) {
       this.fail(e);

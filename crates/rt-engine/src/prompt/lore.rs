@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! World Info (PRM-08, PRM-09): the cards' own books, then the global and
-//! attached ones, matched against the history.
+//! attached ones, then the memory books, matched against the history.
+
+use std::collections::HashSet;
 
 use rt_core::names;
-use rt_prompt::lore::Entry;
+use rt_core::prompt_parts::Part;
+use rt_prompt::lore::{Entry, Place};
 use rt_prompt::{Injection, Input};
 use rt_store::lore_uses::{LoreUse, LoreWhy};
 use rt_store::rusqlite::Connection;
 use serde_json::Value;
 
-use super::{JobContext, PromptContext, rand_percent, setting};
+use super::{JobContext, PromptContext, memory, parts, rand_percent, setting};
 
 pub(super) type Loaded = Vec<crate::books::ChatBook>;
 
@@ -28,9 +31,23 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
         .collect())
 }
 
+/// What fired.
+pub(super) struct Fired {
+    /// The record for the inspector.
+    pub(super) uses: Vec<LoreUse>,
+    /// The memories among it, by id.
+    pub(super) memories: HashSet<i64>,
+}
+
 /// Adds the entries that fire. Runs after the history, which it scans.
-/// Returns the record of what fired, for the inspector.
-pub(super) fn add(books: Loaded, cx: &PromptContext, input: &mut Input) -> Vec<LoreUse> {
+/// Notes in `memories` those that did not fit.
+pub(super) fn add(
+    books: Loaded,
+    memories: &mut memory::Loaded,
+    order: &parts::Order,
+    cx: &PromptContext,
+    input: &mut Input,
+) -> Fired {
     let req = &cx.g.request;
     // `origins` says which book each run of entries came from, so a reply
     // can link back to them (PRM-08).
@@ -76,6 +93,20 @@ pub(super) fn add(books: Loaded, cx: &PromptContext, input: &mut Input) -> Vec<L
             ));
         }
     }
+    // Off before they are matched: what is not sent takes no part of the
+    // budget and brings no other entry in.
+    for e in &mut entries {
+        e.enabled &= match e.place {
+            Place::BeforeCard => order.is_on(Part::WorldInfoBefore),
+            Place::AfterCard => order.is_on(Part::WorldInfoAfter),
+            Place::Memories | Place::Depth { .. } => true,
+        };
+        // Rolled here, so an entry has the same luck in every round below.
+        if e.probability < 100 {
+            let fires = rand_percent() < f64::from(e.probability);
+            e.probability = if fires { 100 } else { 0 };
+        }
+    }
     let mut scanned: Vec<String> = input.history.iter().map(|t| t.text.clone()).collect();
     if !cx.g.prefix.is_empty() {
         scanned.push(cx.g.prefix.clone());
@@ -92,24 +123,68 @@ pub(super) fn add(books: Loaded, cx: &PromptContext, input: &mut Input) -> Vec<L
             .unwrap_or(cx.limits.context_length / 4) as usize,
         ..rt_prompt::lore::Settings::default()
     };
-    let activated = rt_prompt::lore::activate(
-        &entries,
-        &scanned,
-        &settings,
-        &rt_prompt::estimate_tokens,
-        &mut || rand_percent(),
-    );
-    for (source, text, depth, role) in activated.depth {
+    // Matched again when a combined memory did not fit and gives way to what
+    // it was made from, which has its own keywords, size and order. Each
+    // round takes at least one combined memory apart, so this ends. One taken
+    // apart is not tried again, also when it would fit by the end because
+    // the text of another no longer brings an entry in.
+    let from_books = entries.len();
+    let (origins, activated, over) = loop {
+        entries.truncate(from_books);
+        let mut origins = origins.clone();
+        for m in &memories.memories {
+            let origin = LoreOrigin::Memory(&m.book, m.memory.id);
+            origins.push((entries.len(), origin));
+            let entry = memory::entry(m, &cx.speaker.name);
+            entries.extend(named(vec![entry], &cx.speaker.name, &input.user_name));
+        }
+        let activated = rt_prompt::lore::activate(
+            &entries,
+            &scanned,
+            &settings,
+            &rt_prompt::estimate_tokens,
+            &mut || 0.0,
+        );
+        let over: HashSet<i64> = activated
+            .over_budget
+            .iter()
+            .filter_map(|i| match origin_of(&origins, *i)? {
+                LoreOrigin::Memory(_, id) => Some(id),
+                _ => None,
+            })
+            .collect();
+        let giving = memories.can_give_way(&over);
+        if giving.is_empty() {
+            break (origins, activated, over);
+        }
+        memories.give_way(&giving);
+    };
+    let standing_in = memories.standing_in(cx);
+    for e in activated.depth {
+        let keep = matches!(
+            origin_of(&origins, e.entry),
+            Some(LoreOrigin::Memory(_, id)) if standing_in.contains(&id)
+        );
         input.injections.push(Injection {
-            source: format!("world info: {source}"),
-            text,
-            depth,
-            role,
+            source: format!("world info: {}", e.source),
+            text: e.text,
+            depth: e.depth,
+            role: e.role,
+            keep,
         });
     }
     input.lore_before = activated.before;
     input.lore_after = activated.after;
-    lore_uses(&entries, &origins, &activated.used)
+    let placed = activated.memories.into_iter();
+    input.memories = placed
+        .map(|(source, text)| (format!("world info: {source}"), text))
+        .collect();
+    let uses = lore_uses(&entries, &origins, &activated.used);
+    memories.over_budget(&over);
+    Fired {
+        memories: uses.iter().filter_map(|u| u.memory_id).collect(),
+        uses,
+    }
 }
 
 /// Fills the names in before matching, since the history it is matched with
@@ -133,11 +208,19 @@ enum LoreOrigin<'a> {
     Card(&'a str, Option<i64>),
     /// A lorebook from World Info: its name and id.
     Book(&'a str, i64),
+    /// A memory: its book's name and its id.
+    Memory(&'a str, i64),
+}
+
+/// Where the entry at `index` came from. `origins` holds the first entry
+/// index of each run, in rising order.
+fn origin_of<'a>(origins: &[(usize, LoreOrigin<'a>)], index: usize) -> Option<LoreOrigin<'a>> {
+    let at = origins.partition_point(|(start, _)| *start <= index);
+    Some(origins.get(at.checked_sub(1)?)?.1)
 }
 
 /// The record of the entries that fired, as stored with the reply and
-/// shown in the inspector. `origins` holds the first entry index of each
-/// book, in rising order.
+/// shown in the inspector.
 fn lore_uses(
     entries: &[rt_prompt::lore::Entry],
     origins: &[(usize, LoreOrigin<'_>)],
@@ -147,15 +230,16 @@ fn lore_uses(
     used.iter()
         .filter_map(|u| {
             let e = entries.get(u.entry)?;
-            let (_, origin) = origins.iter().rev().find(|(start, _)| *start <= u.entry)?;
-            let (book, book_id, character_id) = match *origin {
-                LoreOrigin::Card(name, id) => (name, None, id),
-                LoreOrigin::Book(name, id) => (name, Some(id), None),
+            let (book, book_id, character_id, memory_id) = match origin_of(origins, u.entry)? {
+                LoreOrigin::Card(name, id) => (name, None, id, None),
+                LoreOrigin::Book(name, id) => (name, Some(id), None, None),
+                LoreOrigin::Memory(name, id) => (name, None, None, Some(id)),
             };
             Some(LoreUse {
                 book: book.to_string(),
                 book_id,
                 character_id,
+                memory_id,
                 entry: e.label.clone(),
                 entry_id: e.id.clone(),
                 why: match u.why {

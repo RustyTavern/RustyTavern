@@ -1,20 +1,26 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Presets (PRM-06): import SillyTavern preset files, group presets into
-     sections, edit a preset one key at a time and export it back. A chat
+<!-- Presets (PRM-06, SYS-17): yours and the ones from SillyTavern files. Pick
+     the one in use, add, copy, rename, delete, import and export them, group
+     them into sections and edit one, a key at a time. The values of a preset
+     and its system prompt are edited on their own pages. A chat
      completion preset's prompt entries can be grouped into collapsible
      sections, switched a section at a time and reordered by drag (mouse or
      touch) or with the arrow buttons. -->
 <script lang="ts">
   import Select from '../ui/Select.svelte';
   import ExpandBox from '../ui/ExpandBox.svelte';
-  import { onMount } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http, newOpId, qs } from '../../lib/api/http';
   import { t, tDynamic, type Key } from '../../lib/i18n/index.svelte';
   import PresetPicker from '../ui/PresetPicker.svelte';
   import IconButton from '../ui/IconButton.svelte';
+  import { askConfirm, askText } from '../../lib/ui/dialog.svelte';
+  import { REPLY_KINDS } from '../../lib/settings/picked.svelte';
   import Icon from '../ui/Icon.svelte';
   import { PresetSaves, type Change, type Edit } from '../../lib/settings/preset-saves';
+  import { wanted } from '../../lib/settings/wanted.svelte';
+  import { RowDrag } from '../../lib/ui/rowDrag.svelte';
   import ToolEntryEditor from './ToolEntryEditor.svelte';
   import type { Tool } from '../../lib/api/types';
   import {
@@ -25,9 +31,10 @@
     block,
     freeToolName,
     fromRows,
+    groupPresets,
     members,
     move,
-    plainFields,
+    plainFields, removedFields,
     promptEntry,
     promptOrder,
     promptSections,
@@ -59,6 +66,21 @@
   let selected = $state<number | null>(null);
   let detail = $state<Preset | null>(null);
   let importKind = $state('');
+  let newName = $state('');
+  let query = $state('');
+  let heading: HTMLHeadingElement | undefined = $state();
+  let main: HTMLDivElement | undefined = $state();
+
+  const active = $derived(app.userSettings['preset']?.value as number | undefined);
+  const usable = $derived(presets.filter((p) => REPLY_KINDS.includes(p.kind)));
+  const lists = $derived(
+    [
+      { title: t('settings.presets.yours'), own: true, all: presets.filter((p) => p.kind === 'generation') },
+      { title: t('settings.presets.fromSillyTavern'), own: false, all: presets.filter((p) => p.kind !== 'generation') },
+    ]
+      .filter((l) => l.all.length)
+      .map((l) => ({ ...l, groups: groupPresets(l.all, query) })),
+  );
   /** Edits the server refused because another tab saved those keys first. */
   let conflict = $state.raw<Edit[] | null>(null);
   const shownOf = (p: Preset): Preset => (detail?.id === p.id ? detail : p);
@@ -81,7 +103,7 @@
   let ownSection: string | null = null;
   let collapsed = $state<Record<string, boolean>>({});
   let openEntry = $state<string | null>(null);
-  let drag = $state<{ from: number; over: number } | null>(null);
+  const drag = new RowDrag((from, before) => moveRow(from, before));
   let fileInput: HTMLInputElement | undefined = $state();
 
   const rowsOf = (p: Preset): Row[] => toRows(promptOrder(p.data), promptSections(p.layout));
@@ -92,6 +114,7 @@
   let tools = $state<Tool[]>([]);
   const TYPES: ToolEntryType[] = ['declare', 'state', 'call'];
   const fields = $derived(detail ? plainFields(detail.data) : []);
+  const removed = $derived(detail ? removedFields(detail) : []);
   const sections = $derived(sectionNames(presets));
 
   /** Rows hidden inside a collapsed section. */
@@ -131,6 +154,57 @@
     }
   }
 
+  /** Opens a preset from the list, or goes back to the list. */
+  async function show(id: number | null) {
+    const was = selected;
+    await load(id);
+    await tick();
+    if (id !== null) {
+      heading?.scrollIntoView({ block: 'nearest' });
+      heading?.focus({ preventScroll: true });
+    } else main?.querySelector<HTMLElement>(`[data-preset="${was}"] button`)?.focus();
+  }
+
+  async function create(from?: PresetSummary) {
+    const name = from ? t('settings.presets.copyName', { name: from.name }) : newName.trim() || t('settings.presets.newPreset');
+    try {
+      const p = await http.post<PresetSummary>('/api/presets', { op_id: newOpId(), name, copy_from: from?.id });
+      if (!from) newName = '';
+      await loadList();
+      await show(p.id);
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    }
+  }
+
+  async function rename(p: PresetSummary) {
+    const name = await askText(t('settings.presets.renamePrompt'), { value: p.name });
+    if (!name || name === p.name) return;
+    try {
+      await http.post(`/api/presets/${p.id}/rename`, { op_id: newOpId(), base_rev: p.rev, name });
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    }
+    await loadList();
+  }
+
+  async function remove(p: PresetSummary) {
+    if (!(await askConfirm(t('settings.presets.trashConfirm', { name: p.name })))) return;
+    try {
+      await http.post('/api/trash/delete', { op_id: newOpId(), kind: 'preset', id: p.id, base_rev: p.rev });
+      if (active === p.id) await app.setUserSetting('preset', null);
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    }
+    await loadList();
+  }
+
+  function editElsewhere(page: 'replies' | 'prompt', e: MouseEvent) {
+    if (!detail) return;
+    wanted[page] = `preset:${detail.id}`;
+    void app.openSettingsPage(page, e);
+  }
+
   async function load(id: number | null) {
     selected = id;
     conflict = null;
@@ -154,6 +228,14 @@
       app.toast(errText(e), 'error');
     }
   }
+
+  // Another page asked for a preset. This page may have been open already.
+  $effect(() => {
+    const id = wanted.preset;
+    if (id === null) return;
+    wanted.preset = null;
+    void untrack(() => load(id));
+  });
 
   onMount(() => {
     void loadList();
@@ -189,7 +271,7 @@
       if (r.removed.length) app.toast(t('settings.presets.leftOut', { name: r.name, fields: r.removed.join(', ') }), 'info');
       else app.toast(t('settings.presets.imported', { name: r.name }));
       await loadList();
-      await load(r.id);
+      await show(r.id);
     } catch (e) {
       app.toast(errText(e), 'error');
     } finally {
@@ -236,6 +318,14 @@
   }
 
   function setField(key: string, value: string | number | boolean) {
+    void save(() => [{ key, value }], key);
+  }
+
+  /** An emptied number is taken out of the preset, so it is not sent. */
+  function setNumber(key: string, input: HTMLInputElement) {
+    if (input.validity.badInput) return;
+    // Read now: the edit may run again after the field shows another value.
+    const value = input.value === '' ? null : Number(input.value);
     void save(() => [{ key, value }], key);
   }
 
@@ -338,23 +428,6 @@
     return (detail && promptEntry(detail.data, id)?.name) || id;
   }
 
-  // Dragging by the handle works with a mouse, a pen and a finger: the
-  // handle captures the pointer and the row under it is the drop target.
-  function dragStart(e: PointerEvent, i: number) {
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    drag = { from: i, over: i };
-    e.preventDefault();
-  }
-
-  function dragMove(e: PointerEvent) {
-    if (!drag) return;
-    const el = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-row]');
-    if (!el) return;
-    const i = Number(el.dataset.row);
-    const box = el.getBoundingClientRect();
-    drag.over = e.clientY > box.top + box.height / 2 ? i + 1 : i;
-  }
-
   /** Moves a row to before the row now at `to`, or to the end. */
   function moveRow(from: number, to: number) {
     const target = rows[to];
@@ -363,13 +436,6 @@
       const i = now.findIndex((r) => rowKey(r) === before);
       return move(now, at, i < 0 ? now.length : i);
     });
-  }
-
-  function dragEnd() {
-    if (!drag) return;
-    const { from, over } = drag;
-    drag = null;
-    if (over !== from && over !== from + 1) moveRow(from, over);
   }
 
   function on(m: OrderItem[]): number {
@@ -414,33 +480,75 @@
   </div>
 {/snippet}
 
-<div class="presets">
-  <h1>{t('settings.presets.title')}</h1>
+<div class="presets" bind:this={main}>
+  <h1>{t('settings.index.page.presets')}</h1>
   <p class="muted">{t('settings.presets.intro')}</p>
 
-  <section class="row">
-    <PresetPicker presets={presets} value={selected} label={t('settings.presets.pick')} onpick={(id) => load(id)} />
-    {#if app.stEnabled}
-      <label class="kind">
-        <span class="small">{t('settings.presets.kindLabel')}</span>
-        <Select value={importKind} options={[{ value: '', label: t('settings.presets.detect') }, ...KINDS.map((k) => ({ value: k, label: kindLabel(k) }))]} onchange={(v) => (importKind = v)} />
-      </label>
-      <button type="button" onclick={() => fileInput?.click()}>{t('settings.presets.importFile')}</button>
-      <input bind:this={fileInput} class="hidden" type="file" accept=".json,application/json" data-testid="preset-file" onchange={(e) => importFile(e.currentTarget.files?.[0])} />
+  <section data-setting="preset">
+    <h2>{t('settings.generation.activeTitle')}</h2>
+    <PresetPicker presets={usable} value={active ?? null} none noneLabel={t('settings.presets.noneInUse')} label={t('settings.generation.activeTitle')} onpick={(id) => app.setUserSetting('preset', id)} />
+    <p class="muted small">{t('settings.presets.activeAbout')}</p>
+  </section>
+
+  <!-- The parts a preset does not have are found here, where another one is picked. -->
+  <section data-setting={['presets.edit', !(detail && (isChat || isOwn)) && 'presets.prompts', !(detail && isOwn) && 'presets.tools', detail && 'presets.add presets.import'].filter(Boolean).join(' ')}>
+    {#if detail}
+      <div class="row"><button type="button" onclick={() => void show(null)}>{t('settings.presets.all')}</button></div>
+    {:else}
+      <form class="row" onsubmit={(e) => { e.preventDefault(); void create(); }}>
+        <input class="grow" data-setting="presets.add" placeholder={t('settings.presets.newName')} aria-label={t('settings.presets.newName')} bind:value={newName} maxlength="200" />
+        <button type="submit">{t('settings.presets.add')}</button>
+      </form>
+      <div class="row">
+        {#if app.stEnabled}
+          <label class="kind">
+            <span class="small">{t('settings.presets.kindLabel')}</span>
+            <Select value={importKind} options={[{ value: '', label: t('settings.presets.detect') }, ...KINDS.map((k) => ({ value: k, label: kindLabel(k) }))]} onchange={(v) => (importKind = v)} />
+          </label>
+        {/if}
+        <button type="button" data-setting="presets.import" onclick={() => fileInput?.click()}>{t('settings.presets.importFile')}</button>
+      </div>
+      {#if presets.length > 8}<input type="search" placeholder={t('settings.presets.search')} aria-label={t('settings.presets.search')} bind:value={query} />{/if}
+      {#each lists as l (l.title)}
+        <h2>{l.title}</h2>
+        {#each l.groups as g (g.section)}
+          {#if g.section}<h3 class="group">{g.section}</h3>{/if}
+          <ul class="list" aria-label={g.section ? `${l.title}, ${g.section}` : l.title}>
+            {#each g.items as p (p.id)}
+              <li data-preset={p.id} class={{ on: p.id === active }}>
+                <button type="button" class="link grow" onclick={() => void show(p.id)}>{p.name}</button>
+                {#if !l.own}<span class="muted small">{kindLabel(p.kind)}</span>{/if}
+                {#if p.id === active}<span class="tag">{t('settings.presets.inUse')}</span>{/if}
+                <span class="acts">
+                  {#if l.own}<IconButton icon="copy" label={t('settings.presets.copyNamed', { name: p.name })} onclick={() => void create(p)} />{/if}
+                  <IconButton icon="edit" label={t('settings.presets.renameNamed', { name: p.name })} onclick={() => void rename(p)} />
+                  <IconButton icon="trash" label={t('settings.presets.deleteNamed', { name: p.name })} onclick={() => void remove(p)} />
+                </span>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="muted">{t('settings.presets.noMatch', { query })}</p>
+        {/each}
+      {:else}
+        <p class="muted">{t('settings.presets.empty')}</p>
+      {/each}
     {/if}
+    <input bind:this={fileInput} class="hidden" type="file" accept=".json,application/json" data-testid="preset-file" onchange={(e) => importFile(e.currentTarget.files?.[0])} />
   </section>
 
   {#if detail}
     <section class="head">
-      <h2>{detail.name} <span class="muted small">{kindLabel(detail.kind)}</span></h2>
+      <h2 bind:this={heading} tabindex="-1">{detail.name} <span class="muted small">{kindLabel(detail.kind)}</span>{#if detail.id === active}{' '}<span class="tag">{t('settings.presets.inUse')}</span>{/if}</h2>
       <div class="row">
-        <label class="grow">
+        <label class="in">
           <span class="small">{t('settings.presets.section')}</span>
           <input list="preset-sections" value={detail.section} title={t('settings.presets.sectionHelp')} onchange={(e) => setSection(e.currentTarget.value)} />
           <datalist id="preset-sections">{#each sections as s (s)}<option value={s}></option>{/each}</datalist>
         </label>
-        {#if detail.kind === 'generation' || detail.kind === 'text_completion'}
-          <button type="button" onclick={(e) => app.openSettingsPage({ kind: 'generation' }, e)}>{t('settings.presets.editValues')}</button>
+        {#if REPLY_KINDS.includes(detail.kind)}
+          <button type="button" onclick={(e) => editElsewhere('replies', e)}>{t('settings.presets.editValues')}</button>
+          {#if detail.kind !== 'chat_completion'}<button type="button" onclick={(e) => editElsewhere('prompt', e)}>{t('settings.presets.editPrompt')}</button>{/if}
         {/if}
         {#if detail.kind !== 'generation' && app.stEnabled}<a class="button" href={`/api/presets/${detail.id}/export`} download>{t('settings.presets.export')}</a>{/if}
         {#if isOwn}<a class="button" href={`/api/presets/${detail.id}/export`} download>{t('settings.presets.exportOwn')}</a>{/if}
@@ -458,16 +566,16 @@
     {/if}
 
     {#if isChat || isOwn}
-      <section>
+      <section data-setting={isOwn ? 'presets.prompts presets.tools' : 'presets.prompts'}>
         <h3>{isOwn ? t('settings.presets.tools.title') : t('settings.presets.prompts.title')}</h3>
         {#if isOwn}<p class="muted small">{t('settings.presets.tools.help')}</p>{/if}
         {#if rows.length || !isOwn}<p class="muted small">{t('settings.presets.prompts.help')}</p>{/if}
-        <ul class={['prompts', { dragging: drag !== null }]}>
+        <ul class={['prompts', { dragging: drag.now !== null }]}>
           {#each rows as r, i (rowKey(r))}
             {#if !hidden.has(i)}
               <li
                 data-row={i}
-                class={[r.kind, { off: r.kind === 'entry' && !r.item.enabled, dropBefore: drag && drag.over === i, dropAfter: drag && drag.over === rows.length && i === rows.length - 1 }]}
+                class={[r.kind, { off: r.kind === 'entry' && !r.item.enabled, dropBefore: drag.now?.over === i, dropAfter: drag.now?.over === rows.length && i === rows.length - 1 }]}
                 data-testid={r.kind === 'section' ? 'prompt-section' : 'prompt-entry'}
               >
                 <button
@@ -475,10 +583,7 @@
                   class="handle"
                   aria-label={t('settings.presets.prompts.drag')}
                   title={t('settings.presets.prompts.drag')}
-                  onpointerdown={(e) => dragStart(e, i)}
-                  onpointermove={dragMove}
-                  onpointerup={dragEnd}
-                  onpointercancel={() => (drag = null)}><Icon name="grip" /></button>
+                  {...drag.handle(i)}><Icon name="grip" /></button>
                 {#if r.kind === 'section'}
                   {@render sectionRow(r.section, i, members(rows, i))}
                 {:else}
@@ -511,9 +616,10 @@
     {#if detail.kind !== 'generation'}
       <section>
         <h3>{t('settings.presets.fieldsTitle')}</h3>
-        {#if fields.length === 0}
+        {#if fields.length + removed.length === 0}
           <p class="muted">{t('settings.presets.noFields')}</p>
         {:else}
+          <p class="muted small">{t('settings.presets.fieldsHelp')}</p>
           <div class="grid">
             {#each fields as [k, v] (k)}
               <label class={{ wide: typeof v === 'string' && (v.length > 60 || v.includes('\n')) }}>
@@ -521,7 +627,7 @@
                 {#if typeof v === 'boolean'}
                   <input type="checkbox" checked={v} onchange={(e) => setField(k, e.currentTarget.checked)} />
                 {:else if typeof v === 'number'}
-                  <input type="number" step="any" value={v} onchange={(e) => e.currentTarget.value !== '' && setField(k, Number(e.currentTarget.value))} />
+                  <input type="number" step="any" value={v} onchange={(e) => setNumber(k, e.currentTarget)} />
                 {:else if v.length > 60 || v.includes('\n')}
                   <ExpandBox label={k}><textarea rows="3" value={v} onchange={(e) => setField(k, e.currentTarget.value)}></textarea></ExpandBox>
                 {:else}
@@ -529,17 +635,21 @@
                 {/if}
               </label>
             {/each}
+            {#each removed as k (k)}
+              <label>
+                <span class="small mono">{k}</span>
+                <input type="number" step="any" value="" onchange={(e) => setNumber(k, e.currentTarget)} />
+              </label>
+            {/each}
           </div>
         {/if}
       </section>
     {/if}
-  {:else if presets.length === 0}
-    <p class="muted">{t('settings.presets.empty')}</p>
   {/if}
 </div>
 
 <style>
-  .presets { padding: 16px; max-width: 820px; display: grid; gap: 16px; padding-bottom: calc(16px + var(--kb)); }
+  .presets { padding: 16px; max-width: 820px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding-bottom: calc(16px + var(--kb)); }
   h1 { margin: 0; font-size: var(--text-4xl); }
   h2 { margin: 0; font-size: var(--text-xl); }
   h3 { margin: 0 0 4px; font-size: var(--text-lg); }
@@ -547,8 +657,18 @@
   section { display: grid; gap: 8px; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
   .grow { flex: 1; min-width: 0; }
+  .group { margin: 4px 0 0; font-size: var(--text-md); }
+  .list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .list li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 2px 6px 2px 12px; background: var(--panel); border-radius: var(--radius-md); }
+  .list li.on { outline: 1px solid var(--accent); }
+  .list .link { min-width: 120px; min-height: 40px; }
+  .acts { display: flex; }
+  .tag { font-size: var(--text-xs); font-weight: 400; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--accent); color: var(--bg); }
+  h2:focus-visible { outline: none; }
   label { display: grid; gap: 3px; }
   .kind :global(.select) { min-width: 150px; }
+  .in { flex: 1 1 200px; min-width: 0; }
+  .in input { width: 100%; box-sizing: border-box; }
   .add { min-width: 220px; }
   .hidden { display: none; }
   .small { font-size: var(--text-sm); }

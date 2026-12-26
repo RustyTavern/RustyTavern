@@ -71,7 +71,7 @@
     });
 </script>
 
-<section>
+<section data-setting="skills">
   <h2>{t('settings.skills.title')}</h2>
   <p class="muted">{t('settings.skills.intro')}</p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}

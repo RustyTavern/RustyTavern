@@ -13,6 +13,8 @@ export interface Closable {
   el?: Element;
   /** False for entries that only the back button closes, not Esc. */
   esc?: boolean;
+  /** Closes after everything else, whenever it was added. */
+  last?: boolean;
 }
 
 class BackStack {
@@ -21,7 +23,7 @@ class BackStack {
 
   // Untracked: an effect that pushes must not rerun (and re-push) on every change.
   push(c: Closable): () => void {
-    untrack(() => (this.entries = [...this.entries, c]));
+    untrack(() => (this.entries = c.last ? [c, ...this.entries] : [...this.entries, c]));
     return () => untrack(() => (this.entries = this.entries.filter((x) => x !== c)));
   }
 

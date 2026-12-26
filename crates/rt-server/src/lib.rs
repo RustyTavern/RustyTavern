@@ -39,6 +39,9 @@ pub mod jsonl;
 pub mod logging;
 pub mod mcp;
 pub mod media;
+pub mod memory;
+pub mod memory_drafts;
+pub mod memory_facts;
 pub mod net;
 pub mod openapi;
 pub mod review;
@@ -58,6 +61,7 @@ pub mod themes;
 pub mod tls;
 pub mod tokens;
 pub mod tools;
+pub mod trackers;
 pub mod trash;
 pub mod updates;
 pub mod web;
@@ -282,10 +286,14 @@ pub fn router(state: AppState) -> Router {
         .merge(sources::routes())
         .merge(st_compat::routes())
         .merge(summary::routes())
+        .merge(memory::routes())
+        .merge(memory_drafts::routes())
+        .merge(memory_facts::routes())
         .merge(tags::routes())
         .merge(themes::routes())
         .merge(tokens::routes())
         .merge(tools::routes())
+        .merge(trackers::routes())
         .merge(trash::routes())
         .merge(updates::routes())
         .merge(window::routes())

@@ -7,12 +7,12 @@
   import { http } from '../../lib/api/http';
   import type { Tool, ToolPermission } from '../../lib/api/types';
   import { t } from '../../lib/i18n/index.svelte';
+  import { TOOL_ROUNDS } from '../../lib/settings/stored';
   import McpServers from './McpServers.svelte';
   import Skills from './Skills.svelte';
   import ToolList from './ToolList.svelte';
 
   /** As in `rt-engine/src/tools.rs`. */
-  const DEFAULT_ROUNDS = 5;
   const MAX_ROUNDS = 20;
 
   let tools = $state<Tool[]>([]);
@@ -42,13 +42,13 @@
 </script>
 
 <div class="tools">
-  <h1>{t('settings.tools.title')}</h1>
+  <h1>{t('settings.index.page.tools')}</h1>
   <p class="muted">{t('settings.tools.intro')}</p>
   {#if error}<p class="error">{error}</p>{/if}
   <ToolList tools={tools.filter((x) => x.server === null)} {options} />
-  <label>
+  <label data-setting="tool_rounds">
     {t('settings.tools.rounds')}
-    <input type="number" min="1" max={MAX_ROUNDS} step="1" placeholder={String(DEFAULT_ROUNDS)} value={app.userSettings['tool_rounds']?.value ?? ''} onchange={(e) => setRounds(e.currentTarget.value)} />
+    <input type="number" min="1" max={MAX_ROUNDS} step="1" placeholder={String(TOOL_ROUNDS)} value={app.userSettings['tool_rounds']?.value ?? ''} onchange={(e) => setRounds(e.currentTarget.value)} />
   </label>
   <p class="muted">{t('settings.tools.roundsAbout')}</p>
   <McpServers {tools} {options} reload={load} />

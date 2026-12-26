@@ -5,11 +5,10 @@
      the tab loses nothing. -->
 <script lang="ts">
   import { untrack } from 'svelte';
-  import Select from '../ui/Select.svelte';
+  import SummarySettings from '../memory/SummarySettings.svelte';
   import { modal } from '../../lib/ui/modal.svelte';
   import { app, errText } from '../../lib/app.svelte';
-  import { http } from '../../lib/api/http';
-  import type { Connection, StoredSummary } from '../../lib/api/types';
+  import type { StoredSummary } from '../../lib/api/types';
   import type { ChatState } from '../../lib/chat/chat.svelte';
   import { fmt, t } from '../../lib/i18n/index.svelte';
 
@@ -22,7 +21,6 @@
   let shownContent = '';
   let draftText = $state('');
   let draftFor = $state(0);
-  let connections = $state<Connection[]>([]);
   let busy = $state(false);
 
   const stored = $derived(sum.summary);
@@ -31,19 +29,6 @@
   const reviewing = $derived(job !== null && !working && job.draft === 'open');
   const dirty = $derived(text !== (stored?.content ?? ''));
   const reach = $derived(sum.reach);
-  const hide = $derived(chat.settings.summary_hide?.value !== false);
-  const position = $derived(chat.settings.summary_position?.value === 'depth' ? 'depth' : 'before_history');
-  const depth = $derived(typeof chat.settings.summary_depth?.value === 'number' ? (chat.settings.summary_depth.value as number) : 4);
-  const template = $derived(typeof chat.settings.summary_template?.value === 'string' ? (chat.settings.summary_template.value as string) : '');
-  const prompt = $derived(typeof chat.settings.summary_prompt?.value === 'string' ? (chat.settings.summary_prompt.value as string) : '');
-  const count = (key: string) => {
-    const v = chat.settings[key]?.value;
-    return typeof v === 'number' && v > 0 ? v : 0;
-  };
-  const autoEvery = $derived(count('summary_auto_every'));
-  const autoIdle = $derived(count('summary_auto_idle'));
-  const autoSave = $derived(chat.settings.summary_auto_save?.value === true);
-  const connection = $derived(typeof chat.settings.summary_connection?.value === 'number' ? String(chat.settings.summary_connection.value) : '');
 
   // Take the stored text when it changes, unless there is unsaved typing to keep.
   function showStored() {
@@ -80,13 +65,6 @@
     }
   });
 
-  $effect(() => {
-    void http
-      .get<Connection[]>('/api/connections')
-      .then((c) => (connections = c))
-      .catch(() => undefined);
-  });
-
   function close() {
     sum.open = false;
   }
@@ -113,14 +91,6 @@
         app.toast(t('summary.saved'), 'info');
       }
     });
-  }
-
-  async function setting(key: string, value: unknown) {
-    try {
-      await chat.setSetting(key, value);
-    } catch (e) {
-      app.toast(errText(e), 'error');
-    }
   }
 
   const when = (secs: number) => fmt.dateTime(secs * 1000);
@@ -167,6 +137,9 @@
     {/if}
 
     <section>
+      {#if sum.switchedOff}
+        <p data-testid="summary-switched-off">{t('summary.switchedOff')}{#if sum.automatic}{' '}{sum.autoWhenOff ? t('summary.switchedOffKept') : t('summary.switchedOffPaused')}{/if}</p>
+      {/if}
       {#if reach?.kind === 'count'}
         <p class="muted" data-testid="summary-reach">{t('summary.covers', { count: reach.count })}</p>
       {:else if reach?.kind === 'earlier'}
@@ -229,62 +202,8 @@
 
     <details>
       <summary>{t('summary.settings')}</summary>
-      <label class="check">
-        <input type="checkbox" checked={hide} onchange={(e) => setting('summary_hide', e.currentTarget.checked)} />
-        <span>{t('summary.hide')}</span>
-      </label>
-      <p class="muted small">{t('summary.hideHint')}</p>
-      <div class="field">
-        <span>{t('summary.position')}</span>
-        <Select
-          value={position}
-          label={t('summary.position')}
-          options={[
-            { value: 'before_history', label: t('summary.beforeHistory') },
-            { value: 'depth', label: t('summary.atDepth') },
-          ]}
-          onchange={(v) => setting('summary_position', v)}
-        />
-      </div>
-      {#if position === 'depth'}
-        <label class="field">
-          <span>{t('summary.depth')}</span>
-          <input type="number" min="0" max="1000" value={depth} onchange={(e) => setting('summary_depth', Math.max(0, Math.floor(Number(e.currentTarget.value) || 0)))} />
-        </label>
-      {/if}
-      <label class="field">
-        <span>{t('summary.template')}</span>
-        <input type="text" value={template} onchange={(e) => setting('summary_template', e.currentTarget.value || null)} />
-      </label>
-      <p class="muted small">{t('summary.templateHint', { marker: '{{summary}}' })}</p>
-      <label class="field">
-        <span>{t('summary.prompt')}</span>
-        <textarea rows="4" value={prompt} onchange={(e) => setting('summary_prompt', e.currentTarget.value || null)}></textarea>
-      </label>
-      <p class="muted small">{t('summary.promptHint')}</p>
-      <div class="field">
-        <span>{t('summary.connection')}</span>
-        <Select
-          value={connection}
-          label={t('summary.connection')}
-          options={[{ value: '', label: t('summary.sameConnection') }, ...connections.map((c) => ({ value: String(c.id), label: c.name }))]}
-          onchange={(v) => setting('summary_connection', v === '' ? null : Number(v))}
-        />
-      </div>
-      <label class="field">
-        <span>{t('summary.autoEvery')}</span>
-        <input type="number" min="0" max="10000" value={autoEvery} data-testid="summary-auto-every" onchange={(e) => setting('summary_auto_every', Math.max(0, Math.floor(Number(e.currentTarget.value) || 0)) || null)} />
-      </label>
-      <label class="field">
-        <span>{t('summary.autoIdle')}</span>
-        <input type="number" min="0" max="100000" value={autoIdle} onchange={(e) => setting('summary_auto_idle', Math.max(0, Math.floor(Number(e.currentTarget.value) || 0)) || null)} />
-      </label>
-      <p class="muted small">{t('summary.autoHint')}</p>
-      <label class="check">
-        <input type="checkbox" checked={autoSave} onchange={(e) => setting('summary_auto_save', e.currentTarget.checked || null)} />
-        <span>{t('summary.autoSave')}</span>
-      </label>
-      <p class="muted small">{t('summary.autoSaveHint')}</p>
+      <p class="muted small">{t('summary.settingsHint')}</p>
+      <SummarySettings {chat} />
     </details>
   </div>
 </div>
@@ -310,9 +229,6 @@
   .versions li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; }
   .versions .preview { grid-column: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); }
   .versions button { grid-column: 2; grid-row: 1 / span 2; }
-  details { display: grid; gap: 8px; }
+  details[open] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
   summary { cursor: pointer; font-size: var(--text-md); }
-  .check { display: flex; gap: 8px; align-items: center; }
-  .field { display: grid; gap: 4px; margin-top: 6px; }
-  .field input[type='text'], .field input[type='number'] { width: 100%; box-sizing: border-box; }
 </style>

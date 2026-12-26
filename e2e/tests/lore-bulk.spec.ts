@@ -7,6 +7,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
 import { choose } from '../lib/select.ts';
+import { openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -35,8 +36,7 @@ test.afterAll(async () => {
 
 async function openIsles(page: Page) {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
-  await page.getByRole('button', { name: 'World Info…', exact: true }).click();
+  await openSettings(page, 'World Info');
   await page.getByRole('button', { name: 'Isles', exact: true }).click();
   await expect(tick(page, 'Fog')).toBeVisible();
 }
@@ -87,7 +87,7 @@ test('deleted entries come back with Undo and from the trash', async ({ page }) 
   await bar(page).getByRole('button', { name: 'Delete selected' }).click();
   await expect(page.getByText('Moved 2 entries to the trash.')).toBeVisible();
   await expect(tick(page, 'Fog')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(tick(page, 'Fog')).toBeVisible();
   await expect(tick(page, 'Reef')).toBeVisible();
 

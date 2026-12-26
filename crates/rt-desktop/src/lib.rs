@@ -13,6 +13,7 @@
 //! icon reopens it or quits), so phones and browsers stay connected.
 
 mod icon;
+mod layout;
 mod nav;
 mod notice;
 #[cfg(windows)]
@@ -48,7 +49,7 @@ impl Engine {
     }
 
     /// Whether this install can use the engine. The system webview is always
-    /// built in; Servo needs `rustytavern-servo` next to the executable
+    /// built in; Servo needs `rustytavern-servo` in the `lib` folder
     /// (release builds ship it, dev builds usually do not).
     pub fn is_installed(self) -> bool {
         match self {
@@ -162,9 +163,10 @@ pub struct Options {
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(
-        "the Servo window ({program}) is not installed next to RustyTavern; start it without \
+        "the Servo window ({program}) is not in the {lib} folder next to RustyTavern; start it without \
          --webview to use the system webview, or set {env} to its path",
-        program = servo_host::PROGRAM,
+        program = layout::WINDOW,
+        lib = layout::LIB,
         env = servo_host::PATH_ENV
     )]
     NotInstalled(Engine),

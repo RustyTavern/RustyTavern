@@ -15,9 +15,12 @@ mod job;
 mod lore;
 mod macros;
 mod members;
+mod memory;
 mod note;
 mod options;
+mod parts;
 mod persona;
+mod preset_prompts;
 mod preset_tools;
 mod reply;
 mod revise;
@@ -26,11 +29,15 @@ mod st;
 mod summary;
 mod text;
 mod tools;
+mod tracker;
 
 pub use job::LeftOut;
 pub use job::{Job, SummaryRange};
+pub use memory::{MemoryLeftOut, MemoryLeftOutWhy};
 pub use options::format_from;
-pub use options::{DEFAULT_CONTEXT, setting};
+use options::keep_newest;
+pub use options::{context_length, setting};
+pub use preset_prompts::PRESET_PROMPTS;
 pub(crate) use preset_tools::from_preset;
 pub use preset_tools::{FirstCall, PRESET_TOOLS};
 pub(crate) use text::{asked, prepare_alone};
@@ -73,7 +80,18 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     let chat_id = g.chat()?;
     let (
         (conn_view, user, speaker, scripts, ask),
-        (mut history, mut summary, persona, books, members, vars, reply, st),
+        (
+            mut history,
+            mut summary,
+            mut memories,
+            mut trackers,
+            persona,
+            books,
+            members,
+            vars,
+            reply,
+            st,
+        ),
     ) = engine
         .store
         .read(move |c| {
@@ -92,6 +110,8 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
             let parts = (
                 history::load(c, &cx)?,
                 summary::load(c, &cx)?,
+                memory::load(c, &cx)?,
+                tracker::load(c, &cx)?,
                 persona::load(c, &cx)?,
                 lore::load(c, &cx)?,
                 members::load(c, &cx)?,
@@ -111,6 +131,8 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     if let Some(from) = part.and_then(|p| p.from) {
         history.start_at(from);
         summary = None;
+        memories.drop_covering();
+        trackers.clear();
     }
     let kind = crate::connection::kind_of(&conn_view)?;
     let target = engine.host.target(&user, &conn_view).await?;
@@ -169,14 +191,40 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     members::add(&cx, &mut input);
     macros::add(vars, &cx, &mut input);
     reply::add(reply, &cx, &mut input);
-    let history = history::add(history, &mut summary, &cx, &mut input);
+    let preset_order = preset_prompts::load(g);
+    let order = parts::load(g, &preset_order);
+    order.leave_out(&mut summary, &mut memories);
+    let mut history = history::add(
+        history,
+        &mut summary,
+        &mut memories,
+        &mut trackers,
+        &cx,
+        &mut input,
+    );
     note::add(&cx, &mut input);
+    tracker::add(trackers, &cx, &mut input);
     extension::add(added, &mut input);
     revise::add(&cx, &mut input);
     instruction::add(&cx, &mut input);
     text::add(&cx, &mut input)?;
-    let mut lore = Some(lore::add(books, &cx, &mut input));
-    summary::add(summary, &history.shown, &cx, &mut input);
+    let fired = lore::add(books, &mut memories, &order, &cx, &mut input);
+    let mut lore = Some(fired.uses);
+    // These two change the history the parts before them scan or place text
+    // in. A summary covers the oldest messages, so it goes last.
+    let mut memories_left_out = memory::add(
+        memories,
+        &fired.memories,
+        &mut history.shown,
+        &cx,
+        &mut input,
+    );
+    summary::add(summary, &mut history.shown, &cx, &mut input);
+    // These need what the parts before them filled in, and may take the
+    // history out. At most one of them gives the order.
+    let from_preset = preset_order.is_some();
+    preset_prompts::add(preset_order, &cx, &mut history.shown, &mut input);
+    order.add(&mut history.shown, &mut input);
     // Whoever reads the prompt adds its own text.
     if part.is_none() {
         st::add(st, &history.shown, &mut input);
@@ -191,8 +239,12 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     toolset.add(&mut input);
 
     let mut built = rt_prompt::build(&input, &images::count_with_images);
+    if from_preset && edited.is_none() {
+        preset_prompts::check_room(&input, &built)?;
+    }
     if let Some(edited) = edited {
         lore = None;
+        memories_left_out.clear();
         use_edited(&mut built, edited, kind);
     }
     let images = if cx.vision {
@@ -223,6 +275,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         regex_skipped: history.skipped,
         summary: None,
         left_out: history.left_out,
+        memories_left_out,
     })
 }
 

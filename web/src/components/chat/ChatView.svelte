@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
   import Select from '../ui/Select.svelte';
+  import { trapFocus } from '../../lib/ui/focusTrap';
   import { onMount, tick, untrack } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
   import { ApiError, http } from '../../lib/api/http';
@@ -29,6 +30,9 @@
   import PromptInspector from './PromptInspector.svelte';
   import QuickReplyBar from './QuickReplyBar.svelte';
   import QuickReplyEditor from './QuickReplyEditor.svelte';
+  import SummaryNotice from './SummaryNotice.svelte';
+  import MemoryNotice from './MemoryNotice.svelte';
+  import MakeMemory from '../memory/MakeMemory.svelte';
   import TypingIndicator from './TypingIndicator.svelte';
   import IconButton from '../ui/IconButton.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
@@ -51,12 +55,22 @@
     }
   });
 
+  // Showing a tab puts the cursor back in its message box, on a desktop only:
+  // on a phone it would raise the keyboard.
+  $effect(() => {
+    if (!active || window.matchMedia('(pointer: coarse)').matches) return;
+    queueMicrotask(() => {
+      const a = document.activeElement;
+      if (!a || a === document.body || !a.closest('input, textarea, [contenteditable]')) composer?.focusBox();
+    });
+  });
+
   const conflict = $derived(chat.conflict);
   const lastId = $derived(chat.messages[chat.messages.length - 1]?.id);
 
   const gen = $derived(chat.gen);
 
-  // Picking several messages to delete at once (#479). Null when not picking.
+  // Picking several messages at once, to delete (#479) or remember (MEM-02). Null when not picking.
   let picked = $state<Set<number> | null>(null);
   let anchor: number | null = null;
   /** Messages that can be picked, in path order: not ones still being written. */
@@ -73,6 +87,16 @@
     if (!picked) return;
     picked = selection.toggle(picked, pickable, id, anchor, extend);
     anchor = id;
+  }
+
+  /** The messages a memory is about to be made of. */
+  let remembering = $state.raw<ReturnType<typeof selection.span>>(null);
+  /** Facts are looked for in them instead. */
+  let findingFacts = $state(false);
+  function remember(facts: boolean) {
+    if (!picked) return;
+    findingFacts = facts;
+    remembering = selection.span(picked, pickable);
   }
 
   function stopSelect() {
@@ -107,6 +131,7 @@
     untrack(() => {
       void shown.loadSettings();
       void shown.summary.load();
+      void shown.memories.load();
     });
   });
 
@@ -545,16 +570,20 @@
       <span class="count" aria-live="polite">{pickedIds.length ? t('chat.select.count', { count: pickedIds.length }) : t('chat.select.none')}</span>
       <span class="spacer"></span>
       <button disabled={!selection.hasGaps(picked, pickable)} title={t('chat.select.rangeHint')} onclick={() => picked && (picked = selection.fillRange(picked, pickable))}>{t('chat.select.range')}</button>
+      <button disabled={pickedIds.length === 0} onclick={() => remember(false)}>{t('memory.make.action')}</button>
+      <button disabled={pickedIds.length === 0} onclick={() => remember(true)}>{t('memory.facts.make')}</button>
       <button onclick={stopSelect}>{t('common.action.cancel')}</button>
       <IconButton icon="trash" label={t('chat.select.delete')} danger disabled={pickedIds.length === 0} onclick={() => void deletePicked()} />
     </div>
   {:else if editingId === null}
     <div class="composer-wrap">
+      <SummaryNotice {chat} />
+      <MemoryNotice {chat} />
       {#if chat.genError}
         <div class="gen-error error" role="alert">
           {chat.genError}
           {#if fallback && (chat.failedGen || lastAsk)}<button onclick={retryOnDefault}>{t('chat.connection.retryWith', { name: fallback.name })}</button>{/if}
-          {#if /connection/i.test(chat.genError)}<button onclick={(e) => app.openSettingsPage({ kind: 'connections' }, e)}>{t('chat.view.openConnections')}</button>{/if}
+          {#if /connection/i.test(chat.genError)}<button onclick={(e) => app.openSettingsPage('connections', e)}>{t('chat.view.openConnections')}</button>{/if}
           <button class="icon" aria-label={t('common.action.dismiss')} onclick={() => (chat.genError = null)}>✕</button>
         </div>
       {/if}
@@ -614,7 +643,7 @@
   {/if}
 
   {#if conflict}
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="conflict-title">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="conflict-title" {@attach trapFocus()}>
       <div class="dialog">
         <h2 id="conflict-title">{t('chat.conflict.title')}</h2>
         <p class="muted">{t('chat.conflict.body')}</p>
@@ -631,6 +660,20 @@
         </div>
       </div>
     </div>
+  {/if}
+  {#if remembering}
+    <MakeMemory
+      {chat}
+      ids={remembering.ids}
+      gaps={remembering.gaps}
+      facts={findingFacts}
+      onclose={() => (remembering = null)}
+      onstarted={() => {
+        remembering = null;
+        stopSelect();
+        void chat.memories.show();
+      }}
+    />
   {/if}
 </div>
 

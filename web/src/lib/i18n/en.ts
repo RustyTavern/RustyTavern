@@ -14,6 +14,7 @@ import { errors } from './en/errors';
 import { extensions } from './en/extensions';
 import { library } from './en/library';
 import { lorebooks } from './en/lorebooks';
+import { memory } from './en/memory';
 import { search } from './en/search';
 import { settings } from './en/settings';
 import { shell } from './en/shell';
@@ -39,4 +40,5 @@ export const en = {
   search,
   lorebooks,
   summary,
+  memory,
 } as const satisfies Tree;

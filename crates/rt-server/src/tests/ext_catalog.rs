@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use rt_ext::catalog::sha256;
+use rt_ext::manifest::MAX_SERVER_BYTES;
 use serde_json::{Value, json};
 
 use super::*;
@@ -16,7 +17,7 @@ use crate::ext_catalog::{Catalog, watch_once};
 /// A site whose files a test can change; also counts what was asked for.
 #[derive(Clone, Default)]
 struct Site {
-    files: Arc<Mutex<BTreeMap<String, String>>>,
+    files: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
     asked: Arc<Mutex<Vec<String>>>,
     url: String,
 }
@@ -38,8 +39,12 @@ impl Site {
     }
 
     fn put(&self, path: &str, text: impl ToString) {
-        let text = text.to_string();
-        self.files.lock().unwrap().insert(path.into(), text);
+        self.put_bytes(path, text.to_string().as_bytes());
+    }
+
+    fn put_bytes(&self, path: &str, bytes: &[u8]) {
+        let mut files = self.files.lock().unwrap();
+        files.insert(path.into(), bytes.to_vec());
     }
 
     fn remove(&self, path: &str) {
@@ -59,6 +64,16 @@ impl Site {
         self.put("/index.json", json!({"format": 1, "extensions": [entry]}));
     }
 
+    /// Lists `clock` in the catalog, with a module and this server part.
+    fn list_clock(&self, version: &str, wasm: &[u8], permissions: &[&str]) {
+        self.put("/clock.js", "export default 1;");
+        self.put_bytes("/clock.wasm", wasm);
+        let entry = json!({"manifest": clock(version, "clock.wasm", permissions),
+                           "module": "clock.js", "sha256": sha256(b"export default 1;"),
+                           "server": "clock.wasm", "server_sha256": sha256(wasm)});
+        self.put("/index.json", json!({"format": 1, "extensions": [entry]}));
+    }
+
     async fn harness(&self, mode: AuthMode) -> Harness {
         let catalog = Catalog::at(&format!("{}/index.json", self.url));
         harness_with(mode, |s| s.catalog = Arc::new(catalog)).await
@@ -68,6 +83,19 @@ impl Site {
 fn manifest(id: &str, version: &str, permissions: &[&str]) -> Value {
     json!({"id": id, "name": "Notes", "version": version, "sdk": "^0.1", "main": "main.js",
            "permissions": permissions})
+}
+
+/// The server part of `rt-ext`'s tests.
+const GUEST: &[u8] = include_bytes!("../../../rt-ext/tests/guest/guest.wasm");
+
+/// Another file that works the same: a custom section named `x` at the end.
+fn other_guest() -> Vec<u8> {
+    [GUEST, &[0, 2, 1, b'x']].concat()
+}
+
+fn clock(version: &str, file: &str, permissions: &[&str]) -> Value {
+    json!({"id": "clock", "name": "Clock", "version": version, "sdk": "^0.1.1",
+           "main": "clock.js", "server": {"file": file}, "permissions": permissions})
 }
 
 async fn post(h: &Harness, path: &str, body: Value) -> (StatusCode, Value) {
@@ -228,6 +256,155 @@ async fn updates_only_notify_and_more_access_needs_a_new_grant() {
 }
 
 #[tokio::test]
+async fn a_server_part_from_the_catalog_is_installed_and_updated() {
+    let site = Site::start().await;
+    site.list_clock("1.0.0", GUEST, &["storage"]);
+    let h = site.harness(AuthMode::Local).await;
+    let offer = offered(&h).await;
+    assert_eq!(offer["needs"], json!(["storage", "server"]));
+    assert_eq!(site.asked("/clock.wasm"), 0, "browsing downloads no file");
+    let from = json!({"catalog": "clock"});
+    let body = install_body("op-srv-0001", from.clone(), &offer["pin"], 0);
+    let e = ok(&h, INSTALL, body).await;
+    assert_eq!((&e["ui"], &e["server"]), (&json!(true), &json!(true)));
+    let stored: Vec<u8> = h
+        .store
+        .read(|c| Ok(c.query_row("SELECT server_code FROM extensions", [], |r| r.get(0))?))
+        .await
+        .unwrap();
+    assert!(stored == GUEST);
+    let on = json!({"op_id": "op-srv-0002", "enabled": true, "granted": e["needs"],
+                    "base_rev": 0});
+    ok(&h, "/api/extensions/clock/enabled", on).await;
+    let j = ok(&h, CHECK, json!({})).await;
+    assert_eq!(j[0]["source"]["update"], Value::Null);
+
+    // Only the server part is another one: that is an update too.
+    site.list_clock("1.0.0", &other_guest(), &["storage"]);
+    let j = ok(&h, CHECK, json!({})).await;
+    let same = json!({"version": "1.0.0", "adds": []});
+    assert_eq!(j[0]["source"]["update"], same);
+
+    let more = ["storage", "hook:before-prompt"];
+    site.list_clock("1.1.0", &other_guest(), &more);
+    let j = ok(&h, CHECK, json!({})).await;
+    let update = json!({"version": "1.1.0", "adds": ["hook:before-prompt"]});
+    assert_eq!(j[0]["source"]["update"], update);
+    assert_eq!(j[0]["allowed"], true, "a check installs nothing");
+    let pin = offered(&h).await["pin"].clone();
+    let rev = e["rev"].as_i64().unwrap();
+    let e = ok(&h, INSTALL, install_body("op-srv-0003", from, &pin, rev)).await;
+    assert_eq!(e["allowed"], false, "it waits for the user");
+    assert_eq!(e["missing"], json!(["hook:before-prompt"]));
+}
+
+#[tokio::test]
+async fn a_server_part_that_is_not_the_reviewed_one_stops_the_install() {
+    let site = Site::start().await;
+    site.list_clock("1.0.0", GUEST, &[]);
+    let h = site.harness(AuthMode::Local).await;
+    let pin = offered(&h).await["pin"].clone();
+    let from = json!({"catalog": "clock"});
+    let refused = async |op: &str| {
+        let r = post(&h, INSTALL, install_body(op, from.clone(), &pin, 0)).await;
+        assert_eq!(
+            installed(&h).await,
+            Value::Null,
+            "nothing of it is installed"
+        );
+        r
+    };
+
+    site.put_bytes("/clock.wasm", &other_guest());
+    let (s, j) = refused("op-srv-0001").await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY);
+    assert_eq!(j["details"]["variant"], "hash");
+
+    // The other way round, the module is the wrong one.
+    site.put_bytes("/clock.wasm", GUEST);
+    site.put("/clock.js", "export default 'other';");
+    let (_, j) = refused("op-srv-0002").await;
+    assert_eq!(j["details"]["variant"], "hash");
+
+    site.put("/clock.js", "export default 1;");
+    site.put_bytes("/clock.wasm", &vec![0; MAX_SERVER_BYTES + 1]);
+    let (s, j) = refused("op-srv-0003").await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY);
+    let why = j["details"]["reason"].as_str().unwrap();
+    assert!(why.contains("larger than 16384 KB"), "{why}");
+
+    site.remove("/clock.wasm");
+    assert_eq!(refused("op-srv-0004").await.0, StatusCode::NOT_FOUND);
+
+    // Reviewed, but not something this server can run.
+    site.list_clock("1.0.1", b"not wasm", &[]);
+    let pin = offered(&h).await["pin"].clone();
+    let body = install_body("op-srv-0005", from.clone(), &pin, 0);
+    let (s, j) = post(&h, INSTALL, body).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(j["message"].as_str().unwrap().contains("not a WASM file"));
+    assert_eq!(installed(&h).await, Value::Null);
+}
+
+#[tokio::test]
+async fn an_entry_without_the_hash_of_its_server_part_is_unusable() {
+    let site = Site::start().await;
+    let entry = json!({"manifest": clock("1.0.0", "clock.wasm", &[]), "module": "clock.js",
+                       "sha256": sha256(b""), "server": "clock.wasm"});
+    site.put("/index.json", json!({"format": 1, "extensions": [entry]}));
+    let h = site.harness(AuthMode::Local).await;
+    let (_, _, j) = send(&h.app, get("/api/extension-catalog", None)).await;
+    assert_eq!(j["offers"], json!([]));
+    let why = j["unusable"][0]["reason"].as_str().unwrap();
+    assert!(why.contains("server_sha256"), "{why}");
+}
+
+#[tokio::test]
+async fn a_server_part_at_an_address_comes_from_the_same_site() {
+    let (site, other) = (Site::start().await, Site::start().await);
+    let h = harness_with(AuthMode::Local, |s| {
+        s.catalog = Arc::new(Catalog::at("off"))
+    })
+    .await;
+    // Both may be contacted, so only the rule about the site is left.
+    for (op, url) in [("op-srv-0001", &site.url), ("op-srv-0002", &other.url)] {
+        let approve = json!({"op_id": op, "url": url});
+        ok(&h, "/api/endpoints/approve", approve).await;
+    }
+    let look = json!({"from": {"url": format!("{}/x/", site.url)}});
+    site.put("/x/clock.js", "export default 1;");
+    other.put_bytes("/x/part.wasm", GUEST);
+    let elsewhere = format!("{}/x/part.wasm", other.url);
+    site.put("/x/manifest.json", clock("1.0.0", &elsewhere, &[]));
+    let (s, j) = post(&h, LOOK, look.clone()).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(j["message"].as_str().unwrap().contains("server.file"));
+    assert_eq!(other.asked("/x/part.wasm"), 0);
+    assert_eq!(site.asked("/x/clock.js"), 0);
+
+    site.put("/x/manifest.json", clock("1.0.0", "part.wasm", &[]));
+    site.put_bytes("/x/part.wasm", &vec![0; MAX_SERVER_BYTES + 1]);
+    let (s, j) = post(&h, LOOK, look.clone()).await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY);
+    assert!(j["message"].as_str().unwrap().contains("larger than"));
+
+    site.put_bytes("/x/part.wasm", GUEST);
+    let offer = ok(&h, LOOK, look.clone()).await;
+    // The server part changed after the admin looked.
+    site.put_bytes("/x/part.wasm", &other_guest());
+    let body = install_body("op-srv-0003", look["from"].clone(), &offer["pin"], 0);
+    assert_eq!(post(&h, INSTALL, body).await.0, StatusCode::CONFLICT);
+    assert_eq!(installed(&h).await, Value::Null);
+    site.put_bytes("/x/part.wasm", GUEST);
+    let body = install_body("op-srv-0004", look["from"].clone(), &offer["pin"], 0);
+    assert_eq!(ok(&h, INSTALL, body).await["server"], true);
+
+    site.put_bytes("/x/part.wasm", &other_guest());
+    let j = ok(&h, CHECK, json!({})).await;
+    assert_eq!(j[0]["source"]["update"]["version"], "1.0.0");
+}
+
+#[tokio::test]
 async fn an_address_works_like_the_catalog_once_it_may_be_contacted() {
     let site = Site::start().await;
     // No catalog, and so nothing the operator vouches for.
@@ -290,6 +467,23 @@ async fn a_catalog_entry_cannot_lead_the_server_into_the_local_network() {
         (StatusCode::FORBIDDEN, &json!("endpoint_internal"))
     );
     assert_eq!(inside.asked("/secret.js"), 0);
+
+    // Nor can its server part, when the module is on the catalog's own site.
+    site.list_clock("1.0.0", GUEST, &[]);
+    inside.put_bytes("/clock.wasm", GUEST);
+    let entry = json!({"manifest": clock("1.0.0", "clock.wasm", &[]), "module": "clock.js",
+                       "sha256": sha256(b"export default 1;"),
+                       "server": format!("{}/clock.wasm", inside.url),
+                       "server_sha256": sha256(GUEST)});
+    site.put("/index.json", json!({"format": 1, "extensions": [entry]}));
+    let pin = offered(&h).await["pin"].clone();
+    let body = install_body("op-cat-0002", json!({"catalog": "clock"}), &pin, 0);
+    let (s, j) = post(&h, INSTALL, body).await;
+    assert_eq!(
+        (s, &j["error"]),
+        (StatusCode::FORBIDDEN, &json!("endpoint_internal"))
+    );
+    assert_eq!(inside.asked("/clock.wasm"), 0);
 }
 
 #[tokio::test]

@@ -160,6 +160,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
         .first()
         .is_some_and(|s| crate::prompt::from_preset(&s.call_id));
     let limit = crate::tools::round_limit(&g) + usize::from(prefilled);
+    let mut cut = false;
     let mut outcome: (End, Option<String>) = loop {
         let round = steps.last().map_or(0, |s| s.round as usize + 1);
         if round > 0 {
@@ -232,6 +233,10 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
             Pumped::Stopped(_) => (End::Cancelled, None),
             Pumped::Error(ref e) => (End::Error, Some(failed(e.clone()))),
         };
+        cut = matches!(
+            pumped,
+            Pumped::Full | Pumped::Ended(Some(rt_gen::Finish::Length))
+        );
         if let Pumped::Ended(Some(rt_gen::Finish::Length)) = pumped
             && let Some(budget) = finish_budget(&g, &job, written.this_round().0)
         {
@@ -248,6 +253,11 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
         outcome = (End::Error, Some(ONLY_THOUGHT.into()));
     } else if outcome.0 == End::Done && text.is_empty() && !steps.is_empty() {
         outcome = (End::Error, Some(ONLY_CALLED.into()));
+    } else if outcome.0 == End::Done && text.trim().is_empty() && g.kind == GenKind::Summary {
+        // It has no message to be missing from, so nothing else would tell.
+        let later = g.catch_up.is_some_and(|c| c.chunk > 1);
+        let why = if later { NO_LATER_SUMMARY } else { NO_SUMMARY };
+        outcome = (End::Error, Some(why.into()));
     }
     // Output scripts change the stored reply, so they run on the final
     // text before it is saved (PRM-07). An impersonated reply is the
@@ -281,6 +291,17 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
             }
         }
     }
+    // A memory stands in for its messages, so one without its end must say so.
+    // And half an answer about trackers must not be taken for a whole one.
+    if cut && matches!(g.owner.as_str(), gens::OWNER_MEMORY | gens::OWNER_TRACKER) {
+        let marked = engine
+            .store
+            .write(Durability::Normal, move |tx| gens::cut_job(tx, id))
+            .await;
+        if let Err(e) = marked {
+            tracing::warn!(error = %e, id, "could not mark an answer as cut off");
+        }
+    }
     end(
         engine,
         id,
@@ -294,9 +315,14 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
 
 const ONLY_THOUGHT: &str = "The model wrote its thinking but no reply. Regenerate to try again, or raise the reply length if this keeps happening.";
 
+const NO_SUMMARY: &str = "The model wrote no summary. Summarize again. If the model thinks before it answers, raise the longest summary in the summary settings, because thinking counts toward it.";
+
+/// For a catch-up with a finished part, which opens for review.
+const NO_LATER_SUMMARY: &str = "The model wrote no summary for the next part, so the catch-up stopped. The finished part waits for review; accept it, then Summarize again. If the model thinks before it answers, raise the longest summary in the summary settings first, because thinking counts toward it.";
+
 const TOO_MANY_CALLS: &str = "The model asked for more tool calls at once than RustyTavern runs, so the reply was stopped. Regenerate to try again.";
 
-const ONLY_CALLED: &str = "The model called tools but wrote no reply. Regenerate to try again, or raise the number of tool rounds under Settings, Tools if this keeps happening.";
+const ONLY_CALLED: &str = "The model called tools but wrote no reply. Regenerate to try again, or raise the number of tool rounds under Settings, Tools and skills if this keeps happening.";
 
 /// Keeps the newest request of a job for the inspector.
 async fn save_sent(engine: &Engine, id: i64, sent: &crate::sent::Sent) {

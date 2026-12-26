@@ -80,7 +80,7 @@
   const shown = $derived(snapshots ? (showAll ? snapshots : snapshots.slice(0, 5)) : []);
 </script>
 
-<section>
+<section data-setting="safe_mode">
   <h2>{t('admin.snapshots.title')}</h2>
   {#if app.safeMode?.active}
     <p>
@@ -95,7 +95,7 @@
     <p class="muted">{t('admin.snapshots.about')}</p>
   {/if}
 
-  <div class="row">
+  <div class="row" data-setting="snapshots.take">
     <button onclick={take} disabled={busy}>{t('admin.snapshots.take')}</button>
     <span class="muted small">{t('admin.snapshots.takeAbout')}</span>
   </div>

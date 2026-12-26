@@ -130,6 +130,17 @@ impl<F> Gen<F> {
         .await
     }
 
+    /// Waits until no job runs. A job says it is done a moment before the
+    /// engine lets go of it, and the file writers skip a busy engine.
+    async fn idle(&self) {
+        let mut busy = self.h.state.engine.watch_busy();
+        let wait = busy.wait_for(|busy| !busy);
+        tokio::time::timeout(Duration::from_secs(10), wait)
+            .await
+            .expect("a job never ended")
+            .unwrap();
+    }
+
     async fn message(&self, id: i64) -> Value {
         send(&self.h.app, get(&format!("/api/messages/{id}"), None))
             .await
@@ -2046,6 +2057,7 @@ async fn a_reply_reaches_the_jsonl_file() {
     let (_, _, jobs) = send(&g.h.app, get("/api/admin/jobs", None)).await;
     assert!(jobs["jsonl_unwritten_changes"].as_i64().unwrap() > 0);
 
+    g.idle().await;
     assert_eq!(crate::jsonl::write_once(&g.h.state).await, 1);
     let text = std::fs::read_to_string(&file).unwrap();
     assert_eq!(lines(&file), before + 2, "{text}");
@@ -2442,14 +2454,23 @@ async fn a_regex_script_past_its_bound_is_skipped_and_recorded() {
 }
 
 mod card_review;
+mod earlier_reply;
 mod finish;
 mod group_opening;
 mod instruction;
 mod knowledge;
 mod locks;
 mod mcp;
+mod memory_books;
+mod memory_combine;
+mod memory_drafts;
+mod memory_facts;
+mod memory_topic;
 mod names;
+mod preset_prompts;
 mod preset_tools;
+mod preset_values;
+mod prompt_parts;
 mod revise;
 mod server_extensions;
 mod st_extensions;
@@ -2461,6 +2482,7 @@ mod swipes;
 mod text;
 mod thinking;
 mod tools;
+mod trackers;
 
 fn png_bytes(w: u32, h: u32) -> Vec<u8> {
     let img = image::RgbImage::from_pixel(w, h, image::Rgb([10, 120, 200]));
@@ -2623,12 +2645,7 @@ async fn the_card_folder_waits_for_a_reply() {
     g.wait(id, |j| j["status"] == "running").await;
     assert_eq!(crate::card_folder::write_once(&g.h.state).await.written, 0);
     g.finished(id).await;
-    for _ in 0..100 {
-        if !g.h.state.engine.busy() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    g.idle().await;
     assert_eq!(crate::card_folder::write_once(&g.h.state).await.written, 1);
 }
 

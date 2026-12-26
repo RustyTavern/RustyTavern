@@ -8,6 +8,7 @@ import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { choose } from '../lib/select.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { openSettings } from '../lib/settings.ts';
 
 const ASK = 'Two doors. <tool_call>{"name":"ask_user","arguments":{"question":"Which door do you take?","choices":["Left","Right"]}}</tool_call>';
 
@@ -44,8 +45,7 @@ const question = (page: Page) => last(page).getByRole('group', { name: 'Question
 
 test('questions are turned off and on in Settings', { tag: '@phone' }, async ({ page }) => {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings' }).first().click();
-  await page.getByRole('button', { name: 'Tools…' }).click();
+  await openSettings(page, 'Tools and skills');
   const select = page.getByRole('combobox', { name: 'Permission for Ask you questions' });
   const saved = async () => (await env.api.get<{ name: string; permission: string }[]>('/api/tools')).find((x) => x.name === 'ask_user')?.permission;
   await expect(select).toContainText('On');

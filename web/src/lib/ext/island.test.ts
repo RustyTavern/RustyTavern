@@ -155,6 +155,46 @@ test('a reply does not wait long for an extension that hangs', async () => {
   vi.useRealTimers();
 });
 
+test('before a reply it hears of a message the user sent while the chat was read again', async () => {
+  const { i, told, run } = island(['chat:read', 'prompt'], { interceptor: 'f' });
+  const page = (...messages: Message[]) => ({ messages, prev: null });
+  routes['/chats/5/history'] = () => page(msg(1));
+  await i.open(5);
+  // After a pause: message 2 came from another device, and 3 is the user's.
+  // This read began before 3 was stored; the next one has it.
+  let answer!: (p: unknown) => void;
+  routes['/chats/5/history'] = () => new Promise((r) => (answer = r));
+  void i.catchUp();
+  await vi.waitFor(() => expect(answer).toBeDefined());
+  let known: number[] = [];
+  run.mockImplementation(async () => {
+    known = i.state!.messages.map((m) => m.id);
+    told.push(['run', null]);
+    return null;
+  });
+  void i.sent(msg(3));
+  const ready = i.beforeReply({ chatId: 5, kind: 'new' } as any);
+  routes['/chats/5/history'] = () => page(msg(1), msg(2), msg(3));
+  answer(page(msg(1), msg(2)));
+  await ready;
+  expect(known).toEqual([1, 2, 3]);
+  const order = told.map(([e, d]) => d?.event ?? e);
+  expect(order.indexOf('MESSAGE_SENT')).toBeGreaterThan(order.lastIndexOf('chat'));
+  expect(order.indexOf('MESSAGE_SENT')).toBeLessThan(order.indexOf('run'));
+});
+
+test('a reply goes on when the extension stops while the chat is read', async () => {
+  const { i } = island(['chat:read', 'prompt'], { interceptor: 'f' });
+  let answer!: (p: unknown) => void;
+  routes['/chats/5/history'] = () => new Promise((r) => (answer = r));
+  void i.open(5);
+  await vi.waitFor(() => expect(answer).toBeDefined());
+  const ready = i.beforeReply({ chatId: 5, kind: 'new' } as any);
+  i.end();
+  answer({ messages: [msg(1)], prev: null });
+  await ready;
+});
+
 test('Stored sends changes in turn, each on the revision before it, and skips what is there', async () => {
   const sent: [unknown, number][] = [];
   const s = new Stored(async (v, rev) => {

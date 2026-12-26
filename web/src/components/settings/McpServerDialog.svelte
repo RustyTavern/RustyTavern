@@ -7,7 +7,6 @@
   import type { ApproveEndpoint, CreateMcpServer, McpServer, UpdateMcpServer } from '../../lib/api/types';
   import { t } from '../../lib/i18n/index.svelte';
   import { readArgs, readEnv } from '../../lib/mcp';
-  import { trapFocus } from '../../lib/ui/focusTrap';
   import { modal } from '../../lib/ui/modal.svelte';
 
   interface Props {
@@ -92,7 +91,6 @@
 <div class="modal" {@attach modal(onclose)} role="dialog" aria-modal="true" aria-labelledby="mcp-title">
   <form
     class="dialog"
-    {@attach trapFocus()}
     onsubmit={(e) => {
       e.preventDefault();
       void save();

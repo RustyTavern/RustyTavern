@@ -79,9 +79,9 @@ Card review (LIB-17) keeps its state in `detail`: `{ character_id, missing, acce
 
 **Text job request:** `{ op_id, chat_id?, connection_id?, context: "none" | "chat", messages: [{ role, content }], max_tokens?, samplers?, label, background }`. With `context: "chat"` the chat's normal prompt is built first and `messages` follow it. The `messages` are sent as written, without macros. There is no general endpoint: a core feature queues from its own route with `generate::queue_text`, an extension through `/api/ext/{id}/generate`, which checks its grant.
 
-- Priority: replies 0, a text job someone is waiting for -1, background -10 (core rule 11).
+- Priority: replies 0, a text job someone is waiting for -1 (0 for a memory the user asked for, `with_replies`), background -10 (core rule 11).
 - Reading: `GET /api/generations/{id}` as today, for the owner's user only. `POST /api/generations/{id}/used` with an `op_id` marks it used.
-- After a restart a running text job is `interrupted` and keeps its partial text; whoever asked decides whether to ask again.
+- After a restart a running text job is `interrupted` and keeps its partial text; whoever asked decides whether to ask again. An update of trackers (`core:tracker`, #94) is queued again instead.
 - Cleanup: a used result goes after one day, an unused one after 30 days.
 
 **What a request keeps.** The `request` JSON is written when the job is queued and never changes, so a job survives a restart and later edits. Its top-level keys: `settings`, `connection`, `prompt` (edited in the inspector), `speaker`, `instruction` (#97), `revise` (#187, `{ swipe_index, text }`), `shown_swipe` (#565), `text` (#566) and `summary_*`. Each issue adds its own key; none needs a migration.
@@ -101,7 +101,7 @@ A part leaves out what it does not need: the author's note only has `add`. `add`
 
 `rt_prompt::Input` gains fields; it never changes meaning of existing ones. Tests build it with `..Input::default()`, so a new field does not break other branches.
 
-**Order in the prompt**, top to bottom. A new part takes its place here:
+**Order in the prompt**, top to bottom, when the user set none. A new part takes its place here:
 
 | Place | Part | Trimmed to fit | Issue |
 |---|---|---|---|
@@ -110,8 +110,8 @@ A part leaves out what it does not need: the author's note only has `add`. `add`
 | 3 | Other members' cards | No | |
 | 4 | World Info after the card, then the tools for models without tool fields | No | #122 |
 | 5 | Example dialogue | Yes, first | |
-| 6 | Chat summary | No | |
-| 7 | History, with text at a depth between its messages | Oldest first | extension text #121 #126 |
+| 6 | Memories (#86) by their order, then the chat summary | No | #881 |
+| 7 | History, with text at a depth between its messages | Oldest first | extension text #121 #126, tracker states #94 |
 | 8 | Post-history instructions | No | |
 | 9 | The reply being revised | No | #187 |
 | 10 | Instruction for this reply | No | #97 |
@@ -119,6 +119,15 @@ A part leaves out what it does not need: the author's note only has `add`. `add`
 | 12 | What this reply wrote before its tool calls, the calls and their results, and the reply start again | No | #122 #185 |
 
 Every part is its own labeled segment, so the inspector shows it without extra work. Extensions add text only at place 7, with their name in the label.
+
+**The user's order (#881).** The setting `prompt_parts_order` is a list of `{"part": "summary", "on": true}`, resolved like every other reply setting: all chats, connection, preset, character or group, chat. The names are in `rt_core::prompt_parts` and cover places 1 to 8. The rules:
+
+- `PartsOrder::read` gives every part once: unknown and repeated names are skipped, and a part that is missing is on and goes after the one it follows in the built-in order. So a new part needs only its place in `PARTS`, not a change to stored lists. A value that is no list is no order.
+- `rt-engine/src/prompt/parts.rs` turns it into `Input::order` and leaves out what is switched off before anything is trimmed. Card fields next to each other are one system turn. The story layout of a prompt format is used only while no order is set.
+- The tools text goes right before the history once an order is set, after a summary or memories that stand there. Places 9 to 12 stay last, and texts at a depth stay at their depth, also with the history off.
+- A chat completion preset with prompt entries has its own order, and this setting is not used while it is active.
+- A queued reply keeps the order it was queued with. Summaries and text jobs use the built-in order with every part on.
+- With Summary off, automatic summaries pause, unless `summary_auto_when_off` is `true`. The page stores that answer together with the switch.
 
 ## 4. Guided replies and revisions (#97, #187)
 
@@ -160,6 +169,7 @@ Tools that differ per user come from an `rt_ext::tools::Source`, joined with `To
 - Calls and results are message parts of kind `tool_call` and `tool_result`, which the schema already allows.
 - A question to the user (#124) is the built-in tool `ask_user` (`Tool::is_question`). Its call always waits and never runs: the user's words become the result, in the same write that moves it to `done`. Skipping it is `refused`. The question and its choices are read once, into `generation_steps.question` and the `tool_call` part, so clients never parse the model's arguments.
 - A preset can bring tool entries (PRM-16, #185). Each is an entry of the preset's `prompts` with a `rustytavern_tool` object (`rt_core::preset_tools`): `declare` is a tool the preset answers with fixed text and macros, `state` is a call already answered when the reply starts, `call` is a call every reply starts with. The active preset's entries are copied into the job (`preset_tools`), so an edit does not change a queued reply. Declared tools and state run nothing and need no permission; a `call` runs the user's tool under that tool's permission and is left out while the tool is off. A tool of the user's keeps its name when a preset declares the same one. The calls a reply starts with are recorded as steps before the first request and do not use up a round; state is sent with every request and is not a step. Everywhere tools do not go (Continue, impersonate, revisions, jobs, backends without tools), neither do the entries.
+- The text entries of a chat completion preset are copied into the job the same way (`preset_prompts`, `rt_core::preset_prompts`). `rt-engine` turns them into `Input::order`, which gives `rt_prompt::build` the order of the parts. Only replies get them: summaries and text jobs keep the built-in order.
 - `POST /api/tools/calls/{step}/answer` takes `allow`, and `answer` for a question. The same answer again changes nothing; another one is a conflict.
 
 ## 6. Reading chats (#181)

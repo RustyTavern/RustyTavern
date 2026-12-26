@@ -114,11 +114,11 @@
 </script>
 
 <div class="pp">
-  <h1>{t('settings.personas.title')}</h1>
+  <h1>{t('settings.index.page.personas')}</h1>
   <p class="muted">{t('settings.personas.intro', { macro: '{{user}}' })}</p>
   {#if error}<p class="error">{error}</p>{/if}
 
-  <ul>
+  <ul data-setting="personas.default">
     {#each list as p (p.id)}
       <li class={{ on: editing?.id === p.id }}>
         {#if p.avatar_hash}
@@ -136,7 +136,7 @@
       </li>
     {/each}
   </ul>
-  <div><button onclick={create}>{t('settings.personas.add')}</button></div>
+  <div data-setting="personas.add"><button onclick={create}>{t('settings.personas.add')}</button></div>
 
   {#if editing}
     <div class="editor">

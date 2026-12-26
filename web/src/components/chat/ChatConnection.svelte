@@ -80,7 +80,7 @@
         ...scopes.map((scope) => http.get<ScopeView>('/api/settings' + qs({ scope }))),
       ]);
       connections = c;
-      presets = p.filter((x) => x.kind === 'generation');
+      presets = p.filter((x) => x.kind === 'generation' || x.kind === 'chat_completion');
       stored = Object.fromEntries(views.map((v) => [v.scope, v.entries]));
     } catch (e) {
       app.toast(errText(e), 'error');

@@ -176,7 +176,7 @@ Memory features are inspired by **MemoryBooks by Aiko Hanasaki**, and by Message
 | UI-05 | Dialogue coloring per character | P2 | Later | EXT Smart Dialogue Colorizer |
 | UI-06 | Chat top bar with chat actions; avatar banners | P2 | Later | EXT Top Info Bar, EXT AvatarBanner |
 | UI-07 | Slash commands and quick-reply buttons | P1 | M2 | ST Quick Replies, STscript |
-| UI-08 | Keyboard shortcuts; Esc and back-button behavior on phones | P1 | M2 | ST |
+| UI-08 | Keyboard shortcuts; Esc and back-button behavior on phones, where back goes from a settings page to the index of Settings | P1 | M2 | ST |
 | UI-09 | Visual novel mode, expressions / sprites | P2 | Later | ST, RA, EXT SceneCast |
 | UI-10 | Localization | P2 | Later | ST |
 | UI-11 | Typing indicator | P1 | M1 | EXT Typing Indicator |
@@ -282,6 +282,7 @@ TauriTavern keeps SillyTavern's frontend on a Rust backend. These ideas came fro
 | PRM-15 | Request inspector: each prompt segment labeled with its source and token count, diff against the last request, secrets redacted | P1 | M2 | TT |
 | PRM-16 | Preset tool entries: declare tools, prefill a tool call, inject state as a tool result | P2 | M4 | TT |
 | PRM-17 | Fast token estimation cached per chat | P0 | M1 | TT |
+| PRM-18 | Set the order of the prompt's parts and switch parts off, for all chats, a connection or a preset, and save it as a preset | P1 | M4 | OWN |
 | AST-07 | Revise the last reply with an instruction, starting from the current swipe including manual edits | P1 | M3 | TT `/fix` |
 | AST-08 | In-app assistant that answers how-to questions from the docs and can point at or operate the UI | P3 | Later | TT |
 | MEM-12 | Hybrid recall over chat history: vector plus keyword results merged (reciprocal rank fusion) | P2 | M3 | TT |
@@ -308,7 +309,9 @@ TauriTavern keeps SillyTavern's frontend on a Rust backend. These ideas came fro
 | UI-15 | Desktop shell with two engines (system webview, Servo) and a memory benchmark against Firefox to pick the default | P0 | M1 | OWN request |
 | TAG-09 | Personal embedding adapter trained from accepted and rejected merges | P2 | M2 | OWN request |
 | UI-16 | Shared `rt-client` crate (API types, op queue, events, settings, view models) used by every UI shell | P1 | M1 | OWN spike |
-| UI-17 | Split view: two panes on wide screens, any tab docked beside another; Settings pages open beside the current tab (#412) | P1 | M2 | OWN request |
+| UI-17 | Split view: two panes on wide screens, any tab docked beside another (#412) | P1 | M2 | OWN request |
+| UI-18 | Settings with an index of pages in groups and a box that finds a setting by its name or help text; pages open next to the index (#761) | P1 | 0.5 | OWN request |
+| UI-21 | Settings opens on the connection, preset and persona in use, changed in place; on a computer it also lists every setting changed from its default, with a Reset that can be undone (#892) | P1 | 0.5 | OWN request |
 | OPS-13 | SillyTavern support as a bundled module behind one `Interop` interface, on by default, switchable off; RisuAI and Agnai use the same interface (#413) | P1 | M2 | OWN request |
 | OPS-14 | Copy chosen characters and chats to another RustyTavern server, such as a phone, as a file or straight over the network (#545); pushing changes back and staying in sync come later | P1 | v0.3.0 | OWN request |
 | OPS-15 | Use the desktop window with a RustyTavern server on another computer, with no server on this one; the address is asked for and changed in the app, or given with `--connect` (#727) | P1 | v0.4.0 | OWN request |

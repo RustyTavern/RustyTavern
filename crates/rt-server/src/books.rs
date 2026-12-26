@@ -11,7 +11,7 @@ use rt_core::settings::Scope;
 use rt_engine::books::{ChatBook, for_chat};
 use rt_store::books::{self, BookPatch, BookSummary, BookView, LinkMode, LinkView, PresetView};
 use rt_store::lore_entries::{self, BookAt, TransferMode};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
@@ -54,6 +54,10 @@ pub fn routes() -> axum::Router<AppState> {
             )),
         )
         .route("/api/lorebooks/{id}/export", routing::get(export))
+        .route(
+            "/api/lorebooks/{id}/make-memories",
+            routing::post(make_memories),
+        )
         .route("/api/presets", routing::get(presets).post(create_preset))
         .route("/api/presets/{id}/rename", routing::post(rename_preset))
         .route("/api/presets/{id}/adopt", routing::post(adopt))
@@ -89,18 +93,73 @@ pub async fn list(
     ))
 }
 
+#[derive(Debug, Serialize)]
+pub struct OneBook {
+    #[serde(flatten)]
+    pub book: BookView,
+    /// How many of its entries can be turned into memories. 0 while the
+    /// module that knows their format is off.
+    pub memory_entries: usize,
+}
+
 /// `GET /api/lorebooks/{id}`
 pub async fn get_one(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): User,
     Path(id): Path<i64>,
-) -> ApiResult<Json<BookView>> {
+) -> ApiResult<Json<OneBook>> {
     Ok(Json(
         state
             .store
-            .read(move |c| books::book(c, user.id, id))
+            .read(move |c| {
+                let book = books::book(c, user.id, id)?;
+                let mut memory_entries = 0;
+                for m in interop::modules() {
+                    if interop::enabled(c, user.id, m)? {
+                        memory_entries += m.import().memories_in(&book.data);
+                    }
+                }
+                Ok(OneBook {
+                    book,
+                    memory_entries,
+                })
+            })
             .await?,
     ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MakeMemoriesBody {
+    pub op_id: String,
+    pub base_rev: i64,
+}
+
+/// `POST /api/lorebooks/{id}/make-memories {op_id, base_rev}`: turns the
+/// entries another frontend kept as memories into a memory book, where the
+/// lorebook is attached. They move to the trash, after a snapshot.
+pub async fn make_memories(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<MakeMemoriesBody>,
+) -> ApiResult<Json<Value>> {
+    let module = interop::sillytavern(&state, user.id).await?;
+    state.store.snapshot("pre-memories").await?;
+    let uid = user.id;
+    op(
+        &state,
+        uid,
+        &headers,
+        b.op_id,
+        format!("lorebook/{id}/make-memories"),
+        move |tx| {
+            let v = module.import().make_memories(tx, uid, id, b.base_rev)?;
+            let rev = v.rev;
+            Ok((v, Some(rev)))
+        },
+    )
+    .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -483,10 +542,12 @@ pub struct PresetBody {
     pub op_id: String,
     pub name: String,
     pub copy_from: Option<i64>,
+    /// `user` or `connection:<id>`: starts with what is set there.
+    pub from_settings: Option<Scope>,
 }
 
-/// `POST /api/presets {op_id, name, copy_from?}`: a generation preset. Its
-/// values are settings at scope `preset:<id>`.
+/// `POST /api/presets {op_id, name, copy_from? | from_settings?}`: a
+/// generation preset. Its values are settings at scope `preset:<id>`.
 pub async fn create_preset(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): User,
@@ -501,7 +562,15 @@ pub async fn create_preset(
         b.op_id,
         "presets/new".into(),
         move |tx| {
-            let p = books::create_preset(tx, uid, &b.name, b.copy_from)?;
+            let p = match (b.copy_from, b.from_settings) {
+                (copy_from, None) => books::create_preset(tx, uid, &b.name, copy_from)?,
+                (None, Some(from)) => books::preset_from_settings(tx, uid, &b.name, from)?,
+                (Some(_), Some(_)) => {
+                    return Err(rt_store::StoreError::Invalid(
+                        "a preset starts from copy_from or from_settings, not both".into(),
+                    ));
+                }
+            };
             let rev = p.rev;
             Ok((p, Some(rev)))
         },
@@ -545,9 +614,9 @@ pub struct OpOnly {
     pub op_id: String,
 }
 
-/// `POST /api/presets/{id}/adopt {op_id}`: turns an imported SillyTavern
-/// text-completion preset into settings in its own scope, so it can be
-/// chosen as the active preset. Existing values in the scope are replaced.
+/// `POST /api/presets/{id}/adopt {op_id}`: copies the numbers of an imported
+/// SillyTavern preset into settings in its own scope, replacing those there.
+/// They apply without this; a copy no longer follows edits to the file's.
 pub async fn adopt(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): User,
@@ -564,7 +633,7 @@ pub async fn adopt(
         format!("preset/{id}/adopt"),
         move |tx| {
             let p = books::preset(tx, uid, id)?;
-            let values = books::from_st_textgen(&p.data);
+            let values = p.values;
             if values.is_empty() {
                 return Err(rt_store::StoreError::Invalid(
                     "this preset has no sampler values RustyTavern can use".into(),

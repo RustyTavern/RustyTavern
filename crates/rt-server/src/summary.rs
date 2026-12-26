@@ -3,15 +3,17 @@
 //! Chat summary endpoints (SUM-01). Read, save by hand, clear and restore
 //! one chat's running summary; every change is an operation with an
 //! `op_id` and a base revision. Where the summary goes in the prompt is set
-//! per chat through the settings keys `summary_hide`, `summary_position`,
-//! `summary_depth` and `summary_template`.
+//! through the settings keys `summary_hide`, `summary_position`,
+//! `summary_depth` and `summary_template`, for all chats or for one.
 //!
 //! The model can write the summary too (SUM-02): `generate` queues a
 //! summary job in the generations queue, at reply priority since the user
 //! asked for it. The job reads the summary so far and the messages after
 //! it, and leaves a draft the user edits, accepts or discards. Settings:
 //! `summary_prompt` (the instructions), `summary_connection` (a connection
-//! id to use instead of the chat's) and `summary_max_tokens`.
+//! id to use instead of the chat's; anything else, such as `"chat"`, means
+//! the chat's), `summary_max_tokens` and `summary_keep_recent` (how many of
+//! the newest messages to leave out).
 //!
 //! A catch-up (MEM-05) covers a chat too long for one request: the first
 //! job takes as many messages as fit, and each job that finishes with
@@ -31,7 +33,7 @@ use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::chats::{op, queue_op};
 use crate::error::ApiResult;
-use rt_engine::summary::{CatchUpStart, queue_job};
+use rt_engine::summary::{CatchUpStart, leave_out_recent, queue_job};
 
 /// This area's routes, for signed-in users.
 pub fn routes() -> axum::Router<AppState> {
@@ -62,6 +64,10 @@ type User = axum::Extension<CurrentUser>;
 pub struct SummaryState {
     /// `None` when the chat never had a summary.
     pub summary: Option<Summary>,
+    /// Summary is switched off in the prompt order, so none is sent (PRM-18).
+    pub switched_off: bool,
+    /// Automatic updates go on while it is switched off.
+    pub auto_when_off: bool,
 }
 
 /// `GET /api/chats/{id}/summary`
@@ -70,11 +76,18 @@ pub async fn get(
     axum::Extension(CurrentUser(user)): User,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<SummaryState>> {
-    let summary = state
+    let (summary, in_prompt) = state
         .store
-        .read(move |c| memory::summary(c, user.id, id))
+        .read(move |c| {
+            let summary = memory::summary(c, user.id, id)?;
+            Ok((summary, rt_engine::summary::in_prompt(c, user.id, id)?))
+        })
         .await?;
-    Ok(Json(SummaryState { summary }))
+    Ok(Json(SummaryState {
+        summary,
+        switched_off: !in_prompt.on,
+        auto_when_off: in_prompt.keep_writing,
+    }))
 }
 
 /// `GET /api/chats/{id}/summary/versions`: newest first.
@@ -208,7 +221,8 @@ pub struct GenerateBody {
     /// one is a conflict, so a job never starts from text the user has not
     /// seen.
     pub base_rev: i64,
-    /// The last message to cover; the newest message by default.
+    /// The last message to cover; by default the newest one that
+    /// `summary_keep_recent` does not leave out.
     pub to_message_id: Option<i64>,
     /// Keep going in chunks until every message up to the target is
     /// covered, instead of stopping at what fits in one request.
@@ -233,7 +247,7 @@ pub async fn generate(
         b.op_id,
         format!("chat/{chat_id}/summary/generate"),
         move |tx| {
-            let pending = memory::pending(tx, uid, chat_id, b.to_message_id)?;
+            let mut pending = memory::pending(tx, uid, chat_id, b.to_message_id)?;
             rt_store::sync::check_rev(
                 &format!("The summary of chat {chat_id}"),
                 b.base_rev,
@@ -245,6 +259,10 @@ pub async fn generate(
                         .and_then(|s| serde_json::to_value(s).ok())
                 },
             )?;
+            // A message the user picked is covered whatever the settings say.
+            if b.to_message_id.is_none() {
+                leave_out_recent(tx, uid, chat_id, &mut pending)?;
+            }
             if pending.messages.is_empty() {
                 return Err(rt_store::StoreError::Invalid(
                     "there is nothing new to summarize: every message up to this one is covered or hidden"

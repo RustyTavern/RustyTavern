@@ -573,7 +573,7 @@
   .notice { background: var(--bg-2); border: 1px solid var(--accent); border-radius: var(--radius-md); padding: 8px 10px; margin: 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .notice p { margin: 0; flex: 1; }
   .top { display: flex; gap: 14px; flex-wrap: wrap; }
-  .avatar { display: grid; gap: 6px; justify-items: center; }
+  .avatar { display: grid; gap: 6px; justify-items: center; align-self: flex-start; align-content: start; }
   .avatar img, .ph { width: 160px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: var(--radius); background: var(--bg-2); }
   .ph { display: grid; place-items: center; font-size: var(--text-display); color: var(--muted); }
   .meta { flex: 1; min-width: 240px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; }

@@ -33,6 +33,9 @@ pub struct LoreUse {
     /// The character, for a book embedded in a card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub character_id: Option<i64>,
+    /// The memory, for an entry of a memory book.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_id: Option<i64>,
     /// The entry's name when the reply was made.
     pub entry: String,
     /// The entry's place in its book: its key in a lorebook, its index in a
@@ -51,6 +54,7 @@ impl LoreUse {
     fn same_entry(&self, other: &LoreUse) -> bool {
         self.book_id == other.book_id
             && self.character_id == other.character_id
+            && self.memory_id == other.memory_id
             && self.book == other.book
             && self.entry_id == other.entry_id
     }

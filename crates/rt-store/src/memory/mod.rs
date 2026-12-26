@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Memory (ARCHITECTURE.md section 7): the chat [`summary`] and memory
+//! books, both in `memory_entries`. A row with a book is a memory; one
+//! without is a chat's summary.
+//!
+//! Nothing here changes a message. What a summary or memory covers is left
+//! out when a prompt is built.
+
+pub mod books;
+pub mod combine;
+mod copy;
+pub mod entries;
+pub mod item;
+mod prompt;
+pub mod scene;
+pub mod summary;
+pub mod topic;
+
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Result, StoreError};
+
+pub(crate) use copy::copy_books;
+pub use prompt::{ForPrompt, books_for_prompt};
+pub use summary::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum Source {
+    /// Written or edited by the user.
+    #[default]
+    Manual,
+    /// Written by the model.
+    Generated,
+}
+
+impl Source {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Source::Manual => "manual",
+            Source::Generated => "generated",
+        }
+    }
+
+    fn parse(s: &str) -> Source {
+        match s {
+            "generated" => Source::Generated,
+            _ => Source::Manual,
+        }
+    }
+}
+
+pub(crate) fn hash(content: &str) -> String {
+    blake3::hash(content.as_bytes()).to_hex().to_string()
+}
+
+/// The messages from `first` to `last` on one branch, both included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Range {
+    pub first: i64,
+    pub last: i64,
+}
+
+impl Range {
+    /// Whether a message on the branch through `last` is covered. Ids rise
+    /// along a branch: a message is stored after the one it answers, also
+    /// in an import or a copy, and never moves.
+    fn holds(self, id: i64) -> bool {
+        (self.first..=self.last).contains(&id)
+    }
+}
+
+/// Messages of a chat that a text tells of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Told {
+    pub chat_id: i64,
+    #[serde(flatten)]
+    pub range: Range,
+    /// This is the message an item of a character was learned from. Not set
+    /// where the text only may tell of these messages.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub source: bool,
+}
+
+/// The part of a range that `copy` has, by the ids it has there. `None` when
+/// it has nothing of it.
+pub(crate) fn copied_part(
+    conn: &Connection,
+    r: Range,
+    copy: impl Fn(i64) -> Option<i64>,
+) -> Result<Option<Range>> {
+    let ids: Vec<i64> = up_to(conn, r.last, r.first)?
+        .into_iter()
+        .filter_map(copy)
+        .collect();
+    Ok(match (ids.last(), ids.first()) {
+        (Some(&first), Some(&last)) => Some(Range { first, last }),
+        _ => None,
+    })
+}
+
+/// `id` and every message above it, deleted ones included, newest first.
+fn up(conn: &Connection, id: i64) -> Result<Vec<i64>> {
+    up_to(conn, id, 0)
+}
+
+/// [`up`], stopping at message `first`.
+fn up_to(conn: &Connection, id: i64, first: i64) -> Result<Vec<i64>> {
+    let mut st = conn.prepare_cached(
+        "WITH RECURSIVE up(id, parent_id) AS (
+             SELECT id, parent_id FROM messages WHERE id = ?1
+             UNION ALL
+             SELECT m.id, m.parent_id FROM messages m JOIN up ON m.id = up.parent_id
+             WHERE m.id >= ?2
+         )
+         SELECT id FROM up",
+    )?;
+    let rows = st.query_map(params![id, first], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Marks what covers any of `ids` out of date. Called by the message
+/// operations that change what a message says or whether it is there.
+pub fn mark_stale(conn: &Connection, user_id: i64, chat_id: i64, ids: &[i64]) -> Result<()> {
+    summary::mark_stale(conn, user_id, chat_id, ids)?;
+    entries::mark_stale(conn, user_id, chat_id, ids)
+}
+
+/// Before a chat's messages go for good: its summary and its own books go,
+/// and memories in other books keep their text but cover nothing.
+pub(crate) fn purge_chat(conn: &Connection, user_id: i64, chat_id: i64) -> Result<()> {
+    books::purge_scope(conn, "chat", chat_id)?;
+    conn.execute(
+        "DELETE FROM memory_entry_versions WHERE entry_id IN
+             (SELECT id FROM memory_entries WHERE chat_id = ?1 AND book_id IS NULL)",
+        params![chat_id],
+    )?;
+    conn.execute(
+        "DELETE FROM memory_entries WHERE chat_id = ?1 AND book_id IS NULL",
+        params![chat_id],
+    )?;
+    entries::forget_chat(conn, user_id, chat_id)
+}
+
+/// A JSON column of this module, which only this module writes.
+pub(crate) fn json_column<T: serde::de::DeserializeOwned>(
+    r: &rusqlite::Row<'_>,
+    at: usize,
+) -> rusqlite::Result<T> {
+    let text: String = r.get(at)?;
+    serde_json::from_str(&text).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(at, rusqlite::types::Type::Text, Box::new(e))
+    })
+}
+
+pub(crate) fn to_json<T: Serialize>(v: &T) -> Result<String> {
+    serde_json::to_string(v).map_err(|e| StoreError::Invalid(e.to_string()))
+}

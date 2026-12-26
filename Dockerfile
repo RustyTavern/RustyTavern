@@ -14,7 +14,8 @@ RUN npm run build
 # Dependencies are built as a layer of their own (cargo-chef), keyed on the
 # manifests and the lockfile, so a source change recompiles only the
 # workspace crates. CI keeps that layer between runs.
-FROM rust:1-alpine AS chef
+# The version in rust-toolchain.toml. A test fails when they differ.
+FROM rust:1.100.1-alpine AS chef
 RUN apk add --no-cache musl-dev \
  && cargo install cargo-chef --locked --version 0.1.78
 WORKDIR /src
@@ -23,8 +24,8 @@ FROM chef AS plan
 COPY . .
 RUN cargo chef prepare --recipe-path /recipe.json
 
-# The image's own stable toolchain is used; rust-toolchain.toml is left out
-# by .dockerignore so the build does not download another one.
+# The image's own toolchain is used; rust-toolchain.toml is left out by
+# .dockerignore so the build does not download it again.
 FROM chef AS build
 # Release images keep the workspace's release profile. CI passes lighter
 # values on pull requests, where the image is only smoke tested.

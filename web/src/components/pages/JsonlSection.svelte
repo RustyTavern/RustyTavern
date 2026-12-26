@@ -109,7 +109,7 @@
   }
 </script>
 
-<section>
+<section data-setting="jsonl">
   <h2>{t('settings.jsonl.title')}</h2>
   <label class="opt">
     <input

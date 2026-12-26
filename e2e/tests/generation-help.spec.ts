@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Settings > Generation: empty fields show the value that will be used, and
+// Settings, Reply settings: empty fields show the value that will be used, and
 // every field has an info popover that opens by click or keyboard and closes
 // with Esc. Runs on the desktop and the phone projects.
 
 import { expect, test, type Page } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { openFold, openSettings } from '../lib/settings.ts';
 
 let env: Env;
 
@@ -21,26 +22,26 @@ test.afterAll(async () => {
 
 async function openPage(page: Page) {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await page.getByRole('button', { name: 'Generation and presets…', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Generation and presets' })).toBeVisible();
+  await openSettings(page, 'Reply settings');
+  await openFold(page, 'More samplers');
+  await openFold(page, 'Limits');
 }
 
 const FIELDS = [
-  'Reply length (tokens)', 'Context size (tokens)', 'Temperature', 'Min P', 'Top P', 'Top K', 'Typical P',
+  'Reply length', 'Context size', 'Temperature', 'Min P', 'Top P', 'Top K', 'Typical P',
   'Tail free sampling', 'Top A', 'Repetition penalty', 'Repetition penalty range', 'Presence penalty',
   'Frequency penalty', 'DRY multiplier', 'DRY base', 'DRY allowed length', 'XTC threshold', 'XTC probability',
-  'Mirostat mode', 'Mirostat tau', 'Mirostat eta', 'Seed', 'Scan depth (messages)', 'Budget (tokens)', 'System prompt',
-  'Finish cut-off sentences', 'Finishing budget (tokens)',
+  'Mirostat mode', 'Mirostat tau', 'Mirostat eta', 'Seed', 'World Info scan depth', 'World Info budget',
+  'Finish cut-off sentences', 'Finishing budget',
 ];
 
 test('placeholders show real values, never the bare word default', { tag: '@phone' }, async ({ page }) => {
   await openPage(page);
-  await expect(page.getByRole('spinbutton', { name: 'Reply length (tokens)' })).toHaveAttribute('placeholder', '300');
-  await expect(page.getByRole('spinbutton', { name: 'Scan depth (messages)' })).toHaveAttribute('placeholder', '2');
+  await expect(page.getByRole('spinbutton', { name: 'Reply length' })).toHaveAttribute('placeholder', '300');
+  await expect(page.getByRole('spinbutton', { name: 'World Info scan depth' })).toHaveAttribute('placeholder', '2');
   for (const name of FIELDS.slice(2, 22)) {
     const ph = await page.getByRole('spinbutton', { name, exact: true }).getAttribute('placeholder');
-    expect(ph, name).toBe('from the backend');
+    expect(ph, name).toBe('Server default');
   }
 });
 
@@ -74,6 +75,6 @@ test('popover opens by click and keyboard, closes with Esc and outside tap', { t
 
   await btn.click();
   await expect(pop).toBeVisible();
-  await page.getByRole('heading', { name: 'Samplers' }).click();
+  await page.getByRole('heading', { name: 'Style' }).click();
   await expect(pop).toHaveCount(0);
 });

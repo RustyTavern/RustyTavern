@@ -55,6 +55,11 @@ pub fn has_new(conn: &Connection, user_id: i64, records: &Records) -> Result<boo
         uids.extend(c.messages.iter().map(|m| m.uid.as_str()));
         uids.extend(c.memory.iter().map(|m| m.meta.uid.as_str()));
     }
+    for b in &records.memory_books {
+        uids.insert(&b.meta.uid);
+        uids.extend(b.memories.iter().map(|m| m.meta.uid.as_str()));
+    }
+    uids.extend(records.trackers.iter().map(|t| t.meta.uid.as_str()));
     let known: i64 = conn.query_row(
         "SELECT count(*) FROM copied_records
          WHERE user_id = ?1 AND uid IN (SELECT value FROM json_each(?2))",
@@ -113,24 +118,24 @@ pub fn apply(
 
 type Key = (&'static str, i64);
 
-struct Apply<'a> {
-    conn: &'a Connection,
-    user_id: i64,
-    from_server: &'a str,
-    now: i64,
+pub(super) struct Apply<'a> {
+    pub(super) conn: &'a Connection,
+    pub(super) user_id: i64,
+    pub(super) from_server: &'a str,
+    pub(super) now: i64,
     images: &'a HashMap<String, u64>,
     missing: HashSet<String>,
     /// The sender's id of each record to the one here.
-    ids: HashMap<Key, i64>,
+    pub(super) ids: HashMap<Key, i64>,
     /// Records this copy created, by the sender's id.
     added: HashSet<Key>,
     report: Report,
 }
 
 /// Whether a record that is already here is in the trash.
-struct Here {
-    id: i64,
-    trashed: bool,
+pub(super) struct Here {
+    pub(super) id: i64,
+    pub(super) trashed: bool,
 }
 
 impl Apply<'_> {
@@ -203,9 +208,18 @@ impl Apply<'_> {
         for a in &r.attachments {
             self.attachment(a)?;
         }
+        self.trackers(r)?;
         for c in &r.chats {
             self.chat(c)?;
+            // Not into a chat in the trash, which is left as it is.
+            if let Some(id) = self
+                .known(CHAT, Some(c.meta.id))
+                .filter(|_| self.has_messages(c))
+            {
+                self.chat_trackers(id, c, &r.trackers)?;
+            }
         }
+        self.memory_books(r)?;
         for s in &r.settings {
             self.setting(s)?;
         }
@@ -215,21 +229,29 @@ impl Apply<'_> {
         self.defaults(&r.defaults)
     }
 
+    /// Whether the messages of a chat were read; not those of one that is
+    /// in the trash here.
+    fn has_messages(&self, c: &Chat) -> bool {
+        c.messages
+            .iter()
+            .all(|m| self.ids.contains_key(&(MESSAGE, m.id)))
+    }
+
     /// The id here of a record the copy must hold.
-    fn local(&self, kind: &'static str, id: i64) -> Result<i64> {
+    pub(super) fn local(&self, kind: &'static str, id: i64) -> Result<i64> {
         self.ids.get(&(kind, id)).copied().ok_or_else(damaged)
     }
 
-    fn local_opt(&self, kind: &'static str, id: Option<i64>) -> Result<Option<i64>> {
+    pub(super) fn local_opt(&self, kind: &'static str, id: Option<i64>) -> Result<Option<i64>> {
         id.map(|id| self.local(kind, id)).transpose()
     }
 
-    fn known(&self, kind: &'static str, id: Option<i64>) -> Option<i64> {
+    pub(super) fn known(&self, kind: &'static str, id: Option<i64>) -> Option<i64> {
         id.and_then(|id| self.ids.get(&(kind, id)).copied())
     }
 
     /// The record here with this uid.
-    fn find(&self, kind: &str, uid: &str) -> Result<Option<i64>> {
+    pub(super) fn find(&self, kind: &str, uid: &str) -> Result<Option<i64>> {
         if !is_uid(uid) {
             return Err(damaged());
         }
@@ -249,7 +271,12 @@ impl Apply<'_> {
     /// Finds a record that has a revision and a trash, notes its id, and
     /// counts it when the copy holds another revision than the one here
     /// started from.
-    fn here(&mut self, kind: &'static str, table: &str, m: &Meta) -> Result<Option<Here>> {
+    pub(super) fn here(
+        &mut self,
+        kind: &'static str,
+        table: &str,
+        m: &Meta,
+    ) -> Result<Option<Here>> {
         let Some(id) = self.find(kind, &m.uid)? else {
             return Ok(None);
         };
@@ -285,7 +312,13 @@ impl Apply<'_> {
 
     /// Notes a record just inserted, with where it came from. It starts
     /// here at the same revision.
-    fn note(&mut self, kind: &'static str, from_id: i64, uid: &str, rev: i64) -> Result<i64> {
+    pub(super) fn note(
+        &mut self,
+        kind: &'static str,
+        from_id: i64,
+        uid: &str,
+        rev: i64,
+    ) -> Result<i64> {
         let id = self.conn.last_insert_rowid();
         self.note_as(kind, id, from_id, uid, rev)?;
         Ok(id)
@@ -944,6 +977,8 @@ impl Apply<'_> {
             for e in &mut entries {
                 e.book_id = self.known(LOREBOOK, e.book_id);
                 e.character_id = self.known(CHARACTER, e.character_id);
+                // Memories come after the messages they cover.
+                e.memory_id = None;
             }
             self.conn
                 .prepare_cached(
@@ -997,6 +1032,10 @@ impl Apply<'_> {
     fn memory(&mut self, chat: i64, c: &Chat) -> Result<bool> {
         let mut any = false;
         for m in &c.memory {
+            // Memories come with their books.
+            if m.kind != crate::memory::SUMMARY {
+                return Err(damaged());
+            }
             let taken: bool = self.conn.query_row(
                 "SELECT EXISTS (SELECT 1 FROM memory_entries WHERE chat_id = ?1 AND kind = ?2)",
                 params![chat, m.kind],
@@ -1032,8 +1071,9 @@ impl Apply<'_> {
             for v in &m.versions {
                 self.conn.execute(
                     "INSERT INTO memory_entry_versions (entry_id, rev, content, first_message_id,
-                        last_message_id, content_hash, source, prompt, cleared, created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                        last_message_id, content_hash, source, prompt, cleared, created_at,
+                        chat_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                     params![
                         id,
                         v.rev,
@@ -1044,7 +1084,8 @@ impl Apply<'_> {
                         v.text.source,
                         v.text.prompt,
                         v.cleared,
-                        v.created_at
+                        v.created_at,
+                        chat
                     ],
                 )?;
             }

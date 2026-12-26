@@ -16,6 +16,7 @@
   import BranchTree from './BranchTree.svelte';
   import ChatLorebooks from './ChatLorebooks.svelte';
   import TabTweaks from './TabTweaks.svelte';
+  import MemoryPanel from './MemoryPanel.svelte';
   import SummaryPanel from './SummaryPanel.svelte';
   import Icon from '../ui/Icon.svelte';
 
@@ -34,6 +35,16 @@
   const tweaks = $derived(Object.keys(tabOverrides.get(chat.id)).length);
   let personas = $state<Persona[]>([]);
   let current = $state<Persona | null>(null);
+
+  /** The dot that leads to a summary (#820) or a memory (MEM-02) that needs the user. */
+  const attention = $derived(chat.summary.attention);
+  const memories = $derived(chat.memories.attention);
+  const menuLabel = $derived.by(() => {
+    if (attention === 'draft') return t('summary.attention.menuDraft');
+    if (memories === 'draft') return t('memory.attention.menuDraft');
+    if (attention) return t('summary.attention.menuFailed');
+    return memories ? t('memory.attention.menuFailed') : t('chat.menu.label');
+  });
 
   const chosen = $derived(typeof chat.settings.persona?.value === 'number' ? (chat.settings.persona.value as number) : null);
 
@@ -86,7 +97,7 @@
 
   function openPanel(p: Panel, e: MouseEvent) {
     // First, because closing the menu takes the button out of its pane.
-    void app.openSettingsPage({ kind: 'extension', extension: p.extension, panel: p.id }, e);
+    void app.openPanel({ kind: 'extension', extension: p.extension, panel: p.id }, e);
     open = false;
   }
 
@@ -114,14 +125,15 @@
   <button class="tweak" onclick={() => (showTweaks = true)} title={t('chat.menu.tweaksHint')}>{t('chat.menu.tweaks', { count: tweaks })}</button>
 {/if}
 <div class="wrap">
-  <button class="icon" aria-label={t('chat.menu.label')} aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>⋯</button>
+  <button class="icon" aria-label={menuLabel} title={attention || memories ? menuLabel : undefined} aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>⋯{#if attention || memories}<span class="dot corner" data-testid="summary-dot"></span>{/if}</button>
   {#if open}
     <div class="menu" role="menu" {@attach closable(() => (open = false))}>
       <button role="menuitem" onclick={() => ((open = false), search.open({ kind: 'chat', id: chat.id, title: app.chatTitle(chat.id) }))}>{t('chat.menu.search')}</button>
       <button role="menuitem" onclick={rename}>{t('chat.menu.rename')}</button>
       <button role="menuitem" onclick={duplicate}>{t('chat.menu.copy')}</button>
       <button role="menuitem" class="danger" onclick={trash}>{t('chat.menu.trash')}</button>
-      <button role="menuitem" class="with-icon" onclick={() => ((open = false), void chat.summary.show())}><Icon name="summary" size={16} />{t('summary.menu')}</button>
+      <button role="menuitem" class="with-icon" onclick={() => ((open = false), void chat.summary.show())}><Icon name="summary" size={16} />{t('summary.menu')}{#if attention}<span class="attention"><span class="dot"></span>{attention === 'draft' ? t('summary.attention.draft') : t('summary.attention.failed')}</span>{/if}</button>
+      <button role="menuitem" class="with-icon" onclick={() => ((open = false), void chat.memories.show())}><Icon name="lore" size={16} />{t('memory.menu')}{#if memories}<span class="attention"><span class="dot"></span>{memories === 'draft' ? t('memory.attention.draft') : t('memory.attention.failed')}</span>{/if}</button>
       <button role="menuitem" onclick={() => ((open = false), (showTree = true))}>{t('chat.branches.menu')}</button>
       <button role="menuitem" onclick={() => ((open = false), (showTweaks = true))}>{t('chat.menu.tryInTab')}</button>
       <button role="menuitem" onclick={() => ((open = false), (showBooks = true))}>{t('lorebooks.menu')}</button>
@@ -137,6 +149,7 @@
 {#if showTree}<BranchTree {chat} onclose={() => (showTree = false)} />{/if}
 {#if showTweaks}<TabTweaks {chat} onclose={() => (showTweaks = false)} />{/if}
 {#if chat.summary.open}<SummaryPanel {chat} />{/if}
+{#if chat.memories.open}<MemoryPanel {chat} onclose={() => (chat.memories.open = false)} />{/if}
 {#if showBooks}<ChatLorebooks {chat} onclose={() => (showBooks = false)} />{/if}
 
 <style>
@@ -147,6 +160,9 @@
   .menu { position: absolute; right: 0; top: 100%; z-index: 10; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 4px; display: grid; min-width: 150px; }
   .menu button, .menu a { text-align: left; color: inherit; text-decoration: none; font-size: var(--text-md); background: none; border: none; padding: 6px 8px; border-radius: var(--radius-xs); }
   .menu .with-icon { display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+  .dot.corner { position: absolute; top: 2px; right: 2px; pointer-events: none; }
+  .attention { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding-left: 8px; font-size: var(--text-sm); color: var(--muted); white-space: nowrap; }
   .menu .danger { color: var(--danger); }
   .menu button:hover, .menu a:hover { background: var(--bg-2); }
 </style>

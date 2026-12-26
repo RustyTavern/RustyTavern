@@ -11,6 +11,7 @@ import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 import { enable, find, uninstall } from '../lib/extensions.ts';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch, until } from '../lib/server.ts';
+import { openSettings } from '../lib/settings.ts';
 
 let env: Env;
 let model: FakeModel;
@@ -92,8 +93,7 @@ const total = async () => (await env.api.get<any>('/api/characters')).total as n
 test('from the first question to a card in the library', { tag: '@phone' }, async ({ page }) => {
   // It comes with the server: no catalog, no download.
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await button(page, 'Extensions…').click();
+  await openSettings(page, 'Extensions');
   await button(page, 'Install Card creator').click();
   await expect(page.getByRole('dialog')).toContainText('Comes with RustyTavern');
   await button(page.getByRole('dialog'), 'Install').click();
@@ -280,5 +280,29 @@ test('a model that cannot be reached leaves the draft as it was', async ({ page 
   await expect(panel(page)).not.toContainText('Writing');
   await button(panel(page), 'Idea').click();
   await expect(box(panel(page), 'Who do you have in mind?')).toHaveValue('A tired ferryman');
+  await expect(button(panel(page), 'Write the card')).toBeEnabled();
+});
+
+test('Stop pressed before the server has answered still stops the model', async ({ page }) => {
+  await installed();
+  await newDraft(page);
+  model.setDelay(200);
+  let answer = () => {};
+  const held = new Promise<void>((go) => (answer = go));
+  await page.route('**/generate', async (route) => {
+    await held;
+    await route.continue();
+  });
+  const sent = page.waitForRequest('**/generate');
+  const cancelled = page.waitForRequest('**/generations/*/cancel');
+  await button(panel(page), 'Write the card').click();
+  await sent;
+  await button(panel(page), 'Stop').click();
+  await expect(panel(page)).toContainText('Writing');
+  answer();
+  await cancelled;
+  await expect(panel(page)).not.toContainText('Writing');
+  await expect(box(panel(page), 'Description')).toHaveValue('');
+  await button(panel(page), 'Idea').click();
   await expect(button(panel(page), 'Write the card')).toBeEnabled();
 });

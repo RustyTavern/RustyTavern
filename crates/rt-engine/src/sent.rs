@@ -55,6 +55,9 @@ pub struct Sent {
     /// What the speaker's group setting kept out (GRP-07).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_out: Option<crate::prompt::LeftOut>,
+    /// Memories that applied and were left out (MEM-01).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub memories_left_out: Vec<crate::prompt::MemoryLeftOut>,
 }
 
 impl Sent {

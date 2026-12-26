@@ -48,6 +48,9 @@ pub struct Injection {
     pub text: String,
     pub depth: usize,
     pub role: Role,
+    /// Always kept, also at a depth the history that fits does not reach:
+    /// it stands in for messages that are no longer in the history.
+    pub keep: bool,
 }
 
 /// What the next reply is.
@@ -67,6 +70,77 @@ pub enum Reply {
     /// Not a turn in the chat: the model answers [`Input::request`] as
     /// itself.
     Text,
+}
+
+/// One place in a prompt whose order the caller gives ([`Input::order`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Piece {
+    /// Always kept. Left out when its macros leave nothing.
+    Text {
+        source: String,
+        role: Role,
+        text: String,
+    },
+    /// Those next to each other are sent as one turn.
+    Field(Field),
+    LoreBefore,
+    LoreAfter,
+    Members,
+    Examples,
+    /// [`Input::memories`]. Right before the history when the order does not
+    /// have it, and so is the summary.
+    Memories,
+    /// [`Input::before_history`].
+    Summary,
+    History,
+}
+
+/// A text with a field of its own in [`Input`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    SystemPrompt,
+    Description,
+    Personality,
+    Scenario,
+    Persona,
+}
+
+impl Field {
+    /// Their macros run in this order.
+    const ALL: [Field; 5] = [
+        Field::SystemPrompt,
+        Field::Description,
+        Field::Personality,
+        Field::Scenario,
+        Field::Persona,
+    ];
+
+    /// For the inspector.
+    fn label(self) -> &'static str {
+        match self {
+            Field::SystemPrompt => "system prompt",
+            Field::Description => "description",
+            Field::Personality => "personality",
+            Field::Scenario => "scenario",
+            Field::Persona => "persona",
+        }
+    }
+
+    /// The text with the wording around it. Empty when there is none.
+    fn text(self, input: &Input) -> String {
+        let of = |text: &str, before: String| match text.trim() {
+            "" => String::new(),
+            text => format!("{before}{text}"),
+        };
+        let name = &input.char_name;
+        match self {
+            Field::SystemPrompt => input.system_prompt.clone(),
+            Field::Description => of(&input.description, String::new()),
+            Field::Personality => of(&input.personality, format!("{name}'s personality: ")),
+            Field::Scenario => of(&input.scenario, format!("{name} scenario: ")),
+            Field::Persona => of(&input.persona, format!("About {}: ", input.user_name)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -98,6 +172,9 @@ pub struct Input {
     pub lore_after: Vec<(String, String)>,
     /// Other group members whose cards stay in the prompt, as `(name, text)`.
     pub members: Vec<(String, String)>,
+    /// Memories that are not at a depth, right before the summary and always
+    /// kept, as `(source, text)`.
+    pub memories: Vec<(String, String)>,
     /// Placed right before the chat history and always kept, as
     /// `(source, text)`: the chat summary (see [`summary`]).
     pub before_history: Vec<(String, String)>,
@@ -115,6 +192,10 @@ pub struct Input {
     pub context_length: usize,
     pub max_tokens: usize,
     pub macros: MacroEnv,
+    /// The order of the prompt's parts, from the user or a preset. The system
+    /// prompt, the card and the post-history instructions are sent only where
+    /// it has them. Empty for the built-in order.
+    pub order: Vec<Piece>,
     /// Also build the prompt as messages, for chat-completion backends.
     /// Use [`Format::chat`] with it.
     pub chat: bool,
@@ -405,34 +486,34 @@ fn story(input: &Input) -> String {
     if let Some(t) = &input.format.story {
         return story_from(t, input);
     }
-    let mut parts: Vec<String> = Vec::new();
-    for (label, text) in [
-        ("", &input.description),
-        ("Personality", &input.personality),
-        ("Scenario", &input.scenario),
-    ] {
-        let text = text.trim();
-        if text.is_empty() {
+    Field::ALL[1..]
+        .iter()
+        .map(|f| f.text(input))
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The texts of `run` as one turn, with its label. The system prompt stands
+/// apart, as in the built-in order. `None` when all of them are blank.
+fn one_turn(run: &[Field], fields: &[(Field, String)]) -> Option<(String, String)> {
+    let mut labels = Vec::new();
+    let mut out = String::new();
+    let mut last = None;
+    for field in run {
+        let text = fields.iter().find(|(f, _)| f == field).map(|(_, t)| t);
+        let Some(text) = text.filter(|t| !t.trim().is_empty()) else {
             continue;
+        };
+        if let Some(last) = last {
+            let apart = last == Field::SystemPrompt || *field == Field::SystemPrompt;
+            out.push_str(if apart { "\n\n" } else { "\n" });
         }
-        parts.push(if label.is_empty() {
-            text.to_string()
-        } else {
-            format!("{}'s {}: {text}", input.char_name, label.to_lowercase()).replacen(
-                "'s scenario",
-                " scenario",
-                1,
-            )
-        });
+        out.push_str(text);
+        labels.push(field.label());
+        last = Some(*field);
     }
-    if !input.persona.trim().is_empty() {
-        parts.push(format!(
-            "About {}: {}",
-            input.user_name,
-            input.persona.trim()
-        ));
-    }
-    parts.join("\n")
+    last.map(|_| (labels.join(", "), out))
 }
 
 fn example_blocks(examples: &str) -> Vec<String> {
@@ -452,18 +533,11 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
     let m = |t: &str| macros::expand(t, &mut ctx.borrow_mut());
     let budget = input.context_length.saturating_sub(input.max_tokens);
 
-    // Fixed head: system prompt and story. Always kept.
-    let mut head: Vec<Segment> = Vec::new();
-    let system = [m(&input.system_prompt), m(&story(input))]
-        .into_iter()
-        .filter(|s| !s.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let lore = |list: &[(String, String)], head: &mut Vec<Segment>| {
+    let lore = |list: &[(String, String)], out: &mut Vec<Segment>| {
         for (source, text) in list {
             if !text.trim().is_empty() {
                 let text = f.wrap(Role::System, "", &m(text), false);
-                head.push(seg(
+                out.push(seg(
                     &format!("world info: {source}"),
                     Role::System,
                     text,
@@ -472,31 +546,98 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
             }
         }
     };
-    lore(&input.lore_before, &mut head);
-    if !system.is_empty() {
-        let text = f.wrap(Role::System, "", &system, false);
-        head.push(seg("system prompt and card", Role::System, text, count));
+    let members = |out: &mut Vec<Segment>| {
+        for (name, text) in &input.members {
+            if !text.trim().is_empty() {
+                let text = format!("{name}: {}", m(text).trim());
+                out.push(seg(
+                    &format!("member card: {name}"),
+                    Role::System,
+                    f.wrap(Role::System, "", &text, false),
+                    count,
+                ));
+            }
+        }
+    };
+
+    // Always kept: they can stand in for messages that are no longer there.
+    let texts = |list: &[(String, String)], out: &mut Vec<Segment>| {
+        for (source, text) in list {
+            if !text.trim().is_empty() {
+                let text = f.wrap(Role::System, "", &m(text), false);
+                out.push(seg(source, Role::System, text, count));
+            }
+        }
+    };
+
+    // Fixed head, always kept: the system prompt and story, or what the
+    // given order has before the history.
+    let mut head: Vec<Segment> = Vec::new();
+    // What the given order has after the history, kept as well.
+    let mut after: Vec<Segment> = Vec::new();
+    // Where the examples go: after the history or before it, and behind how
+    // many segments there.
+    let mut examples_at = None;
+    if input.order.is_empty() {
+        // Runs its macros first, so an entry before the card can use the
+        // variables the card sets.
+        let system = [m(&input.system_prompt), m(&story(input))]
+            .into_iter()
+            .filter(|s| !s.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        lore(&input.lore_before, &mut head);
+        if !system.is_empty() {
+            let text = f.wrap(Role::System, "", &system, false);
+            head.push(seg("system prompt and card", Role::System, text, count));
+        }
+        members(&mut head);
+        lore(&input.lore_after, &mut head);
     }
-    for (name, text) in &input.members {
-        if !text.trim().is_empty() {
-            let text = f.wrap(
-                Role::System,
-                "",
-                &format!("{name}: {}", m(text).trim()),
-                false,
-            );
-            head.push(seg(
-                &format!("member card: {name}"),
-                Role::System,
-                text,
-                count,
-            ));
+    // Their macros run first, so every other part can use the variables they
+    // set, wherever it stands.
+    let fields: Vec<(Field, String)> = Field::ALL
+        .into_iter()
+        .filter(|f| input.order.contains(&Piece::Field(*f)))
+        .map(|f| (f, m(&f.text(input))))
+        .collect();
+    let mut past_history = false;
+    let mut pieces = input.order.iter().peekable();
+    while let Some(piece) = pieces.next() {
+        let out = if past_history { &mut after } else { &mut head };
+        match piece {
+            Piece::Field(first) => {
+                let mut run = vec![*first];
+                while let Some(Piece::Field(next)) = pieces.peek() {
+                    run.push(*next);
+                    pieces.next();
+                }
+                if let Some((source, text)) = one_turn(&run, &fields) {
+                    let text = f.wrap(Role::System, "", &text, false);
+                    out.push(seg(&source, Role::System, text, count));
+                }
+            }
+            Piece::Text { source, role, text } => {
+                let text = m(text);
+                if !text.trim().is_empty() {
+                    out.push(seg(source, *role, f.wrap(*role, "", &text, false), count));
+                }
+            }
+            Piece::LoreBefore => lore(&input.lore_before, out),
+            Piece::LoreAfter => lore(&input.lore_after, out),
+            Piece::Members => members(out),
+            Piece::Examples => examples_at = Some((past_history, out.len())),
+            Piece::Memories => texts(&input.memories, out),
+            Piece::Summary => texts(&input.before_history, out),
+            Piece::History => past_history = true,
         }
     }
-    lore(&input.lore_after, &mut head);
     if !input.tools.trim().is_empty() {
         let text = f.wrap(Role::System, "", &input.tools, false);
         head.push(seg(TOOLS_SOURCE, Role::System, text, count));
+    }
+    if input.order.is_empty() {
+        examples_at = Some((false, head.len()));
     }
 
     // The tail after the history: what the model continues from.
@@ -506,8 +647,8 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
         Reply::Continue { role, name, text } => f.resume(*role, name, &m(text)),
         Reply::Text => f.open(Role::Character, ""),
     };
-    let mut tail = Vec::new();
-    if !input.post_history.trim().is_empty() {
+    let mut tail = after;
+    if input.order.is_empty() && !input.post_history.trim().is_empty() {
         let text = f.wrap(Role::System, "", &m(&input.post_history), false);
         tail.push(seg("post-history instructions", Role::System, text, count));
     }
@@ -533,26 +674,38 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
     tail.push(seg("reply start", reply_role, tail_text, count));
     tail.extend(rounds(input, count));
 
-    // Before the history and kept like the head, since it stands in for
-    // messages that are no longer there.
-    let before: Vec<Segment> = input
-        .before_history
+    // What the given order does not have goes right before the history.
+    let mut before: Vec<Segment> = Vec::new();
+    if !input.order.contains(&Piece::Memories) {
+        texts(&input.memories, &mut before);
+    }
+    if !input.order.contains(&Piece::Summary) {
+        texts(&input.before_history, &mut before);
+    }
+
+    // Without text when its macros leave nothing.
+    let injection = |i: &Injection| {
+        let mut text = m(&i.text);
+        if !text.trim().is_empty() {
+            text = f.wrap(i.role, "", &text, false);
+        } else {
+            text.clear();
+        }
+        seg(&i.source, i.role, text, count)
+    };
+    // Those always kept, by index. Their room is taken before the history
+    // gets any.
+    let always: Vec<Option<Segment>> = input
+        .injections
         .iter()
-        .filter(|(_, text)| !text.trim().is_empty())
-        .map(|(source, text)| {
-            seg(
-                source,
-                Role::System,
-                f.wrap(Role::System, "", &m(text), false),
-                count,
-            )
-        })
+        .map(|i| (i.keep && !i.text.trim().is_empty()).then(|| injection(i)))
         .collect();
 
     let fixed: usize = head
         .iter()
         .chain(&before)
         .chain(&tail)
+        .chain(always.iter().flatten())
         .map(|s| s.tokens)
         .sum();
     let mut room = budget.saturating_sub(fixed);
@@ -563,22 +716,25 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
     let mut dropped = input.history.len();
     let continuing = matches!(input.reply, Reply::Continue { .. });
     let n = input.history.len();
-    let injected_at = |depth: usize| -> Vec<Segment> {
+    // Each with the room it still needs.
+    let injected_at = |depth: usize| -> Vec<(Segment, usize)> {
         input
             .injections
             .iter()
-            .filter(|i| i.depth == depth && !i.text.trim().is_empty())
-            .map(|i| {
-                seg(
-                    &i.source,
-                    i.role,
-                    f.wrap(i.role, "", &m(&i.text), false),
-                    count,
-                )
+            .zip(&always)
+            .filter(|(i, _)| i.depth == depth && !i.text.trim().is_empty())
+            .map(|(i, kept)| match kept {
+                Some(s) => (s.clone(), 0),
+                None => {
+                    let s = injection(i);
+                    let tokens = s.tokens;
+                    (s, tokens)
+                }
             })
+            .filter(|(s, _)| !s.text.is_empty())
             .collect()
     };
-    let mut pending: Vec<Segment> = injected_at(0);
+    let mut pending: Vec<(Segment, usize)> = injected_at(0);
     let mut pulled = 0;
     let deepest = input.injections.iter().map(|i| i.depth).max().unwrap_or(0);
     for (i, turn) in input.history.iter().enumerate().rev() {
@@ -594,31 +750,38 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
             f.wrap(turn.role, &turn.name, &m(&turn.text), last),
             count,
         );
-        let cost = msg.tokens + pending.iter().map(|s| s.tokens).sum::<usize>();
+        let cost = msg.tokens + pending.iter().map(|(_, needs)| needs).sum::<usize>();
         if cost > room {
             break;
         }
         room -= cost;
-        kept.extend(pending.drain(..).rev());
+        kept.extend(pending.drain(..).rev().map(|(s, _)| s));
         kept.push(msg);
         dropped = i;
     }
     // Injections deeper than the history that fits go right after the head,
-    // deepest first, as long as they fit.
-    for d in pulled + 1..=deepest {
-        pending.extend(injected_at(d));
-    }
-    for s in pending {
-        if s.tokens <= room {
-            room -= s.tokens;
-            kept.push(s);
+    // deepest first, as long as they fit. Those always kept need no room.
+    let deeper = (pulled + 1..=deepest).map(injected_at);
+    for at_depth in std::iter::once(pending).chain(deeper) {
+        let mut fits = Vec::new();
+        for (s, needs) in at_depth {
+            if needs <= room {
+                room -= needs;
+                fits.push(s);
+            }
         }
+        // `kept` is turned around as a whole below.
+        kept.extend(fits.into_iter().rev());
     }
     kept.reverse();
 
     // Example dialogue fills what room is left, whole blocks only.
     let mut examples = Vec::new();
-    for block in example_blocks(&input.examples) {
+    let blocks = match examples_at {
+        Some(_) => example_blocks(&input.examples),
+        None => Vec::new(),
+    };
+    for block in blocks {
         let text = f.wrap(Role::System, "", &m(&block), false);
         let s = seg("example dialogue", Role::System, text, count);
         if s.tokens > room {
@@ -627,10 +790,13 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
         room -= s.tokens;
         examples.push(s);
     }
+    if let Some((past_history, at)) = examples_at {
+        let part = if past_history { &mut tail } else { &mut head };
+        part.splice(at..at, examples);
+    }
 
     let segments: Vec<Segment> = head
         .into_iter()
-        .chain(examples)
         .chain(before)
         .chain(kept)
         .chain(tail)
@@ -728,6 +894,192 @@ mod tests {
         }
     }
 
+    fn piece(name: &str, role: Role, text: &str) -> Piece {
+        Piece::Text {
+            source: format!("preset: {name}"),
+            role,
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn lore_before_the_card_sees_variables_the_card_sets() {
+        let mut i = input(1);
+        i.description = "{{setvar::mood::calm}}Tall.".into();
+        i.lore_before = vec![("a".into(), "Mood is [{{getvar::mood}}].".into())];
+        let b = build(&i, &estimate_tokens);
+        assert!(b.prompt.contains("Mood is [calm]."), "{}", b.prompt);
+        assert_eq!(b.segments[0].source, "world info: a");
+    }
+
+    #[test]
+    fn texts_at_one_depth_keep_their_order_in_every_chat() {
+        for history in [0, 2, 4, 5] {
+            let mut i = input(history);
+            for (text, depth, keep) in [
+                ("one", 4, true),
+                ("two", 4, false),
+                ("deep", 6, true),
+                ("three", 4, true),
+            ] {
+                i.injections.push(Injection {
+                    source: text.into(),
+                    text: text.into(),
+                    depth,
+                    role: Role::System,
+                    keep,
+                });
+            }
+            let b = build(&i, &estimate_tokens);
+            let order: Vec<&str> = b
+                .segments
+                .iter()
+                .map(|s| s.source.as_str())
+                .filter(|s| ["one", "two", "three", "deep"].contains(s))
+                .collect();
+            assert_eq!(order, ["deep", "one", "two", "three"], "{history}");
+        }
+    }
+
+    #[test]
+    fn a_given_order_is_followed() {
+        let mut i = input(2);
+        i.examples = "<START>\nSera: Hm.".into();
+        i.post_history = "Not from the preset.".into();
+        i.lore_before = vec![("a".into(), "Lore A.".into())];
+        i.lore_after = vec![("b".into(), "Lore B.".into())];
+        i.members = vec![("Bo".into(), "A smith.".into())];
+        i.before_history = vec![("summary".into(), "So far.".into())];
+        i.tools = "Call tools.".into();
+        i.instruction = "Be kind.".into();
+        i.order = vec![
+            piece("Main", Role::System, "Main {{char}}.{{setvar::x::7}}"),
+            Piece::LoreAfter,
+            Piece::Members,
+            Piece::LoreBefore,
+            piece("Empty", Role::User, "{{setvar::y::1}} "),
+            Piece::History,
+            piece("Style", Role::User, "Style {{getvar::x}}."),
+            Piece::Examples,
+            piece("Start", Role::Character, "Sure."),
+        ];
+        let b = build(&i, &estimate_tokens);
+        let sources: Vec<&str> = b.segments.iter().map(|s| s.source.as_str()).collect();
+        assert_eq!(
+            sources,
+            [
+                "preset: Main",
+                "world info: b",
+                "member card: Bo",
+                "world info: a",
+                "tools",
+                "summary",
+                "message 1",
+                "message 2",
+                "preset: Style",
+                "example dialogue",
+                "preset: Start",
+                "instruction for this reply",
+                "reply start"
+            ]
+        );
+        assert!(
+            b.prompt
+                .contains("<|im_start|>system\nMain Sera.<|im_end|>")
+        );
+        assert!(b.prompt.contains("<|im_start|>user\nStyle 7.<|im_end|>"));
+        assert!(!b.prompt.contains("guardian") && !b.prompt.contains("Not from"));
+
+        i.chat = true;
+        i.format = Format::chat(false);
+        let m = build(&i, &estimate_tokens).messages;
+        let roles: Vec<Role> = m.iter().map(|m| m.role).collect();
+        use Role::{Character, System, User};
+        assert_eq!(roles, [System, Character, User, System, Character, System]);
+        assert_eq!(m[2].content, "line 1\n\nStyle 7.");
+    }
+
+    #[test]
+    fn fields_next_to_each_other_are_one_turn_and_run_their_macros_first() {
+        let mut i = input(2);
+        i.system_prompt = "Mood {{getvar::mood}}. {{setvar::place::inn}}".into();
+        i.description = "{{setvar::mood::calm}}Tall.".into();
+        i.personality = "Shy.".into();
+        i.memories = vec![("memory".into(), "At the {{getvar::place}}.".into())];
+        i.before_history = vec![("summary".into(), "Felt {{getvar::mood}}.".into())];
+        i.tools = "TOOLS".into();
+        let all = [
+            Field::Personality,
+            Field::Description,
+            Field::SystemPrompt,
+            Field::Persona,
+        ];
+        i.order = vec![Piece::Summary, Piece::Memories];
+        i.order.extend(all.map(Piece::Field));
+        i.order
+            .extend([Piece::History, Piece::Field(Field::Scenario)]);
+        let b = build(&i, &estimate_tokens);
+        let sources: Vec<&str> = b.segments.iter().map(|s| s.source.as_str()).collect();
+        assert_eq!(
+            sources,
+            [
+                "summary",
+                "memory",
+                "personality, description, system prompt, persona",
+                TOOLS_SOURCE,
+                "message 1",
+                "message 2",
+                "scenario",
+                "reply start",
+            ]
+        );
+        assert!(b.segments[0].text.contains("Felt calm."));
+        assert!(b.segments[1].text.contains("At the inn."));
+        assert_eq!(
+            b.segments[2].text,
+            "<|im_start|>system\nSera's personality: Shy.\nTall.\n\nMood . \n\n\
+             About Rin: A traveler.<|im_end|>\n"
+        );
+        assert!(b.segments[6].text.contains("Sera scenario: A clearing"));
+
+        i.description = "{{setvar::mood::calm}}".into();
+        i.personality = String::new();
+        i.order = vec![Piece::Field(Field::Description), Piece::History];
+        let b = build(&i, &estimate_tokens);
+        let sources: Vec<&str> = b.segments.iter().map(|s| s.source.as_str()).collect();
+        assert_eq!(
+            sources[..3],
+            [TOOLS_SOURCE, "memory", "summary"],
+            "no blank turn"
+        );
+    }
+
+    #[test]
+    fn a_given_order_is_kept_and_the_oldest_history_makes_room() {
+        let mut i = input(200);
+        i.context_length = 700;
+        i.order = vec![
+            piece("Main", Role::System, "Main."),
+            Piece::History,
+            piece("Long", Role::System, &"word ".repeat(150)),
+        ];
+        i.examples = "<START>\nSera: Hm.".into();
+        i.injections.push(Injection {
+            source: "preset: Deep".into(),
+            text: "{{setvar::x::1}}".into(),
+            depth: 1,
+            role: Role::System,
+            keep: true,
+        });
+        let b = build(&i, &estimate_tokens);
+        assert!(b.dropped > 0 && b.tokens <= 700 - 256, "{}", b.tokens);
+        assert!(b.prompt.contains("Main.") && b.prompt.contains("word word"));
+        assert!(b.prompt.contains("line 199"));
+        let has = |s: &str| b.segments.iter().any(|x| x.source == s);
+        assert!(!has("example dialogue"), "the order has no place for it");
+        assert!(!has("preset: Deep"), "its macros leave nothing");
+    }
+
     #[test]
     fn chat_messages_by_role() {
         let mut i = input(3);
@@ -803,6 +1155,7 @@ mod tests {
             text: "[Keep it short]".into(),
             depth: 1,
             role: Role::System,
+            keep: false,
         });
         let b = build(&i, &estimate_tokens);
         let note = b.prompt.find("[Keep it short]").unwrap();
@@ -819,9 +1172,46 @@ mod tests {
             text: "[Deep]".into(),
             depth: 4,
             role: Role::System,
+            keep: false,
         });
         let b = build(&i, &estimate_tokens);
         assert!(b.prompt.find("[Deep]").unwrap() < b.prompt.find("line 0").unwrap());
+    }
+
+    #[test]
+    fn what_stands_in_for_messages_is_kept_at_any_depth() {
+        let mut i = input(200);
+        i.context_length = 600;
+        for (text, keep) in [("[Scene]", true), ("[Note]", false)] {
+            i.injections.push(Injection {
+                source: "test".into(),
+                text: format!("{text} {}", "word ".repeat(40)),
+                depth: 150,
+                role: Role::System,
+                keep,
+            });
+        }
+        let check = |i: &Input| {
+            let b = build(i, &estimate_tokens);
+            assert!(b.tokens <= 600 - 256, "{} tokens", b.tokens);
+            assert!(!b.prompt.contains("[Note]"), "{}", b.prompt);
+            assert_eq!(b.prompt.matches("[Scene]").count(), 1);
+            assert!(b.prompt.find("[Scene]") < b.prompt.find("line 199"));
+            b.dropped
+        };
+        let before = check(&i);
+        // A tool call takes room from the history, not from the scene.
+        i.rounds = vec![Round {
+            said: " I roll.<tool_call>".into(),
+            results: "nat 20 ".repeat(20),
+            preset: false,
+        }];
+        assert!(check(&i) > before);
+        // Where the history reaches, it sits at its depth.
+        i.injections[0].depth = 1;
+        let b = build(&i, &estimate_tokens);
+        let at = b.prompt.find("[Scene]");
+        assert!(b.prompt.find("line 198") < at && at < b.prompt.find("line 199"));
     }
 
     #[test]
@@ -1002,6 +1392,7 @@ mod story_tests {
             lore_after: vec![],
             members: vec![],
             before_history: vec![],
+            memories: vec![],
             history: vec![],
             injections: vec![],
             reply: Reply::Character,
@@ -1011,6 +1402,7 @@ mod story_tests {
             chat: false,
             tools: String::new(),
             rounds: vec![],
+            order: Vec::new(),
         };
         let built = build(&input, &estimate_tokens);
         assert!(
@@ -1050,6 +1442,7 @@ mod macro_tests {
             lore_after: vec![],
             members: vec![],
             before_history: vec![],
+            memories: vec![],
             history: vec![],
             injections: vec![],
             reply: Reply::Character,
@@ -1065,6 +1458,7 @@ mod macro_tests {
             chat: false,
             tools: String::new(),
             rounds: vec![],
+            order: Vec::new(),
         };
         let built = build(&input, &estimate_tokens);
         assert!(

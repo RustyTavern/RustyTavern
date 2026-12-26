@@ -14,7 +14,8 @@ use rt_store::conversation::{self as conv, Edit, NewTurn};
 use rt_store::copy::{self, Pick, Raw, Records, Report};
 use rt_store::library::{self, NewVersion};
 use rt_store::lore_uses::{self, LoreUse, LoreWhy};
-use rt_store::memory::{self, NewSummary, Source};
+use rt_store::memory::entries::{self as memories, MadeFrom, MemoryPatch, NewMemory};
+use rt_store::memory::{self, NewSummary, Range, Source, books as memory_books};
 use rt_store::personas::{self, Patch};
 use rt_store::rusqlite::{Connection, Transaction, params};
 use rt_store::trash::{self, Kind};
@@ -184,6 +185,15 @@ fn say(c: &Connection, user: i64, chat: i64, text: &str, persona: Option<i64>) -
     .id
 }
 
+fn memory(c: &Connection, user: i64, book: i64, text: &str, ranges: &[Range]) -> i64 {
+    let new = NewMemory {
+        content: text.into(),
+        ranges: ranges.to_vec(),
+        ..NewMemory::default()
+    };
+    memories::create(c, user, book, &new).unwrap().id
+}
+
 struct World {
     server: Server,
     mira: i64,
@@ -281,6 +291,7 @@ async fn world() -> World {
                     book: "Harbor".into(),
                     book_id: Some(lore),
                     character_id: Some(mira),
+                    memory_id: None,
                     entry: "Pier".into(),
                     entry_id: "0".into(),
                     why: LoreWhy::Keyword,
@@ -325,6 +336,38 @@ async fn world() -> World {
                 params![branch.id],
             )?;
             conv::switch_head(c, u, chat, last, false)?;
+            for (scope, name) in [
+                (SettingScope::Chat(chat), "Scenes"),
+                (SettingScope::Character(mira), "Mira's"),
+                (SettingScope::Character(other), "Not picked"),
+            ] {
+                let book = memory_books::create(c, u, name, scope, 2)?.id;
+                let range = Range {
+                    first,
+                    last: branch.id,
+                };
+                let scene = memory(c, u, book, "They went another way.", &[range]);
+                let text = MemoryPatch {
+                    content: Some("They took another way.".into()),
+                    ..MemoryPatch::default()
+                };
+                memories::update(c, u, scene, 1, &text)?;
+                let arc = NewMemory {
+                    content: "A long night.".into(),
+                    keywords: vec!["night".into()],
+                    tier: 2,
+                    made_from: vec![MadeFrom {
+                        id: scene,
+                        rev: 2,
+                        turned_off: true,
+                    }],
+                    connection_id: Some(7),
+                    prompt: Some("Sum up".into()),
+                    source: Source::Generated,
+                    ..NewMemory::default()
+                };
+                memories::create(c, u, book, &arc)?;
+            }
             let folder = shelves::create(c, u, ShelfKind::Folder, "Trips")?.id;
             let liked = shelves::create(c, u, ShelfKind::Collection, "Liked")?.id;
             let at = [ChatAt {
@@ -437,6 +480,9 @@ fn neutral(r: &Records) -> Value {
             uids.insert(("message", m.id), &m.uid);
         }
     }
+    for m in r.memory_books.iter().flat_map(|b| &b.memories) {
+        uids.insert(("memory", m.meta.id), &m.meta.uid);
+    }
     let mut v = serde_json::to_value(r).unwrap();
     walk(&mut v, &uids);
     v
@@ -457,6 +503,10 @@ fn walk(v: &mut Value, uids: &HashMap<(&str, i64), &str>) {
     match v {
         Value::Array(items) => items.iter_mut().for_each(|i| walk(i, uids)),
         Value::Object(map) => {
+            if map.len() == 2 && map.contains_key("id") && map.contains_key("rev") {
+                swap(&mut map["id"], "memory", uids);
+                return;
+            }
             map.remove("id");
             let is_version = map.contains_key("spec");
             let key = map.get("key").and_then(Value::as_str).map(str::to_string);
@@ -473,6 +523,7 @@ fn walk(v: &mut Value, uids: &HashMap<(&str, i64), &str>) {
                     "parent" | "head" | "joined" | "left" | "first" | "last" => "message",
                     "author" | "character" | "present" => "character",
                     "group" => "group",
+                    "chat" => "chat",
                     "folder" => "folder",
                     "collections" if v[0].is_number() => "collection",
                     "collected" => "collected",
@@ -560,6 +611,9 @@ async fn both_sides_hold_the_same_records() {
     assert!(r.characters[0].note.is_some());
     assert_eq!(r.attachments.len(), 1);
     assert_eq!(r.chats[0].memory.len(), 1);
+    assert_eq!(r.memory_books.len(), 2, "not the unpicked character's");
+    assert_eq!(r.memory_books[0].memories.len(), 2);
+    assert_eq!(r.memory_books[0].memories[0].versions.len(), 2);
     assert_eq!(sent.2.len(), 2);
     assert!(matches!(
         r.characters[0].versions[0].v2_companion,
@@ -826,7 +880,7 @@ async fn trash_and_purge() {
             )?)
         })
         .await;
-    assert_eq!(left, 0);
+    assert_eq!(left, 2, "the memories in Mira's own book stay");
     let report = b.receive(sent).await.unwrap();
     assert_eq!(report.chats, 1);
 }
@@ -945,12 +999,391 @@ async fn a_reply_being_written_waits_for_the_next_copy() {
 }
 
 #[tokio::test]
+async fn memory_books_follow_the_rules_of_a_copy() {
+    let a = world().await;
+    let b = Server::new().await;
+    let sent = a.server.send(a.one_chat()).await;
+    let books = sent.1.memory_books.clone();
+    b.receive(sent).await.unwrap();
+    let scenes = b.by_uid(books[0].meta.uid.clone()).await;
+    let arc = b.by_uid(books[0].memories[1].meta.uid.clone()).await;
+    let scene = b.by_uid(books[0].memories[0].meta.uid.clone()).await;
+    let first = b
+        .w(move |c, u| {
+            let made = memories::memory(c, u, arc)?.made_from;
+            assert_eq!(
+                made,
+                [MadeFrom {
+                    id: scene,
+                    rev: 2,
+                    turned_off: true
+                }]
+            );
+            // A text from before the copy can be brought back.
+            let m = memories::restore(c, u, scene, 1, 2)?;
+            assert_eq!(m.content, "They went another way.");
+            Ok(m.ranges)
+        })
+        .await;
+    assert_eq!(first.len(), 1);
+
+    // Copying again adds the new memory and leaves the changed one.
+    let chat = a.chat;
+    a.server
+        .w(move |c, u| {
+            let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+            let m = memory_books::full(c, u, book)?.memories[1].id;
+            let text = MemoryPatch {
+                content: Some("Changed there.".into()),
+                ..MemoryPatch::default()
+            };
+            memories::update(c, u, m, 1, &text)?;
+            memory(c, u, book, "New there.", &[]);
+            Ok(())
+        })
+        .await;
+    let sent = a.server.send(a.one_chat()).await;
+    b.receive(sent.clone()).await.unwrap();
+    let texts = b
+        .w(move |c, u| {
+            let all = memory_books::full(c, u, scenes)?.memories;
+            Ok(all.into_iter().map(|m| m.content).collect::<Vec<_>>())
+        })
+        .await;
+    assert_eq!(
+        texts,
+        ["They went another way.", "A long night.", "New there."]
+    );
+
+    // One in the trash here stays there, and gets nothing.
+    b.w(move |c, u| trash::delete(c, u, Kind::MemoryBook, scenes, 1))
+        .await;
+    let before = b.count("memory_entries").await;
+    a.server
+        .w(move |c, u| {
+            let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+            memory(c, u, book, "Later.", &[]);
+            Ok(())
+        })
+        .await;
+    b.receive(a.server.send(a.one_chat()).await).await.unwrap();
+    assert_eq!(b.count("memory_entries").await, before);
+    assert_eq!(b.count("memory_books").await, 2);
+}
+
+/// What a memory and its versions, oldest first, keep from a World Info entry.
+async fn st_entries(s: &Server, id: i64) -> Vec<Value> {
+    s.w(move |c, _| {
+        let mut st = c.prepare(
+            "SELECT extra -> '$.st_entry' FROM memory_entries WHERE id = ?1
+             UNION ALL
+             SELECT * FROM (SELECT extra -> '$.st_entry' FROM memory_entry_versions
+                 WHERE entry_id = ?1 ORDER BY rev)",
+        )?;
+        let rows = st.query_map(params![id], |r| r.get::<_, Option<String>>(0))?;
+        Ok(rows
+            .map(|t| {
+                t.unwrap()
+                    .map_or(Value::Null, |t| serde_json::from_str(&t).unwrap())
+            })
+            .collect())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn an_imported_memory_keeps_the_rest_of_its_entry() {
+    let a = world().await;
+    let scene = a.server.send(a.one_chat()).await.1.memory_books[0].memories[0]
+        .meta
+        .id;
+    let entry = |n: i64| json!({ "keysecondary": ["ash"], "probability": n, "delay": 0.1 });
+    let (now, first) = (entry(40), entry(60));
+    let (n, f) = (now.clone(), first.clone());
+    a.server
+        .w(move |c, _| {
+            // Beside what a memory has there of its own.
+            c.execute(
+                "UPDATE memory_entries SET extra = json_object('tells_of', json_array(),
+                    'st_entry', json(?2)) WHERE id = ?1",
+                params![scene, n.to_string()],
+            )?;
+            c.execute(
+                "UPDATE memory_entry_versions SET extra = json_object('st_entry', json(?2))
+                 WHERE entry_id = ?1 AND rev = 1",
+                params![scene, f.to_string()],
+            )?;
+            Ok(())
+        })
+        .await;
+
+    let b = Server::new().await;
+    let sent = a.server.send(a.one_chat()).await;
+    let uid = sent.1.memory_books[0].memories[0].meta.uid.clone();
+    b.receive(sent.clone()).await.unwrap();
+    let here = b.by_uid(uid).await;
+    let all = [now.clone(), first, Value::Null];
+    assert_eq!(st_entries(&a.server, scene).await, all);
+    assert_eq!(st_entries(&b, here).await, all);
+
+    // It stays through a change here.
+    b.w(move |c, u| {
+        let m = memories::memory(c, u, here)?;
+        let text = MemoryPatch {
+            content: Some("Changed here.".into()),
+            ..MemoryPatch::default()
+        };
+        memories::update(c, u, here, m.rev, &text)
+    })
+    .await;
+    assert_eq!(st_entries(&b, here).await[0], now);
+
+    // A copy from an older server has none.
+    let old = serde_json::to_value(&sent.1).unwrap();
+    let old = old.to_string().replace("\"st_entry\"", "\"unknown\"");
+    let c = Server::new().await;
+    c.receive((sent.0, serde_json::from_str(&old).unwrap(), sent.2))
+        .await
+        .unwrap();
+    let there = c
+        .by_uid(sent.1.memory_books[0].memories[0].meta.uid.clone())
+        .await;
+    assert_eq!(
+        st_entries(&c, there).await,
+        [Value::Null, Value::Null, Value::Null]
+    );
+}
+
+#[tokio::test]
+async fn a_topic_stays_one_and_knows_what_it_read() {
+    let a = world().await;
+    let b = Server::new().await;
+    let chat = a.chat;
+    a.server
+        .w(move |c, u| {
+            let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+            let scene = memory(c, u, book, "The ferry left.", &[]);
+            let last = say(c, u, chat, "Off it goes.", None);
+            let told = |first, last| memory::Told {
+                chat_id: chat,
+                range: Range { first, last },
+                source: false,
+            };
+            let new = NewMemory {
+                title: "The ferry".into(),
+                content: "It left.".into(),
+                tells_of: vec![told(last, last)],
+                ..NewMemory::default()
+            };
+            let read = vec![MadeFrom {
+                id: scene,
+                rev: 1,
+                turned_off: false,
+            }];
+            memory::topic::create(c, u, book, read, new)?;
+            Ok(())
+        })
+        .await;
+    let sent = a.server.send(a.one_chat()).await;
+    let mut old = sent.1.clone();
+    let books = old.memory_books.clone();
+    b.receive(sent).await.unwrap();
+    let topic = b.by_uid(books[0].memories[3].meta.uid.clone()).await;
+    let scene = b.by_uid(books[0].memories[2].meta.uid.clone()).await;
+    b.w(move |c, u| {
+        let m = memories::memory(c, u, topic)?;
+        assert_eq!(m.kind, memories::MemoryKind::Topic);
+        assert_eq!(m.made_from[0].id, scene);
+        let text = |id: i64| -> rt_store::Result<String> {
+            Ok(c.query_row(
+                "SELECT content FROM message_parts WHERE message_id = ?1",
+                [id],
+                |r| r.get(0),
+            )?)
+        };
+        let told = m.tells_of[0];
+        assert_eq!(
+            (m.tells_of.len(), text(told.range.last)?),
+            (1, "Off it goes.".into())
+        );
+        assert_eq!(memories::versions(c, u, topic)?[0].tells_of, m.tells_of);
+        let new = memory::topic::unread(c, u, chat, m.book_id, &m.made_from)?;
+        assert!(new.iter().all(|m| m.id != scene), "read before the copy");
+        Ok(())
+    })
+    .await;
+    // From a server that knew one kind only.
+    let mut json = serde_json::to_value(&old.memory_books[0].memories[0]).unwrap();
+    json.as_object_mut().unwrap().remove("kind");
+    old.memory_books[0].memories[0] = serde_json::from_value(json).unwrap();
+    assert_eq!(old.memory_books, books);
+}
+
+#[tokio::test]
+async fn an_item_goes_along_with_its_character_and_messages() {
+    let a = world().await;
+    let b = Server::new().await;
+    let (chat, mira) = (a.chat, a.mira);
+    let last = a
+        .server
+        .w(move |c, u| {
+            let last = say(c, u, chat, "I cannot swim.", None);
+            let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+            let new = NewMemory {
+                kind: memories::MemoryKind::Fact,
+                content: "cannot swim".into(),
+                character_id: Some(mira),
+                tells_of: vec![memory::Told {
+                    chat_id: chat,
+                    range: Range { first: last, last },
+                    source: true,
+                }],
+                ..NewMemory::default()
+            };
+            let m = memory::item::create(c, u, book, new)?;
+            let at = memories::MessageRef {
+                chat_id: chat,
+                message_id: last,
+            };
+            memory::item::end(c, u, (m.id, m.rev), at)?;
+            c.execute(
+                "UPDATE messages SET status = 'streaming' WHERE id = ?1",
+                params![last],
+            )?;
+            Ok(last)
+        })
+        .await;
+    let items = |r: &Records| {
+        let all = r.memory_books.iter().flat_map(|b| &b.memories);
+        all.filter(|m| m.kind.is_item())
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let sent = a.server.send(a.one_chat()).await;
+    assert!(items(&sent.1).is_empty(), "it waits for its message");
+    b.receive(sent).await.unwrap();
+    a.server
+        .w(move |c, _| {
+            c.execute(
+                "UPDATE messages SET status = 'complete' WHERE id = ?1",
+                params![last],
+            )?;
+            Ok(())
+        })
+        .await;
+    let sent = a.server.send(a.one_chat()).await;
+    let item = items(&sent.1).remove(0);
+    let end = item.ended[0].message_id;
+    let at = sent.1.chats[0].messages.iter().position(|m| m.id == end);
+    let at = at.unwrap();
+    let who = sent
+        .1
+        .characters
+        .iter()
+        .find(|c| Some(c.meta.id) == item.character);
+    let who = who.unwrap().meta.uid.clone();
+    b.receive(sent).await.unwrap();
+    let (id, who) = (b.by_uid(item.meta.uid).await, b.by_uid(who).await);
+    b.w(move |c, u| {
+        let m = memories::memory(c, u, id)?;
+        assert_eq!(m.character_id, Some(who));
+        let from = m.learned_from.unwrap();
+        let text: String = c.query_row(
+            "SELECT content FROM message_parts WHERE message_id = ?1",
+            [from.message_id],
+            |r| r.get(0),
+        )?;
+        assert_eq!(text, "I cannot swim.");
+        let ended = m.ended[0];
+        assert_eq!(ended.chat_id, from.chat_id);
+        let before: i64 = c.query_row(
+            "SELECT count(*) FROM messages WHERE chat_id = ?1 AND id < ?2",
+            [ended.chat_id, ended.message_id],
+            |r| r.get(0),
+        )?;
+        assert_eq!((before, m.enabled), (at as i64, true));
+        Ok(())
+    })
+    .await;
+
+    // In her own book, without the chat it ended in: off, or it would count.
+    a.server
+        .w(move |c, u| {
+            let book = &memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0];
+            let patch = memory_books::BookPatch {
+                scope: Some(SettingScope::Character(mira)),
+                ..memory_books::BookPatch::default()
+            };
+            memory_books::update(c, u, book.id, book.rev, &patch)?;
+            Ok(())
+        })
+        .await;
+    let alone = Pick {
+        characters: vec![mira],
+        ..Pick::default()
+    };
+    let sent = a.server.send(alone).await;
+    let item = items(&sent.1).remove(0);
+    assert_eq!((item.enabled, item.ended.len()), (false, 0));
+}
+
+#[tokio::test]
+async fn a_memory_goes_along_with_the_messages_it_covers() {
+    let a = world().await;
+    let (chat, mira) = (a.chat, a.mira);
+    let half = a
+        .server
+        .w(move |c, u| {
+            let half = say(c, u, chat, "Half", None);
+            let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+            let range = Range {
+                first: half,
+                last: half,
+            };
+            memory(c, u, book, "Still being written.", &[range]);
+            c.execute(
+                "UPDATE messages SET status = 'streaming' WHERE id = ?1",
+                params![half],
+            )?;
+            Ok(half)
+        })
+        .await;
+    let sent = a.server.send(a.one_chat()).await;
+    assert_eq!(sent.1.memory_books[0].memories.len(), 2, "it waits");
+    a.server
+        .w(move |c, _| {
+            c.execute(
+                "UPDATE messages SET status = 'complete' WHERE id = ?1",
+                params![half],
+            )?;
+            Ok(())
+        })
+        .await;
+    let sent = a.server.send(a.one_chat()).await;
+    assert_eq!(sent.1.memory_books[0].memories.len(), 3);
+
+    // Without the chat her book comes along, covering nothing.
+    let alone = Pick {
+        characters: vec![mira],
+        ..Pick::default()
+    };
+    let sent = a.server.send(alone).await;
+    assert!(sent.1.chats.is_empty());
+    assert_eq!(sent.1.memory_books.len(), 1);
+    let m = &sent.1.memory_books[0].memories[0];
+    assert_eq!((m.now.chat, m.now.ranges.len()), (None, 0));
+    let b = Server::new().await;
+    b.receive(sent).await.unwrap();
+    assert_eq!(b.count("memory_entries").await, 2);
+}
+
+#[tokio::test]
 async fn a_damaged_copy_adds_nothing() {
     let a = world().await;
     let (from, good, images) = a.server.send(a.pick()).await;
     let b = Server::new().await;
     type Break = fn(&mut Records);
-    let breaks: [(&str, Break); 13] = [
+    let breaks: [(&str, Break); 21] = [
         ("a parent that is not there", |r| {
             r.chats[0].messages[1].parent = Some(999_999);
         }),
@@ -989,6 +1422,36 @@ async fn a_damaged_copy_adds_nothing() {
         ("a setting name that is not one", |r| {
             r.settings[0].key = "Not A Key".into();
         }),
+        ("a memory without text", |r| {
+            r.memory_books[0].memories[0].now.content = " ".into();
+        }),
+        ("a memory with imported data that is no entry", |r| {
+            r.memory_books[0].memories[0].now.st_entry = Some(json!("x"));
+        }),
+        ("a memory over two branches", |r| {
+            let messages = &r.chats[0].messages;
+            let range = Range {
+                first: messages[2].id,
+                last: messages[3].id,
+            };
+            r.memory_books[0].memories[0].now.ranges = vec![range];
+        }),
+        ("a memory of another chat's messages", |r| {
+            r.memory_books[0].memories[0].now.chat = Some(r.chats[1].meta.id);
+        }),
+        ("a memory with a later version than itself", |r| {
+            r.memory_books[0].memories[0].versions[0].rev = 99;
+        }),
+        ("a memory with one version twice", |r| {
+            let again = r.memory_books[0].memories[0].versions[0].clone();
+            r.memory_books[0].memories[0].versions.push(again);
+        }),
+        ("a memory book in a preset", |r| {
+            r.memory_books[0].scope = copy::Scope::Preset(r.presets[0].meta.id);
+        }),
+        ("a memory among the summaries", |r| {
+            r.chats[0].memory[0].kind = "memory".into();
+        }),
     ];
     for (what, damage) in breaks {
         let mut records = good.clone();
@@ -1001,7 +1464,14 @@ async fn a_damaged_copy_adds_nothing() {
             matches!(&err, StoreError::Invalid(m) if m.contains("damaged")),
             "{what}: {err}"
         );
-        for t in ["characters", "chats", "messages", "tags", "copied_records"] {
+        for t in [
+            "characters",
+            "chats",
+            "messages",
+            "tags",
+            "copied_records",
+            "memory_books",
+        ] {
             assert_eq!(b.count(t).await, 0, "{what}: {t}");
         }
     }
@@ -1079,4 +1549,839 @@ async fn size_counts_what_goes_along() {
         (1, 0, 0)
     );
     assert_eq!((small.1.characters, small.1.chats), (2, 1));
+}
+
+/// A fact is copied, then changed at home, then the chat is copied again.
+#[tokio::test]
+async fn copying_again_does_not_leave_the_old_fact_beside_the_new() {
+    let a = world().await;
+    let b = Server::new().await;
+    let (chat, mira) = (a.chat, a.mira);
+    let (id, rev) = a
+        .server
+        .w(move |c, u| {
+            let at = say(c, u, chat, "I cannot swim.", None);
+            let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+            let new = NewMemory {
+                kind: memories::MemoryKind::Fact,
+                content: "cannot swim".into(),
+                character_id: Some(mira),
+                tells_of: vec![memory::Told {
+                    chat_id: chat,
+                    range: Range {
+                        first: at,
+                        last: at,
+                    },
+                    source: true,
+                }],
+                ..NewMemory::default()
+            };
+            let m = memory::item::create(c, u, book, new)?;
+            Ok((m.id, m.rev))
+        })
+        .await;
+    b.receive(a.server.send(a.one_chat()).await).await.unwrap();
+    a.server
+        .w(move |c, u| {
+            let at = say(c, u, chat, "I learned to swim.", None);
+            let r = memory::item::Rewrite {
+                content: "swims well".into(),
+                tells_of: vec![memory::Told {
+                    chat_id: chat,
+                    range: Range {
+                        first: at,
+                        last: at,
+                    },
+                    source: true,
+                }],
+                connection_id: None,
+                prompt: None,
+                changed: false,
+            };
+            let end = memories::MessageRef {
+                chat_id: chat,
+                message_id: at,
+            };
+            memory::item::replace(c, u, (id, rev), end, r)?;
+            Ok(())
+        })
+        .await;
+    let sent = a.server.send(a.one_chat()).await;
+    let (cu, mu) = {
+        let r = &sent.1;
+        let of = |id: i64| {
+            r.characters
+                .iter()
+                .find(|c| c.meta.id == id)
+                .unwrap()
+                .meta
+                .uid
+                .clone()
+        };
+        (r.chats[0].meta.uid.clone(), of(mira))
+    };
+    b.receive(sent).await.unwrap();
+    let texts = |chat: i64, who: i64| {
+        move |c: &Transaction<'_>, u: i64| {
+            let end = c.query_row(
+                "SELECT head_message_id FROM chats WHERE id = ?1",
+                [chat],
+                |r| r.get(0),
+            )?;
+            let all = memory::books_for_prompt(c, u, chat, Some(who), end)?;
+            let all = all.into_iter().filter(|f| f.memory.kind.is_item());
+            Ok(all.map(|f| f.memory.content).collect::<Vec<_>>())
+        }
+    };
+    assert_eq!(
+        a.server.w(texts(chat, mira)).await,
+        ["swims well"],
+        "sender"
+    );
+    let (c2, m2) = (b.by_uid(cu).await, b.by_uid(mu).await);
+    assert_eq!(b.w(texts(c2, m2)).await, ["swims well"], "receiver");
+    // Once more changes nothing, and what a person took back stays so.
+    let fact = |c: &Transaction<'_>, u: i64| -> rt_store::Result<memories::Memory> {
+        let id = c.query_row(
+            "SELECT id FROM memory_entries WHERE content = 'cannot swim'",
+            [],
+            |r| r.get(0),
+        )?;
+        memories::memory(c, u, id)
+    };
+    let before = b.w(fact).await;
+    assert_eq!(before.ended.len(), 1);
+    b.receive(a.server.send(a.one_chat()).await).await.unwrap();
+    assert_eq!(b.w(fact).await, before);
+    b.w(move |c, u| {
+        let patch = memories::MemoryPatch {
+            ended: Some(Vec::new()),
+            ..memories::MemoryPatch::default()
+        };
+        memories::update(c, u, before.id, before.rev, &patch)?;
+        Ok(())
+    })
+    .await;
+    b.receive(a.server.send(a.one_chat()).await).await.unwrap();
+    assert!(b.w(fact).await.ended.is_empty(), "taken back here");
+}
+
+/// A fact made here is changed on the other server, and the chat comes back.
+#[tokio::test]
+async fn a_fact_changed_on_the_other_server_ends_here_too() {
+    let a = world().await;
+    let b = Server::new().await;
+    let (chat, mira) = (a.chat, a.mira);
+    let id = a
+        .server
+        .w(move |c, u| {
+            let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+            let new = NewMemory {
+                kind: memories::MemoryKind::Fact,
+                content: "cannot swim".into(),
+                character_id: Some(mira),
+                ..NewMemory::default()
+            };
+            Ok(memory::item::create(c, u, book, new)?.id)
+        })
+        .await;
+    let sent = a.server.send(a.one_chat()).await;
+    let uid = sent.1.chats[0].meta.uid.clone();
+    b.receive(sent).await.unwrap();
+    let there = b.by_uid(uid).await;
+    b.w(move |c, u| {
+        let at = say(c, u, there, "I learned to swim.", None);
+        let old: (i64, i64) = c.query_row(
+            "SELECT id, rev FROM memory_entries WHERE content = 'cannot swim'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let at = memories::MessageRef {
+            chat_id: there,
+            message_id: at,
+        };
+        memory::item::end(c, u, old, at)?;
+        Ok(())
+    })
+    .await;
+    let back = Pick {
+        chats: vec![there],
+        ..Pick::default()
+    };
+    a.server.receive(b.send(back).await).await.unwrap();
+    a.server
+        .w(move |c, u| {
+            let m = memories::memory(c, u, id)?;
+            assert_eq!((m.ended.len(), m.ended[0].chat_id), (1, chat));
+            Ok(())
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn trackers_go_along_with_the_states_of_the_messages() {
+    use rt_store::trackers::{self, Seen};
+    let a = world().await;
+    let b = Server::new().await;
+    let chat = a.chat;
+    let field = |name: &str| rt_core::tracker::Field {
+        id: 0,
+        name: name.into(),
+        kind: rt_core::tracker::FieldKind::Text,
+        min: None,
+        max: None,
+        fields: Vec::new(),
+    };
+    let values = |id: &str, v: &str| -> serde_json::Map<String, Value> {
+        [(id.to_string(), json!(v))].into_iter().collect()
+    };
+    let (tracker, off) = {
+        let (place, mood) = (field("Place"), field("Mood"));
+        a.server
+            .w(move |c, u| {
+                let t = trackers::create(c, u, "Scene", vec![place])?;
+                trackers::turn(c, u, chat, t.id, true, 0)?;
+                trackers::edit(c, u, chat, t.id, None, &values("1", "a lake"))?;
+                // Not used in this chat, so it is nobody's business.
+                let off = trackers::create(c, u, "Moods", vec![mood])?;
+                Ok((t.id, off.id))
+            })
+            .await
+    };
+    let sent = a.server.send(a.one_chat()).await;
+    assert_eq!(sent.1.trackers.len(), 1);
+    assert_ne!(tracker, off);
+    let uids = (
+        sent.1.trackers[0].meta.uid.clone(),
+        sent.1.chats[0].meta.uid.clone(),
+    );
+    b.receive(sent.clone()).await.unwrap();
+    let (here, chat_b) = (b.by_uid(uids.0).await, b.by_uid(uids.1).await);
+    let state = b
+        .w(move |c, u| Ok(trackers::of_chat(c, u, chat_b)?.remove(0)))
+        .await;
+    assert!(state.on);
+    let state = state.state.unwrap();
+    assert_eq!(state.values["1"], "a lake");
+    assert!(state.edited);
+
+    // A second copy keeps what was changed here and adds the new message's.
+    let seen = Seen {
+        id: state.id,
+        rev: state.rev,
+    };
+    b.w(move |c, u| trackers::edit(c, u, chat_b, here, Some(seen), &values("1", "a hill")))
+        .await;
+    b.receive(sent.clone()).await.unwrap();
+    assert_eq!(b.count("trackers").await, 1);
+    let now = b
+        .w(move |c, u| Ok(trackers::of_chat(c, u, chat_b)?.remove(0).state.unwrap()))
+        .await;
+    assert_eq!(now.values["1"], "a hill");
+
+    // What no server of ours would send is refused as a whole.
+    let c = Server::new().await;
+    for damage in [
+        (|r: &mut Records| r.trackers[0].fields[0].name = String::new()) as fn(&mut Records),
+        |r| r.trackers[0].last_field = 0,
+        |r| r.trackers[0].last_field = i64::MAX,
+        |r| r.trackers[0].name = "x".repeat(500),
+        |r| r.chats[0].tracker_states[0].tracker = 999,
+        |r| r.chats[0].tracker_states[0].message = 999,
+    ] {
+        let mut bad = sent.clone();
+        damage(&mut bad.1);
+        assert!(c.receive(bad).await.is_err());
+        assert_eq!(c.count("trackers").await, 0);
+    }
+}
+
+/// Combines memories of the chat's first book into one that says `text`.
+fn combine(c: &Connection, user: i64, chat: i64, ids: &[i64], text: &str) -> i64 {
+    let book = memory_books::in_scope(c, user, SettingScope::Chat(chat)).unwrap()[0].id;
+    let source = |&id: &i64| MadeFrom {
+        id,
+        rev: memories::memory(c, user, id).unwrap().rev,
+        turned_off: false,
+    };
+    let read = memory::combine::Read {
+        sources: &ids.iter().map(source).collect::<Vec<_>>(),
+        covers: None,
+        at: 0,
+        changed: false,
+    };
+    let new = NewMemory {
+        content: text.into(),
+        ..NewMemory::default()
+    };
+    let made = memory::combine::create(c, user, book, &read, new);
+    made.unwrap().id
+}
+
+/// The memory outside the trash with this text.
+fn with_text(c: &Connection, user: i64, text: &str) -> memories::Memory {
+    let id = c
+        .query_row(
+            "SELECT id FROM memory_entries WHERE content = ?1 AND deleted_at IS NULL",
+            [text],
+            |r| r.get(0),
+        )
+        .unwrap();
+    memories::memory(c, user, id).unwrap()
+}
+
+/// A chat with two scenes that is on two servers.
+struct Twice {
+    a: World,
+    b: Server,
+    /// The chat on `b`.
+    there: i64,
+    scenes: [i64; 2],
+}
+
+impl Twice {
+    async fn new() -> Twice {
+        let a = world().await;
+        let b = Server::new().await;
+        let chat = a.chat;
+        let scenes = a
+            .server
+            .w(move |c, u| {
+                let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+                Ok(["Scene 1.", "Scene 2."].map(|t| memory(c, u, book, t, &[])))
+            })
+            .await;
+        let sent = a.server.send(a.one_chat()).await;
+        let uid = sent.1.chats[0].meta.uid.clone();
+        b.receive(sent).await.unwrap();
+        let there = b.by_uid(uid).await;
+        Twice {
+            a,
+            b,
+            there,
+            scenes,
+        }
+    }
+
+    async fn again(&self) {
+        let sent = self.a.server.send(self.a.one_chat()).await;
+        self.b.receive(sent).await.unwrap();
+    }
+
+    async fn back(&self) {
+        let pick = Pick {
+            chats: vec![self.there],
+            ..Pick::default()
+        };
+        let sent = self.b.send(pick).await;
+        self.a.server.receive(sent).await.unwrap();
+    }
+
+    /// The scenes and arcs in a prompt of the sender.
+    async fn here(&self) -> Vec<String> {
+        in_prompt(&self.a.server, self.a.chat).await
+    }
+
+    async fn there(&self) -> Vec<String> {
+        in_prompt(&self.b, self.there).await
+    }
+}
+
+async fn in_prompt(s: &Server, chat: i64) -> Vec<String> {
+    s.w(move |c, u| {
+        let all = memory::books_for_prompt(c, u, chat, None, None)?;
+        let mut all: Vec<_> = all.into_iter().map(|f| f.memory.content).collect();
+        all.retain(|t| t.starts_with("Scene") || t.starts_with("Arc"));
+        all.sort();
+        Ok(all)
+    })
+    .await
+}
+
+fn switch(c: &Connection, user: i64, text: &str, on: bool) {
+    let m = with_text(c, user, text);
+    let patch = MemoryPatch {
+        enabled: Some(on),
+        ..MemoryPatch::default()
+    };
+    memories::update(c, user, m.id, m.rev, &patch).unwrap();
+}
+
+fn edit(c: &Connection, user: i64, text: &str, new: &str) {
+    let m = with_text(c, user, text);
+    let patch = MemoryPatch {
+        content: Some(new.into()),
+        ..MemoryPatch::default()
+    };
+    memories::update(c, user, m.id, m.rev, &patch).unwrap();
+}
+
+/// Moves it to the trash and gives its id.
+fn delete(c: &Connection, user: i64, text: &str) -> i64 {
+    let m = with_text(c, user, text);
+    trash::delete(c, user, Kind::Memory, m.id, m.rev).unwrap();
+    m.id
+}
+
+fn undo(c: &Connection, user: i64, text: &str) {
+    let m = with_text(c, user, text);
+    memory::combine::undo(c, user, m.id, m.rev).unwrap();
+}
+
+#[tokio::test]
+async fn an_arc_takes_the_place_of_scenes_that_were_copied_before() {
+    let t = Twice::new().await;
+    let (chat, scenes) = (t.a.chat, t.scenes);
+    t.a.server
+        .w(move |c, u| Ok(combine(c, u, chat, &scenes, "Arc.")))
+        .await;
+    t.again().await;
+    assert_eq!(t.here().await, ["Arc."]);
+    assert_eq!(t.there().await, ["Arc."]);
+
+    // Once more changes nothing.
+    let state = |c: &Transaction<'_>, u: i64| {
+        Ok(["Scene 1.", "Scene 2.", "Arc."].map(|t| with_text(c, u, t)))
+    };
+    let before = t.b.w(state).await;
+    t.again().await;
+    assert_eq!(t.b.w(state).await, before);
+
+    // One more arc on top of it, with a scene that is new there.
+    t.a.server
+        .w(move |c, u| {
+            let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+            let third = memory(c, u, book, "Scene 3.", &[]);
+            let arc = with_text(c, u, "Arc.").id;
+            Ok(combine(c, u, chat, &[arc, third], "Arc of arcs."))
+        })
+        .await;
+    t.again().await;
+    assert_eq!(t.there().await, ["Arc of arcs."]);
+
+    // Undoing them there, from the top.
+    t.b.w(|c, u| {
+        undo(c, u, "Arc of arcs.");
+        Ok(())
+    })
+    .await;
+    assert_eq!(t.there().await, ["Arc.", "Scene 3."]);
+    t.b.w(|c, u| {
+        undo(c, u, "Arc.");
+        Ok(())
+    })
+    .await;
+    assert_eq!(t.there().await, ["Scene 1.", "Scene 2.", "Scene 3."]);
+    // They stay undone.
+    t.again().await;
+    assert_eq!(t.there().await, ["Scene 1.", "Scene 2.", "Scene 3."]);
+}
+
+#[tokio::test]
+async fn an_arc_does_not_stand_beside_a_scene_that_was_changed_there() {
+    // Edited there, moved in the order, turned off, deleted.
+    type Change = fn(&Connection, i64);
+    let changes: [(&str, Change, &[&str]); 5] = [
+        (
+            "edited",
+            |c, u| edit(c, u, "Scene 1.", "Scene 1, my way."),
+            &["Scene 1, my way.", "Scene 2.", "Scene 3."],
+        ),
+        (
+            "moved",
+            |c, u| {
+                let m = with_text(c, u, "Scene 1.");
+                let patch = MemoryPatch {
+                    order: Some(7),
+                    ..MemoryPatch::default()
+                };
+                memories::update(c, u, m.id, m.rev, &patch).unwrap();
+            },
+            &["Scene 1.", "Scene 2.", "Scene 3."],
+        ),
+        (
+            "in another book",
+            |c, u| {
+                let m = with_text(c, u, "Scene 1.");
+                let at = memory_books::book(c, u, m.book_id).unwrap().scope;
+                let book = memory_books::create(c, u, "Other", at, 0).unwrap().id;
+                let patch = MemoryPatch {
+                    book_id: Some(book),
+                    ..MemoryPatch::default()
+                };
+                memories::update(c, u, m.id, m.rev, &patch).unwrap();
+            },
+            &["Scene 1.", "Scene 2.", "Scene 3."],
+        ),
+        (
+            "turned off",
+            |c, u| switch(c, u, "Scene 1.", false),
+            &["Scene 2.", "Scene 3."],
+        ),
+        (
+            "deleted",
+            |c, u| {
+                delete(c, u, "Scene 1.");
+            },
+            &["Scene 2.", "Scene 3."],
+        ),
+    ];
+    for (what, change, left) in changes {
+        let t = Twice::new().await;
+        t.b.w(move |c, u| {
+            change(c, u);
+            Ok(())
+        })
+        .await;
+        let (chat, [one, two]) = (t.a.chat, t.scenes);
+        // The third scene is new there and comes turned off, for the arc.
+        t.a.server
+            .w(move |c, u| {
+                let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+                let third = memory(c, u, book, "Scene 3.", &[]);
+                Ok(combine(c, u, chat, &[one, two, third], "Arc."))
+            })
+            .await;
+        for _ in 0..2 {
+            t.again().await;
+            assert_eq!(t.there().await, left, "{what}");
+        }
+        // The arc is there, and taking it away leaves them as they are.
+        t.b.w(|c, u| {
+            assert!(!with_text(c, u, "Arc.").enabled);
+            undo(c, u, "Arc.");
+            Ok(())
+        })
+        .await;
+        assert_eq!(t.there().await, left, "{what}, undone");
+    }
+}
+
+/// The scenes went to another book with the arc, but stay where they are on
+/// the server that has them already.
+#[tokio::test]
+async fn an_arc_in_another_book_than_the_scenes_there_arrives_off() {
+    let t = Twice::new().await;
+    let (chat, scenes) = (t.a.chat, t.scenes);
+    t.a.server
+        .w(move |c, u| {
+            let arc = combine(c, u, chat, &scenes, "Arc.");
+            let other = memory_books::create(c, u, "Other", SettingScope::Chat(chat), 0)?.id;
+            let patch = MemoryPatch {
+                book_id: Some(other),
+                ..MemoryPatch::default()
+            };
+            let rev = memories::memory(c, u, arc)?.rev;
+            memories::update(c, u, arc, rev, &patch)
+        })
+        .await;
+    t.again().await;
+    assert_eq!(t.here().await, ["Arc."]);
+    assert_eq!(t.there().await, ["Scene 1.", "Scene 2."]);
+}
+
+#[tokio::test]
+async fn arcs_of_arcs_that_arrive_together() {
+    for changed in [false, true] {
+        let t = Twice::new().await;
+        let (chat, scenes) = (t.a.chat, t.scenes);
+        t.a.server
+            .w(move |c, u| {
+                let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+                let arc = combine(c, u, chat, &scenes, "Arc 1.");
+                let new = ["Scene 3.", "Scene 4."].map(|t| memory(c, u, book, t, &[]));
+                let other = combine(c, u, chat, &new, "Arc 2.");
+                Ok(combine(c, u, chat, &[arc, other], "Arc of arcs."))
+            })
+            .await;
+        if changed {
+            t.b.w(|c, u| {
+                switch(c, u, "Scene 1.", false);
+                switch(c, u, "Scene 1.", true);
+                Ok(())
+            })
+            .await;
+        }
+        t.again().await;
+        if changed {
+            // Only the arc over the changed scene gives way.
+            assert_eq!(t.there().await, ["Arc 2.", "Scene 1.", "Scene 2."]);
+            t.b.w(|c, u| {
+                undo(c, u, "Arc of arcs.");
+                Ok(())
+            })
+            .await;
+            assert_eq!(t.there().await, ["Arc 2.", "Scene 1.", "Scene 2."]);
+        } else {
+            assert_eq!(t.there().await, ["Arc of arcs."]);
+            t.b.w(|c, u| {
+                undo(c, u, "Arc of arcs.");
+                undo(c, u, "Arc 1.");
+                Ok(())
+            })
+            .await;
+            assert_eq!(t.there().await, ["Arc 2.", "Scene 1.", "Scene 2."]);
+        }
+    }
+}
+
+/// Scenes made here are combined on the other server, and the chat comes
+/// back.
+#[tokio::test]
+async fn an_arc_made_on_the_other_server_replaces_the_scenes_here() {
+    for changed in [false, true] {
+        let t = Twice::new().await;
+        let there = t.there;
+        t.b.w(move |c, u| {
+            let ids = ["Scene 1.", "Scene 2."].map(|t| with_text(c, u, t).id);
+            Ok(combine(c, u, there, &ids, "Arc."))
+        })
+        .await;
+        if changed {
+            t.a.server
+                .w(|c, u| {
+                    switch(c, u, "Scene 1.", false);
+                    Ok(())
+                })
+                .await;
+            t.back().await;
+            assert_eq!(t.here().await, ["Scene 2."]);
+            continue;
+        }
+        t.back().await;
+        assert_eq!(t.here().await, ["Arc."]);
+
+        // One made here from that arc goes there, and one made there comes
+        // back, over arcs that both have.
+        let chat = t.a.chat;
+        t.a.server
+            .w(move |c, u| {
+                let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+                let ids = [
+                    with_text(c, u, "Arc.").id,
+                    memory(c, u, book, "Scene 3.", &[]),
+                ];
+                Ok(combine(c, u, chat, &ids, "Arc 2."))
+            })
+            .await;
+        t.again().await;
+        assert_eq!(t.there().await, ["Arc 2."]);
+        t.b.w(move |c, u| {
+            let book = memory_books::in_scope(c, u, SettingScope::Chat(there))?[0].id;
+            let ids = [
+                with_text(c, u, "Arc 2.").id,
+                memory(c, u, book, "Scene 4.", &[]),
+            ];
+            Ok(combine(c, u, there, &ids, "Arc 3."))
+        })
+        .await;
+        t.back().await;
+        assert_eq!(t.here().await, ["Arc 3."]);
+        t.a.server
+            .w(|c, u| {
+                undo(c, u, "Arc 3.");
+                undo(c, u, "Arc 2.");
+                undo(c, u, "Arc.");
+                Ok(())
+            })
+            .await;
+        let all = ["Scene 1.", "Scene 2.", "Scene 3.", "Scene 4."];
+        assert_eq!(t.here().await, all);
+    }
+}
+
+#[tokio::test]
+async fn an_arc_replaces_a_scene_that_was_deleted_at_the_sender() {
+    for for_good in [false, true] {
+        let t = Twice::new().await;
+        let (chat, scenes) = (t.a.chat, t.scenes);
+        t.a.server
+            .w(move |c, u| {
+                combine(c, u, chat, &scenes, "Arc.");
+                let id = delete(c, u, "Scene 1.");
+                if for_good {
+                    trash::purge(c, u, Kind::Memory, id)?;
+                }
+                Ok(())
+            })
+            .await;
+        t.again().await;
+        assert_eq!(t.there().await, ["Arc."], "for good: {for_good}");
+        t.b.w(|c, u| {
+            undo(c, u, "Arc.");
+            Ok(())
+        })
+        .await;
+        assert_eq!(t.there().await, ["Scene 1.", "Scene 2."]);
+    }
+}
+
+/// The person removed what the first arc tells of, so it was held back. One
+/// made from it at the sender would bring that back.
+#[tokio::test]
+async fn an_arc_over_one_that_was_held_back_is_held_back_too() {
+    for deleted in [false, true] {
+        let t = Twice::new().await;
+        t.b.w(move |c, u| {
+            for scene in ["Scene 1.", "Scene 2."] {
+                if deleted {
+                    delete(c, u, scene);
+                } else {
+                    switch(c, u, scene, false);
+                }
+            }
+            Ok(())
+        })
+        .await;
+        let (chat, scenes) = (t.a.chat, t.scenes);
+        t.a.server
+            .w(move |c, u| Ok(combine(c, u, chat, &scenes, "Arc.")))
+            .await;
+        t.again().await;
+        assert!(t.there().await.is_empty());
+        t.a.server
+            .w(move |c, u| {
+                let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+                let third = memory(c, u, book, "Scene 3.", &[]);
+                let arc = with_text(c, u, "Arc.").id;
+                Ok(combine(c, u, chat, &[arc, third], "Arc 2."))
+            })
+            .await;
+        t.again().await;
+        assert_eq!(t.there().await, ["Scene 3."], "deleted: {deleted}");
+    }
+}
+
+/// Scenes about one chat in a character's book, which comes along with
+/// another chat of theirs. The arc has no messages to stand for there.
+#[tokio::test]
+async fn an_arc_without_its_messages_leaves_the_scenes_on() {
+    let t = Twice::new().await;
+    let (chat, mira) = (t.a.chat, t.a.mira);
+    let second =
+        t.a.server
+            .w(move |c, u| {
+                let second = conv::create_chat(c, u, mira, Some("Second"))?.chat_id;
+                let book = memory_books::in_scope(c, u, SettingScope::Character(mira))?[0].id;
+                for n in ["one", "two"] {
+                    let at = say(c, u, chat, n, None);
+                    let range = Range {
+                        first: at,
+                        last: at,
+                    };
+                    memory(c, u, book, &format!("Her {n}."), &[range]);
+                }
+                Ok(second)
+            })
+            .await;
+    t.again().await;
+    t.a.server
+        .w(move |c, u| {
+            let book = memory_books::in_scope(c, u, SettingScope::Character(mira))?[0].id;
+            let from = ["Her one.", "Her two."].map(|t| with_text(c, u, t));
+            let read = memory::combine::Read {
+                sources: &from.each_ref().map(|m| MadeFrom {
+                    id: m.id,
+                    rev: m.rev,
+                    turned_off: false,
+                }),
+                covers: Some((chat, from.iter().flat_map(|m| m.ranges.clone()).collect())),
+                at: i64::MAX,
+                changed: false,
+            };
+            let new = NewMemory {
+                content: "Her arc.".into(),
+                ..NewMemory::default()
+            };
+            assert_eq!(
+                memory::combine::create(c, u, book, &read, new)?.chat_id,
+                Some(chat)
+            );
+            Ok(())
+        })
+        .await;
+    let pick = Pick {
+        chats: vec![second],
+        ..Pick::default()
+    };
+    let sent = t.a.server.send(pick).await;
+    t.b.receive(sent).await.unwrap();
+    for _ in 0..2 {
+        t.b.w(|c, u| {
+            assert!(!with_text(c, u, "Her arc.").enabled);
+            for scene in ["Her one.", "Her two."] {
+                let m = with_text(c, u, scene);
+                assert_eq!((m.enabled, m.ranges.len()), (true, 1), "{scene}");
+            }
+            Ok(())
+        })
+        .await;
+        t.again().await;
+    }
+}
+
+/// Only the other server changed the scene, before combining it.
+#[tokio::test]
+async fn a_scene_edited_on_the_other_server_still_gives_way_here() {
+    for edited_here in [false, true] {
+        let t = Twice::new().await;
+        let there = t.there;
+        if edited_here {
+            t.a.server
+                .w(|c, u| {
+                    edit(c, u, "Scene 1.", "Scene 1, my way.");
+                    Ok(())
+                })
+                .await;
+        }
+        t.b.w(move |c, u| {
+            edit(c, u, "Scene 1.", "Scene 1, fixed.");
+            let ids = ["Scene 1, fixed.", "Scene 2."].map(|t| with_text(c, u, t).id);
+            Ok(combine(c, u, there, &ids, "Arc."))
+        })
+        .await;
+        t.back().await;
+        if edited_here {
+            assert_eq!(t.here().await, ["Scene 1, my way.", "Scene 2."]);
+        } else {
+            assert_eq!(t.here().await, ["Arc."]);
+        }
+    }
+}
+
+/// The other server still has the arc that was undone, and it is on.
+#[tokio::test]
+async fn an_arc_made_again_does_not_stand_beside_the_old_one() {
+    let t = Twice::new().await;
+    let (chat, scenes) = (t.a.chat, t.scenes);
+    t.a.server
+        .w(move |c, u| Ok(combine(c, u, chat, &scenes, "Arc.")))
+        .await;
+    t.again().await;
+    t.a.server
+        .w(move |c, u| {
+            undo(c, u, "Arc.");
+            Ok(combine(c, u, chat, &scenes, "Arc, again."))
+        })
+        .await;
+    t.again().await;
+    assert_eq!(t.here().await, ["Arc, again."]);
+    assert_eq!(t.there().await, ["Arc."]);
+}
+
+/// A person turned a scene on again beside its arc, at the sender.
+#[tokio::test]
+async fn a_scene_that_is_on_beside_its_arc_stays_on() {
+    let t = Twice::new().await;
+    let (chat, scenes) = (t.a.chat, t.scenes);
+    t.a.server
+        .w(move |c, u| {
+            combine(c, u, chat, &scenes, "Arc.");
+            switch(c, u, "Scene 1.", true);
+            Ok(())
+        })
+        .await;
+    t.again().await;
+    assert_eq!(t.here().await, ["Arc.", "Scene 1."]);
+    assert_eq!(t.there().await, ["Arc.", "Scene 1."]);
 }

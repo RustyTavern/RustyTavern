@@ -54,26 +54,46 @@ export class ScopeSettings {
   }
 
   /** Saves one key; `null` removes it so the value falls back to a wider scope. */
-  async set(key: string, value: unknown): Promise<boolean> {
-    const base_rev = this.entries[key]?.rev ?? 0;
+  set(key: string, value: unknown): Promise<boolean> {
+    return this.setAll({ [key]: value });
+  }
+
+  /** Saves several keys in one request: all of them or none. */
+  async setAll(values: Record<string, unknown>): Promise<boolean> {
+    return Array.isArray(await this.save(values));
+  }
+
+  /**
+   * Like `setAll`, for an editor that has to know how it went: the new
+   * revisions, `conflict` when a change made elsewhere is shown instead, or
+   * null when nothing was saved. `base` holds the revisions the editor
+   * started from, for keys that may have changed since.
+   */
+  async save(values: Record<string, unknown>, base: Record<string, number> = {}): Promise<number[] | 'conflict' | null> {
+    const keys = Object.keys(values);
+    const { scope } = this;
     try {
       const r = await http.post<SetResult>('/api/settings', {
         op_id: newOpId(),
-        changes: [{ scope: this.scope, key, value, base_rev }],
+        changes: keys.map((key) => ({ scope, key, value: values[key], base_rev: base[key] ?? this.entries[key]?.rev ?? 0 })),
       });
-      const rev = r.revs[0] ?? 0;
-      if (value === null) delete this.entries[key];
-      else this.entries[key] = { value, rev } as Entry;
+      keys.forEach((key, i) => {
+        const value = values[key];
+        const rev = r.revs[i] ?? 0;
+        // A newer one from another tab can come before this answer.
+        if (value === null) delete this.entries[key];
+        else if (rev >= (this.entries[key]?.rev ?? 0)) this.entries[key] = { value, rev } as Entry;
+      });
       if (this.scope === 'user') await app.loadSettings();
-      return true;
+      return r.revs;
     } catch (e) {
       if (e instanceof ApiError && e.code === 'conflict') {
         app.toast(t('shell.settingConflict.elsewhere'), 'info');
         await this.load();
-      } else {
-        app.toast(errText(e), 'error');
+        return 'conflict';
       }
-      return false;
+      app.toast(errText(e), 'error');
+      return null;
     }
   }
 }

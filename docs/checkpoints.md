@@ -14,6 +14,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] Groups, World Info, personas, presets, tags and Tag Merger rules arrived: spot-check five of each against SillyTavern.
 - [ ] A snapshot from before the import is in `backups/`.
 - [ ] World Info bindings arrived as attachments: pick three characters with a linked book (and extra books, if any are set) and two chats with a bound book, and compare `GET /api/chats/<id>/lorebooks` with what SillyTavern shows for them.
+- [ ] MemoryBooks books arrived as memory books: for three chats with one, compare the Memories panel with the book in SillyTavern (count, titles, and the messages each memory covers), and read the notes in the import report. Run the import again: it adds no memories.
 - [ ] Your own Quick Reply sets arrived with every button. Scripts that need STscript have no button by the message box and are listed in the quick reply editor.
 
 ## Card library
@@ -46,6 +47,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] An edit from a stale phone or tab gets the conflict choice and never overwrites newer text.
 - [ ] Image attachments (#114): KoboldCpp with Gemma 3 4B and its mmproj, Check again on the connection (it then says "sees images"), attach a photo, and the reply describes it. The same with no mmproj says the model cannot see images.
 - [ ] For each hosted service you have a key for (Mistral, DeepSeek, xAI, Groq, NovelAI): pick it under Connections, Check, Add, and send a message. The reply streams, Stop stops it, and nothing in the error or the prompt inspector says a setting was refused.
+- [ ] OpenAI with a model that thinks (o4-mini or any GPT-5) and with a GPT-4 model: send a few messages in one chat. No error about `stop`, and no reply goes on with a line that starts with your name.
 - [ ] A wrong key on the same service gives an error that says to fix the key, both on Check and on a reply.
 - [ ] A model that thinks (DeepSeek, Mistral with thinking, Groq qwen) shows its thinking in a block above the reply that folds when the reply starts, none of it in the reply itself, and with a very short reply length says to raise it.
 - [ ] vLLM and TabbyAPI, if you run them: Check names the server and its context size, and replies stream as text and as chat.
@@ -54,6 +56,11 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] In the desktop window, dropping an image file on the chat attaches it.
 - [ ] Guide the next reply and Write my reply for me: a real model follows the instruction and does not mention it.
 - [ ] Revise with an instruction on an edited reply: a real model returns the whole reply with the change made, keeps the manual edits, and does not mention the instruction.
+
+## Trackers (0.5)
+
+- [ ] With your usual model, turn on Stats and Scene in a chat you know and write ten messages. The states match the story, failed updates are rare, and a reply never waits for an update.
+- [ ] The next replies take the states into account without quoting them.
 
 ## JSONL destination
 
@@ -80,16 +87,16 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 
 ## Themes
 
-- [ ] Settings, Theme and fonts: importing two or three of your own SillyTavern themes gives readable pages in roughly the same colors, and the list of ignored settings holds nothing you miss.
+- [ ] Settings, Appearance: importing two or three of your own SillyTavern themes gives readable pages in roughly the same colors, and the list of ignored settings holds nothing you miss.
 
 ## Pairing a phone
 
-- [ ] With the server listening on the LAN (`--host 0.0.0.0`, every account with a password): Settings, Paired devices, Pair a phone shows a QR code whose address is this computer's LAN address.
+- [ ] With the server listening on the LAN (`--host 0.0.0.0`, every account with a password): Settings, Account and devices, Pair a phone shows a QR code whose address is this computer's LAN address.
 - [ ] Scanning it with the phone's camera opens RustyTavern signed in, with no password typed, and the desktop page says which device paired.
 
 ## Copying to a phone
 
-- [ ] With RustyTavern running on the phone (Android app) and the desktop server listening on the LAN: Settings, Copy characters and chats, make a copy link for a few real characters on the desktop, enter it on the phone, and allow the address. The chats, images and the persona look the same on both.
+- [ ] With RustyTavern running on the phone (Android app) and the desktop server listening on the LAN: Settings, Copy to another server, make a copy link for a few real characters on the desktop, enter it on the phone, and allow the address. The chats, images and the persona look the same on both.
 - [ ] Write on in one of those chats on the desktop and copy again: the phone's chat gains the new messages.
 
 ## Server on Android
@@ -134,18 +141,19 @@ The tests use a fake model.
 
 ## Tool calling (0.3)
 
-Settings, Tools: set Roll dice to **Ask first**. In a chat, write "Roll 2d6 for me with your tool."
+Settings, Tools and skills: set Roll dice to **Ask first**. In a chat, write "Roll 2d6 for me with your tool."
 
 - [ ] KoboldCpp and Ollama with a model of 8B or more: the reply asks, **Allow** runs it, and the reply goes on with the number rolled.
 - [ ] One hosted chat service (OpenAI, OpenRouter, Anthropic or Gemini): the same.
 - [ ] DeepSeek with thinking: a second message after a reply that used a tool gets an answer, not an error about `reasoning_content`.
 - [ ] Gemini 3: the reply goes on after the tool call, without an error about a thought signature.
 - [ ] Settings, Presets: give your active preset a "State as a tool result" and a "Call every reply starts with" entry. A reply on Gemini 3 and on Claude uses both, without an error.
+- [ ] Pick one of your own SillyTavern chat completion presets for a chat (connection button, Preset). The prompt inspector lists its entries in their order, and replies on a hosted model follow them. No error about temperature or another value from the preset.
 - [ ] Leave a question open, restart RustyTavern, then press **Allow**: the reply goes on.
 
 ## MCP servers and skills (0.3)
 
-- [ ] Settings, Tools, Add MCP server, a program: `npx` with `-y` and `@modelcontextprotocol/server-everything`. It is added with its tools. Set one to **Ask first** and have a model call it.
+- [ ] Settings, Tools and skills, Add MCP server, a program: `npx` with `-y` and `@modelcontextprotocol/server-everything`. It is added with its tools. Set one to **Ask first** and have a model call it.
 - [ ] The same on Windows from the desktop app: no console window opens, and Task Manager shows no `node` left after the server is turned off for a minute, or after RustyTavern is closed.
 - [ ] A hosted MCP server with an API key: it is added, and a model calls one of its tools.
 - [ ] Add the folder of a real skill, then ask a model of 8B or more for something it covers: the reply shows **Load skill** and follows the instructions.
@@ -155,7 +163,7 @@ Settings, Tools: set Roll dice to **Ask first**. In a chat, write "Roll 2d6 for 
 Settings, Extensions: allow SillyTavern extensions, install all three and turn them on.
 
 - [ ] Their panels open from the chat menu and look right in the Servo window, the system webview on Windows, and on the phone. Text can be typed and lists picked in them.
-- [ ] Dice: set its tool to **On** in Settings, Tools and ask a real model to roll. It calls the tool and uses the result.
+- [ ] Dice: set its tool to **On** in Settings, Tools and skills and ask a real model to roll. It calls the tool and uses the result.
 - [ ] Objective: generate tasks with your usual model, then play a few messages with a check every message. A finished task gets checked off.
 - [ ] WTracker: make a tracker with your usual model in a chat you know. It fits the schema, and the next reply takes it into account.
 - [ ] A chat from SillyTavern that already had Objective tasks or trackers shows them.
@@ -163,7 +171,7 @@ Settings, Extensions: allow SillyTavern extensions, install all three and turn t
 
 ## Questions from the model (0.3)
 
-Settings, Tools: set Ask you questions to **On**. In a chat, write "Ask me with your tool which door I take, with two choices."
+Settings, Tools and skills: set Ask you questions to **On**. In a chat, write "Ask me with your tool which door I take, with two choices."
 
 - [ ] The question shows with its choices and a box for another answer, on a small local model and on one hosted service.
 - [ ] Lock the phone while it waits, then answer from the desktop. The reply goes on and uses the answer.
@@ -181,7 +189,19 @@ Settings, Tools: set Ask you questions to **On**. In a chat, write "Ask me with 
 
 ## Desktop window engine
 
-- [ ] In the Servo window, Settings, Desktop window: pick the system engine, quit from the tray and start again. The window opens with the system webview, the setting shows it as picked, and the restart note is gone. Pick the built-in engine and restart to go back.
+- [ ] In the Servo window, Settings, Tabs and notifications, Desktop window: pick the system engine, quit from the tray and start again. The window opens with the system webview, the setting shows it as picked, and the restart note is gone. Pick the built-in engine and restart to go back.
+
+## Settings index (0.5)
+
+- [ ] In the desktop window, with each engine: open Settings, find "window engine" and press Enter. Tabs and notifications opens with Desktop window marked, and Server has **Change server…**.
+
+## One program to open (0.5)
+
+On Windows and macOS, with an unpacked release archive:
+
+- [ ] The top folder shows one program, `rustytavern`. Opening it shows the built-in engine's window.
+- [ ] Opening `lib/rustytavern-servo` starts RustyTavern with the same library, and no `data` folder appears in `lib`.
+- [ ] Unpack over a 0.4 folder and open `rustytavern`: Task Manager shows the window program running from `lib`.
 
 ## Window on another server (0.4)
 
@@ -190,6 +210,14 @@ On Windows, with a server on another machine:
 - [ ] **Change server...** in the tray menu asks for an address. Connecting to the other machine shows its login, and links in Settings lead back to the same page. Try both engines.
 - [ ] Quit and start again: the window opens on the other server, and `http://127.0.0.1:8800` answers nothing on this computer.
 - [ ] Turn the other server off and start again: the page says nothing answered, and **Use this computer** opens your own library.
+
+## Prompt order (0.5)
+
+With a real model, in Settings, Prompt, Prompt order:
+
+- [ ] Move Summary and Memories above the card in a long chat: replies still know both, and the character stays itself.
+- [ ] Move Post-history instructions or the system prompt after the chat history, on a KoboldCpp connection and on a hosted chat service: both answer normally. Some hosted services refuse or move a system message that comes late.
+- [ ] Switch Example dialogue off: replies stay in character and get shorter prompts.
 
 ## Each release
 
@@ -202,3 +230,4 @@ Needs `catalog/extensions.json` on `main`. The tests use a site on the same mach
 
 - [ ] Settings, Extensions, **Browse the catalog…** lists Word count. **Look…**, **Install** and **Turn on** work, and **Check for updates** finds none.
 - [ ] Paste `https://github.com/RustyTavern/RustyTavern/tree/main/sdk/ui/examples/word-count` as the address of an extension: it shows the same extension.
+- [ ] The catalog lists Story clock (0.5). It installs, and after turning it on the prompt inspector shows "It is 08:00 in the story."

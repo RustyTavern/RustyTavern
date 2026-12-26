@@ -28,6 +28,17 @@ describe('dialogs', () => {
     dialogs.current!.answer(null);
     expect(await c).toBeNull();
   });
+
+  test('choice gives the value picked, or null when closed', async () => {
+    const choices = [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }];
+    const a = dialogs.choice('which?', choices);
+    expect(dialogs.current).toMatchObject({ kind: 'choice', choices });
+    dialogs.current!.answer('b');
+    expect(await a).toBe('b');
+    const b = dialogs.choice('which?', choices);
+    dialogs.current!.answer(null);
+    expect(await b).toBeNull();
+  });
 });
 
 function sources(dir: string): string[] {

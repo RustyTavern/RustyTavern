@@ -34,6 +34,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
 winit = "0.30.13"
 
+[dev-dependencies]
+# For the tests in rt-desktop's layout.rs.
+tempfile = "3"
+
 # The published webdriver pulls in a flagged cookie version it never uses.
 # vendor/webdriver/VENDORED.md says when to delete this.
 [patch.crates-io]

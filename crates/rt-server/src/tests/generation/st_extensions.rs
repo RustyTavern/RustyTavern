@@ -500,6 +500,38 @@ async fn reading_the_prompt_changes_nothing_and_keeps_to_its_range() {
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
 
+/// A summary takes the oldest messages out of the history, and the others
+/// kept their own ids (#846).
+#[tokio::test]
+async fn reading_the_prompt_names_the_right_messages_beside_a_summary() {
+    let g = setup(&["One"], 1).await;
+    island(&g, "st-wtracker").await;
+    let mut ids = Vec::new();
+    for (i, text) in ["Alpha", "Bravo", "Charlie"].iter().enumerate() {
+        ids.push(g.say(&format!("op-st-say-2{i}"), text).await["id"].clone());
+    }
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{}/summary", g.chat),
+            json!({"op_id": "op-st-sum-01", "base_rev": 0, "content": "They met.",
+                   "last_message_id": ids[0]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let path = format!("/api/ext/st-wtracker/chats/{}/prompt", g.chat);
+    let j = ok(&g, &path, json!({"to": ids[2]})).await;
+    let named: Vec<&Value> = j
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| &p["message_id"])
+        .filter(|id| !id.is_null())
+        .collect();
+    assert_eq!(named, [&ids[1], &ids[2]], "{j}");
+}
+
 const ROLL: &str = r#"<tool_call>{"name":"st-dice_roll","arguments":{"f":"1d6"}}</tool_call>"#;
 
 /// A model that calls the extension's tool, which is offered and allowed.
@@ -555,7 +587,13 @@ async fn the_first_window_to_claim_a_call_answers_it() {
     let g = with_tool().await;
     let (_, j) = g.generate(NEW, json!({"kind": "new"})).await;
     let event = announced(&g).await;
-    assert!(!event.to_string().contains("1d6"), "{event}");
+    // Exactly these fields, so the arguments stay out. Searching the text for
+    // "1d6" would also hit a random call id (#758).
+    assert_eq!(
+        event,
+        json!({"extension": "st-dice", "call": event["call"]}),
+        "{event}"
+    );
     let call_path = format!(
         "/api/ext/st-dice/tool-calls/{}",
         event["call"].as_str().unwrap()

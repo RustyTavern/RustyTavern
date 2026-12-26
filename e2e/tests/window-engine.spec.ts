@@ -10,6 +10,7 @@
 
 import { expect, test, type Page } from '@playwright/test';
 import { type Server, cleanScratch, scratch, startServer } from '../lib/server.ts';
+import { openSettings as openSettingsPage } from '../lib/settings.ts';
 
 let server: Server | undefined;
 
@@ -31,8 +32,7 @@ async function facts(page: Page, known: { servo_installed: boolean; override: { 
 
 async function openSettings(page: Page, query: string) {
   await page.goto(server!.url + query);
-  await page.getByRole('button', { name: 'Settings' }).first().click();
-  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+  await openSettingsPage(page, 'Tabs and notifications');
 }
 
 const servo = (page: Page) => page.getByLabel('Built-in engine (Servo)');
@@ -44,7 +44,7 @@ test('the choice is saved, asks for a restart and is used by the next start', as
   await facts(page, { servo_installed: true, override: null });
 
   await openSettings(page, '/');
-  await expect(page.getByRole('heading', { name: 'Tabs' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Tabs', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Desktop window' })).toHaveCount(0);
 
   await openSettings(page, '/?window=servo');

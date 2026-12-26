@@ -2,18 +2,21 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Builds one release archive: rustytavern (with the web UI built into it),
-# the rustytavern-servo window program next to it, the license and the docs.
+# the rustytavern-servo window program in lib/, the license and the docs. The
+# top folder holds one program, so it is clear which one to open.
 # Needs Node.js and npm for the web UI.
 #
-#   scripts/package.sh [target-triple] [version]
+#   scripts/package.sh [version] [target-triple]
 #
-# Without a target it builds for this machine. Output goes to target/dist/.
+# Without a target it builds for this machine. Output goes to target/dist/, and
+# the last line printed is the archive's path.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-target="${1:-}"
-version="${2:-$(git describe --tags --always 2>/dev/null || echo dev)}"
+version="${1:-$(git describe --tags --always 2>/dev/null || echo dev)}"
+target="${2:-}"
 
+# macOS has bash 3.2, which calls an empty array unbound: hence the + below.
 target_args=()
 host_triple="$(rustc -vV | sed -n 's/^host: //p')"
 triple="${target:-$host_triple}"
@@ -30,9 +33,9 @@ fi
 # serves a "web UI not built" page.
 npm --prefix web ci
 npm --prefix web run build
-cargo build --release --locked -p rt-server "${target_args[@]}"
+cargo build --release --locked -p rt-server ${target_args[@]+"${target_args[@]}"}
 cargo build --release --locked --manifest-path crates/rt-servo-host/Cargo.toml \
-  --target-dir target/servo-host "${target_args[@]}"
+  --target-dir target/servo-host ${target_args[@]+"${target_args[@]}"}
 
 exe=""
 [[ "$triple" == *windows* ]] && exe=".exe"
@@ -41,8 +44,9 @@ name="rustytavern-$version-$triple"
 dist="target/dist"
 out="$dist/$name"
 rm -rf "$out"
-mkdir -p "$out/docs"
-cp "$server_dir/rustytavern$exe" "$servo_dir/rustytavern-servo$exe" "$out/"
+mkdir -p "$out/docs" "$out/lib"
+cp "$server_dir/rustytavern$exe" "$out/"
+cp "$servo_dir/rustytavern-servo$exe" "$out/lib/"
 cp LICENSE README.md "$out/"
 cp docs/desktop.md docs/docker.md "$out/docs/"
 

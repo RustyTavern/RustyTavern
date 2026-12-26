@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- The question behind askConfirm() and askText(): an in-app modal in place of
+<!-- The question behind askConfirm(), askChoice() and askText(): an in-app modal in place of
      the browser's confirm() and prompt(). -->
 <script lang="ts">
   import { t } from '../lib/i18n/index.svelte';
@@ -16,13 +16,13 @@
 
 {#if cur}
   {#key cur.id}
-    <div class="modal" role={cur.kind === 'confirm' ? 'alertdialog' : 'dialog'} aria-modal="true" aria-labelledby="dlg-q" {@attach modal(() => cur.answer(cur.kind === 'confirm' ? false : null))}>
+    <div class="modal" role={cur.kind === 'text' ? 'dialog' : 'alertdialog'} aria-modal="true" aria-labelledby="dlg-q" {@attach modal(() => cur.answer(cur.kind === 'confirm' ? false : null))}>
       <form
         class="dialog"
         {@attach trapFocus()}
         onsubmit={(e) => {
           e.preventDefault();
-          cur.answer(cur.kind === 'confirm' ? true : text);
+          cur.answer(cur.kind === 'confirm' ? true : cur.kind === 'choice' ? (cur.choices?.[0]?.value ?? null) : text);
         }}
       >
         {#if cur.kind === 'text'}
@@ -35,7 +35,13 @@
         {/if}
         <div class="row">
           <button type="button" onclick={() => cur.answer(cur.kind === 'confirm' ? false : null)}>{t('common.action.cancel')}</button>
-          <button type="submit" class="primary" data-autofocus={cur.kind === 'confirm' ? '' : undefined} disabled={cur.kind === 'text' && !text.trim()}>{cur.confirm ?? t('common.action.confirm')}</button>
+          {#if cur.kind === 'choice'}
+            {#each cur.choices ?? [] as c, i (c.value)}
+              <button type="button" class={{ primary: i === 0 }} data-autofocus={i === 0 ? '' : undefined} onclick={() => cur.answer(c.value)}>{c.label}</button>
+            {/each}
+          {:else}
+            <button type="submit" class="primary" data-autofocus={cur.kind === 'confirm' ? '' : undefined} disabled={cur.kind === 'text' && !text.trim()}>{cur.confirm ?? t('common.action.confirm')}</button>
+          {/if}
         </div>
       </form>
     </div>

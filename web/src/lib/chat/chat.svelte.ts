@@ -33,9 +33,9 @@ import type {
   SwipeOp,
   TreeNode,
 } from '../api/types';
-import { registry } from '../ext/registry.svelte';
 import { outbox } from '../sync/outbox';
 import { SummaryState } from './summary.svelte';
+import { MemoryDrafts } from '../memory/drafts.svelte';
 import { isReply, queue, type ReplyJob } from './generation.svelte';
 import { fillNames } from './names';
 import { utf8Length } from './utf8';
@@ -104,6 +104,8 @@ export class ChatState {
   failedGen = $state<ReplyJob | null>(null);
   /** This chat's summary and its panel (SUM-03). */
   readonly summary = new SummaryState(this);
+  /** The memories being written for this chat or waiting for review, and the panel (MEM-02). */
+  readonly memories = new MemoryDrafts(this);
   /** Asks for a reply the way the open chat does, with its instruction bar. Null while no view shows this chat. */
   askReply: (() => Promise<void>) | null = null;
   /** The reply request the last delivered message led to. */
@@ -318,6 +320,7 @@ export class ChatState {
   applyText(t: GenerationText): void {
     if (t.message_id === null) {
       this.summary.applyText(t);
+      this.memories.applyText(t);
       return;
     }
     const m = this.messages.find((x) => x.id === t.message_id);
@@ -475,7 +478,6 @@ export class ChatState {
       .then((c) => {
         this.pending = this.pending.filter((p) => p.op_id !== op_id);
         this.applyChanged(c);
-        registry.sent?.(c.message);
         return true;
       })
       .catch(() => {

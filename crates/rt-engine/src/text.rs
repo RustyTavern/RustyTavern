@@ -54,6 +54,10 @@ pub struct TextJob {
     /// aside for a reply.
     #[serde(default)]
     pub background: bool,
+    /// The user asked for it in the chat, so it takes turns with replies
+    /// instead of going behind them. Never from a client.
+    #[serde(skip)]
+    pub with_replies: bool,
     /// State the feature keeps with the job, never from a client.
     #[serde(skip)]
     pub detail: Value,
@@ -153,6 +157,8 @@ pub fn queue(
             request,
             priority: if job.background {
                 gens::BACKGROUND_PRIORITY
+            } else if job.with_replies {
+                0
             } else {
                 gens::TEXT_PRIORITY
             },
@@ -227,7 +233,9 @@ pub async fn read_prompt(
 pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobError> {
     let asked = asked(g)?;
     if asked.context == Context::None {
-        return prepare_alone(engine, g, asked).await;
+        let job = prepare_alone(engine, g, asked).await?;
+        crate::trackers::may_run(g, job.kind)?;
+        return Ok(job);
     }
     let mut job = crate::prompt::prepare(engine, g).await?;
     // The answer is for whoever asked, not a reply to rewrite.

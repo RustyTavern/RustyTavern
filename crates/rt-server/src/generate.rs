@@ -151,6 +151,9 @@ pub struct Preview {
     /// know the whole chat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub left_out: Option<LeftOut>,
+    /// Memories that applied and are not in this prompt (MEM-01).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub memories_left_out: Vec<rt_engine::prompt::MemoryLeftOut>,
     /// The tool calls the preset starts the reply with (PRM-16). They run
     /// when the reply starts, so their results are not in `body` yet.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -182,6 +185,7 @@ impl Preview {
             lore: sent.lore,
             regex_skipped: sent.regex_skipped,
             left_out: sent.left_out,
+            memories_left_out: sent.memories_left_out,
             first_calls: Vec::new(),
         })
     }

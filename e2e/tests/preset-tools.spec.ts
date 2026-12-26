@@ -10,6 +10,7 @@ import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { choose } from '../lib/select.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { openPreset as openFromList, openSettings as openSettingsPage } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -36,16 +37,12 @@ test.afterAll(async () => {
 
 async function openSettings(page: Page, name: string) {
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
-  await page.getByRole('button', { name, exact: true }).click();
+  await openSettingsPage(page, name);
 }
 
 async function openPreset(page: Page, name: string) {
-  await openSettings(page, 'Presets…');
-  const box = page.getByRole('combobox', { name: 'Preset to edit' });
-  await box.click();
-  await box.fill(name);
-  await page.getByRole('option', { name, exact: true }).click();
+  await openSettings(page, 'Presets');
+  await openFromList(page, name);
   await expect(page.getByRole('heading', { name: 'Tool entries' })).toBeVisible();
 }
 
@@ -62,7 +59,9 @@ test('tool entries are added, edited and switched on the Presets page', { tag: '
   await openPreset(page, 'Tools');
   const add = page.getByRole('combobox', { name: 'Add an entry' });
 
+  // An entry opens once it is saved; until then its labels match the one before.
   await choose(add, 'Tool the preset answers');
+  await expect(entries(page)).toHaveCount(1);
   await fill(page, 'Tool name', 'weather');
   await fill(page, 'What the model reads about it', 'Tells the weather.');
   await fill(page, 'Parameters (JSON Schema)', '{ nope');
@@ -77,9 +76,11 @@ test('tool entries are added, edited and switched on the Presets page', { tag: '
   await expect(page.getByText(/"two words" cannot be a tool's name/)).toBeVisible();
 
   await choose(add, 'State as a tool result');
+  await expect(entries(page)).toHaveCount(2);
   await fill(page, 'Tool name', 'world_state');
   await fill(page, 'State', '{{char}} stands at the gate.');
   await choose(add, 'Call every reply starts with');
+  await expect(entries(page)).toHaveCount(3);
   await expect(page.getByRole('combobox', { name: 'Tool', exact: true })).toContainText('Roll dice');
   await fill(page, 'Arguments (JSON)', '{"dice": "3d1+4"}');
   await expect.poll(async () => (await tools()).at(-1)).toEqual({ type: 'call', tool: 'roll_dice', arguments: { dice: '3d1+4' } });
@@ -159,10 +160,10 @@ test('an exported preset comes back with its entries', { tag: '@phone' }, async 
   await page.getByRole('link', { name: 'Export', exact: true }).click();
   file = readFileSync(await (await download).path(), 'utf8');
 
-  await openSettings(page, 'Generation and presets…');
+  await openSettings(page, 'Presets');
   await expect(page.getByRole('button', { name: 'Import a preset…' })).toBeVisible();
-  await page.getByTestId('own-preset-file').setInputFiles({ name: 'Back.json', mimeType: 'application/json', buffer: Buffer.from(file) });
-  await expect(page.getByText('Imported "Back".')).toBeVisible();
+  await page.getByTestId('preset-file').setInputFiles({ name: 'Back.json', mimeType: 'application/json', buffer: Buffer.from(file) });
+  await expect(page.getByText('Imported “Back”.')).toBeVisible();
   const back = (await env.api.get('/api/presets')).find((p: any) => p.name === 'Back');
   expect(back.kind).toBe('generation');
   expect(await env.api.get(`/api/presets/${back.id}/export`)).toEqual(JSON.parse(file));

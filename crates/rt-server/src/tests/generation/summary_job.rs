@@ -397,3 +397,110 @@ async fn restart_marks_a_running_summary_interrupted_with_its_partial_draft() {
     assert_eq!(g.draft, Some(Draft::Open));
     assert!(g.summary_to.is_some());
 }
+
+/// #819: a summary with no text is a failure the user hears about.
+#[tokio::test]
+async fn a_summary_the_model_leaves_empty_is_an_error() {
+    let g = setup(&["  ", "\n"], 1).await;
+    g.say("op-sj-empty-1", "one").await;
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{}/summary/generate", g.chat),
+            json!({"op_id": "op-sj-empty-gen", "base_rev": 0}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let done = g.finished(j["id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "error", "{done}");
+    assert!(done["draft"].is_null(), "{done}");
+    assert!(
+        done["error"].as_str().unwrap().contains("no summary"),
+        "{done}"
+    );
+}
+
+async fn set(g: &Gen, op: &str, scope: &str, key: &str, value: Value, base: i64) {
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/settings",
+            json!({"op_id": op, "changes": [{"scope": scope, "key": key, "value": value, "base_rev": base}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+}
+
+/// #875: a job takes the settings for all chats, and a chat's own win until
+/// they are cleared.
+#[tokio::test]
+async fn settings_for_all_chats_hold_until_the_chat_has_its_own() {
+    let g = setup(&["ok"], 1).await;
+    let chat = format!("chat:{}", g.chat);
+    set(
+        &g,
+        "op-sj6-1",
+        "user",
+        "summary_prompt",
+        json!("For all."),
+        0,
+    )
+    .await;
+    // Nobody has connection 999, so a job that would use it is refused.
+    set(&g, "op-sj6-2", "user", "summary_connection", json!(999), 0).await;
+    g.say("op-sj6-say", "hello").await;
+    let (s, j) = summarize(&g, "op-sj6-gen-1", 0).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+
+    // "chat" is the connection the chat replies with.
+    set(
+        &g,
+        "op-sj6-3",
+        &chat,
+        "summary_connection",
+        json!("chat"),
+        0,
+    )
+    .await;
+    let run = async |op: &str| {
+        let (s, job) = summarize(&g, op, 0).await;
+        assert_eq!(s, StatusCode::OK, "{job}");
+        let id = job["id"].as_i64().unwrap();
+        g.finished(id).await;
+        let (s, j) = post(
+            &g,
+            "/draft/discard",
+            json!({"op_id": format!("{op}-disc"), "generation_id": id}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        last_prompt(&g)
+    };
+    assert!(run("op-sj6-gen-2").await.contains("For all."));
+
+    set(
+        &g,
+        "op-sj6-4",
+        &chat,
+        "summary_prompt",
+        json!("Only here."),
+        0,
+    )
+    .await;
+    let own = run("op-sj6-gen-3").await;
+    assert!(
+        own.contains("Only here.") && !own.contains("For all."),
+        "{own}"
+    );
+
+    // Blank is the built-in prompt, not the one for all chats.
+    set(&g, "op-sj6-5", &chat, "summary_prompt", json!(""), 1).await;
+    let blank = run("op-sj6-gen-4").await;
+    assert!(blank.contains("You keep a running summary"), "{blank}");
+
+    set(&g, "op-sj6-6", &chat, "summary_prompt", Value::Null, 2).await;
+    set(&g, "op-sj6-7", "user", "summary_prompt", json!("Newer."), 1).await;
+    assert!(run("op-sj6-gen-5").await.contains("Newer."));
+}

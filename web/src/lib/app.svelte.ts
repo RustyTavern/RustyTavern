@@ -35,6 +35,8 @@ import { allChats, chatState, chatsWithCharacter, forgetChat, knownChat } from '
 import { fillNames } from './chat/names';
 import { applyPlaces, applyShelf, type ChatRow, fromIndex } from './chat/chatList';
 import { isReply, queue } from './chat/generation.svelte';
+import { DraftReady, memoryDrafts, type ReadyHost, summaryDrafts } from './chat/draftReady.svelte';
+import { MEMORY_JOBS } from './memory/drafts.svelte';
 import { unread } from './chat/unread.svelte';
 import { library, type TagRuleEvent } from './library/library.svelte';
 import { EventClient, type ConnState } from './sync/events';
@@ -44,6 +46,7 @@ import { BannerTimer } from './sync/banner';
 import type { OutsideMode } from './ui/modal.svelte';
 import { outsideMode } from './ui/modal.svelte';
 import { deviceLabel, pairCodeFromHash } from './devices/pairing';
+import { isPageId, pageTab, type PageId } from './settings/pages';
 export interface SafeMode {
   active: boolean;
   reason: 'failed_starts' | 'requested' | null;
@@ -51,6 +54,7 @@ export interface SafeMode {
   limit: number;
 }
 
+import { changesPromptOrder } from './settings/promptParts';
 import * as tabs from './tabs';
 import { Guards, type LeaveChoice } from './ui/leave';
 
@@ -62,6 +66,9 @@ export const ST_KEY = 'interop.sillytavern';
 const TABS_KEY = 'rt.tabs';
 /** The side pane's width in pixels, saved per device under its own key. */
 const SIDE_WIDTH_KEY = 'rt.split.side_width';
+/** Where Settings was left, per device like the tabs. */
+const SETTINGS_AT_KEY = 'rt.settings.at';
+const SETTINGS: TabTarget = { kind: 'settings' };
 
 /** Two panes fit from about this width (ARCHITECTURE.md 13.1). */
 export const WIDE_QUERY = '(min-width: 1100px)';
@@ -77,6 +84,10 @@ export function paneOf(e: MouseEvent): Pane {
   return (el?.closest('[data-pane]') as HTMLElement | null)?.dataset.pane === 'side' ? 'side' : 'main';
 }
 const DEVICE_KEY = 'rt.device';
+/** The panels of a chat where drafts are reviewed, as named in its address and its state. */
+type Reviewed = 'summary' | 'memories';
+/** A chat's address, with its summary or memories open when that is asked for. */
+const CHAT_HASH = /^#\/chat\/(\d+)(?:\/(summary|memories))?$/;
 
 function deviceId(): string {
   let id = localStorage.getItem(DEVICE_KEY);
@@ -129,10 +140,18 @@ class App {
   /** Side pane width in pixels. */
   sideWidth = $state(Number(globalThis.localStorage?.getItem(SIDE_WIDTH_KEY)) || 480);
   /**
-   * On a narrow screen, a settings page opened over another view: back
-   * closes `page` and returns to `from`.
+   * On a narrow screen, a page opened over another view: back returns to
+   * `from`, and closes the page's tab when it was not open before.
    */
-  over = $state<{ page: string; from: TabTarget } | null>(null);
+  over = $state<{ page: string; from: TabTarget; close: boolean } | null>(null);
+  /**
+   * What Settings shows (ARCHITECTURE.md 13.1): the open page, and whether a
+   * narrow Settings shows its index instead. The page stays alive behind the
+   * index, so nothing typed in it is lost.
+   */
+  settingsAt = $state<{ page: PageId | null; index: boolean }>({ page: null, index: true });
+  /** The setting to bring into view on the open page. `n` tells two asks for the same one apart. */
+  settingsMark = $state.raw<{ setting: string; n: number } | null>(null);
   /** The tab being dragged in the tab bar, so the panes can take a drop. */
   dragTab = $state<number | null>(null);
   private events: EventClient | undefined;
@@ -181,6 +200,11 @@ class App {
         // The chat may not be open, or not exist any more, so the way to the kept text comes along.
         this.toast(t('chat.unsent.refusedToast'), 'error', { label: t('chat.unsent.show'), run: () => (this.unsentOpen = true) });
       } else if (s.disposition.kind === 'refused') this.toast(s.error.message, 'error');
+    });
+    // A toast can point the tab a chat already has at the draft to review.
+    addEventListener('hashchange', () => {
+      const hash = location.hash.match(CHAT_HASH);
+      if (this.phase === 'ready' && hash?.[2]) this.showLinked(Number(hash[1]), hash[2] as Reviewed);
     });
     unsent.start((e) => this.toast(errText(e), 'error'));
   }
@@ -363,7 +387,11 @@ class App {
   private async reloadAll(): Promise<void> {
     for (const fn of this.reloadListeners) fn();
     await Promise.all([this.loadSettings(), this.loadChats(), this.loadQueue(), this.customCssAllowed === null ? this.loadSafeMode() : undefined]);
-    for (const c of allChats()) void c.reload();
+    for (const c of allChats()) {
+      void c.reload();
+      if (c.summary.loaded) void c.summary.load();
+      if (c.memories.loaded) void c.memories.load();
+    }
     if (library.loaded) void library.load().catch(() => undefined);
   }
 
@@ -426,14 +454,16 @@ class App {
   /** {{time}} and {{date}} in prompts use this device's clock offset; the device used last wins. */
   private syncTimeZone(): void {
     const offset = -new Date().getTimezoneOffset();
-    if (this.userSettings.utc_offset_minutes?.value !== offset) void this.setUserSetting('utc_offset_minutes', offset);
+    if (this.userSettings.utc_offset_minutes?.value !== offset) void this.setUserSetting('utc_offset_minutes', offset, undefined, true);
   }
 
   /**
    * Saves one user setting key with the revision this page saw, or with
    * `base_rev`, the one an editor started from. False when it was not saved.
+   * `quiet` is for saves the page makes by itself: a conflict still loads the
+   * current value, but nobody is told about a change they did not make.
    */
-  async setUserSetting(key: string, value: unknown, base_rev = this.userSettings[key]?.rev ?? 0): Promise<boolean> {
+  async setUserSetting(key: string, value: unknown, base_rev = this.userSettings[key]?.rev ?? 0, quiet = false): Promise<boolean> {
     const body: SetSettings = { op_id: newOpId(), changes: [{ scope: 'user', key, value, base_rev }] };
     try {
       const r = await outbox.send<SetResult>('settings', { path: '/api/settings', body: { ...body }, label: 'Save setting' });
@@ -443,7 +473,7 @@ class App {
       return true;
     } catch (e) {
       if (e instanceof ApiError && e.code === 'conflict') {
-        this.toast(t('shell.settingConflict.otherTab'), 'info');
+        if (!quiet) this.toast(t('shell.settingConflict.otherTab'), 'info');
         await this.loadSettings();
       }
       return false;
@@ -460,6 +490,7 @@ class App {
 
   private onEvent(e: Event): void {
     for (const fn of this.eventListeners) fn(e);
+    if (changesPromptOrder(e)) for (const c of allChats()) if (c.summary.loaded) void c.summary.load();
     switch (e.kind) {
       case 'chat': {
         const p = e.payload as ChatEventPayload;
@@ -510,11 +541,14 @@ class App {
         const g = p.generation;
         const chat = g.chat_id === null ? undefined : knownChat(g.chat_id);
         if (g.kind === 'summary') chat?.summary.applyJob(g);
+        if (g.owner === MEMORY_JOBS) void chat?.memories.load();
         if (g.character_id !== null) library.reviews[g.character_id] = (library.reviews[g.character_id] ?? 0) + 1;
         if (p.op === 'finished') {
           chat?.applyFinished(g);
           this.replyFinished(g);
         }
+        this.summaryReady.apply(p);
+        this.memoryReady.apply(p);
         break;
       }
       case 'character': {
@@ -620,6 +654,23 @@ class App {
     this.replies = { toast, chats };
   }
 
+  private readyHost(panel: Reviewed): ReadyHost {
+    return {
+      toast: (text, kind, action) => this.toast(text, kind, action),
+      dismissToast: (id) => this.dismissToast(id),
+      toastShown: (id) => this.toasts.some((x) => x.id === id),
+      pageVisible: () => unread.pageVisible,
+      reviewing: (id) => this.lookingAt(id) && knownChat(id)?.[panel].open === true,
+      chatTitle: (id) => this.chatTitle(id),
+      review: (id) => this.openReview(id, panel),
+    };
+  }
+
+  /** The toast for summary drafts that wait for review (#820). */
+  readonly summaryReady = new DraftReady(summaryDrafts, this.readyHost('summary'));
+  /** The same for memories the model wrote (MEM-02). */
+  readonly memoryReady = new DraftReady(memoryDrafts, this.readyHost('memories'));
+
   private lastMessage = new Map<number, number>();
 
   private chatsEvent(e: Event): void {
@@ -688,7 +739,8 @@ class App {
   // ---- tabs ---------------------------------------------------------------
 
   private restoreTabs(): void {
-    const hash = location.hash.match(/^#\/chat\/(\d+)$/);
+    const hash = location.hash.match(CHAT_HASH);
+    if (hash?.[2]) this.showLinked(Number(hash[1]), hash[2] as Reviewed);
     if (this.tabMode === 'browser' && hash) {
       this.soloTarget = { kind: 'chat', id: Number(hash[1]) };
       return;
@@ -699,6 +751,12 @@ class App {
     } catch {
       this.tabSet = tabs.emptyTabs();
     }
+    try {
+      const at = JSON.parse(localStorage.getItem(SETTINGS_AT_KEY) ?? 'null') as { page?: unknown; index?: unknown } | null;
+      if (isPageId(at?.page)) this.settingsAt = { page: at.page, index: at.index === true };
+    } catch {
+      // Settings opens at its index.
+    }
     if (hash) this.open({ kind: 'chat', id: Number(hash[1]) });
   }
 
@@ -707,9 +765,31 @@ class App {
     localStorage.setItem(TABS_KEY, JSON.stringify($state.snapshot(this.tabSet)));
   }
 
+  /** Shows a chat with its summary or memories open. */
+  private openReview(id: number, panel: Reviewed): void {
+    if (this.opensWindow({ kind: 'chat', id })) {
+      window.open(`${location.pathname}#/chat/${id}/${panel}`, `rt-chat-${id}`);
+      return;
+    }
+    // Its new reply is on screen too now, so that notice only covers it.
+    if (this.replies.chats.every((c) => c === id)) this.dismissToast(this.replies.toast);
+    this.open({ kind: 'chat', id });
+    void chatState(id)[panel].show();
+  }
+
+  /** The address asked for a panel. It is asked for once, so a reload does not open it again. */
+  private showLinked(id: number, panel: Reviewed): void {
+    history.replaceState(history.state, '', `#/chat/${id}`);
+    void chatState(id)[panel].show();
+  }
+
+  /** Browser-tab mode: each chat in its own real tab. */
+  private opensWindow(target: TabTarget): boolean {
+    return this.tabMode === 'browser' && target.kind === 'chat' && this.soloTarget?.kind !== 'chat';
+  }
+
   open(target: TabTarget): void {
-    if (this.tabMode === 'browser' && target.kind === 'chat' && this.soloTarget?.kind !== 'chat') {
-      // Browser-tab mode: each chat in its own real tab.
+    if (target.kind === 'chat' && this.opensWindow(target)) {
       window.open(`${location.pathname}#/chat/${target.id}`, `rt-chat-${target.id}`);
       return;
     }
@@ -786,52 +866,93 @@ class App {
     localStorage.setItem(SIDE_WIDTH_KEY, String(this.sideWidth));
   }
 
+  // ---- Settings (ARCHITECTURE.md 13.1) --------------------------------------
+
+  private setSettingsAt(at: { page: PageId | null; index: boolean }): void {
+    this.settingsAt = at;
+    localStorage.setItem(SETTINGS_AT_KEY, JSON.stringify(at));
+  }
+
+  /** Opens Settings itself. Where there is no room beside a page, that is the index. */
+  openSettings(): void {
+    this.over = null;
+    this.setSettingsAt({ ...this.settingsAt, index: true });
+    this.open(SETTINGS);
+  }
+
+  /** Back from a page to the index, where only one of them fits. */
+  showSettingsIndex(): void {
+    this.over = null;
+    this.setSettingsAt({ ...this.settingsAt, index: true });
+  }
+
+  /** Leaves the open page for what is in use and what was changed. */
+  showSettingsOverview(): void {
+    this.over = null;
+    this.settingsMark = null;
+    this.setSettingsAt({ page: null, index: true });
+  }
+
+  /** Changes the page inside Settings, and brings `setting` into view on it. */
+  private turnSettingsTo(page: PageId, setting?: string): void {
+    this.over = null;
+    this.settingsMark = setting ? { setting, n: (this.settingsMark?.n ?? 0) + 1 } : null;
+    this.setSettingsAt({ page, index: false });
+  }
+
   /**
-   * A button on the Settings page (or a page reached from it) opens its page
-   * beside the current tab, reusing the side pane when it already shows a
-   * settings page. Ctrl+click or middle-click opens a normal tab. On narrow
-   * screens the page opens over the current view and back returns.
+   * Opens a page inside Settings, from anywhere in the app. Ctrl+click or
+   * middle-click opens the page in a tab of its own.
    */
-  async openSettingsPage(target: TabTarget, e?: MouseEvent): Promise<void> {
+  async openSettingsPage(page: PageId, e?: MouseEvent, setting?: string): Promise<void> {
     if (e && wantsNewTab(e)) {
+      e.preventDefault();
+      this.open(pageTab(page));
+      return;
+    }
+    this.turnSettingsTo(page, setting);
+    if (this.soloTarget && this.wide && this.soloTarget.kind !== 'settings') await this.openSoloSide(SETTINGS);
+    else if (this.wide) this.open(SETTINGS);
+    else this.openOver(SETTINGS);
+  }
+
+  /** Shows a page over the current view, for a screen with one pane. */
+  private openOver(target: TabTarget): void {
+    const was = this.active;
+    const key = tabs.tabKey(target);
+    const close = !this.tabSet.tabs.some((x) => tabs.tabKey(x) === key);
+    this.open(target);
+    if (was && tabs.tabKey(was) !== key) this.over = { page: key, from: was, close };
+  }
+
+  /** The pane beside the only tab of a browser-tab page. */
+  private async openSoloSide(target: TabTarget): Promise<void> {
+    const old = this.soloSide;
+    if (old && tabs.tabKey(old) !== tabs.tabKey(target) && !(await this.guards.mayLeave(tabs.tabKey(old), (w) => this.askLeave(w)))) return;
+    this.soloSide = target;
+    this.soloFocused = 'side';
+  }
+
+  /**
+   * Opens an extension's panel beside the view its button is in. Ctrl+click
+   * or middle-click opens a normal tab. On narrow screens the panel opens
+   * over the current view and back returns.
+   */
+  async openPanel(target: TabTarget, e: MouseEvent): Promise<void> {
+    if (wantsNewTab(e)) {
       e.preventDefault();
       this.open(target);
       return;
     }
-    const from = e ? paneOf(e) : 'main';
-    if (!this.wide) {
-      const was = this.active;
-      this.open(target);
-      if (was && tabs.tabKey(was) !== tabs.tabKey(target)) this.over = { page: tabs.tabKey(target), from: was };
-      return;
-    }
-    if (this.soloTarget) {
-      const old = this.soloSide;
-      if (old && tabs.tabKey(old) !== tabs.tabKey(target) && !(await this.guards.mayLeave(tabs.tabKey(old), (w) => this.askLeave(w)))) return;
-      this.soloSide = target;
-      this.soloFocused = 'side';
-      return;
-    }
-    const s = this.tabSet;
-    // The pane next to the one the button is in.
-    const otherIdx = from === 'side' ? s.active : s.side;
-    const other = otherIdx === null ? undefined : s.tabs[otherIdx];
-    if (otherIdx !== null && other && tabs.isSettingsPage(other)) {
-      if (tabs.tabKey(other) !== tabs.tabKey(target) && !(await this.guards.mayLeave(tabs.tabKey(other), (w) => this.askLeave(w)))) return;
-      // The question may have taken a while: find the tab again.
-      const now = s.tabs.findIndex((x) => tabs.tabKey(x) === tabs.tabKey(other));
-      if (now >= 0 && (now === s.active || now === s.side)) tabs.replace(s, now, target);
-      else if (from === 'side') tabs.openMain(s, target);
-      else tabs.openBeside(s, target);
-    } else if (from === 'side') {
-      tabs.openMain(s, target);
-    } else {
-      tabs.openBeside(s, target);
-    }
+    const from = paneOf(e);
+    if (!this.wide) return this.openOver(target);
+    if (this.soloTarget) return this.openSoloSide(target);
+    if (from === 'side') tabs.openMain(this.tabSet, target);
+    else tabs.openBeside(this.tabSet, target);
     this.saveTabs();
   }
 
-  /** Back from a settings page opened over another view on a narrow screen. */
+  /** Back from a page opened over another view on a narrow screen. */
   async closeOver(): Promise<void> {
     const o = this.over;
     if (!o) return;
@@ -841,10 +962,13 @@ class App {
       this.soloTarget = o.from;
       return;
     }
-    const idx = this.tabSet.tabs.findIndex((x) => tabs.tabKey(x) === o.page);
-    if (idx >= 0) await this.close(idx);
-    const back = this.tabSet.tabs.findIndex((x) => tabs.tabKey(x) === tabs.tabKey(o.from));
-    if (back >= 0 && !this.tabSet.tabs.some((x) => tabs.tabKey(x) === o.page)) this.focus(back);
+    const at = (key: string) => this.tabSet.tabs.findIndex((x) => tabs.tabKey(x) === key);
+    if (o.close) {
+      if (at(o.page) >= 0) await this.close(at(o.page));
+      if (at(o.page) >= 0) return;
+    }
+    const back = at(tabs.tabKey(o.from));
+    if (back >= 0) this.focus(back);
   }
 
   /** Editors with unsaved changes, by tab key. */
@@ -874,6 +998,10 @@ class App {
     const now = this.tabSet.tabs.findIndex((x) => tabs.tabKey(x) === tabs.tabKey(t));
     if (now < 0) return;
     tabs.close(this.tabSet, now);
+    if (t.kind === 'settings') {
+      this.settingsMark = null;
+      this.setSettingsAt({ page: null, index: true });
+    }
     this.saveTabs();
   }
 

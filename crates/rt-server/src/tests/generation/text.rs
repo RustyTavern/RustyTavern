@@ -37,7 +37,7 @@ async fn try_ask(g: &Gen, op: &str, body: Value) -> Result<Value, String> {
     .map_err(|e| e.message)
 }
 
-async fn ask(g: &Gen, op: &str, body: Value) -> i64 {
+pub(super) async fn ask(g: &Gen, op: &str, body: Value) -> i64 {
     try_ask(g, op, body).await.unwrap()["id"].as_i64().unwrap()
 }
 
@@ -482,6 +482,8 @@ async fn a_job_waiting_for_an_answer_survives_a_restart() {
     let (_, j) = g.generate("op-gen-t0006", json!({"kind": "new"})).await;
     let id = j["id"].as_i64().unwrap();
     let message = g.finished(id).await["message_id"].as_i64().unwrap();
+    // Until the engine lets go of the job, a stop is left to its task.
+    g.idle().await;
     let me = g.me;
     g.h.store
         .write(Durability::Full, move |tx| {
@@ -712,4 +714,19 @@ async fn an_extension_cannot_fill_the_queue() {
     // The refused request was not recorded, so the same one can go through now.
     let (s, j) = call(&g, "/api/ext/memo/generate", question("op-ext-q100")).await;
     assert_eq!(s, StatusCode::OK, "{j}");
+}
+
+#[tokio::test]
+async fn a_jobs_context_keeps_the_built_in_order_under_a_chat_preset() {
+    let g = setup(&["Ok."], 1).await;
+    let context = json!({"chat_id": g.chat, "context": "chat"});
+    let first = ask(&g, "op-text-0001", context.clone()).await;
+    g.finished(first).await;
+    g.use_story(json!({"prompts": [{"identifier": "main", "content": "MARKER"}]}))
+        .await;
+    let second = ask(&g, "op-text-0002", context).await;
+    g.finished(second).await;
+    let sent = g.fake.requests();
+    assert!(!sent[0]["prompt"].as_str().unwrap().is_empty());
+    assert_eq!(sent[0]["prompt"], sent[1]["prompt"]);
 }

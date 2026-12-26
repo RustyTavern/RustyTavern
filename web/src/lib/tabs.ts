@@ -9,33 +9,10 @@ import type { Pane, TabSet, TabTarget } from './api/types';
 
 export function tabKey(t: TabTarget): string {
   if (t.kind === 'extension') return `extension:${t.extension}/${t.panel}`;
+  if (t.kind === 'settings_page') return `settings_page:${t.page}`;
   // The same creator however the card spells it.
   if (t.kind === 'creator') return `creator:${t.name.trim().toLowerCase()}`;
   return t.kind === 'chat' || t.kind === 'character' ? `${t.kind}:${t.id}` : t.kind;
-}
-
-const SETTINGS_PAGES = new Set<TabTarget['kind']>([
-  'connections',
-  'endpoints',
-  'generation',
-  'tools',
-  'presets',
-  'prompt_format',
-  'world_info',
-  'personas',
-  'regex',
-  'search',
-  'cleanup',
-  'admin',
-  'devices',
-  'copy',
-  'appearance',
-  'extensions',
-]);
-
-/** Pages reached from the Settings page: they open beside the front tab and reuse the side pane. */
-export function isSettingsPage(t: TabTarget): boolean {
-  return SETTINGS_PAGES.has(t.kind);
 }
 
 export function emptyTabs(): TabSet {
@@ -158,27 +135,6 @@ export function openMain(s: TabSet, target: TabTarget): number {
   if (s.side === idx) swap(s);
   else s.active = idx;
   s.focused = 'main';
-  touch(s, idx);
-  return idx;
-}
-
-/** Puts `target` in the pane of the tab at `idx` and closes that tab, so the pane is reused. */
-export function replace(s: TabSet, idx: number, target: TabTarget): number {
-  const old = s.tabs[idx];
-  if (!old) return open(s, target);
-  const pane: Pane = s.side === idx ? 'side' : 'main';
-  if (tabKey(old) === tabKey(target)) {
-    focusPane(s, pane);
-    return idx;
-  }
-  if (position(s, tabKey(target)) >= 0) {
-    close(s, idx);
-    return pane === 'side' ? openBeside(s, target) : openMain(s, target);
-  }
-  s.tabs[idx] = target;
-  const k = tabKey(old);
-  s.history = s.history.filter((x) => x !== k);
-  s.focused = pane;
   touch(s, idx);
   return idx;
 }

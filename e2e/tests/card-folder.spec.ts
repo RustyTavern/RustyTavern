@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch, scratch, startServer, until } from '../lib/server.ts';
+import { openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -50,7 +51,7 @@ test.afterAll(async () => {
 test('ticking the box shows the folder and the space, and Start writing fills it', async ({ page }) => {
   writeFileSync(join(folder, 'Seed 001.png'), 'someone else made this');
   await page.goto(env.server.url);
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openSettings(page, 'Files and SillyTavern');
   const box = page.getByRole('checkbox', { name: /keep my characters as PNG cards/ });
   await box.check();
   const dialog = page.getByRole('dialog', { name: 'Write card files' });

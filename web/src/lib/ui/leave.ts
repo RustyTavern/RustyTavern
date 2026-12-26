@@ -20,7 +20,7 @@ export interface Guard {
 export class Guards {
   private byKey = new Map<string, Guard>();
 
-  /** Registers the guard for a tab; returns the function that removes it. */
+  /** Registers the guard for a tab, or as `tab/page` for a page inside one; returns the function that removes it. */
   add(key: string, g: Guard): () => void {
     this.byKey.set(key, g);
     return () => {
@@ -28,10 +28,10 @@ export class Guards {
     };
   }
 
-  /** The guard of a tab with unsaved changes, if any. */
+  /** The guard of a tab, or of a page inside it, with unsaved changes. */
   pending(key: string): Guard | undefined {
-    const g = this.byKey.get(key);
-    return g?.dirty() ? g : undefined;
+    for (const [k, g] of this.byKey) if ((k === key || k.startsWith(`${key}/`)) && g.dirty()) return g;
+    return undefined;
   }
 
   /** Whether any tab has unsaved changes (closing the page warns). */
@@ -45,14 +45,12 @@ export class Guards {
    * only called when there is something to lose.
    */
   async mayLeave(key: string, ask: (what: string) => Promise<LeaveChoice>): Promise<boolean> {
-    const g = this.pending(key);
-    if (!g) return true;
-    const choice = await ask(g.what());
-    if (choice === 'stay') return false;
-    if (choice === 'discard') {
-      g.discard();
-      return true;
+    for (let g = this.pending(key); g; g = this.pending(key)) {
+      const choice = await ask(g.what());
+      if (choice === 'stay') return false;
+      if (choice === 'discard') g.discard();
+      else if (!(await g.save())) return false;
     }
-    return g.save();
+    return true;
   }
 }

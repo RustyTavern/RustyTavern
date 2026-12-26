@@ -60,7 +60,9 @@ impl Queue {
     pub fn cancel(&self, id: i64) -> bool {
         match self.running.lock().unwrap().get(&id) {
             Some(r) => {
-                let _ = r.stop.send(Stop::Cancel);
+                // Kept even when `run` is over and nobody listens any more:
+                // `let_go` reads it.
+                r.stop.send_replace(Stop::Cancel);
                 true
             }
             None => false,
@@ -98,11 +100,17 @@ impl Queue {
         self.busy.send_replace(true);
     }
 
-    fn ended(&self, id: i64) -> Option<Running> {
+    /// Forgets a job whose run is over. Unless `even_stopped`, one that was
+    /// asked to stop is kept and this is false.
+    fn ended(&self, id: i64, even_stopped: bool) -> bool {
         let mut running = self.running.lock().unwrap();
-        let ran = running.remove(&id);
+        let stopped = |r: &Running| *r.stop.borrow() == Stop::Cancel;
+        if !even_stopped && running.get(&id).is_some_and(stopped) {
+            return false;
+        }
+        running.remove(&id);
         self.busy.send_replace(!running.is_empty());
-        ran
+        true
     }
 
     /// Asks one running job on the connection with a lower priority than
@@ -134,6 +142,17 @@ impl Queue {
             .values()
             .filter(|r| r.connection_id == connection_id)
             .count()
+    }
+}
+
+/// Lets go of a job whose run is over. A stop that came too late for the run
+/// was told a task would act on it, but the job may wait for an answer or be
+/// queued again, so it is ended here. That happens before the queue forgets
+/// the job, or it could be started again first.
+async fn let_go(engine: &Engine, id: i64) {
+    if !engine.queue.ended(id, false) {
+        crate::run::cancel_queued(engine, id).await;
+        engine.queue.ended(id, true);
     }
 }
 
@@ -220,13 +239,11 @@ async fn dispatch(engine: &Engine) -> Result<()> {
         tokio::spawn(async move {
             let (id, user) = (g.id, g.user_id);
             let replied_in = g.chat_id.filter(|_| g.kind.is_reply());
+            // A reply that ended during an update is still to be read.
+            let update = (g.owner == gens::OWNER_TRACKER).then_some(g.id);
+            let tracked_in = replied_in.or(g.chat_id.filter(|_| update.is_some()));
             run(&st, g, rx).await;
-            let ran = st.queue.ended(id);
-            // A cancel that arrived while the job was stepping aside was
-            // told a task would act on it, but the job is queued again.
-            if ran.is_some_and(|r| *r.stop.borrow() == Stop::Cancel) {
-                crate::run::cancel_queued(&st, id).await;
-            }
+            let_go(&st, id).await;
             st.host.notify(user);
             st.queue.wake();
             // New messages may make the chat's summary due (MEM-03).
@@ -234,7 +251,166 @@ async fn dispatch(engine: &Engine) -> Result<()> {
                 st.host.replied();
                 crate::summary::auto_chat(&st, user, chat).await;
             }
+            if let Some(chat) = tracked_in {
+                crate::trackers::auto_chat(&st, user, chat, update).await;
+            }
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use futures_util::future::BoxFuture;
+    use rt_gen::Target;
+    use rt_store::Store;
+    use rt_store::connections::{ConnectionView, NewConnection};
+    use rt_store::users::{self, Role, User};
+    use serde_json::json;
+
+    use super::*;
+    use crate::tools::{Offer, ToolOutcome, ToolUse, Tools};
+    use crate::{ExtensionText, Host, PromptAsk};
+
+    /// Nothing runs in these tests, so nothing is asked of the server.
+    struct NoServer;
+
+    impl Host for NoServer {
+        fn target<'a>(
+            &'a self,
+            _: &'a User,
+            _: &'a ConnectionView,
+        ) -> BoxFuture<'a, Result<Target>> {
+            unreachable!()
+        }
+        fn notify(&self, _: i64) {}
+        fn before_prompt(&self, _: PromptAsk) -> BoxFuture<'_, Vec<ExtensionText>> {
+            unreachable!()
+        }
+        fn replied(&self) {}
+    }
+
+    impl Tools for NoServer {
+        fn offered(&self, _: i64, _: i64) -> BoxFuture<'_, Result<Vec<Offer>>> {
+            unreachable!()
+        }
+        fn call(&self, _: ToolUse) -> BoxFuture<'_, ToolOutcome> {
+            unreachable!()
+        }
+    }
+
+    /// An engine that holds one job whose run left it `queued` or `waiting`
+    /// and is over, but which the queue has not let go of yet.
+    async fn just_ran(left: &'static str) -> (tempfile::TempDir, Engine, i64, i64) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let (user, connection, id) = store
+            .write(Durability::Full, move |tx| {
+                let user = users::create(tx, "ann", None, Role::User)?.unwrap().id;
+                let new = NewConnection {
+                    name: "Test",
+                    kind: "koboldcpp",
+                    base_url: "http://127.0.0.1:1",
+                    caps: &json!({}),
+                };
+                let connection = connections::create(tx, user, &new)?.id;
+                let job = serde_json::from_value(json!({
+                    "label": "Review",
+                    "messages": [{"role": "user", "content": "Name three flaws."}],
+                    "connection_id": connection,
+                    "background": true,
+                }))
+                .unwrap();
+                let id = crate::text::queue(tx, user, "core:test", &job)?.id;
+                assert!(gens::start(tx, id, None, None)?);
+                if left == "queued" {
+                    assert!(gens::requeue(tx, id)?);
+                } else {
+                    tx.execute(
+                        "UPDATE generations SET status = ?2 WHERE id = ?1",
+                        rt_store::rusqlite::params![id, left],
+                    )?;
+                }
+                Ok((user, connection, id))
+            })
+            .await
+            .unwrap();
+        let server = std::sync::Arc::new(NoServer);
+        let engine = Engine::new(store, Default::default(), server.clone(), server);
+        // `run` drops the receiver when it returns.
+        let (stop, _) = watch::channel(Stop::No);
+        engine.queue.began(
+            id,
+            Running {
+                connection_id: connection,
+                priority: gens::BACKGROUND_PRIORITY,
+                yields: true,
+                stop,
+                progress: None,
+            },
+        );
+        (dir, engine, user, id)
+    }
+
+    async fn status(engine: &Engine, user: i64, id: i64) -> String {
+        let job = engine.store.read(move |c| gens::get(c, user, id)).await;
+        job.unwrap().status
+    }
+
+    #[tokio::test]
+    async fn a_stop_after_the_run_ends_a_job_that_is_not_over() {
+        for left in ["waiting", "queued"] {
+            let (_dir, engine, user, id) = just_ran(left).await;
+            assert!(engine.queue.cancel(id));
+            let_go(&engine, id).await;
+            assert_eq!(status(&engine, user, id).await, "cancelled", "{left}");
+            assert!(!engine.queue.busy());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_job_nobody_stopped_stays_as_its_run_left_it() {
+        for left in ["waiting", "queued"] {
+            let (_dir, engine, user, id) = just_ran(left).await;
+            let_go(&engine, id).await;
+            assert_eq!(status(&engine, user, id).await, left);
+            assert!(!engine.queue.busy());
+        }
+    }
+
+    /// Otherwise a job back in the queue could start again before the stop
+    /// is stored, and a running job is not ended there.
+    #[tokio::test]
+    async fn a_stopped_job_is_held_until_the_stop_is_stored() {
+        let (_dir, engine, user, id) = just_ran("queued").await;
+        // The store has one writer, so this holds back the write in `let_go`.
+        let (began, started) = tokio::sync::oneshot::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let store = engine.store.clone();
+        let held = tokio::spawn(async move {
+            let wait = move |_: &rt_store::rusqlite::Transaction<'_>| {
+                let _ = began.send(());
+                let _ = released.recv();
+                Ok(())
+            };
+            store.write(Durability::Normal, wait).await
+        });
+        started.await.unwrap();
+
+        assert!(engine.queue.cancel(id));
+        let going = let_go(&engine, id);
+        tokio::pin!(going);
+        tokio::select! {
+            biased;
+            () = &mut going => panic!("it did not wait for the write"),
+            () = std::future::ready(()) => {}
+        }
+        assert!(engine.queue.busy());
+
+        release.send(()).unwrap();
+        going.await;
+        held.await.unwrap().unwrap();
+        assert!(!engine.queue.busy());
+        assert_eq!(status(&engine, user, id).await, "cancelled");
+    }
 }

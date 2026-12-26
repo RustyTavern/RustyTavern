@@ -12,7 +12,7 @@ use rt_store::generations::{self as gens, Enqueue, GenKind, GenView};
 use rt_store::{Durability, connections, memory, personas, settings, users};
 use serde_json::{Map, Value, json};
 
-use crate::prompt::{DEFAULT_CONTEXT, Job, SummaryRange, format_from, setting};
+use crate::prompt::{Job, SummaryRange, context_length, format_from, setting};
 use crate::request::snapshot;
 use crate::{Engine, JobError};
 
@@ -83,6 +83,40 @@ pub fn queue_job(
     )
 }
 
+/// How many of the newest messages a summary leaves alone
+/// (`summary_keep_recent`), so the model still gets them in full.
+fn keep_recent(
+    resolved: &std::collections::BTreeMap<String, rt_core::settings::Resolved>,
+) -> usize {
+    resolved
+        .get("summary_keep_recent")
+        .and_then(|r| r.value.as_u64())
+        .map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX))
+}
+
+/// Takes the newest messages the chat's settings keep out of the summary
+/// from what a job the user asked for would read. An error when that leaves
+/// nothing.
+pub fn leave_out_recent(
+    tx: &rt_store::rusqlite::Connection,
+    uid: i64,
+    chat_id: i64,
+    pending: &mut memory::Pending,
+) -> rt_store::Result<()> {
+    if pending.messages.is_empty() {
+        return Ok(());
+    }
+    let scopes = crate::connection::chat_scopes(tx, uid, chat_id, None)?;
+    let keep = keep_recent(&settings::resolve(tx, uid, &scopes)?);
+    pending.leave_out_newest(keep);
+    if pending.messages.is_empty() {
+        return Err(rt_store::StoreError::Invalid(format!(
+            "there is nothing new to summarize: this chat's settings leave the newest {keep} messages out of the summary. Lower that number, or use \"Summarize up to here\" on a message"
+        )));
+    }
+    Ok(())
+}
+
 /// How often the server looks for chats whose summary is due.
 pub const AUTO_TICK: Duration = Duration::from_secs(30);
 
@@ -109,6 +143,46 @@ fn auto_rules(
     (auto, save)
 }
 
+/// What the order of the prompt's parts means for a chat's summary (PRM-18).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InPrompt {
+    /// It is not switched off.
+    pub on: bool,
+    /// Automatic updates go on while it is off.
+    pub keep_writing: bool,
+}
+
+impl InPrompt {
+    fn pauses(self) -> bool {
+        !self.on && !self.keep_writing
+    }
+}
+
+/// Reads it for the next reply in the chat. In a group that is one of its
+/// first member.
+pub fn in_prompt(
+    c: &rt_store::rusqlite::Connection,
+    uid: i64,
+    chat_id: i64,
+) -> rt_store::Result<InPrompt> {
+    use rt_core::prompt_parts::{KEEP_SUMMARIES, KEY, Part, PartsOrder};
+    let scopes = crate::connection::chat_scopes(c, uid, chat_id, None)?;
+    let connection = crate::connection::choose(c, uid, &scopes, None)?.map(|c| c.id);
+    let (scopes, preset) = crate::connection::with_preset(c, uid, scopes, connection)?;
+    let resolved = settings::resolve(c, uid, &scopes)?;
+    let order = match preset.and_then(|p| p.prompts()) {
+        // Its own order is used, and that one has no switch for the summary.
+        Some(_) => None,
+        None => resolved.get(KEY).and_then(|r| PartsOrder::read(&r.value)),
+    };
+    Ok(InPrompt {
+        on: order.is_none_or(|o| o.is_on(Part::Summary)),
+        keep_writing: resolved
+            .get(KEEP_SUMMARIES)
+            .is_some_and(|r| r.value == Value::Bool(true)),
+    })
+}
+
 /// Queues an automatic summary job in the chat if one is due. Everything
 /// is checked again inside the write, so a hand-started job, a reply or a
 /// draft that appeared meanwhile wins.
@@ -131,18 +205,23 @@ pub fn auto_one(
         return Ok(None);
     }
     // No messages, or the summary already covers the newest one.
-    let Ok(pending) = memory::pending(tx, uid, chat_id, None) else {
+    let Ok(mut pending) = memory::pending(tx, uid, chat_id, None) else {
         return Ok(None);
     };
-    let after = gens::last_auto_target(tx, chat_id)?.unwrap_or(0);
-    let new = pending.messages.iter().filter(|m| m.id > after).count() as u64;
     let newest: i64 = tx.query_row(
         "SELECT created_at FROM messages WHERE id = ?1",
         [pending.to],
         |r| r.get(0),
     )?;
+    pending.leave_out_newest(keep_recent(&resolved));
+    let after = gens::last_auto_target(tx, chat_id)?.unwrap_or(0);
+    let new = pending.messages.iter().filter(|m| m.id > after).count() as u64;
     let quiet = (now - newest).max(0) as u64;
     if auto.due(new, quiet).is_none() {
+        return Ok(None);
+    }
+    // Last, because it reads the preset too.
+    if in_prompt(tx, uid, chat_id)?.pauses() {
         return Ok(None);
     }
     // The connection the job would use, which may not be the chat's own.
@@ -306,17 +385,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     let target = engine.host.target(&user, &conn_view).await?;
     let req = &g.request;
     let caps = &conn_view.caps;
-    let backend_ctx = caps
-        .get("context_length")
-        .and_then(Value::as_u64)
-        .unwrap_or(DEFAULT_CONTEXT);
-    let ctx_limit = caps
-        .get("max_context_length")
-        .and_then(Value::as_u64)
-        .unwrap_or(backend_ctx);
-    let context_length = setting(req, "context_length")
-        .and_then(Value::as_u64)
-        .map_or(backend_ctx, |c| c.min(ctx_limit));
+    let context_length = context_length(req, caps);
     let model = setting(req, "model")
         .and_then(Value::as_str)
         .or_else(|| caps.get("model").and_then(Value::as_str))
@@ -366,7 +435,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     )
     .ok_or_else(|| {
         JobError::invalid(format!(
-            "The summary so far and the instructions leave no room for even one message in this connection's context ({context_length} tokens). Shorten the summary, raise the context size or lower summary_max_tokens, then generate again."
+            "The summary so far and the instructions leave no room for even one message in this connection's context ({context_length} tokens). Shorten the summary, raise the context size or lower the longest summary in the summary settings, then Summarize again."
         ))
     })?;
     let left = lines.len() - planned.taken;
@@ -418,6 +487,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
             rev: pending.base_rev,
         }),
         left_out: None,
+        memories_left_out: Vec::new(),
         tools: None,
     })
 }

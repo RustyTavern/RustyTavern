@@ -39,6 +39,7 @@ pub(super) fn add(loaded: Loaded, shown: &[i64], input: &mut Input) {
                     PromptRole::User => Role::User,
                     PromptRole::Assistant => Role::Character,
                 },
+                keep: false,
             })
         })
         .collect();

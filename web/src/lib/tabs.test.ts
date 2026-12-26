@@ -10,14 +10,12 @@ import {
   focus,
   focusPane,
   focusedIndex,
-  isSettingsPage,
   neighbour,
   normalize,
   open,
   openBeside,
   openMain,
   reorder,
-  replace,
   retainChats,
   sideTarget,
   swap,
@@ -219,24 +217,6 @@ describe('split view', () => {
     expect(activeTarget(t)).toEqual(chat(2));
   });
 
-  it('replace reuses the side pane', () => {
-    const t = split();
-    const n = t.tabs.length;
-    replace(t, t.side!, presets);
-    expect(sideTarget(t)).toEqual(presets);
-    expect(t.tabs).toHaveLength(n);
-    expect(t.tabs).not.toContainEqual(conn);
-    expect(t.history).not.toContain('connections');
-  });
-
-  it('replace with an open tab drops the old one', () => {
-    const t = split();
-    replace(t, t.side!, chat(1));
-    expect(sideTarget(t)).toEqual(chat(1));
-    expect(activeTarget(t)).toEqual(chat(2));
-    expect(t.tabs).not.toContainEqual(conn);
-  });
-
   it('open main leaves the side pane', () => {
     const t = emptyTabs();
     open(t, chat(1));
@@ -260,9 +240,11 @@ describe('split view', () => {
     expect(t.focused).toBe('main');
   });
 
-  it('knows the settings pages', () => {
-    expect(isSettingsPage({ kind: 'world_info' })).toBe(true);
-    expect(isSettingsPage({ kind: 'settings' })).toBe(false);
-    expect(isSettingsPage(chat(1))).toBe(false);
+  it('gives each settings page a tab', () => {
+    const t = emptyTabs();
+    open(t, { kind: 'settings_page', page: 'keyboard' });
+    open(t, { kind: 'settings_page', page: 'files' });
+    open(t, { kind: 'settings_page', page: 'keyboard' });
+    expect(t.tabs).toHaveLength(2);
   });
 });

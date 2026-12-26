@@ -10,6 +10,8 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::loose_json;
+
 type Fields = Map<String, Value>;
 
 /// The fields a review reads and may suggest a change to, in card order.
@@ -37,9 +39,6 @@ const EXPECTED: [&str; 5] = [
 
 /// Most findings kept from one answer.
 const MAX_FINDINGS: usize = 50;
-/// Places in an answer tried as the start of a JSON object. It keeps a
-/// broken answer from being scanned over and over.
-const MAX_STARTS: usize = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -138,77 +137,18 @@ Rules:
     out
 }
 
-/// Reads a model's answer. Prose around the JSON, a code fence, raw line
-/// breaks in strings and a cut-off end are all common, so every complete
-/// object is taken and the rest is passed over.
+/// Reads a model's answer, see [`loose_json`].
 pub fn parse(output: &str) -> Answer {
-    // A reasoning model may think out loud first.
-    let text = output.rsplit("</think>").next().unwrap_or(output);
     let mut findings = Vec::new();
-    let mut at = 0;
-    let mut starts = 0;
-    while let Some(i) = text[at..].find('{') {
-        let from = at + i;
-        match object_at(&text[from..]) {
-            Some((value, len)) => {
-                collect(&value, &mut findings);
-                at = from + len;
-            }
-            None => at = from + 1,
-        }
-        starts += 1;
-        if starts >= MAX_STARTS || findings.len() >= MAX_FINDINGS {
-            break;
-        }
-    }
+    loose_json::objects(output, |value| {
+        collect(value, &mut findings);
+        findings.len() < MAX_FINDINGS
+    });
     findings.truncate(MAX_FINDINGS);
-    let empty_list = text
-        .split('[')
-        .skip(1)
-        .any(|s| s.trim_start().starts_with(']'));
     Answer {
-        readable: empty_list || !findings.is_empty(),
+        readable: loose_json::has_empty_list(output) || !findings.is_empty(),
         findings,
     }
-}
-
-/// The JSON object `text` starts with, and its length in bytes.
-fn object_at(text: &str) -> Option<(Value, usize)> {
-    let mut clean = String::new();
-    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
-    for (i, c) in text.char_indices() {
-        if in_string {
-            match c {
-                _ if escaped => escaped = false,
-                '\\' => escaped = true,
-                '"' => in_string = false,
-                _ => {}
-            }
-            // JSON does not allow raw line breaks in a string; models write
-            // them anyway.
-            match c {
-                '\n' => clean.push_str("\\n"),
-                '\t' => clean.push_str("\\t"),
-                c if c.is_control() => {}
-                c => clean.push(c),
-            }
-            continue;
-        }
-        clean.push(c);
-        match c {
-            '"' => in_string = true,
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    let value = serde_json::from_str(&clean).ok()?;
-                    return Some((value, i + 1));
-                }
-            }
-            _ => {}
-        }
-    }
-    None
 }
 
 /// Takes the findings in `value`, also when the model wrapped its list in
