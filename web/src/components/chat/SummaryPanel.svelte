@@ -5,6 +5,7 @@
      the tab loses nothing. -->
 <script lang="ts">
   import { untrack } from 'svelte';
+  import ExpandBox from '../ui/ExpandBox.svelte';
   import SummarySettings from '../memory/SummarySettings.svelte';
   import { modal } from '../../lib/ui/modal.svelte';
   import { app, errText } from '../../lib/app.svelte';
@@ -124,7 +125,7 @@
           <p class="muted" data-testid="summary-progress">{t('summary.catchUp.stopped', { done: job.catch_up.done, total: job.catch_up.total })}</p>
         {:else if job.summary_left}<p class="muted">{t('summary.left', { count: job.summary_left })}</p>{/if}
         <p class="muted">{t('summary.draftHint')}</p>
-        <textarea rows="8" aria-label={t('summary.draftLabel')} bind:value={draftText} onchange={() => sum.editDraft(draftText).catch(() => undefined)}></textarea>
+        <ExpandBox label={t('summary.draftLabel')}><textarea rows="8" aria-label={t('summary.draftLabel')} bind:value={draftText} onchange={() => sum.editDraft(draftText).catch(() => undefined)}></textarea></ExpandBox>
         <div class="row">
           <button class="primary" disabled={busy || !draftText.trim()} onclick={() => run(() => sum.accept(draftText))}>{t('summary.accept')}</button>
           <button disabled={busy} onclick={() => run(() => sum.discard())}>{t('summary.discard')}</button>
@@ -171,7 +172,7 @@
         </div>
       {/if}
 
-      <textarea rows="8" aria-label={t('summary.text')} placeholder={t('summary.empty')} bind:value={text}></textarea>
+      <ExpandBox label={t('summary.text')}><textarea rows="8" aria-label={t('summary.text')} placeholder={t('summary.empty')} bind:value={text}></textarea></ExpandBox>
       <div class="row">
         <button class="primary" disabled={busy || !dirty || !text.trim() || chat.head === null} onclick={() => save()}>{t('summary.save')}</button>
         <button disabled={busy || !stored || stored.cleared} onclick={() => run(() => sum.clear())}>{t('summary.clear')}</button>
