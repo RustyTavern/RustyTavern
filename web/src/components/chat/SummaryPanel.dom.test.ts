@@ -11,6 +11,9 @@ import type { StoredSummary } from '../../lib/api/types';
 import { ChatState } from '../../lib/chat/chat.svelte';
 import SummaryPanel from './SummaryPanel.svelte';
 
+// ExpandBox measures its box with a ResizeObserver, which jsdom lacks.
+globalThis.ResizeObserver ??= class { observe() {} disconnect() {} } as unknown as typeof ResizeObserver;
+
 const summary = (rev: number, content: string) =>
   ({ chat_id: 1, rev, content, last_message_id: 1, cleared: false, source: 'manual' }) as unknown as StoredSummary;
 

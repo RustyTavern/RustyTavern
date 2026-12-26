@@ -10,6 +10,9 @@ import type { Generation } from '../../lib/api/types';
 import { ChatState } from '../../lib/chat/chat.svelte';
 import ChatMenu from './ChatMenu.svelte';
 
+// ExpandBox in the summary panel measures its box with a ResizeObserver, which jsdom lacks.
+globalThis.ResizeObserver ??= class { observe() {} disconnect() {} } as unknown as typeof ResizeObserver;
+
 const job = (id: number, over: Partial<Generation>) =>
   ({ id, rev: 1, status: 'done', draft: null, error: null, output: '', ...over }) as unknown as Generation;
 const label = () => screen.getByRole('button', { name: /^Chat menu/ }).getAttribute('aria-label');
