@@ -6,6 +6,13 @@ GitHub release notes list every merged pull request, grouped by label (`.github/
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-26
+
+### Bug Fixes
+
+* **chat:** stop an open chat with a summary from reloading in a loop ([#932](https://github.com/RustyTavern/RustyTavern/issues/932)) ([f84c757](https://github.com/RustyTavern/RustyTavern/commit/f84c757c25bba8f4341c3a087911bac1b129835db569e004434efc60b20db028))
+* **ci:** clear the clippy errors new in Rust 1.101 ([#934](https://github.com/RustyTavern/RustyTavern/issues/934)) ([d1e670a](https://github.com/RustyTavern/RustyTavern/commit/d1e670a174ef94d836bc306abf52255cde79a9baf074859feb43296976f70433))
+
 ## [0.4.0] - 2026-12-24
 
 ### Features
