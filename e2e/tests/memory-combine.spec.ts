@@ -178,7 +178,7 @@ test('a combined memory without room gives way to what it was made from', { tag:
   const title = 'room';
   const { chat } = await scenes(page, title);
   await combine(page);
-  await draft(page).getByRole('textbox', { name: 'Memory', exact: true }).fill(`They got past the gate. ${'word '.repeat(80)}`);
+  await draft(page).getByRole('textbox', { name: 'Memory text' }).fill(`They got past the gate. ${'word '.repeat(80)}`);
   await draft(page).getByRole('button', { name: 'Save memory' }).click();
   await expect(draft(page)).toHaveCount(0);
   await env.api.post('/api/settings', { changes: [{ scope: `chat:${chat}`, key: 'lore_budget', value: 40, base_rev: 0 }] });
