@@ -64,10 +64,18 @@ export interface Mirror {
   close(): void;
 }
 
-/** Stands in for GitHub. Start the server with `RT_ST_EXTENSION_SOURCE` set to its `url`. */
+/** Time for a `beforeAll` that starts the mirror: every try of a download, and its server. */
+export const MIRROR_TIMEOUT = 200_000;
+
+/**
+ * Stands in for GitHub. Start the server with `RT_ST_EXTENSION_SOURCE` set to
+ * its `url`. Every file is here before this resolves, so no test waits for
+ * GitHub. Give the hook that calls it `MIRROR_TIMEOUT`.
+ */
 export async function startMirror(): Promise<Mirror> {
   let swapped: [string, string] | null = null;
   const files = pinned();
+  await Promise.all(files.map(file));
   const server: Server = createServer((req, res) => {
     // Only what is pinned, whatever is asked for.
     const path = files.find((f) => f === req.url);
