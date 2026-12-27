@@ -49,6 +49,26 @@ async function set(page: Page, key: string, value: string) {
   await box(page, key).press('Tab');
 }
 
+/**
+ * Holds back the answer to the next save until `release`. The route stays on
+ * for the whole test: taking it off, as `times: 1` does, can hide the page's
+ * next request from Playwright.
+ */
+async function holdNextSave(page: Page) {
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  let first = true;
+  await page.route('**/api/settings', async (route) => {
+    if (!first || route.request().method() !== 'POST') return route.fallback();
+    first = false;
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  const answered = page.waitForResponse((r) => r.url().endsWith('/api/settings') && r.request().method() === 'POST');
+  return { release, answered };
+}
+
 /** What the model gets for a new reply. */
 async function sent(): Promise<any> {
   const gen = await env.api.post<any>(`/api/chats/${chat}/generate`, { kind: 'new' });
@@ -147,15 +167,7 @@ test('a change made in another tab is shown and not overwritten', { tag: '@phone
 test('a setting cleared in another tab stays cleared when the answer to a save comes late', { tag: '@phone' }, async ({ page }) => {
   await open(page, 'Reply settings');
   await expect(box(page, 'sampler.min_p')).toBeVisible();
-  let release = () => {};
-  const held = new Promise<void>((done) => (release = done));
-  await page.route('**/api/settings', async (route) => {
-    if (route.request().method() !== 'POST') return route.fallback();
-    const response = await route.fetch();
-    await held;
-    await route.fulfill({ response });
-  }, { times: 1 });
-  const answered = page.waitForResponse((r) => r.url().endsWith('/api/settings') && r.request().method() === 'POST');
+  const { release, answered } = await holdNextSave(page);
   await set(page, 'sampler.min_p', '0.2');
   // The page hears of its own save, then of the clearing, and only then gets the answer.
   await expect(row(page, 'sampler.min_p')).toContainText('Changed by you');
@@ -173,6 +185,27 @@ test('a setting cleared in another tab stays cleared when the answer to a save c
   await expect.poll(async () => (await entries())['sampler.min_p']?.value).toBe(0.3);
   await env.api.setUserSetting('sampler.min_p', null);
   await expect(box(page, 'sampler.min_p')).toHaveValue('');
+});
+
+test('an app-wide setting cleared in another tab stays cleared when the answer to a save comes late', { tag: '@phone' }, async ({ page }) => {
+  await open(page, 'Characters');
+  const latest = row(page, 'library.follow_latest').getByRole('checkbox');
+  await expect(latest).not.toBeChecked();
+  const { release, answered } = await holdNextSave(page);
+  await latest.check();
+  await expect.poll(async () => (await entries())['library.follow_latest']?.value).toBe(true);
+  await env.api.setUserSetting('library.follow_latest', null);
+  // The page heard of its own save and of the clearing. Only then it gets the answer.
+  await expect(latest).not.toBeChecked();
+  release();
+  await (await answered).finished();
+  await expect(latest).not.toBeChecked();
+  // One click turns it on again, without a conflict.
+  await latest.click();
+  await expect.poll(async () => (await entries())['library.follow_latest']?.value).toBe(true);
+  await expect(latest).toBeChecked();
+  await env.api.setUserSetting('library.follow_latest', null);
+  await expect(latest).not.toBeChecked();
 });
 
 test('presets are used, added, copied, renamed, edited and deleted in one list', { tag: '@phone' }, async ({ page }) => {

@@ -20,6 +20,7 @@ import type {
   MemberOp,
   Rev,
   ScopeView,
+  SettingEvent,
   SetResult,
   SetSettings,
   Message,
@@ -34,6 +35,7 @@ import type {
   TreeNode,
 } from '../api/types';
 import { outbox } from '../sync/outbox';
+import { SettingRequests } from '../settings/heard';
 import { SummaryState } from './summary.svelte';
 import { MemoryDrafts } from '../memory/drafts.svelte';
 import { isReply, queue, type ReplyJob } from './generation.svelte';
@@ -361,19 +363,25 @@ export class ChatState {
     return `chat:${this.id}`;
   }
 
+  private readonly settingRequests = new SettingRequests();
+
   async loadSettings(): Promise<void> {
     try {
-      this.settings = (await http.get<ScopeView>('/api/settings' + qs({ scope: this.scope }))).entries;
+      await this.settingRequests.during(async (asked) => {
+        const v = await http.get<ScopeView>('/api/settings' + qs({ scope: this.scope }));
+        this.settings = asked.loaded(this.scope, v.entries);
+      });
     } catch {
       // Defaults apply until the next load.
     }
   }
 
   /** From a `setting` event for this chat's scope. */
-  applySetting(key: string, value: unknown, rev: number): void {
-    if (value === null) delete this.settings[key];
-    else this.settings[key] = { value, rev };
-    if (key === 'persona') void this.refreshUserName();
+  applySetting(e: SettingEvent): void {
+    this.settingRequests.hear(e);
+    if (e.value === null) delete this.settings[e.key];
+    else this.settings[e.key] = { value: e.value, rev: e.rev };
+    if (e.key === 'persona') void this.refreshUserName();
   }
 
   /**
@@ -384,8 +392,11 @@ export class ChatState {
   async setSetting(key: string, value: unknown, base_rev = this.settings[key]?.rev ?? 0): Promise<void> {
     const body: SetSettings = { op_id: newOpId(), changes: [{ scope: this.scope, key, value, base_rev }] };
     try {
-      const r = await outbox.send<SetResult>('settings', { path: '/api/settings', body: { ...body }, label: 'Save chat setting' });
-      this.applySetting(key, value, r.revs[0] ?? 0);
+      await this.settingRequests.during(async (asked) => {
+        const r = await outbox.send<SetResult>('settings', { path: '/api/settings', body: { ...body }, label: 'Save chat setting' });
+        asked.saved(this.scope, this.settings, key, value, r.revs[0] ?? 0);
+      });
+      if (key === 'persona') void this.refreshUserName();
     } catch (e) {
       if (e instanceof ApiError && e.code === 'conflict') await this.loadSettings();
       throw e;
