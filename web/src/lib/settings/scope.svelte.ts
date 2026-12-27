@@ -13,6 +13,8 @@ export class ScopeSettings {
   scope = $state('user');
   entries = $state<Record<string, Entry>>({});
   loaded = $state(false);
+  /** The changes heard during each save that is on its way. */
+  private readonly saving = new Set<SettingEvent[]>();
 
   constructor(scope = 'user') {
     this.scope = scope;
@@ -38,6 +40,7 @@ export class ScopeSettings {
       if (e.kind !== 'setting') return;
       const p = e.payload as SettingEvent;
       if (p.scope !== this.scope) return;
+      for (const heard of this.saving) heard.push(p);
       const have = this.entries[p.key]?.rev ?? 0;
       if (p.value === null) delete this.entries[p.key];
       else if (p.rev > have) this.entries[p.key] = { value: p.value, rev: p.rev } as Entry;
@@ -72,6 +75,8 @@ export class ScopeSettings {
   async save(values: Record<string, unknown>, base: Record<string, number> = {}): Promise<number[] | 'conflict' | null> {
     const keys = Object.keys(values);
     const { scope } = this;
+    const heard: SettingEvent[] = [];
+    this.saving.add(heard);
     try {
       const r = await http.post<SetResult>('/api/settings', {
         op_id: newOpId(),
@@ -80,7 +85,10 @@ export class ScopeSettings {
       keys.forEach((key, i) => {
         const value = values[key];
         const rev = r.revs[i] ?? 0;
-        // A newer one from another tab can come before this answer.
+        // The event of this save can come before its answer, and later changes
+        // from another tab with it. What they left is newer than the answer.
+        // Revisions alone can't tell: they start again after a removal.
+        if (heard.some((e) => e.key === key && e.rev === rev)) return;
         if (value === null) delete this.entries[key];
         else if (rev >= (this.entries[key]?.rev ?? 0)) this.entries[key] = { value, rev } as Entry;
       });
@@ -94,6 +102,8 @@ export class ScopeSettings {
       }
       app.toast(errText(e), 'error');
       return null;
+    } finally {
+      this.saving.delete(heard);
     }
   }
 }

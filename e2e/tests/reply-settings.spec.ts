@@ -144,6 +144,37 @@ test('a change made in another tab is shown and not overwritten', { tag: '@phone
   await expect(box(page, 'sampler.min_p')).toHaveValue('');
 });
 
+test('a setting cleared in another tab stays cleared when the answer to a save comes late', { tag: '@phone' }, async ({ page }) => {
+  await open(page, 'Reply settings');
+  await expect(box(page, 'sampler.min_p')).toBeVisible();
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route('**/api/settings', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  const answered = page.waitForResponse((r) => r.url().endsWith('/api/settings') && r.request().method() === 'POST');
+  await set(page, 'sampler.min_p', '0.2');
+  // The page hears of its own save, then of the clearing, and only then gets the answer.
+  await expect(row(page, 'sampler.min_p')).toContainText('Changed by you');
+  await env.api.setUserSetting('sampler.min_p', null);
+  await expect(row(page, 'sampler.min_p')).not.toContainText('Changed by you');
+  // What follows a save of all chats' settings: the page reads them again.
+  const reread = page.waitForResponse((r) => r.url().endsWith('/api/settings?scope=user'));
+  release();
+  await answered;
+  await reread;
+  await expect(box(page, 'sampler.min_p')).toHaveValue('');
+  await expect(row(page, 'sampler.min_p')).not.toContainText('Changed by you');
+  // It is an unset one again, so the next save is no conflict.
+  await set(page, 'sampler.min_p', '0.3');
+  await expect.poll(async () => (await entries())['sampler.min_p']?.value).toBe(0.3);
+  await env.api.setUserSetting('sampler.min_p', null);
+  await expect(box(page, 'sampler.min_p')).toHaveValue('');
+});
+
 test('presets are used, added, copied, renamed, edited and deleted in one list', { tag: '@phone' }, async ({ page }) => {
   await open(page, 'Presets');
   const item = (name: string) => page.getByRole('list', { name: 'Your presets' }).getByRole('listitem').filter({ has: page.getByRole('button', { name, exact: true }) });
