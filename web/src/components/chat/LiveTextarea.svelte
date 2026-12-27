@@ -109,6 +109,9 @@
     font: inherit; font-family: var(--chat-font); font-size: var(--chat-font-size); line-height: 1.45; letter-spacing: normal;
     padding: 8px 10px; border: 1px solid transparent; border-radius: var(--radius-md); margin: 0;
     white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; tab-size: 4;
+    /* A classic scrollbar narrows the textarea only, and the two layers would
+       wrap differently. Both keep its room, scrolling or not. */
+    scrollbar-gutter: stable;
   }
   textarea {
     position: relative; display: block; width: 100%; resize: none; background: transparent;
