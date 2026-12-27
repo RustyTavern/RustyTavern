@@ -492,15 +492,28 @@ pub async fn cancel(
         let g = state.store.read(move |c| gens::get(c, uid, id)).await?;
         return Ok(Json(json!(g)));
     }
+    cancel_waiting(&state, uid, &headers, b.op_id, id).await
+}
+
+/// Stops a job the engine did not hold when it was asked. The queue may have
+/// started it since, so a running one is still stopped.
+pub(crate) async fn cancel_waiting(
+    state: &AppState,
+    uid: i64,
+    headers: &HeaderMap,
+    op_id: String,
+    id: i64,
+) -> ApiResult<Json<Value>> {
+    let engine = state.engine.clone();
     op(
-        &state,
+        state,
         uid,
-        &headers,
-        b.op_id,
+        headers,
+        op_id,
         format!("generation/{id}/cancel"),
         move |tx| {
             gens::get(tx, uid, id)?;
-            gens::cancel_queued(tx, id)?;
+            engine.cancel_stored(tx, id)?;
             let g = gens::get(tx, uid, id)?;
             let rev = g.rev;
             Ok((g, Some(rev)))

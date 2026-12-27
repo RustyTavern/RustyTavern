@@ -2474,6 +2474,7 @@ mod prompt_parts;
 mod revise;
 mod server_extensions;
 mod st_extensions;
+mod stop;
 mod summary;
 mod summary_auto;
 mod summary_catch_up;
