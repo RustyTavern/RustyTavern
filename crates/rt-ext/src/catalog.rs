@@ -27,6 +27,74 @@ const FORMAT: u64 = 1;
 pub const MAX_INDEX_BYTES: usize = 4 << 20;
 /// `manifest.json` behind an address.
 pub const MAX_MANIFEST_BYTES: usize = 64 << 10;
+/// An extension's `CHANGELOG.md`.
+pub const MAX_CHANGELOG_BYTES: usize = 256 << 10;
+pub const CHANGELOG: &str = "CHANGELOG.md";
+
+/// Where an extension's `CHANGELOG.md` is. It is only shown, so it is no
+/// part of [`Package::pin`] and no reason to refuse an install.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Notes {
+    #[default]
+    None,
+    /// Comes with the program.
+    Included(&'static str),
+    /// Reviewed for the catalog.
+    Pinned(Pinned),
+    /// Next to the manifest at an address.
+    At(Url),
+}
+
+/// What one version of an extension changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub version: String,
+    pub text: String,
+}
+
+/// The sections of a changelog after `installed`, up to and including
+/// `offered`, newest first. A section starts with `## <version>`; any other
+/// `##` heading ends it.
+pub fn changes(log: &str, installed: &str, offered: &str) -> Vec<Change> {
+    let (Ok(old), Ok(new)) = (Version::parse(installed), Version::parse(offered)) else {
+        return Vec::new();
+    };
+    let mut sections: Vec<(Version, String)> = Vec::new();
+    let mut inside = false;
+    for line in log.lines() {
+        if let Some(heading) = line.strip_prefix("## ") {
+            let version = heading_version(heading)
+                .filter(|v| *v > old && *v <= new && sections.iter().all(|(s, _)| s != v));
+            inside = version.is_some();
+            sections.extend(version.map(|v| (v, String::new())));
+        } else if inside && let Some((_, text)) = sections.last_mut() {
+            // Characters that reorder text could make it read as something else.
+            text.extend(line.chars().filter(|c| {
+                *c == '\t'
+                    || !(c.is_control()
+                        || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+            }));
+            text.push('\n');
+        }
+    }
+    sections.sort_by(|a, b| b.0.cmp(&a.0));
+    sections
+        .into_iter()
+        .map(|(version, text)| Change {
+            version: version.to_string(),
+            text: text.trim().to_string(),
+        })
+        .filter(|c| !c.text.is_empty())
+        .collect()
+}
+
+/// `1.2.0`, `v1.2.0`, `[1.2.0]`, each with anything after a space.
+fn heading_version(heading: &str) -> Option<Version> {
+    let word = heading.split_whitespace().next()?;
+    let word = word.trim_start_matches('[');
+    let word = word.split(']').next()?;
+    Version::parse(word.strip_prefix('v').unwrap_or(word)).ok()
+}
 
 /// A file of an extension, and what has to be in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +126,7 @@ pub struct Package {
     pub module: Option<Pinned>,
     /// The WASM file for the server, when it has one.
     pub server: Option<Pinned>,
+    pub notes: Notes,
 }
 
 /// The content of a package's files.
@@ -73,11 +142,13 @@ pub struct Files {
 struct Included {
     manifest: &'static str,
     code: &'static str,
+    changelog: &'static str,
 }
 
 const INCLUDED: [Included; 1] = [Included {
     manifest: include_str!("../../../extensions/card-creator/manifest.json"),
     code: include_str!("../../../extensions/card-creator/main.js"),
+    changelog: include_str!("../../../extensions/card-creator/CHANGELOG.md"),
 }];
 
 /// The extensions in this program, each with its module. Their module has an
@@ -99,6 +170,7 @@ impl Included {
             about,
             module: Some(Pinned::new(module, &code)),
             server: None,
+            notes: Notes::Included(self.changelog),
         };
         let files = Files {
             module: Some(code),
@@ -222,6 +294,11 @@ struct RawEntry {
     server: Option<String>,
     #[serde(default)]
     server_sha256: Option<String>,
+    /// Its `CHANGELOG.md`, in the same way. Both or neither.
+    #[serde(default)]
+    changelog: Option<String>,
+    #[serde(default)]
+    changelog_sha256: Option<String>,
     #[serde(default)]
     page: Option<String>,
 }
@@ -320,10 +397,21 @@ fn read_entry(base: &Url, raw: Value) -> std::result::Result<(Package, Option<Ur
         .page
         .and_then(|p| Url::parse(&p).ok())
         .filter(|p| matches!(p.scheme(), "http" | "https"));
+    // A mistake here costs the notes, not the extension.
+    let notes = read_file(
+        base,
+        true,
+        ("changelog", raw.changelog),
+        ("changelog_sha256", raw.changelog_sha256),
+    )
+    .ok()
+    .flatten()
+    .map_or(Notes::None, Notes::Pinned);
     let package = Package {
         about,
         module,
         server,
+        notes,
     };
     Ok((package, page))
 }
@@ -443,7 +531,22 @@ mod tests {
             let p = e
                 .package
                 .unwrap_or_else(|why| panic!("{} cannot be used: {why}", e.id));
-            for file in [&p.module, &p.server].into_iter().flatten() {
+            let notes = match &p.notes {
+                Notes::Pinned(f) => Some(f.clone()),
+                _ => None,
+            };
+            let raw = listed["extensions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["manifest"]["id"] == e.id.as_str());
+            assert_eq!(
+                notes.is_some(),
+                raw.is_some_and(|r| !r["changelog"].is_null() || !r["changelog_sha256"].is_null()),
+                "{}: its changelog fields are not usable",
+                e.id
+            );
+            for file in [&p.module, &p.server, &notes].into_iter().flatten() {
                 assert_eq!(file.url.scheme(), "https", "{}", e.id);
                 // A file kept in this repository changes with it.
                 let Some(path) = file.url.as_str().strip_prefix(repo.as_str()) else {
@@ -681,6 +784,56 @@ mod tests {
             "data:,x",
         ] {
             assert!(file(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn notes_are_the_versions_after_the_installed_one() {
+        let log = "# Notes\n\n## Unreleased\nsoon\n## 1.2.0\n- two\n\n### Fixed\n- it\n\
+                   ## [1.3.0] - 2026-01-01\nthree \u{202e}x\n## v1.1.0\none\n## 1.0.0\nfirst\n";
+        let got = changes(log, "1.0.0", "1.3.0");
+        let got: Vec<_> = got
+            .iter()
+            .map(|c| (c.version.as_str(), c.text.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("1.3.0", "three x"),
+                ("1.2.0", "- two\n\n### Fixed\n- it"),
+                ("1.1.0", "one")
+            ]
+        );
+        assert_eq!(changes(log, "1.1.0", "1.2.0").len(), 1);
+        assert_eq!(changes(log, "1.3.0", "1.3.0"), []);
+        assert_eq!(changes("no headings", "1.0.0", "2.0.0"), []);
+    }
+
+    #[test]
+    fn a_changelog_needs_its_hash_and_never_hides_the_entry() {
+        let hash = sha256(b"log");
+        let p = package(json!({"changelog": "CHANGELOG.md", "changelog_sha256": hash}));
+        assert!(matches!(p.notes, Notes::Pinned(ref f) if f.is(b"log")));
+        assert_eq!(p.pin(), package(json!({})).pin());
+        for bad in [
+            json!({"changelog": "CHANGELOG.md"}),
+            json!({"changelog_sha256": "x"}),
+        ] {
+            assert_eq!(package(bad).notes, Notes::None);
+        }
+    }
+
+    #[test]
+    fn the_included_changelogs_name_their_version() {
+        for (p, _) in included() {
+            let Notes::Included(log) = p.notes else {
+                panic!("{} has no changelog", p.about.id);
+            };
+            let top = changes(log, "0.0.0", &p.about.version);
+            assert_eq!(
+                top.first().map(|c| c.version.as_str()),
+                Some(p.about.version.as_str())
+            );
         }
     }
 }

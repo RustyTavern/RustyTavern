@@ -211,6 +211,16 @@ pub struct ExtensionOffer {
     pub site: String,
     /// A web page about it.
     pub page: Option<String>,
+    /// What the versions after the installed one changed, newest first. Only
+    /// filled when looking at one that is installed.
+    pub changes: Vec<ExtensionChange>,
+}
+
+/// What one version of an extension changed, as plain text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ExtensionChange {
+    pub version: String,
+    pub text: String,
 }
 
 /// A catalog entry this server cannot install.
@@ -525,5 +535,5 @@ pub struct ExtDocsEvent {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; Extension, ExtensionProblem, ExtensionProblemKind, CallExtension, ExtensionSource, ExtensionUpdate, ExtensionOffer, UnusableExtension, ExtensionCatalog, ExtensionFrom, LookAtExtension, InstallExtensionOffer, CardFields, CardFile, SavedCard, SavedCharacter, AddCard, StExtension, StExtensions, StStored, StChatData, StRole, StPlace, StPrompt, StPiece, StConnection, StToolCallEvent, InstallExtension, EnableExtension, TrustExtension, ExtensionCode, ExtUsage, SetExtValue, ExtDocContent, ExtDocChange, SetExtDocs, ExtDoc, ExtDocPage, ExtSearch, ExtHit, ExtStateEvent, ExtDocRef, ExtDocsEvent]
+    crate::typescript::decls![cfg; Extension, ExtensionProblem, ExtensionProblemKind, CallExtension, ExtensionSource, ExtensionUpdate, ExtensionOffer, ExtensionChange, UnusableExtension, ExtensionCatalog, ExtensionFrom, LookAtExtension, InstallExtensionOffer, CardFields, CardFile, SavedCard, SavedCharacter, AddCard, StExtension, StExtensions, StStored, StChatData, StRole, StPlace, StPrompt, StPiece, StConnection, StToolCallEvent, InstallExtension, EnableExtension, TrustExtension, ExtensionCode, ExtUsage, SetExtValue, ExtDocContent, ExtDocChange, SetExtDocs, ExtDoc, ExtDocPage, ExtSearch, ExtHit, ExtStateEvent, ExtDocRef, ExtDocsEvent]
 }

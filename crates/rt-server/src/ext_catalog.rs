@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use rt_ext::catalog::{self as cat, Entry, Files, Package, Pinned};
+use rt_ext::catalog::{self as cat, Entry, Files, Notes, Package, Pinned};
 use rt_ext::manifest::{MAX_CODE_BYTES, MAX_SERVER_BYTES};
 use rt_store::extension_sources::{self as sources, Checked, Origin, Watched};
 use rt_store::extensions::{self as ext, FULL_ACCESS};
@@ -243,10 +243,12 @@ async fn find(state: &AppState, user_id: Option<i64>, from: &Wanted) -> ApiResul
                 Some(s) => Some(cat::file_url(&url, "server.file", &s.file)?),
             };
             let mut files = Files::default();
+            let notes = Notes::At(cat::file_url(&url, "changelog", cat::CHANGELOG)?);
             let mut package = Package {
                 about,
                 module: None,
                 server: None,
+                notes,
             };
             if let Some(at) = module {
                 let bytes = fetch_part(state, vouch, &at, MAX_CODE_BYTES).await?;
@@ -284,6 +286,62 @@ pub struct Offer {
     /// one that comes with RustyTavern.
     pub site: String,
     pub page: Option<String>,
+    /// What the versions after the installed one changed; only when looking
+    /// at one that is installed.
+    pub changes: Vec<ChangeNote>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChangeNote {
+    pub version: String,
+    pub text: String,
+}
+
+/// How long the dialog waits for notes; it works without them.
+const NOTES_WAIT: Duration = Duration::from_secs(10);
+
+/// The changelog, or `None` when there is none to show. Never an error:
+/// notes are no reason to stop an update.
+async fn changelog(state: &AppState, user_id: i64, notes: &Notes) -> Option<String> {
+    let (url, pinned, vouch) = match notes {
+        Notes::None => return None,
+        Notes::Included(text) => return Some((*text).to_string()),
+        Notes::Pinned(p) => (&p.url, Some(p), state.catalog.vouch(&p.url)),
+        Notes::At(url) => (url, None, Vouch::User(user_id)),
+    };
+    let get = fetch(state, vouch, url, cat::MAX_CHANGELOG_BYTES);
+    let bytes = tokio::time::timeout(NOTES_WAIT, get)
+        .await
+        .ok()?
+        .ok()?
+        .ok()?;
+    if pinned.is_some_and(|p| !p.is(&bytes)) {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// The notes between the installed version of `p` and this one.
+async fn changes(state: &AppState, user_id: i64, p: &Package) -> ApiResult<Vec<ChangeNote>> {
+    let id = p.about.id.clone();
+    let all = state.store.read(move |c| ext::all(c, user_id)).await?;
+    let Some(old) = all.into_iter().find(|e| e.id == id) else {
+        return Ok(Vec::new());
+    };
+    if old.version == p.about.version {
+        return Ok(Vec::new());
+    }
+    let Some(log) = changelog(state, user_id, &p.notes).await else {
+        return Ok(Vec::new());
+    };
+    let found = cat::changes(&log, &old.version, &p.about.version);
+    Ok(found
+        .into_iter()
+        .map(|c| ChangeNote {
+            version: c.version,
+            text: c.text,
+        })
+        .collect())
 }
 
 /// The sites that a package's files come from.
@@ -307,6 +365,7 @@ fn offer(p: &Package, page: Option<&Url>) -> Offer {
         pin: p.pin(),
         site: sites(p),
         page: page.map(Url::to_string),
+        changes: Vec::new(),
     }
 }
 
@@ -385,7 +444,9 @@ pub async fn look(
 ) -> ApiResult<Json<Offer>> {
     admin_only(&user.0)?;
     let found = find(&state, Some(user.0.id), &b.from).await?;
-    Ok(Json(offer(&found.package, found.page.as_ref())))
+    let mut view = offer(&found.package, found.page.as_ref());
+    view.changes = changes(&state, user.0.id, &found.package).await?;
+    Ok(Json(view))
 }
 
 #[derive(Debug, Deserialize)]

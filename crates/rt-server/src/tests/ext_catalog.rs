@@ -569,3 +569,80 @@ async fn an_included_extension_needs_no_site_and_waits_for_an_update() {
         "nothing of this asks the catalog"
     );
 }
+
+#[tokio::test]
+async fn an_update_shows_what_changed_since_the_installed_version() {
+    const LOG: &str = "## 1.2.0\n- two\n## 1.1.0\n- one\n## 1.0.0\n- first\n";
+    let site = Site::start().await;
+    let h = site.harness(AuthMode::Local).await;
+    let lists = |version: &str, hash: &str| {
+        let code = "export default 1;";
+        site.put("/notes.js", code);
+        let entry = json!({"manifest": manifest("notes", version, &[]),
+                           "module": "notes.js", "sha256": sha256(code.as_bytes()),
+                           "changelog": "CHANGELOG.md", "changelog_sha256": hash});
+        site.put("/index.json", json!({"format": 1, "extensions": [entry]}));
+    };
+    site.put("/CHANGELOG.md", LOG);
+    lists("1.0.0", &sha256(LOG.as_bytes()));
+    let from = json!({"catalog": "notes"});
+    let look = json!({"from": from.clone()});
+    let offer = offered(&h).await;
+    assert_eq!(
+        ok(&h, LOOK, look.clone()).await["changes"],
+        json!([]),
+        "not installed"
+    );
+    let body = install_body("op-log-0001", from, &offer["pin"], 0);
+    ok(&h, INSTALL, body).await;
+
+    lists("1.2.0", &sha256(LOG.as_bytes()));
+    offered(&h).await;
+    assert_eq!(
+        ok(&h, LOOK, look.clone()).await["changes"],
+        json!([{"version": "1.2.0", "text": "- two"}, {"version": "1.1.0", "text": "- one"}])
+    );
+    // Not the reviewed file, then none at all: no notes, and no error.
+    site.put("/CHANGELOG.md", "## 1.2.0\nother\n");
+    assert_eq!(ok(&h, LOOK, look.clone()).await["changes"], json!([]));
+    site.remove("/CHANGELOG.md");
+    assert_eq!(ok(&h, LOOK, look).await["changes"], json!([]));
+}
+
+#[tokio::test]
+async fn an_address_shows_the_notes_next_to_the_manifest() {
+    let site = Site::start().await;
+    let h = site.harness(AuthMode::Local).await;
+    let at = |version: &str| {
+        site.put("/mine/manifest.json", manifest("notes", version, &[]));
+        site.put("/mine/main.js", "export default 1;");
+    };
+    at("1.0.0");
+    let url = format!("{}/mine/", site.url);
+    let approve = json!({"op_id": "op-log-0000", "url": site.url});
+    ok(&h, "/api/endpoints/approve", approve).await;
+    let look = json!({"from": {"url": url.clone()}});
+    let offer = ok(&h, LOOK, look.clone()).await;
+    let body = install_body("op-log-0001", json!({"url": url.clone()}), &offer["pin"], 0);
+    let e = ok(&h, INSTALL, body).await;
+
+    at("1.1.0");
+    // Without the file, and with one that is too large, the update works.
+    let offer = ok(&h, LOOK, look.clone()).await;
+    assert_eq!(offer["changes"], json!([]));
+    site.put("/mine/CHANGELOG.md", "## 1.1.0\n".repeat(40_000));
+    assert_eq!(ok(&h, LOOK, look.clone()).await["changes"], json!([]));
+    site.put("/mine/CHANGELOG.md", "## 1.1.0\n<b>bold</b>\n");
+    let offer = ok(&h, LOOK, look).await;
+    assert_eq!(
+        offer["changes"],
+        json!([{"version": "1.1.0", "text": "<b>bold</b>"}])
+    );
+    let body = install_body(
+        "op-log-0002",
+        json!({"url": url}),
+        &offer["pin"],
+        e["rev"].as_i64().unwrap(),
+    );
+    assert_eq!(ok(&h, INSTALL, body).await["version"], "1.1.0");
+}

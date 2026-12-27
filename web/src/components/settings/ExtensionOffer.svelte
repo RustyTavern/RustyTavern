@@ -80,8 +80,10 @@
       await fetchOffer();
     });
 
+  // What a catalog list shows has no notes on what changed since the
+  // installed version, so an installed one is looked at again.
   // svelte-ignore state_referenced_locally
-  if (!known) void look();
+  if (!known || installed.some((x) => x.id === known.id)) void look();
 </script>
 
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="eo-title" {@attach modal(onclose)}>
@@ -118,6 +120,17 @@
       {#if !old}
         <p class="muted small">{t('extensions.offer.after')}</p>
       {:else}
+        {#if update}
+          <section aria-labelledby="eo-changes">
+            <h3 id="eo-changes">{t('extensions.offer.changes')}</h3>
+            {#each offer.changes as c (c.version)}
+              <h4>{t('extensions.version', { version: c.version })}</h4>
+              <p class="notes">{c.text}</p>
+            {:else}
+              <p class="muted small">{busy ? t('common.state.loading') : t('extensions.offer.noNotes')}</p>
+            {/each}
+          </section>
+        {/if}
         {#if adds.length}
           <div class="note" data-testid="offer-adds">
             <p>{t('extensions.offer.adds')}</p>
@@ -153,7 +166,10 @@
   h2 { margin: 0; font-size: var(--text-2xl); overflow-wrap: anywhere; }
   p { margin: 0; }
   ul { margin: 6px 0; padding-left: 20px; display: grid; gap: 4px; }
+  h3, h4 { margin: 0; font-size: var(--text-md); }
+  h4 { margin-top: 6px; font-size: var(--text-sm); }
   .about { overflow-wrap: anywhere; }
+  .notes { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm); }
   .small { font-size: var(--text-sm); }
   .note { padding: 8px 10px; border: 1px solid var(--accent); border-radius: var(--radius-md); background: var(--bg-2); }
   .row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
