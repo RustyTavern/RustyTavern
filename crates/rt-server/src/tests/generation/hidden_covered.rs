@@ -61,7 +61,7 @@ async fn showing_a_message_hidden_before_the_text_marks_it() {
     let show = json!({"op_id": "op-hc-show1", "base_rev": 2, "hidden": false});
     let shown = ok(&g, &path, show.clone()).await;
     assert_eq!(stale(&g, covers).await, (true, true));
-    assert_eq!(stale(&g, beside).await.1, false, "it does not cover it");
+    assert!(!stale(&g, beside).await.1, "it does not cover it");
     assert!(
         !prompt(&g).await.contains("is shut"),
         "it is still left out, which is why the mark matters"
