@@ -11,6 +11,7 @@
 pub mod chats;
 pub mod documents;
 pub mod export;
+pub mod kept;
 pub mod memory_books;
 pub mod quick_replies;
 pub mod regex_scripts;

@@ -28,6 +28,9 @@ pub struct ExportMessage {
     /// What the chat's trackers held after a swipe, by the names of the
     /// tracker and its fields. Swipes without any are left out.
     pub trackers: Vec<(usize, Map<String, Value>)>,
+    /// For each swipe, the fields of an imported `extra` that RustyTavern
+    /// does not use (see [`super::kept`]).
+    pub kept: Vec<Map<String, Value>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -128,7 +131,7 @@ pub fn iso_date(secs: i64) -> String {
 
 /// The text of a swipe. Image parts hold a blob hash, which means nothing
 /// outside RustyTavern, so they stay out of `mes`.
-fn text_of(parts: &[ExportPart]) -> String {
+pub(super) fn text_of(parts: &[ExportPart]) -> String {
     parts
         .iter()
         .filter(|p| p.kind == "text")
@@ -137,7 +140,7 @@ fn text_of(parts: &[ExportPart]) -> String {
         .join("\n\n")
 }
 
-fn reasoning_of(parts: &[ExportPart]) -> Option<String> {
+pub(super) fn reasoning_of(parts: &[ExportPart]) -> Option<String> {
     let r: Vec<&str> = parts
         .iter()
         .filter(|p| p.kind == "reasoning")
@@ -196,21 +199,20 @@ fn states_of(m: &ExportMessage, swipe: usize) -> Option<&Map<String, Value>> {
 
 /// The `extra` of one swipe.
 fn swipe_extra(m: &ExportMessage, swipe: usize) -> Map<String, Value> {
-    let mut extra = extra_of(m.swipes.get(swipe).map_or(&[], Vec::as_slice));
-    if let Some(states) = states_of(m, swipe) {
-        extra.insert(TRACKERS_KEY.into(), json!(states));
-    }
-    extra
-}
-
-fn extra_of(parts: &[ExportPart]) -> Map<String, Value> {
-    let mut extra = Map::new();
+    let parts = m.swipes.get(swipe).map_or(&[][..], Vec::as_slice);
+    let mut extra = m.kept.get(swipe).cloned().unwrap_or_default();
     if let Some(r) = reasoning_of(parts) {
         extra.insert("reasoning".into(), json!(r));
     }
+    // Of these two, only what the swipe has now counts.
     let tools = tools_of(parts);
-    if !tools.is_empty() {
-        extra.insert(TOOLS_KEY.into(), json!(tools));
+    let tools = (!tools.is_empty()).then(|| json!(tools));
+    let states = states_of(m, swipe).map(|s| json!(s));
+    for (key, now) in [(TOOLS_KEY, tools), (TRACKERS_KEY, states)] {
+        match now {
+            Some(v) => extra.insert(key.into(), v),
+            None => extra.shift_remove(key),
+        };
     }
     extra
 }
@@ -256,8 +258,9 @@ fn st_message(m: &ExportMessage, chat: &ExportChat) -> Value {
         "narrator" => {
             extra.insert("type".into(), json!("narrator"));
         }
+        // An import reads every other type as this kind.
         "system" => {
-            extra.insert("type".into(), json!("comment"));
+            extra.entry("type").or_insert_with(|| json!("comment"));
         }
         _ => {}
     }
@@ -369,6 +372,7 @@ mod tests {
                     swipes: vec![vec![part("text", "Hello."), part("image", "ab12")]],
                     active_swipe: 0,
                     trackers: vec![],
+                    kept: vec![],
                 },
                 ExportMessage {
                     author_kind: "character".into(),
@@ -381,6 +385,7 @@ mod tests {
                     ],
                     active_swipe: 1,
                     trackers: vec![],
+                    kept: vec![],
                 },
                 ExportMessage {
                     author_kind: "narrator".into(),
@@ -390,6 +395,7 @@ mod tests {
                     swipes: vec![vec![part("text", "Rain falls.")]],
                     active_swipe: 0,
                     trackers: vec![],
+                    kept: vec![],
                 },
             ],
         }
