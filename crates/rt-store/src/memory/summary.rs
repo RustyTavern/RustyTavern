@@ -166,23 +166,35 @@ fn emit(conn: &Connection, user_id: i64, s: &Summary) -> Result<()> {
     Ok(())
 }
 
-/// Writes a new revision with `n`'s content; `cleared` says whether it is
-/// a clear. Creates the row on the first save.
+/// Why a revision is written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Why {
+    /// Somebody stands by the text, so it is up to date.
+    Save,
+    Clear,
+    Restore,
+}
+
+/// Writes a new revision with `n`'s content. Clearing and restoring say
+/// nothing about whether the text still matches its messages, so they keep
+/// the out of date mark. Creates the row on the first save.
 fn write(
     conn: &Connection,
     user_id: i64,
     chat_id: i64,
     current: Option<Summary>,
     n: &NewSummary<'_>,
-    cleared: bool,
+    why: Why,
 ) -> Result<Summary> {
+    let cleared = why == Why::Clear;
     let now = now_secs();
     let h = hash(n.content);
     let id = match &current {
         Some(s) => {
             conn.execute(
                 "UPDATE memory_entries SET content = ?2, last_message_id = ?3, content_hash = ?4,
-                    source = ?5, connection_id = ?6, prompt = ?7, stale = 0, rev = rev + 1,
+                    source = ?5, connection_id = ?6, prompt = ?7, stale = stale AND NOT ?10,
+                    rev = rev + 1,
                     updated_at = ?8, deleted_at = ?9,
                     text_rev = CASE WHEN content = ?2 AND last_message_id = ?3 AND NOT stale
                         THEN text_rev ELSE (SELECT rev FROM chats WHERE id = chat_id) END
@@ -196,7 +208,8 @@ fn write(
                     n.connection_id,
                     n.prompt,
                     now,
-                    cleared.then_some(now)
+                    cleared.then_some(now),
+                    why == Why::Save
                 ],
             )?;
             s.id
@@ -271,7 +284,7 @@ pub fn save_summary(
         )));
     }
     check_covered_message(conn, user_id, chat_id, n.last_message_id)?;
-    write(conn, user_id, chat_id, current, n, false)
+    write(conn, user_id, chat_id, current, n, Why::Save)
 }
 
 /// Clears the summary: it stays stored and restorable, and leaves the
@@ -299,11 +312,11 @@ pub fn clear_summary(
         connection_id: s.connection_id,
         prompt: prompt.as_deref(),
     };
-    write(conn, user_id, chat_id, Some(s), &n, true)
+    write(conn, user_id, chat_id, Some(s), &n, Why::Clear)
 }
 
 /// Brings back stored revision `version` as a new revision (which also
-/// undoes a clear).
+/// undoes a clear). The out of date mark stays as it is.
 pub fn restore_summary(
     conn: &Connection,
     user_id: i64,
@@ -328,7 +341,7 @@ pub fn restore_summary(
         connection_id: old.connection_id,
         prompt: old.prompt.as_deref(),
     };
-    write(conn, user_id, chat_id, Some(s), &n, false)
+    write(conn, user_id, chat_id, Some(s), &n, Why::Restore)
 }
 
 /// `id` and every message above it, deleted ones included.
@@ -360,7 +373,7 @@ pub fn for_prompt(
 }
 
 /// Marks the chat's summary out of date when any of `ids` is in its
-/// covered range. Called by the message operations that change what a
+/// covered range, also a cleared one, since it can come back. Called by the message operations that change what a
 /// covered message says or whether it is there. The revision stays: the
 /// text did not change, and a client saving it should not get a conflict
 /// for a flag the server set. With `told_until`, a text written by that
@@ -375,7 +388,7 @@ pub(super) fn mark_stale(
     let Some(s) = load(conn, chat_id)? else {
         return Ok(());
     };
-    if s.stale || s.cleared {
+    if s.stale {
         return Ok(());
     }
     if let Some(told_until) = told_until {

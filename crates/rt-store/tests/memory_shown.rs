@@ -202,6 +202,37 @@ async fn a_summary_that_was_cleared_and_restored_still_tells_of_it() {
 }
 
 #[tokio::test]
+async fn clearing_and_restoring_a_summary_keeps_its_mark() {
+    with(|w| {
+        let (c, u, chat) = (w.c, w.user, w.chat);
+        // Shown while the summary is cleared.
+        w.hide(1, true);
+        w.summarize(0, "Sum.", 2);
+        memory::clear_summary(c, u, chat, 1)?;
+        w.hide(1, false);
+        assert!(memory::restore_summary(c, u, chat, 1, 2)?.stale);
+        // Marked before it is cleared.
+        assert!(memory::clear_summary(c, u, chat, 3)?.stale);
+        assert!(memory::restore_summary(c, u, chat, 1, 4)?.stale);
+        // Saving it says that it is right.
+        w.summarize(5, "Sum.", 2);
+        assert!(!w.summary_stale());
+        // The same for an edit while it is cleared (#850).
+        memory::clear_summary(c, u, chat, 6)?;
+        let e = Edit {
+            text: Some("changed".into()),
+            ..Edit::default()
+        };
+        conv::edit(c, u, w.ids[0], 1, &e)?;
+        assert!(memory::restore_summary(c, u, chat, 1, 7)?.stale);
+        // And when it was never cleared.
+        assert!(memory::restore_summary(c, u, chat, 1, 8)?.stale);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn it_is_marked_when_nobody_noted_what_came_first() {
     with(|w| {
         // As after an import, or hidden before the revisions were kept.
