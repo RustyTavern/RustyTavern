@@ -16,7 +16,7 @@ use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use futures_util::{Stream, StreamExt};
 use rt_store::sync::{self, Event, Since};
 use serde::Deserialize;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use crate::AppState;
 use crate::auth::{CurrentDevice, CurrentUser};
@@ -34,12 +34,16 @@ pub fn routes() -> axum::Router<AppState> {
 #[derive(Clone)]
 pub struct EventHub {
     wake: broadcast::Sender<i64>,
+    closing: watch::Sender<bool>,
 }
 
 impl Default for EventHub {
     fn default() -> Self {
         let (wake, _) = broadcast::channel(256);
-        EventHub { wake }
+        EventHub {
+            wake,
+            closing: watch::Sender::new(false),
+        }
     }
 }
 
@@ -51,6 +55,21 @@ impl EventHub {
 
     pub(crate) fn subscribe(&self) -> broadcast::Receiver<i64> {
         self.wake.subscribe()
+    }
+
+    /// Ends every event stream, also ones opened later. The server calls it
+    /// when it stops: a stream never ends by itself, and the stop waits for
+    /// open responses (#607).
+    pub(crate) fn close(&self) {
+        self.closing.send_replace(true);
+    }
+
+    fn closed(&self) -> impl Future<Output = ()> + Send + use<> {
+        let mut closing = self.closing.subscribe();
+        async move {
+            // An error means the hub is gone, and the server with it.
+            let _ = closing.wait_for(|c| *c).await;
+        }
     }
 }
 
@@ -112,6 +131,7 @@ pub async fn stream(
     // Only a client that finished loading opens its event stream.
     state.safe.client_ready();
     let wake = state.events.subscribe();
+    let closed = state.events.closed();
     let init = StreamState {
         user_id: user.id,
         device_id,
@@ -195,6 +215,8 @@ pub async fn stream(
             }
         }
     }));
+    // Cutting it off loses nothing: the client reconnects with Last-Event-ID.
+    let stream = stream.take_until(closed);
     (
         // nginx holds a proxied response back until its buffer fills unless
         // told otherwise, which would delay every event.

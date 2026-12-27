@@ -1227,6 +1227,7 @@ mod regex_scripts;
 mod safemode;
 mod search;
 mod sources;
+mod stop;
 mod tags;
 mod themes;
 mod tls;

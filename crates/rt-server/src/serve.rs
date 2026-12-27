@@ -6,6 +6,7 @@
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::Context;
 use futures_util::FutureExt;
@@ -73,6 +74,11 @@ fn window_addr(addr: SocketAddr) -> SocketAddr {
         addr
     }
 }
+
+/// How long a stop waits for requests still being answered, such as a large
+/// download or a client that stopped reading. Event streams end at once and
+/// do not use it up.
+const STOP_WAIT: Duration = Duration::from_secs(5);
 
 /// A bound, ready server. Split from serving so the desktop window can learn
 /// the address before it opens, and stop the server when it closes.
@@ -210,7 +216,19 @@ impl Server {
         crate::search::spawn_indexer(self.state.clone());
         crate::safemode::spawn_quiet_start(self.state.safe.clone());
         let safe = self.state.safe.clone();
-        let shutdown = shutdown.shared();
+        let events = self.state.events.clone();
+        let shutdown = async move {
+            shutdown.await;
+            events.close();
+        }
+        .shared();
+        let waited = {
+            let shutdown = shutdown.clone();
+            async move {
+                shutdown.await;
+                tokio::time::sleep(STOP_WAIT).await;
+            }
+        };
         let for_window = {
             let mut state = self.state.clone();
             state.transport.window = true;
@@ -241,7 +259,15 @@ impl Server {
                 }
             }
         };
-        tokio::try_join!(public, for_window).context("server stopped with an error")?;
+        tokio::select! {
+            served = async { tokio::try_join!(public, for_window) } => {
+                served.context("server stopped with an error")?;
+            }
+            // Their tasks end with the runtime, which every host drops next.
+            () = waited => tracing::warn!(
+                "stopped without waiting longer for requests that were still open"
+            ),
+        }
         safe.ran_cleanly();
         Ok(())
     }

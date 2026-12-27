@@ -17,7 +17,7 @@ use tokio::task::JoinHandle;
 
 /// How long open requests get to finish after a stop. Everything they were
 /// told is saved is on disk already, so cutting them off loses nothing.
-/// Pages keep an event stream open, so with one open this is always used up.
+/// Event streams end by themselves, so an open page does not use this up.
 const STOP_GRACE: Duration = Duration::from_secs(2);
 
 /// What the server is doing. The numbers are part of the Java interface.
