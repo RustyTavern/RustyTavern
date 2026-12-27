@@ -72,6 +72,8 @@ export const extensions = {
     from: 'From {site}',
     included: 'Comes with RustyTavern',
     page: 'About this extension',
+    changes: 'What changed',
+    noNotes: 'No notes for this update.',
     kept: 'What it stored is kept.',
     otherSource: 'The installed one came from somewhere else. The new one takes over what it stored.',
     adds: 'New in this version. It stays off for everyone until they agree to it:',

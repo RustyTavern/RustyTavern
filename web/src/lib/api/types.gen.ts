@@ -636,7 +636,14 @@ site: string,
 /**
  * A web page about it.
  */
-page: string | null, };
+page: string | null, 
+/**
+ * What the versions after the installed one changed, newest first. Only
+ * filled when looking at one that is installed.
+ */
+changes: Array<ExtensionChange>, };
+
+export type ExtensionChange = { version: string, text: string, };
 
 export type UnusableExtension = { id: string, name: string, reason: string, };
 

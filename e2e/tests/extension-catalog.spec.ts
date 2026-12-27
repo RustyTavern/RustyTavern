@@ -24,7 +24,9 @@ const sha256 = (data: string | Buffer) => createHash('sha256').update(data).dige
 function list(...all: TestExtension[]) {
   const extensions = all.map((e) => {
     files.set(`/${e.manifest.id}.js`, e.code);
-    const entry = { manifest: e.manifest, module: `${e.manifest.id}.js`, sha256: sha256(e.code) };
+    const log = files.get('/CHANGELOG.md');
+    const notes = log === undefined ? {} : { changelog: 'CHANGELOG.md', changelog_sha256: sha256(log) };
+    const entry = { manifest: e.manifest, module: `${e.manifest.id}.js`, sha256: sha256(e.code), ...notes };
     if (!e.server) return entry;
     const wasm = Buffer.from(e.server, 'base64');
     files.set(`/${e.manifest.id}.wasm`, wasm);
@@ -98,6 +100,7 @@ test('browse, install, and an update that needs more', { tag: '@phone' }, async 
   await page.getByRole('button', { name: 'Check for updates' }).click();
   await expect(page.getByText('No updates found')).toBeVisible();
 
+  files.set('/CHANGELOG.md', '## 1.1.0\n- Edits <b>messages</b>.\n\n## 1.0.0\n- First version.\n');
   list(notes('1.1.0', ['ui:panel', 'chat:write']));
   await page.getByRole('button', { name: 'Check for updates' }).click();
   await expect(card(page, 'Notes')).toContainText('Version 1.1.0 is available. It asks for more access.');
@@ -109,6 +112,10 @@ test('browse, install, and an update that needs more', { tag: '@phone' }, async 
   const offer = page.getByRole('dialog', { name: 'Update Notes to 1.1.0?' });
   await expect(offer.getByTestId('offer-adds')).toContainText('Add messages to the chat you have open and change them');
   await expect(offer).toContainText('Changes chats: yes');
+  await expect(offer.getByRole('heading', { name: 'What changed' })).toBeVisible();
+  // Plain text, and only what is newer than the installed version.
+  await expect(offer).toContainText('- Edits <b>messages</b>.');
+  await expect(offer).not.toContainText('First version.');
   await offer.getByRole('button', { name: 'Update' }).click();
   const consent = page.getByRole('dialog', { name: 'Turn on Notes?' });
   await consent.getByRole('button', { name: 'Cancel' }).click();
@@ -151,6 +158,7 @@ test('install from an address, after allowing it', { tag: '@phone' }, async ({ p
   await address.fill(`${origin}/mine/`);
   await address.press('Enter');
   await expect(dialog).toContainText('Can cost money: yes');
+  await expect(dialog).not.toContainText('What changed');
   // It changes while the admin reads.
   files.set('/mine/main.js', `${e.code}\n`);
   await dialog.getByRole('button', { name: 'Install' }).click();
@@ -158,6 +166,15 @@ test('install from an address, after allowing it', { tag: '@phone' }, async ({ p
   await dialog.getByRole('button', { name: 'Install' }).click();
   await page.getByRole('dialog', { name: 'Turn on Notes?' }).getByRole('button', { name: 'Cancel' }).click();
   await expect(card(page, 'Notes')).toContainText(`From ${origin}/mine/manifest.json`);
+
+  // An update without a changelog says so and still installs.
+  files.set('/mine/manifest.json', JSON.stringify(notes('1.1.0', ['generate']).manifest));
+  await page.getByRole('button', { name: 'Check for updates' }).click();
+  await card(page, 'Notes').getByRole('button', { name: 'Look at the update of Notes' }).click();
+  const update = page.getByRole('dialog', { name: 'Update Notes to 1.1.0?' });
+  await expect(update).toContainText('No notes for this update.');
+  await update.getByRole('button', { name: 'Update' }).click();
+  await expect(card(page, 'Notes')).toContainText('1.1.0');
 });
 
 test('one with a server part, from the catalog and from an address', { tag: '@phone' }, async ({ page }) => {

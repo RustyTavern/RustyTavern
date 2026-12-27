@@ -14,6 +14,8 @@ Installing a newer version over an old one keeps what it stored.
 
 **Updates only notify.** Once a week, and when you press "Check for updates", the server asks where each downloaded extension came from whether there is a newer version. Settings then says how many are waiting, and nothing changes until an admin presses "Update". A version that asks for more access is off for each user until they agree to it. Extensions installed from files are never checked, and without downloaded extensions the server contacts nobody.
 
+**What changed.** The dialog of an update shows the notes of the versions after yours, when the extension has them ([how](#saying-what-changed)).
+
 **Comes with RustyTavern.** Settings, Extensions also lists the extensions that are part of the program. Installing one downloads nothing. A new RustyTavern version can bring a newer one, and an admin updates it the same way.
 
 **Turn on (each user).** An installed extension runs for nobody until they turn it on. The switch shows what it asks for, and nothing runs before you agree. An update that needs more stays off for you until you agree again.
@@ -76,6 +78,22 @@ export default async function activate(rt) {
 Permissions: `ui:panel`, `ui:message-action`, `ui:message-renderer`, `ui:slash-command`, `storage`, `chat:read`, `chat:write`, `generate`, `characters:create`, and the ones for the server part below. `rt.ui.toast` needs none.
 
 The types in `sdk/ui/index.d.ts` describe every call. For completion in an editor, add `/** @type {import('<path>/sdk/ui').Activate} */` above the function.
+
+### Saying what changed
+
+A `CHANGELOG.md` next to `manifest.json` is shown before an update, as plain text. Give each version a `## ` heading, such as `## 1.1.0`, and add one whenever you raise the version:
+
+```markdown
+## 1.1.0
+
+- Counts words per character.
+
+## 1.0.0
+
+- First version.
+```
+
+It can be at most 256 KB. One in the catalog is named in the entry (below), one at an address is read from next to the manifest, and one that comes with RustyTavern is built in. Without it the dialog says there are no notes.
 
 ### Rules worth knowing
 
@@ -189,6 +207,7 @@ The catalog is [`catalog/extensions.json`](../catalog/extensions.json) in this r
 | `module` | An `https` address of the module that never changes, so a tag or commit and not a branch. It has to answer with the file itself, not a redirect. |
 | `sha256` | From `sha256sum main.js`. |
 | `server`, `server_sha256` | The same two for the WASM file, when the manifest names a [server part](#the-server-part). Leave out `module` and `sha256` if there is only a server part. |
+| `changelog`, `changelog_sha256` | Optional: the same two for [`CHANGELOG.md`](#saying-what-changed). Without a matching hash it is not shown. |
 | `page` | Optional: where people can read about it. |
 
 A reviewer reads the module, and the source of a server part, and checks that it does what its description says and asks for no more than it needs. `cargo test -p rt-ext catalog` checks the file. Whether an extension contacts servers, costs money or changes chats is worked out from its permissions, so it is not a field.
