@@ -88,3 +88,51 @@ describe('a save whose answer comes first', () => {
     expect(settings.entries[KEY]).toEqual({ value: 0.4, rev: 1 });
   });
 });
+
+describe('a page load whose answer comes after changes made elsewhere', () => {
+  let loaded: (entries: Record<string, Entry>) => void;
+  beforeEach(() => {
+    vi.spyOn(http, 'get').mockImplementation((() => new Promise((done) => (loaded = (entries) => done({ scope: SCOPE, entries })))) as never);
+  });
+
+  it('shows the change, and the rest of the answer', async () => {
+    const load = settings.load();
+    hear(2, 2);
+    loaded({ [KEY]: { value: 1, rev: 1 }, 'sampler.top_p': { value: 0.9, rev: 1 } });
+    await load;
+    expect(settings.entries).toEqual({ [KEY]: { value: 2, rev: 2 }, 'sampler.top_p': { value: 0.9, rev: 1 } });
+  });
+
+  it('leaves out a value cleared meanwhile', async () => {
+    const load = settings.load();
+    hear(null, 0);
+    loaded({ [KEY]: { value: 1, rev: 1 } });
+    await load;
+    expect(settings.has(KEY)).toBe(false);
+  });
+
+  it('shows a value set again after a clearing, though its revision is lower', async () => {
+    const load = settings.load();
+    hear(null, 0);
+    hear(0.3, 1);
+    loaded({ [KEY]: { value: 1, rev: 4 } });
+    await load;
+    expect(settings.entries[KEY]).toEqual({ value: 0.3, rev: 1 });
+  });
+
+  it('keeps an answer that is newer than what was heard', async () => {
+    const load = settings.load();
+    hear(2, 2);
+    loaded({ [KEY]: { value: 3, rev: 3 } });
+    await load;
+    expect(settings.entries[KEY]).toEqual({ value: 3, rev: 3 });
+  });
+
+  it('leaves out a change to the scope it showed before', async () => {
+    const load = settings.load('preset:4');
+    hear(2, 2);
+    loaded({ [KEY]: { value: 7, rev: 1 } });
+    await load;
+    expect(settings.entries[KEY]).toEqual({ value: 7, rev: 1 });
+  });
+});

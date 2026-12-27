@@ -13,6 +13,7 @@
 //! - `{{getvar::x}}`, `{{setvar::x::v}}`, `{{addvar::x::n}}`,
 //!   `{{incvar::x}}`, `{{decvar::x}}`, and the `globalvar` versions
 //! - `{{newline}}`, `{{noop}}`, `{{// comment}}`
+//! - `{{trim}}`: removes itself and the line breaks around it
 //!
 //! Macros nest: inner ones are filled in first. Unknown macros are left as
 //! written, so text that merely looks like a macro survives.
@@ -155,6 +156,12 @@ fn expand_braces(text: &str, ctx: &mut Ctx<'_>, depth: usize) -> String {
         } else {
             inner_raw.to_string()
         };
+        // Not in `eval`: it reaches past itself into the text on both sides.
+        if inner.trim().eq_ignore_ascii_case("trim") {
+            out.truncate(out.trim_end_matches(['\r', '\n']).len());
+            rest = rest.trim_start_matches(['\r', '\n']);
+            continue;
+        }
         match eval(&inner, ctx) {
             Some(value) => out.push_str(&value),
             None => {
@@ -433,6 +440,19 @@ mod tests {
         for _ in 0..5 {
             assert_eq!(expand("{{pick::red::green::blue}}", &mut ctx), a);
         }
+    }
+
+    #[test]
+    fn trim_removes_surrounding_line_breaks() {
+        assert_eq!(apply("a\n\n{{trim}}\r\n\nb", "A", "B"), "ab");
+        assert_eq!(apply("a \n{{ TRIM }}\n b", "A", "B"), "a  b");
+        assert_eq!(apply("{{trim}}\n", "A", "B"), "");
+        assert_eq!(apply("a{{newline}}{{trim}}{{trim}}\nb", "A", "B"), "ab");
+        assert_eq!(
+            apply("{{setvar::m::calm}}{{trim}} {{getvar::m}}", "A", "B"),
+            " calm"
+        );
+        assert_eq!(apply("{{trim::x}}", "A", "B"), "{{trim::x}}");
     }
 
     #[test]
