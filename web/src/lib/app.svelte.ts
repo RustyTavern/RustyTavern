@@ -46,6 +46,7 @@ import { BannerTimer } from './sync/banner';
 import type { OutsideMode } from './ui/modal.svelte';
 import { outsideMode } from './ui/modal.svelte';
 import { deviceLabel, pairCodeFromHash } from './devices/pairing';
+import { SettingRequests } from './settings/heard';
 import { isPageId, pageTab, type PageId } from './settings/pages';
 export interface SafeMode {
   active: boolean;
@@ -441,10 +442,14 @@ class App {
     }
   }
 
+  private readonly settingRequests = new SettingRequests();
+
   async loadSettings(): Promise<void> {
     try {
-      const v = await http.get<ScopeView>('/api/settings' + qs({ scope: 'user' }));
-      this.userSettings = v.entries;
+      await this.settingRequests.during(async (asked) => {
+        const v = await http.get<ScopeView>('/api/settings' + qs({ scope: 'user' }));
+        this.userSettings = asked.loaded('user', v.entries);
+      });
       this.settingsLoaded = true;
     } catch {
       // Defaults apply until the next reload.
@@ -466,10 +471,10 @@ class App {
   async setUserSetting(key: string, value: unknown, base_rev = this.userSettings[key]?.rev ?? 0, quiet = false): Promise<boolean> {
     const body: SetSettings = { op_id: newOpId(), changes: [{ scope: 'user', key, value, base_rev }] };
     try {
-      const r = await outbox.send<SetResult>('settings', { path: '/api/settings', body: { ...body }, label: 'Save setting' });
-      const rev = r.revs[0] ?? 0;
-      if (value === null) delete this.userSettings[key];
-      else this.userSettings[key] = { value, rev };
+      await this.settingRequests.during(async (asked) => {
+        const r = await outbox.send<SetResult>('settings', { path: '/api/settings', body: { ...body }, label: 'Save setting' });
+        asked.saved('user', this.userSettings, key, value, r.revs[0] ?? 0);
+      });
       return true;
     } catch (e) {
       if (e instanceof ApiError && e.code === 'conflict') {
@@ -513,11 +518,12 @@ class App {
       }
       case 'setting': {
         const p = e.payload as SettingEvent;
+        this.settingRequests.hear(p);
         if (p.scope === 'user') {
           if (p.value === null) delete this.userSettings[p.key];
           else this.userSettings[p.key] = { value: p.value, rev: p.rev };
         } else if (p.scope.startsWith('chat:')) {
-          knownChat(Number(p.scope.slice(5)))?.applySetting(p.key, p.value, p.rev);
+          knownChat(Number(p.scope.slice(5)))?.applySetting(p);
         }
         // A character's own persona counts in every chat it is in.
         if (p.key === 'persona' && p.scope.startsWith('character:')) {
