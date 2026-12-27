@@ -112,20 +112,26 @@ function exited(proc: ChildProcess): Promise<void> {
   });
 }
 
-/** Starts a headless server and waits until it answers. */
+/** The port in the line a server logs once it has it. */
+const LISTENING = /RustyTavern listening .*?addr=\S+:(\d+)\s/;
+
+/**
+ * Starts a headless server and waits until it answers. Without `port` the
+ * server picks a free one itself and says which in its log: a port picked
+ * here could be taken by another program before the server has it (#968).
+ */
 export async function startServer(options: StartOptions): Promise<Server> {
-  const port = options.port ?? (await freePort());
   const host = options.host ?? '127.0.0.1';
-  const args = ['--headless', '--data-dir', options.dataDir, '--host', host, '--port', String(port), ...(options.args ?? [])];
+  const args = ['--headless', '--data-dir', options.dataDir, '--host', host, '--port', String(options.port ?? 0), ...(options.args ?? [])];
   const proc = spawn(binary(), args, {
-    env: { ...process.env, RUST_LOG: process.env.RUST_LOG ?? 'info', NO_COLOR: '1', ...options.env },
+    env: { ...process.env, RUST_LOG: `${process.env.RUST_LOG ?? 'info'},rt_server::serve=info`, NO_COLOR: '1', ...options.env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
   proc.stdout!.on('data', (d) => (log += d));
   proc.stderr!.on('data', (d) => (log += d));
 
-  const url = `${options.tls ? 'https' : 'http'}://127.0.0.1:${port}`;
+  const at = (port: number) => `${options.tls ? 'https' : 'http'}://127.0.0.1:${port}`;
   const stop = async (signal: NodeJS.Signals = 'SIGTERM') => {
     proc.kill(signal);
     await exited(proc);
@@ -133,14 +139,17 @@ export async function startServer(options: StartOptions): Promise<Server> {
   const deadline = Date.now() + 30_000;
   for (;;) {
     if (proc.exitCode !== null) throw new Error(`The server exited with code ${proc.exitCode} before it answered:\n${log}`);
-    if (await healthy(url)) break;
+    // From this server's own log, so another one on the port is never taken for it.
+    const port = Number(LISTENING.exec(log)?.[1]);
+    if (port && (await healthy(at(port)))) {
+      return { url: at(port), port, dataDir: options.dataDir, pid: proc.pid!, logs: () => log, stop };
+    }
     if (Date.now() > deadline) {
       await stop();
-      throw new Error(`The server did not answer at ${url} within 30 seconds:\n${log}`);
+      throw new Error(`The server did not answer within 30 seconds:\n${log}`);
     }
     await new Promise((r) => setTimeout(r, 50));
   }
-  return { url, port, dataDir: options.dataDir, pid: proc.pid!, logs: () => log, stop };
 }
 
 /** Polls `check` until it returns something truthy. */
