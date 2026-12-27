@@ -247,6 +247,8 @@ impl BackendError {
     pub(crate) fn from_reqwest(url: &Url, e: reqwest::Error) -> Self {
         let reason = if e.is_timeout() {
             "it did not answer in time".to_string()
+        } else if e.is_connect() && chain_mentions_certificate(&e) {
+            CERT_REASON.to_string()
         } else if e.is_connect() {
             "connection refused or the host is down".to_string()
         } else {
@@ -257,6 +259,21 @@ impl BackendError {
             reason,
         }
     }
+}
+
+const CERT_REASON: &str = "certificate not trusted; use a certificate from a known authority, or http:// on a trusted network";
+
+/// Whether any error in the chain says the TLS certificate was refused. The
+/// TLS library's error is only reachable as text, so match on that.
+fn chain_mentions_certificate(e: &(dyn std::error::Error + 'static)) -> bool {
+    let mut cur: Option<&(dyn std::error::Error + 'static)> = Some(e);
+    while let Some(err) = cur {
+        if err.to_string().to_ascii_lowercase().contains("certificate") {
+            return true;
+        }
+        cur = err.source();
+    }
+    false
 }
 
 /// Whether an error answer means the API key is missing or wrong. Most
@@ -637,6 +654,32 @@ pub async fn count_tokens(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("{msg}")]
+    struct Layer {
+        msg: &'static str,
+        #[source]
+        inner: Option<Box<Layer>>,
+    }
+
+    #[test]
+    fn certificate_refusal_is_found_in_the_error_chain() {
+        let tls = Layer {
+            msg: "error trying to connect",
+            inner: Some(Box::new(Layer {
+                msg: "invalid peer certificate: UnknownIssuer",
+                inner: None,
+            })),
+        };
+        assert!(chain_mentions_certificate(&tls));
+        let refused = Layer {
+            msg: "tcp connect error: Connection refused",
+            inner: None,
+        };
+        assert!(!chain_mentions_certificate(&refused));
+        assert!(CERT_REASON.starts_with("certificate not trusted"));
+    }
 
     fn img(hash: &str) -> Image {
         Image {
