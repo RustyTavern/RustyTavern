@@ -91,7 +91,7 @@ What a theme is and how to import one is in [themes.md](themes.md).
   - The Prompt order on the Prompt page is not used while such a preset is active. The cards of other group members go after the description, or before the chat history when the description has no place.
   - A reply fails with a message when the entries leave no room for the newest message.
   - Macros run in the order of the list, then in the entries set to a depth. A variable set in an entry at a depth is not there yet for the listed ones.
-  - Not used: `wi_format`, `new_chat_prompt` and the other utility prompts, and macros RustyTavern does not know (such as `{{trim}}`), which stay in the text.
+  - Not used: `wi_format`, `new_chat_prompt` and the other utility prompts, and macros RustyTavern does not know, which stay in the text. `{{trim}}` is filled in: it removes itself and the line breaks around it.
 - The numbers of an active preset are used too, as the preset's own settings: they win over your defaults and the connection, and the character, group, chat and tab win over them. A preset of your own that is exported has its prompt order and switches in its `rustytavern_preset` field. A value set for the preset in Reply settings wins over the file's, and the export keeps the file's.
   - Chat completion: `temperature`, `top_p`, `top_k`, `min_p`, `top_a`, `repetition_penalty`, `presence_penalty`, `frequency_penalty`, `seed`, `openai_max_context` and `openai_max_tokens`.
   - Text completion: the sampler values, `genamt` and `max_length`.
