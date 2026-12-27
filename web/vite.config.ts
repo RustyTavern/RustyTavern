@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { defineConfig } from 'vitest/config';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
-import { connectPage } from './src/connect/build';
-import { stHost } from './src/st-host/build';
+import { connectPage } from './src/connect/build.ts';
+import { stHost } from './src/st-host/build.ts';
 import { svelteTesting } from '@testing-library/svelte/vite';
 
 // The dev server proxies the API to a running `rustytavern` (default port).
