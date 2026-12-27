@@ -6,8 +6,9 @@
 use axum::extract::{Path, Query, State};
 use axum::response::Response;
 use rt_interop::st::export::{self, ExportChat, ExportMessage, ExportPart};
+use rt_interop::st::kept;
 use rt_store::rusqlite::OptionalExtension;
-use rt_store::{conversation, personas, trackers};
+use rt_store::{conversation, message_versions, personas, trackers};
 use serde::Deserialize;
 
 use crate::auth::CurrentUser;
@@ -53,9 +54,10 @@ pub(crate) fn gather(
             .unwrap_or_else(|| view.title.clone())
     };
     let tracked = trackers::export(c, uid, id)?;
+    let mut source = c.prepare("SELECT import_raw FROM messages WHERE id = ?1")?;
     let mut messages = Vec::with_capacity(view.messages.len());
     for m in &view.messages {
-        let mut swipes = Vec::with_capacity(m.swipe_count.max(1) as usize);
+        let mut swipes: Vec<Vec<ExportPart>> = Vec::with_capacity(m.swipe_count.max(1) as usize);
         for i in 0..m.swipe_count.max(1) {
             let parts = if i == m.active_swipe {
                 m.parts.clone()
@@ -72,13 +74,32 @@ pub(crate) fn gather(
                     .collect(),
             );
         }
+        let raw: Option<String> = source.query_row([m.id], |r| r.get(0))?;
+        let mut earlier = Vec::new();
+        // Most messages were not imported and have nothing to match.
+        if raw.is_some() || m.extra.is_some() {
+            for i in 0..swipes.len() as i64 {
+                let v = message_versions::for_swipe(c, uid, m.id, Some(i))?.versions;
+                let texts = v.into_iter().filter(|v| v.kind == "text");
+                earlier.push(texts.map(|v| v.content).collect());
+            }
+        }
+        let active_swipe = m.active_swipe.max(0) as usize;
+        let kept = kept::fields(&kept::Stored {
+            raw: raw.as_deref(),
+            extra: m.extra.as_ref(),
+            swipes: &swipes,
+            earlier: &earlier,
+            active: active_swipe,
+        });
         messages.push(ExportMessage {
             author_kind: m.author_kind.clone(),
             name: m.author_name.clone(),
             created_at: m.created_at,
             hidden: m.hidden,
             swipes,
-            active_swipe: m.active_swipe.max(0) as usize,
+            active_swipe,
+            kept,
             trackers: tracked
                 .states
                 .iter()

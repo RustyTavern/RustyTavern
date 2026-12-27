@@ -165,10 +165,47 @@ fn parts(extra: Option<&Value>, text: String) -> Vec<Part> {
     out
 }
 
+/// A swipe as a line of the file has it.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Source<'a> {
+    pub text: String,
+    pub extra: Option<&'a Value>,
+}
+
+/// The swipes of a line, and which one is on screen. A message without a
+/// swipe list has one.
+pub(super) fn sources(v: &Value) -> (Vec<Source<'_>>, usize) {
+    // `mes` is what SillyTavern shows; it wins if a manual edit left the
+    // swipe list behind.
+    let shown = Source {
+        text: str_at(v, "mes").unwrap_or_default().to_string(),
+        extra: v.get("extra").filter(|e| e.is_object()),
+    };
+    let swipes = v.get("swipes").and_then(Value::as_array);
+    let Some(swipes) = swipes.filter(|s| !s.is_empty()) else {
+        return (vec![shown], 0);
+    };
+    let info = v.get("swipe_info").and_then(Value::as_array);
+    let mut out: Vec<Source<'_>> = swipes
+        .iter()
+        .enumerate()
+        .map(|(i, text)| Source {
+            text: text.as_str().unwrap_or_default().to_string(),
+            extra: info.and_then(|s| s.get(i)).and_then(|s| s.get("extra")),
+        })
+        .collect();
+    let active = v
+        .get("swipe_id")
+        .and_then(Value::as_u64)
+        .map_or(0, |n| n as usize)
+        .min(out.len() - 1);
+    out[active] = shown;
+    (out, active)
+}
+
 fn parse_message(raw: &str, v: &Value) -> ParsedMessage {
     let flag = |k: &str| v.get(k).and_then(Value::as_bool).unwrap_or(false);
     let extra = v.get("extra").filter(|e| e.is_object());
-    let mes = str_at(v, "mes").unwrap_or_default().to_string();
     let kind = if flag("is_user") {
         AuthorKind::User
     } else {
@@ -179,54 +216,15 @@ fn parse_message(raw: &str, v: &Value) -> ParsedMessage {
         }
     };
 
-    let swipe_texts: Vec<String> = v
-        .get("swipes")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .map(|s| s.as_str().unwrap_or_default().to_string())
-                .collect()
-        })
-        .unwrap_or_default();
-    let swipe_info = v.get("swipe_info").and_then(Value::as_array);
-    let (swipes, active_swipe) = if swipe_texts.is_empty() {
-        (vec![parts(extra, mes)], 0)
-    } else {
-        let active = v
-            .get("swipe_id")
-            .and_then(Value::as_u64)
-            .map_or(0, |n| n as usize)
-            .min(swipe_texts.len() - 1);
-        let swipes = swipe_texts
-            .into_iter()
-            .enumerate()
-            .map(|(i, text)| {
-                if i == active {
-                    // `mes` is what SillyTavern shows; it wins if a manual
-                    // edit left the swipe list behind.
-                    parts(extra, mes.clone())
-                } else {
-                    let info = swipe_info
-                        .and_then(|s| s.get(i))
-                        .and_then(|s| s.get("extra"));
-                    parts(info, text)
-                }
-            })
-            .collect();
-        (swipes, active)
-    };
-
-    let trackers = (0..swipes.len())
-        .filter_map(|i| {
-            let extra = if i == active_swipe {
-                extra
-            } else {
-                swipe_info
-                    .and_then(|s| s.get(i))
-                    .and_then(|s| s.get("extra"))
-            };
-            Some((i, states(extra)?))
-        })
+    let (sources, active_swipe) = sources(v);
+    let trackers = sources
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| Some((i, states(s.extra)?)))
+        .collect();
+    let swipes = sources
+        .into_iter()
+        .map(|s| parts(s.extra, s.text))
         .collect();
 
     ParsedMessage {

@@ -358,3 +358,66 @@ async fn only_an_admin_chooses_the_folder() {
         )
     );
 }
+
+#[tokio::test]
+async fn fields_of_an_imported_message_come_back_in_both_files() {
+    let h = harness(AuthMode::Local).await;
+    let me = local_user_id(&h.store).await;
+    let character = add_character(&h.store, me).await;
+    let body = json!({"op_id": "op-chat-kept", "character_id": character});
+    let (_, _, j) = send(&h.app, post_local("/api/chats", body)).await;
+    let chat = j["chat_id"].as_i64().unwrap();
+    let extra = json!({"memory": "They met.", "bias": "x", "display_text": "Hallo"});
+    let line = json!({"name": "You", "is_user": true, "mes": "Hello", "extra": extra}).to_string();
+    let stored = extra.to_string();
+    let id = h
+        .store
+        .write(rt_store::Durability::Full, move |c| {
+            use rt_store::chats::{AuthorKind, NewMessage, Part, PartKind, append_message};
+            let message = NewMessage {
+                author_kind: AuthorKind::User,
+                author_id: None,
+                author_name: "You",
+                hidden: false,
+                swipes: vec![vec![Part {
+                    kind: PartKind::Text,
+                    content: "Hello".into(),
+                }]],
+                active_swipe: 0,
+                extra: Some(&stored),
+                import_raw: Some(&line),
+                created_at: 1_709_208_000,
+            };
+            append_message(c, chat, &message)
+        })
+        .await
+        .unwrap();
+    let st = start(&h, "op-set-kept", "").await;
+    let root = std::path::PathBuf::from(st["folder"].as_str().unwrap());
+    let last = |text: &str| -> serde_json::Value {
+        serde_json::from_str(text.lines().last().unwrap()).unwrap()
+    };
+    let both = async || {
+        assert_eq!(crate::jsonl::write_once(&h.state).await, 1);
+        let file = std::fs::read_to_string(&jsonl_files(&root)[0]).unwrap();
+        let path = format!("/api/chats/{chat}/export?format=st-jsonl");
+        let res = h.app.clone().oneshot(get(&path, None)).await.unwrap();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await;
+        let export = String::from_utf8(bytes.unwrap().to_vec()).unwrap();
+        assert_eq!(file, export);
+        last(&file)
+    };
+    assert_eq!(both().await["extra"], extra);
+
+    // SillyTavern would show `display_text` instead of the edit.
+    let edit = json!({"op_id": "op-edit-kept", "base_rev": 1, "text": "Hi"});
+    let (s, _, j) = send(
+        &h.app,
+        post_local(&format!("/api/messages/{id}/edit"), edit),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let m = both().await;
+    assert_eq!(m["mes"], "Hi");
+    assert_eq!(m["extra"], json!({"memory": "They met.", "bias": "x"}));
+}
