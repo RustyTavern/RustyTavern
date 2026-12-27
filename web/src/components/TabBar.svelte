@@ -41,7 +41,12 @@
     return !!c && (c.typing.length > 0 || c.messages.some((m) => m.status === 'streaming' || m.status === 'queued'));
   }
 
-  let dragFrom = -1;
+  /** Only a dragged tab reorders. A file or text dropped on a tab does nothing. */
+  function dropOn(to: number) {
+    const from = app.dragTab;
+    app.dragTab = null;
+    if (from !== null) app.reorder(from, to);
+  }
 
   /** The tab whose menu is open, and where. */
   let menu = $state<{ idx: number; x: number; y: number } | null>(null);
@@ -69,10 +74,10 @@
       aria-selected={focusedIdx === i}
       title={app.wide && s.side === i ? t('shell.tabs.inSide') : undefined}
       draggable="true"
-      ondragstart={() => ((dragFrom = i), (app.dragTab = i))}
+      ondragstart={() => (app.dragTab = i)}
       ondragend={() => (app.dragTab = null)}
-      ondragover={(e) => e.preventDefault()}
-      ondrop={() => ((app.dragTab = null), app.reorder(dragFrom, i))}
+      ondragover={(e) => app.dragTab !== null && e.preventDefault()}
+      ondrop={() => dropOn(i)}
       oncontextmenu={(e) => openMenu(e, i)}
       onclick={() => app.focus(i)}
       onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && app.focus(i)}
