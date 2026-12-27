@@ -105,3 +105,29 @@ test('dragging a tab to the right edge docks it; the divider resizes and is kept
   await expect(side(page)).toBeVisible();
   expect(Math.abs((await side(page).boundingBox())!.width - after)).toBeLessThan(4);
 });
+
+// #584: a file dropped on a tab must not move the tab dragged earlier.
+test('a file dropped on a tab does not reorder tabs', async ({ page }) => {
+  await start(page);
+  await openChat(page, 0);
+  await openChat(page, 1);
+  await openChat(page, 2);
+  await expect(tabs(page)).toHaveCount(3);
+  const titles = () => tabs(page).locator('.t').allTextContents();
+  const before = await titles();
+
+  // An earlier tab drag, ended without a drop on the bar.
+  const first = tabs(page).nth(0);
+  await first.dispatchEvent('dragstart');
+  await first.dispatchEvent('dragend');
+
+  // Drop a file on the third tab.
+  const dt = await page.evaluateHandle(() => {
+    const d = new DataTransfer();
+    d.items.add(new File(['x'], 'pic.png', { type: 'image/png' }));
+    return d;
+  });
+  await tabs(page).nth(2).dispatchEvent('dragover', { dataTransfer: dt });
+  await tabs(page).nth(2).dispatchEvent('drop', { dataTransfer: dt });
+  expect(await titles()).toEqual(before);
+});
