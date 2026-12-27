@@ -125,7 +125,7 @@ pub(super) async fn set(g: &Gen, op: &str, key: &str, value: Value) {
 }
 
 /// Hides a message or shows it again.
-async fn hide(g: &Gen, op: &str, id: i64, hidden: bool) {
+pub(super) async fn hide(g: &Gen, op: &str, id: i64, hidden: bool) {
     let rev = g.message(id).await["rev"].clone();
     let path = format!("/api/messages/{id}/edit");
     ok(

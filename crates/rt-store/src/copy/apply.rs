@@ -1048,8 +1048,9 @@ impl Apply<'_> {
             self.conn.execute(
                 "INSERT INTO memory_entries (user_id, chat_id, kind, content, first_message_id,
                     last_message_id, content_hash, source, prompt, stale, rev, created_at,
-                    updated_at, deleted_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                    updated_at, deleted_at, text_rev)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                    (SELECT rev FROM chats WHERE id = ?2))",
                 params![
                     self.user_id,
                     chat,

@@ -417,9 +417,11 @@ impl Apply<'_> {
         self.conn.execute(
             "INSERT INTO memory_entries (user_id, book_id, chat_id, kind, title, content, keywords,
                 first_message_id, last_message_id, ranges, content_hash, source, prompt, mode,
-                enabled, sort_order, tier, place, depth, role, stale, rev, created_at, updated_at, extra)
+                enabled, sort_order, tier, place, depth, role, stale, rev, created_at, updated_at, extra,
+                text_rev)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
+                ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25,
+                (SELECT rev FROM chats WHERE id = ?3))",
             params![
                 self.user_id,
                 book,

@@ -181,8 +181,8 @@ pub struct Memory {
     /// The connection and prompt that wrote it; null when a person did.
     pub connection_id: Option<i64>,
     pub prompt: Option<String>,
-    /// A covered message was edited or deleted since the text was saved, or a
-    /// memory it was made from was edited.
+    /// A covered message was edited, deleted or shown again since the text was
+    /// saved, or a memory it was made from was edited.
     pub stale: bool,
     pub rev: i64,
     pub created_at: i64,
@@ -669,9 +669,9 @@ pub(super) fn insert(conn: &Connection, i: &Insert<'_>) -> Result<i64> {
         "INSERT INTO memory_entries (user_id, book_id, chat_id, kind, title, content, keywords,
             mode, enabled, sort_order, tier, place, depth, role, first_message_id,
             last_message_id, ranges, made_from, content_hash, source, connection_id, prompt,
-            stale, created_at, updated_at, extra)
+            stale, created_at, updated_at, extra, text_rev)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-            ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?24, ?25)",
+            ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?24, ?25, (SELECT rev FROM chats WHERE id = ?3))",
         params![
             i.user_id,
             i.book_id,
@@ -722,6 +722,8 @@ pub(super) fn save(
     changed: &Changed,
 ) -> Result<Memory> {
     let (first, last, ranges) = range_columns(&m.ranges)?;
+    // `text_rev` moves on with the text and the ranges, and when somebody says
+    // that a text out of date is right after all. See `memory::mark_shown`.
     conn.execute(
         "UPDATE memory_entries SET book_id = ?2, chat_id = ?3, title = ?4, content = ?5,
             keywords = ?6, mode = ?7, enabled = ?8, sort_order = ?9, place = ?10, depth = ?11,
@@ -729,7 +731,10 @@ pub(super) fn save(
             made_from = ?16, content_hash = ?17, source = ?18, connection_id = ?19, prompt = ?20,
             stale = (stale AND NOT ?21) OR ?22, rev = rev + 1, updated_at = ?23,
             extra = CASE WHEN extra -> '$.st_entry' IS NULL THEN ?24
-                ELSE json_set(coalesce(?24, '{}'), '$.st_entry', extra -> '$.st_entry') END
+                ELSE json_set(coalesce(?24, '{}'), '$.st_entry', extra -> '$.st_entry') END,
+            text_rev = CASE WHEN content = ?5 AND first_message_id IS ?13
+                    AND last_message_id IS ?14 AND ranges IS ?15 AND NOT (stale AND ?21)
+                THEN text_rev ELSE (SELECT rev FROM chats WHERE id = ?3) END
          WHERE id = ?1",
         params![
             m.id,
@@ -977,7 +982,15 @@ pub(super) fn set_stale(conn: &Connection, user_id: i64, id: i64, stale: bool) -
 
 /// Marks memories that cover any of `ids` out of date, those in the trash
 /// too, since they can come back. The revision stays, as for the summary.
-pub(super) fn mark_stale(conn: &Connection, user_id: i64, chat_id: i64, ids: &[i64]) -> Result<()> {
+/// With `told_until`, a text written by that revision of the chat is left
+/// alone.
+pub(super) fn mark_stale(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    ids: &[i64],
+    told_until: Option<i64>,
+) -> Result<()> {
     let (Some(&low), Some(&high)) = (ids.iter().min(), ids.iter().max()) else {
         return Ok(());
     };
@@ -985,9 +998,10 @@ pub(super) fn mark_stale(conn: &Connection, user_id: i64, chat_id: i64, ids: &[i
         .prepare_cached(
             "SELECT id, first_message_id, last_message_id, ranges FROM memory_entries
              WHERE chat_id = ?1 AND book_id IS NOT NULL AND stale = 0
-               AND first_message_id <= ?3 AND last_message_id >= ?2",
+               AND first_message_id <= ?3 AND last_message_id >= ?2
+               AND (?4 IS NULL OR text_rev IS NULL OR text_rev > ?4)",
         )?
-        .query_map(params![chat_id, low, high], |r| {
+        .query_map(params![chat_id, low, high, told_until], |r| {
             Ok((r.get(0)?, ranges(r, 1)?))
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -1003,7 +1017,7 @@ pub(super) fn mark_stale(conn: &Connection, user_id: i64, chat_id: i64, ids: &[i
             set_stale(conn, user_id, id, true)?;
         }
     }
-    item::mark_stale(conn, user_id, chat_id, ids)
+    Ok(())
 }
 
 /// Takes a chat that goes for good out of what memories cover. Their

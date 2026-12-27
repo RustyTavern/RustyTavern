@@ -125,8 +125,8 @@ pub struct Memory {
     /// The connection and prompt that wrote it; null when a person did.
     pub connection_id: Option<i64>,
     pub prompt: Option<String>,
-    /// A covered message was edited or deleted since the text was saved, or a
-    /// memory it was made from was edited.
+    /// A covered message was edited, deleted or shown again since the text was
+    /// saved, or a memory it was made from was edited.
     pub stale: bool,
     pub rev: i64,
     pub created_at: i64,

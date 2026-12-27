@@ -231,7 +231,7 @@ export const memory = {
     offBranchHint: 'This memory is used only on a branch that has the last message it covers.',
   },
   stale: 'Out of date',
-  staleHint: 'A message it covers was edited or deleted, or a memory it was made from was edited. Saving the text clears this mark.',
+  staleHint: 'A message it covers was edited, deleted or shown again, or a memory it was made from was edited. Saving the text clears this mark.',
   up: 'Move {name} up',
   down: 'Move {name} down',
   placement: {
