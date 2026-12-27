@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Plugin, build } from 'vite';
-import { MODULES, standIn } from './modules';
+import { MODULES, standIn } from './modules.ts';
 
 export const stHost = (target: string[]): Plugin => ({
   name: 'st-host',
