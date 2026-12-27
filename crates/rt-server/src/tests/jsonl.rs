@@ -105,6 +105,18 @@ fn file_names_are_safe_everywhere() {
     assert_eq!(crate::jsonl::file_safe("Ends with dot."), "Ends with dot");
 }
 
+#[test]
+fn long_names_fit_a_file_name_in_bytes() {
+    for ch in ['a', '日', '😀'] {
+        let name = crate::jsonl::file_safe(&ch.to_string().repeat(300));
+        assert!(name.len() <= 200, "{} bytes", name.len());
+        assert!(name.chars().all(|c| c == ch), "cut inside a character");
+        // Longest suffix and temp-file decoration still fits in 255 bytes.
+        let full = format!(".{name} (RustyTavern 999).jsonl.{}.tmp", u32::MAX);
+        assert!(full.len() <= 255, "{} bytes", full.len());
+    }
+}
+
 async fn set(h: &Harness, op: &str, key: &str, value: serde_json::Value, base_rev: i64) {
     let (s, _, j) = send(
         &h.app,

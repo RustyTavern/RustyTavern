@@ -73,6 +73,11 @@ pub fn prefix(root: &Path) -> String {
     s
 }
 
+/// Longest stem in bytes. File systems cap a name at 255 bytes, and the
+/// name gains ` (RustyTavern 999).jsonl` (about 24) and, while it is
+/// written, a `.` prefix plus `.<pid>.tmp` (about 16).
+const MAX_STEM_BYTES: usize = 200;
+
 /// A name that is safe as one path component on every platform.
 pub fn file_safe(name: &str) -> String {
     let cleaned: String = name
@@ -86,11 +91,15 @@ pub fn file_safe(name: &str) -> String {
         })
         .collect();
     let trimmed = cleaned.trim().trim_end_matches('.').trim();
-    let short: String = trimmed.chars().take(120).collect();
+    let mut end = trimmed.len().min(MAX_STEM_BYTES);
+    while !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    let short = trimmed[..end].trim_end().trim_end_matches('.');
     if short.is_empty() || short == "." || short == ".." {
         "chat".into()
     } else {
-        short
+        short.to_string()
     }
 }
 
