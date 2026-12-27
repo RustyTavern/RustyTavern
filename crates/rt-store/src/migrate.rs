@@ -511,6 +511,42 @@ mod tests {
         assert!(conn.execute(summary, [5]).is_err());
     }
 
+    /// Every text there was counts as written before what is hidden next.
+    #[test]
+    fn texts_get_the_revision_of_their_chat() {
+        let dir = tempfile::tempdir().unwrap();
+        let backups = dir.path().join("b");
+        let mut conn = Connection::open(dir.path().join("t.db")).unwrap();
+        let at = MIGRATIONS
+            .iter()
+            .position(|m| m.name.contains("hidden_when"))
+            .unwrap();
+        run_list(&mut conn, &backups, &MIGRATIONS[..at]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, handle, role, created_at) VALUES (1, 'a', 'user', 1);
+             INSERT INTO chats (id, user_id, kind, title, rev, created_at, updated_at)
+                 VALUES (5, 1, 'solo', 't', 9, 1, 1);
+             INSERT INTO messages (id, chat_id, author_kind, author_name, hidden, created_at)
+                 VALUES (7, 5, 'user', 'A', 1, 1);
+             INSERT INTO memory_entries (id, user_id, chat_id, kind, content, last_message_id,
+                    content_hash, source, created_at, updated_at)
+                 VALUES (11, 1, 5, 'summary', 'Sum.', 7, 'h', 'manual', 1, 1),
+                        (12, 1, NULL, 'memory', 'Note.', NULL, 'h', 'manual', 1, 1);",
+        )
+        .unwrap();
+        run_list(&mut conn, &backups, MIGRATIONS).unwrap();
+        let noted: String = conn
+            .query_row(
+                "SELECT json_array((SELECT hidden_rev FROM messages WHERE id = 7),
+                    (SELECT text_rev FROM memory_entries WHERE id = 11),
+                    (SELECT text_rev FROM memory_entries WHERE id = 12))",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(noted, "[null,9,null]");
+    }
+
     /// The extension_storage migration replaced the table extension state was in.
     #[test]
     fn extension_state_moves_into_spaces() {

@@ -17,7 +17,7 @@ pub mod scene;
 pub mod summary;
 pub mod topic;
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, StoreError};
@@ -126,8 +126,27 @@ fn up_to(conn: &Connection, id: i64, first: i64) -> Result<Vec<i64>> {
 /// Marks what covers any of `ids` out of date. Called by the message
 /// operations that change what a message says or whether it is there.
 pub fn mark_stale(conn: &Connection, user_id: i64, chat_id: i64, ids: &[i64]) -> Result<()> {
-    summary::mark_stale(conn, user_id, chat_id, ids)?;
-    entries::mark_stale(conn, user_id, chat_id, ids)
+    summary::mark_stale(conn, user_id, chat_id, ids, None)?;
+    entries::mark_stale(conn, user_id, chat_id, ids, None)?;
+    item::mark_stale(conn, user_id, chat_id, ids)
+}
+
+/// Before a hidden message is shown again: marks what covers it out of date,
+/// except a text written before it was hidden, which tells of it already
+/// (#864). When that is not known the text is marked, since a message in
+/// neither the text nor the prompt is worse than a needless mark. Items
+/// about a character stay: they replace no message, and what they were
+/// learned from was visible then.
+pub(crate) fn mark_shown(conn: &Connection, user_id: i64, chat_id: i64, id: i64) -> Result<()> {
+    let hidden: Option<Option<i64>> = conn
+        .prepare_cached("SELECT hidden_rev FROM messages WHERE id = ?1 AND hidden")?
+        .query_row(params![id], |r| r.get(0))
+        .optional()?;
+    let Some(hidden_rev) = hidden else {
+        return Ok(());
+    };
+    summary::mark_stale(conn, user_id, chat_id, &[id], hidden_rev)?;
+    entries::mark_stale(conn, user_id, chat_id, &[id], hidden_rev)
 }
 
 /// Before a chat's messages go for good: its summary and its own books go,

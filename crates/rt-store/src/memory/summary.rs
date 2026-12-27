@@ -7,8 +7,8 @@
 //!
 //! Every revision is kept in `memory_entry_versions`, so an old one can be
 //! restored as a new revision. Clearing is soft. Editing or deleting a
-//! covered message only marks the summary out of date; the text is never
-//! changed by the server.
+//! covered message, or showing a hidden one again, only marks the summary
+//! out of date; the text is never changed by the server.
 
 use std::collections::{HashMap, HashSet};
 
@@ -40,7 +40,8 @@ pub struct Summary {
     pub source: Source,
     pub connection_id: Option<i64>,
     pub prompt: Option<String>,
-    /// A covered message was edited or deleted since this revision.
+    /// A covered message was edited, deleted or shown again since this
+    /// revision.
     pub stale: bool,
     /// Cleared by the user: kept and restorable, but out of the prompt.
     pub cleared: bool,
@@ -165,24 +166,38 @@ fn emit(conn: &Connection, user_id: i64, s: &Summary) -> Result<()> {
     Ok(())
 }
 
-/// Writes a new revision with `n`'s content; `cleared` says whether it is
-/// a clear. Creates the row on the first save.
+/// Why a revision is written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Why {
+    /// Somebody stands by the text, so it is up to date.
+    Save,
+    Clear,
+    Restore,
+}
+
+/// Writes a new revision with `n`'s content. Clearing and restoring say
+/// nothing about whether the text still matches its messages, so they keep
+/// the out of date mark. Creates the row on the first save.
 fn write(
     conn: &Connection,
     user_id: i64,
     chat_id: i64,
     current: Option<Summary>,
     n: &NewSummary<'_>,
-    cleared: bool,
+    why: Why,
 ) -> Result<Summary> {
+    let cleared = why == Why::Clear;
     let now = now_secs();
     let h = hash(n.content);
     let id = match &current {
         Some(s) => {
             conn.execute(
                 "UPDATE memory_entries SET content = ?2, last_message_id = ?3, content_hash = ?4,
-                    source = ?5, connection_id = ?6, prompt = ?7, stale = 0, rev = rev + 1,
-                    updated_at = ?8, deleted_at = ?9
+                    source = ?5, connection_id = ?6, prompt = ?7, stale = stale AND NOT ?10,
+                    rev = rev + 1,
+                    updated_at = ?8, deleted_at = ?9,
+                    text_rev = CASE WHEN content = ?2 AND last_message_id = ?3 AND NOT stale
+                        THEN text_rev ELSE (SELECT rev FROM chats WHERE id = chat_id) END
                  WHERE id = ?1",
                 params![
                     s.id,
@@ -193,7 +208,8 @@ fn write(
                     n.connection_id,
                     n.prompt,
                     now,
-                    cleared.then_some(now)
+                    cleared.then_some(now),
+                    why == Why::Save
                 ],
             )?;
             s.id
@@ -201,8 +217,9 @@ fn write(
         None => {
             conn.execute(
                 "INSERT INTO memory_entries (user_id, chat_id, kind, content, last_message_id,
-                    content_hash, source, connection_id, prompt, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+                    content_hash, source, connection_id, prompt, created_at, updated_at, text_rev)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10,
+                    (SELECT rev FROM chats WHERE id = ?2))",
                 params![
                     user_id,
                     chat_id,
@@ -267,7 +284,7 @@ pub fn save_summary(
         )));
     }
     check_covered_message(conn, user_id, chat_id, n.last_message_id)?;
-    write(conn, user_id, chat_id, current, n, false)
+    write(conn, user_id, chat_id, current, n, Why::Save)
 }
 
 /// Clears the summary: it stays stored and restorable, and leaves the
@@ -295,11 +312,11 @@ pub fn clear_summary(
         connection_id: s.connection_id,
         prompt: prompt.as_deref(),
     };
-    write(conn, user_id, chat_id, Some(s), &n, true)
+    write(conn, user_id, chat_id, Some(s), &n, Why::Clear)
 }
 
 /// Brings back stored revision `version` as a new revision (which also
-/// undoes a clear).
+/// undoes a clear). The out of date mark stays as it is.
 pub fn restore_summary(
     conn: &Connection,
     user_id: i64,
@@ -324,7 +341,7 @@ pub fn restore_summary(
         connection_id: old.connection_id,
         prompt: old.prompt.as_deref(),
     };
-    write(conn, user_id, chat_id, Some(s), &n, false)
+    write(conn, user_id, chat_id, Some(s), &n, Why::Restore)
 }
 
 /// `id` and every message above it, deleted ones included.
@@ -356,16 +373,33 @@ pub fn for_prompt(
 }
 
 /// Marks the chat's summary out of date when any of `ids` is in its
-/// covered range. Called by the message operations that change what a
+/// covered range, also a cleared one, since it can come back. Called by the message operations that change what a
 /// covered message says or whether it is there. The revision stays: the
 /// text did not change, and a client saving it should not get a conflict
-/// for a flag the server set.
-pub(super) fn mark_stale(conn: &Connection, user_id: i64, chat_id: i64, ids: &[i64]) -> Result<()> {
+/// for a flag the server set. With `told_until`, a text written by that
+/// revision of the chat is left alone.
+pub(super) fn mark_stale(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    ids: &[i64],
+    told_until: Option<i64>,
+) -> Result<()> {
     let Some(s) = load(conn, chat_id)? else {
         return Ok(());
     };
-    if s.stale || s.cleared {
+    if s.stale {
         return Ok(());
+    }
+    if let Some(told_until) = told_until {
+        let text_rev: Option<i64> = conn.query_row(
+            "SELECT text_rev FROM memory_entries WHERE id = ?1",
+            params![s.id],
+            |r| r.get(0),
+        )?;
+        if text_rev.is_some_and(|rev| rev <= told_until) {
+            return Ok(());
+        }
     }
     let covered = ancestors(conn, s.last_message_id)?;
     if !ids.iter().any(|id| covered.contains(id)) {
@@ -404,8 +438,9 @@ pub fn copy_summary(
     let now = now_secs();
     conn.execute(
         "INSERT INTO memory_entries (user_id, chat_id, kind, content, last_message_id,
-            content_hash, source, connection_id, prompt, stale, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
+            content_hash, source, connection_id, prompt, stale, created_at, updated_at, text_rev)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11,
+            (SELECT rev FROM chats WHERE id = ?2))",
         params![
             user_id,
             to_chat,

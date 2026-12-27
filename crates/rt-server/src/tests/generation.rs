@@ -2457,6 +2457,7 @@ mod card_review;
 mod earlier_reply;
 mod finish;
 mod group_opening;
+mod hidden_covered;
 mod instruction;
 mod knowledge;
 mod locks;

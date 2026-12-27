@@ -236,14 +236,19 @@ pub fn edit(
             params![message_id, swipe, idx, kind, value],
         )?;
     }
+    // Hiding a message marks nothing: a text that covers it still tells what
+    // it said. Showing it again matters to one written in the meantime.
     if let Some(hidden) = e.hidden {
+        if !hidden {
+            crate::memory::mark_shown(conn, user_id, row.chat_id, message_id)?;
+        }
         conn.execute(
-            "UPDATE messages SET hidden = ?2 WHERE id = ?1",
+            "UPDATE messages SET hidden = ?2, hidden_rev = CASE WHEN ?2 AND NOT hidden
+                THEN (SELECT rev FROM chats WHERE id = chat_id) ELSE hidden_rev END
+             WHERE id = ?1",
             params![message_id, hidden],
         )?;
     }
-    // Showing or hiding a message keeps what it says; only new text makes
-    // a summary that covers it out of date.
     if e.text.is_some() || e.reasoning.is_some() {
         crate::memory::mark_stale(conn, user_id, row.chat_id, &[message_id])?;
     }

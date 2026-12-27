@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! What a hidden message that is shown again does to the memories and the
+//! summary that cover it (#864).
+
+use rt_core::settings::Scope;
+use rt_store::chats::AuthorKind;
+use rt_store::conversation::{self as conv, Edit, NewTurn};
+use rt_store::library::{self, NewVersion};
+use rt_store::memory::entries::{self, MemoryPatch, NewMemory};
+use rt_store::memory::{self, NewSummary, Range, Source, books};
+use rt_store::rusqlite::{Connection, Transaction};
+use rt_store::users::{self, Role};
+use rt_store::{Durability, Store};
+
+struct World<'a> {
+    c: &'a Transaction<'a>,
+    user: i64,
+    chat: i64,
+    book: i64,
+    ids: Vec<i64>,
+}
+
+/// Runs `f` on a chat with four messages after the greeting.
+async fn with(f: impl FnOnce(World<'_>) -> rt_store::Result<()> + Send + 'static) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    store
+        .write(Durability::Full, |c| {
+            let user = users::create(c, "alice", None, Role::User)?.unwrap().id;
+            let card = r#"{"spec":"chara_card_v2","spec_version":"2.0","data":{"name":"Sera","first_mes":"Welcome."}}"#;
+            let v = NewVersion {
+                spec: "v2",
+                name: "Sera",
+                creator: None,
+                image_hash: None,
+                image_animated: false,
+                card_json: card.as_bytes(),
+                v2_companion: None,
+                source_ref: None,
+                reason: "test",
+            };
+            let sera = library::create_character(c, user, false, &v)?.0;
+            let chat = conv::create_chat(c, user, sera, None)?.chat_id;
+            let book = books::create(c, user, "Scenes", Scope::Chat(chat), 0)?.id;
+            let ids = (0..4).map(|_| say(c, user, chat)).collect();
+            f(World { c, user, chat, book, ids })
+        })
+        .await
+        .unwrap();
+}
+
+fn say(c: &Connection, user: i64, chat: i64) -> i64 {
+    let turn = NewTurn {
+        images: &[],
+        author: AuthorKind::User,
+        author_id: None,
+        author_name: "Alice",
+        text: "line",
+        parent_id: None,
+        extra: None,
+    };
+    conv::append(c, user, chat, &turn).unwrap().message.id
+}
+
+fn hide(c: &Connection, user: i64, id: i64, hidden: bool) {
+    let rev = c
+        .query_row("SELECT rev FROM messages WHERE id = ?1", [id], |r| r.get(0))
+        .unwrap();
+    let e = Edit {
+        hidden: Some(hidden),
+        ..Edit::default()
+    };
+    conv::edit(c, user, id, rev, &e).unwrap();
+}
+
+impl World<'_> {
+    fn hide(&self, at: usize, hidden: bool) {
+        hide(self.c, self.user, self.ids[at], hidden);
+    }
+
+    fn remember(&self, first: usize, last: usize) -> i64 {
+        let n = NewMemory {
+            content: "text".into(),
+            ranges: self.range(first, last),
+            ..NewMemory::default()
+        };
+        entries::create(self.c, self.user, self.book, &n)
+            .unwrap()
+            .id
+    }
+
+    fn range(&self, first: usize, last: usize) -> Vec<Range> {
+        vec![Range {
+            first: self.ids[first],
+            last: self.ids[last],
+        }]
+    }
+
+    fn change(&self, id: i64, p: &MemoryPatch) {
+        let rev = entries::memory(self.c, self.user, id).unwrap().rev;
+        entries::update(self.c, self.user, id, rev, p).unwrap();
+    }
+
+    fn stale(&self, id: i64) -> bool {
+        entries::memory(self.c, self.user, id).unwrap().stale
+    }
+
+    fn summarize(&self, base: i64, text: &str, last: usize) {
+        let n = NewSummary {
+            content: text,
+            last_message_id: self.ids[last],
+            source: Source::Manual,
+            connection_id: None,
+            prompt: None,
+        };
+        memory::save_summary(self.c, self.user, self.chat, base, &n).unwrap();
+    }
+
+    fn summary_stale(&self) -> bool {
+        let s = memory::summary(self.c, self.user, self.chat).unwrap();
+        s.unwrap().stale
+    }
+}
+
+fn patch(content: &str) -> MemoryPatch {
+    MemoryPatch {
+        content: Some(content.into()),
+        ..MemoryPatch::default()
+    }
+}
+
+#[tokio::test]
+async fn only_a_change_of_text_or_range_forgets_what_was_told() {
+    with(|w| {
+        let (told, ranged, retold) = (w.remember(0, 2), w.remember(2, 3), w.remember(0, 2));
+        w.hide(1, true);
+        // Neither says anything new about the message.
+        let switches = MemoryPatch {
+            title: Some("Gate".into()),
+            enabled: Some(false),
+            order: Some(3),
+            ..MemoryPatch::default()
+        };
+        w.change(told, &switches);
+        w.change(told, &patch("text"));
+        w.change(retold, &patch("other"));
+        let wider = MemoryPatch {
+            ranges: Some(w.range(1, 3)),
+            ..MemoryPatch::default()
+        };
+        w.change(ranged, &wider);
+        w.hide(1, false);
+        assert!(!w.stale(told), "written before");
+        assert!(w.stale(ranged), "covers it only since it was hidden");
+        assert!(w.stale(retold), "written while it was hidden");
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_text_checked_while_the_message_is_hidden_is_not_sure_to_tell_of_it() {
+    with(|w| {
+        let m = w.remember(0, 2);
+        w.summarize(0, "Sum.", 2);
+        let e = Edit {
+            text: Some("changed".into()),
+            ..Edit::default()
+        };
+        conv::edit(w.c, w.user, w.ids[1], 1, &e)?;
+        w.hide(1, true);
+        assert!(w.stale(m) && w.summary_stale());
+        // Saying it is right clears the mark, without that message in view.
+        w.change(m, &patch("text"));
+        w.summarize(1, "Sum.", 2);
+        assert!(!w.stale(m) && !w.summary_stale());
+        w.hide(1, false);
+        assert!(w.stale(m) && w.summary_stale());
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_summary_that_was_cleared_and_restored_still_tells_of_it() {
+    with(|w| {
+        w.summarize(0, "Sum.", 2);
+        w.hide(1, true);
+        memory::clear_summary(w.c, w.user, w.chat, 1)?;
+        memory::restore_summary(w.c, w.user, w.chat, 1, 2)?;
+        w.hide(1, false);
+        assert!(!w.summary_stale());
+
+        w.hide(1, true);
+        w.summarize(3, "New.", 2);
+        w.hide(1, false);
+        assert!(w.summary_stale());
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn clearing_and_restoring_a_summary_keeps_its_mark() {
+    with(|w| {
+        let (c, u, chat) = (w.c, w.user, w.chat);
+        // Shown while the summary is cleared.
+        w.hide(1, true);
+        w.summarize(0, "Sum.", 2);
+        memory::clear_summary(c, u, chat, 1)?;
+        w.hide(1, false);
+        assert!(memory::restore_summary(c, u, chat, 1, 2)?.stale);
+        // Marked before it is cleared.
+        assert!(memory::clear_summary(c, u, chat, 3)?.stale);
+        assert!(memory::restore_summary(c, u, chat, 1, 4)?.stale);
+        // Saving it says that it is right.
+        w.summarize(5, "Sum.", 2);
+        assert!(!w.summary_stale());
+        // The same for an edit while it is cleared (#850).
+        memory::clear_summary(c, u, chat, 6)?;
+        let e = Edit {
+            text: Some("changed".into()),
+            ..Edit::default()
+        };
+        conv::edit(c, u, w.ids[0], 1, &e)?;
+        assert!(memory::restore_summary(c, u, chat, 1, 7)?.stale);
+        // And when it was never cleared.
+        assert!(memory::restore_summary(c, u, chat, 1, 8)?.stale);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn it_is_marked_when_nobody_noted_what_came_first() {
+    with(|w| {
+        // As after an import, or hidden before the revisions were kept.
+        let m = w.remember(0, 2);
+        w.summarize(0, "Sum.", 2);
+        w.hide(1, true);
+        w.c.execute("UPDATE messages SET hidden_rev = NULL", [])?;
+
+        // A copy of the chat does not know either.
+        let copy = conv::duplicate(w.c, w.user, w.chat, None)?.chat_id;
+        let (copied, theirs): (i64, i64) = w.c.query_row(
+            "SELECT (SELECT id FROM messages WHERE chat_id = ?1 AND hidden),
+                    (SELECT id FROM memory_entries WHERE chat_id = ?1 AND book_id IS NOT NULL)",
+            [copy],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        hide(w.c, w.user, copied, false);
+        assert!(w.stale(theirs));
+        assert!(!w.stale(m), "the copy is another chat");
+        w.hide(1, false);
+        assert!(w.stale(m) && w.summary_stale());
+
+        // From then on the copy keeps track like any chat.
+        w.change(theirs, &patch("text"));
+        hide(w.c, w.user, copied, true);
+        hide(w.c, w.user, copied, false);
+        assert!(!w.stale(theirs));
+        Ok(())
+    })
+    .await;
+}

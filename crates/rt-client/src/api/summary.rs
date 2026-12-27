@@ -29,8 +29,8 @@ pub struct StoredSummary {
     pub source: SummarySource,
     pub connection_id: Option<i64>,
     pub prompt: Option<String>,
-    /// A covered message was edited or deleted since this revision. Saving
-    /// again clears it.
+    /// A covered message was edited, deleted or shown again since this
+    /// revision. Saving again clears it.
     pub stale: bool,
     /// Cleared: kept and restorable, but out of the prompt.
     pub cleared: bool,

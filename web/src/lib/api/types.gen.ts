@@ -1443,8 +1443,8 @@ ended: Array<MessageRef>, source: SummarySource,
  */
 connection_id: number | null, prompt: string | null, 
 /**
- * A covered message was edited or deleted since the text was saved, or a
- * memory it was made from was edited.
+ * A covered message was edited, deleted or shown again since the text was
+ * saved, or a memory it was made from was edited.
  */
 stale: boolean, rev: number, created_at: number, updated_at: number, };
 
@@ -1888,8 +1888,8 @@ export type SummarySource = "manual" | "generated";
 
 export type StoredSummary = { id: number, chat_id: number, content: string, last_message_id: number, content_hash: string, source: SummarySource, connection_id: number | null, prompt: string | null, 
 /**
- * A covered message was edited or deleted since this revision. Saving
- * again clears it.
+ * A covered message was edited, deleted or shown again since this
+ * revision. Saving again clears it.
  */
 stale: boolean, 
 /**
