@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use rt_store::generations::{self as gens, GenKind, Progress};
+use rt_store::rusqlite::Transaction;
 use rt_store::{Durability, connections};
 use serde_json::Value;
 use tokio::sync::{Notify, watch};
@@ -67,6 +68,17 @@ impl Queue {
             }
             None => false,
         }
+    }
+
+    /// Stops a job as the store has it: a waiting one is ended, a running
+    /// one gets the signal. Call it in a write. The queue holds a job from
+    /// before the write that starts it until after the last one of its run,
+    /// so no job can start or go back in the queue in between.
+    pub fn cancel_stored(&self, tx: &Transaction<'_>, id: i64) -> rt_store::Result<()> {
+        if !gens::cancel_queued(tx, id)? {
+            self.cancel(id);
+        }
+        Ok(())
     }
 
     /// Where a running job stands at the service that will write it, when
@@ -375,6 +387,34 @@ mod tests {
             let_go(&engine, id).await;
             assert_eq!(status(&engine, user, id).await, left);
             assert!(!engine.queue.busy());
+        }
+    }
+
+    /// The engine did not hold the job when it was asked to stop it, and the
+    /// queue started it before the stop reached the store (#914).
+    #[tokio::test]
+    async fn a_stop_reaches_a_job_that_started_meanwhile() {
+        for then in ["running", "queued", "waiting"] {
+            let (_dir, engine, user, id) = just_ran("queued").await;
+            let queue = engine.queue.clone();
+            let stopped = move |tx: &Transaction<'_>| {
+                assert!(gens::start(tx, id, None, None)?);
+                queue.cancel_stored(tx, id)?;
+                // The run may leave it like this before it sees the stop.
+                tx.execute(
+                    "UPDATE generations SET status = ?2 WHERE id = ?1",
+                    rt_store::rusqlite::params![id, then],
+                )?;
+                Ok(())
+            };
+            let store = &engine.store;
+            store.write(Durability::Full, stopped).await.unwrap();
+            let signal = *engine.queue.running.lock().unwrap()[&id].stop.borrow();
+            assert_eq!(signal, Stop::Cancel, "{then}");
+            if then != "running" {
+                let_go(&engine, id).await;
+                assert_eq!(status(&engine, user, id).await, "cancelled", "{then}");
+            }
         }
     }
 
