@@ -10,6 +10,7 @@
   import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
   import { runCommand } from '../../lib/ext/press';
   import { execute, matchPersona, type CommandHost } from '../../lib/chat/commands';
+  import { canFix } from '../../lib/chat/grammar.svelte';
   import { progressText, queue, type ReplyKind } from '../../lib/chat/generation.svelte';
   import type { Button } from '../../lib/chat/quickReplies';
   import { ChatQuickReplies } from '../../lib/chat/quickReplies.svelte';
@@ -102,6 +103,17 @@
   function stopSelect() {
     picked = null;
     anchor = null;
+  }
+
+  const fixable = $derived(picked ? chat.messages.filter((m) => picked!.has(m.id) && canFix(m)) : []);
+
+  async function fixPicked() {
+    try {
+      await chat.fixGrammar(fixable);
+      stopSelect();
+    } catch (e) {
+      app.toast(errText(e), 'error');
+    }
   }
 
   async function deletePicked() {
@@ -572,6 +584,7 @@
       <button disabled={!selection.hasGaps(picked, pickable)} title={t('chat.select.rangeHint')} onclick={() => picked && (picked = selection.fillRange(picked, pickable))}>{t('chat.select.range')}</button>
       <button disabled={pickedIds.length === 0} onclick={() => remember(false)}>{t('memory.make.action')}</button>
       <button disabled={pickedIds.length === 0} onclick={() => remember(true)}>{t('memory.facts.make')}</button>
+      <button disabled={fixable.length === 0} title={t('chat.grammar.hint')} onclick={() => void fixPicked()}>{t('chat.grammar.open')}</button>
       <button onclick={stopSelect}>{t('common.action.cancel')}</button>
       <IconButton icon="trash" label={t('chat.select.delete')} danger disabled={pickedIds.length === 0} onclick={() => void deletePicked()} />
     </div>

@@ -295,7 +295,13 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
     }
     // A memory stands in for its messages, so one without its end must say so.
     // And half an answer about trackers must not be taken for a whole one.
-    if cut && matches!(g.owner.as_str(), gens::OWNER_MEMORY | gens::OWNER_TRACKER) {
+    // Nor half a repaired reply for the reply.
+    if cut
+        && matches!(
+            g.owner.as_str(),
+            gens::OWNER_MEMORY | gens::OWNER_TRACKER | gens::OWNER_GRAMMAR
+        )
+    {
         let marked = engine
             .store
             .write(Durability::Normal, move |tx| gens::cut_job(tx, id))

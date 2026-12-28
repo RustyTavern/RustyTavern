@@ -13,6 +13,7 @@ import type {
   ChatView,
   DeleteMessages,
   EditMessage,
+  FixGrammar,
   MessageVersion,
   RestoreMessageVersion,
   Entry,
@@ -40,6 +41,8 @@ import { KeyTurns } from '../settings/keyTurns';
 import { SummaryState } from './summary.svelte';
 import { MemoryDrafts } from '../memory/drafts.svelte';
 import { isReply, queue, type ReplyJob } from './generation.svelte';
+import { t } from '../i18n/index.svelte';
+import { tabOverrides } from '../settings/tabOverrides.svelte';
 import { fillNames } from './names';
 import { utf8Length } from './utf8';
 
@@ -558,6 +561,23 @@ export class ChatState {
       if (e instanceof ApiError && e.code === 'conflict' && e.current) this.replaceMessage(e.current as Message);
       this.error = e instanceof Error ? e.message : String(e);
       return false;
+    }
+  }
+
+  /** Asks for the grammar of these replies to be repaired (AST-09), with the settings in use now. */
+  async fixGrammar(replies: Message[]): Promise<void> {
+    const body: FixGrammar = { op_id: newOpId(), items: replies.map((m) => ({ id: m.id, base_rev: m.rev })) };
+    const overrides = tabOverrides.forRequest(this.id);
+    if (overrides) body.overrides = overrides;
+    try {
+      // The jobs reach the queue as events, like those of any other device.
+      await http.post(`/api/chats/${this.id}/messages/fix-grammar`, body);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict' && e.current) {
+        this.replaceMessage(e.current as Message);
+        throw new Error(t('chat.grammar.changed'));
+      }
+      throw e;
     }
   }
 

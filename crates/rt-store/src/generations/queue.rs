@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 
 use super::summary::summary_job;
 use super::{
-    GenKind, GenView, OWNER_TRACKER, Revise, active_in_chat, active_text, emit, get, load,
-    message_changed, set_message_status,
+    GenKind, GenView, OWNER_GRAMMAR, OWNER_TRACKER, Revise, active_in_chat, active_text, emit, get,
+    load, message_changed, set_message_status,
 };
 use crate::chats::{AuthorKind, Part, PartKind};
 use crate::conversation::{self as conv, Insert};
@@ -305,13 +305,14 @@ pub fn start(
 /// Puts a running background job back in the queue so a reply can use its
 /// connection; it starts over later. Only summary and text jobs can: their
 /// text is not in the chat, so nothing the user sees is lost. False when
-/// the job is not a running one of those.
+/// the job is not a running one of those. A repair is then no longer one
+/// that a person started, see `Repair::by_hand`.
 pub fn requeue(conn: &Connection, id: i64) -> Result<bool> {
     let n = conn.execute(
         "UPDATE generations SET status = 'queued', output = '', error = NULL,
             started_at = NULL, prompt_tokens = NULL, summary_to = NULL,
             summary_left = NULL, summary_rev = NULL, rev = rev + 1,
-            detail = json_remove(detail, '$.cut')
+            detail = json_remove(detail, '$.cut', '$.by_hand')
          WHERE id = ?1 AND status = 'running' AND kind IN ('summary', 'text')",
         params![id],
     )?;
@@ -340,8 +341,9 @@ pub fn recover(conn: &Connection) -> Result<Vec<i64>> {
         let g = load(conn, id)?;
         // A catch-up chunk starts over; the chunks before it are kept, so
         // the run resumes where it stopped and repeats none of them.
-        // An update of trackers leaves nothing half done either.
-        if (g.catch_up.is_some() || g.owner == OWNER_TRACKER) && requeue(conn, id)? {
+        // An update of trackers or a repair leaves nothing half done either.
+        let whole = matches!(g.owner.as_str(), OWNER_TRACKER | OWNER_GRAMMAR);
+        if (g.catch_up.is_some() || whole) && requeue(conn, id)? {
             users.push(g.user_id);
             continue;
         }

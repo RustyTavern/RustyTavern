@@ -234,6 +234,7 @@ pub async fn ask(
                 messages: b.messages,
                 max_tokens: b.max_tokens,
                 samplers: b.samplers,
+                overrides: Map::new(),
                 label,
                 background: b.background,
                 with_replies: false,

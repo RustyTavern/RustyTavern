@@ -7,6 +7,7 @@
 pub mod books;
 pub mod connection;
 mod error;
+pub mod grammar;
 pub mod images;
 pub mod layers;
 pub mod prompt;

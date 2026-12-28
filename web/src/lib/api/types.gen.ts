@@ -930,6 +930,10 @@ used_at: number | null,
  */
 character_id: number | null, 
 /**
+ * Jobs that repair the grammar of a reply: which one.
+ */
+repair: Repair | null, 
+/**
  * Where a running job stands at a service that queues it (the AI
  * Horde), once the service has said so.
  */
@@ -942,6 +946,18 @@ export type GenerationEvent = { op: GenerationOp, generation: Generation, };
 export type GenerationText = { id: number, chat_id: number | null, message_id: number | null, swipe_index: number | null, kind: PartKind, offset: number, text: string, };
 
 export type CancelGeneration = { op_id: string, };
+
+export type FixGrammar = { op_id: string, 
+/**
+ * The replies, each with the revision that was on screen.
+ */
+items: Array<DeleteItem>, 
+/**
+ * This tab's own overrides, as for a generation.
+ */
+overrides?: Record<string, unknown>, };
+
+export type Repair = { message_id: number, changed: boolean | null, };
 
 export type UseGeneration = { op_id: string, };
 

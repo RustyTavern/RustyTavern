@@ -77,11 +77,13 @@ Card review (#75), the card creator (#409), quiet prompts (#126) and SDK model c
 
 Card review (LIB-17) keeps its state in `detail`: `{ character_id, missing, accepted, dismissed }`. `Generation.character_id` is read from it.
 
+A grammar repair (AST-09, `core:grammar`) keeps `{ message_id, read, by_hand, cut, changed }` there, `read` being the hash of the text the model got. `by_hand` is true for the only reply of its request until the job starts over: a service that wants a person to start each request (NovelAI) is sent no other. The write that ends the job saves the answer as an edit of the reply, or ends the job as failed and changes nothing: when the reply on screen no longer has that text, when the answer was cut off, or when `rt_core::grammar` does not take it for a repair: it lacks the marks around the reply, or the words, compared in order, the paragraphs or the markup differ too much. `Generation.repair` is read from it.
+
 **Text job request:** `{ op_id, chat_id?, connection_id?, context: "none" | "chat", messages: [{ role, content }], max_tokens?, samplers?, label, background }`. With `context: "chat"` the chat's normal prompt is built first and `messages` follow it. The `messages` are sent as written, without macros. There is no general endpoint: a core feature queues from its own route with `generate::queue_text`, an extension through `/api/ext/{id}/generate`, which checks its grant.
 
 - Priority: replies 0, a text job someone is waiting for -1 (0 for a memory the user asked for, `with_replies`), background -10 (core rule 11).
 - Reading: `GET /api/generations/{id}` as today, for the owner's user only. `POST /api/generations/{id}/used` with an `op_id` marks it used.
-- After a restart a running text job is `interrupted` and keeps its partial text; whoever asked decides whether to ask again. An update of trackers (`core:tracker`, #94) is queued again instead.
+- After a restart a running text job is `interrupted` and keeps its partial text; whoever asked decides whether to ask again. An update of trackers (`core:tracker`, #94) or a grammar repair (`core:grammar`) is queued again instead.
 - Cleanup: a used result goes after one day, an unused one after 30 days.
 
 **What a request keeps.** The `request` JSON is written when the job is queued and never changes, so a job survives a restart and later edits. Its top-level keys: `settings`, `connection`, `prompt` (edited in the inspector), `speaker`, `instruction` (#97), `revise` (#187, `{ swipe_index, text }`), `shown_swipe` (#565), `text` (#566) and `summary_*`. Each issue adds its own key; none needs a migration.

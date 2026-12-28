@@ -48,6 +48,10 @@ pub struct TextJob {
     /// one, so the backend's default applies.
     #[serde(default)]
     pub samplers: Map<String, Value>,
+    /// The reply settings of the tab that asks, below `samplers` and
+    /// `max_tokens`.
+    #[serde(skip)]
+    pub overrides: Map<String, Value>,
     /// What the queue shows.
     pub label: String,
     /// Nobody is waiting for it: it runs behind everything else and steps
@@ -131,11 +135,12 @@ pub fn queue(
     if job.context == Context::Chat && job.chat_id.is_none() {
         return refuse("context \"chat\" needs a chat_id".into());
     }
-    let mut overrides: Map<String, Value> = job
-        .samplers
-        .iter()
-        .map(|(k, v)| (format!("{SAMPLER_PREFIX}{k}"), v.clone()))
-        .collect();
+    let mut overrides = job.overrides.clone();
+    overrides.extend(
+        job.samplers
+            .iter()
+            .map(|(k, v)| (format!("{SAMPLER_PREFIX}{k}"), v.clone())),
+    );
     if let Some(n) = job.max_tokens {
         overrides.insert("max_tokens".into(), json!(n));
     }
@@ -235,6 +240,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     if asked.context == Context::None {
         let job = prepare_alone(engine, g, asked).await?;
         crate::trackers::may_run(g, job.kind)?;
+        crate::grammar::may_run(g, job.kind)?;
         return Ok(job);
     }
     let mut job = crate::prompt::prepare(engine, g).await?;

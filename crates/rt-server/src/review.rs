@@ -109,6 +109,7 @@ fn job(character_id: i64, fields: &Map<String, Value>) -> TextJob {
         max_tokens: Some(ANSWER_TOKENS),
         // Quotes must be exact, so little room for invention.
         samplers: Map::from_iter([("temperature".to_string(), json!(0.3))]),
+        overrides: Map::new(),
         label,
         background: false,
         with_replies: false,

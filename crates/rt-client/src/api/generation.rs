@@ -129,10 +129,32 @@ pub struct Generation {
     pub used_at: Option<i64>,
     /// The character a card review is about.
     pub character_id: Option<i64>,
+    /// Jobs that repair the grammar of a reply: which one.
+    pub repair: Option<Repair>,
     /// Where a running job stands at a service that queues it (the AI
     /// Horde), once the service has said so.
     #[serde(default)]
     pub progress: Option<ServiceProgress>,
+}
+
+/// The reply a job repairs. `changed` is null until the job has ended well;
+/// false means that there was nothing to repair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Repair {
+    pub message_id: i64,
+    pub changed: Option<bool>,
+}
+
+/// `POST /api/chats/{id}/messages/fix-grammar`: one job for each reply.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct FixGrammar {
+    pub op_id: String,
+    /// The replies, each with the revision that was on screen.
+    pub items: Vec<super::chats::DeleteItem>,
+    /// This tab's own overrides, as for a generation.
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    #[ts(optional, type = "Record<string, unknown>")]
+    pub overrides: serde_json::Map<String, Value>,
 }
 
 /// A running job's place at a service that writes it later.
@@ -509,5 +531,5 @@ pub struct RestoreMessageVersion {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; GenerateKind, GenerateRequest, GenerationStatus, Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration, UseGeneration, MoveGeneration, PreviewRequest, Segment, PromptMessage, PromptRole, PromptPreview, LeftOut, FirstCall, LoreWhy, LoreUse, MessageLore, MessageVersion, VersionKind, MessageVersions, RestoreMessageVersion, SegmentChange, SegmentDiff, SentSummary, SentRequest, DraftStatus, SummaryCatchUp, AutoFinish, ServiceProgress]
+    crate::typescript::decls![cfg; GenerateKind, GenerateRequest, GenerationStatus, Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration, FixGrammar, Repair, UseGeneration, MoveGeneration, PreviewRequest, Segment, PromptMessage, PromptRole, PromptPreview, LeftOut, FirstCall, LoreWhy, LoreUse, MessageLore, MessageVersion, VersionKind, MessageVersions, RestoreMessageVersion, SegmentChange, SegmentDiff, SentSummary, SentRequest, DraftStatus, SummaryCatchUp, AutoFinish, ServiceProgress]
 }

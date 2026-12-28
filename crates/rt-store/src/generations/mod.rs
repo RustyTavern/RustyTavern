@@ -6,6 +6,7 @@
 //! together, and tokens reach the message in the same write that records
 //! them on the job.
 
+mod grammar;
 mod history;
 mod memory;
 mod queue;
@@ -24,6 +25,7 @@ use crate::conversation as conv;
 use crate::error::{Result, StoreError};
 use crate::sync;
 
+pub use grammar::{Repair, RepairView, to_repair};
 pub(crate) use history::written_head;
 pub use history::{HistoryTurn, history, history_end, turns};
 pub use memory::{
@@ -64,6 +66,8 @@ pub const OWNER_SUMMARY: &str = "core:summary";
 pub const OWNER_REVIEW: &str = "core:card-review";
 /// Owner of the jobs that write a memory of a scene or combine several.
 pub const OWNER_MEMORY: &str = "core:memory";
+/// Owner of the jobs that repair the grammar of a reply (AST-09).
+pub const OWNER_GRAMMAR: &str = "core:grammar";
 /// Owner of the jobs that bring trackers up to date.
 pub const OWNER_TRACKER: &str = "core:tracker";
 
@@ -190,6 +194,8 @@ pub struct GenView {
     pub progress: Option<Progress>,
     /// The character a card review is about (LIB-17).
     pub character_id: Option<i64>,
+    /// The reply whose grammar the job repairs (AST-09).
+    pub repair: Option<RepairView>,
     /// State only one kind of job needs; null for most.
     #[serde(skip)]
     pub detail: Value,
@@ -260,6 +266,7 @@ impl GenView {
             used_at: None,
             progress: None,
             character_id: None,
+            repair: None,
             detail: Value::Null,
             user_id,
         }
@@ -325,6 +332,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or(Value::Null);
     let status: String = r.get(6)?;
+    let owner: String = r.get(24)?;
     let summary_left: Option<i64> = r.get(20)?;
     let catch_up = CatchUp::of(&request, &status, summary_left);
     Ok(GenView {
@@ -360,7 +368,8 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
         instruction,
         revised_swipe,
         catch_up,
-        owner: r.get(24)?,
+        repair: grammar::view(&owner, &detail),
+        owner,
         label: r.get(25)?,
         used_at: r.get(26)?,
         progress: None,

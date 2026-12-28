@@ -45,6 +45,7 @@ describe('message actions', () => {
     const buttons = screen.getAllByRole('button');
     expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual([
       t('chat.message.edit'),
+      t('chat.grammar.open'),
       t('chat.message.copyText'),
       t('chat.message.loreShow'),
       t('terms.swipe.new'),

@@ -446,6 +446,7 @@ impl Writer {
                 messages,
                 max_tokens: Some(self.max_tokens),
                 samplers: Map::new(),
+                overrides: Map::new(),
                 label,
                 background: false,
                 with_replies: true,
