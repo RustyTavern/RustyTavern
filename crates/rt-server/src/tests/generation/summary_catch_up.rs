@@ -406,7 +406,7 @@ async fn a_restart_resumes_after_the_last_finished_chunk() {
                 },
             )?;
             gens::start(tx, g.id, None, None)?;
-            let read = rt_store::memory::branch_now(tx, chat.chat_id, head)?.read(head, None);
+            let read = rt_store::memory::branch_now(tx, chat.chat_id, head)?.read(head, None, None);
             gens::set_summary_range(tx, g.id, head, 2, 0, &read)?;
             gens::finish(tx, g.id, End::Done, "Part one.", None)?;
             // The hand-over happened in the same write.
@@ -530,4 +530,36 @@ async fn a_message_an_earlier_chunk_read_marks_the_summary_when_it_changed() {
         assert_eq!(s, StatusCode::OK, "{saved}");
         assert_eq!(saved["stale"], n > 0, "{change}");
     }
+}
+
+/// The run builds on a summary that tells of a message hidden since. An edit
+/// of that one during the first chunk still counts at the end.
+#[tokio::test]
+async fn a_hidden_message_the_older_summary_tells_of_marks_a_catch_up() {
+    let tokens = slow_tokens();
+    let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    let g = setup(&tokens, 15).await;
+    let ids = long_chat(&g, "op-cua").await;
+    let body = json!({"op_id": "op-cua-hand", "base_rev": 0, "content": "Earlier.",
+        "last_message_id": ids[0]});
+    let (s, j) = post(&g, "", body).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let change = async |op: &str, field: &str, value: Value| {
+        let rev = g.message(ids[0]).await["rev"].clone();
+        let path = format!("/api/messages/{}/edit", ids[0]);
+        let body = json!({"op_id": op, "base_rev": rev, field: value});
+        let (s, _, j) = send(&g.h.app, post_local(&path, body)).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+    };
+    change("op-cua-hide", "hidden", json!(true)).await;
+    let (_, j) = catch_up(&g, "op-cua-gen", 1).await;
+    let first = j["id"].as_i64().unwrap();
+    g.wait(first, |j| j["status"] == "running").await;
+    change("op-cua-edit", "text", json!("Changed.")).await;
+    let d = settled(&g).await;
+    assert!(d["catch_up"]["chunk"].as_i64() > Some(1), "{d}");
+    let body = json!({"op_id": "op-cua-acc", "generation_id": d["id"], "base_rev": 1});
+    let (s, saved) = post(&g, "/draft/accept", body).await;
+    assert_eq!(s, StatusCode::OK, "{saved}");
+    assert_eq!(saved["stale"], true, "{saved}");
 }

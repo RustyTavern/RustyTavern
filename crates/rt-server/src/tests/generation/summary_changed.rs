@@ -194,3 +194,28 @@ async fn an_automatic_summary_saved_without_review_is_marked_too() {
         }
     }
 }
+
+/// Hiding a message the summary tells of leaves the summary as it is, so an
+/// update builds on a text that tells of a message it does not see itself.
+#[tokio::test]
+async fn a_hidden_message_the_older_summary_tells_of_marks_the_update() {
+    for (cleared, stale) in [(false, true), (true, false)] {
+        let g = setup(&["Recap."], 1).await;
+        let ids = story(&g).await;
+        let id = draft(&g, "op-sc-gen01", 0).await;
+        assert_eq!(accept(&g, "op-sc-acc01", id, 0).await["stale"], false);
+        hide(&g, "op-sc-hide1", ids[0], true).await;
+        let mut base = 1;
+        if cleared {
+            // Then the job starts over and builds on no summary.
+            let path = format!("/api/chats/{}/summary/clear", g.chat);
+            ok(&g, &path, json!({"op_id": "op-sc-clr01", "base_rev": 1})).await;
+            base = 2;
+        }
+        g.say("op-sc-say01", "Night falls.").await;
+        let id = draft(&g, "op-sc-gen02", base).await;
+        edit(&g, "op-sc-edit1", ids[0], "I am Mira.").await;
+        let saved = accept(&g, "op-sc-acc02", id, base).await;
+        assert_eq!(saved["stale"], stale, "cleared: {cleared}");
+    }
+}

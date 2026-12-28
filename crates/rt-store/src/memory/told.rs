@@ -6,7 +6,7 @@
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
-use super::Range;
+use super::{Range, Summary};
 use crate::conversation::walk_up;
 use crate::error::Result;
 
@@ -23,9 +23,20 @@ pub struct SummaryRead {
     /// the time this chunk took over its text.
     #[serde(default)]
     changed: bool,
+    /// Whether the summary the text builds on was out of date already.
+    /// `None` when it builds on none.
+    #[serde(default)]
+    summary_stale: Option<bool>,
 }
 
 impl SummaryRead {
+    /// Whether the chat's summary went out of date after the job read it.
+    /// It can tell of messages that were hidden since it was written, which
+    /// this note leaves out.
+    pub fn summary_went_stale(&self, now: Option<&Summary>) -> bool {
+        self.summary_stale == Some(false) && now.is_some_and(|s| s.stale)
+    }
+
     fn was_hidden(&self, id: i64) -> bool {
         // In the order of the branch, so ids rise.
         let at = self.hidden.partition_point(|r| r.last < id);
@@ -82,11 +93,17 @@ impl BranchNow {
         h.finalize().to_hex().to_string()
     }
 
-    /// Notes what a job that covers up to message `to` read. `before` is
+    /// Notes what a job that covers up to message `to` read. `summary` is the
+    /// one its text builds on. `before` is
     /// what the chunk it continues from noted, and the last message that
     /// one covered: up to there this job reads that chunk's text, not the
     /// messages.
-    pub fn read(&self, to: i64, before: Option<(&SummaryRead, i64)>) -> SummaryRead {
+    pub fn read(
+        &self,
+        to: i64,
+        summary: Option<&Summary>,
+        before: Option<(&SummaryRead, i64)>,
+    ) -> SummaryRead {
         let hidden = |m: &Said| match before {
             Some((b, last)) if m.id <= last => b.was_hidden(m.id),
             _ => m.hidden,
@@ -109,6 +126,11 @@ impl BranchNow {
             hash: self.hash(to, hidden),
             hidden: runs,
             changed: before.is_some_and(|(b, last)| self.differs(b, last)),
+            // A catch-up builds on what its first chunk read.
+            summary_stale: match before {
+                Some((b, _)) => b.summary_stale,
+                None => summary.map(|s| s.stale),
+            },
         }
     }
 

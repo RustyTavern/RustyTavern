@@ -491,7 +491,11 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
             to,
             left: left as i64,
             rev: pending.base_rev,
-            read: branch.read(to, before.as_ref().map(|(r, last)| (r, *last))),
+            read: branch.read(
+                to,
+                pending.summary.as_ref(),
+                before.as_ref().map(|(r, last)| (r, *last)),
+            ),
         }),
         left_out: None,
         memories_left_out: Vec::new(),

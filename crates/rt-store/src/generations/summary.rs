@@ -373,7 +373,11 @@ pub fn accept_draft(
     };
     let outdated = deleted
         || match summary_read(&g) {
-            Some(read) => branch_now(conn, chat_id, to)?.differs(&read, to),
+            Some(read) => {
+                let current = crate::memory::summary(conn, user_id, chat_id)?;
+                read.summary_went_stale(current.as_ref())
+                    || branch_now(conn, chat_id, to)?.differs(&read, to)
+            }
             None => false,
         };
     let text = content.unwrap_or(&g.output).trim().to_string();
