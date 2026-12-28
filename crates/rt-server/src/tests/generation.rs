@@ -2456,6 +2456,7 @@ async fn a_regex_script_past_its_bound_is_skipped_and_recorded() {
 mod card_review;
 mod earlier_reply;
 mod finish;
+mod grammar;
 mod group_opening;
 mod hidden_covered;
 mod instruction;

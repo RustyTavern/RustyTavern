@@ -31,6 +31,7 @@ pub mod ext_install;
 pub mod ext_server;
 pub mod extensions;
 pub mod generate;
+pub mod grammar;
 pub mod images;
 pub mod inbox;
 pub mod inspector;
@@ -293,6 +294,7 @@ pub fn router(state: AppState) -> Router {
         .merge(themes::routes())
         .merge(tokens::routes())
         .merge(tools::routes())
+        .merge(grammar::routes())
         .merge(trackers::routes())
         .merge(trash::routes())
         .merge(updates::routes())

@@ -9,8 +9,8 @@ use super::queue::SHOWN_SWIPE;
 use super::steps;
 use super::summary::{Draft, auto_save, catch_up_from, next_chunk, reopen_chunk, save_auto_draft};
 use super::{
-    AutoFinish, GenKind, GenView, OWNER_TRACKER, Progress, emit, load, message_changed,
-    set_message_status, write_text, write_thinking,
+    AutoFinish, GenKind, GenView, OWNER_GRAMMAR, OWNER_TRACKER, Progress, emit, load,
+    message_changed, set_message_status, write_text, write_thinking,
 };
 use crate::conversation::{self as conv, Tree};
 use crate::error::Result;
@@ -161,8 +161,11 @@ pub fn finish(
     // of what ran.
     let called = steps::close(conn, &g)?;
     let tracker = g.kind == GenKind::Text && g.owner == OWNER_TRACKER;
+    let grammar = g.kind == GenKind::Text && g.owner == OWNER_GRAMMAR;
     let wrong = if tracker && end == End::Done {
         crate::trackers::settle(conn, &g, output)?
+    } else if grammar && end == End::Done {
+        super::grammar::settle(conn, &g, output)?
     } else {
         None
     };
@@ -186,7 +189,8 @@ pub fn finish(
     let draft =
         (g.kind == GenKind::Summary && wrote && !chains && back.is_none()).then_some("open");
     // The states an update wrote are stored, so nobody waits for its text.
-    let used = (tracker && end != End::Error).then(now_secs);
+    // Nor for that of a repair, which was saved or refused above.
+    let used = (grammar || (tracker && end != End::Error)).then(now_secs);
     conn.execute(
         "UPDATE generations SET status = ?2, output = ?3, error = ?4, finished_at = ?5,
             draft = coalesce(?6, draft), used_at = coalesce(?7, used_at), rev = rev + 1

@@ -210,6 +210,18 @@ export const chat = {
     run: 'Revise',
     changed: 'This reply was changed on another device or tab. It now shows the latest version. Check it, then revise again.',
   },
+  grammar: {
+    open: 'Fix grammar',
+    hint: 'Repairs the grammar and punctuation of the selected replies. The rest of each reply stays as it is.',
+    running: 'fixing grammar',
+    fixed: {
+      one: 'Grammar fixed in {count} reply. The old text is under "edited".',
+      other: 'Grammar fixed in {count} replies. The old text is under "edited".',
+    },
+    same: { one: '{count} reply had nothing to fix.', other: '{count} replies had nothing to fix.' },
+    failed: { one: '{count} reply could not be fixed: {error}', other: '{count} replies could not be fixed. The last one: {error}' },
+    changed: 'A reply was changed on another device or tab. It now shows the latest version. Check it, then fix it again.',
+  },
   attach: {
     button: 'Attach images',
     hint: 'Attach images (or paste, or drop them on the chat)',

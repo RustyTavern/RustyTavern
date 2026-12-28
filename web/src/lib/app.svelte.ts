@@ -36,6 +36,7 @@ import { fillNames } from './chat/names';
 import { applyPlaces, applyShelf, type ChatRow, fromIndex } from './chat/chatList';
 import { isReply, queue } from './chat/generation.svelte';
 import { DraftReady, memoryDrafts, type ReadyHost, summaryDrafts } from './chat/draftReady.svelte';
+import { GrammarNotice } from './chat/grammarNotice';
 import { MEMORY_JOBS } from './memory/drafts.svelte';
 import { unread } from './chat/unread.svelte';
 import { library, type TagRuleEvent } from './library/library.svelte';
@@ -563,6 +564,7 @@ class App {
         }
         this.summaryReady.apply(p);
         this.memoryReady.apply(p);
+        this.grammarNotice.apply(p);
         break;
       }
       case 'character': {
@@ -684,6 +686,9 @@ class App {
   readonly summaryReady = new DraftReady(summaryDrafts, this.readyHost('summary'));
   /** The same for memories the model wrote (MEM-02). */
   readonly memoryReady = new DraftReady(memoryDrafts, this.readyHost('memories'));
+
+  /** The toast for replies whose grammar was fixed (AST-09). */
+  private readonly grammarNotice = new GrammarNotice((text, kind) => this.toast(text, kind));
 
   private lastMessage = new Map<number, number>();
 

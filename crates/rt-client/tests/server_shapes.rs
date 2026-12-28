@@ -314,6 +314,10 @@ fn generation_view_parses() {
             wait_seconds: 40,
         }),
         character_id: None,
+        repair: Some(rt_store::generations::RepairView {
+            message_id: 3,
+            changed: Some(true),
+        }),
         detail: serde_json::Value::Null,
         user_id: 1,
     };
@@ -323,6 +327,10 @@ fn generation_view_parses() {
     assert_eq!(c.auto_finish.map(|a| a.finish), Some("sentence".into()));
     assert_eq!(c.instruction.as_deref(), Some("Be brief."));
     assert_eq!(c.revised_swipe, Some(0));
+    assert_eq!(
+        c.repair.map(|r| (r.message_id, r.changed)),
+        Some((3, Some(true)))
+    );
     assert_eq!(c.progress.map(|p| p.queue_position), Some(3));
     let s = GenView {
         kind: GenKind::Summary,

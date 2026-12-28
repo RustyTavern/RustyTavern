@@ -267,6 +267,7 @@ fn send(
             samplers: [("temperature".to_string(), json!(TEMPERATURE))]
                 .into_iter()
                 .collect::<Map<_, _>>(),
+            overrides: Map::new(),
             label: label.chars().take(MAX_LABEL_CHARS).collect(),
             background: auto,
             with_replies: false,
