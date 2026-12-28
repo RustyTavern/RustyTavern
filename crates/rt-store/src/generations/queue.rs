@@ -305,13 +305,14 @@ pub fn start(
 /// Puts a running background job back in the queue so a reply can use its
 /// connection; it starts over later. Only summary and text jobs can: their
 /// text is not in the chat, so nothing the user sees is lost. False when
-/// the job is not a running one of those.
+/// the job is not a running one of those. A repair is then no longer one
+/// that a person started, see `Repair::by_hand`.
 pub fn requeue(conn: &Connection, id: i64) -> Result<bool> {
     let n = conn.execute(
         "UPDATE generations SET status = 'queued', output = '', error = NULL,
             started_at = NULL, prompt_tokens = NULL, summary_to = NULL,
             summary_left = NULL, summary_rev = NULL, rev = rev + 1,
-            detail = json_remove(detail, '$.cut')
+            detail = json_remove(detail, '$.cut', '$.by_hand')
          WHERE id = ?1 AND status = 'running' AND kind IN ('summary', 'text')",
         params![id],
     )?;

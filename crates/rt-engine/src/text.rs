@@ -240,6 +240,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     if asked.context == Context::None {
         let job = prepare_alone(engine, g, asked).await?;
         crate::trackers::may_run(g, job.kind)?;
+        crate::grammar::may_run(g, job.kind)?;
         return Ok(job);
     }
     let mut job = crate::prompt::prepare(engine, g).await?;

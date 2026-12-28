@@ -10,6 +10,11 @@ use super::*;
 const BROKEN: &str = "she opens the gate it creak loudly and {{user}} steps in";
 const FIXED: &str = "She opens the gate. It creaks loudly, and {{user}} steps in.";
 
+/// The way a model is told to answer.
+fn marked(text: &str) -> String {
+    format!("<reply>\n{text}\n</reply>")
+}
+
 async fn edit(g: &Gen, op: &str, m: i64, text: &str) -> i64 {
     let rev = g.message(m).await["rev"].clone();
     let body = json!({"op_id": op, "base_rev": rev, "text": text});
@@ -54,8 +59,7 @@ fn text(m: &Value) -> &str {
 
 #[tokio::test]
 async fn a_repair_is_an_edit_that_keeps_the_old_text() {
-    let answer = format!("<reply>\n{FIXED}\n</reply>");
-    let g = setup(&[&answer], 1).await;
+    let g = setup(&[&marked(FIXED)], 1).await;
     let (m, rev) = broken(&g).await;
     g.say("op-gr-say-1", "A later message.").await;
     let set = json!({"overrides": {"sampler.temperature": 0.25, "max_tokens": 700}});
@@ -88,7 +92,7 @@ async fn a_repair_is_an_edit_that_keeps_the_old_text() {
 
 #[tokio::test]
 async fn a_reply_without_mistakes_is_not_touched() {
-    let g = setup(&[BROKEN], 1).await;
+    let g = setup(&[&marked(BROKEN)], 1).await;
     let (m, rev) = broken(&g).await;
     let id = one(&g, "op-gr-same-1", m, rev).await;
     let done = g.finished(id).await;
@@ -100,7 +104,10 @@ async fn a_reply_without_mistakes_is_not_touched() {
 #[tokio::test]
 async fn an_answer_that_is_not_a_repair_changes_nothing() {
     for answer in [
-        "Thunder rolls over the hills while nobody dares to open that old door.",
+        "<reply>Thunder rolls over the hills while {{user}} waits for that door.</reply>",
+        // Whole, but nothing says so, or where the reply ends.
+        "She opens the gate. It creaks loudly, and {{user}} steps in. I fixed two mistakes!",
+        "<reply>She opens the gate. It creaks loudly.</reply>",
         "<reply>She opens the gate. It creaks loudly, and",
         "<reply></reply>",
     ] {
@@ -113,6 +120,42 @@ async fn an_answer_that_is_not_a_repair_changes_nothing() {
         let after = g.message(m).await;
         assert_eq!((text(&after), &after["rev"]), (BROKEN, &json!(rev)));
     }
+}
+
+/// Fixes `before` with a model that answers `after`, and returns the reply.
+async fn repaired(before: &str, after: &str) -> (Value, String) {
+    let g = setup(&[&marked(after)], 1).await;
+    let (m, _) = broken(&g).await;
+    let rev = edit(&g, "op-gr-text1", m, before).await;
+    let id = one(&g, "op-gr-text2", m, rev).await;
+    let done = g.finished(id).await;
+    (done, text(&g.message(m).await).to_string())
+}
+
+#[tokio::test]
+async fn a_passage_or_a_meaning_that_was_lost_is_not_saved() {
+    let long = "she opens the gate and walk slowly down the long gravel path toward the old house, her lantern swinging, while the wind pulls at her coat and the dogs bark somewhere behind the barn.";
+    let end = "Then she draws the knife. \"I know you killed him,\" she says.";
+    for (before, after) in [
+        (format!("{long}\n\n{end}"), long),
+        (format!("{long} {end}"), long),
+        (
+            "\"I do not love you, and I never will.\"".into(),
+            "\"I do love you, and I will.\"",
+        ),
+    ] {
+        let (done, now) = repaired(&before, after).await;
+        assert_eq!(done["status"], "error", "{done}");
+        assert_eq!(now, before);
+    }
+}
+
+#[tokio::test]
+async fn very_bad_grammar_can_be_repaired() {
+    let before = "she walk too the dor an open it slow she look out side an see him stand their in teh rane he dont say nothin";
+    let after = "She walks to the door and opens it slowly. She looks outside and sees him standing there in the rain. He doesn't say anything.";
+    let (done, now) = repaired(before, after).await;
+    assert_eq!(now, after, "{done}");
 }
 
 #[tokio::test]
@@ -189,7 +232,7 @@ async fn a_new_alternate_being_written_is_left_alone() {
 
 #[tokio::test]
 async fn a_request_with_one_bad_reply_queues_nothing() {
-    let g = setup(&[FIXED], 200).await;
+    let g = setup(&[&marked(FIXED)], 200).await;
     let (m, rev) = broken(&g).await;
     let mine = g.say("op-gr-say-2", "my own words").await;
     let mine = (mine["id"].as_i64().unwrap(), mine["rev"].as_i64().unwrap());
@@ -235,7 +278,7 @@ async fn stopping_changes_nothing() {
 
 #[tokio::test]
 async fn a_restart_starts_the_repair_over_and_saves_it_once() {
-    let g = setup(&[FIXED], 1).await;
+    let g = setup(&[&marked(FIXED)], 1).await;
     let (m, rev) = broken(&g).await;
     // The store as a server that died mid-answer leaves it. The engine is
     // not woken, and recovery runs before anything else.
@@ -308,5 +351,58 @@ async fn a_service_that_wants_a_person_gets_one_reply_at_a_time() {
     };
     let why = ask(vec![(m, rev), (m + 1, 1)]).await.unwrap_err();
     assert!(why.to_string().contains("one reply at a time"), "{why}");
-    assert_eq!(ask(vec![(m, rev)]).await.unwrap().len(), 1);
+    let id = ask(vec![(m, rev)]).await.unwrap()[0].id;
+    // It was running when the server stopped, so nobody started it this time.
+    g.h.store
+        .write(rt_store::Durability::Full, move |tx| {
+            assert!(gens::start(tx, id, None, None)?);
+            gens::recover(tx)
+        })
+        .await
+        .unwrap();
+    g.h.state.engine.wake();
+    let done = g.finished(id).await;
+    assert_eq!(done["status"], "error", "{done}");
+    assert!(done["error"].as_str().unwrap().contains("by hand"));
+    assert!(nai.requests().is_empty(), "nothing was sent");
+
+    // Started by hand, it is sent.
+    let id = ask(vec![(m, rev)]).await.unwrap()[0].id;
+    g.h.state.engine.wake();
+    g.finished(id).await;
+    assert_eq!(nai.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn one_of_several_is_not_sent_to_a_service_that_wants_a_person() {
+    let g = setup(&[&marked(FIXED)], 1).await;
+    let (m, rev) = broken(&g).await;
+    let (_, second) = g.generate("op-gr-many-1", json!({"kind": "new"})).await;
+    g.finished(second["id"].as_i64().unwrap()).await;
+    let other = second["message_id"].as_i64().unwrap();
+    let other = (other, g.message(other).await["rev"].as_i64().unwrap());
+    let sent = g.fake.requests().len();
+    let (me, chat) = (g.me, g.chat);
+    let jobs = g
+        .h
+        .store
+        .write(rt_store::Durability::Full, move |tx| {
+            let none = serde_json::Map::new();
+            let jobs = rt_engine::grammar::queue_repairs(tx, me, chat, &[(m, rev), other], &none)?;
+            // The connection is changed before the engine gets to them.
+            tx.execute("UPDATE connections SET kind = 'novelai'", [])?;
+            Ok(jobs)
+        })
+        .await
+        .unwrap();
+    g.h.state.engine.wake();
+    for job in jobs {
+        let done = g.finished(job.id).await;
+        assert_eq!(done["status"], "error", "{done}");
+        assert!(
+            done["error"].as_str().unwrap().contains("by hand"),
+            "{done}"
+        );
+    }
+    assert_eq!(g.fake.requests().len(), sent, "nothing was sent");
 }

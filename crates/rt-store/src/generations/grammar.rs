@@ -18,6 +18,10 @@ pub struct Repair {
     pub message_id: i64,
     /// Hash of the text that the model read.
     pub read: String,
+    /// A person asked for this one request: it is not one of several, and
+    /// not a repair that starts over by itself.
+    #[serde(default)]
+    pub by_hand: bool,
     /// The answer stopped at the token limit.
     #[serde(default)]
     pub cut: bool,
@@ -97,6 +101,7 @@ pub fn to_repair(
         Repair {
             message_id,
             read,
+            by_hand: false,
             cut: false,
             changed: None,
         },

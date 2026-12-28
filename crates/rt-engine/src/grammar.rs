@@ -14,6 +14,7 @@ use rt_store::rusqlite::Connection;
 use rt_store::{StoreError, connections};
 use serde_json::{Map, Value, json};
 
+use crate::JobError;
 use crate::prompt::setting;
 use crate::request::snapshot;
 use crate::text::{Context, TextJob, queue};
@@ -60,10 +61,24 @@ pub fn queue_repairs(
         .unwrap_or(0) as usize;
     let mut jobs = Vec::with_capacity(replies.len());
     for &(id, base_rev) in replies {
-        let (text, job) = gens::to_repair(tx, uid, chat_id, id, base_rev)?;
+        let (text, mut job) = gens::to_repair(tx, uid, chat_id, id, base_rev)?;
+        job.by_hand = replies.len() == 1;
         jobs.push(send(tx, uid, chat_id, &text, &job, usual, overrides)?);
     }
     Ok(jobs)
+}
+
+/// Refuses to send a repair that nobody started by hand to a service that
+/// wants a person for each request: the connection changed while it waited,
+/// or it starts over after a restart.
+pub(crate) fn may_run(g: &GenView, kind: Kind) -> Result<(), JobError> {
+    let by_hand = g.detail.get("by_hand").and_then(Value::as_bool) == Some(true);
+    if g.owner == gens::OWNER_GRAMMAR && kind.needs_a_person() && !by_hand {
+        return Err(JobError::invalid(
+            "This service wants a person to start each request, so the reply was left as it was. Fix its grammar again by hand, one reply at a time.",
+        ));
+    }
+    Ok(())
 }
 
 fn send(
