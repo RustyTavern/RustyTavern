@@ -381,7 +381,8 @@ async fn restart_marks_a_running_summary_interrupted_with_its_partial_draft() {
                 },
             )?;
             gens::start(tx, g.id, None, None)?;
-            gens::set_summary_range(tx, g.id, head, 0, 0)?;
+            let read = rt_store::memory::branch_now(tx, chat.chat_id, head)?.read(head, None);
+            gens::set_summary_range(tx, g.id, head, 0, 0, &read)?;
             gens::flush(tx, g.id, "They met at")?;
             Ok(g.id)
         })

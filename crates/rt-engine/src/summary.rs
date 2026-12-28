@@ -333,13 +333,16 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     let chat_id = g.chat()?;
     let to = g.request.get("summary_to").and_then(Value::as_i64);
     let from = gens::catch_up_from(g);
-    let (conn_view, user, mut pending, prev, char_name, user_name) = engine
+    let (conn_view, user, mut pending, branch, prev, char_name, user_name) = engine
         .store
         .read(move |c| {
+            // One snapshot, so what is noted is what the prompt has.
+            let c = &*c.unchecked_transaction()?;
             let conn_view = connections::get(c, gc.user_id, gc.connection_id)?;
             let user = users::by_id(c, gc.user_id)?
                 .ok_or_else(|| rt_store::StoreError::NotFound(format!("User {}", gc.user_id)))?;
             let pending = memory::pending(c, gc.user_id, chat_id, to)?;
+            let branch = memory::branch_now(c, chat_id, pending.to)?;
             let prev = from.map(|id| gens::get(c, gc.user_id, id)).transpose()?;
             let char_name = rt_store::conversation::members(c, chat_id)?
                 .into_iter()
@@ -348,7 +351,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
                 .unwrap_or_default();
             let user_name = personas::for_chat(c, gc.user_id, chat_id)?
                 .map_or(personas::FALLBACK_NAME.to_string(), |p| p.name);
-            Ok((conn_view, user, pending, prev, char_name, user_name))
+            Ok((conn_view, user, pending, branch, prev, char_name, user_name))
         })
         .await?;
     let mut current = pending.summary.as_ref().map(|s| s.content.clone());
@@ -363,6 +366,9 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
             ));
         }
     }
+    let before = prev
+        .as_ref()
+        .and_then(|p| Some((gens::summary_read(p)?, p.summary_to?)));
     if let Some(prev) = prev {
         // Pick up after the last finished chunk, from its text.
         let after = prev
@@ -485,6 +491,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
             to,
             left: left as i64,
             rev: pending.base_rev,
+            read: branch.read(to, before.as_ref().map(|(r, last)| (r, *last))),
         }),
         left_out: None,
         memories_left_out: Vec::new(),

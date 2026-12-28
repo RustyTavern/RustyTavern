@@ -47,6 +47,7 @@ pub use steps::{
 pub use summary::{
     CatchUp, Draft, accept_draft, catch_up_from, catch_up_successor, discard_draft, edit_draft,
     failed_summary_job, last_auto_target, recently_changed_chats, set_summary_range, summary_job,
+    summary_read,
 };
 
 pub(crate) use text::newest_of;

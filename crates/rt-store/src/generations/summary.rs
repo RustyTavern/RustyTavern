@@ -3,7 +3,7 @@
 //! Chat summary jobs: drafts, catching up in chunks and automatic runs.
 
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::queue::{Enqueue, enqueue};
@@ -12,6 +12,7 @@ use super::{
 };
 use crate::conversation as conv;
 use crate::error::{Result, StoreError};
+use crate::memory::{SummaryRead, branch_now, to_json};
 use crate::sync;
 
 /// Progress of a catch-up (MEM-05): a long chat summarized in ordered
@@ -57,7 +58,7 @@ pub fn catch_up_from(g: &GenView) -> Option<i64> {
 }
 
 /// Where a summary job's draft stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Draft {
     /// Waiting for the user to accept, edit or discard it.
@@ -245,21 +246,29 @@ pub fn recently_changed_chats(conn: &Connection, since: i64) -> Result<Vec<(i64,
 }
 
 /// Records what a summary job covers, in the write that starts it: the
-/// last message in its prompt, how many did not fit, and the summary
-/// revision it starts from.
+/// last message in its prompt, how many did not fit, the summary revision
+/// it starts from and what the messages said.
 pub fn set_summary_range(
     conn: &Connection,
     id: i64,
     to: i64,
     left: i64,
     summary_rev: i64,
+    read: &SummaryRead,
 ) -> Result<()> {
     conn.execute(
-        "UPDATE generations SET summary_to = ?2, summary_left = ?3, summary_rev = ?4
+        "UPDATE generations SET summary_to = ?2, summary_left = ?3, summary_rev = ?4,
+            request = json_set(request, '$.summary_read', json(?5))
          WHERE id = ?1 AND kind = 'summary'",
-        params![id, to, left, summary_rev],
+        params![id, to, left, summary_rev, to_json(read)?],
     )?;
     Ok(())
+}
+
+/// What the messages said when job `g` read them. `None` before it started,
+/// and for jobs of versions that did not note it.
+pub fn summary_read(g: &GenView) -> Option<SummaryRead> {
+    SummaryRead::deserialize(g.request.get("summary_read")?).ok()
 }
 
 /// The chat's summary job `id` with an open draft, or why there is none.
@@ -336,6 +345,10 @@ pub fn edit_draft(
 /// `summary_to`. `base_rev` is the summary revision the client saw; a
 /// stale one is a conflict and the draft stays open. `content` replaces
 /// the draft's text when given.
+///
+/// When a message the job read has changed since, the summary is saved as
+/// out of date. When the last one was deleted, it covers up to the message
+/// before it.
 pub fn accept_draft(
     conn: &Connection,
     user_id: i64,
@@ -348,20 +361,36 @@ pub fn accept_draft(
     let to = g.summary_to.ok_or_else(|| {
         StoreError::Invalid("this summary job never started, so it covers nothing".into())
     })?;
+    let deleted = conv::message_row(conn, user_id, to)?.deleted;
+    let last = if deleted {
+        conv::live_parent_of(conn, to)?.ok_or_else(|| {
+            StoreError::Invalid(
+                "every message this summary draft covers was deleted; discard the draft".into(),
+            )
+        })?
+    } else {
+        to
+    };
+    let outdated = deleted
+        || match summary_read(&g) {
+            Some(read) => branch_now(conn, chat_id, to)?.differs(&read, to),
+            None => false,
+        };
     let text = content.unwrap_or(&g.output).trim().to_string();
     let prompt = g.request.get("summary_prompt").and_then(Value::as_str);
-    let saved = crate::memory::save_summary(
+    let saved = crate::memory::save_draft(
         conn,
         user_id,
         chat_id,
         base_rev,
         &crate::memory::NewSummary {
             content: &text,
-            last_message_id: to,
+            last_message_id: last,
             source: crate::memory::Source::Generated,
             connection_id: Some(g.connection_id),
             prompt,
         },
+        outdated,
     )?;
     set_draft(conn, id, "accepted", Some(&text))?;
     Ok(saved)

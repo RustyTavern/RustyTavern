@@ -2479,6 +2479,7 @@ mod stop;
 mod summary;
 mod summary_auto;
 mod summary_catch_up;
+mod summary_changed;
 mod summary_job;
 mod swipes;
 mod text;
