@@ -243,6 +243,33 @@ fn post_bytes(path: &str, body: Vec<u8>) -> Request<Body> {
 }
 
 #[tokio::test]
+async fn export_keeps_non_ascii_name_in_content_disposition() {
+    let h = harness(AuthMode::Local).await;
+    let card = CardJson::parse(
+        json!({"spec": "chara_card_v2", "spec_version": "2.0", "data": {"name": "Öst"}})
+            .to_string()
+            .into_bytes(),
+    )
+    .unwrap();
+    let file = rt_core::card::export_png(&png(60, 90), &card, None).unwrap();
+    let (s, _, j) = send(
+        &h.app,
+        post_bytes("/api/characters/import?op_id=op-imp-0900", file),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let id = j["id"]
+        .as_i64()
+        .or_else(|| j["character"]["id"].as_i64())
+        .unwrap();
+    let (s, headers, _) = raw(&h.app, get(&format!("/api/characters/{id}/export"), None)).await;
+    assert_eq!(s, StatusCode::OK);
+    let d = headers["content-disposition"].to_str().unwrap();
+    assert!(d.contains("filename*=UTF-8''%C3%96st.png"), "{d}");
+    assert!(d.contains("filename=\"_st.png\""), "{d}");
+}
+
+#[tokio::test]
 async fn edit_import_export_and_restore_cards() {
     let h = harness(AuthMode::Local).await;
     let card = CardJson::parse(

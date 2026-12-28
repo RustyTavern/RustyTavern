@@ -569,6 +569,30 @@ fn file_name(name: &str, ext: &str) -> String {
     )
 }
 
+/// `attachment` header with an ASCII `filename` fallback and the real name in
+/// `filename*` (RFC 6266), because header values cannot carry other characters.
+fn content_disposition(name: &str) -> String {
+    let fallback: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let mut encoded = String::new();
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.') {
+            encoded.push(b as char);
+        } else {
+            encoded.push_str(&format!("%{b:02X}"));
+        }
+    }
+    format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")
+}
+
 /// `GET /api/characters/{id}/export?format=png|json&version=`: a card file
 /// SillyTavern and other frontends read (LIB-21).
 pub async fn export(
@@ -606,8 +630,7 @@ pub async fn export(
     .map_err(ApiError::internal)??;
     let mut h = HeaderMap::new();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
-    let disposition = format!("attachment; filename=\"{}\"", file_name(&v.name, ext));
-    if let Ok(v) = HeaderValue::from_str(&disposition) {
+    if let Ok(v) = HeaderValue::from_str(&content_disposition(&file_name(&v.name, ext))) {
         h.insert(header::CONTENT_DISPOSITION, v);
     }
     Ok((h, bytes).into_response())
@@ -745,4 +768,26 @@ pub async fn assign(
         },
     )
     .await
+}
+
+#[cfg(test)]
+mod disposition_tests {
+    use super::*;
+
+    #[test]
+    fn non_ascii_name_gets_fallback_and_utf8_name() {
+        let d = content_disposition(&file_name("Öst", "png"));
+        assert_eq!(
+            d,
+            "attachment; filename=\"_st.png\"; filename*=UTF-8''%C3%96st.png"
+        );
+        assert!(HeaderValue::from_str(&d).is_ok());
+    }
+
+    #[test]
+    fn ascii_name_keeps_both_forms() {
+        let d = content_disposition("Ann.png");
+        assert!(d.contains("filename=\"Ann.png\""));
+        assert!(d.contains("filename*=UTF-8''Ann.png"));
+    }
 }
