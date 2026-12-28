@@ -456,10 +456,13 @@ pub fn run(rt: &tokio::runtime::Runtime, local: Local, args: WindowArgs) -> anyh
     })?;
     {
         let handle = handle.clone();
+        let stop = {
+            let _runtime = rt.enter();
+            crate::stop_signal()?
+        };
         rt.spawn(async move {
-            if tokio::signal::ctrl_c().await.is_ok() {
-                handle.quit();
-            }
+            stop.await;
+            handle.quit();
         });
     }
 
@@ -495,11 +498,11 @@ pub fn run(rt: &tokio::runtime::Runtime, local: Local, args: WindowArgs) -> anyh
                  Stop it with Ctrl+C in its terminal."
             ));
             let ended = rt.block_on(async {
-                tokio::select! {
-                    _ = tokio::signal::ctrl_c() => None,
+                anyhow::Ok(tokio::select! {
+                    () = crate::stop_signal()? => None,
                     r = &mut r.serving => Some(r),
-                }
-            });
+                })
+            })?;
             match ended {
                 Some(result) => result.context("the server task failed")?,
                 None => rt.block_on(r.stop()),
