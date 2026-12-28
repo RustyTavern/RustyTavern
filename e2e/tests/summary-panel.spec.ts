@@ -92,6 +92,20 @@ test('summarize, accept, see the marker, and the next request leaves the message
   for (const w of WORDS) expect(prompt).not.toContain(`${w} ${title}`);
 });
 
+test('a draft accepted after one of its messages was edited says it is out of date', async ({ page }) => {
+  const title = 'edited';
+  const id = await chatWithMessages(title);
+  await open(page, title);
+  await openPanel(page);
+  await panel(page).getByRole('button', { name: 'Summarize', exact: true }).click();
+  await expect(panel(page).getByRole('textbox', { name: 'Draft summary' })).toBeVisible();
+
+  const bravo = (await messages(id)).find((m) => m.parts[0].content === `bravo ${title}`);
+  await env.api.post(`/api/messages/${bravo.id}/edit`, { base_rev: bravo.rev, text: `zulu ${title}` });
+  await panel(page).getByRole('button', { name: 'Accept' }).click();
+  await expect(panel(page).getByTestId('summary-stale')).toBeVisible();
+});
+
 test('Summarize up to here ends the summary at that message, and Discard drops the draft', { tag: '@phone' }, async ({ page }) => {
   const title = 'upto';
   const id = await chatWithMessages(title);

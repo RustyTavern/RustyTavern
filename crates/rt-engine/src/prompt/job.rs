@@ -53,11 +53,12 @@ pub struct LeftOut {
 }
 
 /// What a summary job's prompt reaches.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct SummaryRange {
     pub to: i64,
     pub left: i64,
     pub rev: i64,
+    pub read: rt_store::memory::SummaryRead,
 }
 
 impl Job {

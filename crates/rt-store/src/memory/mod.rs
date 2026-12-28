@@ -15,6 +15,7 @@ pub mod item;
 mod prompt;
 pub mod scene;
 pub mod summary;
+mod told;
 pub mod topic;
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -25,6 +26,7 @@ use crate::error::{Result, StoreError};
 pub(crate) use copy::copy_books;
 pub use prompt::{ForPrompt, books_for_prompt};
 pub use summary::*;
+pub use told::{BranchNow, SummaryRead, branch_now};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]

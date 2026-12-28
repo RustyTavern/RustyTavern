@@ -171,6 +171,8 @@ fn emit(conn: &Connection, user_id: i64, s: &Summary) -> Result<()> {
 enum Why {
     /// Somebody stands by the text, so it is up to date.
     Save,
+    /// A new text whose messages changed since they were read (#961).
+    SaveOutdated,
     Clear,
     Restore,
 }
@@ -187,13 +189,18 @@ fn write(
     why: Why,
 ) -> Result<Summary> {
     let cleared = why == Why::Clear;
+    let stale = match why {
+        Why::Save => Some(false),
+        Why::SaveOutdated => Some(true),
+        Why::Clear | Why::Restore => None,
+    };
     let now = now_secs();
     let h = hash(n.content);
     let id = match &current {
         Some(s) => {
             conn.execute(
                 "UPDATE memory_entries SET content = ?2, last_message_id = ?3, content_hash = ?4,
-                    source = ?5, connection_id = ?6, prompt = ?7, stale = stale AND NOT ?10,
+                    source = ?5, connection_id = ?6, prompt = ?7, stale = coalesce(?10, stale),
                     rev = rev + 1,
                     updated_at = ?8, deleted_at = ?9,
                     text_rev = CASE WHEN content = ?2 AND last_message_id = ?3 AND NOT stale
@@ -209,7 +216,7 @@ fn write(
                     n.prompt,
                     now,
                     cleared.then_some(now),
-                    why == Why::Save
+                    stale
                 ],
             )?;
             s.id
@@ -217,8 +224,9 @@ fn write(
         None => {
             conn.execute(
                 "INSERT INTO memory_entries (user_id, chat_id, kind, content, last_message_id,
-                    content_hash, source, connection_id, prompt, created_at, updated_at, text_rev)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10,
+                    content_hash, source, connection_id, prompt, created_at, updated_at, stale,
+                    text_rev)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11,
                     (SELECT rev FROM chats WHERE id = ?2))",
                 params![
                     user_id,
@@ -230,7 +238,8 @@ fn write(
                     n.source.as_str(),
                     n.connection_id,
                     n.prompt,
-                    now
+                    now,
+                    stale.unwrap_or(false)
                 ],
             )?;
             conn.last_insert_rowid()
@@ -269,6 +278,35 @@ pub fn save_summary(
     base_rev: i64,
     n: &NewSummary<'_>,
 ) -> Result<Summary> {
+    save(conn, user_id, chat_id, base_rev, n, Why::Save)
+}
+
+/// [`save_summary`] for a text the model wrote from messages that may have
+/// changed since; `outdated` says whether they did.
+pub(crate) fn save_draft(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    base_rev: i64,
+    n: &NewSummary<'_>,
+    outdated: bool,
+) -> Result<Summary> {
+    let why = if outdated {
+        Why::SaveOutdated
+    } else {
+        Why::Save
+    };
+    save(conn, user_id, chat_id, base_rev, n, why)
+}
+
+fn save(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    base_rev: i64,
+    n: &NewSummary<'_>,
+    why: Why,
+) -> Result<Summary> {
     chat_row(conn, user_id, chat_id)?;
     let current = load(conn, chat_id)?;
     check_base(&current, chat_id, base_rev)?;
@@ -284,7 +322,7 @@ pub fn save_summary(
         )));
     }
     check_covered_message(conn, user_id, chat_id, n.last_message_id)?;
-    write(conn, user_id, chat_id, current, n, Why::Save)
+    write(conn, user_id, chat_id, current, n, why)
 }
 
 /// Clears the summary: it stays stored and restorable, and leaves the

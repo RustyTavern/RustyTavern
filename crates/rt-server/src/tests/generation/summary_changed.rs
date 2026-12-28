@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! A summary draft saved after its messages changed is out of date (#961).
+
+use super::memory_drafts::{hide, ok, post, set, story};
+use super::*;
+
+async fn draft(g: &Gen, op: &str, base: i64) -> i64 {
+    let path = format!("/api/chats/{}/summary/generate", g.chat);
+    let job = ok(g, &path, json!({"op_id": op, "base_rev": base})).await;
+    let id = job["id"].as_i64().unwrap();
+    assert_eq!(g.finished(id).await["draft"], "open");
+    id
+}
+
+async fn accept(g: &Gen, op: &str, id: i64, base: i64) -> Value {
+    let path = format!("/api/chats/{}/summary/draft/accept", g.chat);
+    let body = json!({"op_id": op, "generation_id": id, "base_rev": base});
+    let saved = ok(g, &path, body.clone()).await;
+    assert_eq!(ok(g, &path, body).await, saved, "the same request again");
+    let path = format!("/api/chats/{}/summary", g.chat);
+    let (_, _, now) = send(&g.h.app, get(&path, None)).await;
+    assert_eq!(now["summary"]["stale"], saved["stale"]);
+    saved
+}
+
+async fn edit(g: &Gen, op: &str, id: i64, text: &str) {
+    let rev = g.message(id).await["rev"].clone();
+    let body = json!({"op_id": op, "base_rev": rev, "text": text});
+    ok(g, &format!("/api/messages/{id}/edit"), body).await;
+}
+
+async fn delete(g: &Gen, op: &str, id: i64) {
+    let rev = g.message(id).await["rev"].clone();
+    let body = json!({"op_id": op, "items": [{"id": id, "base_rev": rev}]});
+    ok(g, &format!("/api/chats/{}/messages/delete", g.chat), body).await;
+}
+
+#[tokio::test]
+async fn a_draft_saved_after_an_edit_is_out_of_date() {
+    let g = setup(&["Recap."], 1).await;
+    let ids = story(&g).await;
+    let id = draft(&g, "op-sc-gen01", 0).await;
+    edit(&g, "op-sc-edit1", ids[0], "I am Mira.").await;
+    let saved = accept(&g, "op-sc-acc01", id, 0).await;
+    assert_eq!(
+        (&saved["stale"], &saved["content"]),
+        (&json!(true), &json!("Recap."))
+    );
+
+    // Saving a text by hand stands by it.
+    let path = format!("/api/chats/{}/summary", g.chat);
+    let body = json!({"op_id": "op-sc-hand1", "base_rev": 1, "content": "Mira came.",
+        "last_message_id": ids[3]});
+    assert_eq!(ok(&g, &path, body).await["stale"], false);
+
+    // An update tells of the older messages through the text it read.
+    g.say("op-sc-say01", "Night falls.").await;
+    let id = draft(&g, "op-sc-gen02", 2).await;
+    edit(&g, "op-sc-edit2", ids[0], "I am Rin.").await;
+    assert_eq!(accept(&g, "op-sc-acc02", id, 2).await["stale"], true);
+}
+
+#[tokio::test]
+async fn a_draft_whose_messages_still_say_the_same_is_not() {
+    let g = setup(&["Recap."], 1).await;
+    let ids = story(&g).await;
+    hide(&g, "op-sc-hide1", ids[1], true).await;
+    let id = draft(&g, "op-sc-gen01", 0).await;
+    // None of this changes what the text tells of: a newer message, one it
+    // tells of hidden and shown, an edit and a delete taken back, and an
+    // edit of one it does not tell of.
+    let newer = g.say("op-sc-say01", "Night falls.").await;
+    edit(&g, "op-sc-edit0", newer["id"].as_i64().unwrap(), "Dawn.").await;
+    hide(&g, "op-sc-hide2", ids[0], true).await;
+    hide(&g, "op-sc-show2", ids[0], false).await;
+    hide(&g, "op-sc-hide3", ids[2], true).await;
+    edit(&g, "op-sc-edit1", ids[0], "I am Mira.").await;
+    edit(&g, "op-sc-edit2", ids[0], "I am Rin.").await;
+    edit(&g, "op-sc-edit3", ids[1], "The gate is open.").await;
+    delete(&g, "op-sc-del01", ids[3]).await;
+    let path = format!("/api/chats/{}/messages/restore", g.chat);
+    ok(&g, &path, json!({"op_id": "op-sc-undo1", "ids": [ids[3]]})).await;
+    let saved = accept(&g, "op-sc-acc01", id, 0).await;
+    assert_eq!(
+        (&saved["stale"], &saved["last_message_id"]),
+        (&json!(false), &json!(ids[3]))
+    );
+}
+
+#[tokio::test]
+async fn a_message_shown_again_before_the_draft_is_saved_marks_it() {
+    let g = setup(&["Recap."], 1).await;
+    let ids = story(&g).await;
+    hide(&g, "op-sc-hide1", ids[1], true).await;
+    let id = draft(&g, "op-sc-gen01", 0).await;
+    let sent = g.fake.requests().last().unwrap()["prompt"].to_string();
+    assert!(!sent.contains("is shut"), "{sent}");
+    hide(&g, "op-sc-show1", ids[1], false).await;
+    assert_eq!(accept(&g, "op-sc-acc01", id, 0).await["stale"], true);
+}
+
+#[tokio::test]
+async fn deleted_messages_mark_it_and_the_last_one_is_not_covered() {
+    let g = setup(&["Recap."], 1).await;
+    let ids = story(&g).await;
+    let id = draft(&g, "op-sc-gen01", 0).await;
+    delete(&g, "op-sc-del01", ids[1]).await;
+    let saved = accept(&g, "op-sc-acc01", id, 0).await;
+    assert_eq!(
+        (&saved["stale"], &saved["last_message_id"]),
+        (&json!(true), &json!(ids[3]))
+    );
+
+    let last = g.say("op-sc-say01", "Night falls.").await["id"]
+        .as_i64()
+        .unwrap();
+    let id = draft(&g, "op-sc-gen02", 1).await;
+    delete(&g, "op-sc-del02", last).await;
+    let saved = accept(&g, "op-sc-acc02", id, 1).await;
+    assert_eq!(
+        (&saved["stale"], &saved["last_message_id"]),
+        (&json!(true), &json!(ids[3]))
+    );
+}
+
+#[tokio::test]
+async fn a_draft_of_messages_that_are_all_deleted_cannot_be_saved() {
+    let g = setup(&["Recap."], 1).await;
+    let (_, _, chat) = send(&g.h.app, get(&format!("/api/chats/{}", g.chat), None)).await;
+    let id = draft(&g, "op-sc-gen01", 0).await;
+    let greeting = chat["messages"][0]["id"].as_i64().unwrap();
+    delete(&g, "op-sc-del01", greeting).await;
+    let path = format!("/api/chats/{}/summary/draft/accept", g.chat);
+    let body = json!({"op_id": "op-sc-acc01", "generation_id": id, "base_rev": 0});
+    let (s, j) = post(&g, &path, body).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+    assert!(j.to_string().contains("was deleted"), "{j}");
+}
+
+#[tokio::test]
+async fn another_alternate_reply_marks_it() {
+    let g = setup(&["Same."], 1).await;
+    let mut reply = 0;
+    for (op, kind) in [("op-sc-new01", "new"), ("op-sc-swp01", "swipe")] {
+        let (s, j) = g.generate(op, json!({"kind": kind})).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        g.finished(j["id"].as_i64().unwrap()).await;
+        reply = j["message_id"].as_i64().unwrap();
+    }
+    edit(&g, "op-sc-edit1", reply, "Another.").await;
+    let id = draft(&g, "op-sc-gen01", 0).await;
+    let rev = g.message(reply).await["rev"].clone();
+    let body = json!({"op_id": "op-sc-pick1", "base_rev": rev, "index": 0});
+    ok(&g, &format!("/api/messages/{reply}/swipe"), body).await;
+    assert_eq!(accept(&g, "op-sc-acc01", id, 0).await["stale"], true);
+}
+
+#[tokio::test]
+async fn an_automatic_summary_saved_without_review_is_marked_too() {
+    let tokens: Vec<String> = (0..30).map(|i| format!("w{i} ")).collect();
+    let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    let g = setup(&tokens, 40).await;
+    set(&g, "op-sc-set01", "summary_auto_every", json!(2)).await;
+    set(&g, "op-sc-set02", "summary_auto_save", json!(true)).await;
+    let ids = story(&g).await;
+    let engine = crate::engine::of(&g.h.state);
+    for (n, changes) in [(0, true), (1, false)] {
+        g.say(&format!("op-sc-say1{n}"), "One.").await;
+        g.say(&format!("op-sc-say2{n}"), "Two.").await;
+        assert_eq!(rt_engine::summary::auto_once(&engine).await, 1);
+        let (me, chat) = (g.me, g.chat);
+        let id =
+            g.h.store
+                .read(move |c| rt_store::generations::summary_job(c, me, chat))
+                .await
+                .unwrap()
+                .unwrap()
+                .id;
+        g.wait(id, |j| j["status"] == "running").await;
+        if changes {
+            edit(&g, "op-sc-edit1", ids[0], "I am Mira.").await;
+        }
+        assert_eq!(g.finished(id).await["draft"], "accepted");
+        let path = format!("/api/chats/{chat}/summary");
+        let (_, _, now) = send(&g.h.app, get(&path, None)).await;
+        assert_eq!(now["summary"]["stale"], changes, "{now}");
+        if changes {
+            // By hand, so the next round starts without a mark.
+            let s = &now["summary"];
+            let body = json!({"op_id": "op-sc-hand1", "base_rev": s["rev"],
+                "content": "Mira.", "last_message_id": s["last_message_id"]});
+            ok(&g, &path, body).await;
+        }
+    }
+}
+
+/// Hiding a message the summary tells of leaves the summary as it is, so an
+/// update builds on a text that tells of a message it does not see itself.
+#[tokio::test]
+async fn a_hidden_message_the_older_summary_tells_of_marks_the_update() {
+    for (cleared, stale) in [(false, true), (true, false)] {
+        let g = setup(&["Recap."], 1).await;
+        let ids = story(&g).await;
+        let id = draft(&g, "op-sc-gen01", 0).await;
+        assert_eq!(accept(&g, "op-sc-acc01", id, 0).await["stale"], false);
+        hide(&g, "op-sc-hide1", ids[0], true).await;
+        let mut base = 1;
+        if cleared {
+            // Then the job starts over and builds on no summary.
+            let path = format!("/api/chats/{}/summary/clear", g.chat);
+            ok(&g, &path, json!({"op_id": "op-sc-clr01", "base_rev": 1})).await;
+            base = 2;
+        }
+        g.say("op-sc-say01", "Night falls.").await;
+        let id = draft(&g, "op-sc-gen02", base).await;
+        edit(&g, "op-sc-edit1", ids[0], "I am Mira.").await;
+        let saved = accept(&g, "op-sc-acc02", id, base).await;
+        assert_eq!(saved["stale"], stale, "cleared: {cleared}");
+    }
+}

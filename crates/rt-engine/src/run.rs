@@ -111,7 +111,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
     // the inspector can show what was sent even after a crash mid-reply.
     let mut sent_view = job.sent(g.connection_id);
     let sent = serde_json::to_vec(&sent_view).unwrap_or_default();
-    let range = job.summary;
+    let range = job.summary.take();
     match engine
         .store
         .write(Durability::Full, move |tx| {
@@ -120,7 +120,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
                 gens::save_request(tx, id, &sent)?;
             }
             if let (true, Some(r)) = (started, range) {
-                gens::set_summary_range(tx, id, r.to, r.left, r.rev)?;
+                gens::set_summary_range(tx, id, r.to, r.left, r.rev, &r.read)?;
             }
             Ok(started)
         })

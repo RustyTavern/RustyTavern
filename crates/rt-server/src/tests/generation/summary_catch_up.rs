@@ -406,13 +406,14 @@ async fn a_restart_resumes_after_the_last_finished_chunk() {
                 },
             )?;
             gens::start(tx, g.id, None, None)?;
-            gens::set_summary_range(tx, g.id, head, 2, 0)?;
+            let read = rt_store::memory::branch_now(tx, chat.chat_id, head)?.read(head, None, None);
+            gens::set_summary_range(tx, g.id, head, 2, 0, &read)?;
             gens::finish(tx, g.id, End::Done, "Part one.", None)?;
             // The hand-over happened in the same write.
             let next = gens::summary_job(tx, me, chat.chat_id)?.unwrap();
             assert_ne!(next.id, g.id);
             gens::start(tx, next.id, None, None)?;
-            gens::set_summary_range(tx, next.id, head, 1, 0)?;
+            gens::set_summary_range(tx, next.id, head, 1, 0, &read)?;
             gens::flush(tx, next.id, "Part one and")?;
             Ok((g.id, next.id))
         })
@@ -495,4 +496,70 @@ async fn an_empty_later_chunk_keeps_the_finished_ones() {
     assert_eq!(jobs[0].output, "The road began.");
     let d = draft(&g).await;
     assert!(d["error"].as_str().unwrap().contains("accept it"), "{d}");
+}
+
+/// #961: the last chunk reads the text of the ones before, not their
+/// messages, so what changed since those were read counts too.
+#[tokio::test]
+async fn a_message_an_earlier_chunk_read_marks_the_summary_when_it_changed() {
+    let tokens = slow_tokens();
+    let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    for (n, change) in ["nothing", "during chunk 1", "during chunk 2"]
+        .iter()
+        .enumerate()
+    {
+        let g = setup(&tokens, 15).await;
+        let ids = long_chat(&g, "op-cu9").await;
+        let (_, j) = catch_up(&g, "op-cu9-gen", 0).await;
+        let first = j["id"].as_i64().unwrap();
+        g.wait(first, |j| j["status"] == "running").await;
+        if n == 2 {
+            second_chunk_running(&g).await;
+        }
+        if n > 0 {
+            let rev = g.message(ids[0]).await["rev"].clone();
+            let path = format!("/api/messages/{}/edit", ids[0]);
+            let body = json!({"op_id": "op-cu9-edit", "base_rev": rev, "text": "Changed."});
+            let (s, _, j) = send(&g.h.app, post_local(&path, body)).await;
+            assert_eq!(s, StatusCode::OK, "{j}");
+        }
+        let d = settled(&g).await;
+        assert!(d["catch_up"]["chunk"].as_i64() > Some(1), "{d}");
+        let body = json!({"op_id": "op-cu9-acc", "generation_id": d["id"], "base_rev": 0});
+        let (s, saved) = post(&g, "/draft/accept", body).await;
+        assert_eq!(s, StatusCode::OK, "{saved}");
+        assert_eq!(saved["stale"], n > 0, "{change}");
+    }
+}
+
+/// The run builds on a summary that tells of a message hidden since. An edit
+/// of that one during the first chunk still counts at the end.
+#[tokio::test]
+async fn a_hidden_message_the_older_summary_tells_of_marks_a_catch_up() {
+    let tokens = slow_tokens();
+    let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    let g = setup(&tokens, 15).await;
+    let ids = long_chat(&g, "op-cua").await;
+    let body = json!({"op_id": "op-cua-hand", "base_rev": 0, "content": "Earlier.",
+        "last_message_id": ids[0]});
+    let (s, j) = post(&g, "", body).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let change = async |op: &str, field: &str, value: Value| {
+        let rev = g.message(ids[0]).await["rev"].clone();
+        let path = format!("/api/messages/{}/edit", ids[0]);
+        let body = json!({"op_id": op, "base_rev": rev, field: value});
+        let (s, _, j) = send(&g.h.app, post_local(&path, body)).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+    };
+    change("op-cua-hide", "hidden", json!(true)).await;
+    let (_, j) = catch_up(&g, "op-cua-gen", 1).await;
+    let first = j["id"].as_i64().unwrap();
+    g.wait(first, |j| j["status"] == "running").await;
+    change("op-cua-edit", "text", json!("Changed.")).await;
+    let d = settled(&g).await;
+    assert!(d["catch_up"]["chunk"].as_i64() > Some(1), "{d}");
+    let body = json!({"op_id": "op-cua-acc", "generation_id": d["id"], "base_rev": 1});
+    let (s, saved) = post(&g, "/draft/accept", body).await;
+    assert_eq!(s, StatusCode::OK, "{saved}");
+    assert_eq!(saved["stale"], true, "{saved}");
 }
