@@ -21,6 +21,8 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(super) enum Does {
     Answer,
+    /// Answers with about 14,000 bytes.
+    AnswerLong,
     Hang,
     Panic,
 }
@@ -47,6 +49,9 @@ impl Tool for Probe {
         Box::pin(async move {
             match does {
                 Does::Answer => Outcome::Done(format!("answer {n}")),
+                Does::AnswerLong => {
+                    Outcome::Done(format!("answer {n} {}", "and more ".repeat(1500)))
+                }
                 Does::Hang => std::future::pending().await,
                 Does::Panic => panic!("the probe broke"),
             }
@@ -735,4 +740,104 @@ async fn words_do_not_answer_a_permission() {
     assert!(s.is_client_error(), "{e}");
     assert_eq!(g.state_of(&j["message_id"]).await, ["asking"]);
     assert_eq!(ran.load(SeqCst), 0);
+}
+
+/// About `bytes` of text that starts with `word`.
+pub(super) fn long(word: &str, bytes: usize) -> String {
+    format!("{word} {}", "blah ".repeat(bytes / 5))
+}
+
+#[tokio::test]
+async fn long_results_leave_the_newest_message_in_the_prompt() {
+    let (g, ran) = kobold(&[&[CALL], &[CALL, CALL], &["Done."]], Does::AnswerLong).await;
+    g.allow_tool("always").await;
+    g.user_setting("context_length", json!(2048)).await;
+    g.say("op-room-say01", "EARLIER").await;
+    g.say("op-room-say02", &long("NEWEST", 4000)).await;
+    let done = g.reply("op-room-gen01").await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(ran.load(SeqCst), 3);
+    let sent = g.fake.requests();
+    assert_eq!(sent.len(), 3);
+    for (i, r) in sent.iter().enumerate() {
+        let prompt = r["prompt"].as_str().unwrap();
+        assert!(prompt.contains("NEWEST"), "request {i}: {prompt}");
+        let tokens = rt_prompt::estimate_tokens(prompt);
+        assert!(tokens <= 2048 - 300, "request {i}: {tokens}");
+    }
+    // What fits of a result is still there, and says that it is not all.
+    let last = sent[2]["prompt"].as_str().unwrap();
+    for n in 1..=3 {
+        assert!(last.contains(&format!("answer {n} and more")), "{last}");
+    }
+    assert_eq!(last.matches("[The rest was cut off.]").count(), 3, "{last}");
+    // The message keeps the whole result.
+    let parts = g.tool_parts(&done["message_id"]).await;
+    assert!(parts[1].1["text"].as_str().unwrap().len() > 13_000);
+}
+
+#[tokio::test]
+async fn a_chat_api_gets_the_newest_message_beside_long_results() {
+    let call = json!({"tool_calls": [{"index": 0, "id": "call_a", "function": {"name": "probe", "arguments": "{}"}}]});
+    let (g, _) = chat_api(
+        vec![vec![call], vec![json!({"content": "There."})]],
+        Does::AnswerLong,
+    )
+    .await;
+    g.allow_tool("always").await;
+    g.user_setting("context_length", json!(2048)).await;
+    g.say("op-room-say01", &long("NEWEST", 4000)).await;
+    let done = g.reply("op-room-gen01").await;
+    assert_eq!(done["status"], "done", "{done}");
+    let sent = g.fake.lock().unwrap().clone();
+    let m = sent[1]["messages"].as_array().unwrap();
+    assert!(
+        m.iter()
+            .any(|m| m["role"] == "user" && m["content"].as_str().unwrap().contains("NEWEST"))
+    );
+    // The result in its own field is the shortened one.
+    let result = m[m.len() - 1]["content"].as_str().unwrap();
+    assert!(result.starts_with("answer 1 and more"), "{result}");
+    assert!(result.ends_with("[The rest was cut off.]"), "{result}");
+    assert!(result.len() < 2500, "{}", result.len());
+}
+
+#[tokio::test]
+async fn a_call_that_leaves_no_room_for_the_newest_message_ends_with_an_error() {
+    let (g, ran) = kobold(&[&["I look.", CALL], &["Never."]], Does::AnswerLong).await;
+    g.allow_tool("always").await;
+    g.user_setting("context_length", json!(2048)).await;
+    // The first request has room for it, by a few tokens.
+    let first = g.preview(json!({"kind": "new"})).await;
+    let left = 2048 - 300 - first["tokens"].as_u64().unwrap() as usize;
+    g.say("op-room-say01", &long("NEWEST", (left - 30) * 7 / 2))
+        .await;
+    let done = g.reply("op-room-gen01").await;
+    assert_eq!(done["status"], "error", "{done}");
+    let text = done.to_string();
+    assert!(text.contains("Raise the context size"), "{text}");
+    // What the model wrote and the result stay.
+    assert_eq!(done["output"], "I look.");
+    assert_eq!(g.tool_parts(&done["message_id"]).await.len(), 2);
+    assert_eq!(ran.load(SeqCst), 1);
+    let sent = g.fake.requests();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0]["prompt"].as_str().unwrap().contains("NEWEST"));
+}
+
+#[tokio::test]
+async fn an_edited_prompt_is_sent_as_written_however_long_it_is() {
+    let (g, _) = kobold(&[&[CALL], &["Done."]], Does::Answer).await;
+    g.allow_tool("always").await;
+    g.user_setting("context_length", json!(2048)).await;
+    g.say("op-room-say01", "NEWEST").await;
+    let edited = long("EDITED", 8000);
+    let (_, j) = g
+        .generate("op-room-gen01", json!({"kind": "new", "prompt": edited}))
+        .await;
+    let done = g.ended(&j["id"]).await;
+    assert_eq!(done["status"], "done", "{done}");
+    let prompt = g.fake.requests()[1]["prompt"].as_str().unwrap().to_string();
+    assert!(prompt.starts_with(&edited), "{prompt}");
+    assert!(prompt.contains("answer 1"), "{prompt}");
 }
