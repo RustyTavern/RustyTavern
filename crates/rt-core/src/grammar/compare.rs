@@ -33,19 +33,14 @@ pub fn same_reply(original: &str, fixed: &str) -> Result<(), &'static str> {
     if before.len() != after.len() {
         return Err("The model joined, split, added or left out paragraphs.");
     }
-    let (mut changed, mut total) = (0, 0);
-    let (mut gone, mut new) = (Vec::new(), Vec::new());
-    for (a, b) in before.iter().zip(&after) {
-        let steps = align(a, b).ok_or(REWRITE)?;
-        in_place(&steps, a, b)?;
-        negations(&steps, a, b)?;
-        for s in steps.iter().filter(|s| !s.kept) {
-            changed += 1;
-            gone.extend(&a[s.a..s.a + s.na]);
-            new.extend(&b[s.b..s.b + s.nb]);
-        }
-        total += a.len().max(b.len());
-    }
+    let pairs: Vec<_> = before.iter().zip(&after).collect();
+    let steps = pairs
+        .iter()
+        .map(|(a, b)| align(a, b))
+        .collect::<Option<Vec<_>>>()
+        .ok_or(REWRITE)?;
+    let changed = steps.iter().flatten().filter(|s| !s.kept).count();
+    let total: usize = pairs.iter().map(|(a, b)| a.len().max(b.len())).sum();
     let allowed = if total < WORDS_PER_CHANGE {
         0
     } else {
@@ -53,6 +48,15 @@ pub fn same_reply(original: &str, fixed: &str) -> Result<(), &'static str> {
     };
     if changed > allowed {
         return Err(REWRITE);
+    }
+    let (mut gone, mut new) = (Vec::new(), Vec::new());
+    for ((a, b), steps) in pairs.iter().zip(&steps) {
+        in_place(steps, a, b)?;
+        negations(steps, a, b)?;
+        for s in steps.iter().filter(|s| !s.kept) {
+            gone.extend(&a[s.a..s.a + s.na]);
+            new.extend(&b[s.b..s.b + s.nb]);
+        }
     }
     names(&gone, &new, &after)
 }
@@ -268,13 +272,8 @@ fn near(x: &str, y: &str) -> bool {
 
 /// Letters added, removed, replaced or swapped with the next one.
 fn distance(x: &[char], y: &[char]) -> usize {
-    let mut rows = vec![vec![0; y.len() + 1]; x.len() + 1];
-    for (i, row) in rows.iter_mut().enumerate() {
-        row[0] = i;
-    }
-    for j in 0..=y.len() {
-        rows[0][j] = j;
-    }
+    // Row and column 0 are the letters so far; the loop fills in the rest.
+    let mut rows: Vec<Vec<usize>> = (0..=x.len()).map(|i| (i..=i + y.len()).collect()).collect();
     for i in 1..=x.len() {
         for j in 1..=y.len() {
             let same = usize::from(x[i - 1] != y[j - 1]);
