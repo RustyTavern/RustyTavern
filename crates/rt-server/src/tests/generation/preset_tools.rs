@@ -3,7 +3,7 @@
 //! Tool entries of a preset (PRM-16): declared tools, state sent as the
 //! answer to a call, and calls every reply starts with.
 
-use super::tools::{CALL, Does, chat_api, kobold};
+use super::tools::{CALL, Does, chat_api, kobold, long};
 use super::*;
 
 const NOTHING: &str = "";
@@ -296,4 +296,34 @@ async fn an_own_preset_comes_back_from_its_file_and_its_copy_has_the_entries() {
     let (_, _, copy) = send(&g.h.app, post_local("/api/presets", copy)).await;
     let (_, _, copied) = send(&g.h.app, read(copy["id"].as_i64().unwrap())).await;
     assert_eq!(copied, file);
+}
+
+#[tokio::test]
+async fn a_long_state_is_shortened_when_calls_need_its_room() {
+    let (g, _) = kobold(&[&[CALL], &["Done."]], Does::AnswerLong).await;
+    g.allow_tool("always").await;
+    g.user_setting("context_length", json!(2048)).await;
+    let mut state = world();
+    state["result"] = json!(long("STATE", 3000));
+    g.use_tools(&[state]).await;
+    // Fits beside the whole state, with no room for a call.
+    let left = 2048
+        - 300
+        - g.preview(json!({"kind": "new"})).await["tokens"]
+            .as_u64()
+            .unwrap();
+    g.say(
+        "op-pt-say001",
+        &long("NEWEST", (left as usize - 30) * 7 / 2),
+    )
+    .await;
+    let done = g.reply("op-pt-gen001").await;
+    assert_eq!(done["status"], "done", "{done}");
+    let sent = g.fake.requests();
+    let prompt = |i: usize| sent[i]["prompt"].as_str().unwrap();
+    assert!(prompt(0).contains("NEWEST"), "{}", prompt(0));
+    assert!(!prompt(0).contains("[The rest was cut off.]"));
+    for part in ["NEWEST", "STATE blah", "answer 1 and more"] {
+        assert!(prompt(1).contains(part), "{part}: {}", prompt(1));
+    }
 }

@@ -173,7 +173,9 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
                 Ok(s) => s,
                 Err(e) => break (End::Error, Some(e.message())),
             };
-            job.follow_up(&steps, round >= limit);
+            if let Err(e) = job.follow_up(&steps, round >= limit) {
+                break (End::Error, Some(e.message()));
+            }
             sent_view = job.sent(g.connection_id);
             save_sent(engine, id, &sent_view).await;
         }
