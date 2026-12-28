@@ -23,6 +23,7 @@ pub mod ollama;
 pub mod openai;
 pub mod service;
 pub mod sse;
+mod think;
 pub mod tools;
 
 use std::pin::Pin;
@@ -491,8 +492,7 @@ impl Finish {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Chunk {
     Text(String),
-    /// The model's thinking, from services that send it apart from the
-    /// reply.
+    /// The model's thinking, sent apart from the reply or split off it.
     Reasoning(String),
     /// Part of a tool call.
     ToolCall(tools::CallPiece),
@@ -605,6 +605,13 @@ pub async fn stream(
         Kind::Novelai => novelai::stream(target, req).await,
         Kind::Horde => horde::stream(target, req).await,
     }?;
+    // These pass on whatever the model writes, its thinking included.
+    let stream = match kind {
+        Kind::Koboldcpp | Kind::Ollama | Kind::Llamacpp | Kind::Openai => {
+            think::split(stream, &req.prompt)
+        }
+        _ => stream,
+    };
     Ok(if req.tools.is_empty() || kind.native_tools() {
         stream
     } else {

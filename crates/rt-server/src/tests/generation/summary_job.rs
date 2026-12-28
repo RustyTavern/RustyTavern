@@ -421,6 +421,21 @@ async fn a_summary_the_model_leaves_empty_is_an_error() {
     );
 }
 
+/// #651: thinking the length cut off is not a summary.
+#[tokio::test]
+async fn a_summary_that_is_only_thinking_is_an_error_and_no_draft() {
+    let g = setup(&["<think>They met", " at the gate and"], 1).await;
+    g.say("op-sj-think-1", "one").await;
+    let (s, j) = summarize(&g, "op-sj-think-gen", 0).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let done = g.finished(j["id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "error", "{done}");
+    assert_eq!(done["output"], "", "{done}");
+    assert!(done["draft"].is_null(), "{done}");
+    let error = done["error"].as_str().unwrap();
+    assert!(error.contains("no summary"), "{error}");
+}
+
 async fn set(g: &Gen, op: &str, scope: &str, key: &str, value: Value, base: i64) {
     let (s, _, j) = send(
         &g.h.app,

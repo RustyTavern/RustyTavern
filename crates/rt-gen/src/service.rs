@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::think::ThinkTags;
 use crate::{BackendError, Chunk, Finish, TextRequest};
 
 /// A service reached through the OpenAI-compatible clients that needs its
@@ -266,72 +267,6 @@ fn part(p: &Value) -> Chunk {
     match p.get("thinking").and_then(Value::as_array) {
         Some(inner) => Chunk::Reasoning(inner.iter().map(text).collect()),
         None => Chunk::Text(text(p)),
-    }
-}
-
-/// Splits a reply that opens with `<think>...</think>` as it streams. Tags
-/// anywhere else are part of the reply.
-#[derive(Default)]
-struct ThinkTags {
-    state: ThinkState,
-    /// Text that may be the start of a tag.
-    held: String,
-}
-
-#[derive(Default, PartialEq)]
-enum ThinkState {
-    #[default]
-    Start,
-    Thinking,
-    Reply,
-}
-
-impl ThinkTags {
-    const OPEN: &str = "<think>";
-    const CLOSE: &str = "</think>";
-
-    fn push(&mut self, t: &str) -> Vec<Chunk> {
-        let mut out = Vec::new();
-        self.held.push_str(t);
-        if self.state == ThinkState::Start {
-            let seen = self.held.trim_start();
-            if let Some(rest) = seen.strip_prefix(Self::OPEN) {
-                self.held = rest.to_string();
-                self.state = ThinkState::Thinking;
-            } else if Self::OPEN.starts_with(seen) {
-                return out;
-            } else {
-                self.state = ThinkState::Reply;
-            }
-        }
-        if self.state == ThinkState::Thinking {
-            if let Some(at) = self.held.find(Self::CLOSE) {
-                out.push(Chunk::Reasoning(self.held[..at].to_string()));
-                self.held.drain(..at + Self::CLOSE.len());
-                self.state = ThinkState::Reply;
-            } else {
-                // Keep back what may be the start of the closing tag.
-                let keep = (1..Self::CLOSE.len())
-                    .rev()
-                    .find(|n| self.held.ends_with(&Self::CLOSE[..*n]))
-                    .unwrap_or(0);
-                let send = self.held.len() - keep;
-                out.push(Chunk::Reasoning(self.held.drain(..send).collect()));
-                return out;
-            }
-        }
-        out.push(Chunk::Text(std::mem::take(&mut self.held)));
-        out
-    }
-
-    /// What was held back when the stream ends.
-    fn flush(&mut self) -> Vec<Chunk> {
-        let rest = std::mem::take(&mut self.held);
-        vec![if self.state == ThinkState::Thinking {
-            Chunk::Reasoning(rest)
-        } else {
-            Chunk::Text(rest)
-        }]
     }
 }
 
