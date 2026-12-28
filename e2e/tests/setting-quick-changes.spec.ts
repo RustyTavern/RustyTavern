@@ -2,7 +2,7 @@
 
 // Changing one setting again before the first change is saved (#921).
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Request } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
 import { openSettings } from '../lib/settings.ts';
@@ -24,12 +24,20 @@ test.beforeEach(async () => {
 
 const stored = async (key: string) => (await env.api.get<any>('/api/settings?scope=user')).entries[key]?.value;
 
-/** Slows saves down like a phone on Wi-Fi does. Gives the status of each answer. */
+/**
+ * Slows saves down like a phone on Wi-Fi does. Gives the status of each answer,
+ * but only for saves made from now on: an earlier one can be stored while its
+ * answer is still on the way, and would count as one of these (#983).
+ */
 async function slowSaves(page: Page): Promise<number[]> {
   const answers: number[] = [];
-  page.on('response', (r) => r.url().endsWith('/api/settings') && r.request().method() === 'POST' && answers.push(r.status()));
+  const slowed = new Set<Request>();
+  page.on('response', (r) => slowed.has(r.request()) && answers.push(r.status()));
   await page.route('**/api/settings', async (route) => {
-    if (route.request().method() === 'POST') await new Promise((r) => setTimeout(r, 150));
+    if (route.request().method() === 'POST') {
+      slowed.add(route.request());
+      await new Promise((r) => setTimeout(r, 150));
+    }
     await route.continue();
   });
   return answers;
