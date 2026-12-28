@@ -47,6 +47,7 @@ import type { OutsideMode } from './ui/modal.svelte';
 import { outsideMode } from './ui/modal.svelte';
 import { deviceLabel, pairCodeFromHash } from './devices/pairing';
 import { SettingRequests } from './settings/heard';
+import { KeyTurns } from './settings/keyTurns';
 import { isPageId, pageTab, type PageId } from './settings/pages';
 export interface SafeMode {
   active: boolean;
@@ -443,6 +444,7 @@ class App {
   }
 
   private readonly settingRequests = new SettingRequests();
+  private readonly settingTurns = new KeyTurns();
 
   async loadSettings(): Promise<void> {
     try {
@@ -464,23 +466,28 @@ class App {
 
   /**
    * Saves one user setting key with the revision this page saw, or with
-   * `base_rev`, the one an editor started from. False when it was not saved.
+   * `base_rev`, the one an editor started from. Waits for this page's earlier
+   * saves of the key, and then starts from those. False when it was not saved.
    * `quiet` is for saves the page makes by itself: a conflict still loads the
    * current value, but nobody is told about a change they did not make.
    */
   async setUserSetting(key: string, value: unknown, base_rev = this.userSettings[key]?.rev ?? 0, quiet = false): Promise<boolean> {
-    const body: SetSettings = { op_id: newOpId(), changes: [{ scope: 'user', key, value, base_rev }] };
     try {
-      await this.settingRequests.during(async (asked) => {
-        const r = await outbox.send<SetResult>('settings', { path: '/api/settings', body: { ...body }, label: 'Save setting' });
-        asked.saved('user', this.userSettings, key, value, r.revs[0] ?? 0);
-      });
+      await this.settingTurns.save(key, value, base_rev, (base) =>
+        this.settingRequests.during(async (asked) => {
+          const body: SetSettings = { op_id: newOpId(), changes: [{ scope: 'user', key, value, base_rev: base }] };
+          const r = await outbox.send<SetResult>('settings', { path: '/api/settings', body: { ...body }, label: 'Save setting' });
+          const rev = r.revs[0] ?? 0;
+          asked.saved('user', this.userSettings, key, value, rev);
+          this.settingTurns.saved(this.userSettings, key, rev);
+          return rev;
+        }),
+      );
       return true;
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'conflict') {
-        if (!quiet) this.toast(t('shell.settingConflict.otherTab'), 'info');
-        await this.loadSettings();
-      }
+      if (!quiet && e instanceof ApiError && e.code === 'conflict') this.toast(t('shell.settingConflict.otherTab'), 'info');
+      // After any refusal: an earlier save may have shown this value already.
+      await this.loadSettings();
       return false;
     }
   }
@@ -522,6 +529,7 @@ class App {
         if (p.scope === 'user') {
           if (p.value === null) delete this.userSettings[p.key];
           else this.userSettings[p.key] = { value: p.value, rev: p.rev };
+          this.settingTurns.heard(this.userSettings, p.key, p.value, p.rev);
         } else if (p.scope.startsWith('chat:')) {
           knownChat(Number(p.scope.slice(5)))?.applySetting(p);
         }
