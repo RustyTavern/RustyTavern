@@ -9,7 +9,6 @@
   import type { Connection } from '../../lib/api/types';
   import type { ChatState } from '../../lib/chat/chat.svelte';
   import { t } from '../../lib/i18n/index.svelte';
-  import { SaveTurn } from '../../lib/settings/saveTurn';
   import { isChanged, ROWS, toStore, typedCount, type CountKey, type LongChatKey, type LongChats } from '../../lib/settings/longChats';
 
   let { setting, now, connections, chat }: { setting: LongChatKey; now: LongChats; connections: Connection[]; chat?: ChatState } = $props();
@@ -25,20 +24,14 @@
     return setting in chat.settings ? { note: t('summary.own'), action: t('settings.row.reset'), label: t('summary.resetToAll', { setting: name }), drop } : null;
   });
 
-  const entry = () => (chat ? chat.settings : app.userSettings)[setting];
-  const revision = () => entry()?.rev ?? 0;
-
-  const turn = new SaveTurn(revision, async (raw, base) => {
-    if (!chat) return (await app.setUserSetting(setting, raw, base)) ? revision() : null;
+  async function store(raw: unknown): Promise<void> {
+    if (!chat) return void (await app.setUserSetting(setting, raw));
     try {
-      await chat.setSetting(setting, raw, base);
-      return revision();
+      await chat.setSetting(setting, raw);
     } catch (e) {
       app.toast(errText(e), 'error');
-      return null;
     }
-  });
-  const store = (raw: unknown) => turn.save(raw);
+  }
 
   const save = (v: LongChats[LongChatKey]) => store(toStore(setting, v, !!chat));
 

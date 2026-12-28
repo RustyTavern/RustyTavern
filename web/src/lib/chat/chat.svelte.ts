@@ -36,6 +36,7 @@ import type {
 } from '../api/types';
 import { outbox } from '../sync/outbox';
 import { SettingRequests } from '../settings/heard';
+import { KeyTurns } from '../settings/keyTurns';
 import { SummaryState } from './summary.svelte';
 import { MemoryDrafts } from '../memory/drafts.svelte';
 import { isReply, queue, type ReplyJob } from './generation.svelte';
@@ -364,6 +365,7 @@ export class ChatState {
   }
 
   private readonly settingRequests = new SettingRequests();
+  private readonly settingTurns = new KeyTurns();
 
   async loadSettings(): Promise<void> {
     try {
@@ -381,24 +383,32 @@ export class ChatState {
     this.settingRequests.hear(e);
     if (e.value === null) delete this.settings[e.key];
     else this.settings[e.key] = { value: e.value, rev: e.rev };
+    this.settingTurns.heard(this.settings, e.key, e.value, e.rev);
     if (e.key === 'persona') void this.refreshUserName();
   }
 
   /**
    * Saves one chat setting; `null` clears it back to the inherited value.
    * `base_rev` is the revision an edit started from, when that may be older
-   * than the one known now.
+   * than the one known now. Waits for this page's earlier saves of the key,
+   * and then starts from those.
    */
   async setSetting(key: string, value: unknown, base_rev = this.settings[key]?.rev ?? 0): Promise<void> {
-    const body: SetSettings = { op_id: newOpId(), changes: [{ scope: this.scope, key, value, base_rev }] };
     try {
-      await this.settingRequests.during(async (asked) => {
-        const r = await outbox.send<SetResult>('settings', { path: '/api/settings', body: { ...body }, label: 'Save chat setting' });
-        asked.saved(this.scope, this.settings, key, value, r.revs[0] ?? 0);
-      });
+      await this.settingTurns.save(key, value, base_rev, (base) =>
+        this.settingRequests.during(async (asked) => {
+          const body: SetSettings = { op_id: newOpId(), changes: [{ scope: this.scope, key, value, base_rev: base }] };
+          const r = await outbox.send<SetResult>('settings', { path: '/api/settings', body: { ...body }, label: 'Save chat setting' });
+          const rev = r.revs[0] ?? 0;
+          asked.saved(this.scope, this.settings, key, value, rev);
+          this.settingTurns.saved(this.settings, key, rev);
+          return rev;
+        }),
+      );
       if (key === 'persona') void this.refreshUserName();
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'conflict') await this.loadSettings();
+      // After any refusal: an earlier save may have shown this value already.
+      await this.loadSettings();
       throw e;
     }
   }

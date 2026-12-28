@@ -80,9 +80,7 @@ export class ChatQuickReplies {
   /** Saves one button's key, or removes it with `null`. False when it was not saved. */
   async save(level: Level, key: string, value: QuickReply | null): Promise<boolean> {
     if (level === 'global') {
-      await app.setUserSetting(key, value);
-      const now = app.userSettings[key]?.value;
-      const saved = value === null ? now === undefined : JSON.stringify(now) === JSON.stringify(value);
+      const saved = await app.setUserSetting(key, value);
       if (!saved) app.toast(t('chat.quickReplies.notSaved'), 'error');
       return saved;
     }
