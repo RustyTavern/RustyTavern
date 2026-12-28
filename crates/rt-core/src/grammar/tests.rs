@@ -73,6 +73,18 @@ fn takes_word_for_word_repairs_of_bad_grammar() {
             "Ele não está aqui, você não pode entrar, a mãe já saiu.",
         ),
         ("helo ther", "Hello there."),
+        ("we was late", "We were late."),
+        ("me is here", "I am here."),
+        ("I dont want no trouble", "I don't want any trouble."),
+        (
+            "he say nothing about it to her",
+            "He doesn't say anything about it to her.",
+        ),
+        ("he aint never seen it", "He has never seen it."),
+        (
+            "she open door and walk to window",
+            "She opens the door and walks to the window.",
+        ),
         (
             "you are here why did Ann leave",
             "Are you here? Why did Ann leave?",
@@ -121,7 +133,19 @@ fn refuses_another_meaning() {
         ("\"Yes.\"", "\"No.\""),
         ("\"Okay.\"", "\"No errors.\""),
         ("He refuses.", "She agrees."),
-        ("She pays 10 coins", "She pays 100 coins, and more."),
+        // Another negation nearby is no excuse.
+        ("No, I do not love you.", "No, I do love you."),
+        ("no i dont love you", "No, I do love you."),
+        ("No, I don't want to go.", "No, I want to go."),
+        ("No, I love you.", "No, I don't love you."),
+        (
+            "She did not open it, and nobody came.",
+            "She did open it and nobody came.",
+        ),
+        (
+            "She will not run. Nothing scares her.",
+            "She will run. Nothing scares her.",
+        ),
         (
             "彼女は門を開けた彼は待つ",
             "雨が降り続いている。誰もいない。",
@@ -158,4 +182,57 @@ fn a_very_long_line_can_be_compared() {
     let fixed = long.trim().to_string();
     taken(&long, &fixed);
     refused(&long, &format!("{}{P1}", fixed.replacen(P1, "", 3)));
+}
+
+#[test]
+fn refuses_small_changes_hidden_in_a_long_reply() {
+    for (before, after) in [
+        ("He loves her deeply.", "She hates him now."),
+        ("Stay with me.", "Leave this house."),
+        ("Stay.", "Leave."),
+        (
+            "He waits there with 10 men.",
+            "He waits there with 100 men.",
+        ),
+        (
+            "At night she calls Ann twice.",
+            "At night she calls Bob twice.",
+        ),
+        (
+            "At night she calls Ann twice.",
+            "At night she calls him twice.",
+        ),
+    ] {
+        let long = |line: &str| format!("{P1}\n\n{line}\n\n{P2}");
+        refused(&long(before), &long(after));
+    }
+    // A few words here and there, all through the reply.
+    let long = format!("{P1}\n\n{P2}");
+    let thin = |line: &str| {
+        let words = line.split(' ').enumerate();
+        let kept = words.filter(|(n, w)| n % 8 != 5 || w.contains('{'));
+        kept.map(|(_, w)| w).collect::<Vec<_>>().join(" ")
+    };
+    refused(
+        &long.repeat(3),
+        &long
+            .repeat(3)
+            .lines()
+            .map(thin)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+}
+
+#[test]
+fn refuses_every_dropped_or_added_run_of_words() {
+    let text = format!("{P1} {P2} She calls again, and she waits by the stairs.");
+    let words: Vec<&str> = text.split(' ').collect();
+    for run in 3..=12 {
+        for at in 0..=words.len() - run {
+            let left = [&words[..at], &words[at + run..]].concat().join(" ");
+            refused(&text, &left);
+            refused(&left, &text);
+        }
+    }
 }

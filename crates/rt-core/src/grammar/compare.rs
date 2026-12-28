@@ -6,10 +6,14 @@
 
 use std::collections::HashSet;
 
-/// One changed word for every this many is still a repair.
+/// One changed word for every this many words of a line is still a repair.
 const WORDS_PER_CHANGE: usize = 4;
-/// The most weight of words added or removed in one place.
+/// Words that are only left out are rarer still, over the whole reply.
+const WORDS_PER_REMOVED: usize = 16;
+/// The most weight of words added, and of words left out, among this many: a
+/// word kept by chance does not make two small gaps of a large one.
 const MAX_ADDED: usize = 2 * WORD;
+const WINDOW: usize = 6;
 /// The most weight of changed words in one place, replaced ones included.
 const MAX_CHANGED: usize = 4 * WORD;
 /// What a word weighs in the two above. A character of a script without
@@ -26,6 +30,9 @@ const REWRITE: &str = "The model changed too many words, so this was a rewrite a
 
 /// Says why `fixed` is not `original` with its grammar repaired.
 pub fn same_reply(original: &str, fixed: &str) -> Result<(), &'static str> {
+    if digits(original) != digits(fixed) {
+        return Err("The model changed a number.");
+    }
     if markup(original) != markup(fixed) || quotes(fixed) < quotes(original) {
         return Err("The model changed markup, a link, an image or quotation marks.");
     }
@@ -39,15 +46,23 @@ pub fn same_reply(original: &str, fixed: &str) -> Result<(), &'static str> {
         .map(|(a, b)| align(a, b))
         .collect::<Option<Vec<_>>>()
         .ok_or(REWRITE)?;
-    let changed = steps.iter().flatten().filter(|s| !s.kept).count();
-    let total: usize = pairs.iter().map(|(a, b)| a.len().max(b.len())).sum();
-    let allowed = if total < WORDS_PER_CHANGE {
-        0
-    } else {
-        total.div_ceil(WORDS_PER_CHANGE)
-    };
-    if changed > allowed {
-        return Err(REWRITE);
+    let (mut total, mut removed) = (0, 0);
+    for ((a, b), steps) in pairs.iter().zip(&steps) {
+        // For each line, or a short one could be replaced whole.
+        let words = a.len().max(b.len());
+        let allowed = if words < WORDS_PER_CHANGE {
+            0
+        } else {
+            words.div_ceil(WORDS_PER_CHANGE)
+        };
+        if steps.iter().filter(|s| !s.kept).count() > allowed {
+            return Err(REWRITE);
+        }
+        total += words;
+        removed += steps.iter().filter(|s| s.nb == 0).count();
+    }
+    if removed > total.div_ceil(WORDS_PER_REMOVED) {
+        return Err("The model left out too many words.");
     }
     let (mut gone, mut new) = (Vec::new(), Vec::new());
     for ((a, b), steps) in pairs.iter().zip(&steps) {
@@ -58,7 +73,7 @@ pub fn same_reply(original: &str, fixed: &str) -> Result<(), &'static str> {
             new.extend(&b[s.b..s.b + s.nb]);
         }
     }
-    names(&gone, &new, &after)
+    names(&gone, &new, &before, &after)
 }
 
 /// The marks that carry formatting, in order, and where links point.
@@ -78,6 +93,10 @@ fn markup(text: &str) -> (String, Vec<&str>) {
             .map(|w| w.trim_end_matches(|c: char| !c.is_alphanumeric())),
     );
     (marks, links)
+}
+
+fn digits(text: &str) -> String {
+    text.chars().filter(|c| c.is_numeric()).collect()
 }
 
 /// How many quotation marks there are. A repair may add a missing one, or
@@ -101,6 +120,8 @@ struct Word {
     capital: bool,
     /// It is the first of a sentence, where every word has a capital.
     first: bool,
+    /// Which part of the line it is in, counted by punctuation.
+    clause: usize,
 }
 
 impl Word {
@@ -124,10 +145,13 @@ fn lines(text: &str) -> Vec<Vec<Word>> {
 /// A character of a script written without spaces counts as a word.
 fn words(line: &str) -> Vec<Word> {
     let mut out: Vec<Word> = Vec::new();
-    let (mut open, mut first) = (false, true);
+    let (mut open, mut first, mut clause) = (false, true, 0);
     for c in line.chars().filter(|c| !matches!(c, '\'' | '’')) {
         if !c.is_alphanumeric() {
             open = false;
+            if matches!(c, ',' | '.' | '!' | '?' | ';' | ':' | '…' | '—' | '–') {
+                clause += 1;
+            }
             first |= matches!(c, '.' | '!' | '?' | '…' | ':' | '"' | '“' | '”' | '*');
             continue;
         }
@@ -139,6 +163,7 @@ fn words(line: &str) -> Vec<Word> {
                     text: c.to_lowercase().collect(),
                     capital: c.is_uppercase(),
                     first,
+                    clause,
                 });
                 first = false;
             }
@@ -245,9 +270,22 @@ fn joined(one: &str, two: &str, whole: &str) -> bool {
     whole.strip_prefix(one) == Some(two)
 }
 
+/// Forms of one word that share too few letters.
+#[rustfmt::skip]
+const FORMS: &[&[&str]] = &[
+    &["be", "am", "is", "are", "was", "were", "been"],
+    &["go", "goes", "went", "gone"],
+    &["i", "me", "my"],
+    &["she", "her"],
+    &["we", "us", "our"],
+];
+
 /// Whether one word is the other with a typo, an accent or an ending
 /// repaired: "teh" and "the", "walk" and "walks", "nao" and "não".
 fn near(x: &str, y: &str) -> bool {
+    if FORMS.iter().any(|f| f.contains(&x) && f.contains(&y)) {
+        return true;
+    }
     // Cheap, and also what keeps "he" from "she".
     if x.chars().next() != y.chars().next() {
         return false;
@@ -292,20 +330,22 @@ fn distance(x: &[char], y: &[char]) -> usize {
 /// Refuses a phrase that was added, left out or replaced, wherever it is,
 /// and any word added to or missing from the end of a line.
 fn in_place(steps: &[Step], a: &[Word], b: &[Word]) -> Result<(), &'static str> {
-    let (mut added, mut removed, mut changed) = (0, 0, 0);
-    for s in steps {
+    let weight = |w: &[Word]| w.iter().map(Word::weight).sum::<usize>();
+    let out = |s: &Step| weight(&a[s.a..s.a + s.na]);
+    let new = |s: &Step| weight(&b[s.b..s.b + s.nb]);
+    let mut changed = 0;
+    for (n, s) in steps.iter().enumerate() {
         if s.kept {
-            (added, removed, changed) = (0, 0, 0);
+            changed = 0;
             continue;
         }
-        let weight = |w: &[Word]| w.iter().map(Word::weight).sum::<usize>();
-        let (out, new) = (weight(&a[s.a..s.a + s.na]), weight(&b[s.b..s.b + s.nb]));
-        added = if s.na == 0 { added + new } else { 0 };
-        removed = if s.nb == 0 { removed + out } else { 0 };
-        changed += out.max(new);
+        let near = &steps[(n + 1).saturating_sub(WINDOW)..=n];
+        let added: usize = near.iter().filter(|s| s.na == 0).map(new).sum();
+        let removed: usize = near.iter().filter(|s| s.nb == 0).map(out).sum();
         if added > MAX_ADDED || removed > MAX_ADDED {
             return Err("The model added a passage or left one out.");
         }
+        changed += out(s).max(new(s));
         if changed > MAX_CHANGED {
             return Err(REWRITE);
         }
@@ -326,42 +366,69 @@ const NEGATIONS: &[&str] = &[
     "wont", "wouldnt", "couldnt", "shouldnt", "mustnt", "neednt", "hasnt", "havent", "hadnt", "aint",
 ];
 
-/// Refuses a "not" that came or went, unless another one is right beside it.
+/// Refuses a "not" that came or went. One of a pair may go, as in "don't say
+/// nothing", and one may take the place of another, as in "say nothing" and
+/// "don't say anything". Both are in the same part of a sentence.
 fn negations(steps: &[Step], a: &[Word], b: &[Word]) -> Result<(), &'static str> {
-    let has = |w: &[Word]| w.iter().any(|w| NEGATIONS.contains(&w.text.as_str()));
-    let beside =
-        |w: &[Word], at: usize| has(&w[at.saturating_sub(NEAR)..w.len().min(at + NEAR + 1)]);
-    for s in steps {
-        let (was, is) = (has(&a[s.a..s.a + s.na]), has(&b[s.b..s.b + s.nb]));
-        if (was && !is && !beside(b, s.b)) || (is && !was && !beside(a, s.a)) {
+    // "No, I don't": the first word answers and is not half of a pair.
+    let has = |w: &[Word], alone: bool| {
+        w.iter()
+            .any(|w| NEGATIONS.contains(&w.text.as_str()) && !(alone && w.first && w.text == "no"))
+    };
+    let was = |s: &Step, alone| has(&a[s.a..s.a + s.na], alone);
+    let is = |s: &Step, alone| has(&b[s.b..s.b + s.nb], alone);
+    // A step without words is where the next word is, or the last one.
+    let clause = |w: &[Word], at: usize| w.get(at).or(w.last()).map(|w| w.clause);
+    for (n, s) in steps.iter().enumerate() {
+        if was(s, false) == is(s, false) {
+            continue;
+        }
+        let around = &steps[n.saturating_sub(NEAR)..steps.len().min(n + NEAR + 1)];
+        let excused = if was(s, false) {
+            around.iter().any(|t| {
+                is(t, true)
+                    && clause(b, t.b) == clause(b, s.b)
+                    && (!was(t, false) || clause(a, t.a) == clause(a, s.a))
+            })
+        } else {
+            around
+                .iter()
+                .any(|t| was(t, false) && !is(t, false) && clause(a, t.a) == clause(a, s.a))
+        };
+        if !excused {
             return Err("The model added or removed a word such as \"not\".");
         }
     }
     Ok(())
 }
 
-/// Refuses a name that left one place and turned up in another: who did what
-/// to whom is not grammar.
-fn names(gone: &[&Word], new: &[&Word], after: &[Vec<Word>]) -> Result<(), &'static str> {
-    if gone.is_empty() || new.is_empty() {
+/// Refuses a name that was added, left out or replaced: who did what to whom
+/// is not grammar. A name is a word with a capital inside a sentence that is
+/// never written without one.
+fn names(
+    gone: &[&Word],
+    new: &[&Word],
+    before: &[Vec<Word>],
+    after: &[Vec<Word>],
+) -> Result<(), &'static str> {
+    if gone.is_empty() && new.is_empty() {
         return Ok(());
     }
-    let small: HashSet<&str> = after
-        .iter()
-        .flatten()
-        .filter(|w| !w.capital)
-        .map(|w| w.text.as_str())
-        .collect();
-    let moved = new.iter().any(|n| {
-        n.capital
-            && n.text.chars().nth(1).is_some()
-            && !small.contains(n.text.as_str())
-            && gone
-                .iter()
-                .any(|g| g.text == n.text && (g.capital || !n.first))
-    });
-    if moved {
-        return Err("The model moved a name to another place.");
+    let small = |lines: &[Vec<Word>]| -> HashSet<String> {
+        let words = lines.iter().flatten().filter(|w| !w.capital);
+        words.map(|w| w.text.clone()).collect()
+    };
+    // The original may write every name without a capital, so what is new is
+    // looked up in the repaired text only.
+    let (was, is) = (small(before), small(after));
+    let name = |w: &Word| {
+        w.capital
+            && !w.first
+            && !matches!(w.text.as_str(), "i" | "im" | "ive" | "ill" | "id")
+            && !is.contains(&w.text)
+    };
+    if gone.iter().any(|w| name(w) && !was.contains(&w.text)) || new.iter().any(|w| name(w)) {
+        return Err("The model changed or moved a name.");
     }
     Ok(())
 }
