@@ -50,6 +50,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] OpenAI with a model that thinks (o4-mini or any GPT-5) and with a GPT-4 model: send a few messages in one chat. No error about `stop`, and no reply goes on with a line that starts with your name.
 - [ ] A wrong key on the same service gives an error that says to fix the key, both on Check and on a reply.
 - [ ] A model that thinks (DeepSeek, Mistral with thinking, Groq qwen) shows its thinking in a block above the reply that folds when the reply starts, none of it in the reply itself, and with a very short reply length says to raise it.
+- [ ] A model that thinks on KoboldCpp, Ollama or llama.cpp (Qwen3, DeepSeek R1 distill): its thinking is in the block above the reply too, also with a prompt format that ends with `<think>`, and a summary it writes has no thinking in it.
 - [ ] vLLM and TabbyAPI, if you run them: Check names the server and its context size, and replies stream as text and as chat.
 - [ ] AI Horde with an empty key: the chat says how many requests are ahead, a reply arrives after the wait, and stopping one while it waits makes it disappear from the Horde (your user page there shows no request left).
 - [ ] On the phone, the attach button offers the camera and a photo taken there arrives in the chat.

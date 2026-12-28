@@ -316,3 +316,55 @@ async fn a_horde_reply_says_where_it_stands() {
     // Only news is sent.
     assert!(places.windows(2).all(|w| w[0] != w[1]), "{places:?}");
 }
+
+/// #651: KoboldCpp passes the tags on as text.
+#[tokio::test]
+async fn thinking_in_a_local_reply_is_kept_apart_and_never_sent_back() {
+    let g = setup(&["<think>She is", " tired.</th", "ink>Sit", " down."], 1).await;
+    g.say("op-tags-say01", "Hello").await;
+    let done = g.run("op-tags-00001", "new").await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["output"], "Sit down.");
+    assert_eq!(
+        g.parts(&done["message_id"]).await,
+        parts(&[("reasoning", "She is tired."), ("text", "Sit down.")])
+    );
+
+    g.say("op-tags-say02", "And?").await;
+    g.run("op-tags-00002", "new").await;
+    let sent = g.fake.requests()[1]["prompt"].to_string();
+    assert!(sent.contains("Sit down."), "{sent}");
+    assert!(!sent.contains("tired"), "{sent}");
+}
+
+/// #651: the prompt format opened the tag, so the reply only closes it.
+#[tokio::test]
+async fn a_format_that_opens_the_thinking_still_gets_it_split() {
+    let g = setup(&["She is tired.", "</think>", "Sit down."], 1).await;
+    for (n, names) in [false, true].into_iter().enumerate() {
+        let format = json!({"r1": {
+            "name": "r1", "system_prefix": "", "system_suffix": "\n",
+            "user_prefix": "U>", "user_suffix": "\n",
+            "char_prefix": "C><think>\n", "char_suffix": "\n",
+            "names": names, "stop": [],
+        }});
+        let (s, _, j) = send(
+            &g.h.app,
+            post_local(
+                "/api/settings",
+                json!({"op_id": format!("op-open-set-{n}"), "changes": [
+                    {"scope": "user", "key": "instruct_templates", "value": format, "base_rev": n},
+                    {"scope": "user", "key": "instruct_format", "value": "r1", "base_rev": n},
+                ]}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        let done = g.run(&format!("op-open-gen-{n}"), "new").await;
+        assert_eq!(done["output"], "Sit down.", "{done}");
+        assert_eq!(
+            g.parts(&done["message_id"]).await,
+            parts(&[("reasoning", "She is tired."), ("text", "Sit down.")])
+        );
+    }
+}
