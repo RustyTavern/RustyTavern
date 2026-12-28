@@ -144,6 +144,22 @@ pub(crate) fn rounds(steps: &[Step], limit: usize) -> Vec<Round> {
     out.into_iter().map(|(_, r)| r).collect()
 }
 
+/// The same rounds with each result cut to `limit` bytes. One that the
+/// notice about the cut would make longer stays whole, so a lower limit
+/// never gives a longer text.
+pub(crate) fn shorten(rounds: &[Round], limit: usize) -> Vec<Round> {
+    let mut out = rounds.to_vec();
+    for (_, result) in out.iter_mut().flat_map(|r| &mut r.calls) {
+        if result.len() > limit + CUT_OFF.len() {
+            *result = cut(result, limit);
+        }
+    }
+    out
+}
+
+/// Ends a text that was cut.
+const CUT_OFF: &str = "\n[The rest was cut off.]";
+
 /// The start of `text`, saying so when some is missing.
 pub(crate) fn cut(text: &str, limit: usize) -> String {
     if text.len() <= limit {
@@ -153,7 +169,7 @@ pub(crate) fn cut(text: &str, limit: usize) -> String {
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}\n[The rest was cut off.]", &text[..end])
+    format!("{}{CUT_OFF}", &text[..end])
 }
 
 /// Records what the model just asked for, with what the user allows now:
@@ -346,5 +362,21 @@ mod tests {
     fn results_are_cut_between_characters() {
         assert_eq!(cut("héllo", 10), "héllo");
         assert_eq!(cut("héllo", 2), "h\n[The rest was cut off.]");
+    }
+
+    #[test]
+    fn a_lower_limit_never_gives_a_longer_result() {
+        let text = "é".repeat(50);
+        let of = |limit| {
+            let round = Round {
+                calls: vec![(ToolCall::default(), text.clone())],
+                ..Round::default()
+            };
+            shorten(&[round], limit)[0].calls[0].1.clone()
+        };
+        let lengths: Vec<usize> = (0..=text.len()).map(|l| of(l).len()).collect();
+        assert!(lengths.is_sorted(), "{lengths:?}");
+        assert_eq!(of(0), CUT_OFF);
+        assert_eq!(of(text.len() - CUT_OFF.len()), text);
     }
 }

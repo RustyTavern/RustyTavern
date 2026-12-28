@@ -6,12 +6,16 @@
 
 use rt_gen::Kind;
 use rt_gen::tools::{self as texts, Round, ToolSpec};
-use rt_prompt::Input;
+use rt_prompt::{Built, Input};
 use rt_store::generations::Step;
 
 use super::preset_tools::{FirstCall, PresetTools};
 use super::{Job, images, messages_of, use_edited};
-use crate::tools::{Offer, rounds};
+use crate::JobError;
+use crate::tools::{Offer, rounds, shorten};
+
+/// How close, in bytes, the search for the longest results that fit gets.
+const CLOSE_ENOUGH: usize = 32;
 
 /// What a job that can call tools keeps to build its prompt again.
 pub struct Toolset {
@@ -71,6 +75,75 @@ impl Toolset {
     pub(crate) fn answer(&self, tool: &str, nonce: u64) -> Option<(String, String)> {
         self.preset.answer(&self.input, tool, nonce)
     }
+
+    /// Builds the prompt with these rounds.
+    fn build(&mut self, rounds: &[Round], closed: bool) -> Built {
+        let last = rounds.len().saturating_sub(1);
+        self.input.rounds = rounds
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let preset = r
+                    .calls
+                    .first()
+                    .is_some_and(|(c, _)| super::from_preset(&c.id));
+                round_text(r, closed && i == last, preset)
+            })
+            .collect();
+        rt_prompt::build(&self.input, &images::count_with_images)
+    }
+
+    /// The same, or `None` when the newest message has no room beside them.
+    /// Without messages nothing is pushed out.
+    fn build_with_newest(&mut self, rounds: &[Round], closed: bool) -> Option<Built> {
+        let built = self.build(rounds, closed);
+        let n = self.input.history.len();
+        (n == 0 || built.dropped < n).then_some(built)
+    }
+
+    /// The tokens there are for the prompt.
+    fn room(&self) -> usize {
+        self.input
+            .context_length
+            .saturating_sub(self.input.max_tokens)
+    }
+
+    /// Builds the prompt with `rounds`, whose results are shortened, the
+    /// longest first, until the newest message fits too (#863).
+    fn fit(&mut self, rounds: Vec<Round>, closed: bool) -> Result<(Built, Vec<Round>), JobError> {
+        if let Some(built) = self.build_with_newest(&rounds, closed) {
+            return Ok((built, rounds));
+        }
+        let shortest = shorten(&rounds, 0);
+        let Some(built) = self.build_with_newest(&shortest, closed) else {
+            return Err(JobError::invalid(format!(
+                "The character, the newest message and this reply's tool calls do not fit in the context, even with the results cut off: there is room for {} tokens beside a reply of up to {}. Raise the context size, turn off tools you do not need or pick a connection with a larger context.",
+                self.room(),
+                self.input.max_tokens
+            )));
+        };
+        let mut best = (built, shortest);
+        // `low` fits and `high` does not.
+        let mut low = 0;
+        let mut high = rounds
+            .iter()
+            .flat_map(|r| &r.calls)
+            .map(|(_, result)| result.len())
+            .max()
+            .unwrap_or(0);
+        while high - low > CLOSE_ENOUGH {
+            let limit = low + (high - low) / 2;
+            let shorter = shorten(&rounds, limit);
+            match self.build_with_newest(&shorter, closed) {
+                Some(built) => {
+                    best = (built, shorter);
+                    low = limit;
+                }
+                None => high = limit,
+            }
+        }
+        Ok(best)
+    }
 }
 
 fn round_text(r: &Round, last_and_closed: bool, preset: bool) -> rt_prompt::Round {
@@ -104,36 +177,32 @@ impl Job {
     }
 
     /// Sends the calls so far and their results along. `closed` when the
-    /// model has used up its rounds.
-    pub(crate) fn follow_up(&mut self, steps: &[Step], closed: bool) {
+    /// model has used up its rounds. Fails when the newest message does not
+    /// fit even with the results cut off: the model would answer without it,
+    /// and nothing would say so.
+    pub(crate) fn follow_up(&mut self, steps: &[Step], closed: bool) -> Result<(), JobError> {
         let Some(set) = &mut self.tools else {
-            return;
+            return Ok(());
         };
         let closed = closed || (set.offers.is_empty() && set.preset.is_empty());
         // All results together get at most half of the room for the prompt,
         // at about 3.5 bytes a token.
-        let room = set
-            .input
-            .context_length
-            .saturating_sub(set.input.max_tokens);
-        let limit = (room / 2 * 7 / 2 / steps.len().max(1)).max(200);
-        let rounds = rounds(steps, limit);
-        let last = rounds.len().saturating_sub(1);
-        set.input.rounds = set.state_text();
-        set.input
-            .rounds
-            .extend(rounds.iter().enumerate().map(|(i, r)| {
-                let preset = r
-                    .calls
-                    .first()
-                    .is_some_and(|(c, _)| super::from_preset(&c.id));
-                round_text(r, closed && i == last, preset)
-            }));
-        let mut built = rt_prompt::build(&set.input, &images::count_with_images);
-        if let Some(edited) = &set.edited {
-            use_edited(&mut built, edited, self.kind);
-            append_rounds(&mut built, &set.input);
-        }
+        let limit = (set.room() / 2 * 7 / 2 / steps.len().max(1)).max(200);
+        let made = rounds(steps, limit);
+        let made_rounds = made.len();
+        let mut all = set.state();
+        all.extend(made);
+        let (mut built, all) = match set.edited.clone() {
+            // An edited prompt is sent as written, so nothing in it can make
+            // room and nothing is pushed out.
+            Some(edited) => {
+                let mut built = set.build(&all, closed);
+                use_edited(&mut built, &edited, self.kind);
+                append_rounds(&mut built, &set.input);
+                (built, all)
+            }
+            None => set.fit(all, closed)?,
+        };
         // A tool the user turned off since has calls to answer for, and
         // services refuse those without its description. It only gets a
         // name, and nothing can be called.
@@ -159,10 +228,10 @@ impl Job {
         self.request.tools_closed = closed;
         // Stopping one round never stops the next.
         let base = self.request.key.split('.').next().unwrap_or_default();
-        self.request.key = format!("{base}.{}", rounds.len());
-        self.request.rounds = set.state();
-        self.request.rounds.extend(rounds);
+        self.request.key = format!("{base}.{made_rounds}");
+        self.request.rounds = all;
         self.built = built;
+        Ok(())
     }
 }
 
