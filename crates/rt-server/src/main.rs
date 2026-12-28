@@ -179,14 +179,38 @@ fn main() -> anyhow::Result<()> {
         Some(Command::User(cmd)) => rt.block_on(user_command(&store, cmd)),
         Some(Command::ImportSt { path, user }) => rt.block_on(import_st(&store, &path, &user)),
         None => rt.block_on(async {
+            // Before the port opens, so a stop asked right after is not lost.
+            let stop = stop_signal()?;
             let server = Server::bind(store, &listen, window, safe).await?;
-            server
-                .serve(async {
-                    let _ = tokio::signal::ctrl_c().await;
-                })
-                .await
+            server.serve(stop).await
         }),
     }
+}
+
+/// Resolves when the system asks the program to stop: Ctrl+C, and on Linux
+/// and macOS also SIGTERM, which `docker stop` and service managers send.
+/// Linux drops a SIGTERM to process 1, as in the Docker image, unless the
+/// program listens for it. Listens from this call on, not from the first
+/// poll; needs a runtime.
+fn stop_signal() -> anyhow::Result<impl Future<Output = ()> + Send + 'static> {
+    #[cfg(unix)]
+    let (mut interrupt, mut terminate) = {
+        use tokio::signal::unix::{SignalKind, signal};
+        let listen = |kind| signal(kind).context("could not listen for stop signals");
+        (
+            listen(SignalKind::interrupt())?,
+            listen(SignalKind::terminate())?,
+        )
+    };
+    Ok(async move {
+        #[cfg(unix)]
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+        #[cfg(not(unix))]
+        let _ = tokio::signal::ctrl_c().await;
+    })
 }
 
 async fn user_command(store: &Store, cmd: UserCommand) -> anyhow::Result<()> {
