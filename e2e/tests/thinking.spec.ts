@@ -66,7 +66,9 @@ test('thinking a local model writes in its reply shows in the block too', async 
     await page.getByRole('button', { name: 'Send', exact: true }).click();
 
     await expect(page.getByText('Take the chair by the fire.', { exact: true })).toBeVisible();
-    await expect(page.locator('details.reasoning').last()).toContainText('She looks tired.');
+    const block = page.locator('details.reasoning').last();
+    await block.locator('summary').click();
+    await expect(block).toContainText('She looks tired.');
   } finally {
     await local.close();
   }
