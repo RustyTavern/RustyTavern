@@ -137,14 +137,6 @@ pub fn cancel_queued(conn: &Connection, id: i64) -> Result<bool> {
     Ok(true)
 }
 
-/// Ends a job as cancelled, also a running one, with the text it saved. Only
-/// for a job that no task runs. Nothing happens to one that is over.
-pub fn cancel_active(conn: &Connection, id: i64) -> Result<()> {
-    let g = load(conn, id)?;
-    finish(conn, id, End::Cancelled, g.output.trim_end(), None)?;
-    Ok(())
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
     Done,

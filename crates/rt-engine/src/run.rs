@@ -9,6 +9,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use rt_core::settings::Scope;
 use rt_store::generations::{self as gens, End, GenKind, GenView};
+use rt_store::rusqlite::Transaction;
 use rt_store::{Durability, StoreError, settings};
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -130,7 +131,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
         Ok(false) => return,
         Err(e) => {
             tracing::error!(error = %e, id, "could not start generation");
-            give_up(engine, user_id, id, None).await;
+            give_up(engine, user_id, id).await;
             return;
         }
     }
@@ -715,36 +716,137 @@ async fn report(engine: &Engine, g: &GenView, p: rt_gen::Progress) {
 
 const BROKE: &str = "RustyTavern hit an internal error, so this stopped. Try again. If it keeps happening, the server log says why.";
 
-/// Ends a job whose [`run`] panicked or could not save its start or its end,
-/// keeping the text that was saved. `error` is why the job ended, if it was
-/// ending with an error anyway. The job can still be queued; it is ended then
-/// too, or the queue would start it again and again. One that waits for the
-/// user's answer is whole and stays. When this cannot be saved either, the
-/// queue tries again later, and this is false.
-pub(crate) async fn give_up(engine: &Engine, user_id: i64, id: i64, error: Option<String>) -> bool {
-    let ended = engine
-        .store
-        .write(Durability::Full, move |tx| {
-            let g = match gens::get(tx, user_id, id) {
-                // Deleted for good, so there is nothing left to end.
-                Err(StoreError::NotFound(_)) => return Ok(()),
-                g => g?,
-            };
-            if g.status != "waiting" {
-                let error = error.as_deref().unwrap_or(BROKE);
-                gens::finish(tx, id, End::Error, &tidy(&g, &g.output), Some(error))?;
-            }
-            Ok(())
-        })
-        .await;
-    match ended {
-        Ok(()) => true,
-        Err(e) => {
-            tracing::error!(error = %e, id, "could not end a job; trying again later");
-            engine.queue.could_not_end(id, user_id);
-            false
+/// How a job is to end. Kept while the store refuses it, so that a later try
+/// loses neither the text nor the reason.
+#[derive(Debug, Clone)]
+pub(crate) struct Ending {
+    how: End,
+    /// Why it failed; [`BROKE`] when an error has no reason of its own.
+    error: Option<String>,
+    /// All it wrote. `None` for what the store has.
+    text: Option<Wrote>,
+    /// The answer is cut off.
+    cut: bool,
+}
+
+#[derive(Debug, Clone)]
+struct Wrote {
+    output: String,
+    thinking: String,
+}
+
+impl Ending {
+    pub(crate) fn new(
+        how: End,
+        output: &str,
+        thinking: &str,
+        error: Option<String>,
+        cut: bool,
+    ) -> Ending {
+        let text = Wrote {
+            output: output.to_string(),
+            thinking: thinking.to_string(),
+        };
+        Ending {
+            how,
+            error,
+            text: Some(text),
+            cut,
         }
     }
+
+    /// For a job that broke, with the text that was saved.
+    pub(crate) fn broke() -> Ending {
+        Ending {
+            how: End::Error,
+            error: None,
+            text: None,
+            cut: false,
+        }
+    }
+
+    /// The same text, but because the user stopped the job.
+    pub(crate) fn stopped(&self) -> Ending {
+        Ending {
+            how: End::Cancelled,
+            error: None,
+            ..self.clone()
+        }
+    }
+
+    /// The same as an error, with its text or with what the store has.
+    fn failed(&self, with_text: bool) -> Ending {
+        Ending {
+            how: End::Error,
+            text: self.text.clone().filter(|_| with_text),
+            ..self.clone()
+        }
+    }
+
+    /// Ends the job in the store. Nothing happens to one that is over.
+    pub(crate) fn save(&self, tx: &Transaction<'_>, user_id: i64, id: i64) -> rt_store::Result<()> {
+        let g = match gens::get(tx, user_id, id) {
+            // Deleted for good, so there is nothing left to end.
+            Err(StoreError::NotFound(_)) => return Ok(()),
+            g => g?,
+        };
+        if !g.is_active() {
+            return Ok(());
+        }
+        let error = match self.how {
+            End::Error => Some(self.error.as_deref().unwrap_or(BROKE)),
+            _ => self.error.as_deref(),
+        };
+        // Marked in the write that ends the job, because that write decides
+        // what the answer is used for.
+        if self.cut {
+            gens::cut_job(tx, id)?;
+        }
+        match &self.text {
+            Some(t) => {
+                gens::flush_thinking(tx, id, &t.thinking)?;
+                gens::finish(tx, id, self.how, &t.output, error)?;
+            }
+            None => {
+                gens::finish(tx, id, self.how, &tidy(&g, &g.output), error)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Ends a job whose [`run`] panicked or could not save its start, keeping the
+/// text that was saved. The job can still be queued; it is ended then too, or
+/// the queue would start it again and again. One that waits for the user's
+/// answer is whole and stays.
+pub(crate) async fn give_up(engine: &Engine, user_id: i64, id: i64) {
+    let job = engine.store.read(move |c| gens::get(c, user_id, id)).await;
+    if job.is_ok_and(|g| g.status == "waiting") {
+        return;
+    }
+    finish(engine, user_id, id, Ending::broke()).await;
+}
+
+/// Ends a job. If the store refuses, what the answer was used for may be the
+/// cause, so the job ends as an error instead: first with all of its text,
+/// then with what was saved before. If it refuses that too, the queue tries
+/// again later, and this is false.
+pub(crate) async fn finish(engine: &Engine, user_id: i64, id: i64, ending: Ending) -> bool {
+    let tries: [fn(&Ending) -> Ending; 3] =
+        [Ending::clone, |e| e.failed(true), |e| e.failed(false)];
+    for attempt in tries {
+        let e = attempt(&ending);
+        let ended = engine
+            .store
+            .write(Durability::Full, move |tx| e.save(tx, user_id, id))
+            .await;
+        match ended {
+            Ok(()) => return true,
+            Err(e) => tracing::error!(error = %e, id, "could not finish generation"),
+        }
+    }
+    engine.queue.could_not_end(id, user_id, ending);
+    false
 }
 
 async fn end(
@@ -759,12 +861,7 @@ async fn end(
     end_with(engine, g, how, output, thinking, error, false).await;
 }
 
-/// [`end`] for an answer that may be `cut` off. Marked in the write that
-/// ends the job, because that write decides what the answer is used for.
-///
-/// If that fails, what the answer was used for may be the cause, so the job
-/// ends as an error instead: first with all of its text, then with what was
-/// saved before.
+/// [`end`] for an answer that may be `cut` off.
 async fn end_with(
     engine: &Engine,
     g: &GenView,
@@ -774,24 +871,6 @@ async fn end_with(
     error: Option<String>,
     cut: bool,
 ) {
-    let id = g.id;
-    let why = error.clone().unwrap_or_else(|| BROKE.into());
-    for (how, error) in [(how, error), (End::Error, Some(why.clone()))] {
-        let (out, thinking) = (output.to_string(), thinking.to_string());
-        let ended = engine
-            .store
-            .write(Durability::Full, move |tx| {
-                gens::flush_thinking(tx, id, &thinking)?;
-                if cut {
-                    gens::cut_job(tx, id)?;
-                }
-                gens::finish(tx, id, how, &out, error.as_deref())
-            })
-            .await;
-        match ended {
-            Ok(_) => return,
-            Err(e) => tracing::error!(error = %e, id, "could not finish generation"),
-        }
-    }
-    give_up(engine, g.user_id, id, Some(why)).await;
+    let ending = Ending::new(how, output, thinking, error, cut);
+    finish(engine, g.user_id, g.id, ending).await;
 }

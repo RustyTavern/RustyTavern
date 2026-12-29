@@ -18,7 +18,7 @@ use rt_store::{Durability, connections};
 use serde_json::Value;
 use tokio::sync::{Notify, watch};
 
-use crate::run::run;
+use crate::run::{Ending, run};
 use crate::{Engine, Result};
 
 /// The engine checks the queue at least this often, in case a wake-up was
@@ -45,6 +45,8 @@ struct Unended {
     next: Instant,
     /// How long it waits for `next`.
     wait: Duration,
+    /// How it ended, with the text that is not in the store yet.
+    ending: Ending,
 }
 
 struct Running {
@@ -104,14 +106,27 @@ impl Queue {
     ) -> rt_store::Result<i64> {
         let id = gens::catch_up_successor(tx, user_id, id)?.unwrap_or(id);
         if !gens::cancel_queued(tx, id)? && !self.cancel(id) {
-            gens::cancel_active(tx, id)?;
+            self.end_stopped(tx, user_id, id)?;
         }
         Ok(id)
     }
 
+    /// Ends a stopped job that no task runs, with all the text it wrote.
+    fn end_stopped(&self, tx: &Transaction<'_>, user_id: i64, id: i64) -> rt_store::Result<()> {
+        let kept = self
+            .unended
+            .lock()
+            .unwrap()
+            .get(&id)
+            .map(|u| &u.ending)
+            .cloned();
+        let ending = kept.unwrap_or_else(Ending::broke);
+        ending.stopped().save(tx, user_id, id)
+    }
+
     /// Keeps a job that could not be ended, to try again later. Call it
     /// while the queue holds the job, or it could be started again first.
-    pub(crate) fn could_not_end(&self, id: i64, user_id: i64) {
+    pub(crate) fn could_not_end(&self, id: i64, user_id: i64, ending: Ending) {
         let mut unended = self.unended.lock().unwrap();
         let wait = unended
             .get(&id)
@@ -123,6 +138,7 @@ impl Queue {
                 user_id,
                 next,
                 wait,
+                ending,
             },
         );
     }
@@ -210,13 +226,17 @@ impl Queue {
 /// be started again first.
 async fn let_go(engine: &Engine, user_id: i64, id: i64) {
     if !engine.queue.ended(id, false) {
+        // In case the write below fails too.
+        if let Some(u) = engine.queue.unended.lock().unwrap().get_mut(&id) {
+            u.ending = u.ending.stopped();
+        }
         let queue = engine.queue.clone();
         let stopped = engine
             .store
             .write(Durability::Full, move |tx| {
                 // The run is over, so nobody is left to hear the signal.
                 if queue.cancel_stored(tx, user_id, id)? == id {
-                    gens::cancel_active(tx, id)?;
+                    queue.end_stopped(tx, user_id, id)?;
                 }
                 Ok(())
             })
@@ -272,15 +292,17 @@ pub fn spawn(engine: Engine) -> tokio::task::JoinHandle<()> {
 /// Tries again to end the jobs whose wait is over.
 async fn end_unended(engine: &Engine) {
     let now = Instant::now();
-    let due: Vec<(i64, i64)> = {
+    let due: Vec<(i64, i64, Ending)> = {
         let unended = engine.queue.unended.lock().unwrap();
         let due = unended.iter().filter(|(_, u)| u.next <= now);
-        due.map(|(id, u)| (*id, u.user_id)).collect()
+        due.map(|(id, u)| (*id, u.user_id, u.ending.clone()))
+            .collect()
     };
-    for (id, user) in due {
-        if crate::run::give_up(engine, user, id, None).await {
+    for (id, user, ending) in due {
+        if crate::run::finish(engine, user, id, ending).await {
             engine.queue.unended.lock().unwrap().remove(&id);
             engine.host.notify(user);
+            engine.host.replied();
         }
     }
 }
@@ -347,7 +369,7 @@ async fn dispatch(engine: &Engine) -> Result<()> {
             let ran = AssertUnwindSafe(run(&st, g, rx)).catch_unwind().await;
             if let Err(panic) = ran {
                 tracing::error!(id, panic = what(&*panic), "a job panicked");
-                crate::run::give_up(&st, user, id, None).await;
+                crate::run::give_up(&st, user, id).await;
             }
             let_go(&st, user, id).await;
             st.host.notify(user);

@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering::SeqCst;
 use rt_gen::fake::FakeKobold;
 use rt_store::Store;
 use rt_store::conversation as conv;
-use rt_store::generations::GenView;
+use rt_store::generations::{End, GenView};
 
 use super::panic_tests::{Breaks, NoTools, When, two_replies};
 use super::*;
@@ -114,6 +114,17 @@ impl Refuses {
             .unwrap();
     }
 
+    async fn forgotten(&self) {
+        let gone = async {
+            while !self.engine.queue.unended.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), gone)
+            .await
+            .expect("it is forgotten");
+    }
+
     /// As if the time to wait before the next try were over.
     fn time_passes(&self) {
         for u in self.engine.queue.unended.lock().unwrap().values_mut() {
@@ -121,6 +132,25 @@ impl Refuses {
         }
         self.engine.queue.wake();
     }
+}
+
+/// The store refuses every change to a job, as with a full disk.
+async fn refuse_all(engine: &Engine) {
+    let sql = "CREATE TRIGGER probe BEFORE UPDATE ON generations
+               BEGIN SELECT RAISE(ABORT, 'probe'); END;";
+    let refuse = move |tx: &Transaction<'_>| Ok(tx.execute_batch(sql)?);
+    engine.store.write(Durability::Full, refuse).await.unwrap();
+}
+
+/// The store works again, and it is time for another try.
+async fn try_again(engine: &Engine) {
+    let repair = |tx: &Transaction<'_>| Ok(tx.execute_batch("DROP TRIGGER probe")?);
+    engine.store.write(Durability::Full, repair).await.unwrap();
+    for u in engine.queue.unended.lock().unwrap().values_mut() {
+        u.next = Instant::now();
+    }
+    end_unended(engine).await;
+    assert!(engine.queue.unended.lock().unwrap().is_empty());
 }
 
 impl Drop for Refuses {
@@ -150,9 +180,10 @@ async fn a_job_whose_end_is_refused_ends_with_its_whole_text() {
 /// and is ended once that works.
 #[tokio::test]
 async fn a_job_that_cannot_be_ended_waits_and_is_ended_later() {
-    for (refused, left) in [
-        ("'running', 'error'", "queued"),
-        ("'done', 'error'", "running"),
+    for (refused, left, ends, message, text) in [
+        ("'running', 'error'", "queued", "error", "error", ""),
+        // It wrote its whole reply, so that is what it ends with.
+        ("'done', 'error'", "running", "done", "complete", "Fine."),
     ] {
         let r = Refuses::new(refused).await;
         for _ in 0..5 {
@@ -176,8 +207,9 @@ async fn a_job_that_cannot_be_ended_waits_and_is_ended_later() {
 
         r.repair().await;
         r.time_passes();
-        r.until(r.first, "error").await;
-        assert!(r.engine.queue.unended.lock().unwrap().is_empty());
+        r.until(r.first, ends).await;
+        r.assert_first(ends, message, text).await;
+        r.forgotten().await;
         assert_eq!(r.host.prepared.load(SeqCst), 2, "it did not run again");
     }
 }
@@ -189,17 +221,13 @@ async fn a_stop_ends_a_job_that_nobody_holds() {
         r.stop().await;
         let g = r.job(r.first).await;
         assert_eq!(g.status, "cancelled", "{refused}");
+        // The second one wrote a reply before its end was refused.
+        let wrote = refused.starts_with("'done'");
+        assert_eq!(g.output, if wrote { "Fine." } else { "" });
         // The next try finds it ended and leaves it so.
         r.repair().await;
         r.time_passes();
-        let forgotten = async {
-            while !r.engine.queue.unended.lock().unwrap().is_empty() {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        };
-        tokio::time::timeout(Duration::from_secs(10), forgotten)
-            .await
-            .expect("it is forgotten");
+        r.forgotten().await;
         assert_eq!(r.job(r.first).await.status, "cancelled", "{refused}");
     }
 }
@@ -213,4 +241,66 @@ async fn a_stop_after_a_run_that_could_not_end_its_job_ends_it() {
     let_go(&engine, user, id).await;
     assert_eq!(super::tests::status(&engine, user, id).await, "cancelled");
     assert!(!engine.queue.busy());
+}
+
+fn failed_with(error: &str) -> Ending {
+    Ending::new(End::Error, "All of it.", "", Some(error.into()), false)
+}
+
+#[tokio::test]
+async fn a_later_try_keeps_the_text_and_the_reason() {
+    let (_dir, engine, user, id) = super::tests::just_ran("running").await;
+    let half = move |tx: &Transaction<'_>| gens::flush(tx, id, "All");
+    engine.store.write(Durability::Full, half).await.unwrap();
+    refuse_all(&engine).await;
+    let ending = failed_with("There is no such model.");
+    assert!(!crate::run::finish(&engine, user, id, ending).await);
+    let_go(&engine, user, id).await;
+    // A try that fails forgets nothing either.
+    engine
+        .queue
+        .unended
+        .lock()
+        .unwrap()
+        .get_mut(&id)
+        .unwrap()
+        .next = Instant::now();
+    end_unended(&engine).await;
+
+    try_again(&engine).await;
+    let job = engine.store.read(move |c| gens::get(c, user, id)).await;
+    let g = job.unwrap();
+    assert_eq!(
+        (&*g.status, &*g.output, g.error.as_deref()),
+        ("error", "All of it.", Some("There is no such model."))
+    );
+}
+
+/// The stop came while the store refused everything, also its own write.
+#[tokio::test]
+async fn a_later_try_keeps_that_the_job_was_stopped() {
+    let (_dir, engine, user, id) = super::tests::just_ran("running").await;
+    refuse_all(&engine).await;
+    assert!(engine.queue.cancel(id));
+    let ending = failed_with("There is no such model.");
+    assert!(!crate::run::finish(&engine, user, id, ending).await);
+    let_go(&engine, user, id).await;
+
+    try_again(&engine).await;
+    let job = engine.store.read(move |c| gens::get(c, user, id)).await;
+    let g = job.unwrap();
+    assert_eq!(
+        (&*g.status, &*g.output, g.error),
+        ("cancelled", "All of it.", None)
+    );
+}
+
+/// It is whole and waits for the user, so a panic after that ends nothing.
+#[tokio::test]
+async fn a_job_that_waits_for_an_answer_is_never_given_up() {
+    let (_dir, engine, user, id) = super::tests::just_ran("waiting").await;
+    refuse_all(&engine).await;
+    crate::run::give_up(&engine, user, id).await;
+    assert!(engine.queue.unended.lock().unwrap().is_empty());
+    assert_eq!(super::tests::status(&engine, user, id).await, "waiting");
 }
