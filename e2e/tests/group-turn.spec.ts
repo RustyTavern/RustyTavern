@@ -16,7 +16,7 @@ let model: FakeModel;
 test.beforeAll(async () => {
   env = await seededServer('group-turn', { cards: 0, chats: 0, quickReplies: false });
   for (const [i, name] of ['Mara', 'Tobin'].entries()) {
-    const png = cardPng({ name, imageSeed: i + 1, firstMessage: `${name} waves.` });
+    const png = cardPng({ name, imageSeed: i + 1, firstMessage: `${name} waves.`, scenario: `${name} is at home.` });
     await env.api.call('POST', `/api/characters/import?filename=${name}.png&op_id=${opId()}`, png);
   }
   model = await startFakeModel({ kind: 'kobold', reply: 'Aye.', delayMs: 5 });
@@ -55,6 +55,11 @@ test('a character added before the first message answers as itself', async ({ pa
   expect(sent).toContain('Mara: Mara waves.');
   expect(sent).toContain('What Mara said and did is not something Tobin said or did.');
   expect(sent).toContain("Write only Tobin's next message");
+  // His card names another place, and he is new here (#1008).
+  expect(sent).toContain('Tobin is at home.');
+  expect(sent).toContain(
+    "Unless You's last message says otherwise, Tobin has come to where Mara and You are, and is with them now.",
+  );
 
   await page.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: /See and edit the prompt/ }).click();

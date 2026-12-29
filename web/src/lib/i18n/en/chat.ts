@@ -432,6 +432,8 @@ export const chat = {
     },
     scenario: 'Scenario for the whole group',
     scenarioPlaceholder: "Leave empty to use each character's own scenario",
+    scenarioHint:
+      'Says where everyone is, which keeps the characters together in one place. It is used instead of the scenarios on their cards.',
   },
   greeting: {
     title: 'How the chat opens',
