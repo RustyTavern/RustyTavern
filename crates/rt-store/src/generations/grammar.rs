@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Jobs that repair the grammar of a reply (AST-09). A repair is an edit
+//! Jobs that repair the grammar of a message (AST-09). A repair is an edit
 //! made in the write that ends the job, so the text before it is kept like
 //! that of any edit. A reply that is not what the model read stays as it is.
 
-use rt_core::grammar::Fix;
+use rt_core::grammar::{DEFAULT_LIMIT, Fix};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -24,6 +24,10 @@ pub struct Repair {
     /// not a repair that starts over by itself.
     #[serde(default)]
     pub by_hand: bool,
+    /// How many words of 100 the fix may change without asking, as it was
+    /// set when the job was queued.
+    #[serde(default = "usual_limit")]
+    pub limit: u32,
     /// The answer stopped at the token limit.
     #[serde(default)]
     pub cut: bool,
@@ -33,6 +37,11 @@ pub struct Repair {
     /// The fix changes too much to be saved without asking.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held: Option<Held>,
+}
+
+/// For jobs from before there was a setting.
+fn usual_limit() -> u32 {
+    DEFAULT_LIMIT
 }
 
 /// A fix that waits for a person to accept or reject it, until the job's
@@ -80,8 +89,9 @@ pub(super) fn view(owner: &str, detail: &serde_json::Value) -> Option<RepairView
     })
 }
 
-/// The text to repair in a reply, and the job's state for it. Refuses what
-/// cannot be repaired; an older `base_rev` is a conflict.
+/// The text to repair in a reply or a message of the user, and the job's
+/// state for it. Refuses what cannot be repaired; an older `base_rev` is a
+/// conflict.
 pub fn to_repair(
     conn: &Connection,
     user_id: i64,
@@ -96,9 +106,9 @@ pub fn to_repair(
         )));
     }
     let shown = conv::view_one(conn, chat_id, message_id)?;
-    if shown.author_kind != "character" {
+    if !matches!(shown.author_kind.as_str(), "character" | "user") {
         return Err(StoreError::Invalid(
-            "only a character's reply can have its grammar fixed".into(),
+            "only a character's reply or your own message can have its grammar fixed".into(),
         ));
     }
     conv::ensure_idle(conn, message_id)?;
@@ -116,12 +126,14 @@ pub fn to_repair(
     )?;
     if busy {
         return Err(StoreError::Invalid(
-            "the grammar of this reply is being fixed already; wait for it, or stop it in the queue first".into(),
+            "the grammar of this message is being fixed already; wait for it, or stop it in the queue first".into(),
         ));
     }
     let text = active_text(conn, message_id, m.active_swipe)?;
     if text.trim().is_empty() {
-        return Err(StoreError::Invalid("this reply has no text to fix".into()));
+        return Err(StoreError::Invalid(
+            "this message has no text to fix".into(),
+        ));
     }
     let read = memory::hash(&text);
     Ok((
@@ -130,6 +142,7 @@ pub fn to_repair(
             message_id,
             read,
             by_hand: false,
+            limit: DEFAULT_LIMIT,
             cut: false,
             changed: None,
             held: None,
@@ -151,7 +164,7 @@ pub(super) enum Settled {
 pub(super) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Settled> {
     let kept = |why: &str| {
         Ok(Settled::Refused(format!(
-            "The reply was left as it was. {why}"
+            "The message was left as it was. {why}"
         )))
     };
     let Some(job) = state(g) else {
@@ -173,7 +186,7 @@ pub(super) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Set
     if memory::hash(&text) != job.read || conv::ensure_idle(conn, job.message_id).is_err() {
         return kept("It was changed meanwhile.");
     }
-    let fixed = match rt_core::grammar::read(&text, output) {
+    let fixed = match rt_core::grammar::read(&text, output, job.limit) {
         Ok(Fix::Repair(t)) => t,
         Ok(Fix::Review { text: after, why }) => {
             supersede(conn, g, &job)?;
@@ -214,6 +227,18 @@ fn set_changed(conn: &Connection, id: i64, changed: bool) -> Result<()> {
         params![id, if changed { "true" } else { "false" }],
     )?;
     Ok(())
+}
+
+/// The chat's jobs that have not ended.
+pub fn repairs_running(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Vec<i64>> {
+    conv::chat_row(conn, user_id, chat_id)?;
+    let mut st = conn.prepare_cached(&format!(
+        "SELECT id FROM generations
+         WHERE chat_id = ?1 AND user_id = ?2 AND kind = 'text' AND owner = ?3 AND {ACTIVE}
+         ORDER BY id"
+    ))?;
+    let ids = st.query_map(params![chat_id, user_id, OWNER_GRAMMAR], |r| r.get(0))?;
+    Ok(ids.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Drops the fixes of this same text that still wait: the newer answer

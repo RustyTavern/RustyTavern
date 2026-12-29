@@ -689,8 +689,8 @@ class App {
   /** The same for memories the model wrote (MEM-02). */
   readonly memoryReady = new DraftReady(memoryDrafts, this.readyHost('memories'));
 
-  /** The toast for replies whose grammar was fixed (AST-09). */
-  private readonly grammarNotice = new GrammarNotice((text, kind) => this.toast(text, kind));
+  /** The toast for messages whose grammar was fixed (AST-09). */
+  readonly grammarNotice = new GrammarNotice((text, kind) => this.toast(text, kind));
 
   private lastMessage = new Map<number, number>();
 

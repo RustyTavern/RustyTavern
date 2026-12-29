@@ -7,7 +7,7 @@
   import SettingRow from '../ui/SettingRow.svelte';
   import Switch from '../ui/Switch.svelte';
   import { t } from '../../lib/i18n/index.svelte';
-  import { changedValue, typedNumber, unsetting, valueSet, type Field } from '../../lib/settings/generationFields';
+  import { changedValue, typedNumber, UNITS, unsetting, valueSet, type Field } from '../../lib/settings/generationFields';
   import type { Picked } from '../../lib/settings/picked.svelte';
   import { SaveTurn } from '../../lib/settings/saveTurn';
 
@@ -93,7 +93,7 @@
   help={f.short && t(f.short)}
   about={t(f.help)}
   {note}
-  unit={f.unit && t(`settings.row.unit.${f.unit}`)}
+  unit={f.unit && t(UNITS[f.unit])}
   wide={f.control === 'text'}
   named={f.control === 'switch' && !picked.all}
   {own}

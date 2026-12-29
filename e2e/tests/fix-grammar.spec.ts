@@ -7,6 +7,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { openFold, openSettings } from '../lib/settings.ts';
 import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 
 test.describe.configure({ mode: 'serial' });
@@ -69,7 +70,7 @@ test('fixes an earlier reply and keeps the old text', { tag: '@phone' }, async (
   await act(page, BROKEN[0]!, 'Fix grammar');
   await expect(row(page, BROKEN[0]!)).toContainText('fixing grammar');
   await expect(row(page, FIXED[0]!)).toBeVisible();
-  await expect(page.getByText('Grammar fixed in 1 reply.')).toBeVisible();
+  await expect(page.getByText('Grammar fixed in 1 message.')).toBeVisible();
   await expect(row(page, BROKEN[1]!)).toBeVisible();
   expect(model.requests).toHaveLength(1);
   expect(model.requests[0].prompt).toContain(BROKEN[0]);
@@ -94,7 +95,7 @@ test('fixes the replies among the selected messages', { tag: '@phone' }, async (
   await expect(bar).toHaveCount(0);
 
   await expect(row(page, FIXED[0]!)).toBeVisible();
-  await expect(page.getByText(/Grammar fixed in 1 reply\..*1 fix changed too much/)).toBeVisible();
+  await expect(page.getByText(/Grammar fixed in 1 message\..*1 fix changed too much/)).toBeVisible();
   await expect(row(page, BROKEN[1]!).getByRole('button', { name: 'review fix' })).toBeVisible();
   const texts = ((await env.api.get<any>(`/api/chats/${id}`)).messages as any[]).map((m) => m.parts[0].content);
   expect(texts.slice(1)).toEqual([FIXED[0], 'i says nothing', BROKEN[1]]);
@@ -150,4 +151,83 @@ test('a rejected fix changes nothing, on every screen', { tag: '@phone' }, async
   }
   const texts = ((await env.api.get<any>(`/api/chats/${id}`)).messages as any[]).map((m) => m.parts[0].content);
   expect(texts.slice(1)).toEqual([BROKEN[0], 'i says nothing', BROKEN[1]]);
+});
+
+async function type(page: Page, text: string) {
+  await page.getByRole('textbox', { name: 'Message' }).fill(text);
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+}
+
+const messages = async (id: number) => ((await env.api.get<any>(`/api/chats/${id}`)).messages as any[]).map((m) => m.parts[0].content);
+/** The greeting is message 1, so the three after it are 2 to 4. */
+const RANGE = '2-4';
+
+test('a command fixes a range, and my own messages only when told', { tag: '@phone' }, async ({ page }) => {
+  const id = await open(page);
+  await expect(row(page, BROKEN[1]!).getByText('#4', { exact: true })).toBeVisible();
+  model.setReplies([answer(FIXED[0]!), answer(FIXED[1]!)]);
+  await type(page, `/fix-grammar ${RANGE}`);
+  await expect(page.getByText('Grammar fixed in 2 messages.')).toBeVisible();
+  expect((await messages(id)).slice(1)).toEqual([FIXED[0], 'i says nothing', FIXED[1]]);
+  expect(model.requests).toHaveLength(2);
+
+  model.setReplies([answer('I say nothing.')]);
+  await type(page, '/fix-grammar 3 user');
+  await expect(row(page, 'I say nothing.')).toBeVisible();
+  expect(model.requests).toHaveLength(3);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
+test('a bad range runs nothing and says why', { tag: '@phone' }, async ({ page }) => {
+  await open(page);
+  for (const [range, why] of [
+    ['4-2', /does not understand "4-2"/],
+    ['some', /does not understand "some"/],
+    ['2-9999', /There is no message 9999 in this chat\. The last one is 4\./],
+    ['3', /There is nothing to fix there/],
+  ] as const) {
+    await type(page, `/fix-grammar ${range}`);
+    await expect(page.getByText(why)).toBeVisible();
+  }
+  expect(model.requests).toHaveLength(0);
+});
+
+test('one stop ends all of them', { tag: '@phone' }, async ({ page }) => {
+  const id = await open(page);
+  model.setDelay(400);
+  model.setReplies([answer(FIXED[0]!), answer(FIXED[1]!)]);
+  await type(page, `/fix-grammar ${RANGE}`);
+  const progress = page.getByTestId('grammar-progress');
+  await expect(progress).toContainText('2 messages left');
+  await progress.getByRole('button', { name: 'Stop fixing' }).click();
+  await expect(progress).toHaveCount(0);
+  await expect(page.getByText('fixing grammar', { exact: true })).toHaveCount(0);
+  expect((await messages(id)).slice(1)).toEqual([BROKEN[0], 'i says nothing', BROKEN[1]]);
+  expect(await env.api.get<any>('/api/generations')).toEqual([]);
+});
+
+test('the limit decides which fixes ask', { tag: '@phone' }, async ({ page }) => {
+  const id = await open(page);
+  await openSettings(page, 'Reply settings');
+  await openFold(page, 'Limits');
+  const limit = page.locator('[data-setting="grammar_limit"]');
+  await limit.getByRole('spinbutton').fill('100');
+  await limit.getByRole('spinbutton').press('Tab');
+  await expect(limit).toContainText('Changed by you');
+  await expect.poll(async () => (await env.api.get<any>('/api/settings?scope=user')).entries.grammar_limit?.value).toBe(100);
+  // A change of the hash alone does not load the page again.
+  await page.goto('about:blank');
+  await page.goto(`${env.server.url}/#/chat/${id}`);
+  await expect(row(page, BROKEN[1]!)).toBeVisible();
+  model.setReplies([answer(REWRITE), answer(FIXED[1]!)]);
+  await type(page, `/fix-grammar ${RANGE}`);
+  await expect(page.getByText('Grammar fixed in 2 messages.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'review fix' })).toHaveCount(0);
+  expect((await messages(id)).slice(1)).toEqual([REWRITE, 'i says nothing', FIXED[1]]);
+
+  // With the built-in limit such a fix asks.
+  await env.api.setUserSetting('grammar_limit', null);
+  model.setReplies([answer(BROKEN[0]!)]);
+  await type(page, '/fix-grammar 2');
+  await expect(row(page, REWRITE).getByRole('button', { name: 'review fix' })).toBeVisible();
 });

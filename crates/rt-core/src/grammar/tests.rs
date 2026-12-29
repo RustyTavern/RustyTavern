@@ -17,7 +17,7 @@ fn repair(original: &str, fixed: &str) -> Result<String, &'static str> {
 
 /// What is saved without asking.
 fn saved(original: &str, answer: &str) -> Result<String, &'static str> {
-    match read(original, answer)? {
+    match read(original, answer, DEFAULT_LIMIT)? {
         Fix::Repair(text) => Ok(text),
         Fix::Review { why, .. } => Err(why),
     }
@@ -49,12 +49,12 @@ fn takes_only_what_is_between_the_marks() {
         "<reply> </reply>".into(),
         format!("<reply>{FIXED}</reply> or <reply>{FIXED}</reply>"),
     ] {
-        assert!(read(RUN_ON, &answer).is_err(), "{answer}");
+        assert!(read(RUN_ON, &answer, DEFAULT_LIMIT).is_err(), "{answer}");
     }
     // The reply has the mark itself, and the answer stops after it.
     let quoted = "She types </reply> and waits for him";
     taken(quoted, "She types </reply> and waits for him.");
-    assert!(read(quoted, "<reply>She types </reply> and").is_err());
+    assert!(read(quoted, "<reply>She types </reply> and", DEFAULT_LIMIT).is_err());
 }
 
 #[test]
@@ -62,7 +62,7 @@ fn a_whole_answer_that_changes_too_much_is_left_to_a_person() {
     let rewrite = "Thunder rolls over the hills while {{user}} waits.";
     for text in [rewrite, "She doesn't like the rain and {{user}} waits."] {
         let answer = format!("Here you go:\n<reply>\n{text}\n</reply>\nI fixed it.");
-        match read(RUN_ON, &answer) {
+        match read(RUN_ON, &answer, DEFAULT_LIMIT) {
             Ok(Fix::Review { text: t, why }) => {
                 assert_eq!(t, text);
                 assert!(!why.is_empty());
@@ -77,7 +77,7 @@ fn a_whole_answer_that_changes_too_much_is_left_to_a_person() {
         "<reply>Thunder rolls over the hills.</reply>".into(),
         "<reply></reply>".into(),
     ] {
-        assert!(read(RUN_ON, &answer).is_err(), "{answer}");
+        assert!(read(RUN_ON, &answer, DEFAULT_LIMIT).is_err(), "{answer}");
     }
 }
 
@@ -265,6 +265,85 @@ fn refuses_every_dropped_or_added_run_of_words() {
             let left = [&words[..at], &words[at + run..]].concat().join(" ");
             refused(&text, &left);
             refused(&left, &text);
+        }
+    }
+}
+
+/// Whether a fix is saved without asking at this limit.
+fn at(limit: u32, original: &str, fixed: &str) -> bool {
+    let answer = format!("<reply>{fixed}</reply>");
+    matches!(read(original, &answer, limit), Ok(Fix::Repair(_)))
+}
+
+#[test]
+fn a_higher_limit_takes_more_changed_words() {
+    let before = "The old man walks slowly to the big red door and knocks on it twice.";
+    // 5 of 15 words, one of them respelled.
+    let after = "The old man limps slowly toward the huge red gate and knocks at it twice.";
+    assert!(!at(DEFAULT_LIMIT, before, after));
+    assert!(at(50, before, after));
+    // 4 words in a row, of 26.
+    let row =
+        |s: &str| format!("{s} while the lantern swings in the wind and the dogs bark loudly.");
+    let (before, after) = (
+        row("Then the old man went away from the narrow stone bridge"),
+        row("Then the old man vanished somewhere beyond that narrow stone bridge"),
+    );
+    assert!(at(75, &before, &after));
+    let gone = row("Then the old man vanished");
+    assert!(!at(DEFAULT_LIMIT, &before, &gone));
+}
+
+#[test]
+fn a_lower_limit_takes_fewer_and_none_takes_only_respelled_words() {
+    let (before, after) = (
+        "She waits by the old gate and look at him in rain.",
+        "She waits by the old gate and looks at him in the rain.",
+    );
+    assert!(at(DEFAULT_LIMIT, before, after));
+    assert!(at(10, before, after));
+    assert!(!at(0, before, after));
+    assert!(at(0, "helo ther", "Hello there."));
+}
+
+#[test]
+fn below_the_highest_limit_another_meaning_always_asks() {
+    for (before, after) in [
+        (
+            "I do not love you, and I am sure.",
+            "I do love you, and I am sure.",
+        ),
+        (
+            "He waits there with 10 men.",
+            "He waits there with 100 men.",
+        ),
+        (
+            "At night she calls Ann twice.",
+            "At night she calls Bob twice.",
+        ),
+        ("*She smiles.* He goes home.", "She smiles. He goes home."),
+        ("She smiles.\n\nHe goes home.", "She smiles. He goes home."),
+        (
+            "She smiles and goes home.",
+            "She smiles and goes home. He stays.",
+        ),
+    ] {
+        for limit in [0, DEFAULT_LIMIT, 60, 99, 100, 1000] {
+            assert_eq!(at(limit, before, after), limit >= 100, "{limit}: {after}");
+        }
+    }
+}
+
+#[test]
+fn no_limit_takes_an_answer_that_is_not_whole() {
+    for limit in [0, DEFAULT_LIMIT, 100] {
+        for answer in [
+            FIXED.to_string(),
+            format!("<reply>{FIXED}"),
+            "<reply> </reply>".into(),
+            format!("<reply>{}</reply>", FIXED.replace("{{user}}", "Ann")),
+        ] {
+            assert!(read(RUN_ON, &answer, limit).is_err(), "{limit}: {answer}");
         }
     }
 }

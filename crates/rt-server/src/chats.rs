@@ -56,6 +56,7 @@ pub fn routes() -> axum::Router<AppState> {
         .route("/api/chats/{id}/persona", routing::get(chat_persona))
         .route("/api/messages/{id}", routing::get(get_message))
         .route("/api/messages/{id}/edit", routing::post(edit))
+        .route("/api/messages/{id}/number", routing::get(message_number))
         .route("/api/messages/{id}/versions", routing::get(versions))
         .route(
             "/api/messages/{id}/versions/{version}/restore",
@@ -710,6 +711,36 @@ pub struct EditBody {
     pub text: Option<String>,
     pub reasoning: Option<String>,
     pub hidden: Option<bool>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct MessageNumber {
+    /// 1 for the chat's first message.
+    pub number: usize,
+}
+
+/// Which message of its chat this is, counted along the branch on screen.
+#[utoipa::path(
+    get,
+    path = "/api/messages/{id}/number",
+    tag = "chats",
+    params(("id" = i64, Path, description = "The message")),
+    responses(
+        (status = 200, body = MessageNumber),
+        (status = 400, description = "The message is not on the chat's current branch"),
+        (status = 404, description = "No such message"),
+    )
+)]
+pub async fn message_number(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): User,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<MessageNumber>> {
+    let number = state
+        .store
+        .read(move |c| conv::number(c, user.id, id))
+        .await?;
+    Ok(Json(MessageNumber { number }))
 }
 
 /// `POST /api/messages/{id}/edit`

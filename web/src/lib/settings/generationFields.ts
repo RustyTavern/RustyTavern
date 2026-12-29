@@ -8,8 +8,9 @@ import type { PlainKey } from '../i18n/index.svelte';
 /** Built-in values used when a field is empty. They mirror the server:
  *  `DEFAULT_MAX_TOKENS` and the `lore_scan_depth` fallback in
  *  crates/rt-engine/src/prompt/options.rs, and `DEFAULT_BUDGET` in
- *  crates/rt-prompt/src/finish.rs. defaults.test.ts fails if they drift. */
-export const BUILT_IN = { maxTokens: 300, scanDepth: 2, finishBudget: 40 } as const;
+ *  crates/rt-prompt/src/finish.rs and `DEFAULT_LIMIT` in
+ *  crates/rt-core/src/grammar.rs. defaults.test.ts fails if they drift. */
+export const BUILT_IN = { maxTokens: 300, scanDepth: 2, finishBudget: 40, grammarLimit: 25 } as const;
 
 /** Range of the finishing budget; the server clamps to the same
  *  (`MIN_BUDGET`, `MAX_BUDGET` in crates/rt-prompt/src/finish.rs). */
@@ -43,6 +44,12 @@ export const SAMPLERS = [
 
 const SAMPLER = 'sampler.';
 
+export const UNITS = {
+  tokens: 'settings.row.unit.tokens',
+  messages: 'settings.row.unit.messages',
+  percent: 'settings.row.unit.percent',
+} as const;
+
 export interface Field {
   /** The key it is saved as. */
   key: string;
@@ -51,7 +58,7 @@ export interface Field {
   /** A line shown on the page itself, for the common ones. */
   short?: PlainKey;
   control: 'number' | 'switch' | 'text';
-  unit?: 'tokens' | 'messages';
+  unit?: keyof typeof UNITS;
   min?: number;
   max?: number;
   step?: number;
@@ -109,6 +116,7 @@ export const SECTIONS: FieldSection[] = [
       { key: 'lore_scan_depth', name: 'settings.generation.scanDepth', help: 'settings.generation.help.scanDepth', control: 'number', unit: 'messages', min: 0, max: 1000, step: 1, builtIn: BUILT_IN.scanDepth },
       { key: 'lore_budget', name: 'settings.generation.budget', help: 'settings.generation.help.budget', control: 'number', unit: 'tokens', min: 0, step: 1, builtIn: 'settings.generation.quarterContext' },
       { key: 'finish_sentences_tokens', name: 'settings.generation.finishBudget', help: 'settings.generation.help.finishBudget', control: 'number', unit: 'tokens', ...FINISH_BUDGET, step: 1, builtIn: BUILT_IN.finishBudget },
+      { key: 'grammar_limit', name: 'settings.generation.grammarLimit', help: 'settings.generation.help.grammarLimit', control: 'number', unit: 'percent', min: 0, max: 100, step: 1, builtIn: BUILT_IN.grammarLimit },
     ],
   },
 ];

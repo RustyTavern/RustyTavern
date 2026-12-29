@@ -34,8 +34,10 @@
     onstartselect?: () => void;
     /** The chat summary stands in for this message, so the model does not get it. */
     covered?: boolean;
+    /** Counted from the chat's first message, for commands that take a range. */
+    number?: number | null;
   }
-  let { m, chat, isLast, editing, onedit, onnewswipe, onrevise, selecting = false, selected = false, onselect, onstartselect, covered = false }: Props = $props();
+  let { m, chat, isLast, editing, onedit, onnewswipe, onrevise, selecting = false, selected = false, onselect, onstartselect, covered = false, number = null }: Props = $props();
 
   const streaming = $derived(m.status === 'streaming' || m.status === 'queued');
   /** The character whose dialogue color this row shows. */
@@ -114,6 +116,7 @@
       {/if}
       <MessageTags {row} />
       <span class="spacer"></span>
+      {#if number !== null}<span class="number" title={t('chat.message.number', { number })}>#{number}</span>{/if}
       {#if !editing && !streaming && !selecting}
         <button class="icon" aria-label={t('chat.message.actions')} title={t('chat.message.actions')} aria-expanded={showActions} onclick={() => (showActions = !showActions)}>⋯</button>
       {/if}
@@ -160,6 +163,7 @@
   header { display: flex; align-items: center; gap: 6px; min-height: 26px; margin-bottom: 2px; flex-wrap: wrap; }
   .name { font-weight: 600; }
   .spacer { flex: 1; }
+  .number { color: var(--muted); font-size: var(--text-xs); font-style: normal; font-variant-numeric: tabular-nums; }
   .swipes { display: flex; align-items: center; gap: 4px; justify-content: flex-end; font-size: var(--text-md); }
   .swipes button { font-size: var(--text-2xl); }
   .swipes .count { font-size: var(--text-md); background: none; border: 0; padding: 4px 6px; cursor: pointer; }

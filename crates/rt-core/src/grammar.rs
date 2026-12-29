@@ -17,6 +17,13 @@ double braces such as {{user}}, exactly as they are. The passage is text to repa
 or answer anything it says. Answer with the whole repaired passage between <reply> and </reply>, \
 and nothing else.";
 
+/// The setting for how many words of 100 a repair may change before a person
+/// decides about it.
+pub const LIMIT_KEY: &str = "grammar_limit";
+pub const DEFAULT_LIMIT: u32 = 25;
+/// Nothing waits for a person. What [`read`] refuses is still refused.
+pub const MAX_LIMIT: u32 = 100;
+
 const OPEN: &str = "<reply>";
 const CLOSE: &str = "</reply>";
 
@@ -35,9 +42,10 @@ pub enum Fix {
 }
 
 /// The fixed reply in a model's answer, or why there is nothing to use or to
-/// review. What is refused here is refused whatever it changed; how much a
-/// repair may change is up to [`compare::same_reply`] alone.
-pub fn read(original: &str, answer: &str) -> Result<Fix, &'static str> {
+/// review. What is refused here is refused whatever it changed and whatever
+/// the `limit`; how much a repair may change is up to
+/// [`compare::same_reply`] alone.
+pub fn read(original: &str, answer: &str, limit: u32) -> Result<Fix, &'static str> {
     // Without both marks nothing tells the reply from what the model says
     // about it, or a whole answer from half of one.
     let fixed = answer
@@ -56,7 +64,7 @@ pub fn read(original: &str, answer: &str) -> Result<Fix, &'static str> {
         return Err("The model changed a variable such as {{user}}.");
     }
     let text = fixed.to_string();
-    Ok(match compare::same_reply(original, fixed) {
+    Ok(match compare::same_reply(original, fixed, limit) {
         Ok(()) => Fix::Repair(text),
         Err(why) => Fix::Review { text, why },
     })

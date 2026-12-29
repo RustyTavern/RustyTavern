@@ -37,6 +37,7 @@ const GEN_KEYS: &[&str] = &[
     "finish_sentences",
     "finish_sentences_tokens",
     "tool_rounds",
+    rt_core::grammar::LIMIT_KEY,
 ];
 
 /// Prefix of the per-sampler keys (`sampler.temperature`). Each sampler is
