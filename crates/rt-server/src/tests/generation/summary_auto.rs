@@ -48,16 +48,18 @@ async fn summary(g: &Gen) -> Value {
         .clone()
 }
 
-/// The chat's summary jobs, oldest first.
+/// The chat's summary jobs, oldest first, from one snapshot: the server
+/// changes two jobs in one write, and separate reads can see half of it.
 async fn summary_jobs<F>(g: &Gen<F>) -> Vec<gens::GenView> {
     let (me, chat) = (g.me, g.chat);
     g.h.store
         .read(move |c| {
-            let ids: Vec<i64> = c
+            let tx = c.unchecked_transaction()?;
+            let ids: Vec<i64> = tx
                 .prepare("SELECT id FROM generations WHERE chat_id = ?1 AND kind = 'summary' ORDER BY id")?
                 .query_map([chat], |r| r.get(0))?
                 .collect::<Result<_, _>>()?;
-            ids.into_iter().map(|id| gens::get(c, me, id)).collect()
+            ids.into_iter().map(|id| gens::get(&tx, me, id)).collect()
         })
         .await
         .unwrap()
