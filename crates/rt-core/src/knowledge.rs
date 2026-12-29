@@ -57,12 +57,6 @@ pub struct Seen {
     pub summary: bool,
 }
 
-impl Seen {
-    pub fn left_out(&self) -> usize {
-        self.keep.iter().filter(|k| !**k).count()
-    }
-}
-
 /// Applies a member's setting. A summary that covers anything the member
 /// may not know is left out whole: a summary cannot be cut to fit, and
 /// keeping it would tell them what they missed. In `Summary` mode the
@@ -105,14 +99,12 @@ mod tests {
         let s = limit(&turns("aaPAP"), true, History::All);
         assert_eq!(s.keep, vec![true; 5]);
         assert!(s.summary);
-        assert_eq!(s.left_out(), 0);
     }
 
     #[test]
     fn present_leaves_out_before_join_and_gaps() {
         let s = limit(&turns("AAPPAAP"), false, History::Present);
         assert_eq!(s.keep, vec![false, false, true, true, false, false, true]);
-        assert_eq!(s.left_out(), 4);
         assert!(!s.summary);
     }
 

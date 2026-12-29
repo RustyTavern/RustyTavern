@@ -186,3 +186,117 @@ async fn a_member_knows_only_what_they_were_there_for() {
     let p = preview_for(&g, chat, sera).await;
     assert!(p["prompt"].as_str().unwrap().contains("SUMMARY-TWO"));
 }
+
+async fn hide(g: &Gen, id: i64) {
+    let rev = g.message(id).await["rev"].clone();
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/messages/{id}/edit"),
+            json!({"op_id": format!("op-kh-hide{id}"), "base_rev": rev, "hidden": true}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+}
+
+async fn memory_of(g: &Gen, book: i64, op: &str, text: &str, from: i64, to: i64) {
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/memory/books/{book}/memories"),
+            json!({"op_id": op, "content": text,
+                   "ranges": [{"first": from, "last": to}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+}
+
+/// Hiding the messages a summary or a memory tells of does not make them
+/// something the member knows (#851).
+#[tokio::test]
+async fn hidden_messages_still_count_as_missed() {
+    let g = setup(&["Aye."], 1).await;
+    let chat = g.chat;
+    let view = chat_view(&g, chat).await;
+    let sera = view["members"][0]["character_id"].as_i64().unwrap();
+    let greeting = view["messages"][0]["id"].as_i64().unwrap();
+    let before = say_in(&g, chat, "op-kh-say001", "The map is under the floor.").await;
+    let ann = named_character(&g.h.store, g.me, "Ann", "A sailor.").await;
+    let set = |history| json!({"character_id": ann, "history": history});
+    member(&g, chat, "", "op-kh-mem001", json!({"character_id": ann})).await;
+    member(&g, chat, "/update", "op-kh-mem002", set("present")).await;
+    let there = say_in(&g, chat, "op-kh-say002", "Ann, welcome aboard.").await;
+    member(
+        &g,
+        chat,
+        "/remove",
+        "op-kh-mem003",
+        json!({"character_id": ann}),
+    )
+    .await;
+    let gap = say_in(&g, chat, "op-kh-say003", "The key is in the bell.").await;
+    member(&g, chat, "", "op-kh-mem004", json!({"character_id": ann})).await;
+    member(&g, chat, "/update", "op-kh-mem005", set("present")).await;
+    say_in(&g, chat, "op-kh-say004", "Ann is back.").await;
+
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/memory/books",
+            json!({"op_id": "op-kh-book01", "name": "Scenes", "scope": format!("chat:{chat}")}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let book = j["id"].as_i64().unwrap();
+    memory_of(&g, book, "op-kh-note01", "MAP-SCENE", greeting, before).await;
+    memory_of(&g, book, "op-kh-note02", "BOARD-SCENE", there, there).await;
+    memory_of(&g, book, "op-kh-note03", "BELL-SCENE", gap, gap).await;
+    let r1 = save_summary(&g, "op-kh-sum001", 0, "MAP-SUMMARY", before).await;
+    for id in [greeting, before, there] {
+        hide(&g, id).await;
+    }
+
+    let words = [
+        "MAP-SCENE",
+        "BOARD-SCENE",
+        "BELL-SCENE",
+        "MAP-SUMMARY",
+        "BELL-SUMMARY",
+    ];
+    let told = async |who: i64| -> (Vec<&str>, Value) {
+        let p = preview_for(&g, chat, who).await;
+        let prompt = p["prompt"].as_str().unwrap();
+        let found = words.into_iter().filter(|w| prompt.contains(w)).collect();
+        (found, p["left_out"].clone())
+    };
+    let (found, left_out) = told(ann).await;
+    assert_eq!(found, ["BOARD-SCENE"]);
+    assert_eq!(left_out["summary"], true);
+    // Hidden messages are in nobody's history, so only the gap was left out.
+    assert_eq!(left_out["messages"], 1);
+
+    // With "summary", what came before Ann joined may be told, the gap not.
+    // It is a gap although the only message Ann saw before it is hidden.
+    member(&g, chat, "/update", "op-kh-mem006", set("summary")).await;
+    let (found, left_out) = told(ann).await;
+    assert_eq!(found, ["MAP-SCENE", "BOARD-SCENE", "MAP-SUMMARY"]);
+    assert_eq!(left_out["summary"], false);
+    save_summary(&g, "op-kh-sum002", r1, "BELL-SUMMARY", gap).await;
+    let (found, left_out) = told(ann).await;
+    assert_eq!(found, ["MAP-SCENE", "BOARD-SCENE"]);
+    assert_eq!(left_out["summary"], true);
+    hide(&g, gap).await;
+    let (found, left_out) = told(ann).await;
+    assert_eq!(found, ["MAP-SCENE", "BOARD-SCENE"]);
+    assert_eq!(left_out["summary"], true);
+    assert_eq!(left_out["messages"], 0);
+
+    let (found, _) = told(sera).await;
+    assert_eq!(
+        found,
+        ["MAP-SCENE", "BOARD-SCENE", "BELL-SCENE", "BELL-SUMMARY"]
+    );
+}
