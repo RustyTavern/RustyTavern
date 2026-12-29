@@ -202,7 +202,8 @@ impl World<'_> {
 /// Changes message `id`, which is at revision `rev`.
 type Change = fn(&World<'_>, i64, i64);
 
-/// What makes a text that tells of the message out of date.
+/// What makes a text that tells of the message out of date. Texts are
+/// written after [`prepare`].
 const CHANGES: [(&str, Change); 4] = [
     ("edited", |w, id, rev| {
         let e = Edit {
@@ -225,6 +226,13 @@ const CHANGES: [(&str, Change); 4] = [
         conv::add_swipe(w.c, w.user, id, &[part]).unwrap();
     }),
 ];
+
+/// Only a deleted message can be brought back.
+fn prepare(w: &World<'_>, what: &str) {
+    if what == "brought back" {
+        conv::delete_messages(w.c, w.user, w.chat, &[(w.ids[1], 1)]).unwrap();
+    }
+}
 
 fn patch(content: &str) -> MemoryPatch {
     MemoryPatch {
@@ -458,6 +466,7 @@ async fn a_restored_version_from_before_a_covered_message_changed_is_marked() {
                 let rev = entries::memory(w.c, w.user, id).unwrap().rev;
                 entries::restore(w.c, w.user, id, version, rev).unwrap()
             };
+            prepare(&w, what);
             let (covers, beside) = (w.remember(0, 2), w.remember(2, 3));
             // Two older texts, neither of them the current one.
             w.change(covers, &patch("second"));
@@ -848,6 +857,7 @@ async fn a_restored_summary_from_before_a_covered_message_changed_is_marked() {
                     .unwrap()
                     .stale
             };
+            prepare(&w, what);
             w.summarize(0, "Short.", 0);
             // Two older texts, neither of them the current one.
             w.summarize(1, "First.", 2);
@@ -920,10 +930,48 @@ async fn deleting_several_messages_marks_only_summaries_that_cover_one_of_them()
         };
         memory::save_summary(w.c, w.user, w.chat, 4, &n)?;
         conv::delete_messages(w.c, w.user, w.chat, &[(w.ids[3], 1), (w.ids[1], 1)])?;
-        let sql = "SELECT stale FROM memory_entry_versions ORDER BY rev";
-        let mut st = w.c.prepare(sql)?;
-        let marks: Vec<bool> = st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
-        assert_eq!(marks, [false, true, true, true, false]);
+        let marks = || -> Vec<bool> {
+            let sql = "SELECT stale FROM memory_entry_versions ORDER BY rev";
+            let mut st = w.c.prepare(sql).unwrap();
+            let rows = st.query_map([], |r| r.get(0)).unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+        assert_eq!(marks(), [false, true, true, true, false]);
+
+        // One of each branch: no text covers both.
+        for (base, last) in [(5, w.ids[2]), (6, beside)] {
+            let n = NewSummary {
+                last_message_id: last,
+                ..n.clone()
+            };
+            memory::save_summary(w.c, w.user, w.chat, base, &n)?;
+        }
+        conv::delete_messages(w.c, w.user, w.chat, &[(w.ids[2], 1), (beside, 1)])?;
+        assert_eq!(marks()[5..], [true, true]);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn deleting_or_bringing_back_a_message_again_marks_nothing() {
+    with(|w| {
+        let (c, u, chat) = (w.c, w.user, w.chat);
+        let restored = |base| memory::restore_summary(c, u, chat, 1, base).unwrap().stale;
+        let id = w.ids[1];
+        // As a second device with an old view can.
+        conv::delete_messages(c, u, chat, &[(id, 1)])?;
+        w.summarize(0, "Written after.", 3);
+        w.summarize(1, "Short.", 0);
+        conv::delete_messages(c, u, chat, &[(id, 1)])?;
+        assert!(!restored(2));
+
+        conv::undelete_messages(c, u, chat, &[id])?;
+        w.summarize(3, "Written after.", 3);
+        assert!(!w.summary_stale());
+        conv::undelete_messages(c, u, chat, &[id])?;
+        assert!(!w.summary_stale());
+        assert!(!restored(4));
         Ok(())
     })
     .await;
