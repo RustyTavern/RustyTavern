@@ -2,14 +2,16 @@
 
 //! What a hidden message that is shown again does to the memories and the
 //! summary that cover it (#864), and what a change to a message does to the
-//! older texts of a memory (#1020).
+//! older texts of a memory (#1020), of a fact and of a combined memory (#1043).
 
 use rt_core::settings::Scope;
 use rt_store::chats::{AuthorKind, Part, PartKind};
 use rt_store::conversation::{self as conv, Edit, NewTurn};
 use rt_store::library::{self, NewVersion};
-use rt_store::memory::entries::{self, MemoryPatch, NewMemory};
-use rt_store::memory::{self, NewSummary, Range, Source, books};
+use rt_store::memory::combine::{self, Read};
+use rt_store::memory::entries::{self, MadeFrom, MemoryKind, MemoryPatch, MessageRef, NewMemory};
+use rt_store::memory::item::{self, Rewrite};
+use rt_store::memory::{self, NewSummary, Range, Source, Told, books};
 use rt_store::rusqlite::{Connection, Transaction};
 use rt_store::trash::{self, Kind};
 use rt_store::users::{self, Role};
@@ -117,6 +119,66 @@ impl World<'_> {
 
     fn stale(&self, id: i64) -> bool {
         entries::memory(self.c, self.user, id).unwrap().stale
+    }
+
+    /// Whether the memory is marked once version `rev` is restored.
+    fn restored_stale(&self, id: i64, version: i64) -> bool {
+        let rev = entries::memory(self.c, self.user, id).unwrap().rev;
+        entries::restore(self.c, self.user, id, version, rev)
+            .unwrap()
+            .stale
+    }
+
+    fn sera(&self) -> i64 {
+        self.c
+            .query_row("SELECT id FROM characters", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn told(&self, at: usize) -> Vec<Told> {
+        vec![Told {
+            chat_id: self.chat,
+            range: self.range(at, at)[0],
+            source: true,
+        }]
+    }
+
+    /// An item learned from the message `at`.
+    fn learn(&self, book: i64, kind: MemoryKind, at: usize) -> i64 {
+        let with = if kind == MemoryKind::Fact { "" } else { "Rin" };
+        let n = NewMemory {
+            kind,
+            title: with.into(),
+            content: "text".into(),
+            character_id: Some(self.sera()),
+            tells_of: self.told(at),
+            ..NewMemory::default()
+        };
+        item::create(self.c, self.user, book, n).unwrap().id
+    }
+
+    fn combine(&self, ids: &[i64]) -> i64 {
+        let sources: Vec<MadeFrom> = ids
+            .iter()
+            .map(|&id| MadeFrom {
+                id,
+                rev: entries::memory(self.c, self.user, id).unwrap().rev,
+                turned_off: false,
+            })
+            .collect();
+        let read = Read {
+            sources: &sources,
+            covers: None,
+            at: 0,
+            changed: false,
+        };
+        let n = NewMemory {
+            content: "arc".into(),
+            ..NewMemory::default()
+        };
+        combine::create(self.c, self.user, self.book, &read, n)
+            .unwrap()
+            .id
     }
 
     fn summarize(&self, base: i64, text: &str, last: usize) {
@@ -488,6 +550,160 @@ async fn saving_the_same_words_again_keeps_when_an_older_version_was_written() {
             !entries::restore(w.c, w.user, m, 1, rev)?.stale,
             "written before it was hidden"
         );
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_restored_fact_from_before_its_message_changed_is_marked() {
+    with(|w| {
+        for kind in [MemoryKind::Fact, MemoryKind::Relationship] {
+            let (hit, other) = (w.learn(w.book, kind, 1), w.learn(w.book, kind, 2));
+            // Two older texts, neither of them the current one.
+            w.change(hit, &patch("second"));
+            let second = entries::memory(w.c, w.user, hit)?.rev;
+            w.change(hit, &patch("third"));
+            w.reword(1);
+            assert!(w.stale(hit) && !w.stale(other));
+            w.change(hit, &patch("written after"));
+            w.change(other, &patch("written after"));
+            let after = entries::memory(w.c, w.user, hit)?.rev;
+            assert!(!w.stale(hit));
+
+            assert!(w.restored_stale(hit, second), "{kind:?}");
+            // The person says that this text is right after all.
+            w.change(hit, &patch("second"));
+            assert!(w.restored_stale(hit, 1), "{kind:?}");
+            w.change(hit, &patch("right again"));
+            assert!(!w.restored_stale(hit, second), "{kind:?}: found right");
+            assert!(!w.restored_stale(hit, after), "{kind:?}: written after");
+            assert!(!w.restored_stale(other, 1), "{kind:?}: another message");
+        }
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn deleting_several_messages_marks_only_facts_learned_from_one_of_them() {
+    with(|w| {
+        let facts = [0, 1, 2, 3].map(|at| w.learn(w.book, MemoryKind::Fact, at));
+        // Not the message between them.
+        let gone = [w.ids[1], w.ids[3]].map(|id| {
+            let rev = "SELECT rev FROM messages WHERE id = ?1";
+            (id, w.c.query_row(rev, [id], |r| r.get(0)).unwrap())
+        });
+        conv::delete_messages(w.c, w.user, w.chat, &gone)?;
+        let expected = [false, true, false, true];
+        assert_eq!(facts.map(|id| w.stale(id)), expected);
+        for id in facts {
+            w.change(id, &patch("written after"));
+        }
+        assert_eq!(facts.map(|id| w.restored_stale(id, 1)), expected);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_change_where_a_fact_ended_does_not_mark_its_older_texts() {
+    with(|w| {
+        let m = w.learn(w.book, MemoryKind::Fact, 1);
+        let at = MessageRef {
+            chat_id: w.chat,
+            message_id: w.ids[3],
+        };
+        item::end(w.c, w.user, (m, 1), at)?;
+        w.reword(3);
+        assert!(w.stale(m));
+        w.change(m, &patch("other"));
+        assert!(!w.restored_stale(m, 1), "it was not learned from that one");
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_first_text_of_a_fact_from_a_message_that_changed_meanwhile_stays_marked() {
+    with(|w| {
+        let old = w.learn(w.book, MemoryKind::Fact, 1);
+        let at = MessageRef {
+            chat_id: w.chat,
+            message_id: w.ids[2],
+        };
+        let new = Rewrite {
+            content: "new".into(),
+            tells_of: w.told(2),
+            connection_id: None,
+            prompt: None,
+            changed: true,
+        };
+        let new = item::replace(w.c, w.user, (old, 1), at, new)?;
+        assert!(new.stale);
+        w.change(new.id, &patch("right"));
+        assert!(!w.stale(new.id));
+        assert!(w.restored_stale(new.id, 1));
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_restored_fact_whose_chat_is_gone_is_not_marked() {
+    with(|w| {
+        let (c, u) = (w.c, w.user);
+        let hers = books::create(c, u, "Hers", Scope::Character(w.sera()), 0)?.id;
+        let m = w.learn(hers, MemoryKind::Fact, 1);
+        w.reword(1);
+        w.change(m, &patch("written after"));
+        let rev = c.query_row("SELECT rev FROM chats WHERE id = ?1", [w.chat], |r| {
+            r.get(0)
+        })?;
+        trash::delete(c, u, Kind::Chat, w.chat, rev)?;
+        assert!(trash::purge(c, u, Kind::Chat, w.chat)?);
+        assert!(!w.restored_stale(m, 1));
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_restored_combined_memory_from_before_a_source_changed_is_marked() {
+    with(|w| {
+        let scenes = [
+            w.remember(0, 0),
+            w.remember(1, 1),
+            w.remember(2, 2),
+            w.remember(3, 3),
+        ];
+        let (arc, other) = (w.combine(&scenes[..2]), w.combine(&scenes[2..]));
+        let top = w.combine(&[arc, other]);
+        w.change(arc, &patch("second"));
+        w.change(top, &patch("top second"));
+
+        // Its switches are no part of what was read.
+        let off = MemoryPatch {
+            order: Some(5),
+            ..MemoryPatch::default()
+        };
+        w.change(scenes[0], &off);
+        w.change(arc, &patch("third"));
+        w.change(top, &patch("top third"));
+        assert!(!w.restored_stale(arc, 1), "only the order changed");
+        w.change(arc, &patch("third"));
+        w.change(top, &patch("top third"));
+
+        w.change(scenes[0], &patch("the scene went another way"));
+        assert!(w.stale(arc) && w.stale(top) && !w.stale(other));
+        for id in [arc, top] {
+            w.change(id, &patch("written after"));
+            let after = entries::memory(w.c, w.user, id)?.rev;
+            assert!(w.restored_stale(id, 1));
+            w.change(id, &patch("right again"));
+            assert!(!w.restored_stale(id, after), "written after");
+        }
+        assert!(!w.restored_stale(other, 1), "made from other scenes");
         Ok(())
     })
     .await;

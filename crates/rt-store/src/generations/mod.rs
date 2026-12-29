@@ -34,7 +34,7 @@ pub use memory::{
     About, Facts, MemoryJob, ReadItem, ReadMessage, Topic, cut_job, has_text,
     memory_job_to_replace, memory_jobs, open_memory_job, save_facts, settle_memory_job,
 };
-pub use queue::{Enqueue, enqueue, recover, reorder, requeue, start};
+pub use queue::{Enqueue, enqueue, recover, reorder, requeue, start, try_write};
 pub use requests::{
     KEPT_REQUESTS, SentRequest, SentSummary, request, request_before, requests, save_request,
 };

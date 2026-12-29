@@ -922,7 +922,8 @@ pub(super) fn put_in_book(conn: &Connection, user_id: i64, m: &Memory) -> Result
 /// of date mark: an older text is no more likely to match its messages. One
 /// that covers other messages again is marked, since changes to those were
 /// not noted while it did not cover them, and so is one known to be out of
-/// date itself (see [`mark_versions`]). For a topic it is known which
+/// date itself (see [`mark_versions`], [`item::mark_stale`] and
+/// [`mark_made_from`]). For a topic it is known which
 /// memories that text was written from, so the mark says whether one changed.
 pub fn restore(
     conn: &Connection,
@@ -941,8 +942,10 @@ pub fn restore(
         params![id, version],
         |r| r.get(0),
     )?;
-    // One that covers nothing any more has no messages to miss.
-    let mut unsure = !v.ranges.is_empty() && (known || v.ranges != m.ranges);
+    // One that has nothing left to be checked against, since the chat is gone
+    // for good, is not out of date.
+    let told = !v.ranges.is_empty() || !v.tells_of.is_empty() || !v.made_from.is_empty();
+    let mut unsure = (known && told) || (!v.ranges.is_empty() && v.ranges != m.ranges);
     m.title = v.title;
     m.content = v.content;
     m.keywords = v.keywords;
@@ -968,9 +971,10 @@ pub fn restore(
 }
 
 /// Marks every memory made from this one out of date, also through another
-/// one, and those in the trash too. For a topic see [`topic::recheck`].
+/// one, and those in the trash too, with their older texts. For a topic see
+/// [`topic::recheck`].
 fn mark_made_from(conn: &Connection, user_id: i64, id: i64) -> Result<()> {
-    let ids: Vec<i64> = conn
+    let made: Vec<(i64, bool)> = conn
         .prepare_cached(
             "WITH RECURSIVE made(id) AS (
                  VALUES (?1)
@@ -979,15 +983,28 @@ fn mark_made_from(conn: &Connection, user_id: i64, id: i64) -> Result<()> {
                  JOIN memory_entries e ON e.user_id = ?2 AND e.made_from != '[]'
                  JOIN json_each(e.made_from) f ON json_extract(f.value, '$.id') = made.id
              )
-             SELECT e.id FROM made JOIN memory_entries e ON e.id = made.id
-             WHERE e.id != ?1 AND e.stale = 0 AND e.kind != 'topic'",
+             SELECT e.id, e.stale FROM made JOIN memory_entries e ON e.id = made.id
+             WHERE e.id != ?1 AND e.kind != 'topic'",
         )?
-        .query_map(params![id, user_id], |r| r.get(0))?
+        .query_map(params![id, user_id], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    for made in ids {
-        set_stale(conn, user_id, made, true)?;
+    for (made, stale) in made {
+        if !stale {
+            set_stale(conn, user_id, made, true)?;
+        }
+        // All texts of a combined memory were made from the same memories.
+        mark_all_versions(conn, made)?;
     }
     topic::recheck(conn, user_id, id)
+}
+
+/// Notes that every text a memory has had so far is out of date.
+pub(super) fn mark_all_versions(conn: &Connection, id: i64) -> Result<()> {
+    conn.prepare_cached(
+        "UPDATE memory_entry_versions SET stale = 1 WHERE entry_id = ?1 AND stale = 0",
+    )?
+    .execute(params![id])?;
+    Ok(())
 }
 
 pub(super) fn set_stale(conn: &Connection, user_id: i64, id: i64, stale: bool) -> Result<()> {
