@@ -132,7 +132,7 @@ export const memory = {
       branch: 'Ended at message {number} of another branch',
       deleted: 'Ended at a deleted message',
       otherChat: 'Ended in {title}',
-      hint: 'You accepted a suggestion that changed or removed this. It is in the prompt on branches without that message.',
+      hint: 'You accepted a suggestion that changed or removed this. It is in the prompt on branches without that message, and for a member who only knows what they were there for and missed it.',
       undo: 'Use it again',
       undoHint: 'Puts it back in the prompt after that message too.',
     },

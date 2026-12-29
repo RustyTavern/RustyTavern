@@ -49,12 +49,20 @@ pub enum MemoryLeftOutWhy {
 }
 
 pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> {
+    let limited = matches!(cx.speaker.knows, History::Present | History::Summary);
     let mut loaded = Loaded {
-        memories: books_for_prompt(c, cx.g.user_id, cx.chat_id, cx.speaker.id, cx.history_end)?,
+        memories: books_for_prompt(
+            c,
+            cx.g.user_id,
+            cx.chat_id,
+            cx.speaker.id,
+            limited,
+            cx.history_end,
+        )?,
         left_out: Vec::new(),
         held: HashMap::new(),
     };
-    if let (Some(id), History::Present | History::Summary) = (cx.speaker.id, cx.speaker.knows) {
+    if let Some(id) = cx.speaker.id.filter(|_| limited) {
         // An item has a stricter rule than [`Loaded::limit`]: what came before
         // the speaker joined always counts.
         for i in (0..loaded.memories.len()).rev() {
