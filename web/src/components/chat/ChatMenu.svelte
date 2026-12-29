@@ -46,6 +46,13 @@
     return memories ? t('memory.attention.menuFailed') : t('chat.menu.label');
   });
 
+  const trackersOn = $derived(chat.trackers.on.length);
+  function toggle() {
+    open = !open;
+    // The menu says how many are on.
+    if (open) void chat.trackers.load();
+  }
+
   const chosen = $derived(typeof chat.settings.persona?.value === 'number' ? (chat.settings.persona.value as number) : null);
 
   async function loadPersonas() {
@@ -125,7 +132,7 @@
   <button class="tweak" onclick={() => (showTweaks = true)} title={t('chat.menu.tweaksHint')}>{t('chat.menu.tweaks', { count: tweaks })}</button>
 {/if}
 <div class="wrap">
-  <button class="icon" aria-label={menuLabel} title={attention || memories ? menuLabel : undefined} aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>⋯{#if attention || memories}<span class="dot corner" data-testid="summary-dot"></span>{/if}</button>
+  <button class="icon" aria-label={menuLabel} title={attention || memories ? menuLabel : undefined} aria-haspopup="menu" aria-expanded={open} onclick={toggle}>⋯{#if attention || memories}<span class="dot corner" data-testid="summary-dot"></span>{/if}</button>
   {#if open}
     <div class="menu" role="menu" {@attach closable(() => (open = false))}>
       <button role="menuitem" onclick={() => ((open = false), search.open({ kind: 'chat', id: chat.id, title: app.chatTitle(chat.id) }))}>{t('chat.menu.search')}</button>
@@ -134,6 +141,7 @@
       <button role="menuitem" class="danger" onclick={trash}>{t('chat.menu.trash')}</button>
       <button role="menuitem" class="with-icon" onclick={() => ((open = false), void chat.summary.show())}><Icon name="summary" size={16} />{t('summary.menu')}{#if attention}<span class="attention"><span class="dot"></span>{attention === 'draft' ? t('summary.attention.draft') : t('summary.attention.failed')}</span>{/if}</button>
       <button role="menuitem" class="with-icon" onclick={() => ((open = false), void chat.memories.show())}><Icon name="lore" size={16} />{t('memory.menu')}{#if memories}<span class="attention"><span class="dot"></span>{memories === 'draft' ? t('memory.attention.draft') : t('memory.attention.failed')}</span>{/if}</button>
+      <button role="menuitem" class="with-icon" onclick={() => ((open = false), (chat.trackers.open = true))}><Icon name="tracker" size={16} /><span>{t('trackers.menu')}<span class="about">{trackersOn ? t('trackers.menuOn', { count: trackersOn }) : t('trackers.menuOff')}</span></span>{#if chat.trackers.failed}<span class="attention"><span class="dot"></span>{t('trackers.menuFailed')}</span>{/if}</button>
       <button role="menuitem" onclick={() => ((open = false), (showTree = true))}>{t('chat.branches.menu')}</button>
       <button role="menuitem" onclick={() => ((open = false), (showTweaks = true))}>{t('chat.menu.tryInTab')}</button>
       <button role="menuitem" onclick={() => ((open = false), (showBooks = true))}>{t('lorebooks.menu')}</button>
@@ -163,6 +171,7 @@
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
   .dot.corner { position: absolute; top: 2px; right: 2px; pointer-events: none; }
   .attention { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding-left: 8px; font-size: var(--text-sm); color: var(--muted); white-space: nowrap; }
+  .about { display: block; width: 190px; font-size: var(--text-sm); color: var(--muted); }
   .menu .danger { color: var(--danger); }
   .menu button:hover, .menu a:hover { background: var(--bg-2); }
 </style>

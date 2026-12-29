@@ -40,6 +40,7 @@ import { SettingRequests } from '../settings/heard';
 import { KeyTurns } from '../settings/keyTurns';
 import { SummaryState } from './summary.svelte';
 import { MemoryDrafts } from '../memory/drafts.svelte';
+import { Trackers } from './trackers.svelte';
 import { isReply, queue, type ReplyJob } from './generation.svelte';
 import { t } from '../i18n/index.svelte';
 import { tabOverrides } from '../settings/tabOverrides.svelte';
@@ -113,6 +114,8 @@ export class ChatState {
   readonly summary = new SummaryState(this);
   /** The memories being written for this chat or waiting for review, and the panel (MEM-02). */
   readonly memories = new MemoryDrafts(this);
+  /** This chat's trackers and their panel (MEM-09). */
+  readonly trackers = new Trackers(this);
   /** Grammar fixes that wait for the user to accept or reject them (#988). */
   readonly fixes = new GrammarFixes(this);
   /** Asks for a reply the way the open chat does, with its instruction bar. Null while no view shows this chat. */

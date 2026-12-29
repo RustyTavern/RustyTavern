@@ -102,7 +102,7 @@ export const settings = {
     ofPreset: 'Used in chats with this preset. An empty box shows what is used instead.',
   },
   longChats: {
-    about: 'How the model keeps track when a chat no longer fits. A chat can have its own summary settings, in its menu under Summary. Those stay as they are when you change something here.',
+    about: 'How the model keeps track when a chat no longer fits. A chat can have its own settings for summaries and trackers, in its menu under Summary and Trackers. Those stay as they are when you change something here.',
     prompt: 'Always in the prompt',
     summaries: 'Summaries',
     moreSummaries: 'More summary settings',
