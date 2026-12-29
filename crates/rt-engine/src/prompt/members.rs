@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The other members still in the chat. Their names stop the reply, and
-//! their cards and books can join the prompt.
+//! The other members still in the chat. Their names stop the reply and tell
+//! the characters apart (#998), and their cards and books can join the
+//! prompt.
 
 use rt_core::card::CardJson;
 use rt_core::names;
@@ -43,6 +44,9 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
 }
 
 pub(super) fn add(cx: &PromptContext, input: &mut Input) {
+    if cx.g.kind.is_reply() {
+        input.others = cx.members.iter().map(|m| m.name.clone()).collect();
+    }
     input.members = cx
         .members
         .iter()

@@ -897,7 +897,7 @@ async fn named_character(
         .unwrap()
 }
 
-async fn chat_view(g: &Gen, chat: i64) -> Value {
+async fn chat_view<F>(g: &Gen<F>, chat: i64) -> Value {
     send(&g.h.app, get(&format!("/api/chats/{chat}"), None))
         .await
         .2
@@ -2458,6 +2458,7 @@ mod earlier_reply;
 mod finish;
 mod grammar;
 mod group_opening;
+mod group_turn;
 mod hidden_covered;
 mod instruction;
 mod knowledge;

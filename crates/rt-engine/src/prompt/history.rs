@@ -18,7 +18,7 @@ use super::{JobContext, PromptContext, memory, recall, summary, tracker};
 pub(super) struct Loaded {
     /// Hidden messages already left out.
     turns: Vec<HistoryTurn>,
-    /// Every message up to here, hidden ones too, for their numbers.
+    /// Every message up to here, hidden ones too, oldest first.
     all: Vec<i64>,
     /// The messages a limited speaker was there for; `None` when they know
     /// the whole chat.
@@ -59,11 +59,20 @@ impl Loaded {
 pub(super) struct Added {
     /// Ids of the messages in `Input::history`.
     pub(super) shown: Vec<i64>,
+    all: Vec<i64>,
     pub(super) skipped: Vec<Skipped>,
     pub(super) left_out: Option<LeftOut>,
     /// All the speaker may know, also what a summary or a memory takes out
     /// of the history later. Empty when nothing is to be recalled.
     pub(super) known: Vec<recall::Known>,
+}
+
+impl Added {
+    /// Runs once nothing more leaves the history.
+    pub(super) fn add_unbroken(&self, input: &mut Input) {
+        let pairs = self.all.iter().rev().zip(self.shown.iter().rev());
+        input.unbroken = pairs.take_while(|(all, shown)| all == shown).count();
+    }
 }
 
 /// Adds the history. Takes `summary` away, and each of `memories` and
@@ -141,6 +150,7 @@ pub(super) fn add(
     crate::scripts::log_skipped(&skipped, "the prompt");
     Added {
         shown,
+        all: loaded.all,
         skipped,
         left_out,
         known,

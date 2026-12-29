@@ -173,14 +173,17 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
             .unwrap_or(false)
             && part.is_none(),
     };
+    let mut format = if chat {
+        // Chat backends apply the model's own template.
+        Format::chat(false)
+    } else {
+        format_from(req, limits.model.as_deref())
+    };
+    // Only names tell group members apart, so a format that leaves them out
+    // gets them in a group (#998).
+    format.names |= !members.is_empty();
     let mut input = Input {
-        // Chat backends apply the model's own template; names tell group
-        // members apart.
-        format: if chat {
-            Format::chat(!members.is_empty())
-        } else {
-            format_from(req, limits.model.as_deref())
-        },
+        format,
         chat,
         context_length: limits.context_length as usize,
         max_tokens: limits.max_tokens as usize,
@@ -227,6 +230,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     let from_preset = preset_order.is_some();
     preset_prompts::add(preset_order, &cx, &mut history.shown, &mut input);
     order.add(&mut history.shown, &mut input);
+    history.add_unbroken(&mut input);
     // Whoever reads the prompt adds its own text.
     if part.is_none() {
         st::add(st, &history.shown, &mut input);

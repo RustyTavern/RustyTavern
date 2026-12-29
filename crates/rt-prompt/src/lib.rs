@@ -138,6 +138,15 @@ impl Field {
             Field::SystemPrompt => input.system_prompt.clone(),
             Field::Description => of(&input.description, String::new()),
             Field::Personality => of(&input.personality, format!("{name}'s personality: ")),
+            // It tells of the character alone with the user, which is seldom
+            // where a group is.
+            Field::Scenario if !input.others.is_empty() && !input.shared_scenario => of(
+                &input.scenario,
+                format!(
+                    "{name}'s usual scenario, only as background where the messages show \
+                     another scene: "
+                ),
+            ),
             Field::Scenario => of(&input.scenario, format!("{name} scenario: ")),
             Field::Persona => of(&input.persona, format!("About {}: ", input.user_name)),
         }
@@ -173,6 +182,11 @@ pub struct Input {
     pub lore_after: Vec<(String, String)>,
     /// Other group members whose cards stay in the prompt, as `(name, text)`.
     pub members: Vec<(String, String)>,
+    /// The names of everyone else in a group chat, apart from the user. The
+    /// prompt then ends by saying whose turn it is. Empty for a solo chat.
+    pub others: Vec<String>,
+    /// `scenario` was written for the whole group, not on the speaker's card.
+    pub shared_scenario: bool,
     /// Memories that are not at a depth, right before the summary and always
     /// kept, as `(source, text)`.
     pub memories: Vec<(String, String)>,
@@ -181,6 +195,10 @@ pub struct Input {
     pub before_history: Vec<(String, String)>,
     /// Oldest first, hidden messages already left out.
     pub history: Vec<Turn>,
+    /// How many of the newest turns follow each other in the chat with no
+    /// message left out between them. Whom the user answered is only looked
+    /// for in these.
+    pub unbroken: usize,
     pub injections: Vec<Injection>,
     pub reply: Reply,
     /// Explains the tools the model can call (EXT-03), after the card and
@@ -279,6 +297,9 @@ fn messages(segments: &[Segment], input: &Input) -> Vec<Message> {
     out
 }
 
+/// The inspector's label for the words that come from [`Input::others`].
+pub const TURN_SOURCE: &str = "whose turn it is";
+
 /// The inspector's label for [`Input::instruction`].
 pub const INSTRUCTION_SOURCE: &str = "instruction for this reply";
 
@@ -360,6 +381,76 @@ pub fn rounds(input: &Input, count: &dyn Fn(&str) -> usize) -> Vec<Segment> {
         out.push(seg("reply start", Role::Character, start, count));
     }
     out
+}
+
+/// Tells the group's characters apart (#998). Without it the model takes
+/// what was said to another character as said to the speaker, or claims what
+/// another did. `None` in a solo chat, when no character writes and when
+/// another member has the same name.
+fn whose_turn(input: &Input) -> Option<String> {
+    let (name, what) = match &input.reply {
+        Reply::Character => (&input.char_name, "next message"),
+        Reply::Continue {
+            role: Role::Character,
+            name,
+            ..
+        } => (name, "message, from where it stops"),
+        _ => return None,
+    };
+    if input.others.contains(name) {
+        return None;
+    }
+    let others = any_of(&input.others)?;
+    let mut out = String::from("[");
+    let mut heard = "";
+    if let Some(to) = answered(input, name) {
+        out += &format!(
+            "{}'s last message answers {to}, unless it says otherwise. {name} is in the same \
+             place and heard it. ",
+            input.user_name
+        );
+        heard = ", as someone it was not said to";
+    }
+    out += &format!(
+        "What {others} said and did is not something {name} said or did. Write only {name}'s \
+         {what}{heard}.]"
+    );
+    Some(out)
+}
+
+/// Whom the user's newest message answers: the other characters who wrote
+/// right before it. `None` when the speaker is one of them or is named in it,
+/// when a character wrote last, or when a message between is left out.
+fn answered(input: &Input, speaker: &str) -> Option<String> {
+    let mut turns = input.history.iter().rev().take(input.unbroken).peekable();
+    let mut said = false;
+    while let Some(t) = turns.next_if(|t| t.role == Role::User) {
+        if rt_core::group::named(&t.text, speaker, &input.others) {
+            return None;
+        }
+        said = true;
+    }
+    let mut to: Vec<String> = Vec::new();
+    while let Some(t) = turns.next_if(|t| t.role == Role::Character) {
+        // A name that is no other member's can be the speaker's old one.
+        if !input.others.contains(&t.name) {
+            return None;
+        }
+        if !to.contains(&t.name) {
+            to.insert(0, t.name.clone());
+        }
+    }
+    any_of(&to).filter(|_| said)
+}
+
+/// `A, B or C`. `None` for no names.
+fn any_of(names: &[String]) -> Option<String> {
+    let (last, rest) = names.split_last()?;
+    Some(if rest.is_empty() {
+        last.clone()
+    } else {
+        format!("{} or {last}", rest.join(", "))
+    })
 }
 
 /// The message to rewrite, marked as a draft: as a turn of its own the
@@ -652,6 +743,22 @@ pub fn build(input: &Input, count: &dyn Fn(&str) -> usize) -> Built {
     if input.order.is_empty() && !input.post_history.trim().is_empty() {
         let text = f.wrap(Role::System, "", &m(&input.post_history), false);
         tail.push(seg("post-history instructions", Role::System, text, count));
+    }
+    if let Some(text) = whose_turn(input) {
+        let text = f.wrap(Role::System, "", &text, false);
+        // Some chat APIs refuse a system message this late, and every group
+        // reply has this one. As the user's it joins their newest message.
+        // A preset can end with the start of the reply, which must stay last.
+        let at = tail
+            .iter()
+            .rposition(|s| s.role != Role::Character)
+            .map_or(0, |last| last + 1);
+        tail.insert(at, seg(TURN_SOURCE, Role::User, text, count));
+        if let Some((true, examples)) = &mut examples_at
+            && *examples > at
+        {
+            *examples += 1;
+        }
     }
     if let Some(text) = revised(input) {
         let text = f.wrap(Role::System, "", &m(&text), false);
@@ -1315,6 +1422,152 @@ mod tests {
     }
 
     #[test]
+    fn a_group_prompt_says_whose_turn_it_is() {
+        let mut i = input(2);
+        let turn = |i: &Input| {
+            let b = build(i, &estimate_tokens);
+            let at = b.segments.iter().position(|s| s.source == TURN_SOURCE);
+            at.map(|at| (b.segments[at].text.clone(), b.segments.len() - at))
+        };
+        assert_eq!(turn(&i), None, "a solo chat");
+        i.others = vec!["Ann".into(), "Bo".into(), "Cy".into()];
+        let (text, from_end) = turn(&i).unwrap();
+        assert!(text.contains("What Ann, Bo or Cy said and did"), "{text}");
+        assert!(text.contains("Write only Sera's next message.]"), "{text}");
+        assert_eq!(from_end, 2, "right before the reply");
+        let resumed = |role, name: &str| Reply::Continue {
+            role,
+            name: name.into(),
+            text: "And".into(),
+        };
+        i.reply = resumed(Role::Character, "Dee");
+        let (text, _) = turn(&i).unwrap();
+        assert!(text.contains("Write only Dee's message, from where it stops"));
+        for reply in [Reply::User, Reply::Text, resumed(Role::User, "Rin")] {
+            i.reply = reply;
+            assert_eq!(turn(&i), None);
+        }
+    }
+
+    #[test]
+    fn a_group_prompt_says_whom_the_user_answered() {
+        let says = |turns: &[(&str, &str)]| {
+            let mut i = input(0);
+            i.others = vec!["Ann".into(), "Bo Marsh".into()];
+            i.char_name = "Sera Marsh".into();
+            i.unbroken = turns.len();
+            i.history = turns
+                .iter()
+                .map(|(name, text)| Turn {
+                    role: match *name {
+                        "Rin" => Role::User,
+                        "" => Role::System,
+                        _ => Role::Character,
+                    },
+                    name: name.to_string(),
+                    text: text.to_string(),
+                })
+                .collect();
+            let text = whose_turn(&i).unwrap();
+            let to = text.strip_prefix("[Rin's last message answers ")?;
+            assert!(text.contains("as someone it was not said to"));
+            Some(to.split(", unless").next().unwrap().to_string())
+        };
+        let ann = Some("Ann".to_string());
+        assert_eq!(says(&[("Ann", "Hi."), ("Rin", "Hello.")]), ann);
+        assert_eq!(says(&[("Ann", "Hi."), ("Rin", "Oh."), ("Rin", "Hi.")]), ann);
+        let both = says(&[("Ann", "Hi."), ("Bo Marsh", "Hm."), ("Rin", "Hello.")]);
+        assert_eq!(both.as_deref(), Some("Ann or Bo Marsh"));
+        let shared = [("Ann", "Hi."), ("Rin", "Is Marsh your name?")];
+        assert_eq!(says(&shared), ann, "both have that name");
+        for none in [
+            &[("Ann", "Hi."), ("Rin", "And you, sera?")][..],
+            &[("Sera Marsh", "Hi."), ("Rin", "Hello.")],
+            &[("Ann", "Hi."), ("Sera Marsh", "Hm."), ("Rin", "Hello.")],
+            &[("Old name", "Hi."), ("Rin", "Hello.")],
+            &[("Rin", "Hello."), ("Ann", "Hi.")],
+            &[("", "Night falls."), ("Rin", "Hello.")],
+            &[("Rin", "Hello.")],
+            &[],
+        ] {
+            assert_eq!(says(none), None, "{none:?}");
+        }
+    }
+
+    #[test]
+    fn nobody_is_named_as_answered_past_a_left_out_message() {
+        let mut i = input(0);
+        i.others = vec!["Ann".into(), "Bo".into()];
+        let turn = |role, name: &str| Turn {
+            role,
+            name: name.into(),
+            text: "Hm.".into(),
+        };
+        // Bo's message between the two of the user is hidden.
+        i.history = vec![
+            turn(Role::Character, "Ann"),
+            turn(Role::User, "Rin"),
+            turn(Role::User, "Rin"),
+        ];
+        i.unbroken = 1;
+        assert!(!whose_turn(&i).unwrap().contains("answers"));
+        i.unbroken = 3;
+        assert!(whose_turn(&i).unwrap().contains("answers Ann"));
+        i.others.push("Sera".into());
+        assert_eq!(whose_turn(&i), None, "two members with one name");
+    }
+
+    #[test]
+    fn a_presets_start_of_the_reply_stays_last_in_a_group() {
+        let mut i = input(1);
+        i.format = Format::chat(false);
+        i.chat = true;
+        i.others = vec!["Ann".into()];
+        i.examples = "<START>\n{{char}}: Again".into();
+        let text = |role, text: &str| Piece::Text {
+            source: text.into(),
+            role,
+            text: text.into(),
+        };
+        i.order = vec![
+            Piece::History,
+            text(Role::System, "Late rule"),
+            text(Role::Character, "Sure:"),
+            Piece::Examples,
+        ];
+        let b = build(&i, &estimate_tokens);
+        let sources: Vec<&str> = b.segments.iter().map(|s| s.source.as_str()).collect();
+        assert_eq!(
+            sources[1..],
+            [
+                "Late rule",
+                TURN_SOURCE,
+                "Sure:",
+                "example dialogue",
+                "reply start"
+            ]
+        );
+        i.order.pop();
+        let b = build(&i, &estimate_tokens);
+        let last = b.messages.last().unwrap();
+        assert_eq!(
+            (last.role, last.content.as_str()),
+            (Role::Character, "Sure:")
+        );
+    }
+
+    #[test]
+    fn a_card_scenario_is_background_in_a_group() {
+        let mut i = input(1);
+        let text = |i: &Input| build(i, &estimate_tokens).prompt;
+        assert!(text(&i).contains("Sera scenario: A clearing"));
+        i.others = vec!["Ann".into()];
+        assert!(text(&i).contains("Sera's usual scenario, only as background"));
+        i.shared_scenario = true;
+        assert!(text(&i).contains("Sera scenario: A clearing"));
+    }
+
+    #[test]
     fn continue_and_impersonate() {
         let mut i = input(2);
         i.reply = Reply::Continue {
@@ -1392,8 +1645,11 @@ mod story_tests {
             lore_before: vec![],
             lore_after: vec![],
             members: vec![],
+            others: vec![],
+            shared_scenario: false,
             before_history: vec![],
             memories: vec![],
+            unbroken: 0,
             history: vec![],
             injections: vec![],
             reply: Reply::Character,
@@ -1442,8 +1698,11 @@ mod macro_tests {
             lore_before: vec![],
             lore_after: vec![],
             members: vec![],
+            others: vec![],
+            shared_scenario: false,
             before_history: vec![],
             memories: vec![],
+            unbroken: 0,
             history: vec![],
             injections: vec![],
             reply: Reply::Character,
@@ -1517,6 +1776,7 @@ mod request_tests {
             chat: true,
             char_name: "Sera".into(),
             user_name: "Rin".into(),
+            unbroken: 0,
             history: vec![
                 Turn {
                     role: Role::Character,
