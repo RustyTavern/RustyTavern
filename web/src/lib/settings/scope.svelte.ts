@@ -100,8 +100,7 @@ export class ScopeSettings {
   }
 }
 
-// These saves skip the outbox, so the usual texts for a lost answer, which
-// promise to send the change again, would not be true here.
+// A settings page can be exact about what was lost: a change to make again.
 function saveErrText(e: unknown): string {
   if (e instanceof NetworkError) return t('common.error.notSaved');
   if (e instanceof ApiError && e.mayHaveRun) return t('common.error.notConfirmed');

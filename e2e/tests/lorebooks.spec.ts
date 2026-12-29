@@ -7,6 +7,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { openSettings } from '../lib/settings.ts';
 import { choose } from '../lib/select.ts';
 
 test.describe.configure({ mode: 'serial' });
@@ -142,3 +143,17 @@ test('a second tab follows changes, and a stale change reloads without overwriti
 function attachments(scope: string): Promise<any[]> {
   return env.api.get<any[]>(`/api/lorebooks/attachments?scope=${encodeURIComponent(scope)}`);
 }
+
+test('a lorebook change that did not get through promises no resend (#1016)', async ({ page }) => {
+  await page.goto(env.server.url);
+  await openSettings(page, 'World Info');
+  await page.getByRole('button', { name: 'Tavern Rumors', exact: true }).click();
+  const priority = page.getByRole('spinbutton', { name: 'Priority', exact: true });
+  await expect(priority).toBeVisible();
+  await page.route('**/api/lorebooks/*/update', (r) => r.abort());
+  await priority.fill('7');
+  await priority.press('Tab');
+  const toast = page.locator('.toast');
+  await expect(toast.filter({ hasText: /this did not go through/ })).toBeVisible();
+  await expect(toast.filter({ hasText: /sent again/ })).toHaveCount(0);
+});

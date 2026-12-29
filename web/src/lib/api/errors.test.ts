@@ -2,7 +2,7 @@
 import { afterEach, expect, test } from 'vitest';
 import { setLocale } from '../i18n/index.svelte';
 import { errorMessage } from './errors';
-import { ApiError, fallbackError } from './http';
+import { ApiError, fallbackError, NetworkError } from './http';
 
 afterEach(() => setLocale('en'));
 
@@ -58,4 +58,15 @@ test('answers without the error shape still read as sentences', () => {
   expect(new ApiError(404, fallbackError(404)).message).toBe(
     'The server answered 404. Reload the page; if it keeps happening, check the server log.',
   );
+});
+
+test.each([
+  ['GET', /^Could not reach .* try again\.$/, /could not be loaded/],
+  ['POST', /did not go through/, /may not have been saved/],
+])('a failed %s does not promise to send again', (method, lost, broke) => {
+  const offline = new NetworkError('offline', method).message;
+  const problem = new ApiError(500, fallbackError(500, method)).message;
+  expect(offline).toMatch(lost);
+  expect(problem).toMatch(broke);
+  expect(offline + problem).not.toMatch(/sent again/);
 });
