@@ -285,3 +285,61 @@ async fn macros_of_a_recalled_message_change_nothing() {
         "{prompt}"
     );
 }
+
+/// The results of a tool call need room too. Recall gives way before the
+/// message the newest one answers does.
+#[tokio::test]
+async fn after_a_tool_call_it_costs_no_more_than_before() {
+    use super::tools::{CALL, Does, kobold, long};
+    for (size, stays) in [(700, true), (2200, false)] {
+        let mut second = Vec::new();
+        for on in [false, true] {
+            let (g, _) = kobold(&[&[CALL], &["Done."]], Does::AnswerLong).await;
+            g.allow_tool("always").await;
+            g.user_setting("context_length", json!(2048)).await;
+            g.user_setting("recall_earlier", json!(on)).await;
+            let old = say(&g, "op-rt-say001", SECRET).await;
+            cover(&g, "op-rt-sum001", 0, old).await;
+            say(&g, "op-rt-say002", &long("PREVIOUS", size)).await;
+            say(&g, "op-rt-say003", ASK).await;
+            let done = g.reply("op-rt-gen001").await;
+            assert_eq!(done["status"], "done", "{done}");
+            let sent = g.fake.requests();
+            let has = |n: usize, what| sent[n]["prompt"].as_str().unwrap().contains(what);
+            assert_eq!(has(0, SECRET), on);
+            second.push((has(1, "PREVIOUS"), has(1, SECRET)));
+        }
+        assert_eq!(second, [(true, false), (true, stays)], "{size}");
+    }
+}
+
+/// Messages leave whole, so a short excerpt can cost a long one.
+#[tokio::test]
+async fn it_gives_up_no_more_history_than_its_share() {
+    let g = setup(&["Yes."], 1).await;
+    set(&g, "op-rw-set001", "max_tokens", json!(100)).await;
+    set(&g, "op-rw-set002", "context_length", json!(4000)).await;
+    let old = say(&g, "op-rw-say001", SECRET).await;
+    cover(&g, "op-rw-sum001", 0, old).await;
+    say(&g, "op-rw-say002", &"word ".repeat(2100)).await;
+    say(&g, "op-rw-say003", &"word ".repeat(560)).await;
+    say(&g, "op-rw-say004", ASK).await;
+    let with = async |on: bool, context: u64| {
+        let o = json!({"recall_earlier": on, "context_length": context});
+        preview(&g, json!({"kind": "new", "overrides": o})).await
+    };
+    let (off, on) = (with(false, 4000).await, with(true, 4000).await);
+    assert_eq!(off["dropped"], on["dropped"]);
+    assert!(numbers(&on).is_empty() && !sources(&on).contains(&"recalled messages"));
+    // With room to spare it costs nothing.
+    assert_eq!(numbers(&with(true, 4400).await), [2]);
+}
+
+/// 0 is no number of messages. The web client shows the default for it too.
+#[tokio::test]
+async fn zero_means_the_default() {
+    let (g, _) = covered().await;
+    set(&g, "op-rz-set001", "recall_messages", json!(0)).await;
+    set(&g, "op-rz-set002", "recall_share", json!(0)).await;
+    assert_eq!(numbers(&next(&g).await), [2]);
+}

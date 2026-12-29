@@ -108,7 +108,7 @@ export const settings = {
       title: 'Earlier messages',
       more: 'More recall settings',
       on: 'Recall earlier messages',
-      onHint: 'When your message has a rare word from earlier in the chat, the reply also gets excerpts of the messages with that word. The prompt view lists them.',
+      onHint: 'When your message mentions a name or a thing from earlier in the chat, the reply also gets excerpts of the messages with that word. The prompt view lists them.',
       messages: 'Recall at most',
       messagesHint: 'The best matches go in.',
       share: 'Room for recalled messages',

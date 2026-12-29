@@ -228,7 +228,7 @@ In a real long chat, with a real model, switch on **Recall earlier messages** in
 - [ ] Mention something from near the start, in other words around the same key word. **See and edit the prompt** lists the message it came from, and the reply knows it.
 - [ ] Play ten ordinary turns and look at what was recalled each time: mostly nothing, or something that fits. Note what does not belong.
 - [ ] Replies treat the excerpts as past and do not repeat them.
-- [ ] On KoboldCpp, the time before the first word stays about the same as with it off.
+- [ ] On KoboldCpp, the time before the first word stays about the same as with it off. Use a chat longer than the context: the size of the excerpts changes from turn to turn, and with it the oldest message that fits.
 
 ## DRY range (#990)
 

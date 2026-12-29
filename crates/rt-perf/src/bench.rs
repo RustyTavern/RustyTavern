@@ -393,7 +393,7 @@ fn lore_200(r: &mut Results, t: &mut BTreeMap<String, f64>) {
 /// Looking through a 41,000-message chat for what the newest message brings
 /// back.
 fn recall_41000(r: &mut Results, t: &mut BTreeMap<String, f64>) -> Result<()> {
-    use rt_prompt::recall::{Limits, Line, recall};
+    use rt_prompt::recall::{Ask, Limits, Line, recall};
     let mut w = Words(0xBB67_AE85_84CA_A73B);
     let mut lines: Vec<Line> = (0..41_000)
         .map(|i| Line {
@@ -401,6 +401,7 @@ fn recall_41000(r: &mut Results, t: &mut BTreeMap<String, f64>) -> Result<()> {
             number: i + 1,
             name: "Mira".into(),
             text: w.text(if i % 2 == 0 { 160 } else { 700 }),
+            in_prompt: false,
         })
         .collect();
     lines[1].text.push_str(" She hid the locket.");
@@ -410,14 +411,20 @@ fn recall_41000(r: &mut Results, t: &mut BTreeMap<String, f64>) -> Result<()> {
         messages: 4,
         tokens: 800,
     };
+    let ask = Ask {
+        newest: &newest,
+        before: &before,
+        before_id: None,
+    };
+    // The word lists are read once for the whole program.
+    recall(ask, &[], limits, &|_| String::new(), &|_| 0);
     let start = count::now();
     let clock = Instant::now();
     let found = recall(
-        &newest,
-        &before,
+        ask,
         &lines,
         limits,
-        &|_, text| text.to_string(),
+        &|line| line.text.clone(),
         &rt_prompt::estimate_tokens,
     );
     let ms = clock.elapsed().as_secs_f64() * 1000.0;

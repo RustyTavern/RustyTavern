@@ -12,9 +12,14 @@
 //! and the regex scripts applied, and the index knows neither. It also could
 //! not find Chinese, Japanese and Korean words; here each pair of characters
 //! counts as a word.
+//!
+//! Ordinary prose shares words with nearly any long chat, so a match has to
+//! say something by itself, not only be better than the others: see
+//! [`Query::says_enough`].
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::LazyLock;
 
 use rt_core::cjk::is_cjk;
 use unicode_normalization::char::decompose_canonical;
@@ -37,13 +42,18 @@ const MAX_MISSES: usize = 16;
 const REPLY_WEIGHT: f64 = 0.5;
 /// A match much weaker than the best one is noise.
 const LEAST_OF_BEST: f64 = 0.35;
-/// What a message needs in [`Word::points`]: one rare word of the newest
-/// message, or two others.
-const NEEDED_POINTS: u32 = 4;
+/// How much of its text (see [`Query::says_enough`]) one telling word has to
+/// be.
+const LEAST_TELLING: f64 = 0.25;
+/// The same for one ordinary word, and for any word in a language without
+/// word lists.
+const LEAST_ORDINARY: f64 = 0.6;
+/// A text of fewer words does not show its language.
+const LANGUAGE_WORDS: usize = 8;
 /// How far an excerpt's edge moves to avoid cutting a word.
 const MAX_EDGE: usize = 24;
 
-/// A message that is not in the prompt.
+/// A message the speaker knows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
     pub id: i64,
@@ -51,6 +61,17 @@ pub struct Line {
     pub number: usize,
     pub name: String,
     pub text: String,
+    /// The prompt has it, so it only shows which words are common.
+    pub in_prompt: bool,
+}
+
+/// What brings messages back.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Ask<'a> {
+    pub newest: &'a str,
+    /// The reply before it, and its id.
+    pub before: &'a str,
+    pub before_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,7 +81,7 @@ pub struct Limits {
     pub tokens: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Recalled {
     pub id: i64,
     pub number: usize,
@@ -68,17 +89,18 @@ pub struct Recalled {
     pub excerpt: String,
     /// The words that matched, as the query has them.
     pub words: Vec<String>,
+    /// How well it matched, next to the others.
+    pub score: f64,
 }
 
-/// Finds the messages among `lines` (oldest first) that `newest` and
-/// `before`, the reply before it, bring back, in story order. `finish` runs
-/// on each excerpt before it is counted, `count` on the block.
+/// Finds the messages among `lines` (oldest first, without the newest) that
+/// `ask` brings back, in story order. `expand` runs the macros of a message,
+/// `count` counts the block.
 pub fn recall(
-    newest: &str,
-    before: &str,
+    ask: Ask,
     lines: &[Line],
     limits: Limits,
-    finish: &dyn Fn(&Line, &str) -> String,
+    expand: &dyn Fn(&Line) -> String,
     count: &dyn Fn(&str) -> usize,
 ) -> Vec<Recalled> {
     // In a small share a shorter excerpt is better than none.
@@ -86,8 +108,8 @@ pub fn recall(
     if longest < LEAST_EXCERPT_TOKENS {
         return Vec::new();
     }
-    let mut query = Query::new([newest, before]);
-    let hits = query.rank(lines);
+    let mut query = Query::new([ask.newest, ask.before]);
+    let hits = query.rank(lines, ask.before_id);
     let mut out: Vec<Recalled> = Vec::new();
     for hit in hits
         .into_iter()
@@ -97,10 +119,15 @@ pub fn recall(
             break;
         }
         let line = &lines[hit.line];
-        let excerpt = finish(line, &query.excerpt(&line.text, &hit.words, longest));
-        if excerpt.trim().is_empty() {
+        // Before it is cut: half a macro is no macro.
+        let text = expand(line);
+        let own = ask.before_id == Some(line.id);
+        let words = query.words_in(&text, own);
+        // What matched may have been inside a macro.
+        if !query.says_enough(&words) {
             continue;
         }
+        let excerpt = query.excerpt(&text, &words, longest);
         let at = out.partition_point(|r| r.number < line.number);
         out.insert(
             at,
@@ -109,7 +136,8 @@ pub fn recall(
                 number: line.number,
                 name: line.name.clone(),
                 excerpt,
-                words: query.shown(&hit.words),
+                words: query.shown(&words),
+                score: hit.score,
             },
         );
         // A shorter one further down may still fit.
@@ -220,22 +248,67 @@ const COMMON_PAIRS: &str = "です ます ました まし した して てい 
     一个 这个 那个 知道 可以 就是 不是 怎么 自己 现在 因为 所以 但是 还是 時候 时候 습니 니다 어요 아요 해요 \
     에서 으로 그리 리고 그런 하지 지만 나는 너는 있어 있는 하는 했다 했어 것은 것이";
 
+/// Words of daily life that fill any scene: gestures, the body, the home,
+/// food, time. They bring nothing back by themselves. Written for this file,
+/// with the 500 most frequent words of the books below.
+const EVERYDAY: &str = include_str!("words/everyday.txt");
+
+/// The next most frequent words of 18 English books in the public domain
+/// (Project Gutenberg), counted for this file; names left out. "ring" or
+/// "sword" can be what a chat is about, but only in a message about little
+/// else.
+const ORDINARY: &str = include_str!("words/ordinary.txt");
+
+/// How much a word tells about a scene, apart from how rare it is in the
+/// chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tells {
+    Little,
+    Some,
+    Much,
+}
+
+impl Tells {
+    fn weight(self) -> f64 {
+        match self {
+            Tells::Little => 0.3,
+            Tells::Some => 0.6,
+            Tells::Much => 1.0,
+        }
+    }
+}
+
+/// The word lists; `None` is a word to drop.
+static LISTS: LazyLock<HashMap<&str, Option<Tells>>> = LazyLock::new(|| {
+    let list = |words: &'static str, tells| words.split_whitespace().map(move |w| (w, tells));
+    list(ORDINARY, Some(Tells::Some))
+        .chain(list(EVERYDAY, Some(Tells::Little)))
+        .chain(list(COMMON, None))
+        .chain(list(COMMON_PAIRS, None))
+        .collect()
+});
+
 /// One word of the query.
 struct Word {
     /// Where it stands: which of the query's texts, and the place in it.
     text: usize,
     at: Range<usize>,
     weight: f64,
-    /// Out of [`NEEDED_POINTS`], once it is known how rare it is.
-    points: u32,
-    /// All of it is hiragana, which is mostly grammar.
-    hiragana: bool,
+    tells: Tells,
+    /// How much it is worth, once it is known how rare it is.
+    value: f64,
+    /// It is rare enough in this chat to bring a message back.
+    rare: bool,
 }
 
 struct Query<'a> {
     texts: [&'a str; 2],
     words: Vec<Word>,
     by_key: HashMap<String, usize>,
+    /// The word lists are for its language.
+    listed: bool,
+    /// The worth of all words of each text.
+    whole: [f64; 2],
 }
 
 /// A message that matched, with the words it has.
@@ -247,15 +320,14 @@ struct Hit {
 
 impl<'a> Query<'a> {
     fn new(texts: [&'a str; 2]) -> Query<'a> {
-        let common: HashSet<&str> = COMMON
-            .split_whitespace()
-            .chain(COMMON_PAIRS.split_whitespace())
-            .collect();
         let mut q = Query {
             texts,
             words: Vec::new(),
             by_key: HashMap::new(),
+            listed: true,
+            whole: [0.0; 2],
         };
+        let (mut words, mut known) = (0usize, 0usize);
         for (n, text) in texts.into_iter().enumerate() {
             each_word(text, &mut String::new(), |kind, key, at| {
                 let alone = || {
@@ -269,25 +341,39 @@ impl<'a> Query<'a> {
                     Kind::Pair => true,
                     Kind::Single => alone(),
                 };
-                if !use_it || common.contains(key) || q.by_key.contains_key(key) {
+                let entry = LISTS.get(key);
+                if kind != Kind::Single {
+                    words += 1;
+                    known += usize::from(entry.is_some());
+                }
+                if !use_it || entry == Some(&None) || q.by_key.contains_key(key) {
                     return;
                 }
+                // Hiragana alone is mostly grammar.
+                let hiragana = key.chars().all(|c| matches!(c, '\u{3041}'..='\u{309F}'));
+                let tells = entry.copied().flatten().unwrap_or(if hiragana {
+                    Tells::Some
+                } else {
+                    Tells::Much
+                });
                 q.by_key.insert(key.to_string(), q.words.len());
                 q.words.push(Word {
                     text: n,
                     at,
                     weight: if n == 0 { 1.0 } else { REPLY_WEIGHT },
-                    points: 0,
-                    hiragana: key.chars().all(|c| matches!(c, '\u{3041}'..='\u{309F}')),
+                    tells,
+                    value: 0.0,
+                    rare: false,
                 });
             });
         }
+        q.listed = words < LANGUAGE_WORDS || known * 2 >= words;
         q
     }
 
     /// The messages that match well enough, best first. Leaves only the
     /// words that count in the query.
-    fn rank(&mut self, lines: &[Line]) -> Vec<Hit> {
+    fn rank(&mut self, lines: &[Line], before: Option<i64>) -> Vec<Hit> {
         if self.words.is_empty() || lines.is_empty() {
             return Vec::new();
         }
@@ -305,7 +391,7 @@ impl<'a> Query<'a> {
             let from = found.len();
             // The reply before may be out of the prompt too. Its own words say
             // nothing about it.
-            let itself = line.text == self.texts[1];
+            let itself = before == Some(line.id);
             let mut length = 0u32;
             each_word(&line.text, &mut word, |kind, key, _| {
                 length += u32::from(kind != Kind::Single);
@@ -330,29 +416,38 @@ impl<'a> Query<'a> {
             if too_common {
                 self.by_key.retain(|_, w| in_lines[*w] <= most);
             }
+            if line.in_prompt {
+                found.truncate(from);
+            }
         }
         let idf = |w: usize| {
             let df = in_lines[w] as f64;
             ((n as f64 - df + 0.5) / (df + 0.5) + 1.0).ln()
         };
+        for (w, word) in self.words.iter_mut().enumerate() {
+            let df = in_lines[w];
+            if df > most {
+                continue;
+            }
+            word.value = word.tells.weight() * idf(w);
+            let few = match word.tells {
+                Tells::Much if self.listed => n / 50,
+                _ => n / 100,
+            };
+            word.rare = word.tells != Tells::Little && df <= few.max(5);
+            // A pair that is nowhere in the chat mostly spans two words.
+            let pair =
+                word.at.len() > 1 && self.texts[word.text][word.at.clone()].chars().all(is_cjk);
+            if df > 0 || !pair {
+                self.whole[word.text] += word.value;
+            }
+        }
         let mut used: Vec<usize> = (0..self.words.len())
             .filter(|&w| (1..=most).contains(&in_lines[w]))
             .collect();
-        used.sort_by(|&a, &b| {
-            let value = |w: usize| self.words[w].weight * idf(w);
-            value(b).total_cmp(&value(a)).then(a.cmp(&b))
-        });
+        let worth = |w: usize| self.words[w].weight * self.words[w].value;
+        used.sort_by(|&a, &b| worth(b).total_cmp(&worth(a)).then(a.cmp(&b)));
         used.truncate(MAX_WORDS);
-        for &w in &used {
-            let word = &mut self.words[w];
-            let rare = word.text == 0 && in_lines[w] <= (n / 20).max(5);
-            let points = if rare {
-                NEEDED_POINTS
-            } else {
-                NEEDED_POINTS / 2
-            };
-            word.points = if word.hiragana { points / 2 } else { points };
-        }
         let used: HashSet<usize> = used.into_iter().collect();
         self.by_key.retain(|_, w| used.contains(w));
 
@@ -365,7 +460,7 @@ impl<'a> Query<'a> {
             let tf = f64::from(times);
             // Length counts little: only an excerpt goes in.
             let long = 1.2 * (0.7 + 0.3 * lengths[l] / average);
-            let score = self.words[w].weight * idf(w) * tf * 2.2 / (tf + long);
+            let score = self.words[w].weight * self.words[w].value * tf * 2.2 / (tf + long);
             match hits.last_mut().filter(|h| h.line == l) {
                 Some(h) => {
                     h.score += score;
@@ -378,13 +473,51 @@ impl<'a> Query<'a> {
                 }),
             }
         }
-        hits.retain(|h| {
-            h.words.iter().map(|&w| self.words[w].points).sum::<u32>() >= NEEDED_POINTS
-        });
+        hits.retain(|h| self.says_enough(&h.words));
         hits.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.line.cmp(&b.line)));
         let least = hits.first().map_or(0.0, |h| h.score * LEAST_OF_BEST);
         hits.retain(|h| h.score >= least);
         hits
+    }
+
+    /// Whether these words of the query are reason enough to bring back the
+    /// message that has them. Nearly any two texts share some words, so one
+    /// telling word has to be a good part of the user's message, and an
+    /// ordinary one most of it; two telling words are always enough. The
+    /// reply before is long and not the user's, so it needs both.
+    fn says_enough(&self, words: &[usize]) -> bool {
+        [0, 1].into_iter().any(|text| {
+            let (mut telling, mut rare, mut part) = (0, false, 0.0);
+            for w in words.iter().map(|&w| &self.words[w]) {
+                if w.text == text {
+                    telling += usize::from(w.rare && w.tells == Tells::Much);
+                    rare |= w.rare;
+                    part += w.value;
+                }
+            }
+            let part = part / self.whole[text].max(f64::MIN_POSITIVE);
+            if text == 1 {
+                telling > 1 && part >= LEAST_TELLING
+            } else if self.listed && telling > 0 {
+                telling > 1 || part >= LEAST_TELLING
+            } else {
+                rare && (part >= LEAST_ORDINARY || telling > 2 && part >= LEAST_TELLING)
+            }
+        })
+    }
+
+    /// The words of the query that count and are in `text`.
+    fn words_in(&self, text: &str, own: bool) -> Vec<usize> {
+        let mut words = Vec::new();
+        each_word(text, &mut String::new(), |_, key, _| {
+            if let Some(&w) = self.by_key.get(key)
+                && !(own && self.words[w].text == 1)
+                && !words.contains(&w)
+            {
+                words.push(w);
+            }
+        });
+        words
     }
 
     /// These words as the query has them. Pairs that overlap are one word.
@@ -494,6 +627,7 @@ mod tests {
             number: i + 1,
             name: "Mira".into(),
             text: t.to_string(),
+            in_prompt: false,
         };
         texts.iter().enumerate().map(line).collect()
     }
@@ -504,8 +638,14 @@ mod tests {
     };
 
     fn found(newest: &str, before: &str, lines: &[Line], limits: Limits) -> Vec<Recalled> {
-        let same = |_: &Line, t: &str| t.to_string();
-        recall(newest, before, lines, limits, &same, &estimate_tokens)
+        let own = |l: &&Line| !before.is_empty() && l.text == before;
+        let ask = Ask {
+            newest,
+            before,
+            before_id: lines.iter().find(own).map(|l| l.id),
+        };
+        let same = |l: &Line| l.text.clone();
+        recall(ask, lines, limits, &same, &estimate_tokens)
     }
 
     fn numbers(newest: &str, before: &str, lines: &[Line]) -> Vec<usize> {
@@ -545,6 +685,121 @@ mod tests {
         assert!(numbers("locket", "", &[]).is_empty());
     }
 
+    /// 240 messages of a scene in ordinary prose, no two the same.
+    fn prose() -> Vec<Line> {
+        let who = ["Mira", "The old man", "Her brother", "A guard", "The woman"];
+        let does = [
+            "sat down by the window and poured a glass of water",
+            "opened the door, shook the rain from a coat and laughed",
+            "looked at the road, where a horse was waiting in the cold",
+            "slept badly, and said good morning without a smile",
+            "answered in a low voice that there was no time left",
+            "took a chair, put the letter on the table and sighed",
+            "walked across the room to the fire and warmed both hands",
+        ];
+        let and = [
+            "It was a quiet evening.",
+            "The matter was not over.",
+            "Dinner would be late again.",
+            "Nobody in the house spoke.",
+            "Outside, the wind was rising.",
+            "Tomorrow they had to leave early.",
+            "There were fresh flowers in the garden.",
+            "A dog barked somewhere in the village.",
+        ];
+        let text = |i: usize| format!("{} {}. {}", who[i % 5], does[i % 7], and[i % 8]);
+        let texts: Vec<String> = (0..240).map(text).collect();
+        lines(&texts.iter().map(String::as_str).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn ordinary_turns_bring_nothing_back() {
+        let mut l = prose();
+        // Rare in the chat, and still nothing to come back for.
+        l[3].text = "She yawned, drank her coffee and nodded at the glass.".into();
+        l[4].text = "I grab my phone, shrug and close the door behind me.".into();
+        let before = "Mira walks to the window. The evening is cold, and her brother has not \
+                      come home. \"Shall we have dinner?\" she asks, and pours you some water.";
+        for turn in [
+            "I open the door and walk in.",
+            "Good morning! Did you sleep well?",
+            "Fine, tomorrow then.",
+            "I pour a glass of water.",
+            "I yawn and nod. \"Coffee first,\" I say.",
+            "She smiles and nods slowly.",
+            "I sit down on the chair by the window and look at my phone.",
+            "I shrug. \"Whatever you want, darling.\"",
+            "I grab my coat and follow you out into the rain, laughing.",
+            "I lean against the wall, arms crossed, and wait for your answer.",
+        ] {
+            assert_eq!(numbers(turn, before, &l), [0usize; 0], "{turn}");
+        }
+        // Among the same prose, what the chat is about does come back.
+        l[7].text.push_str(" She hid the locket under the bridge.");
+        l[9].text.push_str(" The ring was a present from the king.");
+        for (turn, number) in [
+            ("Do you still have that locket?", 8),
+            (
+                "I sit down and take your hand. \"Tell me about the locket.\"",
+                8,
+            ),
+            ("Where is the ring?", 10),
+        ] {
+            assert_eq!(numbers(turn, before, &l), [number], "{turn}");
+        }
+        // One ordinary word in a message about other things does not count.
+        let turn = "I ring the bell, wait at the gate and count the windows of the tower.";
+        assert_eq!(numbers(turn, before, &l), [0usize; 0]);
+    }
+
+    #[test]
+    fn what_the_scene_is_about_now_is_no_rare_word() {
+        let mut l = chat(&["They passed a tavern.", "It rained."]);
+        assert_eq!(numbers("That tavern?", "", &l), [1]);
+        for line in &mut l[150..] {
+            line.text = "The tavern is full.".into();
+            line.in_prompt = true;
+        }
+        assert_eq!(numbers("That tavern?", "", &l), [0usize; 0]);
+        // What the prompt has does not come back either.
+        l[199].text = "A locket.".into();
+        assert_eq!(numbers("The locket?", "", &l), [0usize; 0]);
+    }
+
+    #[test]
+    fn languages_without_a_word_list_need_a_closer_match() {
+        let l = chat(&[
+            "Sie hat das Medaillon unter der Brücke versteckt.",
+            "Es regnet.",
+        ]);
+        assert_eq!(numbers("Wo ist das Medaillon?", "", &l), [1]);
+        let turn = "Ich gehe langsam zum Fenster, sehe hinaus auf die Brücke und warte lange.";
+        assert_eq!(numbers(turn, "", &l), [0usize; 0]);
+    }
+
+    #[test]
+    fn macros_run_before_the_text_is_cut() {
+        let pad = "before ".repeat(300);
+        let hidden = "x ".repeat(300);
+        let l = chat(&[
+            &format!("{pad} the locket {{{{// SECRET {hidden}}}}} after"),
+            "{{// the lighthouse}} hello",
+        ]);
+        let expand = |l: &Line| crate::expand(&crate::Input::default(), &l.text, 0);
+        let of = |newest| {
+            let ask = Ask {
+                newest,
+                ..Ask::default()
+            };
+            recall(ask, &l, ROOM, &expand, &estimate_tokens)
+        };
+        let r = of("The locket?");
+        assert!(r[0].excerpt.contains("the locket") && !r[0].excerpt.contains("SECRET"));
+        assert!(!r[0].excerpt.contains("{{"), "{}", r[0].excerpt);
+        // What matched is no part of the message.
+        assert!(of("The lighthouse?").is_empty());
+    }
+
     #[test]
     fn the_reply_before_counts_less() {
         let l = chat(&[
@@ -570,19 +825,11 @@ mod tests {
     #[test]
     fn only_the_rarest_words_are_used() {
         let names: Vec<String> = (0..20).map(|i| format!("word{i:02}")).collect();
-        let mut texts: Vec<String> = names.iter().map(|n| format!("{n} alone")).collect();
-        // The first eight are in one more message each.
-        texts.extend(names[..8].iter().map(|n| format!("{n} again")));
-        let l = lines(&texts.iter().map(String::as_str).collect::<Vec<_>>());
-        let many = Limits {
-            messages: 100,
-            ..ROOM
-        };
-        let r = found(&names.join(" "), "", &l, many);
-        assert_eq!(
-            r.iter().map(|r| r.number).collect::<Vec<_>>(),
-            (9..=20).collect::<Vec<_>>()
-        );
+        // The first eight are in one more message.
+        let l = chat(&[&names.join(" "), &names[..8].join(" ")]);
+        let r = found(&names.join(" "), "", &l, ROOM);
+        assert_eq!(r.len(), 1);
+        assert_eq!((r[0].number, &r[0].words[..]), (1, &names[8..]));
     }
 
     #[test]
@@ -600,9 +847,9 @@ mod tests {
 
     #[test]
     fn accents_and_case_do_not_matter() {
-        let l = chat(&["We met in the CAFÉ.", "A nai\u{308}ve plan."]);
-        let r = found("The cafe again?", "", &l, ROOM);
-        assert_eq!((r[0].number, r[0].words[0].as_str()), (1, "cafe"));
+        let l = chat(&["We met in the CHÂTEAU.", "A nai\u{308}ve plan."]);
+        let r = found("The chateau again?", "", &l, ROOM);
+        assert_eq!((r[0].number, r[0].words[0].as_str()), (1, "chateau"));
         let r = found("How naïve!", "", &l, ROOM);
         assert_eq!((r[0].number, r[0].words[0].as_str()), (2, "naïve"));
     }

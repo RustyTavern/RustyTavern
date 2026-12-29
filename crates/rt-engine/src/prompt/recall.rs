@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use rt_prompt::recall::{self, Limits, Line, Recalled};
+use rt_prompt::recall::{self, Ask, Limits, Line, Recalled};
 use rt_prompt::{Built, Injection, Input, Role, Segment};
 use rt_store::generations::GenView;
 use serde::{Deserialize, Serialize};
@@ -42,6 +42,21 @@ pub(super) struct Known {
     pub(super) line: Line,
 }
 
+/// The room for recalled messages, in tokens.
+pub(super) fn share(g: &GenView, context_length: usize) -> usize {
+    let share = number(g, "recall_share", DEFAULT_SHARE).min(100) as usize;
+    context_length.saturating_mul(share) / 100
+}
+
+/// 0 is no number for these, here and in the web client: `recall_earlier`
+/// turns it off.
+fn number(g: &GenView, key: &str, default: u64) -> u64 {
+    setting(&g.request, key)
+        .and_then(Value::as_f64)
+        .filter(|n| *n >= 1.0)
+        .map_or(default, |n| n as u64)
+}
+
 /// Builds the prompt again with what the newest messages bring back, and
 /// leaves that in `input`. `shown` holds the ids of the messages in the
 /// history, of which `built` has the newest.
@@ -52,35 +67,83 @@ pub(super) async fn rebuild(
     g: &GenView,
     input: &mut Input,
 ) -> Result<Vec<RecalledMessage>, JobError> {
-    let found = add(known, shown, built, g, input).await?;
-    if found.is_empty() {
-        return Ok(found);
+    let share = share(g, input.context_length);
+    let mut found = find(known, shown, built, g, input, share).await?;
+    while !found.is_empty() {
+        input.injections.push(Injection {
+            source: recall::SOURCE.into(),
+            text: recall::block(&found),
+            // Right before the newest message: everything above stays as it
+            // was, so a local model reads only from here on again.
+            depth: 1,
+            role: Role::System,
+            keep: false,
+        });
+        let with = rt_prompt::build(input, &super::images::count_with_images);
+        if worth_it(&with, built, input, share) {
+            *built = with;
+            break;
+        }
+        input.injections.pop();
+        // Messages leave whole, so an excerpt less can save a long one. In
+        // quarters, so a hundred of them do not take a hundred tries.
+        for _ in 0..found.len().div_ceil(4) {
+            let score = |at: usize| found[at].score;
+            let weakest = (0..found.len()).min_by(|&a, &b| score(a).total_cmp(&score(b)));
+            if let Some(at) = weakest {
+                found.remove(at);
+            }
+        }
     }
-    let with = rt_prompt::build(input, &super::images::count_with_images);
-    // Messages go whole, so a long one can leave with more than the share.
-    // What the newest message answers is worth more than anything recalled.
-    let kept = |b: &Built| (input.history.len() - b.dropped).min(2);
-    if has_block(&with.segments) && kept(&with) == kept(built) {
-        *built = with;
-        return Ok(found);
-    }
-    input.injections.pop();
-    Ok(Vec::new())
+    Ok(found.into_iter().map(message).collect())
 }
 
-/// Whether the recalled messages are in a prompt. They give way when tool
-/// calls need the room.
+/// Whether the recalled messages are in a prompt.
 pub(super) fn has_block(segments: &[Segment]) -> bool {
     segments.iter().any(|s| s.source == recall::SOURCE)
 }
 
-async fn add(
+/// Whether `with` has the recalled messages and gave up no more of the
+/// history for them than `share` tokens, next to `without`. What the newest
+/// message answers is worth more than anything recalled.
+fn worth_it(with: &Built, without: &Built, input: &Input, share: usize) -> bool {
+    let kept = |b: &Built| (input.history.len() - b.dropped).min(2);
+    let rest = |b: &Built| -> usize {
+        let others = b.segments.iter().filter(|s| s.source != recall::SOURCE);
+        others.map(|s| s.tokens).sum()
+    };
+    has_block(&with.segments)
+        && kept(with) == kept(without)
+        && rest(without).saturating_sub(rest(with)) <= share
+}
+
+/// Takes the recalled messages out of `input` for good when they cost too
+/// much of the history, for a prompt that grew since: the results of tool
+/// calls need the room.
+pub(super) fn give_way(input: &mut Input, share: usize) {
+    let Some(at) = input
+        .injections
+        .iter()
+        .position(|i| i.source == recall::SOURCE)
+    else {
+        return;
+    };
+    let with = rt_prompt::build(input, &super::images::count_with_images);
+    let block = input.injections.remove(at);
+    let without = rt_prompt::build(input, &super::images::count_with_images);
+    if without.dropped < input.history.len() && worth_it(&with, &without, input, share) {
+        input.injections.insert(at, block);
+    }
+}
+
+async fn find(
     known: Vec<Known>,
     shown: &[i64],
     built: &Built,
     g: &GenView,
-    input: &mut Input,
-) -> Result<Vec<RecalledMessage>, JobError> {
+    input: &Input,
+    share: usize,
+) -> Result<Vec<Recalled>, JobError> {
     let in_prompt: HashSet<i64> = shown.iter().skip(built.dropped).copied().collect();
     // Without any message there is none to put it before, and the history
     // may be switched off.
@@ -93,23 +156,9 @@ async fn add(
     let before = known[..newest]
         .iter()
         .rposition(|k| k.role == Role::Character);
-    let text = |at: usize| known[at].line.text.clone();
-    let query = (text(newest), before.map(text).unwrap_or_default());
-    let lines: Vec<Line> = known
-        .into_iter()
-        .take(newest)
-        .filter(|k| !in_prompt.contains(&k.line.id))
-        .map(|k| k.line)
-        .collect();
-    let number = |key: &str, default: u64| {
-        setting(&g.request, key)
-            .and_then(Value::as_f64)
-            .map_or(default, |n| n.max(0.0) as u64)
-    };
-    let share = number("recall_share", DEFAULT_SHARE).min(100) as usize;
     let limits = Limits {
-        messages: number("recall_messages", DEFAULT_MESSAGES) as usize,
-        tokens: input.context_length.saturating_mul(share) / 100,
+        messages: number(g, "recall_messages", DEFAULT_MESSAGES) as usize,
+        tokens: share,
     };
     // Macros run here, so a variable an old message sets is not set again.
     let macros = Input {
@@ -118,36 +167,32 @@ async fn add(
         macros: input.macros.clone(),
         ..Input::default()
     };
-    if limits.messages == 0 || limits.tokens == 0 {
-        return Ok(Vec::new());
-    }
     let format = input.format.clone();
     // A long chat takes a moment to look through.
-    let found = tokio::task::spawn_blocking(move || {
-        recall::recall(
-            &query.0,
-            &query.1,
-            &lines,
-            limits,
-            &|line, text| rt_prompt::expand(&macros, text, line.id as u64),
-            &|block| rt_prompt::estimate_tokens(&format.wrap(Role::System, "", block, false)),
-        )
+    tokio::task::spawn_blocking(move || {
+        let expand = |line: &Line| rt_prompt::expand(&macros, &line.text, line.id as u64);
+        let newest_text = expand(&known[newest].line);
+        let before_text = before.map(|at| expand(&known[at].line)).unwrap_or_default();
+        let before_id = before.map(|at| known[at].line.id);
+        let lines: Vec<Line> = known
+            .into_iter()
+            .take(newest)
+            .map(|k| Line {
+                in_prompt: in_prompt.contains(&k.line.id),
+                ..k.line
+            })
+            .collect();
+        let ask = Ask {
+            newest: &newest_text,
+            before: &before_text,
+            before_id,
+        };
+        recall::recall(ask, &lines, limits, &expand, &|block| {
+            rt_prompt::estimate_tokens(&format.wrap(Role::System, "", block, false))
+        })
     })
     .await
-    .map_err(JobError::internal)?;
-    if found.is_empty() {
-        return Ok(Vec::new());
-    }
-    input.injections.push(Injection {
-        source: recall::SOURCE.into(),
-        text: recall::block(&found),
-        // Right before the newest message: everything above stays as it was,
-        // so a local model reads only from here on again.
-        depth: 1,
-        role: Role::System,
-        keep: false,
-    });
-    Ok(found.into_iter().map(message).collect())
+    .map_err(JobError::internal)
 }
 
 fn message(r: Recalled) -> RecalledMessage {

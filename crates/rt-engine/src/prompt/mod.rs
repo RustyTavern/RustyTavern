@@ -266,7 +266,8 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     let mut request = request_for(g, &built, limits, stop, images);
     request.tools = toolset.specs();
     request.rounds = toolset.state();
-    toolset.keep(input);
+    let recall_share = recall::share(g, input.context_length);
+    toolset.keep(input, recall_share);
     Ok(Job {
         kind,
         target,

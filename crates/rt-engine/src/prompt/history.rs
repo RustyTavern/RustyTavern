@@ -119,6 +119,7 @@ pub(super) fn add(
                         number: numbers.find(|(id, _)| **id == h.id).map_or(0, |(_, n)| n),
                         name: h.name.clone(),
                         text: text.clone(),
+                        in_prompt: false,
                     },
                 });
             }
