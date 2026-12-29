@@ -25,6 +25,7 @@ mod preset_tools;
 mod recall;
 mod reply;
 mod revise;
+mod room;
 mod speaker;
 mod st;
 mod summary;
@@ -156,6 +157,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
 
     let req = &g.request;
     let mut limits = Limits::of(req, &conn_view.caps);
+    let reply_tokens = limits.max_tokens as usize;
     if let Some(r) = g.revise() {
         limits.fit_revision(rt_prompt::estimate_tokens(&r.text) as u64);
     }
@@ -244,9 +246,10 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     let mut toolset = tools::Toolset::new(offers, preset, edited);
     toolset.add(&mut input);
 
-    let mut built = rt_prompt::build(&input, &images::count_with_images);
-    if from_preset && edited.is_none() {
-        preset_prompts::check_room(&input, &built)?;
+    let (mut built, rounds) = toolset.fit_first(&mut input);
+    // Other jobs ask for something else than an answer to that message.
+    if g.kind.is_reply() && edited.is_none() {
+        room::check(&input, &built, reply_tokens, from_preset)?;
     }
     let mut recalled = Vec::new();
     if edited.is_none() {
@@ -269,7 +272,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     }
     let mut request = request_for(g, &built, limits, stop, images);
     request.tools = toolset.specs();
-    request.rounds = toolset.state();
+    request.rounds = rounds;
     let recall_share = recall::share(g, input.context_length);
     toolset.keep(input, recall_share);
     Ok(Job {

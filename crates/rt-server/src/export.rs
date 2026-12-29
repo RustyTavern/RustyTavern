@@ -5,7 +5,7 @@
 
 use axum::extract::{Path, Query, State};
 use axum::response::Response;
-use rt_interop::st::export::{self, ExportChat, ExportMessage, ExportPart};
+use rt_interop::st::export::{self, ExportChat, ExportMessage, ExportPart, SwipeStates};
 use rt_interop::st::kept;
 use rt_store::rusqlite::OptionalExtension;
 use rt_store::{conversation, message_versions, personas, trackers};
@@ -105,7 +105,11 @@ pub(crate) fn gather(
                 .iter()
                 .skip(tracked.states.partition_point(|s| s.message_id < m.id))
                 .take_while(|s| s.message_id == m.id)
-                .map(|s| (s.swipe_index.max(0) as usize, s.values.clone()))
+                .map(|s| SwipeStates {
+                    swipe: s.swipe_index.max(0) as usize,
+                    values: s.values.clone(),
+                    by_hand: s.by_hand.clone(),
+                })
                 .collect(),
         });
     }

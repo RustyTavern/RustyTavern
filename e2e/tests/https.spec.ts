@@ -96,7 +96,7 @@ test.describe('HTTPS with a certificate', () => {
     const { cert, key } = selfSigned();
     env = await seededServer('tls', { cards: 1, chats: 1, quickReplies: false }, {
       password: PASSWORD,
-      tls: true,
+      tlsCert: cert,
       args: ['--tls-cert', cert, '--tls-key', key],
     });
   });

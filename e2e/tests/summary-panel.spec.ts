@@ -103,7 +103,29 @@ test('a draft accepted after one of its messages was edited says it is out of da
   const bravo = (await messages(id)).find((m) => m.parts[0].content === `bravo ${title}`);
   await env.api.post(`/api/messages/${bravo.id}/edit`, { base_rev: bravo.rev, text: `zulu ${title}` });
   await panel(page).getByRole('button', { name: 'Accept' }).click();
-  await expect(panel(page).getByTestId('summary-stale')).toBeVisible();
+  const mark = panel(page).getByTestId('summary-stale');
+  await expect(mark).toBeVisible();
+
+  // An update does not read that message again, so the mark stays (#966).
+  await env.api.post(`/api/chats/${id}/messages`, { text: `golf ${title}` });
+  await panel(page).getByRole('button', { name: 'Summarize', exact: true }).click();
+  await expect(panel(page).getByRole('textbox', { name: 'Draft summary' })).toBeVisible();
+  await panel(page).getByRole('button', { name: 'Accept' }).click();
+  await expect(panel(page).getByRole('textbox', { name: 'Draft summary' })).toHaveCount(0);
+  await expect(mark).toBeVisible();
+
+  // Saving the text as it is clears it.
+  await expect(mark).toContainText('Saving the text clears this mark.');
+  await panel(page).getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(mark).toHaveCount(0);
+  expect((await env.api.get<any>(`/api/chats/${id}/summary`)).summary.stale).toBe(false);
+
+  // With its last message deleted a save fails (#1030), so none is offered.
+  const golf = (await messages(id)).at(-1);
+  await env.api.post(`/api/chats/${id}/messages/delete`, { items: [{ id: golf.id, base_rev: golf.rev }] });
+  await expect(mark).toBeVisible();
+  await expect(mark).not.toContainText('Saving the text');
+  await expect(panel(page).getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
 });
 
 test('Summarize up to here ends the summary at that message, and Discard drops the draft', { tag: '@phone' }, async ({ page }) => {
