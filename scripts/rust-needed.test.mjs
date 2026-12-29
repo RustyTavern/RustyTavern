@@ -40,15 +40,30 @@ function outsidePaths(file, source, tracked) {
     // Joined to the root of the repository. A bare name is most often a name
     // in someone else's folder, so only paths count.
     if (text.includes("/") && tracked.has(text)) found.push(text);
-    if (!text.startsWith("../")) continue;
+    // `concat!(env!("CARGO_MANIFEST_DIR"), "/../..")` starts with a slash.
+    const up = text.replace(/^\//, "");
+    if (!up.startsWith("../")) continue;
     // `include_str!` starts at the file, CARGO_MANIFEST_DIR and wit at the crate.
     for (const from of [posix.dirname(file), crate]) {
-      const path = posix.join(from, text);
-      if (top.has(path.split("/")[0]) && !path.startsWith("crates/")) found.push(path);
+      const path = posix.join(from, up);
+      if (!path.startsWith("crates/") && (tracked.has(path) || top.has(path.split("/")[0]))) found.push(path);
     }
   }
   return found;
 }
+
+test("the search finds files in the root folder and paths joined with concat!", () => {
+  const tracked = new Set(["README.md", "Dockerfile", "ARCHITECTURE.md", "docs/themes.md", "crates/rt-core/src/lib.rs"]);
+  for (const [source, path] of [
+    ['include_str!("../../../README.md")', "README.md"],
+    ['include_str!("../../../Dockerfile")', "Dockerfile"],
+    ['root.join("../../ARCHITECTURE.md")', "ARCHITECTURE.md"],
+    ['include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/themes.md"))', "docs/themes.md"],
+  ]) {
+    assert.deepEqual(outsidePaths("crates/rt-core/src/lib.rs", source, tracked), [path], source);
+    assert.equal(rustNeeded([path]), false, `${path} would have to be added to READ`);
+  }
+});
 
 test("every file outside crates/ that Rust code names counts as a Rust input", () => {
   const git = (...args) => execFileSync("git", args, { cwd: fileURLToPath(root), encoding: "utf8" }).split("\0").filter(Boolean);
