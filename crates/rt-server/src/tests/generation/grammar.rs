@@ -534,3 +534,37 @@ async fn a_newer_fix_takes_the_place_of_one_that_waits() {
     let (s, j) = accept(&g, "op-gr-next-2", first, rev).await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
 }
+
+#[tokio::test]
+async fn a_fix_nobody_decides_about_goes_after_thirty_days() {
+    let g = setup(&[&marked(REWRITE)], 1).await;
+    let (m, rev, id) = waiting(&g).await;
+    let ended = g.finished(id).await["finished_at"].as_i64().unwrap();
+    for (now, left) in [
+        (ended + gens::UNUSED_KEEP_SECS - 1, 1),
+        (ended + gens::UNUSED_KEEP_SECS, 0),
+    ] {
+        g.h.store
+            .write(rt_store::Durability::Full, move |tx| {
+                gens::prune_at(tx, now)
+            })
+            .await
+            .unwrap();
+        assert_eq!(held(&g).await.as_array().unwrap().len(), left);
+    }
+    let (s, j) = accept(&g, "op-gr-old-02", id, rev).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{j}");
+    let after = g.message(m).await;
+    assert_eq!((text(&after), &after["rev"]), (BROKEN, &json!(rev)));
+}
+
+#[tokio::test]
+async fn a_reject_after_an_accept_says_that_the_reply_was_changed() {
+    let g = setup(&[&marked(REWRITE)], 1).await;
+    let (m, rev, id) = waiting(&g).await;
+    let (s, j) = accept(&g, "op-gr-both-1", id, rev).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let late = reject(&g, "op-gr-both-2", id).await;
+    assert_eq!(late["repair"]["changed"], true, "{late}");
+    assert_eq!(text(&g.message(m).await), REWRITE);
+}

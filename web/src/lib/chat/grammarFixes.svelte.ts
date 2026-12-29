@@ -4,7 +4,7 @@
 // this mirrors them and sends operations.
 
 import { ApiError, http, newOpId } from '../api/http';
-import type { AcceptFix, Changed, HeldFix, Message } from '../api/types';
+import type { AcceptFix, Changed, Generation, HeldFix, Message } from '../api/types';
 import { t } from '../i18n/index.svelte';
 import type { ChatState } from './chat.svelte';
 
@@ -39,7 +39,10 @@ export class GrammarFixes {
   private async post<T>(path: string, body: Record<string, unknown>): Promise<T> {
     const what = JSON.stringify([path, body]);
     if (this.tried.what !== what) this.tried = { what, op_id: newOpId() };
-    const answer = await http.post<T>(path, { op_id: this.tried.op_id, ...body });
+    const answer = await http.post<T>(path, { op_id: this.tried.op_id, ...body }).catch((e: unknown) => {
+      // It waited too long and was cleaned up, or its reply was deleted.
+      throw e instanceof ApiError && e.code === 'not_found' ? new Error(t('chat.grammar.review.gone')) : e;
+    });
     this.tried = { what: '', op_id: '' };
     return answer;
   }
@@ -61,10 +64,11 @@ export class GrammarFixes {
     }
   }
 
-  /** Drops the fix. The reply stays as it is. */
-  async reject(fix: HeldFix): Promise<void> {
+  /** Drops the fix. The reply stays as it is. False when it was accepted before, on another device. */
+  async reject(fix: HeldFix): Promise<boolean> {
     try {
-      await this.post(`/api/generations/${fix.generation_id}/used`, {});
+      const g = await this.post<Generation>(`/api/generations/${fix.generation_id}/used`, {});
+      return !g.repair?.changed;
     } finally {
       await this.load();
     }

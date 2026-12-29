@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { expect, it } from 'vitest';
-import { changes, phrases } from './diff';
+import { changes, markBreaks, phrases } from './diff';
 
 const marked = (a: string, b: string) => changes(a, b).map((p) => ({ same: p.text, added: `[+${p.text}]`, removed: `[-${p.text}]` })[p.kind]).join('');
 
@@ -26,6 +26,13 @@ it('shows a phrase written anew as one change', () => {
     expect(all.filter((p) => p.kind !== 'added').map((p) => p.text).join('')).toBe(a);
     expect(all.filter((p) => p.kind !== 'removed').map((p) => p.text).join('')).toBe(b);
   }
+});
+
+it('marks a paragraph break that was joined or split', () => {
+  const seen = (a: string, b: string) => phrases(changes(a, b)).filter((p) => p.kind !== 'same').map((p) => [p.kind, markBreaks(p.text)]);
+  expect(seen('She waits.\n\nHe goes.', 'She waits. He goes.')).toEqual([['removed', '¶\n\n'], ['added', ' ']]);
+  expect(seen('She waits. He goes.', 'She waits.\n\nHe goes.')).toEqual([['removed', ' '], ['added', '¶\n\n']]);
+  expect(markBreaks('no break')).toBe('no break');
 });
 
 it('shows a change that is too long to compare as a whole', () => {

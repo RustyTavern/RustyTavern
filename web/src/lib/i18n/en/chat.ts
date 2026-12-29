@@ -234,6 +234,8 @@ export const chat = {
       reject: 'Reject fix',
       accepted: 'Fix accepted. The old text is under "edited".',
       rejected: 'Fix rejected. The reply stays as it was.',
+      elsewhere: 'This fix was already accepted on another device or tab. The old text is under "edited".',
+      gone: 'This fix is no longer there, so nothing was saved. Fix the grammar again to get a new one.',
       changed: 'This reply was changed on another device or tab. It now shows the latest version, and nothing was saved.',
     },
   },

@@ -67,6 +67,12 @@ export function phrases(pieces: readonly Piece[]): Piece[] {
   return out;
 }
 
+/** Shows a mark at each paragraph or line break. Without it a break that was
+ *  added or removed looks like the break itself. */
+export function markBreaks(text: string): string {
+  return text.replace(/\s*\n\s*/g, (gap) => `¶${gap}`);
+}
+
 /** The longest common run of words, with what is only on one side between. */
 function middle(a: string[], b: string[], out: Piece[]): void {
   const wide = b.length + 1;

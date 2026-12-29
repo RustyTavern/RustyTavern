@@ -6,7 +6,7 @@
   import { heldFix } from '../../lib/chat/grammar.svelte';
   import type { RowContext } from '../../lib/chat/row';
   import { t } from '../../lib/i18n/index.svelte';
-  import { changes, phrases } from '../../lib/memory/diff';
+  import { changes, markBreaks, phrases } from '../../lib/memory/diff';
 
   let { row }: { row: RowContext } = $props();
 
@@ -18,9 +18,13 @@
     if (!fix || busy) return;
     busy = true;
     try {
-      if (accept) await row.chat.fixes.accept(fix, row.m);
-      else await row.chat.fixes.reject(fix);
-      app.toast(t(accept ? 'chat.grammar.review.accepted' : 'chat.grammar.review.rejected'), 'info');
+      if (accept) {
+        await row.chat.fixes.accept(fix, row.m);
+        app.toast(t('chat.grammar.review.accepted'), 'info');
+      } else {
+        const dropped = await row.chat.fixes.reject(fix);
+        app.toast(t(dropped ? 'chat.grammar.review.rejected' : 'chat.grammar.review.elsewhere'), dropped ? 'info' : 'error');
+      }
       // Closed, so that a later fix of this reply does not open by itself.
       if (row.isOpen('grammarReview')) row.toggle('grammarReview');
     } catch (e) {
@@ -34,7 +38,7 @@
 {#if fix}
   <div class="review" role="region" aria-label={t('chat.grammar.review.region')}>
     <p class="muted">{fix.why} {t('chat.grammar.review.legend')}</p>
-    <div class="diff">{#each pieces as p}{#if p.kind === 'added'}<ins>{p.text}</ins>{:else if p.kind === 'removed'}<del>{p.text}</del>{:else}{p.text}{/if}{/each}</div>
+    <div class="diff">{#each pieces as p}{#if p.kind === 'added'}<ins>{markBreaks(p.text)}</ins>{:else if p.kind === 'removed'}<del>{markBreaks(p.text)}</del>{:else}{p.text}{/if}{/each}</div>
     <div class="foot">
       <button onclick={() => settle(false)} disabled={busy}>{t('chat.grammar.review.reject')}</button>
       <button class="primary" onclick={() => settle(true)} disabled={busy}>{t('chat.grammar.review.accept')}</button>
