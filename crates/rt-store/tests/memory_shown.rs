@@ -586,6 +586,27 @@ async fn a_restored_fact_from_before_its_message_changed_is_marked() {
 }
 
 #[tokio::test]
+async fn deleting_several_messages_marks_only_facts_learned_from_one_of_them() {
+    with(|w| {
+        let facts = [0, 1, 2, 3].map(|at| w.learn(w.book, MemoryKind::Fact, at));
+        // Not the message between them.
+        let gone = [w.ids[1], w.ids[3]].map(|id| {
+            let rev = "SELECT rev FROM messages WHERE id = ?1";
+            (id, w.c.query_row(rev, [id], |r| r.get(0)).unwrap())
+        });
+        conv::delete_messages(w.c, w.user, w.chat, &gone)?;
+        let expected = [false, true, false, true];
+        assert_eq!(facts.map(|id| w.stale(id)), expected);
+        for id in facts {
+            w.change(id, &patch("written after"));
+        }
+        assert_eq!(facts.map(|id| w.restored_stale(id, 1)), expected);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_change_where_a_fact_ended_does_not_mark_its_older_texts() {
     with(|w| {
         let m = w.learn(w.book, MemoryKind::Fact, 1);

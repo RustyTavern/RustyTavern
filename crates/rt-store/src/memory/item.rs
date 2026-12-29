@@ -463,50 +463,75 @@ pub fn replace(
 /// Marks items learned from any of `ids`, or that ended there, out of date,
 /// those in the trash too.
 pub(super) fn mark_stale(conn: &Connection, user_id: i64, chat_id: i64, ids: &[i64]) -> Result<()> {
+    // The outer ends spare most items a look at every id, and the cross join
+    // keeps SQLite from starting with the ids.
+    let (Some(&low), Some(&high)) = (ids.iter().min(), ids.iter().max()) else {
+        return Ok(());
+    };
     let hit: Vec<i64> = conn
         .prepare_cached(
             "SELECT e.id FROM memory_entries e
              WHERE e.user_id = ?1 AND e.kind IN ('fact', 'relationship') AND e.stale = 0
                AND (EXISTS (
-                   SELECT 1 FROM json_each(e.extra, '$.tells_of') t JOIN json_each(?3) i
+                   SELECT 1 FROM json_each(e.extra, '$.tells_of') t CROSS JOIN json_each(?3) i
                    WHERE json_extract(t.value, '$.chat_id') = ?2
+                     AND json_extract(t.value, '$.first') <= ?5
+                     AND json_extract(t.value, '$.last') >= ?4
                      AND i.value BETWEEN json_extract(t.value, '$.first')
                                      AND json_extract(t.value, '$.last'))
                  OR EXISTS (
-                   SELECT 1 FROM json_each(e.extra, '$.ended') t JOIN json_each(?3) i
+                   SELECT 1 FROM json_each(e.extra, '$.ended') t CROSS JOIN json_each(?3) i
                    WHERE json_extract(t.value, '$.chat_id') = ?2
+                     AND json_extract(t.value, '$.message_id') BETWEEN ?4 AND ?5
                      AND i.value = json_extract(t.value, '$.message_id')))",
         )?
         .query_map(
-            params![user_id, chat_id, serde_json::json!(ids).to_string()],
+            params![
+                user_id,
+                chat_id,
+                serde_json::json!(ids).to_string(),
+                low,
+                high
+            ],
             |r| r.get(0),
         )?
         .collect::<rusqlite::Result<_>>()?;
     for id in hit {
         entries::set_stale(conn, user_id, id, true)?;
     }
-    mark_versions(conn, user_id, chat_id, ids)
+    mark_versions(conn, user_id, chat_id, ids, (low, high))
 }
 
 /// Notes which stored texts were learned from any of `ids`, so that restoring
-/// one marks the item. Where it ended is not a part of a text: that stays as
-/// it is, and so does what was said about it since.
-fn mark_versions(conn: &Connection, user_id: i64, chat_id: i64, ids: &[i64]) -> Result<()> {
+/// one marks the item. Where it ended is not a part of a text, so a change
+/// there marks none that is stored already. One that is restored or replaced
+/// while the item has that mark keeps it, which can be needless.
+fn mark_versions(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    ids: &[i64],
+    (low, high): (i64, i64),
+) -> Result<()> {
     conn.prepare_cached(
         "UPDATE memory_entry_versions AS v SET stale = 1
          FROM memory_entries e
          WHERE e.id = v.entry_id AND e.user_id = ?1 AND e.kind IN ('fact', 'relationship')
            AND v.stale = 0
            AND EXISTS (
-               SELECT 1 FROM json_each(v.extra, '$.tells_of') t JOIN json_each(?3) i
+               SELECT 1 FROM json_each(v.extra, '$.tells_of') t CROSS JOIN json_each(?3) i
                WHERE json_extract(t.value, '$.chat_id') = ?2
+                 AND json_extract(t.value, '$.first') <= ?5
+                 AND json_extract(t.value, '$.last') >= ?4
                  AND i.value BETWEEN json_extract(t.value, '$.first')
                                  AND json_extract(t.value, '$.last'))",
     )?
     .execute(params![
         user_id,
         chat_id,
-        serde_json::json!(ids).to_string()
+        serde_json::json!(ids).to_string(),
+        low,
+        high
     ])?;
     Ok(())
 }
