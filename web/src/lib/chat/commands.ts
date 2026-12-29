@@ -53,6 +53,7 @@ export const COMMANDS: CommandSpec[] = [
   spec('send', [], 'required', () => t('commands.send.help'), () => t('commands.send.usage')),
   spec('hide', [], 'optional', () => t('commands.hide.help'), () => t('commands.hide.usage')),
   spec('unhide', [], 'optional', () => t('commands.unhide.help'), () => t('commands.unhide.usage')),
+  spec('fix-grammar', [], 'required', () => t('commands.fixGrammar.help'), () => t('commands.fixGrammar.usage')),
   spec('help', ['?'], 'none', () => t('commands.help.help')),
 ];
 
@@ -96,7 +97,7 @@ export type ParseError = {
 };
 export type ParseResult = { ok: true; calls: Call[] } | ParseError;
 
-/** Which messages `/hide` and `/unhide` act on: numbers count from the first message, 1-based. */
+/** Which messages a command acts on: numbers count from the first message, 1-based. */
 export type Range = 'last' | 'all' | { from: number; to: number };
 
 export function parseRange(arg: string): Range | null {
@@ -108,6 +109,13 @@ export function parseRange(arg: string): Range | null {
   const from = Number(m[1]);
   const to = m[2] === undefined ? from : Number(m[2]);
   return from >= 1 && to >= from ? { from, to } : null;
+}
+
+/** What follows `/fix-grammar`: the messages, and `user` to fix those of the user too. */
+export function parseFix(arg: string): { range: Range; mine: boolean } | null {
+  const which = arg.trim().replace(/\s+user$/i, '');
+  const range = which === '' ? null : parseRange(which);
+  return range && { range, mine: which !== arg.trim() };
 }
 
 /** Text that is a command line and not a message. */
@@ -169,6 +177,9 @@ export function parseCommands(text: string): ParseResult {
       return fail('usage', t('commands.error.badArg', { name: spec.name, arg, usage: spec.usage }));
     }
     if ((spec.name === 'hide' || spec.name === 'unhide') && parseRange(arg) === null) {
+      return fail('usage', t('commands.error.badArg', { name: spec.name, arg, usage: spec.usage }));
+    }
+    if (spec.name === 'fix-grammar' && parseFix(arg) === null) {
       return fail('usage', t('commands.error.badArg', { name: spec.name, arg, usage: spec.usage }));
     }
     calls.push({ name: spec.name, arg });
@@ -237,6 +248,8 @@ export interface CommandHost {
   send(text: string): Promise<void>;
   /** Hides or shows messages. Throws when the range holds no message. */
   setHidden(range: Range, hidden: boolean): Promise<void>;
+  /** Fixes the grammar of these messages, `mine` for the user's own too. Throws when there is nothing to fix. */
+  fixGrammar(range: Range, mine: boolean): Promise<void>;
   help(): void;
   /** Runs an extension's command. */
   extension?(name: string, arg: string): Promise<void>;
@@ -289,6 +302,11 @@ export async function runCommands(calls: Call[], host: CommandHost): Promise<voi
       case 'unhide':
         await host.setHidden(parseRange(c.arg) ?? 'last', c.name === 'hide');
         break;
+      case 'fix-grammar': {
+        const { range, mine } = parseFix(c.arg)!;
+        await host.fixGrammar(range, mine);
+        break;
+      }
       case 'help':
         host.help();
         break;

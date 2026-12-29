@@ -2,7 +2,7 @@
 import { afterEach, expect, it } from 'vitest';
 import type { Generation, GenerationEvent, Message } from '../api/types';
 import { queue } from './generation.svelte';
-import { canFix, heldFix } from './grammar.svelte';
+import { canFix, fixable, heldFix } from './grammar.svelte';
 import { GrammarNotice } from './grammarNotice';
 
 const reply = (over: object = {}) =>
@@ -28,7 +28,7 @@ function notice() {
     left = still;
     n.apply({ op, generation: { chat_id: 1, status, error, repair: { message_id: 7, changed, held } } } as unknown as GenerationEvent);
   };
-  return { said, end };
+  return { said, end, n };
 }
 
 it('says once how all of them went', () => {
@@ -37,15 +37,15 @@ it('says once how all of them went', () => {
   end('done', true, 2);
   end('done', false, 1);
   expect(said).toEqual([]);
-  end('error', null, 0, 'The reply was left as it was. It was changed meanwhile.');
+  end('error', null, 0, 'The message was left as it was. It was changed meanwhile.');
   expect(said).toHaveLength(1);
-  expect(said[0]![0]).toContain('2 replies');
-  expect(said[0]![0]).toContain('1 reply had nothing to fix');
+  expect(said[0]![0]).toContain('2 messages');
+  expect(said[0]![0]).toContain('1 message had nothing to fix');
   expect(said[0]![0]).toContain('It was changed meanwhile.');
   expect(said[0]![1]).toBe('error');
   // The next one starts from zero.
   end('done', true);
-  expect(said[1]![0]).toContain('1 reply');
+  expect(said[1]![0]).toContain('1 message');
   expect(said[1]![1]).toBe('info');
 });
 
@@ -76,4 +76,45 @@ it('offers a fix only while the reply shows the text it was made from', () => {
   expect(heldFix(chat, reply({ parts: [{ kind: 'text', content: 'edited' }] }))).toBeNull();
   queue.items = [{ id: 9, repair: { message_id: 7, changed: null, held: false } } as Generation];
   expect(heldFix(chat, reply())).toBeNull();
+});
+
+it('takes messages of the user only when asked, and counts what cannot be fixed', () => {
+  const picked = [
+    reply({ id: 1 }),
+    reply({ id: 2, author_kind: 'user' }),
+    reply({ id: 3, hidden: true }),
+    reply({ id: 4, author_kind: 'narrator' }),
+    reply({ id: 5, status: 'streaming' }),
+    reply({ id: 6, parts: [] }),
+    reply({ id: 7, author_kind: 'user', hidden: true }),
+  ];
+  const got = (mine: boolean) => {
+    const { fix, skipped } = fixable(picked, mine);
+    return [fix.map((m) => m.id), skipped];
+  };
+  expect(got(false)).toEqual([[1], 4]);
+  expect(got(true)).toEqual([[1, 2], 5]);
+});
+
+it('says how many were skipped, once', () => {
+  const { said, end, n } = notice();
+  n.skip(1, 3);
+  end('done', true, 1);
+  end('done', true);
+  expect(said[0]![0]).toContain('2 messages');
+  expect(said[0]![0]).toContain('3 messages were skipped');
+  // The request was refused, and all of a batch was stopped.
+  n.skip(1, 2);
+  n.skip(1, -2);
+  end('done', true);
+  expect(said[1]![0]).not.toContain('skipped');
+  n.skip(1, 2);
+  end('cancelled', null);
+  expect(said).toHaveLength(2);
+  // An earlier batch ended before the request was refused.
+  n.skip(1, 3);
+  end('done', true);
+  n.skip(1, -3);
+  end('done', true);
+  expect(said[3]![0]).not.toContain('skipped');
 });

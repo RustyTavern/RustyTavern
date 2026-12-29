@@ -21,11 +21,12 @@ const added = (m: Message): ChatEventPayload => ({ chat_id: 1, head: m.id, op: '
 
 const ids = (c: ChatState) => c.messages.map((m) => m.id);
 
-/** Holds every GET until the test answers it, oldest first. */
+/** Holds every GET until the test answers it, oldest first. Those for a message's number are apart. */
 function heldGets() {
   const waiting: ((v: unknown) => void)[] = [];
-  const get = vi.spyOn(http, 'get').mockImplementation((() => new Promise((r) => waiting.push(r))) as never);
-  return { get, answer: (v: unknown) => waiting.shift()!(v) };
+  const numbers: ((v: unknown) => void)[] = [];
+  const get = vi.spyOn(http, 'get').mockImplementation(((path: string) => new Promise((r) => (path.endsWith('/number') ? numbers : waiting).push(r))) as never);
+  return { get, answer: (v: unknown) => waiting.shift()!(v), number: (number: number) => numbers.shift()!({ number }) };
 }
 
 async function loaded(gets: ReturnType<typeof heldGets>, v: ChatView): Promise<ChatState> {
@@ -99,5 +100,58 @@ describe('an open chat', () => {
     c.applyEvent({ chat_id: 1, head: 11, op: 'message_changed', message: edited }, 7);
     expect(ids(c)).toEqual([10, 11]);
     expect(c.rev).toBe(7);
+  });
+});
+
+describe('the numbers of messages', () => {
+  const tick = () => new Promise((r) => setTimeout(r));
+
+  it('are right when older messages come before the count does', async () => {
+    const gets = heldGets();
+    const c = await loaded(gets, view(5, [msg(12, 11)], true));
+    expect(c.earlier).toBeNull();
+    const older = c.loadOlder();
+    gets.answer(view(5, [msg(10, 9), msg(11, 10)], true));
+    await older;
+    gets.number(4);
+    await tick();
+    expect(c.earlier).toBe(1);
+    expect(await c.count()).toBe(4);
+  });
+
+  it('start again when the path is replaced', async () => {
+    const gets = heldGets();
+    const c = await loaded(gets, view(5, [msg(12, 11)], true));
+    const again = c.reload();
+    gets.answer(view(6, [msg(20, 19)], true));
+    await again;
+    gets.number(12);
+    await tick();
+    expect(c.earlier).toBeNull();
+    gets.number(3);
+    await tick();
+    expect(c.earlier).toBe(2);
+  });
+
+  it('load only the messages that are asked for', async () => {
+    const gets = heldGets();
+    const c = await loaded(gets, view(5, [msg(13, 12)], true));
+    gets.number(4);
+    await tick();
+    expect((await c.numbered(4, 4)).map((m) => m.id)).toEqual([13]);
+    // The list asks for the same page while it is on its way.
+    const scrolled = c.loadOlder();
+    const picked = c.numbered(3, 9);
+    gets.answer(view(5, [msg(12, 11)], true));
+    expect((await picked).map((m) => m.id)).toEqual([12, 13]);
+    expect(await scrolled).toBe(true);
+    expect(c.earlier).toBe(2);
+  });
+
+  it('refuse to guess when older messages do not load', async () => {
+    const gets = heldGets();
+    const c = await loaded(gets, view(5, [msg(13, 12)], true));
+    gets.get.mockRejectedValue(new Error('offline'));
+    await expect(c.numbered(1, 1)).rejects.toThrow('could not be loaded');
   });
 });

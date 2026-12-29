@@ -18,6 +18,8 @@ use crate::AppState;
         crate::grammar::fix,
         crate::grammar::held,
         crate::grammar::accept,
+        crate::grammar::stop,
+        crate::chats::message_number,
         crate::memory::list_books,
         crate::memory::create_book,
         crate::memory::get_book,

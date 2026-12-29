@@ -64,6 +64,12 @@ export class GrammarFixes {
     }
   }
 
+  /** Stops every fix that waits or runs in this chat. What was fixed stays fixed. */
+  async stop(): Promise<void> {
+    // Stopping twice does no harm, so each press is a request of its own.
+    await http.post(`/api/chats/${this.chat.id}/grammar-fixes/stop`, { op_id: newOpId() });
+  }
+
   /** Drops the fix. The reply stays as it is. False when it was accepted before, on another device. */
   async reject(fix: HeldFix): Promise<boolean> {
     try {

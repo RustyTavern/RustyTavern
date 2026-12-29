@@ -9,7 +9,7 @@ export const commands = {
   guide: { usage: '/guide text', help: 'Ask for a new reply that follows this instruction. It is used once and is not added to the chat.' },
   revise: { usage: '/revise text' },
   impersonate: { usage: '/impersonate [instruction]', help: 'Write my reply for me, into the message box, following the instruction if there is one.' },
-  stop: { help: 'Stop the reply being written.' },
+  stop: { help: 'Stop the reply being written. With none, stop the grammar fixes in this chat.' },
   persona: {
     usage: '/persona [name]',
     help: 'Speak as this persona in this chat. With no name, go back to your default.',
@@ -24,6 +24,10 @@ export const commands = {
   unhide: {
     usage: '/unhide [number | from-to | all]',
     help: 'Send hidden messages to the model again. With no number, the last message.',
+  },
+  fixGrammar: {
+    usage: '/fix-grammar number | from-to | all [user]',
+    help: 'Fix the grammar of these replies without writing them again. Add "user" to fix your own messages too. The number is at the top of each message.',
   },
   help: { help: 'Show this list.' },
   error: {
@@ -41,6 +45,9 @@ export const commands = {
     needsArg: '/{name} needs text after it. Usage: {usage}',
     badArg: '/{name} does not understand "{arg}". Usage: {usage}',
     noMessage: 'There is no message {number} in this chat.',
+    pastEnd: 'There is no message {number} in this chat. The last one is {last}.',
+    tooMany: '/{name} takes at most {max} messages at a time, and this is {count}. Use smaller ranges.',
+    notLoaded: 'The earlier messages of this chat could not be loaded, so nothing was changed. Try again.',
     noMessages: 'There are no messages from {from} to {to} in this chat.',
     notRunnable: '/{name} is not a command.',
   },

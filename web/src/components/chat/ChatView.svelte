@@ -10,7 +10,7 @@
   import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
   import { runCommand } from '../../lib/ext/press';
   import { execute, matchPersona, type CommandHost } from '../../lib/chat/commands';
-  import { canFix } from '../../lib/chat/grammar.svelte';
+  import { canFix, fixable as fixableOf, fixesLeft, MAX_FIXES } from '../../lib/chat/grammar.svelte';
   import { progressText, queue, type ReplyKind } from '../../lib/chat/generation.svelte';
   import type { Button } from '../../lib/chat/quickReplies';
   import { ChatQuickReplies } from '../../lib/chat/quickReplies.svelte';
@@ -23,6 +23,7 @@
   import MessageImages from './MessageImages.svelte';
   import MessageBody from './MessageBody.svelte';
   import UnsentMessage from './UnsentMessage.svelte';
+  import GrammarProgress from './GrammarProgress.svelte';
   import MessageRow from './MessageRow.svelte';
   import ChatMenu from './ChatMenu.svelte';
   import ChatConnection from './ChatConnection.svelte';
@@ -430,8 +431,9 @@
       return chat.selectSwipe(last, index);
     },
     async stop() {
-      if (!gen) throw new Error(t('chat.view.nothingWriting'));
-      await queue.cancel(gen);
+      if (gen) await queue.cancel(gen);
+      else if (fixesLeft(id)) await chat.fixes.stop();
+      else throw new Error(t('chat.view.nothingWriting'));
     },
     async persona(name) {
       if (name === null) {
@@ -451,17 +453,30 @@
     },
     send: sendNow,
     async setHidden(range, hidden) {
-      while (chat.hasMore && (await chat.loadOlder())) {
-        /* numbers count from the first message, so all of them must be here */
-      }
-      const all = chat.messages;
-      const picked = range === 'last' ? all.slice(-1) : range === 'all' ? all : all.slice(range.from - 1, range.to);
+      const picked = range === 'last' ? chat.messages.slice(-1) : range === 'all' ? await chat.numbered(1, Infinity) : await chat.numbered(range.from, range.to);
       if (picked.length === 0) {
         const from = typeof range === 'object' ? range.from : 0;
         const to = typeof range === 'object' ? range.to : 0;
         throw new Error(from === to ? t('commands.error.noMessage', { number: String(from) }) : t('commands.error.noMessages', { from: String(from), to: String(to) }));
       }
       for (const m of picked) if (!(await chat.setHidden(m, hidden))) throw new Error(chat.error ?? '');
+    },
+    async fixGrammar(range, mine) {
+      const last = await chat.count();
+      const { from, to } = typeof range === 'object' ? range : { from: range === 'last' ? last : 1, to: last };
+      if (to > last) throw new Error(t('commands.error.pastEnd', { number: String(to), last: String(last) }));
+      const count = to - from + 1;
+      if (count > MAX_FIXES) throw new Error(t('commands.error.tooMany', { name: 'fix-grammar', max: MAX_FIXES, count }));
+      const { fix, skipped } = fixableOf(await chat.numbered(from, to), mine);
+      if (fix.length === 0) throw new Error(t('chat.grammar.nothing'));
+      // Before the request: a fast model can be done before its answer is here.
+      app.grammarNotice.skip(id, skipped);
+      try {
+        await chat.fixGrammar(fix);
+      } catch (e) {
+        app.grammarNotice.skip(id, -skipped);
+        throw e;
+      }
     },
     help: () => (showHelp = true),
     extension: (name, arg) => runCommand(name, arg, id),
@@ -523,6 +538,7 @@
         onneartop={loadOlder}
       >
         {#snippet row(m)}
+          {const at = $derived(chat.messages.findIndex((x) => x.id === m.id))}
           <div class={{ flash: flashId === m.id }}>
           <MessageRow
             {m}
@@ -536,7 +552,8 @@
             selected={picked?.has(m.id) ?? false}
             onselect={(extend) => pick(m.id, extend)}
             onstartselect={() => startSelect(m.id)}
-            covered={chat.summary.covered(chat.messages.findIndex((x) => x.id === m.id))}
+            covered={chat.summary.covered(at)}
+            number={chat.earlier === null ? null : chat.earlier + at + 1}
           />
           </div>
         {/snippet}
@@ -595,6 +612,7 @@
     <div class="composer-wrap">
       <SummaryNotice {chat} />
       <MemoryNotice {chat} />
+      <GrammarProgress {chat} />
       {#if chat.genError}
         <div class="gen-error error" role="alert">
           {chat.genError}
