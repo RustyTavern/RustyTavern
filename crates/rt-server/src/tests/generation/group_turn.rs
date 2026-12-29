@@ -104,6 +104,23 @@ async fn a_character_added_before_the_first_message_answers_as_itself() {
 }
 
 #[tokio::test]
+async fn a_hidden_reply_does_not_make_the_user_answer_someone_else() {
+    let g = setup(&["ok"], 1).await;
+    let bo = joined(&g).await;
+    let new = json!({"kind": "new", "target": bo});
+    let said = note(&prompt(&g, new.clone()).await).unwrap();
+    assert!(said.contains("answers Seraphina"), "{said}");
+    let (_, j) = g.generate("op-gt-hgen", new.clone()).await;
+    let done = g.finished(j["id"].as_i64().unwrap()).await;
+    let reply = done["message_id"].as_i64().unwrap();
+    memory_drafts::hide(&g, "op-gt-hide", reply, true).await;
+    g.say("op-gt-say2", "And here is your locket.").await;
+    let said = note(&prompt(&g, new).await).unwrap();
+    assert!(!said.contains("answers"), "{said}");
+    assert!(said.contains("Write only Bo's next message.]"), "{said}");
+}
+
+#[tokio::test]
 async fn a_chat_model_is_told_whose_turn_it_is() {
     let (url, seen) = fake_chat_api().await;
     let g = setup_at((), &url, json!({"kind": "openai_chat"})).await;

@@ -228,6 +228,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     let from_preset = preset_order.is_some();
     preset_prompts::add(preset_order, &cx, &mut history.shown, &mut input);
     order.add(&mut history.shown, &mut input);
+    history.add_unbroken(&mut input);
     // Whoever reads the prompt adds its own text.
     if part.is_none() {
         st::add(st, &history.shown, &mut input);

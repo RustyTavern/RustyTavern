@@ -18,6 +18,8 @@ use super::{JobContext, PromptContext, memory, summary, tracker};
 pub(super) struct Loaded {
     /// Hidden messages already left out.
     turns: Vec<HistoryTurn>,
+    /// Every message, the hidden ones too, oldest first.
+    all: Vec<i64>,
     /// The messages a limited speaker was there for; `None` when they know
     /// the whole chat.
     seen: Option<HashSet<i64>>,
@@ -27,6 +29,7 @@ pub(super) struct Loaded {
 
 pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> {
     let mut turns = gens::history(c, cx.chat_id, cx.history_end)?;
+    let all = turns.iter().map(|h| h.id).collect();
     turns.retain(|h| !h.hidden);
     let seen = match (cx.speaker.id, cx.speaker.knows) {
         (None, _) | (_, History::All) => None,
@@ -37,6 +40,7 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
     };
     Ok(Loaded {
         turns,
+        all,
         seen,
         first_member: rt_store::names::first_member(c, cx.chat_id)?,
     })
@@ -55,8 +59,17 @@ impl Loaded {
 pub(super) struct Added {
     /// Ids of the messages in `Input::history`.
     pub(super) shown: Vec<i64>,
+    all: Vec<i64>,
     pub(super) skipped: Vec<Skipped>,
     pub(super) left_out: Option<LeftOut>,
+}
+
+impl Added {
+    /// Runs once nothing more leaves the history.
+    pub(super) fn add_unbroken(&self, input: &mut Input) {
+        let pairs = self.all.iter().rev().zip(self.shown.iter().rev());
+        input.unbroken = pairs.take_while(|(all, shown)| all == shown).count();
+    }
 }
 
 /// Adds the history. Takes `summary` away, and each of `memories` and
@@ -118,6 +131,7 @@ pub(super) fn add(
     crate::scripts::log_skipped(&skipped, "the prompt");
     Added {
         shown,
+        all: loaded.all,
         skipped,
         left_out,
     }
