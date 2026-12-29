@@ -24,7 +24,7 @@ test("changes to what Rust code reads run them", () => {
     "crates/rt-core/src/card.rs", "crates/rt-store/migrations/0001_init.sql", "crates/rt-server/README.md", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
     ".cargo/config.toml", ".gitattributes", "web/dist/index.html", "web/src/app.css", "web/src/lib/i18n/en/errors.ts", "web/src/lib/api/types.gen.ts",
     "extensions/card-creator/CHANGELOG.md", "catalog/extensions.json", "sdk/ui/package.json", "sdk/server/wit/extension.wit", "perf/baseline.json", "perf/budgets.json",
-    "scripts/rust-needed.mjs", "scripts/pr-changes.mjs", ".github/workflows/ci.yml", "a-new-folder/file.txt",
+    "scripts/rust-needed.mjs", "scripts/rust-tests.mjs", "scripts/pr-changes.mjs", ".github/workflows/ci.yml", "a-new-folder/file.txt",
   ]) {
     assert.equal(rustNeeded(["docs/extensions.md", file]), true, file);
   }
@@ -94,7 +94,7 @@ test("the script answers from the merge commit, and runs everything when it cann
 test("the Rust jobs always report, and run unless told not to", () => {
   const ci = readFileSync(new URL(".github/workflows/ci.yml", root), "utf8");
   const job = (name) => ci.match(new RegExp(`^  ${name}:\\n([^]*?)(?=^  \\S|(?![^]))`, "m"))[1];
-  for (const [name, count] of [["clippy", 4], ["test", 5], ["perf", 5]]) {
+  for (const [name, count] of [["clippy", 4], ["test", 6], ["perf", 5]]) {
     const text = job(name);
     // An `if` or `needs` on the job would report it as passed when another job fails.
     assert.doesNotMatch(text, /^    (if|needs):/m, name);
