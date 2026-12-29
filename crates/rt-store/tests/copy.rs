@@ -1101,6 +1101,42 @@ async fn a_copied_version_stays_out_of_date() {
     assert!(back.stale);
 }
 
+#[tokio::test]
+async fn a_copied_summary_version_stays_out_of_date() {
+    let a = world().await;
+    let id = a.server.send(a.one_chat()).await.1.chats[0].memory[0]
+        .meta
+        .id;
+    a.server
+        .w(move |c, _| {
+            c.execute(
+                "UPDATE memory_entry_versions SET stale = 1 WHERE entry_id = ?1 AND rev = 1",
+                [id],
+            )?;
+            Ok(())
+        })
+        .await;
+    let sent = a.server.send(a.one_chat()).await;
+    let uid = sent.1.chats[0].memory[0].meta.uid.clone();
+
+    let b = Server::new().await;
+    b.receive(sent).await.unwrap();
+    let here = b.by_uid(uid).await;
+    let (before, after) = b
+        .w(move |c, u| {
+            let chat = c.query_row(
+                "SELECT chat_id FROM memory_entries WHERE id = ?1",
+                [here],
+                |r| r.get(0),
+            )?;
+            let s = memory::summary(c, u, chat)?.unwrap();
+            let back = memory::restore_summary(c, u, chat, 1, s.rev)?;
+            Ok((s.stale, back.stale))
+        })
+        .await;
+    assert!(!before && after);
+}
+
 /// What a memory and its versions, oldest first, keep from a World Info entry.
 async fn st_entries(s: &Server, id: i64) -> Vec<Value> {
     s.w(move |c, _| {

@@ -392,6 +392,10 @@ pub struct MemoryVersion {
     pub text: MemoryText,
     pub cleared: bool,
     pub created_at: i64,
+    /// Whether the text is known to be out of date. Left out by a server
+    /// from before that was noted (#1019).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stale: bool,
 }
 
 /// A setting of one copied character, group, chat or preset.
