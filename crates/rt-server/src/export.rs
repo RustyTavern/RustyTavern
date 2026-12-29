@@ -32,6 +32,8 @@ pub(crate) fn gather(
     uid: i64,
     id: i64,
 ) -> rt_store::Result<ExportChat> {
+    // One snapshot, or an edit in between makes the states not fit the texts.
+    let c = &*c.unchecked_transaction()?;
     let view = conversation::chat(c, uid, id, usize::MAX, None)?;
     let metadata: Option<String> = c
         .query_row(
@@ -109,6 +111,7 @@ pub(crate) fn gather(
                     swipe: s.swipe_index.max(0) as usize,
                     values: s.values.clone(),
                     by_hand: s.by_hand.clone(),
+                    outdated: s.outdated.clone(),
                 })
                 .collect(),
         });

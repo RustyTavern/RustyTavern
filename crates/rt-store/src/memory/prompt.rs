@@ -71,12 +71,15 @@ impl Branch {
 /// its last covered message; on another, a combined memory gives way to
 /// those it was made from. An item counts only on a branch with the messages
 /// it was learned from, until one it ended at. One of another
-/// chat counts unless it ended there.
+/// chat counts unless it ended there. For a speaker who only knows what they
+/// were there for (`limited`), an end they missed does not count; the caller
+/// leaves out what tells of messages they missed.
 pub fn books_for_prompt(
     conn: &Connection,
     user_id: i64,
     chat_id: i64,
     speaker: Option<i64>,
+    limited: bool,
     end: Option<i64>,
 ) -> Result<Vec<ForPrompt>> {
     let mut found: Vec<ForPrompt> = conn
@@ -116,7 +119,13 @@ pub fn books_for_prompt(
     };
     if found.iter().any(|f| f.memory.kind.is_item()) {
         let path: HashSet<i64> = path.iter().copied().collect();
-        found.retain(|f| !f.memory.kind.is_item() || item::holds(&f.memory, chat_id, &path));
+        let mut kept = Vec::with_capacity(found.len());
+        for f in found {
+            if !f.memory.kind.is_item() || item::holds(conn, &f.memory, chat_id, &path, limited)? {
+                kept.push(f);
+            }
+        }
+        found = kept;
     }
     let branch = Branch { chat_id, path };
     for f in found.iter_mut().filter(|f| f.memory.enabled && told(f)) {

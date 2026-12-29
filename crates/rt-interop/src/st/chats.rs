@@ -124,6 +124,11 @@ fn states(swipe: usize, extra: Option<&Value>) -> Option<SwipeStates> {
             .flatten()
             .filter_map(|n| Some(n.as_str()?.to_string()))
             .collect(),
+        outdated: extra
+            .get(super::export::OUTDATED_KEY)
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default(),
     })
 }
 
@@ -651,6 +656,8 @@ fn apply_chat(
                         before: before.get(name.as_str()).copied(),
                         now: values,
                     }
+                } else if let Some(read) = s.outdated.get(name).and_then(Value::as_object) {
+                    Imported::Outdated { read, now: values }
                 } else {
                     Imported::Read(values)
                 };

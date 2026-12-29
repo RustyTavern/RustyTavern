@@ -91,7 +91,7 @@ fn text(content: &str, ranges: Vec<Range>) -> NewMemory {
 }
 
 fn titles(c: &Connection, user: i64, chat: i64, who: Option<i64>, end: i64) -> Vec<String> {
-    books_for_prompt(c, user, chat, who, Some(end))
+    books_for_prompt(c, user, chat, who, false, Some(end))
         .unwrap()
         .into_iter()
         .map(|f| f.memory.content)
@@ -275,7 +275,7 @@ async fn what_it_covers_is_on_one_branch_of_one_chat() {
         ];
         let m = entries::create(c, u, book, &text("Both.", two.clone()))?;
         assert_eq!(m.ranges, two);
-        let used = books_for_prompt(c, u, chat, None, Some(ids[4]))?;
+        let used = books_for_prompt(c, u, chat, None, false, Some(ids[4]))?;
         let mut covered = used[0].covered.clone();
         covered.sort_unstable();
         assert_eq!(covered, [ids[0], ids[1], ids[3], ids[4]]);
@@ -333,7 +333,7 @@ async fn where_a_memory_applies() {
         // Another chat with her: her book always counts, covering nothing.
         let next = conv::create_chat(c, u, sera, None)?.chat_id;
         let end = say(c, u, next, "hi");
-        let used = books_for_prompt(c, u, next, Some(sera), Some(end))?;
+        let used = books_for_prompt(c, u, next, Some(sera), false, Some(end))?;
         assert_eq!(used.len(), 1);
         assert!(used[0].covered.is_empty());
 
@@ -404,7 +404,7 @@ async fn changing_a_covered_message_marks_it_out_of_date() {
         change(ids[2], 2);
         assert!(!stale(moved.id));
         assert!(entries::restore(c, u, moved.id, 1, 2)?.stale);
-        // The same messages: they were watched all along.
+        // Somebody said that this very text is right for these messages.
         assert!(!entries::update(c, u, moved.id, 3, &to(covers(ids[2], ids[2])))?.stale);
         assert!(!entries::restore(c, u, moved.id, 1, 4)?.stale);
         entries::update(c, u, moved.id, 5, &to(vec![]))?;
@@ -606,7 +606,7 @@ async fn a_copied_chat_gets_the_books_with_what_was_copied() {
         assert_eq!(kept(&full[1]), both(st(60)));
         assert_eq!(kept(&full[2]), [None, None]);
         let there = |m: &Memory| {
-            let path = books_for_prompt(c, u, copy, None, Some(m.ranges[0].last)).unwrap();
+            let path = books_for_prompt(c, u, copy, None, false, Some(m.ranges[0].last)).unwrap();
             path.iter().any(|f| f.memory.id == m.id)
         };
         assert_eq!(full[0].chat_id, Some(copy));
