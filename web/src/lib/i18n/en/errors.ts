@@ -123,7 +123,8 @@ export const errors = {
   server,
   /** Answers without the error shape, from a proxy or a server too old to send one. */
   http: {
-    serverProblem: 'The server had a problem. Your change may already be saved; it will be checked when sent again.',
+    serverProblem: 'The server had a problem, so this may not have been saved. Check what is shown before trying again.',
+    loadProblem: 'The server had a problem, so this could not be loaded. Try again.',
     status: 'The server answered {status}. Reload the page; if it keeps happening, check the server log.',
   },
 } as const;
