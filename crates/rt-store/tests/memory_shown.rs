@@ -601,3 +601,19 @@ async fn a_copy_of_a_chat_knows_that_its_summary_is_out_of_date() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_summary_that_is_right_for_some_messages_is_not_for_more_of_them() {
+    with(|w| {
+        w.hide(1, true);
+        w.summarize(0, "Sum.", 3);
+        w.summarize(1, "Sum.", 2);
+        w.hide(1, false);
+        assert!(w.summary_stale());
+        w.summarize(2, "Sum.", 2);
+        assert!(!w.summary_stale());
+        assert!(memory::restore_summary(w.c, w.user, w.chat, 1, 3)?.stale);
+        Ok(())
+    })
+    .await;
+}
