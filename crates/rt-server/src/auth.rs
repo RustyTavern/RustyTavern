@@ -554,14 +554,15 @@ mod tests {
 
     #[test]
     fn an_unknown_name_checks_the_password_and_fails() {
+        let typed = new_token();
         let mut checked = Vec::new();
         // Even a password that matched the stand-in hash would not log in.
-        let ok = password_opens(None, "typed", |password, hash| {
+        let ok = password_opens(None, &typed, |password, hash| {
             checked.push((password.to_owned(), hash.to_owned()));
             true
         });
         assert!(!ok);
-        assert_eq!(checked, [("typed".to_owned(), dummy_hash().to_owned())]);
+        assert_eq!(checked, [(typed, dummy_hash().to_owned())]);
     }
 
     #[test]
