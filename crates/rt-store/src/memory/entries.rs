@@ -603,9 +603,10 @@ fn keep_version(conn: &Connection, id: i64) -> Result<()> {
     conn.execute(
         "INSERT INTO memory_entry_versions (entry_id, rev, chat_id, title, content, keywords,
             first_message_id, last_message_id, ranges, made_from, extra, content_hash, source,
-            connection_id, prompt, created_at)
+            connection_id, prompt, created_at, text_rev, stale)
          SELECT id, rev, chat_id, title, content, keywords, first_message_id, last_message_id,
-            ranges, made_from, extra, content_hash, source, connection_id, prompt, updated_at
+            ranges, made_from, extra, content_hash, source, connection_id, prompt, updated_at,
+            text_rev, stale
          FROM memory_entries WHERE id = ?1",
         params![id],
     )?;
@@ -765,6 +766,15 @@ pub(super) fn save(
     )?;
     if changed.text {
         keep_version(conn, m.id)?;
+    } else if changed.checked {
+        // The newest version is the text that was found right.
+        conn.execute(
+            "UPDATE memory_entry_versions SET (text_rev, stale) =
+                 (SELECT text_rev, stale FROM memory_entries WHERE id = ?1)
+             WHERE entry_id = ?1
+               AND rev = (SELECT max(rev) FROM memory_entry_versions WHERE entry_id = ?1)",
+            params![m.id],
+        )?;
     }
     let m = memory(conn, user_id, m.id)?;
     emit(conn, user_id, &m, "updated")?;
@@ -906,7 +916,8 @@ pub(super) fn put_in_book(conn: &Connection, user_id: i64, m: &Memory) -> Result
 /// The switches, order and place stay as they are now, and so does the out
 /// of date mark: an older text is no more likely to match its messages. One
 /// that covers other messages again is marked, since changes to those were
-/// not noted while it did not cover them. For a topic it is known which
+/// not noted while it did not cover them, and so is one known to miss a
+/// message (see [`mark_versions_shown`]). For a topic it is known which
 /// memories that text was written from, so the mark says whether one changed.
 pub fn restore(
     conn: &Connection,
@@ -920,7 +931,12 @@ pub fn restore(
         .into_iter()
         .find(|v| v.rev == version)
         .ok_or_else(|| StoreError::NotFound(format!("Version {version} of memory {id}")))?;
-    let mut unsure = v.ranges != m.ranges && !v.ranges.is_empty();
+    let known: bool = conn.query_row(
+        "SELECT stale FROM memory_entry_versions WHERE entry_id = ?1 AND rev = ?2",
+        params![id, version],
+        |r| r.get(0),
+    )?;
+    let mut unsure = known || (v.ranges != m.ranges && !v.ranges.is_empty());
     m.title = v.title;
     m.content = v.content;
     m.keywords = v.keywords;
@@ -1006,15 +1022,53 @@ pub(super) fn mark_stale(
         })?
         .collect::<rusqlite::Result<_>>()?;
     for (id, ranges) in near {
-        let (Some(start), Some(end)) = (ranges.first(), ranges.last()) else {
-            continue;
-        };
-        // The id can also be on a branch beside the covered one.
-        let hit = up_to(conn, end.last, start.first)?
-            .iter()
-            .any(|m| ids.contains(m) && ranges.iter().any(|r| r.holds(*m)));
-        if hit {
+        if covers_any(conn, &ranges, ids)? {
             set_stale(conn, user_id, id, true)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether the ranges hold any of `ids`, which can also be on a branch
+/// beside the covered one.
+fn covers_any(conn: &Connection, ranges: &[Range], ids: &[i64]) -> Result<bool> {
+    let (Some(start), Some(end)) = (ranges.first(), ranges.last()) else {
+        return Ok(false);
+    };
+    Ok(up_to(conn, end.last, start.first)?
+        .iter()
+        .any(|m| ids.contains(m) && ranges.iter().any(|r| r.holds(*m))))
+}
+
+/// Notes which stored texts miss message `id`, which is shown again, so that
+/// restoring one marks the memory. As for the current text, one written by
+/// revision `told_until` of the chat tells of it, and one where that is not
+/// known counts as missing it. This cannot wait for the restore: the message
+/// keeps only the last time it was hidden.
+pub(super) fn mark_versions_shown(
+    conn: &Connection,
+    chat_id: i64,
+    id: i64,
+    told_until: Option<i64>,
+) -> Result<()> {
+    let near: Vec<(i64, i64, Vec<Range>)> = conn
+        .prepare_cached(
+            "SELECT v.entry_id, v.rev, v.first_message_id, v.last_message_id, v.ranges
+             FROM memory_entry_versions v JOIN memory_entries e ON e.id = v.entry_id
+             WHERE v.chat_id = ?1 AND e.book_id IS NOT NULL AND v.stale = 0
+               AND v.first_message_id <= ?2 AND v.last_message_id >= ?2
+               AND (?3 IS NULL OR v.text_rev IS NULL OR v.text_rev > ?3)",
+        )?
+        .query_map(params![chat_id, id, told_until], |r| {
+            Ok((r.get(0)?, r.get(1)?, ranges(r, 2)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for (entry, rev, ranges) in near {
+        if covers_any(conn, &ranges, &[id])? {
+            conn.execute(
+                "UPDATE memory_entry_versions SET stale = 1 WHERE entry_id = ?1 AND rev = ?2",
+                params![entry, rev],
+            )?;
         }
     }
     Ok(())

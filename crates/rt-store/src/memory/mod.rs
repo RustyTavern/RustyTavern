@@ -148,7 +148,8 @@ pub(crate) fn mark_shown(conn: &Connection, user_id: i64, chat_id: i64, id: i64)
         return Ok(());
     };
     summary::mark_stale(conn, user_id, chat_id, &[id], hidden_rev)?;
-    entries::mark_stale(conn, user_id, chat_id, &[id], hidden_rev)
+    entries::mark_stale(conn, user_id, chat_id, &[id], hidden_rev)?;
+    entries::mark_versions_shown(conn, chat_id, id, hidden_rev)
 }
 
 /// Before a chat's messages go for good: its summary and its own books go,

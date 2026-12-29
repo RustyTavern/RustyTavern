@@ -1071,6 +1071,36 @@ async fn memory_books_follow_the_rules_of_a_copy() {
     assert_eq!(b.count("memory_books").await, 2);
 }
 
+#[tokio::test]
+async fn a_copied_version_stays_out_of_date() {
+    let a = world().await;
+    let scene = a.server.send(a.one_chat()).await.1.memory_books[0].memories[0]
+        .meta
+        .id;
+    a.server
+        .w(move |c, _| {
+            c.execute(
+                "UPDATE memory_entry_versions SET stale = 1 WHERE entry_id = ?1 AND rev = 1",
+                [scene],
+            )?;
+            Ok(())
+        })
+        .await;
+    let sent = a.server.send(a.one_chat()).await;
+    let uid = sent.1.memory_books[0].memories[0].meta.uid.clone();
+
+    let b = Server::new().await;
+    b.receive(sent).await.unwrap();
+    let here = b.by_uid(uid).await;
+    let back = b
+        .w(move |c, u| {
+            let rev = memories::memory(c, u, here)?.rev;
+            memories::restore(c, u, here, 1, rev)
+        })
+        .await;
+    assert!(back.stale);
+}
+
 /// What a memory and its versions, oldest first, keep from a World Info entry.
 async fn st_entries(s: &Server, id: i64) -> Vec<Value> {
     s.w(move |c, _| {
