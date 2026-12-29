@@ -178,8 +178,9 @@ test('an update that waits, runs or fails says so and can be stopped and tried a
   await openChat(page, chat);
   await openPanel(page);
   const status = panel(page).getByTestId('tracker-status');
+  // The model sends a word at a time, so this one goes on until it is stopped.
   model.setDelay(400);
-  model.setReplies([answer(10)]);
+  model.setReplies(['word '.repeat(200)]);
   await button(page, 'Update now').click();
   await expect(status).toContainText('Updating Stats…');
   await button(page, 'Stop').click();
