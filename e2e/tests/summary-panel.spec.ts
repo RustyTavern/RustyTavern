@@ -119,13 +119,63 @@ test('a draft accepted after one of its messages was edited says it is out of da
   await panel(page).getByRole('button', { name: 'Save', exact: true }).click();
   await expect(mark).toHaveCount(0);
   expect((await env.api.get<any>(`/api/chats/${id}/summary`)).summary.stale).toBe(false);
+});
 
-  // With its last message deleted a save fails (#1030), so none is offered.
-  const golf = (await messages(id)).at(-1);
-  await env.api.post(`/api/chats/${id}/messages/delete`, { items: [{ id: golf.id, base_rev: golf.rev }] });
+test('a summary whose last message was deleted can still be saved (#1030)', { tag: '@phone' }, async ({ page }) => {
+  const title = 'lastgone';
+  const id = await chatWithMessages(title);
+  const count = (await messages(id)).length;
+  await open(page, title);
+  await openPanel(page);
+  const box = panel(page).getByRole('textbox', { name: 'Summary text' });
+  const save = panel(page).getByRole('button', { name: 'Save', exact: true });
+  const mark = panel(page).getByTestId('summary-stale');
+  const reach = panel(page).getByTestId('summary-reach');
+  await box.fill('Alpha to echo.');
+  await save.click();
+  await expect(reach).toHaveText(`Covers messages 1 to ${count}`);
+
+  const deleteLast = async () => {
+    const last = (await messages(id)).at(-1);
+    await env.api.post(`/api/chats/${id}/messages/delete`, { items: [{ id: last.id, base_rev: last.rev }] });
+    await expect(mark).toContainText('Saving the text clears this mark.');
+  };
+  await deleteLast();
+  await box.fill('Alpha to delta.');
+  await save.click();
+  await expect(mark).toHaveCount(0);
+  await expect(reach).toHaveText(`Covers messages 1 to ${count - 1}`);
+
+  // The text as it is can be saved too.
+  await deleteLast();
+  await save.click();
+  await expect(mark).toHaveCount(0);
+  await expect(reach).toHaveText(`Covers messages 1 to ${count - 2}`);
+  const saved = (await env.api.get<any>(`/api/chats/${id}/summary`)).summary;
+  expect(saved).toMatchObject({ content: 'Alpha to delta.', stale: false, last_message_id: (await messages(id)).at(-1).id });
+});
+
+test('a summary of another branch is not offered to be saved as it is after its last message was deleted (#1030)', { tag: '@phone' }, async ({ page }) => {
+  const title = 'otherbranch';
+  const id = await chatWithMessages(title);
+  const all = await messages(id);
+  const echo = all.at(-1);
+  await env.api.post(`/api/chats/${id}/summary`, { base_rev: 0, content: 'Alpha to echo.', last_message_id: echo.id });
+  await env.api.post(`/api/chats/${id}/messages`, { text: `echo ${title}`, parent_id: all.at(-2).id });
+  await open(page, title);
+  await openPanel(page);
+  // The panel asks again once the summary is marked.
+  const asked = page.waitForResponse(async (r) => r.url().endsWith(`/api/chats/${id}/summary`) && (await r.json()).summary?.stale);
+  await env.api.post(`/api/chats/${id}/messages/delete`, { items: [{ id: echo.id, base_rev: echo.rev }] });
+  const mark = panel(page).getByTestId('summary-stale');
+  const save = panel(page).getByRole('button', { name: 'Save', exact: true });
   await expect(mark).toBeVisible();
+  expect((await (await asked).json()).save_confirms).toBe(false);
   await expect(mark).not.toContainText('Saving the text');
-  await expect(panel(page).getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+  await expect(save).toBeDisabled();
+  // A text written here can be saved.
+  await panel(page).getByRole('textbox', { name: 'Summary text' }).fill('Alpha to delta.');
+  await expect(save).toBeEnabled();
 });
 
 test('Summarize up to here ends the summary at that message, and Discard drops the draft', { tag: '@phone' }, async ({ page }) => {

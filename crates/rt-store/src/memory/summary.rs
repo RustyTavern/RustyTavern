@@ -17,7 +17,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::{Source, hash, up};
-use crate::conversation::{chat_row, message_row};
+use crate::conversation::{chat_row, live_parent_of, message_row};
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
 use crate::sync;
@@ -110,6 +110,26 @@ fn load(conn: &Connection, chat_id: i64) -> Result<Option<Summary>> {
 pub fn summary(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Option<Summary>> {
     chat_row(conn, user_id, chat_id)?;
     load(conn, chat_id)
+}
+
+/// Whether saving `s` as it is would confirm it for the branch the chat is
+/// on, so a client may offer that. Not when its text tells of another branch:
+/// with its last message deleted the save ends at the live one before it,
+/// which this branch can share (#1030). Not when no covered message is left.
+pub fn save_confirms(conn: &Connection, user_id: i64, s: &Summary) -> Result<bool> {
+    let Some(head) = chat_row(conn, user_id, s.chat_id)?.head else {
+        return Ok(false);
+    };
+    let before = if message_row(conn, user_id, s.last_message_id)?.deleted {
+        match live_parent_of(conn, s.last_message_id)? {
+            Some(id) => Some(id),
+            None => return Ok(false),
+        }
+    } else {
+        None
+    };
+    // At the end of the branch the deleted message is not above the head.
+    Ok(before == Some(head) || ancestors(conn, head)?.contains(&s.last_message_id))
 }
 
 /// Every stored revision of the chat's summary, newest first.
@@ -259,19 +279,42 @@ fn write(
     Ok(saved)
 }
 
-fn check_covered_message(conn: &Connection, user_id: i64, chat_id: i64, id: i64) -> Result<()> {
+/// The last message a save that names `id` covers: `id`, or the live message
+/// before it when the summary already ended there and it was deleted since
+/// (#1030). A client saving a text by hand has no other message to name.
+fn last_covered(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    current: Option<&Summary>,
+    id: i64,
+) -> Result<i64> {
     let m = message_row(conn, user_id, id)?;
-    if m.chat_id != chat_id || m.deleted {
-        return Err(StoreError::Invalid(format!(
-            "message {id} is not a live message of chat {chat_id}; pick the last message the summary covers"
-        )));
+    if m.chat_id == chat_id && !m.deleted {
+        return Ok(id);
     }
-    Ok(())
+    if m.chat_id == chat_id && current.is_some_and(|s| s.last_message_id == id) {
+        // A cleared one starts over with Summarize; another has to be cleared first.
+        let todo = if current.is_some_and(|s| s.cleared) {
+            "Summarize the messages that are left"
+        } else {
+            "clear the summary, then Summarize the messages that are left"
+        };
+        return live_parent_of(conn, id)?.ok_or_else(|| {
+            StoreError::Invalid(format!(
+                "every message this summary covers was deleted; {todo}"
+            ))
+        });
+    }
+    Err(StoreError::Invalid(format!(
+        "message {id} is not a live message of chat {chat_id}; pick the last message the summary covers"
+    )))
 }
 
 /// Saves a new revision of the chat's summary. `base_rev` is the revision
 /// the client saw, 0 when the chat had none. Saving clears the out of date
-/// mark and brings back a cleared summary.
+/// mark and brings back a cleared summary. When the summary's last covered
+/// message was deleted, it covers up to the live message before it.
 pub fn save_summary(
     conn: &Connection,
     user_id: i64,
@@ -322,8 +365,11 @@ fn save(
             MAX_SUMMARY_BYTES / 1024
         )));
     }
-    check_covered_message(conn, user_id, chat_id, n.last_message_id)?;
-    write(conn, user_id, chat_id, current, n, why)
+    let n = NewSummary {
+        last_message_id: last_covered(conn, user_id, chat_id, current.as_ref(), n.last_message_id)?,
+        ..n.clone()
+    };
+    write(conn, user_id, chat_id, current, &n, why)
 }
 
 /// Clears the summary: it stays stored and restorable, and leaves the
