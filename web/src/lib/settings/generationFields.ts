@@ -32,6 +32,7 @@ export const SAMPLERS = [
   { key: 'dry_multiplier', label: 'settings.generation.sampler.dryMultiplier', help: 'settings.generation.help.dryMultiplier', step: 0.01 },
   { key: 'dry_base', label: 'settings.generation.sampler.dryBase', help: 'settings.generation.help.dryBase', step: 0.01 },
   { key: 'dry_allowed_length', label: 'settings.generation.sampler.dryAllowedLength', help: 'settings.generation.help.dryAllowedLength', step: 1 },
+  { key: 'dry_range', label: 'settings.generation.sampler.dryRange', help: 'settings.generation.help.dryRange', step: 1, min: 0, unit: 'tokens' },
   { key: 'xtc_threshold', label: 'settings.generation.sampler.xtcThreshold', help: 'settings.generation.help.xtcThreshold', step: 0.01 },
   { key: 'xtc_probability', label: 'settings.generation.sampler.xtcProbability', help: 'settings.generation.help.xtcProbability', step: 0.01 },
   { key: 'mirostat', label: 'settings.generation.sampler.mirostat', help: 'settings.generation.help.mirostat', step: 1 },
@@ -60,7 +61,8 @@ export interface Field {
 
 const sampler = (key: (typeof SAMPLERS)[number]['key'], short?: PlainKey): Field => {
   const s = SAMPLERS.find((x) => x.key === key)!;
-  return { key: SAMPLER + key, name: s.label, help: s.help, short, control: 'number', step: s.step, builtIn: 'settings.generation.serverDefault' };
+  const { min, unit } = s as Pick<Field, 'min' | 'unit'>;
+  return { key: SAMPLER + key, name: s.label, help: s.help, short, control: 'number', unit, min, step: s.step, builtIn: 'settings.generation.serverDefault' };
 };
 
 /** The samplers most people change. The others are in a fold. */

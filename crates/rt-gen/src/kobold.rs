@@ -90,6 +90,7 @@ fn samplers(input: &Map<String, Value>) -> Map<String, Value> {
         ("dry_multiplier", "dry_multiplier"),
         ("dry_base", "dry_base"),
         ("dry_allowed_length", "dry_allowed_length"),
+        ("dry_range", "dry_penalty_last_n"),
         ("xtc_threshold", "xtc_threshold"),
         ("xtc_probability", "xtc_probability"),
         ("mirostat", "mirostat"),
@@ -107,7 +108,7 @@ fn samplers(input: &Map<String, Value>) -> Map<String, Value> {
 }
 
 pub fn request_body(req: &TextRequest) -> Value {
-    let mut body = samplers(&req.samplers);
+    let mut body = samplers(&crate::with_dry_range(req));
     // KoboldCpp takes images as a list beside the prompt. The prompt names
     // each one where it was attached, the way KoboldCpp's own chat
     // adapter does.
@@ -344,6 +345,25 @@ mod tests {
         assert_eq!(body["genkey"], "k1");
         assert_eq!(body["stop_sequence"][0], "\nYou:");
         assert!(body.get("images").is_none());
+    }
+
+    #[test]
+    fn the_dry_range_is_a_number_of_tokens() {
+        let sent = |range: Value| {
+            let req = TextRequest {
+                context_length: 8192,
+                samplers: Map::from_iter([("dry_range".to_string(), range)]),
+                ..TextRequest::default()
+            };
+            request_body(&req).get("dry_penalty_last_n").cloned()
+        };
+        assert_eq!(sent(json!(2048)), Some(json!(2048)));
+        // KoboldCpp documents no value for the whole context.
+        assert_eq!(sent(json!(0)), Some(json!(8192)));
+        assert_eq!(sent(json!(-1)), Some(json!(8192)));
+        assert_eq!(sent(Value::Null), None);
+        let unset = request_body(&TextRequest::default());
+        assert!(unset.get("dry_penalty_last_n").is_none());
     }
 
     fn with_image(prompt: String) -> TextRequest {

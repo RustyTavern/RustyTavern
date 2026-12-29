@@ -158,6 +158,15 @@ test('a changed setting is listed, reset and brought back', async ({ page }) => 
   await expect(page.locator('[data-marked]')).toHaveAttribute('data-setting', 'tool_rounds');
 });
 
+test('the DRY range is listed with its unit and can be reset', async ({ page }) => {
+  await env.api.setUserSetting('sampler.dry_range', 2048);
+  await open(page);
+  await expect(line(page, 'sampler.dry_range')).toContainText('DRY range: 2048 tokens');
+  await line(page, 'sampler.dry_range').getByRole('button', { name: 'Reset DRY range' }).click();
+  await expect(line(page, 'sampler.dry_range')).toHaveCount(0);
+  expect('sampler.dry_range' in (await entries())).toBe(false);
+});
+
 test('a reset does not take away a change made meanwhile', async ({ page }) => {
   await env.api.setUserSetting('tool_rounds', 8);
   await open(page);

@@ -319,6 +319,21 @@ pub(crate) fn map_samplers(
     out
 }
 
+/// The samplers of `req` with the DRY range as a number of tokens. 0 stands
+/// for the whole context in our settings, but turns DRY off in llama.cpp and
+/// is not documented for KoboldCpp, so the context size is sent in its place.
+/// Below 0 is how llama.cpp says the whole context.
+pub(crate) fn with_dry_range(req: &TextRequest) -> Map<String, Value> {
+    let mut out = req.samplers.clone();
+    let Some(set) = out.remove("dry_range").and_then(|v| v.as_f64()) else {
+        return out;
+    };
+    let context = f64::from(req.context_length);
+    let range = if set < 1.0 { context } else { set.min(context) };
+    out.insert("dry_range".into(), (range as u32).into());
+    out
+}
+
 /// What each sampler is when it is off.
 const OFF: &[(&str, f64)] = &[
     ("top_p", 1.0),

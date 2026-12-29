@@ -85,6 +85,7 @@ const NAMES: &[(&str, &str)] = &[
     ("dry_multiplier", "dry_multiplier"),
     ("dry_base", "dry_base"),
     ("dry_allowed_length", "dry_allowed_length"),
+    ("dry_range", "dry_penalty_last_n"),
     ("xtc_threshold", "xtc_threshold"),
     ("xtc_probability", "xtc_probability"),
     ("mirostat", "mirostat"),
@@ -99,7 +100,7 @@ pub const DEFAULT_MEDIA_MARKER: &str = "<__media__>";
 /// The body for `/completion`. `marker` is the server's media marker, from
 /// `/props`; images go in `multimodal_data`, one marker each in the prompt.
 pub fn request_body(req: &TextRequest, marker: &str) -> Value {
-    let mut body: Map<String, Value> = map_samplers(&req.samplers, NAMES);
+    let mut body: Map<String, Value> = map_samplers(&crate::with_dry_range(req), NAMES);
     let (prompt, images) = crate::number_images(&req.prompt, &req.images, |_| marker.to_string());
     if images.is_empty() {
         body.insert("prompt".into(), json!(prompt));
@@ -251,6 +252,31 @@ mod tests {
         assert_eq!(body["n_predict"], 64);
         assert_eq!(body["cache_prompt"], true);
         assert_eq!(body["prompt"], "Hi");
+    }
+
+    #[test]
+    fn the_dry_range_is_a_number_of_tokens() {
+        let sent = |range: Value| {
+            let req = TextRequest {
+                context_length: 8192,
+                samplers: Map::from_iter([("dry_range".to_string(), range)]),
+                ..TextRequest::default()
+            };
+            request_body(&req, DEFAULT_MEDIA_MARKER)
+                .get("dry_penalty_last_n")
+                .cloned()
+        };
+        assert_eq!(sent(json!(2048)), Some(json!(2048)));
+        // The whole context: 0 would turn DRY off here.
+        assert_eq!(sent(json!(0)), Some(json!(8192)));
+        assert_eq!(sent(json!(-1)), Some(json!(8192)));
+        assert_eq!(sent(json!(100_000)), Some(json!(8192)));
+        assert_eq!(sent(Value::Null), None);
+        assert!(
+            request_body(&TextRequest::default(), DEFAULT_MEDIA_MARKER)
+                .get("dry_penalty_last_n")
+                .is_none()
+        );
     }
 
     #[test]

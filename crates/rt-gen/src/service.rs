@@ -96,6 +96,7 @@ impl Service {
                 ("dry_multiplier", "dry_multiplier"),
                 ("dry_base", "dry_base"),
                 ("dry_allowed_length", "dry_allowed_length"),
+                ("dry_range", "dry_range"),
                 ("xtc_probability", "xtc_probability"),
                 ("xtc_threshold", "xtc_threshold"),
                 ("mirostat", "mirostat_mode"),
@@ -138,9 +139,10 @@ impl Service {
     pub(crate) fn settings(self, req: &TextRequest) -> Map<String, Value> {
         let mut out = match self {
             // These run the user's own model, with its own defaults.
-            Service::Vllm | Service::Tabbyapi => {
-                crate::map_samplers(&crate::without_random_seed(&req.samplers), self.names())
-            }
+            Service::Vllm | Service::Tabbyapi => crate::map_samplers(
+                &crate::without_random_seed(&crate::with_dry_range(req)),
+                self.names(),
+            ),
             _ => crate::map_samplers(&crate::without_off(&req.samplers), self.names()),
         };
         if let Some(max) = self.max_temperature()
@@ -350,6 +352,27 @@ mod tests {
         assert_eq!(tabby["mirostat_mode"], 2);
         assert_eq!(tabby["dry_multiplier"], 0.8);
         assert!(tabby.get("seed").is_none());
+        assert!(tabby.get("dry_range").is_none());
+    }
+
+    #[test]
+    fn only_tabbyapi_gets_the_dry_range() {
+        let mut r = req("m");
+        r.context_length = 8192;
+        for (set, sent) in [(2048, 2048), (0, 8192)] {
+            r.samplers.insert("dry_range".into(), json!(set));
+            assert_eq!(Service::Tabbyapi.settings(&r)["dry_range"], sent);
+        }
+        for s in [
+            Service::Mistral,
+            Service::Deepseek,
+            Service::Xai,
+            Service::Groq,
+            Service::Vllm,
+        ] {
+            let body = s.settings(&r);
+            assert!(!body.keys().any(|k| k.starts_with("dry_")), "{s:?}");
+        }
     }
 
     #[test]

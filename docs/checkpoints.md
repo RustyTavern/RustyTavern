@@ -221,6 +221,12 @@ With a real model, in Settings, Prompt, Prompt order:
 - [ ] Move Post-history instructions or the system prompt after the chat history, on a KoboldCpp connection and on a hosted chat service: both answer normally. Some hosted services refuse or move a system message that comes late.
 - [ ] Switch Example dialogue off: replies stay in character and get shorter prompts.
 
+## DRY range (#990)
+
+With a real model on KoboldCpp, in Settings, Reply settings, More samplers:
+
+- [ ] Set DRY multiplier to 0.8 and DRY range to 0 in a chat where a phrase comes back from several messages ago: the next replies stop using it. With DRY range empty, the phrase can still come back.
+
 ## Each release
 
 - [ ] The desktop window opens with Servo, falls back to the system webview when Servo is missing, and the tray keeps the server running after the window closes.

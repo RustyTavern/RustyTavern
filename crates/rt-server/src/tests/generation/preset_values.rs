@@ -183,7 +183,8 @@ async fn a_text_completion_preset_needs_no_copying() {
     let id =
         g.h.store
             .write(Durability::Full, move |tx| {
-                let doc = json!({"temp": 0.7, "genamt": 90, "max_length": 2500});
+                let doc = json!({"temp": 0.7, "genamt": 90, "max_length": 2500,
+                    "dry_multiplier": 0.8, "dry_penalty_last_n": 2048});
                 rt_store::books::import_preset(tx, me, "text_completion", "T", "", &doc)
             })
             .await
@@ -192,6 +193,12 @@ async fn a_text_completion_preset_needs_no_copying() {
     g.user_setting("preset", json!(id)).await;
     g.reply("op-pv-gen001").await;
     assert_eq!(sizes(&g, 0), json!([0.7, 2500, 90]));
+    let sent = &g.fake.requests()[0];
+    assert_eq!(
+        (&sent["dry_multiplier"], &sent["dry_penalty_last_n"]),
+        (&json!(0.8), &json!(2048)),
+        "{sent}"
+    );
 }
 
 #[tokio::test]
