@@ -14,8 +14,9 @@ import { appendFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 // Not taken from the COPY lines in the Dockerfile: `COPY . .` takes in nearly
-// the whole repository. Rust and web sources are left out on purpose, because
-// clippy, the tests and e2e compile the same code.
+// the whole repository. Rust and web sources are left out on purpose: clippy and
+// the tests compile the Rust code, web and e2e build the web client, and e2e the
+// headless server. Those last two are not required checks, so read them.
 const INPUTS = [
   /^Dockerfile$/,
   /^\.dockerignore$/,
@@ -26,6 +27,9 @@ const INPUTS = [
   /^Cargo\.(toml|lock)$/,
   // The Servo window has its own lockfile and .dockerignore leaves it out.
   /^crates\/(?!rt-servo-host\/)[^/]+\/(Cargo\.toml|build\.rs)$/,
+  // It names the RUSTYTAVERN_* variables the Dockerfile sets. Only the image's
+  // smoke test uses them.
+  /^crates\/rt-server\/src\/main\.rs$/,
   // Manifests and build config. The web stage has only web/ and sdk/ui/.
   /^web\/[^/]+$/,
   /^sdk\/ui\//,

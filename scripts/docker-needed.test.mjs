@@ -13,7 +13,7 @@ const script = fileURLToPath(new URL("docker-needed.mjs", import.meta.url));
 test("changes that cannot break the image alone skip it", () => {
   // Pull request 969.
   assert.equal(dockerNeeded(["e2e/lib/server.ts", "e2e/tests/server-start.spec.ts"]), false);
-  for (const file of ["docs/docker.md", "crates/rt-server/src/main.rs", "web/src/lib/app.svelte.ts", "crates/rt-servo-host/Cargo.toml", "e2e/package-lock.json", "sdk/README.md"]) {
+  for (const file of ["docs/docker.md", "crates/rt-server/src/serve.rs", "web/src/lib/app.svelte.ts", "crates/rt-servo-host/Cargo.toml", "e2e/package-lock.json", "sdk/README.md"]) {
     assert.equal(dockerNeeded([file]), false, file);
   }
 });
@@ -21,7 +21,7 @@ test("changes that cannot break the image alone skip it", () => {
 test("changes to what the image is built from run it", () => {
   for (const file of [
     "Dockerfile", ".dockerignore", "scripts/smoke-image", "scripts/docker-needed.mjs", ".github/workflows/ci.yml", "rust-toolchain.toml",
-    "Cargo.toml", "Cargo.lock", "crates/rt-server/Cargo.toml", "crates/rt-store/build.rs",
+    "Cargo.toml", "Cargo.lock", "crates/rt-server/Cargo.toml", "crates/rt-store/build.rs", "crates/rt-server/src/main.rs",
     "web/package.json", "web/package-lock.json", "web/vite.config.ts", "sdk/ui/runtime.js",
   ]) {
     assert.equal(dockerNeeded(["docs/docker.md", file]), true, file);
