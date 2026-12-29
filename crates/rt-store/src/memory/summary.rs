@@ -112,6 +112,26 @@ pub fn summary(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Option<S
     load(conn, chat_id)
 }
 
+/// Whether saving `s` as it is would confirm it for the branch the chat is
+/// on, so a client may offer that. Not when its text tells of another branch:
+/// with its last message deleted the save ends at the live one before it,
+/// which this branch can share (#1030). Not when no covered message is left.
+pub fn save_confirms(conn: &Connection, user_id: i64, s: &Summary) -> Result<bool> {
+    let Some(head) = chat_row(conn, user_id, s.chat_id)?.head else {
+        return Ok(false);
+    };
+    let before = if message_row(conn, user_id, s.last_message_id)?.deleted {
+        match live_parent_of(conn, s.last_message_id)? {
+            Some(id) => Some(id),
+            None => return Ok(false),
+        }
+    } else {
+        None
+    };
+    // At the end of the branch the deleted message is not above the head.
+    Ok(before == Some(head) || ancestors(conn, head)?.contains(&s.last_message_id))
+}
+
 /// Every stored revision of the chat's summary, newest first.
 pub fn summary_versions(
     conn: &Connection,
@@ -274,10 +294,16 @@ fn last_covered(
         return Ok(id);
     }
     if m.chat_id == chat_id && current.is_some_and(|s| s.last_message_id == id) {
+        // A cleared one starts over with Summarize; another has to be cleared first.
+        let todo = if current.is_some_and(|s| s.cleared) {
+            "Summarize the messages that are left"
+        } else {
+            "clear the summary, then Summarize the messages that are left"
+        };
         return live_parent_of(conn, id)?.ok_or_else(|| {
-            StoreError::Invalid(
-                "every message this summary covers was deleted; clear the summary, then Summarize the messages that are left".into(),
-            )
+            StoreError::Invalid(format!(
+                "every message this summary covers was deleted; {todo}"
+            ))
         });
     }
     Err(StoreError::Invalid(format!(

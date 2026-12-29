@@ -68,6 +68,9 @@ pub struct SummaryState {
     pub switched_off: bool,
     /// Automatic updates go on while it is switched off.
     pub auto_when_off: bool,
+    /// The summary tells of the branch the chat is on, so saving it as it is
+    /// clears its out of date mark.
+    pub save_confirms: bool,
 }
 
 /// `GET /api/chats/{id}/summary`
@@ -76,17 +79,26 @@ pub async fn get(
     axum::Extension(CurrentUser(user)): User,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<SummaryState>> {
-    let (summary, in_prompt) = state
+    let (summary, in_prompt, save_confirms) = state
         .store
         .read(move |c| {
             let summary = memory::summary(c, user.id, id)?;
-            Ok((summary, rt_engine::summary::in_prompt(c, user.id, id)?))
+            let confirms = match &summary {
+                Some(s) => memory::save_confirms(c, user.id, s)?,
+                None => false,
+            };
+            Ok((
+                summary,
+                rt_engine::summary::in_prompt(c, user.id, id)?,
+                confirms,
+            ))
         })
         .await?;
     Ok(Json(SummaryState {
         summary,
         switched_off: !in_prompt.on,
         auto_when_off: in_prompt.keep_writing,
+        save_confirms,
     }))
 }
 

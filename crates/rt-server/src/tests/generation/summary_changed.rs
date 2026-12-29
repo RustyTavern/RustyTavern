@@ -210,16 +210,56 @@ async fn a_save_by_hand_with_every_covered_message_deleted_says_what_to_do() {
     assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
     let text = j.to_string();
     assert!(text.contains("clear the summary, then Summarize"), "{j}");
+    assert!(!confirms(&g).await);
 
     // Doing that works.
     let path = format!("/api/chats/{}/summary/clear", g.chat);
     ok(&g, &path, json!({"op_id": "op-sc-clr01", "base_rev": 1})).await;
+    // Cleared already, so it does not say that again.
+    let (s, j) = hand(&g, "op-sc-hand3", 2, "Nothing.", greeting).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+    let text = j.to_string();
+    assert!(text.contains("deleted; Summarize"), "{j}");
     let id = draft(&g, "op-sc-gen01", 2).await;
     let saved = accept(&g, "op-sc-acc01", id, 2).await;
     assert_eq!(
         (&saved["last_message_id"], &saved["stale"]),
         (&json!(ids[3]), &json!(false))
     );
+}
+
+async fn confirms(g: &Gen) -> bool {
+    let path = format!("/api/chats/{}/summary", g.chat);
+    let (_, _, j) = send(&g.h.app, get(&path, None)).await;
+    j["save_confirms"].as_bool().unwrap()
+}
+
+#[tokio::test]
+async fn saving_as_it_is_is_offered_only_on_the_branch_the_summary_tells_of() {
+    let g = setup(&["Recap."], 1).await;
+    let ids = story(&g).await;
+    assert!(!confirms(&g).await, "no summary yet");
+    let path = format!("/api/chats/{}/messages", g.chat);
+    let a = g.say("op-sc-say01", "Branch A.").await["id"]
+        .as_i64()
+        .unwrap();
+    hand(&g, "op-sc-hand1", 0, "Tells of A.", a).await;
+    assert!(confirms(&g).await);
+
+    // Deleted at the end of its branch, and with a newer message after it.
+    delete(&g, "op-sc-del01", a).await;
+    assert!(confirms(&g).await);
+    let undo = format!("/api/chats/{}/messages/restore", g.chat);
+    ok(&g, &undo, json!({"op_id": "op-sc-undo1", "ids": [a]})).await;
+    let after = json!({"op_id": "op-sc-say02", "text": "After A.", "parent_id": a});
+    ok(&g, &path, after).await;
+    delete(&g, "op-sc-del02", a).await;
+    assert!(confirms(&g).await);
+
+    // Another branch from the message before it.
+    let b = json!({"op_id": "op-sc-say03", "text": "Branch B.", "parent_id": ids[3]});
+    ok(&g, &path, b).await;
+    assert!(!confirms(&g).await);
 }
 
 #[tokio::test]

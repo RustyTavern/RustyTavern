@@ -155,6 +155,29 @@ test('a summary whose last message was deleted can still be saved (#1030)', { ta
   expect(saved).toMatchObject({ content: 'Alpha to delta.', stale: false, last_message_id: (await messages(id)).at(-1).id });
 });
 
+test('a summary of another branch is not offered to be saved as it is after its last message was deleted (#1030)', { tag: '@phone' }, async ({ page }) => {
+  const title = 'otherbranch';
+  const id = await chatWithMessages(title);
+  const all = await messages(id);
+  const echo = all.at(-1);
+  await env.api.post(`/api/chats/${id}/summary`, { base_rev: 0, content: 'Alpha to echo.', last_message_id: echo.id });
+  await env.api.post(`/api/chats/${id}/messages`, { text: `echo ${title}`, parent_id: all.at(-2).id });
+  await open(page, title);
+  await openPanel(page);
+  // The panel asks again once the summary is marked.
+  const asked = page.waitForResponse(async (r) => r.url().endsWith(`/api/chats/${id}/summary`) && (await r.json()).summary?.stale);
+  await env.api.post(`/api/chats/${id}/messages/delete`, { items: [{ id: echo.id, base_rev: echo.rev }] });
+  const mark = panel(page).getByTestId('summary-stale');
+  const save = panel(page).getByRole('button', { name: 'Save', exact: true });
+  await expect(mark).toBeVisible();
+  expect((await (await asked).json()).save_confirms).toBe(false);
+  await expect(mark).not.toContainText('Saving the text');
+  await expect(save).toBeDisabled();
+  // A text written here can be saved.
+  await panel(page).getByRole('textbox', { name: 'Summary text' }).fill('Alpha to delta.');
+  await expect(save).toBeEnabled();
+});
+
 test('Summarize up to here ends the summary at that message, and Discard drops the draft', { tag: '@phone' }, async ({ page }) => {
   const title = 'upto';
   const id = await chatWithMessages(title);

@@ -31,6 +31,12 @@
   const dirty = $derived(text !== (stored?.content ?? ''));
   const outdated = $derived(stored !== null && stored.stale && !stored.cleared);
   const reach = $derived(sum.reach);
+  const canConfirm = $derived(outdated && sum.saveConfirms);
+  const summaryRev = $derived(stored?.rev);
+  $effect(() => {
+    void [chat.rev, summaryRev];
+    if (outdated) untrack(() => sum.recheck());
+  });
 
   // Take the stored text when it changes, unless there is unsaved typing to keep.
   function showStored() {
@@ -150,7 +156,7 @@
       {:else if reach?.kind === 'none'}
         <p class="muted" data-testid="summary-reach">{t('summary.coversNone')}</p>
       {/if}
-      {#if outdated}<p class="warn" data-testid="summary-stale">{t('summary.stale')}{#if chat.head !== null}{' '}{t('summary.staleSave')}{/if}</p>{/if}
+      {#if outdated}<p class="warn" data-testid="summary-stale">{t('summary.stale')}{#if canConfirm}{' '}{t('summary.staleSave')}{/if}</p>{/if}
       {#if stored?.cleared}<p class="muted">{t('summary.cleared')}</p>{/if}
       {#if stored && !stored.cleared}<p class="muted small">{stored.source === 'manual' ? t('summary.source.manual') : t('summary.source.generated')}</p>{/if}
 
@@ -177,7 +183,7 @@
       <ExpandBox label={t('summary.text')}><textarea rows="8" aria-label={t('summary.text')} placeholder={t('summary.empty')} bind:value={text}></textarea></ExpandBox>
       <div class="row">
         <!-- Saving clears the out of date mark, so it works on an unchanged text too. -->
-        <button class="primary" disabled={busy || !(dirty || outdated) || !text.trim() || chat.head === null} onclick={() => save()}>{t('summary.save')}</button>
+        <button class="primary" disabled={busy || !(dirty || canConfirm) || !text.trim() || chat.head === null} onclick={() => save()}>{t('summary.save')}</button>
         <button disabled={busy || !stored || stored.cleared} onclick={() => run(() => sum.clear())}>{t('summary.clear')}</button>
         <span class="spacer"></span>
         <button disabled={busy || working || reviewing} title={t('summary.summarizeHint')} onclick={() => run(() => sum.summarize())}>{t('summary.summarize')}</button>
