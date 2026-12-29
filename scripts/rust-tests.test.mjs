@@ -43,7 +43,7 @@ test("a dependency counts through other crates", () => {
   assert.deepEqual(untouched(["crates/d/src/lib.rs"], graph), ["rt-store"]);
 });
 
-test("the crates that can be left out exist, and read no file of a crate they do not depend on", () => {
+test("the crates that can be left out exist, and they and what they depend on read no file of another crate", () => {
   const git = (...args) => execFileSync("git", args, { cwd: fileURLToPath(root), encoding: "utf8" }).split("\0").filter(Boolean);
   const named = (file, source) => [...source.matchAll(/"([^"\\\n]+)"/g)].flatMap(([, text]) => {
     if (text.startsWith("crates/")) return [text];
@@ -59,7 +59,7 @@ test("the crates that can be left out exist, and read no file of a crate they do
   for (const crate of CAN_SKIP) {
     assert.ok(crates.has(crate), crate);
     const known = reads(crate, crates);
-    for (const file of git("ls-files", "-z", `crates/${crate}/*.rs`)) {
+    for (const file of git("ls-files", "-z", ...[...known].map((one) => `crates/${one}/*.rs`))) {
       for (const other of named(file, readFileSync(new URL(file, root), "utf8"))) {
         assert.ok(known.has(other) || !crates.has(other), `${file} reads a file of ${other}, which ${crate} does not depend on: take ${crate} out of CAN_SKIP in scripts/rust-tests.mjs`);
       }
