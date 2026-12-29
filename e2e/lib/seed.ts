@@ -13,6 +13,7 @@ export interface CardSpec {
   creator?: string;
   description?: string;
   firstMessage?: string;
+  scenario?: string;
   /** V3 greetings that only group chats offer. */
   groupGreetings?: string[];
   tags?: string[];
@@ -46,6 +47,7 @@ export function cardPng(spec: CardSpec): Buffer {
       name: spec.name,
       description: spec.description ?? `Synthetic test character ${spec.name}.`,
       first_mes: spec.firstMessage ?? `Hello, I am ${spec.name}.`,
+      ...(spec.scenario ? { scenario: spec.scenario } : {}),
       tags: spec.tags ?? ['synthetic'],
       creator: spec.creator ?? 'seed',
       ...(spec.groupGreetings ? { group_only_greetings: spec.groupGreetings } : {}),

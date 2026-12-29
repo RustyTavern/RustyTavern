@@ -178,7 +178,7 @@ describe('a save whose answer comes after the view went to another scope', () =>
     const toast = vi.spyOn(app, 'toast').mockImplementation(() => 0);
     const save = settings.save({ [KEY]: 0.2 });
     await settings.load('preset:4');
-    refuse(new ApiError(409, { error: 'conflict', message: 'stale' }));
+    refuse(new ApiError(409, { error: 'conflict', message: 'stale', outcome: 'not_applied' }));
     expect(await save).toBe('conflict');
     expect(toast).toHaveBeenCalledWith(expect.stringMatching(/changed somewhere else/), 'info');
     expect(http.get).toHaveBeenCalledTimes(1);
