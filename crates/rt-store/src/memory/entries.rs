@@ -768,12 +768,14 @@ pub(super) fn save(
         keep_version(conn, m.id)?;
     }
     if changed.checked {
-        // Every version with the text that was found right is right too, if it
-        // covers the same messages.
+        // A marked version with the title and text that were found right is
+        // right too, if it covers the same messages. The others keep when they
+        // were written, or showing a message could mark them for no reason.
         conn.execute(
             "UPDATE memory_entry_versions AS v SET text_rev = e.text_rev, stale = e.stale
              FROM memory_entries e
-             WHERE e.id = ?1 AND v.entry_id = e.id AND v.content = e.content
+             WHERE e.id = ?1 AND v.entry_id = e.id AND v.stale
+               AND v.title = e.title AND v.content = e.content
                AND v.first_message_id IS e.first_message_id
                AND v.last_message_id IS e.last_message_id AND v.ranges IS e.ranges",
             params![m.id],

@@ -81,6 +81,17 @@ impl World<'_> {
         hide(self.c, self.user, self.ids[at], hidden);
     }
 
+    fn reword(&self, at: usize) {
+        let id = self.ids[at];
+        let rev = "SELECT rev FROM messages WHERE id = ?1";
+        let rev = self.c.query_row(rev, [id], |r| r.get(0)).unwrap();
+        let e = Edit {
+            text: Some("changed".into()),
+            ..Edit::default()
+        };
+        conv::edit(self.c, self.user, id, rev, &e).unwrap();
+    }
+
     fn remember(&self, first: usize, last: usize) -> i64 {
         let n = NewMemory {
             content: "text".into(),
@@ -407,4 +418,77 @@ async fn a_restored_version_from_before_a_covered_message_changed_is_marked() {
         })
         .await;
     }
+}
+
+#[tokio::test]
+async fn a_changed_message_marks_only_the_versions_with_ranges_that_hold_it() {
+    with(|w| {
+        // Read from the table: restoring other ranges marks the memory anyway.
+        let marks = |id: i64| -> Vec<bool> {
+            let sql = "SELECT stale FROM memory_entry_versions WHERE entry_id = ?1 ORDER BY rev";
+            let mut st = w.c.prepare(sql).unwrap();
+            let rows = st.query_map([id], |r| r.get(0)).unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+        let to = |ranges: &[Range]| MemoryPatch {
+            ranges: Some(ranges.to_vec()),
+            ..MemoryPatch::default()
+        };
+        let gap = [w.range(0, 0), w.range(2, 3)].concat();
+        let n = NewMemory {
+            content: "text".into(),
+            ranges: gap.clone(),
+            ..NewMemory::default()
+        };
+        let m = entries::create(w.c, w.user, w.book, &n)?.id;
+        w.change(m, &to(&w.range(0, 3)));
+        w.reword(1);
+        assert_eq!(marks(m), [false, true]);
+        // The same words are right for these messages, not for the others.
+        w.change(m, &to(&gap));
+        assert_eq!(marks(m), [false, true, false]);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn saying_that_a_text_is_right_leaves_versions_with_another_title_marked() {
+    with(|w| {
+        let titled = |title: &str| MemoryPatch {
+            title: Some(title.into()),
+            ..patch("text")
+        };
+        let m = w.remember(0, 2);
+        w.change(m, &titled("Anna agrees"));
+        let wrong = entries::memory(w.c, w.user, m)?.rev;
+        w.reword(1);
+        // The editor sends the text along with a new title.
+        w.change(m, &titled("Anna refuses"));
+        assert!(!w.stale(m));
+        let rev = entries::memory(w.c, w.user, m)?.rev;
+        assert!(entries::restore(w.c, w.user, m, wrong, rev)?.stale);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn saving_the_same_words_again_keeps_when_an_older_version_was_written() {
+    with(|w| {
+        let m = w.remember(0, 2);
+        w.hide(1, true);
+        w.change(m, &patch("other"));
+        w.change(m, &patch("text"));
+        w.hide(1, false);
+        assert!(w.stale(m), "written while it was hidden");
+        w.change(m, &patch("tells of it"));
+        let rev = entries::memory(w.c, w.user, m)?.rev;
+        assert!(
+            !entries::restore(w.c, w.user, m, 1, rev)?.stale,
+            "written before it was hidden"
+        );
+        Ok(())
+    })
+    .await;
 }
