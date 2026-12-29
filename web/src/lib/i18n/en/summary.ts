@@ -12,6 +12,7 @@ export const summary = {
   coversEarlier: 'Covers the earlier messages in this chat',
   coversNone: 'Its last message is not on the branch you are reading',
   stale: 'Out of date: a message it covers was edited, deleted or shown again.',
+  staleSave: 'Saving the text clears this mark.',
   cleared: 'Cleared. It is kept in the versions below and left out of requests.',
   source: { manual: 'Written by hand', generated: 'Written by the model' },
   save: 'Save',
