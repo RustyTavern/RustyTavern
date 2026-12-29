@@ -10,6 +10,7 @@ use rt_store::library::{self, NewVersion};
 use rt_store::memory::entries::{self, MemoryPatch, NewMemory};
 use rt_store::memory::{self, NewSummary, Range, Source, books};
 use rt_store::rusqlite::{Connection, Transaction};
+use rt_store::trash::{self, Kind};
 use rt_store::users::{self, Role};
 use rt_store::{Durability, Store};
 
@@ -314,6 +315,32 @@ async fn a_version_somebody_said_is_right_comes_back_without_a_mark() {
         w.change(m, &patch("other"));
         let rev = entries::memory(w.c, w.user, m)?.rev;
         assert!(!entries::restore(w.c, w.user, m, 1, rev)?.stale);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_version_whose_chat_is_gone_misses_nothing() {
+    with(|w| {
+        let (c, u) = (w.c, w.user);
+        let all = books::create(c, u, "All", Scope::User, 0)?.id;
+        w.hide(1, true);
+        let n = NewMemory {
+            content: "text".into(),
+            ranges: w.range(0, 2),
+            ..NewMemory::default()
+        };
+        let m = entries::create(c, u, all, &n)?.id;
+        w.hide(1, false);
+        w.change(m, &patch("tells of it"));
+        let rev = c.query_row("SELECT rev FROM chats WHERE id = ?1", [w.chat], |r| {
+            r.get(0)
+        })?;
+        trash::delete(c, u, Kind::Chat, w.chat, rev)?;
+        assert!(trash::purge(c, u, Kind::Chat, w.chat)?);
+        let rev = entries::memory(c, u, m)?.rev;
+        assert!(!entries::restore(c, u, m, 1, rev)?.stale);
         Ok(())
     })
     .await;

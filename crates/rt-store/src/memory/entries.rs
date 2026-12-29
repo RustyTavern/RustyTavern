@@ -936,7 +936,8 @@ pub fn restore(
         params![id, version],
         |r| r.get(0),
     )?;
-    let mut unsure = known || (v.ranges != m.ranges && !v.ranges.is_empty());
+    // One that covers nothing any more has no messages to miss.
+    let mut unsure = !v.ranges.is_empty() && (known || v.ranges != m.ranges);
     m.title = v.title;
     m.content = v.content;
     m.keywords = v.keywords;
@@ -1035,6 +1036,10 @@ fn covers_any(conn: &Connection, ranges: &[Range], ids: &[i64]) -> Result<bool> 
     let (Some(start), Some(end)) = (ranges.first(), ranges.last()) else {
         return Ok(false);
     };
+    // Spares the walk when they are all in a gap.
+    if !ids.iter().any(|id| ranges.iter().any(|r| r.holds(*id))) {
+        return Ok(false);
+    }
     Ok(up_to(conn, end.last, start.first)?
         .iter()
         .any(|m| ids.contains(m) && ranges.iter().any(|r| r.holds(*m))))
