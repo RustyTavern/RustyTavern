@@ -166,7 +166,7 @@ ST today (confirmed in the source): the browser posts to `/api/backends/*/genera
 2. Server creates the message row (`status=queued`) and a `generations` row **before** anything else, bumps `chat.rev`, then puts the job in the queue for that connection.
 3. When the job starts, the server builds the prompt and calls the backend. Tokens are flushed to the message row every 250 ms or 2 KB. The model's thinking is saved the same way, in a part of its own before the text, and never goes back into a prompt. A place in a service's own queue (AI Horde) is only an event: the engine keeps it in memory while the job runs.
 4. Every connected device and tab gets the stream over SSE: `GET /api/chats/{id}/events?since_rev=N&offset=M`, resuming from its last offset after a reconnect. Readers leaving never cancel the job.
-5. On finish: `status=complete`, final text, token counts, timings. On error: `status=error`, partial text kept.
+5. On finish: `status=complete`, final text, token counts, timings. On error: `status=error`, partial text kept. A job whose start or end cannot be saved also ends as an error. If even that cannot be saved, the queue goes on with other jobs, never runs this one again, and tries again to end it after a wait. Stop ends it too.
 6. Cancel is an explicit `POST /api/generations/{id}/cancel`.
 
 **Queue.** A local GPU usually serves one request at a time (KoboldCpp does), and you queue chats while you read others. So the queue is a first-class feature:

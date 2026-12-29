@@ -9,7 +9,7 @@ use std::any::Any;
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
 use rt_store::generations::{self as gens, GenKind, Progress};
@@ -24,6 +24,8 @@ use crate::{Engine, Result};
 /// The engine checks the queue at least this often, in case a wake-up was
 /// missed.
 const POLL: Duration = Duration::from_secs(15);
+/// The longest wait before another try to end a job in [`Queue::unended`].
+const LONGEST_WAIT: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Default)]
 pub struct Queue {
@@ -31,6 +33,18 @@ pub struct Queue {
     running: Mutex<HashMap<i64, Running>>,
     /// Follows whether `running` is empty.
     busy: watch::Sender<bool>,
+    /// Jobs that are over but could not be ended in the store, so they are
+    /// still `queued` or `running` there. They are never run again, only
+    /// ended, with a longer wait after each try (#1028). A restart recovers
+    /// them like any other job.
+    unended: Mutex<HashMap<i64, Unended>>,
+}
+
+struct Unended {
+    user_id: i64,
+    next: Instant,
+    /// How long it waits for `next`.
+    wait: Duration,
 }
 
 struct Running {
@@ -76,7 +90,8 @@ impl Queue {
     /// Stops a job as the store has it: a waiting one is ended, a running
     /// one gets the signal. Call it in a write. The queue holds a job from
     /// before the write that starts it until after the last one of its run,
-    /// so no job can start or go back in the queue in between.
+    /// so no job can start or go back in the queue in between, and a running
+    /// one that it does not hold is ended here: no task would do it.
     ///
     /// A part of a catch-up summary may have ended and queued the next part
     /// after the user pressed Stop, so the stop goes to that one (#916).
@@ -88,10 +103,28 @@ impl Queue {
         id: i64,
     ) -> rt_store::Result<i64> {
         let id = gens::catch_up_successor(tx, user_id, id)?.unwrap_or(id);
-        if !gens::cancel_queued(tx, id)? {
-            self.cancel(id);
+        if !gens::cancel_queued(tx, id)? && !self.cancel(id) {
+            gens::cancel_active(tx, id)?;
         }
         Ok(id)
+    }
+
+    /// Keeps a job that could not be ended, to try again later. Call it
+    /// while the queue holds the job, or it could be started again first.
+    pub(crate) fn could_not_end(&self, id: i64, user_id: i64) {
+        let mut unended = self.unended.lock().unwrap();
+        let wait = unended
+            .get(&id)
+            .map_or(POLL, |u| (u.wait * 2).min(LONGEST_WAIT));
+        let next = Instant::now() + wait;
+        unended.insert(
+            id,
+            Unended {
+                user_id,
+                next,
+                wait,
+            },
+        );
     }
 
     /// Where a running job stands at the service that will write it, when
@@ -181,7 +214,11 @@ async fn let_go(engine: &Engine, user_id: i64, id: i64) {
         let stopped = engine
             .store
             .write(Durability::Full, move |tx| {
-                queue.cancel_stored(tx, user_id, id)
+                // The run is over, so nobody is left to hear the signal.
+                if queue.cancel_stored(tx, user_id, id)? == id {
+                    gens::cancel_active(tx, id)?;
+                }
+                Ok(())
             })
             .await;
         if let Err(e) = stopped {
@@ -232,7 +269,24 @@ pub fn spawn(engine: Engine) -> tokio::task::JoinHandle<()> {
     })
 }
 
+/// Tries again to end the jobs whose wait is over.
+async fn end_unended(engine: &Engine) {
+    let now = Instant::now();
+    let due: Vec<(i64, i64)> = {
+        let unended = engine.queue.unended.lock().unwrap();
+        let due = unended.iter().filter(|(_, u)| u.next <= now);
+        due.map(|(id, u)| (*id, u.user_id)).collect()
+    };
+    for (id, user) in due {
+        if crate::run::give_up(engine, user, id, None).await {
+            engine.queue.unended.lock().unwrap().remove(&id);
+            engine.host.notify(user);
+        }
+    }
+}
+
 async fn dispatch(engine: &Engine) -> Result<()> {
+    end_unended(engine).await;
     let queued = engine.store.read(gens::queued).await?;
     let mut limits: HashMap<i64, usize> = HashMap::new();
     for g in queued {
@@ -254,6 +308,9 @@ async fn dispatch(engine: &Engine) -> Result<()> {
         };
         // A job still starting is queued in the database but already ours.
         if engine.queue.running.lock().unwrap().contains_key(&g.id) {
+            continue;
+        }
+        if engine.queue.unended.lock().unwrap().contains_key(&g.id) {
             continue;
         }
         if engine.queue.running_on(g.connection_id) >= limit {
@@ -290,7 +347,7 @@ async fn dispatch(engine: &Engine) -> Result<()> {
             let ran = AssertUnwindSafe(run(&st, g, rx)).catch_unwind().await;
             if let Err(panic) = ran {
                 tracing::error!(id, panic = what(&*panic), "a job panicked");
-                crate::run::panicked(&st, user, id).await;
+                crate::run::give_up(&st, user, id, None).await;
             }
             let_go(&st, user, id).await;
             st.host.notify(user);
@@ -310,6 +367,8 @@ async fn dispatch(engine: &Engine) -> Result<()> {
 
 #[cfg(test)]
 mod catch_up_tests;
+#[cfg(test)]
+mod failed_write_tests;
 #[cfg(test)]
 mod panic_tests;
 
@@ -353,9 +412,9 @@ mod tests {
         }
     }
 
-    /// An engine that holds one job whose run left it `queued` or `waiting`
+    /// An engine that holds one job whose run left it in the status `left`
     /// and is over, but which the queue has not let go of yet.
-    async fn just_ran(left: &'static str) -> (tempfile::TempDir, Engine, i64, i64) {
+    pub(super) async fn just_ran(left: &'static str) -> (tempfile::TempDir, Engine, i64, i64) {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         let (user, connection, id) = store
@@ -406,7 +465,7 @@ mod tests {
         (dir, engine, user, id)
     }
 
-    async fn status(engine: &Engine, user: i64, id: i64) -> String {
+    pub(super) async fn status(engine: &Engine, user: i64, id: i64) -> String {
         let job = engine.store.read(move |c| gens::get(c, user, id)).await;
         job.unwrap().status
     }

@@ -40,7 +40,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
         Ok(s) => s,
         Err(e) => {
             let e = JobError::from(e);
-            end(engine, id, End::Error, &g.output, "", Some(&e.message())).await;
+            end(engine, &g, End::Error, &g.output, "", Some(&e.message())).await;
             return;
         }
     };
@@ -76,7 +76,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
                 }
                 _ => e.message(),
             };
-            end(engine, id, End::Error, &g.output, "", Some(&msg)).await;
+            end(engine, &g, End::Error, &g.output, "", Some(&msg)).await;
             return;
         }
     };
@@ -130,6 +130,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
         Ok(false) => return,
         Err(e) => {
             tracing::error!(error = %e, id, "could not start generation");
+            give_up(engine, user_id, id, None).await;
             return;
         }
     }
@@ -149,7 +150,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
             steps = match made {
                 Ok(s) => s,
                 Err(e) => {
-                    end(engine, id, End::Error, "", "", Some(&e.message())).await;
+                    end(engine, &g, End::Error, "", "", Some(&e.message())).await;
                     return;
                 }
             };
@@ -307,7 +308,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
                 gens::OWNER_MEMORY | gens::OWNER_TRACKER | gens::OWNER_GRAMMAR
             ));
     let thinking = written.thinking.trim_end();
-    end_with(engine, id, outcome.0, &text, thinking, outcome.1, cut).await;
+    end_with(engine, &g, outcome.0, &text, thinking, outcome.1, cut).await;
 }
 
 const ONLY_THOUGHT: &str = "The model wrote its thinking but no reply. Regenerate to try again, or raise the reply length if this keeps happening.";
@@ -712,63 +713,85 @@ async fn report(engine: &Engine, g: &GenView, p: rt_gen::Progress) {
     }
 }
 
-const PANICKED: &str = "RustyTavern hit an internal error, so this stopped. Try again. If it keeps happening, the server log says why.";
+const BROKE: &str = "RustyTavern hit an internal error, so this stopped. Try again. If it keeps happening, the server log says why.";
 
-/// Ends a job whose [`run`] panicked, keeping the text that was saved. The
-/// panic can come before the job is marked running; it is ended then too, or
-/// the queue would start it again and again. One that waits for the user's
-/// answer is whole and stays.
-pub(crate) async fn panicked(engine: &Engine, user_id: i64, id: i64) {
+/// Ends a job whose [`run`] panicked or could not save its start or its end,
+/// keeping the text that was saved. `error` is why the job ended, if it was
+/// ending with an error anyway. The job can still be queued; it is ended then
+/// too, or the queue would start it again and again. One that waits for the
+/// user's answer is whole and stays. When this cannot be saved either, the
+/// queue tries again later, and this is false.
+pub(crate) async fn give_up(engine: &Engine, user_id: i64, id: i64, error: Option<String>) -> bool {
     let ended = engine
         .store
         .write(Durability::Full, move |tx| {
-            let g = gens::get(tx, user_id, id)?;
+            let g = match gens::get(tx, user_id, id) {
+                // Deleted for good, so there is nothing left to end.
+                Err(StoreError::NotFound(_)) => return Ok(()),
+                g => g?,
+            };
             if g.status != "waiting" {
-                gens::finish(tx, id, End::Error, &tidy(&g, &g.output), Some(PANICKED))?;
+                let error = error.as_deref().unwrap_or(BROKE);
+                gens::finish(tx, id, End::Error, &tidy(&g, &g.output), Some(error))?;
             }
             Ok(())
         })
         .await;
-    if let Err(e) = ended {
-        tracing::error!(error = %e, id, "could not end a job that panicked");
+    match ended {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::error!(error = %e, id, "could not end a job; trying again later");
+            engine.queue.could_not_end(id, user_id);
+            false
+        }
     }
 }
 
 async fn end(
     engine: &Engine,
-    id: i64,
+    g: &GenView,
     how: End,
     output: &str,
     thinking: &str,
     error: Option<&str>,
 ) {
     let error = error.map(str::to_string);
-    end_with(engine, id, how, output, thinking, error, false).await;
+    end_with(engine, g, how, output, thinking, error, false).await;
 }
 
 /// [`end`] for an answer that may be `cut` off. Marked in the write that
 /// ends the job, because that write decides what the answer is used for.
+///
+/// If that fails, what the answer was used for may be the cause, so the job
+/// ends as an error instead: first with all of its text, then with what was
+/// saved before.
 async fn end_with(
     engine: &Engine,
-    id: i64,
+    g: &GenView,
     how: End,
     output: &str,
     thinking: &str,
     error: Option<String>,
     cut: bool,
 ) {
-    let (out, thinking) = (output.to_string(), thinking.to_string());
-    if let Err(e) = engine
-        .store
-        .write(Durability::Full, move |tx| {
-            gens::flush_thinking(tx, id, &thinking)?;
-            if cut {
-                gens::cut_job(tx, id)?;
-            }
-            gens::finish(tx, id, how, &out, error.as_deref())
-        })
-        .await
-    {
-        tracing::error!(error = %e, id, "could not finish generation");
+    let id = g.id;
+    let why = error.clone().unwrap_or_else(|| BROKE.into());
+    for (how, error) in [(how, error), (End::Error, Some(why.clone()))] {
+        let (out, thinking) = (output.to_string(), thinking.to_string());
+        let ended = engine
+            .store
+            .write(Durability::Full, move |tx| {
+                gens::flush_thinking(tx, id, &thinking)?;
+                if cut {
+                    gens::cut_job(tx, id)?;
+                }
+                gens::finish(tx, id, how, &out, error.as_deref())
+            })
+            .await;
+        match ended {
+            Ok(_) => return,
+            Err(e) => tracing::error!(error = %e, id, "could not finish generation"),
+        }
     }
+    give_up(engine, g.user_id, id, Some(why)).await;
 }

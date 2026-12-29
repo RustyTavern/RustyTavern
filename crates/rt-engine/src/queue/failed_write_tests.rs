@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! A job whose start or end cannot be saved costs that job only (#1028).
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering::SeqCst;
+
+use rt_gen::fake::FakeKobold;
+use rt_store::Store;
+use rt_store::conversation as conv;
+use rt_store::generations::GenView;
+
+use super::panic_tests::{Breaks, NoTools, When, two_replies};
+use super::*;
+
+/// Two queued replies on one connection. The store refuses to give the first
+/// one any status in `refused`.
+struct Refuses {
+    _dir: tempfile::TempDir,
+    _fake: FakeKobold,
+    engine: Engine,
+    host: Arc<Breaks>,
+    queue: tokio::task::JoinHandle<()>,
+    user: i64,
+    first: i64,
+    second: i64,
+}
+
+impl Refuses {
+    async fn new(refused: &'static str) -> Refuses {
+        let fake =
+            FakeKobold::start_script(&[&["Fi", "ne."], &["Fine."]], Duration::from_millis(5)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let url = fake.url();
+        let (user, first, second) = store
+            .write(Durability::Full, move |tx| {
+                let (user, [first, second]) = two_replies(tx, &url)?;
+                tx.execute_batch(&format!(
+                    "CREATE TRIGGER probe BEFORE UPDATE ON generations
+                     WHEN NEW.id = {} AND NEW.status IN ({refused}) AND OLD.status != NEW.status
+                     BEGIN SELECT RAISE(ABORT, 'probe'); END;",
+                    first.id
+                ))?;
+                Ok((user, first.id, second.id))
+            })
+            .await
+            .unwrap();
+        let host = Breaks::new(When::Never);
+        let engine = Engine::new(store, Arc::default(), host.clone(), Arc::new(NoTools));
+        let queue = spawn(engine.clone());
+        let r = Refuses {
+            _dir: dir,
+            _fake: fake,
+            engine,
+            host,
+            queue,
+            user,
+            first,
+            second,
+        };
+        r.until(r.second, "done").await;
+        r
+    }
+
+    async fn job(&self, id: i64) -> GenView {
+        let user = self.user;
+        let job = self.engine.store.read(move |c| gens::get(c, user, id));
+        job.await.unwrap()
+    }
+
+    /// Less than `POLL`, so nothing here waits for the queue's own check.
+    async fn until(&self, id: i64, status: &str) {
+        let there = async {
+            while self.job(id).await.status != status || self.engine.queue.busy() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let came = tokio::time::timeout(Duration::from_secs(10), there).await;
+        let now = self.job(id).await.status;
+        assert!(came.is_ok(), "job {id} is {now}, not {status}");
+    }
+
+    /// The first job ended like this, and its message says the same.
+    async fn assert_first(&self, status: &str, message: &str, text: &str) {
+        let (user, g) = (self.user, self.job(self.first).await);
+        assert_eq!((&*g.status, &*g.output), (status, text));
+        let id = g.message_id.unwrap();
+        let m = self.engine.store.read(move |c| conv::message(c, user, id));
+        let m = m.await.unwrap();
+        assert_eq!((&*m.status, &*m.parts[0].content), (message, text));
+    }
+
+    async fn stop(&self) {
+        assert!(!self.engine.queue.cancel(self.first), "nobody holds it");
+        let (queue, user, id) = (self.engine.queue.clone(), self.user, self.first);
+        let store = &self.engine.store;
+        store
+            .write(Durability::Full, move |tx| {
+                queue.cancel_stored(tx, user, id)
+            })
+            .await
+            .unwrap();
+    }
+
+    /// The store works again.
+    async fn repair(&self) {
+        let store = &self.engine.store;
+        store
+            .write(Durability::Full, |tx| {
+                Ok(tx.execute_batch("DROP TRIGGER probe")?)
+            })
+            .await
+            .unwrap();
+    }
+
+    /// As if the time to wait before the next try were over.
+    fn time_passes(&self) {
+        for u in self.engine.queue.unended.lock().unwrap().values_mut() {
+            u.next = Instant::now();
+        }
+        self.engine.queue.wake();
+    }
+}
+
+impl Drop for Refuses {
+    fn drop(&mut self) {
+        self.queue.abort();
+    }
+}
+
+#[tokio::test]
+async fn a_job_that_cannot_start_ends_and_the_next_one_runs() {
+    let r = Refuses::new("'running'").await;
+    r.assert_first("error", "error", "").await;
+    let error = r.job(r.first).await.error.unwrap();
+    assert!(error.contains("internal error"), "{error}");
+    assert_eq!(r.host.prepared.load(SeqCst), 2, "each was prepared once");
+}
+
+#[tokio::test]
+async fn a_job_whose_end_is_refused_ends_with_its_whole_text() {
+    let r = Refuses::new("'done'").await;
+    r.assert_first("error", "error", "Fine.").await;
+    let error = r.job(r.first).await.error.unwrap();
+    assert!(error.contains("internal error"), "{error}");
+}
+
+/// Not even the error can be saved. The job is not prepared again and again,
+/// and is ended once that works.
+#[tokio::test]
+async fn a_job_that_cannot_be_ended_waits_and_is_ended_later() {
+    for (refused, left) in [
+        ("'running', 'error'", "queued"),
+        ("'done', 'error'", "running"),
+    ] {
+        let r = Refuses::new(refused).await;
+        for _ in 0..5 {
+            r.engine.queue.wake();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(r.job(r.first).await.status, left);
+        assert_eq!(r.host.prepared.load(SeqCst), 2, "each was prepared once");
+
+        // Still refused: it goes on waiting, longer than before.
+        r.time_passes();
+        let waits = async {
+            while r.engine.queue.unended.lock().unwrap()[&r.first].wait <= POLL {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), waits)
+            .await
+            .expect("another try");
+        assert_eq!(r.job(r.first).await.status, left);
+
+        r.repair().await;
+        r.time_passes();
+        r.until(r.first, "error").await;
+        assert!(r.engine.queue.unended.lock().unwrap().is_empty());
+        assert_eq!(r.host.prepared.load(SeqCst), 2, "it did not run again");
+    }
+}
+
+#[tokio::test]
+async fn a_stop_ends_a_job_that_nobody_holds() {
+    for refused in ["'running', 'error'", "'done', 'error'"] {
+        let r = Refuses::new(refused).await;
+        r.stop().await;
+        let g = r.job(r.first).await;
+        assert_eq!(g.status, "cancelled", "{refused}");
+        // The next try finds it ended and leaves it so.
+        r.repair().await;
+        r.time_passes();
+        let forgotten = async {
+            while !r.engine.queue.unended.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), forgotten)
+            .await
+            .expect("it is forgotten");
+        assert_eq!(r.job(r.first).await.status, "cancelled", "{refused}");
+    }
+}
+
+/// The stop was told that a task would act on it, but the run is over and
+/// left its job running.
+#[tokio::test]
+async fn a_stop_after_a_run_that_could_not_end_its_job_ends_it() {
+    let (_dir, engine, user, id) = super::tests::just_ran("running").await;
+    assert!(engine.queue.cancel(id));
+    let_go(&engine, user, id).await;
+    assert_eq!(super::tests::status(&engine, user, id).await, "cancelled");
+    assert!(!engine.queue.busy());
+}

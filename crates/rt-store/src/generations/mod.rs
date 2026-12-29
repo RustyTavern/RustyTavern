@@ -41,8 +41,8 @@ pub use requests::{
 pub(crate) use review::purge_character;
 pub use review::{Review, finished_review, review, save_review, supersede_review};
 pub use run::{
-    End, cancel_queued, finish, flush, flush_thinking, report_progress, set_auto_finish,
-    stored_thinking,
+    End, cancel_active, cancel_queued, finish, flush, flush_thinking, report_progress,
+    set_auto_finish, stored_thinking,
 };
 pub use steps::{
     Answer, MAX_ANSWER_BYTES, NewStep, Question, Step, StepState, UNKNOWN, add_steps, answer_step,

@@ -20,7 +20,8 @@ use crate::tools::{Offer, ToolOutcome, ToolUse, Tools};
 use crate::{ExtensionText, Host, PromptAsk};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum When {
+pub(super) enum When {
+    Never,
     /// Before the job is marked running.
     Preparing,
     /// The job runs, and no text was written.
@@ -30,10 +31,21 @@ enum When {
 }
 
 /// A server that panics once.
-struct Breaks {
+pub(super) struct Breaks {
     when: When,
-    prepared: AtomicUsize,
+    /// How many jobs got as far as their connection.
+    pub(super) prepared: AtomicUsize,
     notified: AtomicUsize,
+}
+
+impl Breaks {
+    pub(super) fn new(when: When) -> Arc<Breaks> {
+        Arc::new(Breaks {
+            when,
+            prepared: AtomicUsize::new(0),
+            notified: AtomicUsize::new(0),
+        })
+    }
 }
 
 impl Host for Breaks {
@@ -57,7 +69,7 @@ impl Host for Breaks {
     fn replied(&self) {}
 }
 
-struct NoTools;
+pub(super) struct NoTools;
 
 impl Tools for NoTools {
     fn offered(&self, _: i64, _: i64) -> BoxFuture<'_, Result<Vec<Offer>>> {
@@ -69,7 +81,10 @@ impl Tools for NoTools {
 }
 
 /// Queues a reply in each of two new chats that share a connection.
-fn two_replies(tx: &Transaction<'_>, url: &str) -> rt_store::Result<(i64, [GenView; 2])> {
+pub(super) fn two_replies(
+    tx: &Transaction<'_>,
+    url: &str,
+) -> rt_store::Result<(i64, [GenView; 2])> {
     let user = users::create(tx, "ann", None, Role::User)?.unwrap().id;
     let new = NewConnection {
         name: "Test",
@@ -128,11 +143,7 @@ async fn a_panic_ends_its_job_and_the_next_one_runs() {
             .write(Durability::Full, move |tx| two_replies(tx, &url))
             .await
             .unwrap();
-        let host = Arc::new(Breaks {
-            when,
-            prepared: AtomicUsize::new(0),
-            notified: AtomicUsize::new(0),
-        });
+        let host = Breaks::new(when);
         let engine = Engine::new(store.clone(), Arc::default(), host, Arc::new(NoTools));
         let queue = spawn(engine.clone());
 
