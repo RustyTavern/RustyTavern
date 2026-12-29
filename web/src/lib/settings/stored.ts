@@ -7,7 +7,7 @@ import type { Connection, Entry } from '../api/types';
 import { t } from '../i18n/index.svelte';
 import { isGeneric, SIZES, type Fonts, type Part } from '../theme/fonts';
 import { changedValue, unsetting, type Field } from './generationFields';
-import { isChanged, longChats, ROWS, type LongChatKey } from './longChats';
+import { isChanged, levelName, longChats, recallLevel, ROWS, type LongChatKey } from './longChats';
 
 type Entries = Record<string, Entry>;
 
@@ -81,6 +81,7 @@ export const longChat = (key: LongChatKey): Stored => ({
     const { control } = ROWS[key];
     const v = longChats({}, entries)[key];
     if (typeof v === 'boolean') return onOff(v);
+    if (control.kind === 'level') return levelName(recallLevel(v));
     if (control.kind === 'place') return v === 'depth' ? t('summary.atDepth') : t('summary.beforeHistory');
     if (control.kind === 'connection') return connections ? (connections.find((c) => c.id === v)?.name ?? t('settings.overview.gone')) : '…';
     if (control.kind === 'count') {

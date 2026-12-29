@@ -393,7 +393,7 @@ fn lore_200(r: &mut Results, t: &mut BTreeMap<String, f64>) {
 /// Looking through a 41,000-message chat for what the newest message brings
 /// back.
 fn recall_41000(r: &mut Results, t: &mut BTreeMap<String, f64>) -> Result<()> {
-    use rt_prompt::recall::{Ask, Limits, Line, recall};
+    use rt_prompt::recall::{Ask, Level, Limits, Line, recall};
     let mut w = Words(0xBB67_AE85_84CA_A73B);
     let mut lines: Vec<Line> = (0..41_000)
         .map(|i| Line {
@@ -408,6 +408,7 @@ fn recall_41000(r: &mut Results, t: &mut BTreeMap<String, f64>) -> Result<()> {
     let newest = format!("Where is the locket? {}", w.text(400));
     let before = w.text(700);
     let limits = Limits {
+        level: Level::Quiet,
         messages: 4,
         tokens: 800,
     };

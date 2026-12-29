@@ -221,12 +221,12 @@ With a real model, in Settings, Prompt, Prompt order:
 - [ ] Move Post-history instructions or the system prompt after the chat history, on a KoboldCpp connection and on a hosted chat service: both answer normally. Some hosted services refuse or move a system message that comes late.
 - [ ] Switch Example dialogue off: replies stay in character and get shorter prompts.
 
-## Recall earlier messages (0.5)
+## Recall earlier messages (0.6)
 
 In a real long chat, with a real model, switch on **Recall earlier messages** in Settings, Long chats:
 
 - [ ] Mention something from near the start, in other words around the same key word. **See and edit the prompt** lists the message it came from, and the reply knows it.
-- [ ] Play ten ordinary turns and look at what was recalled each time: mostly nothing, or something that fits. Note what does not belong.
+- [ ] Play ten ordinary turns on **Balanced** and look at what was recalled each time: about a third of the turns, mostly something that fits. Note what does not belong, and whether **Quiet** or **Catch nearly every mention** suits the chat better.
 - [ ] Replies treat the excerpts as past and do not repeat them.
 - [ ] On KoboldCpp, the time before the first word stays about the same as with it off. Use a chat longer than the context: the size of the excerpts changes from turn to turn, and with it the oldest message that fits.
 

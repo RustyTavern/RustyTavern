@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use rt_prompt::recall::{self, Ask, Limits, Line, Recalled};
+use rt_prompt::recall::{self, Ask, Level, Limits, Line, Recalled};
 use rt_prompt::{Built, Injection, Input, Role, Segment};
 use rt_store::generations::GenView;
 use serde::{Deserialize, Serialize};
@@ -156,7 +156,9 @@ async fn find(
     let before = known[..newest]
         .iter()
         .rposition(|k| k.role == Role::Character);
+    let level = setting(&g.request, "recall_level").and_then(Value::as_str);
     let limits = Limits {
+        level: level.and_then(Level::from_name).unwrap_or_default(),
         messages: number(g, "recall_messages", DEFAULT_MESSAGES) as usize,
         tokens: share,
     };

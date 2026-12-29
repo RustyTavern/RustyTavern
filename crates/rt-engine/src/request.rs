@@ -33,6 +33,7 @@ const GEN_KEYS: &[&str] = &[
     "memory_hide",
     "history_keep_newest",
     "recall_earlier",
+    "recall_level",
     "recall_messages",
     "recall_share",
     "tracker_in_prompt",

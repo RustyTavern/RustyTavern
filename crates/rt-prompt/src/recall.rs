@@ -19,7 +19,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
 use rt_core::cjk::is_cjk;
 use unicode_normalization::char::decompose_canonical;
@@ -42,14 +42,17 @@ const MAX_MISSES: usize = 16;
 const REPLY_WEIGHT: f64 = 0.5;
 /// A match much weaker than the best one is noise.
 const LEAST_OF_BEST: f64 = 0.35;
-/// How much of its text (see [`Query::says_enough`]) one telling word has to
-/// be.
-const LEAST_TELLING: f64 = 0.25;
-/// The same for one ordinary word, and for any word in a language without
-/// word lists.
-const LEAST_ORDINARY: f64 = 0.6;
+/// How much of the reply before two telling words have to be. It is long and
+/// not the user's.
+const LEAST_REPLY: f64 = 0.25;
+/// Two telling words need this much of what one does.
+const PAIR: f64 = 0.5;
 /// A text of fewer words does not show its language.
 const LANGUAGE_WORDS: usize = 8;
+/// How many of the last messages are looked at for it too.
+const LANGUAGE_LINES: usize = 10;
+/// How much of a text the most common words of its language are.
+const LEAST_COMMON: f64 = 0.2;
 /// How far an excerpt's edge moves to avoid cutting a word.
 const MAX_EDGE: usize = 24;
 
@@ -74,8 +77,60 @@ pub struct Ask<'a> {
     pub before_id: Option<i64>,
 }
 
+/// How easily a message comes back (`recall_level`). Fewer missed names cost
+/// more excerpts that do not matter.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Level {
+    Quiet,
+    #[default]
+    Balanced,
+    Eager,
+}
+
+impl Level {
+    pub fn from_name(name: &str) -> Option<Level> {
+        match name {
+            "quiet" => Some(Level::Quiet),
+            "balanced" => Some(Level::Balanced),
+            "eager" => Some(Level::Eager),
+            _ => None,
+        }
+    }
+
+    /// How much of the user's message (see [`Query::says_enough`]) one
+    /// telling word has to be.
+    fn telling(self) -> f64 {
+        match self {
+            Level::Quiet => 0.25,
+            Level::Balanced => 0.10,
+            Level::Eager => 0.05,
+        }
+    }
+
+    /// In how many messages a telling word can be, of `n` that are not in
+    /// the prompt.
+    fn few(self, n: usize) -> usize {
+        match self {
+            Level::Quiet => (n / 50).max(8),
+            Level::Balanced => (n / 40).max(12),
+            Level::Eager => (n / 20).max(12),
+        }
+    }
+
+    /// The same for one ordinary word, and for any word in a language
+    /// without word lists.
+    fn ordinary(self) -> f64 {
+        match self {
+            Level::Quiet => 0.6,
+            Level::Balanced => 0.4,
+            Level::Eager => 0.3,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
+    pub level: Level,
     pub messages: usize,
     /// For the whole block.
     pub tokens: usize,
@@ -108,7 +163,7 @@ pub fn recall(
     if longest < LEAST_EXCERPT_TOKENS {
         return Vec::new();
     }
-    let mut query = Query::new([ask.newest, ask.before]);
+    let mut query = Query::new([ask.newest, ask.before], lines, limits.level);
     let hits = query.rank(lines, ask.before_id);
     let mut out: Vec<Recalled> = Vec::new();
     for hit in hits
@@ -223,8 +278,7 @@ fn push_folded(out: &mut String, c: char) {
     });
 }
 
-/// Words that say nothing about a scene. In other languages only being
-/// common in the chat itself drops a word.
+/// Words that say nothing about a scene.
 const COMMON: &str = "a able about after again ah all almost already also always am an and \
     another any anyone anything are around as ask asked at away back be because been before being \
     both but by came can come could couldn did didn do does doesn doing don done down each else \
@@ -248,17 +302,89 @@ const COMMON_PAIRS: &str = "です ます ました まし した して てい 
     一个 这个 那个 知道 可以 就是 不是 怎么 自己 现在 因为 所以 但是 还是 時候 时候 습니 니다 어요 아요 해요 \
     에서 으로 그리 리고 그런 하지 지만 나는 너는 있어 있는 하는 했다 했어 것은 것이";
 
-/// Words of daily life that fill any scene: gestures, the body, the home,
-/// food, time. They bring nothing back by themselves. Written for this file,
-/// with the 500 most frequent words of the books below. Things a story can
-/// turn on, such as "key", are in the other list.
-const EVERYDAY: &str = include_str!("words/everyday.txt");
+/// How much the words of a language tell. The lists are counted for this
+/// file in novels in the public domain (Project Gutenberg, 12 to 18 for each
+/// language), names left out. The everyday words of English, and [`COMMON`],
+/// are written for this file too.
+struct Language {
+    /// Dropped.
+    common: &'static str,
+    /// Words of daily life that fill any scene: gestures, the body, the
+    /// home, food, time. They bring nothing back by themselves.
+    everyday: &'static str,
+    /// "ring" or "sword" can be what a chat is about, but only in a message
+    /// that says little else.
+    ordinary: &'static str,
+    /// The last two, once they are needed.
+    tells: OnceLock<HashMap<&'static str, Tells>>,
+}
 
-/// The next most frequent words of 18 English books in the public domain
-/// (Project Gutenberg), counted for this file; names left out. "ring" or
-/// "sword" can be what a chat is about, but only in a message about little
-/// else.
-const ORDINARY: &str = include_str!("words/ordinary.txt");
+macro_rules! language {
+    ($common:expr, $name:literal) => {
+        Language {
+            common: $common,
+            everyday: include_str!(concat!("words/", $name, "/everyday.txt")),
+            ordinary: include_str!(concat!("words/", $name, "/ordinary.txt")),
+            tells: OnceLock::new(),
+        }
+    };
+}
+
+/// English first: a text too short to tell counts as that.
+static LANGUAGES: [Language; 4] = [
+    language!(COMMON, "english"),
+    language!(include_str!("words/german/common.txt"), "german"),
+    language!(include_str!("words/french/common.txt"), "french"),
+    language!(include_str!("words/spanish/common.txt"), "spanish"),
+];
+
+/// Which languages have a word as a common one, a bit for each.
+static COMMON_IN: LazyLock<HashMap<&str, u8>> = LazyLock::new(|| {
+    let mut all = HashMap::new();
+    for (n, language) in LANGUAGES.iter().enumerate() {
+        for word in language.common.split_whitespace() {
+            *all.entry(word).or_default() |= 1 << n;
+        }
+    }
+    all
+});
+
+static COMMON_PAIRS_SET: LazyLock<HashSet<&str>> =
+    LazyLock::new(|| COMMON_PAIRS.split_whitespace().collect());
+
+impl Language {
+    /// Which of [`LANGUAGES`] these texts are in.
+    fn of<'t>(texts: impl Iterator<Item = &'t str>) -> Option<usize> {
+        let mut found = [0usize; LANGUAGES.len()];
+        let mut words = 0usize;
+        let mut room = String::new();
+        for text in texts {
+            each_word(text, &mut room, |_, key, _| {
+                words += 1;
+                let bits = COMMON_IN.get(key).copied().unwrap_or_default();
+                for (n, found) in found.iter_mut().enumerate() {
+                    *found += usize::from(bits >> n & 1 == 1);
+                }
+            });
+        }
+        if words < LANGUAGE_WORDS {
+            return Some(0);
+        }
+        let most = found.iter().copied().max().unwrap_or_default();
+        let enough = most as f64 >= words as f64 * LEAST_COMMON;
+        found.iter().position(|&n| n == most).filter(|_| enough)
+    }
+
+    fn tells(&self) -> &HashMap<&'static str, Tells> {
+        self.tells.get_or_init(|| {
+            let list =
+                |words: &'static str, tells| words.split_whitespace().map(move |w| (w, tells));
+            list(self.ordinary, Tells::Some)
+                .chain(list(self.everyday, Tells::Little))
+                .collect()
+        })
+    }
+}
 
 /// How much a word tells about a scene, apart from how rare it is in the
 /// chat.
@@ -279,16 +405,6 @@ impl Tells {
     }
 }
 
-/// The word lists; `None` is a word to drop.
-static LISTS: LazyLock<HashMap<&str, Option<Tells>>> = LazyLock::new(|| {
-    let list = |words: &'static str, tells| words.split_whitespace().map(move |w| (w, tells));
-    list(ORDINARY, Some(Tells::Some))
-        .chain(list(EVERYDAY, Some(Tells::Little)))
-        .chain(list(COMMON, None))
-        .chain(list(COMMON_PAIRS, None))
-        .collect()
-});
-
 /// One word of the query.
 struct Word {
     /// Where it stands: which of the query's texts, and the place in it.
@@ -306,8 +422,9 @@ struct Query<'a> {
     texts: [&'a str; 2],
     words: Vec<Word>,
     by_key: HashMap<String, usize>,
-    /// The word lists are for its language.
-    listed: bool,
+    level: Level,
+    /// One of [`LANGUAGES`].
+    language: Option<usize>,
     /// The worth of all words of each text.
     whole: [f64; 2],
 }
@@ -320,15 +437,19 @@ struct Hit {
 }
 
 impl<'a> Query<'a> {
-    fn new(texts: [&'a str; 2]) -> Query<'a> {
+    fn new(texts: [&'a str; 2], lines: &[Line], level: Level) -> Query<'a> {
+        let last = &lines[lines.len().saturating_sub(LANGUAGE_LINES)..];
+        let chat = last.iter().map(|l| l.text.as_str());
+        let language = Language::of(texts.into_iter().chain(chat));
+        let tells_of = language.map(|n| (1u8 << n, LANGUAGES[n].tells()));
         let mut q = Query {
             texts,
             words: Vec::new(),
             by_key: HashMap::new(),
-            listed: true,
+            level,
+            language,
             whole: [0.0; 2],
         };
-        let (mut words, mut known) = (0usize, 0usize);
         for (n, text) in texts.into_iter().enumerate() {
             each_word(text, &mut String::new(), |kind, key, at| {
                 let alone = || {
@@ -342,21 +463,17 @@ impl<'a> Query<'a> {
                     Kind::Pair => true,
                     Kind::Single => alone(),
                 };
-                let entry = LISTS.get(key);
-                if kind != Kind::Single {
-                    words += 1;
-                    known += usize::from(entry.is_some());
-                }
-                if !use_it || entry == Some(&None) || q.by_key.contains_key(key) {
+                let common = COMMON_PAIRS_SET.contains(key)
+                    || COMMON_IN
+                        .get(key)
+                        .is_some_and(|bits| tells_of.is_none_or(|(bit, _)| bits & bit != 0));
+                if !use_it || common || q.by_key.contains_key(key) {
                     return;
                 }
                 // Hiragana alone is mostly grammar.
                 let hiragana = key.chars().all(|c| matches!(c, '\u{3041}'..='\u{309F}'));
-                let tells = entry.copied().flatten().unwrap_or(if hiragana {
-                    Tells::Some
-                } else {
-                    Tells::Much
-                });
+                let listed = tells_of.and_then(|(_, tells)| tells.get(key).copied());
+                let tells = listed.unwrap_or(if hiragana { Tells::Some } else { Tells::Much });
                 q.by_key.insert(key.to_string(), q.words.len());
                 q.words.push(Word {
                     text: n,
@@ -368,7 +485,6 @@ impl<'a> Query<'a> {
                 });
             });
         }
-        q.listed = words < LANGUAGE_WORDS || known * 2 >= words;
         q
     }
 
@@ -382,6 +498,9 @@ impl<'a> Query<'a> {
         // A word in more messages than this says nothing in this chat.
         let most = (n / 8).max(5);
         let mut in_lines = vec![0usize; self.words.len()];
+        // The same without the messages in the prompt.
+        let mut outside = vec![0usize; self.words.len()];
+        let n_out = lines.iter().filter(|l| !l.in_prompt).count();
         // How often each word is in each message, in the order of `lines`.
         let mut found: Vec<(usize, usize, u32)> = Vec::new();
         // Where each word was last put there.
@@ -411,6 +530,7 @@ impl<'a> Query<'a> {
             let mut too_common = false;
             for (_, w, _) in &found[from..] {
                 in_lines[*w] += 1;
+                outside[*w] += usize::from(!line.in_prompt);
                 too_common |= in_lines[*w] > most;
             }
             // Not looked for in the rest of a long chat.
@@ -422,7 +542,9 @@ impl<'a> Query<'a> {
             }
         }
         let idf = |w: usize| {
-            let df = in_lines[w] as f64;
+            // A word that is nowhere is worth no more than one that is there
+            // once, or a short chat would find nothing.
+            let df = in_lines[w].max(1) as f64;
             ((n as f64 - df + 0.5) / (df + 0.5) + 1.0).ln()
         };
         for (w, word) in self.words.iter_mut().enumerate() {
@@ -431,11 +553,14 @@ impl<'a> Query<'a> {
                 continue;
             }
             word.value = word.tells.weight() * idf(w);
-            let few = match word.tells {
-                Tells::Much if self.listed => n / 50,
-                _ => n / 100,
+            // The newest messages count too, so an ordinary word the scene is
+            // about now is not rare. A name stays one: a scene about someone
+            // is when what was said of them earlier matters.
+            word.rare = match word.tells {
+                Tells::Much => outside[w] <= self.level.few(n_out),
+                Tells::Some => df <= (n / 100).max(5),
+                Tells::Little => false,
             };
-            word.rare = word.tells != Tells::Little && df <= few.max(5);
             // A pair that is nowhere in the chat mostly spans two words.
             let pair =
                 word.at.len() > 1 && self.texts[word.text][word.at.clone()].chars().all(is_cjk);
@@ -497,12 +622,13 @@ impl<'a> Query<'a> {
                 }
             }
             let part = part / self.whole[text].max(f64::MIN_POSITIVE);
+            let (least_telling, least_ordinary) = (self.level.telling(), self.level.ordinary());
             if text == 1 {
-                telling > 1 && part >= LEAST_TELLING
-            } else if self.listed && telling > 0 {
-                telling > 1 || part >= LEAST_TELLING
+                telling > 1 && part >= LEAST_REPLY
+            } else if self.language.is_some() && telling > 0 {
+                telling > 1 && part >= least_telling * PAIR || part >= least_telling
             } else {
-                rare && (part >= LEAST_ORDINARY || telling > 2 && part >= LEAST_TELLING)
+                rare && (part >= least_ordinary || telling > 2 && part >= least_telling)
             }
         })
     }
@@ -634,6 +760,7 @@ mod tests {
     }
 
     const ROOM: Limits = Limits {
+        level: Level::Balanced,
         messages: 4,
         tokens: 2000,
     };
@@ -769,14 +896,113 @@ mod tests {
         assert_eq!(numbers("The locket?", "", &l), [0usize; 0]);
     }
 
+    /// Ordinary narration, 19 words and up a line.
+    const NARRATION: [&str; 6] = [
+        "I lean back against the wall and let out a long breath, watching the rain run down the glass.",
+        "My coat is still wet from the walk, and I hang it over the back of the chair to dry.",
+        "\"You look tired,\" I say, and I push the second cup across the table to you.",
+        "For a while I just listen to the sounds of the street outside, the wheels and the voices.",
+        "I rub my shoulder where the strap of the bag has left a sore mark, and I try to smile.",
+        "Then I pull my chair a little closer and lower my voice so nobody at the bar can hear us.",
+    ];
+
+    fn at(level: Level, newest: &str, lines: &[Line]) -> Vec<usize> {
+        let r = found(newest, "", lines, Limits { level, ..ROOM });
+        r.iter().map(|r| r.number).collect()
+    }
+
+    #[test]
+    fn the_level_sets_how_long_a_message_a_name_is_found_in() {
+        let mut l = prose();
+        l[4].text = "Aldric swore he would return to the mill before winter.".into();
+        l[8].text = "She hid the silver locket under the old bridge.".into();
+        for (ask, number) in [
+            ("What became of Aldric?", 5),
+            ("Do you still have the locket?", 9),
+        ] {
+            // How many lines of narration come first, and which levels find it.
+            for (lines, finds) in [(0, 0b111), (3, 0b110), (6, 0b100)] {
+                let newest = format!("{} {ask}", NARRATION[..lines].join(" "));
+                for (n, level) in [Level::Quiet, Level::Balanced, Level::Eager]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let got = at(level, &newest, &l);
+                    let want = finds >> n & 1 == 1;
+                    assert_eq!(got.contains(&number), want, "{level:?}, {newest}: {got:?}");
+                }
+            }
+        }
+        assert_eq!(Level::from_name("eager"), Some(Level::Eager));
+        assert_eq!(Level::from_name("loud"), None);
+    }
+
+    #[test]
+    fn a_name_keeps_working_while_the_scene_is_about_it() {
+        let mut l = prose();
+        for i in 0..8 {
+            l[3 + 5 * i].text.push_str(" Aldric laughed.");
+        }
+        for level in [Level::Quiet, Level::Balanced, Level::Eager] {
+            assert!(!at(level, "What became of Aldric?", &l).is_empty());
+        }
+        for line in &mut l[220..] {
+            line.text = "We spoke of Aldric again.".into();
+            line.in_prompt = true;
+        }
+        for level in [Level::Quiet, Level::Balanced, Level::Eager] {
+            let got = at(level, "What became of Aldric?", &l);
+            assert!(!got.is_empty() && got.iter().all(|n| *n <= 220), "{got:?}");
+        }
+    }
+
+    #[test]
+    fn german_french_and_spanish_have_their_own_lists() {
+        for (filler, fact, asks) in [
+            (
+                "Er ging langsam durch den Raum und sah aus dem Fenster auf die Straße.",
+                "Sie versteckte das silberne Medaillon unter der alten Brücke.",
+                [
+                    "Hast du das Medaillon noch?",
+                    "Ich setze mich an den Tisch und sehe dich lange an. Was ist aus dem Medaillon geworden?",
+                ],
+            ),
+            (
+                "Il marcha lentement dans la chambre et regarda la rue par la fenêtre.",
+                "Elle cacha le médaillon d'argent sous le vieux pont.",
+                [
+                    "Tu as toujours le médaillon ?",
+                    "Je m'assieds à la table et je te regarde longtemps. Où est donc le médaillon ?",
+                ],
+            ),
+            (
+                "Él caminó despacio por la habitación y miró la calle desde la ventana.",
+                "Ella escondió el relicario de plata bajo el puente viejo.",
+                [
+                    "¿Todavía tienes el relicario?",
+                    "Me siento a la mesa y te miro durante mucho tiempo. ¿Dónde está el relicario?",
+                ],
+            ),
+        ] {
+            let mut l = chat(&[fact]);
+            l[1..].iter_mut().for_each(|l| l.text = filler.into());
+            l[1].text = NARRATION[0].into();
+            for ask in asks {
+                assert_eq!(at(Level::Balanced, ask, &l), [1], "{ask}");
+            }
+            // The words around it bring nothing back.
+            let rest = asks[1].split_once(". ").unwrap().0;
+            assert_eq!(at(Level::Balanced, rest, &l), [0usize; 0], "{rest}");
+        }
+    }
+
     #[test]
     fn languages_without_a_word_list_need_a_closer_match() {
-        let l = chat(&[
-            "Sie hat das Medaillon unter der Brücke versteckt.",
-            "Es regnet.",
-        ]);
-        assert_eq!(numbers("Wo ist das Medaillon?", "", &l), [1]);
-        let turn = "Ich gehe langsam zum Fenster, sehe hinaus auf die Brücke und warte lange.";
+        let filler = "Hän käveli hitaasti huoneen läpi ja katsoi ikkunasta kadulle.";
+        let mut l = chat(&["Hän piilotti hopeisen medaljongin vanhan sillan alle."]);
+        l[1..].iter_mut().for_each(|l| l.text = filler.into());
+        assert_eq!(numbers("Missä medaljongin?", "", &l), [1]);
+        let turn = "Istun pöydän ääreen, juon kahvini loppuun ja mietin vanhan talon tarinoita.";
         assert_eq!(numbers(turn, "", &l), [0usize; 0]);
     }
 

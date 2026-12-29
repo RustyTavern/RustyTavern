@@ -343,3 +343,22 @@ async fn zero_means_the_default() {
     set(&g, "op-rz-set002", "recall_share", json!(0)).await;
     assert_eq!(numbers(&next(&g).await), [2]);
 }
+
+/// Balanced unless picked, for all chats or for one.
+#[tokio::test]
+async fn the_level_says_how_long_a_message_may_be() {
+    let (g, _) = covered().await;
+    let words = "I lean back against the wall and let out a long breath, watching the rain run \
+                 down the glass. My coat is still wet from the walk, and I hang it over the back \
+                 of the chair to dry by the fire.";
+    say(&g, "op-rv-say001", &format!("{words} {ASK}")).await;
+    assert_eq!(numbers(&next(&g).await), [2]);
+    set(&g, "op-rv-set001", "recall_level", json!("quiet")).await;
+    assert!(numbers(&next(&g).await).is_empty());
+    let change = json!({"scope": format!("chat:{}", g.chat), "key": "recall_level",
+                        "value": "eager", "base_rev": 0});
+    let own = json!({"op_id": "op-rv-own001", "changes": [change]});
+    ok(&g, "/api/settings", own).await;
+    say(&g, "op-rv-say002", &format!("{words} {words} {ASK}")).await;
+    assert!(numbers(&next(&g).await).contains(&2));
+}

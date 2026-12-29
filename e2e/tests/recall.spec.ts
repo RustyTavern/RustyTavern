@@ -8,6 +8,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 import { cleanScratch } from '../lib/server.ts';
+import { choose } from '../lib/select.ts';
 import { openFold, openSettings } from '../lib/settings.ts';
 
 let env: Env;
@@ -28,7 +29,7 @@ test.afterAll(async () => {
 
 // The desktop and phone runs share the server.
 test.beforeEach(async () => {
-  for (const key of ['recall_earlier', 'recall_messages', 'recall_share']) await env.api.setUserSetting(key, null);
+  for (const key of ['recall_earlier', 'recall_level', 'recall_messages', 'recall_share']) await env.api.setUserSetting(key, null);
 });
 
 const SECRET = 'She hid the silver locket under the old bridge.';
@@ -100,4 +101,18 @@ test('one chat can have it on while it is off for the others', { tag: '@phone' }
   await expect.poll(async () => (await entries(`chat:${mine}`)).recall_earlier?.value).toBe(true);
   expect(await ask(page, mine, 'The locket!')).toContain(SECRET);
   expect(await ask(page, other, 'The locket!')).not.toContain(SECRET);
+});
+
+test('the level decides whether a name in a long message is found', { tag: '@phone' }, async ({ page }) => {
+  const words = 'I lean back against the wall and let out a long breath, watching the rain run down the glass. My coat is still wet from the walk, and I hang it over the back of the chair to dry by the fire. ';
+  await env.api.setUserSetting('recall_earlier', true);
+  expect(await ask(page, await longChat(), `${words}Do you still have the locket?`)).toContain(SECRET);
+
+  await openSettings(page, 'Long chats');
+  const level = page.getByRole('combobox', { name: 'How eagerly to recall' });
+  await expect(level).toHaveText('Balanced');
+  await choose(level, 'Quiet');
+  await expect.poll(async () => (await entries('user')).recall_level?.value).toBe('quiet');
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-${test.info().project.name}.png` });
+  expect(await ask(page, await longChat(), `${words}Do you still have the locket?`)).not.toContain(SECRET);
 });
