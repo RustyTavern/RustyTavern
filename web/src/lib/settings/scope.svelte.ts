@@ -83,15 +83,16 @@ export class ScopeSettings {
           op_id: newOpId(),
           changes: keys.map((key) => ({ scope, key, value: values[key], base_rev: base[key] ?? this.entries[key]?.rev ?? 0 })),
         });
-        keys.forEach((key, i) => asked.saved(scope, this.entries, key, values[key], r.revs[i] ?? 0));
+        // The view may have gone to another scope meanwhile (#959).
+        if (this.scope === scope) keys.forEach((key, i) => asked.saved(scope, this.entries, key, values[key], r.revs[i] ?? 0));
         return r;
       });
-      if (this.scope === 'user') await app.loadSettings();
+      if (scope === 'user') await app.loadSettings();
       return r.revs;
     } catch (e) {
       if (e instanceof ApiError && e.code === 'conflict') {
         app.toast(t('shell.settingConflict.elsewhere'), 'info');
-        await this.load();
+        if (this.scope === scope) await this.load();
         return 'conflict';
       }
       app.toast(saveErrText(e), 'error');

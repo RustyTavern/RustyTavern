@@ -148,3 +148,50 @@ describe('a save that did not get through', () => {
     expect(toast).toHaveBeenCalledWith(expect.stringMatching(says), 'error');
   });
 });
+
+describe('a save whose answer comes after the view went to another scope', () => {
+  const OTHER = { [KEY]: { value: 7, rev: 3 } as Entry };
+  let refuse: (e: Error) => void;
+  beforeEach(() => {
+    vi.spyOn(http, 'get').mockImplementation((async () => ({ scope: 'preset:4', entries: { ...OTHER } })) as never);
+  });
+
+  it('leaves a value out of the other scope', async () => {
+    const save = settings.set('sampler.top_p', 0.9);
+    await settings.load('preset:4');
+    answer(1);
+    expect(await save).toBe(true);
+    expect(settings.entries).toEqual(OTHER);
+  });
+
+  it('does not clear the same key of the other scope', async () => {
+    holds(0.1, 4);
+    const save = settings.set(KEY, null);
+    await settings.load('preset:4');
+    answer(0);
+    await save;
+    expect(settings.entries).toEqual(OTHER);
+  });
+
+  it('says that it was refused, and does not load the other scope again', async () => {
+    vi.mocked(http.post).mockImplementation((() => new Promise((_, no) => (refuse = no))) as never);
+    const toast = vi.spyOn(app, 'toast').mockImplementation(() => 0);
+    const save = settings.save({ [KEY]: 0.2 });
+    await settings.load('preset:4');
+    refuse(new ApiError(409, { error: 'conflict', message: 'stale' }));
+    expect(await save).toBe('conflict');
+    expect(toast).toHaveBeenCalledWith(expect.stringMatching(/changed somewhere else/), 'info');
+    expect(http.get).toHaveBeenCalledTimes(1);
+    expect(settings.entries).toEqual(OTHER);
+  });
+
+  it('brings the app-wide settings up to date when it saved those', async () => {
+    const load = vi.spyOn(app, 'loadSettings').mockResolvedValue(undefined);
+    settings.scope = 'user';
+    const save = settings.set(KEY, 0.2);
+    await settings.load('preset:4');
+    answer(1);
+    await save;
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+});
