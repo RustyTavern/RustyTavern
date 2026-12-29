@@ -319,6 +319,7 @@ fn generation_view_parses() {
             changed: Some(true),
             held: false,
         }),
+        cut: false,
         detail: serde_json::Value::Null,
         user_id: 1,
     };
@@ -346,12 +347,14 @@ fn generation_view_parses() {
             done: 5,
             total: 9,
         }),
+        cut: true,
         ..g
     };
     let c: api::Generation = round_trip(&s);
     assert_eq!(c.kind, api::GenerateKind::Summary);
     assert_eq!(c.draft, Some(api::DraftStatus::Open));
     assert_eq!((c.summary_to, c.summary_left), (Some(7), Some(2)));
+    assert!(c.cut);
     let p = c.catch_up.unwrap();
     assert_eq!((p.chunk, p.done, p.total), (2, 5, 9));
 }

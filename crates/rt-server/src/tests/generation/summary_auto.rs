@@ -718,3 +718,38 @@ async fn a_preset_with_its_own_order_does_not_pause_updates() {
     assert_eq!(state(&g).await, (false, false));
     assert_eq!(auto(&g).await, 1);
 }
+
+/// #993: a summary the token limit cut off lacks its newest events, so it
+/// never stands in for its messages before a person has read it.
+#[tokio::test]
+async fn auto_save_leaves_a_cut_off_summary_for_review() {
+    let g = setup(&["They met.", " Then", " they left."], 1).await;
+    set_chat_setting(&g, "op-sa-c-set1", "summary_auto_every", json!(2)).await;
+    set_chat_setting(&g, "op-sa-c-set2", "summary_auto_save", json!(true)).await;
+    set_chat_setting(&g, "op-sa-c-set3", "summary_max_tokens", json!(2)).await;
+    let message = g.say("op-sa-c-1", "one").await;
+    let engine = crate::engine::of(&g.h.state);
+    assert_eq!(rt_engine::summary::auto_once(&engine).await, 1);
+    let id = summary_jobs(&g).await.last().unwrap().id;
+    let done = g.finished(id).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["output"], "They met. Then");
+    assert_eq!(
+        (&done["draft"], &done["cut"]),
+        (&json!("open"), &json!(true)),
+        "{done}"
+    );
+    assert!(summary(&g).await.is_null(), "nothing was saved");
+    // The mark is on what a page loads, too.
+    assert_eq!(draft(&g).await["cut"], true);
+
+    // It is still the user's to complete and save.
+    let (s, saved) = post(
+        &g,
+        "/draft/accept",
+        json!({"op_id": "op-sa-c-acc", "generation_id": id, "base_rev": 0, "content": "They met, then left."}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{saved}");
+    assert_eq!(saved["last_message_id"], message["id"]);
+}
