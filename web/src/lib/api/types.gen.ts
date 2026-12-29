@@ -1965,7 +1965,12 @@ switched_off: boolean,
 /**
  * Automatic updates go on while it is switched off.
  */
-auto_when_off: boolean, };
+auto_when_off: boolean, 
+/**
+ * The summary tells of the branch the chat is on, so saving it as it is
+ * clears its out of date mark.
+ */
+save_confirms: boolean, };
 
 export type SummaryVersion = { rev: number, content: string, last_message_id: number, content_hash: string, source: SummarySource, connection_id: number | null, prompt: string | null, 
 /**

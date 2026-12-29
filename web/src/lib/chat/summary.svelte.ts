@@ -89,6 +89,8 @@ export class SummaryState {
   switchedOff = $state(false);
   /** Automatic updates go on while it is. */
   autoWhenOff = $state(false);
+  /** Saving the text as it is clears its mark: it tells of the branch on screen. Only the server knows of deleted messages. */
+  saveConfirms = $state(false);
   /** The job whose notice in the chat was dismissed. Here, so the notice stays gone when it is drawn again. */
   dismissed = $state(0);
   /** The failed job the panel already showed. Kept on this device, so a reload does not mark it again. */
@@ -185,12 +187,20 @@ export class SummaryState {
         this.switchedOff = s.switched_off;
         this.autoWhenOff = s.auto_when_off;
       }
+      // Only the newest: an older answer may be from before the branch changed.
+      if (mine === this.loads) this.saveConfirms = s.save_confirms;
       this.look();
       this.loaded = true;
       if (this.open) await this.loadVersions();
     } catch {
       // The chat works without it; the panel shows its own error on use.
     }
+  }
+
+  /** Asks again whether saving confirms the text, after the chat or the summary changed. */
+  recheck(): void {
+    this.saveConfirms = false;
+    void this.load();
   }
 
   async loadVersions(): Promise<void> {
