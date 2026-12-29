@@ -157,6 +157,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
 
     let req = &g.request;
     let mut limits = Limits::of(req, &conn_view.caps);
+    let reply_tokens = limits.max_tokens as usize;
     if let Some(r) = g.revise() {
         limits.fit_revision(rt_prompt::estimate_tokens(&r.text) as u64);
     }
@@ -248,7 +249,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     let (mut built, rounds) = toolset.fit_first(&mut input);
     // Other jobs ask for something else than an answer to that message.
     if g.kind.is_reply() && edited.is_none() {
-        room::check(&input, &built, from_preset)?;
+        room::check(&input, &built, reply_tokens, from_preset)?;
     }
     let mut recalled = Vec::new();
     if edited.is_none() {

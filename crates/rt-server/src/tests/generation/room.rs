@@ -84,7 +84,11 @@ async fn a_newest_message_without_room_is_an_error_without_a_preset() {
     with_card(&mut g, 4000).await;
     g.say("op-room-say01", &long("NEWEST", 4000)).await;
     // The first failure leaves an empty reply, which is not the message.
-    for (op, kind) in [("op-room-gen01", "new"), ("op-room-gen02", "impersonate")] {
+    for (op, kind) in [
+        ("op-room-gen01", "new"),
+        ("op-room-gen02", "impersonate"),
+        ("op-room-gen03", "continue"),
+    ] {
         let text = refused(&g, op, kind).await;
         assert!(text.contains("Raise the context size"), "{text}");
         assert!(text.contains("room for 1748 tokens"), "{text}");
@@ -101,8 +105,8 @@ async fn a_state_that_cannot_make_enough_room_is_an_error() {
     assert!(text.contains("Raise the context size"), "{text}");
 }
 
-/// The message these work on is in the prompt either way, so a long one
-/// that pushes out the one before it is no reason to refuse.
+/// The text these work on is in the prompt either way, so a long one that
+/// pushes out the message before it is no reason to refuse.
 #[tokio::test]
 async fn a_long_reply_can_still_be_continued_and_revised() {
     let reply = long("REPLY", 4000);
@@ -155,4 +159,71 @@ async fn results_are_shortened_until_a_prompt_without_messages_fits() {
         assert!(prompt.contains(part), "{part}: {prompt}");
     }
     assert!(!prompt.contains("UNSEEN"));
+}
+
+/// Here the card takes the room, not the text they work on.
+#[tokio::test]
+async fn a_short_reply_is_not_continued_or_revised_without_the_message_it_answers() {
+    let (mut g, _) = kobold(&[&["Sure,"], &["Never."]], Does::Answer).await;
+    with_card(&mut g, 4000).await;
+    g.say("op-room-say01", &long("NEWEST", 4000)).await;
+    let first = g.reply("op-room-gen01").await;
+    assert_eq!(first["status"], "done", "{first}");
+    g.user_setting("context_length", json!(CONTEXT)).await;
+    let failed = async |op: &str, body: Value| {
+        let (s, j) = g.generate(op, body).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        let done = g.ended(&j["id"]).await;
+        assert_eq!(done["status"], "error", "{done}");
+        assert!(done.to_string().contains("Raise the context size"));
+    };
+    failed("op-room-gen02", json!({"kind": "continue"})).await;
+    assert_eq!(g.texts().await.last().unwrap(), "Sure,", "the reply stays");
+    let m = first["message_id"].as_i64().unwrap();
+    let rev = g.message(m).await["rev"].clone();
+    let revise = json!({"kind": "swipe", "message_id": m, "revise": true,
+        "instruction": "Longer.", "base_rev": rev});
+    failed("op-room-gen03", revise).await;
+    assert_eq!(g.fake.requests().len(), 1);
+}
+
+/// Failed replies leave empty messages, and recall must not take them for
+/// the ones it has to leave room for.
+#[tokio::test]
+async fn recalled_messages_never_push_out_the_newest_one_behind_failed_replies() {
+    let mut recalled = 0;
+    // From room for both, through room for one of them, to none.
+    for card in (4900..5560).step_by(60) {
+        let (mut g, _) = kobold(&[&["Never."]], Does::Answer).await;
+        with_card(&mut g, card).await;
+        g.say(
+            "op-room-say00",
+            "She hid the silver locket under the old bridge.",
+        )
+        .await;
+        for (i, t) in ["It rained.", "We ate bread.", "They slept."]
+            .iter()
+            .enumerate()
+        {
+            let text = format!("{t} {}", "word ".repeat(40));
+            g.say(&format!("op-room-sayf{i}"), &text).await;
+        }
+        let ask = "Do you still have the locket? ".repeat(12);
+        g.say("op-room-say01", &ask).await;
+        g.user_setting("recall_earlier", json!(true)).await;
+        g.user_setting("context_length", json!(600)).await;
+        for op in ["op-room-gen01", "op-room-gen02"] {
+            refused(&g, op, "new").await;
+        }
+        g.user_setting("context_length", json!(CONTEXT)).await;
+        let path = format!("/api/chats/{}/prompt", g.chat);
+        let (s, _, p) = send(&g.h.app, post_local(&path, json!({"kind": "new"}))).await;
+        if s != StatusCode::OK {
+            continue;
+        }
+        let prompt = p["prompt"].as_str().unwrap();
+        assert!(prompt.contains("Do you still"), "card of {card}: {prompt}");
+        recalled += usize::from(prompt.contains("silver"));
+    }
+    assert!(recalled > 0, "some prompts have a recalled message");
 }
