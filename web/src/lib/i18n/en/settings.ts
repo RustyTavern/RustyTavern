@@ -110,7 +110,7 @@ export const settings = {
       on: 'Recall earlier messages',
       onHint: 'When your message mentions a name or a thing from earlier in the chat, the reply also gets excerpts of the messages with that word. The prompt view lists them.',
       level: 'How eagerly to recall',
-      levelHint: 'Quiet finds a name only in a short message. Balanced finds it in up to about 60 words, and about 1 reply in 3 gets an excerpt. Catch nearly every mention finds it in longer messages too, and more than half of the replies get one.',
+      levelHint: 'Quiet finds a name only in a short message. Balanced finds it in up to about 60 words, and 1 reply in 3 to 1 in 2 gets an excerpt. Catch nearly every mention finds it in longer messages too, and more than half of the replies get one.',
       levels: { quiet: 'Quiet', balanced: 'Balanced', eager: 'Catch nearly every mention' },
       messages: 'Recall at most',
       messagesHint: 'The best matches go in.',
