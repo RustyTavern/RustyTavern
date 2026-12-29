@@ -1014,7 +1014,7 @@ mod tests {
             &format!("{pad} the locket {{{{// SECRET {hidden}}}}} after"),
             "{{// the lighthouse}} hello",
         ]);
-        let expand = |l: &Line| crate::expand(&crate::Input::default(), &l.text, 0);
+        let expand = |l: &Line| crate::expand(&crate::Input::default(), &l.text, l.id as u64);
         let of = |newest| {
             let ask = Ask {
                 newest,
