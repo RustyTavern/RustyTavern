@@ -94,3 +94,24 @@ test('Stop keeps the finished parts for review', async ({ page }) => {
   const s = (await env.api.get<any>(`/api/chats/${id}/summary`)).summary;
   expect(s.last_message_id).toBeLessThan(last);
 });
+
+// #1004
+test('After the finished part is accepted, a reload no longer says that it waits', async ({ page }) => {
+  await longChat('failing');
+  await open(page, 'failing');
+
+  // The second part comes back empty, which stops the run.
+  model.setReplies(['The road began.', ' ']);
+  await panel(page).getByRole('button', { name: 'Summarize' }).click();
+  await expect(panel(page).getByRole('textbox', { name: 'Draft summary' })).toHaveValue('The road began.', { timeout: 30_000 });
+  await expect(panel(page).getByText('The finished part waits for review')).toBeVisible();
+  await panel(page).getByRole('button', { name: 'Accept' }).click();
+  await expect(panel(page).getByTestId('summary-reach')).toBeVisible();
+
+  const answered = page.waitForResponse((r) => r.url().endsWith('/summary/draft'));
+  await open(page, 'failing');
+  await answered;
+  await expect(panel(page).getByRole('textbox', { name: 'Summary text' })).toHaveValue('The road began.');
+  await expect(panel(page).getByText('The finished part waits for review')).toHaveCount(0);
+  await expect(page.getByTestId('summary-dot')).toHaveCount(0);
+});
