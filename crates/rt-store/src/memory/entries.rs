@@ -766,13 +766,16 @@ pub(super) fn save(
     )?;
     if changed.text {
         keep_version(conn, m.id)?;
-    } else if changed.checked {
-        // The newest version is the text that was found right.
+    }
+    if changed.checked {
+        // Every version with the text that was found right is right too, if it
+        // covers the same messages.
         conn.execute(
-            "UPDATE memory_entry_versions SET (text_rev, stale) =
-                 (SELECT text_rev, stale FROM memory_entries WHERE id = ?1)
-             WHERE entry_id = ?1
-               AND rev = (SELECT max(rev) FROM memory_entry_versions WHERE entry_id = ?1)",
+            "UPDATE memory_entry_versions AS v SET text_rev = e.text_rev, stale = e.stale
+             FROM memory_entries e
+             WHERE e.id = ?1 AND v.entry_id = e.id AND v.content = e.content
+               AND v.first_message_id IS e.first_message_id
+               AND v.last_message_id IS e.last_message_id AND v.ranges IS e.ranges",
             params![m.id],
         )?;
     }
