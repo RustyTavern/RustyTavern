@@ -129,6 +129,7 @@ fn up_to(conn: &Connection, id: i64, first: i64) -> Result<Vec<i64>> {
 /// operations that change what a message says or whether it is there.
 pub fn mark_stale(conn: &Connection, user_id: i64, chat_id: i64, ids: &[i64]) -> Result<()> {
     summary::mark_stale(conn, user_id, chat_id, ids, None)?;
+    summary::mark_versions(conn, chat_id, ids, None)?;
     entries::mark_stale(conn, user_id, chat_id, ids, None)?;
     item::mark_stale(conn, user_id, chat_id, ids)
 }
@@ -148,7 +149,7 @@ pub(crate) fn mark_shown(conn: &Connection, user_id: i64, chat_id: i64, id: i64)
         return Ok(());
     };
     summary::mark_stale(conn, user_id, chat_id, &[id], hidden_rev)?;
-    summary::mark_versions(conn, chat_id, id, hidden_rev)?;
+    summary::mark_versions(conn, chat_id, &[id], hidden_rev)?;
     entries::mark_stale(conn, user_id, chat_id, &[id], hidden_rev)
 }
 
