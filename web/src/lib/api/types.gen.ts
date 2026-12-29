@@ -954,7 +954,8 @@ export type CancelGeneration = { op_id: string, };
 
 export type FixGrammar = { op_id: string, 
 /**
- * The replies, each with the revision that was on screen.
+ * The replies or messages of the user, each with the revision that was
+ * on screen.
  */
 items: Array<DeleteItem>, 
 /**

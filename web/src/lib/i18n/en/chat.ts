@@ -6,6 +6,7 @@
 export const chat = {
   message: {
     actions: 'Message actions',
+    number: 'Message {number} of this chat',
     edit: 'Edit',
     editLabel: 'Edit message',
     copyText: 'Copy text',
@@ -215,15 +216,22 @@ export const chat = {
     hint: 'Repairs the grammar and punctuation of the selected replies. The rest of each reply stays as it is.',
     running: 'fixing grammar',
     fixed: {
-      one: 'Grammar fixed in {count} reply. The old text is under "edited".',
-      other: 'Grammar fixed in {count} replies. The old text is under "edited".',
+      one: 'Grammar fixed in {count} message. The old text is under "edited".',
+      other: 'Grammar fixed in {count} messages. The old text is under "edited".',
     },
-    same: { one: '{count} reply had nothing to fix.', other: '{count} replies had nothing to fix.' },
-    failed: { one: '{count} reply could not be fixed: {error}', other: '{count} replies could not be fixed. The last one: {error}' },
-    changed: 'A reply was changed on another device or tab. It now shows the latest version. Check it, then fix it again.',
+    same: { one: '{count} message had nothing to fix.', other: '{count} messages had nothing to fix.' },
+    failed: { one: '{count} message could not be fixed: {error}', other: '{count} messages could not be fixed. The last one: {error}' },
+    changed: 'A message was changed on another device or tab. It now shows the latest version. Check it, then fix it again.',
+    skipped: {
+      one: '{count} message was skipped: it is hidden, empty, unfinished, or narrator or system text.',
+      other: '{count} messages were skipped: they are hidden, empty, unfinished, or narrator or system text.',
+    },
+    nothing: 'There is nothing to fix there. Hidden, empty and unfinished messages are skipped, and your own are left alone unless you add "user".',
+    left: { one: 'Fixing grammar: {count} message left', other: 'Fixing grammar: {count} messages left' },
+    stop: 'Stop fixing',
     held: {
-      one: '{count} fix changed too much to be saved without asking. Open "review fix" on the reply to accept or reject it.',
-      other: '{count} fixes changed too much to be saved without asking. Open "review fix" on each reply to accept or reject it.',
+      one: '{count} fix changed too much to be saved without asking. Open "review fix" on the message to accept or reject it.',
+      other: '{count} fixes changed too much to be saved without asking. Open "review fix" on each message to accept or reject it.',
     },
     review: {
       open: 'review fix',
@@ -233,10 +241,10 @@ export const chat = {
       accept: 'Accept fix',
       reject: 'Reject fix',
       accepted: 'Fix accepted. The old text is under "edited".',
-      rejected: 'Fix rejected. The reply stays as it was.',
+      rejected: 'Fix rejected. The message stays as it was.',
       elsewhere: 'This fix was already accepted on another device or tab. The old text is under "edited".',
       gone: 'This fix is no longer there, so nothing was saved. Fix the grammar again to get a new one.',
-      changed: 'This reply was changed on another device or tab. It now shows the latest version, and nothing was saved.',
+      changed: 'This message was changed on another device or tab. It now shows the latest version, and nothing was saved.',
     },
   },
   attach: {

@@ -45,6 +45,7 @@ function fakeHost(fail?: string): { host: CommandHost; log: string[] } {
     sendAs: (who, text) => step(`${who}: ${text}`),
     send: (text) => step(`send: ${text}`),
     setHidden: (range, hidden) => step(`${hidden ? 'hide' : 'unhide'} ${JSON.stringify(range)}`),
+    fixGrammar: (range, mine) => step(`fix ${JSON.stringify(range)}${mine ? ' and mine' : ''}`),
     help: () => void log.push('help'),
   };
   return { host, log };
@@ -243,6 +244,22 @@ describe('/hide and /unhide', () => {
     const { host, log } = fakeHost();
     expect(await execute('/hide 2-4 | /unhide | /hide all', host)).toBeNull();
     expect(log).toEqual(['hide {"from":2,"to":4}', 'unhide "last"', 'hide "all"']);
+  });
+});
+
+describe('/fix-grammar', () => {
+  it('takes messages by number, and those of the user when told', async () => {
+    const { host, log } = fakeHost();
+    expect(await execute('/fix-grammar 10-40 | /fix-grammar 7 user | /fix-grammar ALL User', host)).toBeNull();
+    expect(log).toEqual(['fix {"from":10,"to":40}', 'fix {"from":7,"to":7} and mine', 'fix "all" and mine']);
+  });
+
+  it('refuses anything else and runs nothing', async () => {
+    const { host, log } = fakeHost();
+    for (const bad of ['', ' 5-2', ' 0', ' x', ' user', ' 1-3 users', ' 3 4']) {
+      expect(await execute(`/fix-grammar${bad}`, host), bad).toContain('/fix-grammar number | from-to | all [user]');
+    }
+    expect(log).toEqual([]);
   });
 });
 

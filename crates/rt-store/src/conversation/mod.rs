@@ -36,7 +36,7 @@ pub use messages::{
 pub(crate) use messages::{changed, ensure_idle};
 pub(crate) use read::view_one;
 pub use read::{
-    ChatView, MemberView, MessageView, PartView, TreeNode, chat, members, message, tree,
+    ChatView, MemberView, MessageView, PartView, TreeNode, chat, members, message, number, tree,
 };
 pub use removed_swipes::{RemovedSwipe, restore_swipes};
 pub use swipes::{

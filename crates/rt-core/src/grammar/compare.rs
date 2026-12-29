@@ -2,19 +2,23 @@
 
 //! Whether a repaired text is still the same reply. The words are compared in
 //! order, line by line: a word with a letter or two changed is still that
-//! word, and other changes must be few and never many in one place.
+//! word, and other changes must be few and never many in one place. How few
+//! is the user's limit, in changed words out of 100; what a repair may never
+//! do to a meaning does not depend on it, except at [`MAX_LIMIT`].
 
 use std::collections::HashSet;
 
-/// One changed word for every this many words of a line is still a repair.
-const WORDS_PER_CHANGE: usize = 4;
-/// Words that are only left out are rarer still, over the whole reply.
-const WORDS_PER_REMOVED: usize = 16;
-/// The most weight of words added, and of words left out, among this many: a
-/// word kept by chance does not make two small gaps of a large one.
+use super::{DEFAULT_LIMIT, MAX_LIMIT};
+
+/// Words that are only left out are rarer than changed ones, over the whole
+/// reply: this many times.
+const REMOVED_RARER: usize = 4;
+/// At [`DEFAULT_LIMIT`] and below, the most weight of words added, and of
+/// words left out, among this many: a word kept by chance does not make two
+/// small gaps of a large one.
 const MAX_ADDED: usize = 2 * WORD;
 const WINDOW: usize = 6;
-/// The most weight of changed words in one place, replaced ones included.
+/// The same for changed words in one place, replaced ones included.
 const MAX_CHANGED: usize = 4 * WORD;
 /// What a word weighs in the two above. A character of a script without
 /// spaces is only part of a word and weighs 1.
@@ -28,8 +32,13 @@ const NEAR: usize = 3;
 
 const REWRITE: &str = "The model changed too many words for a repair.";
 
-/// Says why `fixed` is not `original` with its grammar repaired.
-pub fn same_reply(original: &str, fixed: &str) -> Result<(), &'static str> {
+/// Says why `fixed` is not `original` with its grammar repaired. `limit` is
+/// how many words of 100 may change; at [`MAX_LIMIT`] anything may.
+pub fn same_reply(original: &str, fixed: &str, limit: u32) -> Result<(), &'static str> {
+    if limit >= MAX_LIMIT {
+        return Ok(());
+    }
+    let limit = limit as usize;
     if digits(original) != digits(fixed) {
         return Err("The model changed a number.");
     }
@@ -50,23 +59,20 @@ pub fn same_reply(original: &str, fixed: &str) -> Result<(), &'static str> {
     for ((a, b), steps) in pairs.iter().zip(&steps) {
         // For each line, or a short one could be replaced whole.
         let words = a.len().max(b.len());
-        let allowed = if words < WORDS_PER_CHANGE {
-            0
-        } else {
-            words.div_ceil(WORDS_PER_CHANGE)
-        };
+        let share = words * limit;
+        let allowed = if share < 100 { 0 } else { share.div_ceil(100) };
         if steps.iter().filter(|s| !s.kept).count() > allowed {
             return Err(REWRITE);
         }
         total += words;
         removed += steps.iter().filter(|s| s.nb == 0).count();
     }
-    if removed > total.div_ceil(WORDS_PER_REMOVED) {
+    if removed > (total * limit).div_ceil(100 * REMOVED_RARER) {
         return Err("The model left out too many words.");
     }
     let (mut gone, mut new) = (Vec::new(), Vec::new());
     for ((a, b), steps) in pairs.iter().zip(&steps) {
-        in_place(steps, a, b)?;
+        in_place(steps, a, b, limit)?;
         negations(steps, a, b)?;
         for s in steps.iter().filter(|s| !s.kept) {
             gone.extend(&a[s.a..s.a + s.na]);
@@ -328,8 +334,11 @@ fn distance(x: &[char], y: &[char]) -> usize {
 }
 
 /// Refuses a phrase that was added, left out or replaced, wherever it is,
-/// and any word added to or missing from the end of a line.
-fn in_place(steps: &[Step], a: &[Word], b: &[Word]) -> Result<(), &'static str> {
+/// and any word added to or missing from the end of a line. A limit above
+/// the usual one allows more in one place, but not at the end.
+fn in_place(steps: &[Step], a: &[Word], b: &[Word], limit: usize) -> Result<(), &'static str> {
+    let usual = DEFAULT_LIMIT as usize;
+    let most = |weight: usize| weight * limit.max(usual) / usual;
     let weight = |w: &[Word]| w.iter().map(Word::weight).sum::<usize>();
     let out = |s: &Step| weight(&a[s.a..s.a + s.na]);
     let new = |s: &Step| weight(&b[s.b..s.b + s.nb]);
@@ -342,11 +351,11 @@ fn in_place(steps: &[Step], a: &[Word], b: &[Word]) -> Result<(), &'static str> 
         let near = &steps[(n + 1).saturating_sub(WINDOW)..=n];
         let added: usize = near.iter().filter(|s| s.na == 0).map(new).sum();
         let removed: usize = near.iter().filter(|s| s.nb == 0).map(out).sum();
-        if added > MAX_ADDED || removed > MAX_ADDED {
+        if added > most(MAX_ADDED) || removed > most(MAX_ADDED) {
             return Err("The model added a passage or left one out.");
         }
         changed += out(s).max(new(s));
-        if changed > MAX_CHANGED {
+        if changed > most(MAX_CHANGED) {
             return Err(REWRITE);
         }
     }

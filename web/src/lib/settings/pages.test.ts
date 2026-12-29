@@ -18,7 +18,7 @@ const pages = Object.keys(PAGES) as PageId[];
 const ALL: Record<PageId, string> = {
   connections: 'connections.service connections.address connections.key connection connections.style',
   replies:
-    'replies.place max_tokens context_length finish_sentences @samplers lore_scan_depth lore_budget finish_sentences_tokens',
+    'replies.place max_tokens context_length finish_sentences @samplers lore_scan_depth lore_budget finish_sentences_tokens grammar_limit',
   presets: 'preset presets.edit presets.prompts presets.tools presets.add presets.import',
   prompt: 'prompt.place system_prompt system_prompt.import prompt_parts_order instruct_format instruct_templates utc_offset_minutes global_variables',
   tools: 'tool.roll_dice tool.current_time tool.ask_user tool_rounds mcp skills',
@@ -137,7 +137,7 @@ describe('what was changed', () => {
   it('is nothing without stored values, or with ones equal to the built-in ones', () => {
     expect(listed(known())).toEqual([]);
     const same = {
-      max_tokens: 300, finish_sentences: false, finish_sentences_tokens: 40, lore_scan_depth: 2, instruct_format: 'auto', tool_rounds: TOOL_ROUNDS,
+      max_tokens: 300, finish_sentences: false, finish_sentences_tokens: 40, grammar_limit: 25, lore_scan_depth: 2, instruct_format: 'auto', tool_rounds: TOOL_ROUNDS,
       lorebooks: [], summary_hide: true, tracker_every: 1, 'ui.theme': 'dark', 'ui.dialogue_colors': false, 'ui.custom_css': '', 'ui.tab_mode': 'in_app',
       'ui.dialog_click_outside': 'smart', 'library.follow_latest': false, 'library.check_interval_days': 7, 'search.meaning': false,
       'interop.sillytavern': true, 'library.folder': false, 'chats.jsonl': false, prompt_parts_order: [],

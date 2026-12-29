@@ -66,7 +66,7 @@ export interface Row {
 const messages = () => t('settings.row.unit.messages');
 const minutes = () => t('settings.row.unit.minutes');
 const tokens = () => t('settings.row.unit.tokens');
-const percent = () => t('settings.row.unit.percent');
+const percent = () => t('settings.row.unit.percentOfContext');
 
 export const ROWS: Record<LongChatKey, Row> = {
   history_keep_newest: { name: () => t('summary.keepNewest'), help: () => t('summary.keepNewestHint'), control: { kind: 'count', min: 1, max: 10_000, unit: messages } },

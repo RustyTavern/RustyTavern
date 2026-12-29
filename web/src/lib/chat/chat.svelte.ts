@@ -96,8 +96,12 @@ export class ChatState {
   userName = $state('');
   messages = $state<Message[]>([]);
   hasMore = $state(false);
+  /** How many messages come before those loaded here. Null until the server has said it. */
+  earlier = $state<number | null>(null);
+  private countAsked = 0;
   loading = $state(false);
   loadingOlder = $state(false);
+  private older: Promise<boolean> | null = null;
   error = $state<string | null>(null);
   pending = $state<PendingMessage[]>([]);
   conflict = $state<Conflict | null>(null);
@@ -161,9 +165,50 @@ export class ChatState {
     }
   }
 
-  async loadOlder(): Promise<boolean> {
+  /** False when there was nothing to add. Asked twice at once, both wait for the same page. */
+  loadOlder(): Promise<boolean> {
+    return (this.older ??= this.fetchOlder().finally(() => (this.older = null)));
+  }
+
+  /** Loads older messages until the one with this number is here, counted from the chat's first message. */
+  async loadFrom(number: number): Promise<void> {
+    while (this.hasMore && (this.earlier === null || this.earlier >= number)) {
+      if (!(await this.loadOlder())) throw new Error(t('commands.error.notLoaded'));
+    }
+  }
+
+  /** The messages from one number to another, as far as the chat goes. */
+  async numbered(from: number, to: number): Promise<Message[]> {
+    await this.loadFrom(from);
+    const before = this.earlier ?? 0;
+    return this.messages.slice(Math.max(0, from - 1 - before), Math.max(0, to - before));
+  }
+
+  /** The number of the last message. */
+  async count(): Promise<number> {
+    // Loads nothing, unless the server could not say how many there are.
+    await this.loadFrom(Infinity);
+    return (this.earlier ?? 0) + this.messages.length;
+  }
+
+  private async countEarlier(): Promise<void> {
+    const asked = ++this.countAsked;
     const first = this.messages[0];
-    if (!this.hasMore || this.loadingOlder || !first) return false;
+    this.earlier = this.hasMore && first ? null : 0;
+    if (!this.hasMore || !first) return;
+    try {
+      const { number } = await http.get<{ number: number }>(`/api/messages/${first.id}/number`);
+      if (asked !== this.countAsked) return;
+      // Older pages may have come in front of it meanwhile.
+      this.earlier = number - 1 - this.messages.findIndex((m) => m.id === first.id);
+    } catch {
+      // The messages show no numbers, and the next load asks again.
+    }
+  }
+
+  private async fetchOlder(): Promise<boolean> {
+    const first = this.messages[0];
+    if (!this.hasMore || !first) return false;
     this.loadingOlder = true;
     try {
       const v = await http.get<ChatView>(`/api/chats/${this.id}` + qs({ limit: PAGE, before: first.id }));
@@ -185,8 +230,15 @@ export class ChatState {
       // Older messages only. Taking the revision too would skip an event whose
       // message this page does not hold (#623).
       const have = new Set(this.messages.map((m) => m.id));
-      this.messages = [...v.messages.filter((m) => !have.has(m.id)), ...this.messages];
+      const added = v.messages.filter((m) => !have.has(m.id));
+      this.messages = [...added, ...this.messages];
       this.hasMore = v.has_more;
+      if (this.earlier !== null) this.earlier -= added.length;
+      // The first message is here, whatever was counted.
+      if (!v.has_more) {
+        this.countAsked++;
+        this.earlier = 0;
+      }
       return;
     }
     this.title = v.title;
@@ -203,6 +255,7 @@ export class ChatState {
     for (const m of v.messages) if (!had.has(m.id)) this.settlePending(m);
     this.messages = v.messages;
     this.hasMore = v.has_more;
+    void this.countEarlier();
   }
 
   /** A `chat` sync event for this chat. */
@@ -567,7 +620,7 @@ export class ChatState {
     }
   }
 
-  /** Asks for the grammar of these replies to be repaired (AST-09), with the settings in use now. */
+  /** Asks for the grammar of these messages to be repaired (AST-09), with the settings in use now. */
   async fixGrammar(replies: Message[]): Promise<void> {
     const body: FixGrammar = { op_id: newOpId(), items: replies.map((m) => ({ id: m.id, base_rev: m.rev })) };
     const overrides = tabOverrides.forRequest(this.id);
