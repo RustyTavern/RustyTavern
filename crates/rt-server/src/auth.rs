@@ -217,10 +217,11 @@ pub fn verify_password(password: &str, phc: &str) -> bool {
 }
 
 /// A hash to verify against when the account does not exist, so a failed
-/// login takes the same time whether or not the name is real.
+/// login takes the same time whether or not the name is real. Made from a
+/// random value nobody knows.
 fn dummy_hash() -> &'static str {
     static DUMMY: OnceLock<String> = OnceLock::new();
-    DUMMY.get_or_init(|| hash_password("not a real password").expect("hashing works"))
+    DUMMY.get_or_init(|| hash_password(&new_token()).expect("hashing works"))
 }
 
 pub(crate) fn new_token() -> String {
@@ -540,4 +541,19 @@ pub async fn logout(
 
 pub async fn me(axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>) -> Json<Me> {
     Json(Me::from(&user))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_name_costs_as_much_as_a_wrong_password() {
+        let real = hash_password("pw").unwrap();
+        let real = PasswordHash::new(&real).unwrap();
+        let stand_in = PasswordHash::new(dummy_hash()).unwrap();
+        assert_eq!(stand_in.algorithm, real.algorithm);
+        assert_eq!(stand_in.version, real.version);
+        assert_eq!(stand_in.params, real.params);
+    }
 }
