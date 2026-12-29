@@ -4,11 +4,11 @@
 //! part hands over to the next one in the write that ends it, so the stop
 //! has to reach that one.
 
-use rt_store::Store;
 use rt_store::connections::NewConnection;
 use rt_store::conversation as conv;
 use rt_store::generations::{Draft, End, Enqueue, GenView};
 use rt_store::users::{self, Role};
+use rt_store::{Store, trash};
 use serde_json::{Map, json};
 
 use super::tests::NoServer;
@@ -197,4 +197,25 @@ async fn a_stop_that_finds_the_part_gone_ends_the_next_one() {
     let went_to = c.write(move |tx| queue.cancel_stored(tx, user, first));
     assert_eq!(went_to.await, second);
     c.assert_stopped(second).await;
+}
+
+/// Trashing a chat does not end its jobs, so a stop still has to reach them.
+#[tokio::test]
+async fn a_stop_reaches_the_next_part_in_a_trashed_chat() {
+    let c = CatchUp::new().await;
+    assert!(c.engine.queue.cancel(c.first));
+    let second = c.hand_over().await;
+    let (user, chat) = (c.user, c.chat);
+    c.write(move |tx| {
+        let base_rev = conv::chat_rev(tx, user, chat)?;
+        trash::delete(tx, user, trash::Kind::Chat, chat, base_rev)
+    })
+    .await;
+    let_go(&c.engine, c.user, c.first).await;
+    c.assert_stopped(second).await;
+
+    // Stopping a part that ended there is no error either.
+    let queue = c.engine.queue.clone();
+    let went_to = c.write(move |tx| queue.cancel_stored(tx, user, second));
+    assert_eq!(went_to.await, second);
 }

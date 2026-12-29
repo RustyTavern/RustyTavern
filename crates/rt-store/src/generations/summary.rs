@@ -82,6 +82,11 @@ impl Draft {
 /// whose draft waits for review.
 pub fn summary_job(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Option<GenView>> {
     conv::chat_row(conn, user_id, chat_id)?;
+    newest_job(conn, chat_id)
+}
+
+/// [`summary_job`] of a chat that may be in the trash.
+fn newest_job(conn: &Connection, chat_id: i64) -> Result<Option<GenView>> {
     Ok(conn
         .query_row(
             &format!(
@@ -153,13 +158,14 @@ pub(super) fn next_chunk(conn: &Connection, g: GenView) -> Result<GenView> {
 }
 
 /// The active chunk a finished catch-up chunk `id` handed over to, if
-/// any, following the chain.
+/// any, following the chain. Trashing a chat does not end its jobs, so they
+/// can still be stopped there.
 pub fn catch_up_successor(conn: &Connection, user_id: i64, id: i64) -> Result<Option<i64>> {
     let g = get(conn, user_id, id)?;
     if g.catch_up.is_none() || g.is_active() || g.draft.is_some() {
         return Ok(None);
     }
-    let Some(n) = summary_job(conn, user_id, g.chat()?)?.filter(GenView::is_active) else {
+    let Some(n) = newest_job(conn, g.chat()?)?.filter(GenView::is_active) else {
         return Ok(None);
     };
     // Only a chunk of the same run: walk its hand-overs back to `id`.
