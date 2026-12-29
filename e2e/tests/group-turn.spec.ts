@@ -53,8 +53,8 @@ test('a character added before the first message answers as itself', async ({ pa
   await expect(msgs.last()).toContainText('Aye.');
   const sent = model.requests.at(-1).prompt as string;
   expect(sent).toContain('Mara: Mara waves.');
-  expect(sent).toContain('Tobin is not Mara and does not');
-  expect(sent).toContain("write only Tobin's next message");
+  expect(sent).toContain('What Mara said and did is not something Tobin said or did.');
+  expect(sent).toContain("Write only Tobin's next message");
 
   await page.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: /See and edit the prompt/ }).click();

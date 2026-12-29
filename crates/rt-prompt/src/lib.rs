@@ -137,6 +137,15 @@ impl Field {
             Field::SystemPrompt => input.system_prompt.clone(),
             Field::Description => of(&input.description, String::new()),
             Field::Personality => of(&input.personality, format!("{name}'s personality: ")),
+            // It tells of the character alone with the user, which is seldom
+            // where a group is.
+            Field::Scenario if !input.others.is_empty() && !input.shared_scenario => of(
+                &input.scenario,
+                format!(
+                    "{name}'s usual scenario, only as background where the messages show \
+                     another scene: "
+                ),
+            ),
             Field::Scenario => of(&input.scenario, format!("{name} scenario: ")),
             Field::Persona => of(&input.persona, format!("About {}: ", input.user_name)),
         }
@@ -175,6 +184,8 @@ pub struct Input {
     /// The names of everyone else in a group chat, apart from the user. The
     /// prompt then ends by saying whose turn it is. Empty for a solo chat.
     pub others: Vec<String>,
+    /// `scenario` was written for the whole group, not on the speaker's card.
+    pub shared_scenario: bool,
     /// Memories that are not at a depth, right before the summary and always
     /// kept, as `(source, text)`.
     pub memories: Vec<(String, String)>,
@@ -368,9 +379,8 @@ pub fn rounds(input: &Input, count: &dyn Fn(&str) -> usize) -> Vec<Segment> {
 }
 
 /// Tells the group's characters apart (#998). Without it the model takes
-/// what another character said for the speaker's own words, or answers from
-/// that character's place. `None` in a solo chat and when no character
-/// writes.
+/// what was said to another character as said to the speaker, or claims what
+/// another did. `None` in a solo chat and when no character writes.
 fn whose_turn(input: &Input) -> Option<String> {
     let (name, what) = match &input.reply {
         Reply::Character => (&input.char_name, "next message"),
@@ -381,15 +391,47 @@ fn whose_turn(input: &Input) -> Option<String> {
         } => (name, "message, from where it stops"),
         _ => return None,
     };
-    let any = any_of(&input.others)?;
-    let others = input.others.join(", ");
-    let user = &input.user_name;
-    Some(format!(
-        "[Group scene. Present: {user}, {others} and {name}, all in the place the latest \
-         messages describe. The name in front of a message says who wrote it. Now write only \
-         {name}'s {what}. {name} is not {any} and does not take over what they were doing \
-         or what belongs to them.]"
-    ))
+    let others = any_of(&input.others)?;
+    let mut out = String::from("[");
+    let mut heard = "";
+    if let Some(to) = answered(input, name) {
+        out += &format!(
+            "{}'s last message answers {to}, unless it says otherwise. {name} is in the same \
+             place and heard it. ",
+            input.user_name
+        );
+        heard = ", as someone it was not said to";
+    }
+    out += &format!(
+        "What {others} said and did is not something {name} said or did. Write only {name}'s \
+         {what}{heard}.]"
+    );
+    Some(out)
+}
+
+/// Whom the user's newest message answers: the other characters who wrote
+/// right before it. `None` when the speaker is one of them or is named in it,
+/// or when a character wrote last.
+fn answered(input: &Input, speaker: &str) -> Option<String> {
+    let mut turns = input.history.iter().rev().peekable();
+    let mut said = false;
+    while let Some(t) = turns.next_if(|t| t.role == Role::User) {
+        if rt_core::group::mention(&t.text, speaker).is_some() {
+            return None;
+        }
+        said = true;
+    }
+    let mut to: Vec<String> = Vec::new();
+    while let Some(t) = turns.next_if(|t| t.role == Role::Character) {
+        // A name that is no other member's can be the speaker's old one.
+        if !input.others.contains(&t.name) {
+            return None;
+        }
+        if !to.contains(&t.name) {
+            to.insert(0, t.name.clone());
+        }
+    }
+    any_of(&to).filter(|_| said)
 }
 
 /// `A, B or C`. `None` for no names.
@@ -1371,12 +1413,8 @@ mod tests {
         assert_eq!(turn(&i), None, "a solo chat");
         i.others = vec!["Ann".into(), "Bo".into(), "Cy".into()];
         let (text, from_end) = turn(&i).unwrap();
-        assert!(
-            text.contains("Present: Rin, Ann, Bo, Cy and Sera, all in"),
-            "{text}"
-        );
-        assert!(text.contains("write only Sera's next message"), "{text}");
-        assert!(text.contains("Sera is not Ann, Bo or Cy and"), "{text}");
+        assert!(text.contains("What Ann, Bo or Cy said and did"), "{text}");
+        assert!(text.contains("Write only Sera's next message.]"), "{text}");
         assert_eq!(from_end, 2, "right before the reply");
         let resumed = |role, name: &str| Reply::Continue {
             role,
@@ -1385,11 +1423,63 @@ mod tests {
         };
         i.reply = resumed(Role::Character, "Dee");
         let (text, _) = turn(&i).unwrap();
-        assert!(text.contains("write only Dee's message, from where it stops"));
+        assert!(text.contains("Write only Dee's message, from where it stops"));
         for reply in [Reply::User, Reply::Text, resumed(Role::User, "Rin")] {
             i.reply = reply;
             assert_eq!(turn(&i), None);
         }
+    }
+
+    #[test]
+    fn a_group_prompt_says_whom_the_user_answered() {
+        let says = |turns: &[(&str, &str)]| {
+            let mut i = input(0);
+            i.others = vec!["Ann".into(), "Bo".into()];
+            i.history = turns
+                .iter()
+                .map(|(name, text)| Turn {
+                    role: match *name {
+                        "Rin" => Role::User,
+                        "" => Role::System,
+                        _ => Role::Character,
+                    },
+                    name: name.to_string(),
+                    text: text.to_string(),
+                })
+                .collect();
+            let text = whose_turn(&i).unwrap();
+            let to = text.strip_prefix("[Rin's last message answers ")?;
+            assert!(text.contains("as someone it was not said to"), "{text}");
+            Some(to.split(", unless").next().unwrap().to_string())
+        };
+        let ann = Some("Ann".to_string());
+        assert_eq!(says(&[("Ann", "Hi."), ("Rin", "Hello.")]), ann);
+        assert_eq!(says(&[("Ann", "Hi."), ("Rin", "Oh."), ("Rin", "Hi.")]), ann);
+        let both = says(&[("Ann", "Hi."), ("Bo", "Hm."), ("Rin", "Hello.")]);
+        assert_eq!(both.as_deref(), Some("Ann or Bo"));
+        for none in [
+            &[("Ann", "Hi."), ("Rin", "And you, sera?")][..],
+            &[("Sera", "Hi."), ("Rin", "Hello.")],
+            &[("Ann", "Hi."), ("Sera", "Hm."), ("Rin", "Hello.")],
+            &[("Old name", "Hi."), ("Rin", "Hello.")],
+            &[("Rin", "Hello."), ("Ann", "Hi.")],
+            &[("", "Night falls."), ("Rin", "Hello.")],
+            &[("Rin", "Hello.")],
+            &[],
+        ] {
+            assert_eq!(says(none), None, "{none:?}");
+        }
+    }
+
+    #[test]
+    fn a_card_scenario_is_background_in_a_group() {
+        let mut i = input(1);
+        let text = |i: &Input| build(i, &estimate_tokens).prompt;
+        assert!(text(&i).contains("Sera scenario: A clearing"));
+        i.others = vec!["Ann".into()];
+        assert!(text(&i).contains("Sera's usual scenario, only as background"));
+        i.shared_scenario = true;
+        assert!(text(&i).contains("Sera scenario: A clearing"));
     }
 
     #[test]
@@ -1471,6 +1561,7 @@ mod story_tests {
             lore_after: vec![],
             members: vec![],
             others: vec![],
+            shared_scenario: false,
             before_history: vec![],
             memories: vec![],
             history: vec![],
@@ -1522,6 +1613,7 @@ mod macro_tests {
             lore_after: vec![],
             members: vec![],
             others: vec![],
+            shared_scenario: false,
             before_history: vec![],
             memories: vec![],
             history: vec![],

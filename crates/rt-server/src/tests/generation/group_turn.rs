@@ -68,8 +68,11 @@ async fn a_character_added_before_the_first_message_answers_as_itself() {
     assert!(text.contains("You: Good evening."), "{text}");
     assert!(text.ends_with("<|im_start|>assistant\nBo:"), "{text}");
     let said = note(&p).expect("the prompt says whose turn it is");
-    assert!(said.contains("write only Bo's next message"), "{said}");
-    assert!(said.contains("Bo is not Seraphina and does not"), "{said}");
+    assert!(said.contains("Write only Bo's next message"), "{said}");
+    assert!(
+        said.contains("You's last message answers Seraphina,"),
+        "{said}"
+    );
 
     // A system prompt of the user's own does not take it away.
     g.user_setting("system_prompt", json!("Write well.")).await;
@@ -89,7 +92,7 @@ async fn a_character_added_before_the_first_message_answers_as_itself() {
     let reply = done["message_id"].as_i64().unwrap();
     for kind in ["swipe", "continue"] {
         let p = prompt(&g, json!({"kind": kind, "target": reply})).await;
-        assert!(note(&p).unwrap().contains("write only Bo's"), "{kind}");
+        assert!(note(&p).unwrap().contains("Write only Bo's"), "{kind}");
     }
 
     // Seraphina left, so she is no longer named as being there.
@@ -124,7 +127,7 @@ async fn a_chat_model_is_told_whose_turn_it_is() {
     );
     let last = sent[2]["content"].as_str().unwrap();
     assert!(last.starts_with("You: Good evening."), "{sent}");
-    assert!(last.contains("write only Bo's next message"), "{sent}");
+    assert!(last.contains("Write only Bo's next message"), "{sent}");
 }
 
 #[tokio::test]

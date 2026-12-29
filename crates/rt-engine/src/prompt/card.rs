@@ -41,11 +41,11 @@ pub(super) fn add(cx: &PromptContext, input: &mut Input) {
     input.description = card_text(card, "description");
     input.personality = card_text(card, "personality");
     // A group can set one scenario for everyone instead of each card's.
-    input.scenario = setting(req, "group_scenario")
+    let shared = setting(req, "group_scenario")
         .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| card_text(card, "scenario"));
+        .filter(|s| !s.trim().is_empty());
+    input.shared_scenario = shared.is_some();
+    input.scenario = shared.map_or_else(|| card_text(card, "scenario"), str::to_string);
     input.examples = card_text(card, "mes_example");
     input.post_history = card_text(card, "post_history_instructions");
 }

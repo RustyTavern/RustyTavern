@@ -64,7 +64,7 @@ fn is_word(c: char) -> bool {
 }
 
 /// Where `name` first appears in `text` as a whole word, case-insensitively.
-fn mention(text: &str, name: &str) -> Option<usize> {
+pub fn mention(text: &str, name: &str) -> Option<usize> {
     let name = name.trim().to_lowercase();
     if name.is_empty() {
         return None;
