@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! What a hidden message that is shown again does to the memories and the
-//! summary that cover it (#864).
+//! summary that cover it (#864), and what a change to a message does to the
+//! older texts of a memory (#1020).
 
 use rt_core::settings::Scope;
-use rt_store::chats::AuthorKind;
+use rt_store::chats::{AuthorKind, Part, PartKind};
 use rt_store::conversation::{self as conv, Edit, NewTurn};
 use rt_store::library::{self, NewVersion};
 use rt_store::memory::entries::{self, MemoryPatch, NewMemory};
@@ -346,4 +347,64 @@ async fn a_version_whose_chat_is_gone_misses_nothing() {
         Ok(())
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_restored_version_from_before_a_covered_message_changed_is_marked() {
+    type Change = fn(&World<'_>, i64, i64);
+    let changes: [(&str, Change); 4] = [
+        ("edited", |w, id, rev| {
+            let e = Edit {
+                text: Some("changed".into()),
+                ..Edit::default()
+            };
+            conv::edit(w.c, w.user, id, rev, &e).unwrap();
+        }),
+        ("deleted", |w, id, rev| {
+            conv::delete_messages(w.c, w.user, w.chat, &[(id, rev)]).unwrap();
+        }),
+        ("brought back", |w, id, _| {
+            conv::undelete_messages(w.c, w.user, w.chat, &[id]).unwrap();
+        }),
+        ("given another swipe", |w, id, _| {
+            let part = Part {
+                kind: PartKind::Text,
+                content: "another".into(),
+            };
+            conv::add_swipe(w.c, w.user, id, &[part]).unwrap();
+        }),
+    ];
+    for (what, change) in changes {
+        with(move |w| {
+            let restore = |id, version| {
+                let rev = entries::memory(w.c, w.user, id).unwrap().rev;
+                entries::restore(w.c, w.user, id, version, rev).unwrap()
+            };
+            let (covers, beside) = (w.remember(0, 2), w.remember(2, 3));
+            // Two older texts, neither of them the current one.
+            w.change(covers, &patch("second"));
+            w.change(covers, &patch("third"));
+            let rev =
+                w.c.query_row("SELECT rev FROM messages WHERE id = ?1", [w.ids[1]], |r| {
+                    r.get(0)
+                })?;
+            change(&w, w.ids[1], rev);
+            assert!(w.stale(covers) && !w.stale(beside), "{what}");
+            for id in [covers, beside] {
+                w.change(id, &patch("written after"));
+                assert!(!w.stale(id), "{what}");
+            }
+            let after = entries::memory(w.c, w.user, covers)?.rev;
+
+            for version in 1..=3 {
+                assert!(restore(covers, version).stale, "{what}: version {version}");
+                w.change(covers, &patch("right again"));
+                assert!(!w.stale(covers), "{what}");
+            }
+            assert!(!restore(covers, after).stale, "{what}: written after");
+            assert!(!restore(beside, 1).stale, "{what}: does not cover it");
+            Ok(())
+        })
+        .await;
+    }
 }
