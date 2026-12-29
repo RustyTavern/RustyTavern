@@ -3,7 +3,7 @@
 //! What a hidden message that is shown again does to the memories and the
 //! summary that cover it (#864), and what a change to a message does to the
 //! older texts of a memory (#1020), of a fact and of a combined memory (#1043).
-//! Older texts of a summary: #1019.
+//! Older texts of a summary: #1019 and #1051.
 
 use rt_core::settings::Scope;
 use rt_store::chats::{AuthorKind, Part, PartKind};
@@ -198,6 +198,33 @@ impl World<'_> {
         s.unwrap().stale
     }
 }
+
+/// Changes message `id`, which is at revision `rev`.
+type Change = fn(&World<'_>, i64, i64);
+
+/// What makes a text that tells of the message out of date.
+const CHANGES: [(&str, Change); 4] = [
+    ("edited", |w, id, rev| {
+        let e = Edit {
+            text: Some("changed".into()),
+            ..Edit::default()
+        };
+        conv::edit(w.c, w.user, id, rev, &e).unwrap();
+    }),
+    ("deleted", |w, id, rev| {
+        conv::delete_messages(w.c, w.user, w.chat, &[(id, rev)]).unwrap();
+    }),
+    ("brought back", |w, id, _| {
+        conv::undelete_messages(w.c, w.user, w.chat, &[id]).unwrap();
+    }),
+    ("given another swipe", |w, id, _| {
+        let part = Part {
+            kind: PartKind::Text,
+            content: "another".into(),
+        };
+        conv::add_swipe(w.c, w.user, id, &[part]).unwrap();
+    }),
+];
 
 fn patch(content: &str) -> MemoryPatch {
     MemoryPatch {
@@ -425,30 +452,7 @@ async fn a_version_whose_chat_is_gone_misses_nothing() {
 
 #[tokio::test]
 async fn a_restored_version_from_before_a_covered_message_changed_is_marked() {
-    type Change = fn(&World<'_>, i64, i64);
-    let changes: [(&str, Change); 4] = [
-        ("edited", |w, id, rev| {
-            let e = Edit {
-                text: Some("changed".into()),
-                ..Edit::default()
-            };
-            conv::edit(w.c, w.user, id, rev, &e).unwrap();
-        }),
-        ("deleted", |w, id, rev| {
-            conv::delete_messages(w.c, w.user, w.chat, &[(id, rev)]).unwrap();
-        }),
-        ("brought back", |w, id, _| {
-            conv::undelete_messages(w.c, w.user, w.chat, &[id]).unwrap();
-        }),
-        ("given another swipe", |w, id, _| {
-            let part = Part {
-                kind: PartKind::Text,
-                content: "another".into(),
-            };
-            conv::add_swipe(w.c, w.user, id, &[part]).unwrap();
-        }),
-    ];
-    for (what, change) in changes {
+    for (what, change) in CHANGES {
         with(move |w| {
             let restore = |id, version| {
                 let rev = entries::memory(w.c, w.user, id).unwrap().rev;
@@ -830,6 +834,96 @@ async fn a_summary_that_is_right_for_some_messages_is_not_for_more_of_them() {
         w.summarize(2, "Sum.", 2);
         assert!(!w.summary_stale());
         assert!(memory::restore_summary(w.c, w.user, w.chat, 1, 3)?.stale);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_restored_summary_from_before_a_covered_message_changed_is_marked() {
+    for (what, change) in CHANGES {
+        with(move |w| {
+            let restore = |version, base| {
+                memory::restore_summary(w.c, w.user, w.chat, version, base)
+                    .unwrap()
+                    .stale
+            };
+            w.summarize(0, "Short.", 0);
+            // Two older texts, neither of them the current one.
+            w.summarize(1, "First.", 2);
+            w.summarize(2, "Second.", 3);
+            w.summarize(3, "Third.", 3);
+            change(&w, w.ids[1], 1);
+            assert!(w.summary_stale(), "{what}");
+            w.summarize(4, "Written after.", 3);
+            assert!(!w.summary_stale(), "{what}");
+
+            assert!(!restore(1, 5), "{what}: does not cover it");
+            assert!(!restore(5, 6), "{what}: written after");
+            for (version, base) in [(2, 7), (3, 9), (4, 11)] {
+                assert!(restore(version, base), "{what}: version {version}");
+                w.summarize(base + 1, "Right again.", 3);
+                assert!(!w.summary_stale(), "{what}");
+            }
+            Ok(())
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_restored_summary_that_ends_at_a_deleted_message_is_marked() {
+    with(|w| {
+        let (c, u, chat) = (w.c, w.user, w.chat);
+        w.summarize(0, "Sum.", 3);
+        w.summarize(1, "Shorter.", 2);
+        // The summary does not cover it any more, its first text does.
+        conv::delete_messages(c, u, chat, &[(w.ids[3], 1)])?;
+        assert!(!w.summary_stale());
+        let back = memory::restore_summary(c, u, chat, 1, 2)?;
+        assert!(back.stale);
+        assert_eq!(back.last_message_id, w.ids[3]);
+
+        // The same words are right for the messages that are left, and only
+        // for those.
+        w.summarize(3, "Sum.", 3);
+        assert!(!w.summary_stale());
+        assert!(memory::restore_summary(c, u, chat, 1, 4)?.stale);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn deleting_several_messages_marks_only_summaries_that_cover_one_of_them() {
+    with(|w| {
+        for (base, last) in [(0, 0), (1, 1), (2, 2), (3, 3)] {
+            w.summarize(base, "Sum.", last);
+        }
+        // Beside the second message and newer than all of them.
+        let turn = NewTurn {
+            images: &[],
+            author: AuthorKind::User,
+            author_id: None,
+            author_name: "Alice",
+            text: "another way",
+            parent_id: Some(w.ids[0]),
+            extra: None,
+        };
+        let beside = conv::append(w.c, w.user, w.chat, &turn)?.message.id;
+        let n = NewSummary {
+            content: "Another way.",
+            last_message_id: beside,
+            source: Source::Manual,
+            connection_id: None,
+            prompt: None,
+        };
+        memory::save_summary(w.c, w.user, w.chat, 4, &n)?;
+        conv::delete_messages(w.c, w.user, w.chat, &[(w.ids[3], 1), (w.ids[1], 1)])?;
+        let sql = "SELECT stale FROM memory_entry_versions ORDER BY rev";
+        let mut st = w.c.prepare(sql)?;
+        let marks: Vec<bool> = st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        assert_eq!(marks, [false, true, true, true, false]);
         Ok(())
     })
     .await;

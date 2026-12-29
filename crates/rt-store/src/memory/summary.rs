@@ -521,17 +521,20 @@ pub(super) fn mark_stale(
     Ok(())
 }
 
-/// Notes which stored texts miss message `id`, which is shown again, so that
-/// restoring one marks the summary (#1019). A text written by revision
-/// `told_until` of the chat tells of it, and one where that is not known is
-/// marked. This cannot wait for the restore: a message keeps only the last
-/// time it was hidden.
+/// Notes which stored texts are out of date since `ids` changed or were shown
+/// again, so that restoring one marks the summary (#1019, #1051). A text
+/// written by revision `told_until` of the chat is left alone, and one where
+/// that is not known is marked. This cannot wait for the restore: a message
+/// does not keep when it was changed, and only the last time it was hidden.
 pub(super) fn mark_versions(
     conn: &Connection,
     chat_id: i64,
-    id: i64,
+    ids: &[i64],
     told_until: Option<i64>,
 ) -> Result<()> {
+    let Some(&low) = ids.iter().min() else {
+        return Ok(());
+    };
     let Some(s) = load(conn, chat_id)? else {
         return Ok(());
     };
@@ -542,10 +545,11 @@ pub(super) fn mark_versions(
              WHERE entry_id = ?1 AND stale = 0 AND last_message_id >= ?2
                AND (?3 IS NULL OR text_rev IS NULL OR text_rev > ?3)",
         )?
-        .query_map(params![s.id, id, told_until], |r| r.get(0))?
+        .query_map(params![s.id, low, told_until], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    let ids: HashSet<i64> = ids.iter().copied().collect();
     for end in ends {
-        if up_to(conn, end, id)?.contains(&id) {
+        if up_to(conn, end, low)?.iter().any(|m| ids.contains(m)) {
             conn.prepare_cached(
                 "UPDATE memory_entry_versions SET stale = 1
                  WHERE entry_id = ?1 AND last_message_id = ?2
