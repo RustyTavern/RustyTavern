@@ -147,6 +147,9 @@ export const SECTIONS: Section[] = [
 /** The settings a chat can have for itself, in the order its Summary panel shows them. */
 export const CHAT_KEYS: LongChatKey[] = SECTIONS.filter((s) => s.id !== 'memories' && s.id !== 'trackers').flatMap((s) => [...s.shown, ...(s.more?.keys ?? [])]);
 
+/** The same for its Trackers panel. */
+export const CHAT_TRACKER_KEYS: LongChatKey[] = SECTIONS.filter((s) => s.id === 'trackers').flatMap((s) => [...s.shown, ...(s.more?.keys ?? [])]);
+
 /** Whether a row has something to set: the depth counts only for a summary inside the history. */
 export function rowShown(key: LongChatKey, now: LongChats): boolean {
   return key !== 'summary_depth' || now.summary_position === 'depth';
@@ -201,7 +204,7 @@ export function isChanged(key: LongChatKey, all: Entries): boolean {
  */
 export function toStore<K extends LongChatKey>(key: K, value: LongChats[K], forChat: boolean): unknown {
   if (!forChat) return value === BUILT_IN[key] ? null : value;
-  return key === 'summary_connection' && value === null ? CHAT_CONNECTION : value;
+  return ROWS[key].control.kind === 'connection' && value === null ? CHAT_CONNECTION : value;
 }
 
 /** The number a box with `typed` in it stands for. */
