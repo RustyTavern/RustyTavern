@@ -3,6 +3,7 @@
 //! What a hidden message that is shown again does to the memories and the
 //! summary that cover it (#864), and what a change to a message does to the
 //! older texts of a memory (#1020), of a fact and of a combined memory (#1043).
+//! Older texts of a summary: #1019.
 
 use rt_core::settings::Scope;
 use rt_store::chats::{AuthorKind, Part, PartKind};
@@ -704,6 +705,131 @@ async fn a_restored_combined_memory_from_before_a_source_changed_is_marked() {
             assert!(!w.restored_stale(id, after), "written after");
         }
         assert!(!w.restored_stale(other, 1), "made from other scenes");
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_restored_summary_is_marked_when_it_does_not_tell_of_a_message_shown_since() {
+    with(|w| {
+        let restore = |version, base| {
+            memory::restore_summary(w.c, w.user, w.chat, version, base)
+                .unwrap()
+                .stale
+        };
+        w.summarize(0, "Short.", 0);
+        w.summarize(1, "Before.", 2);
+        w.hide(1, true);
+        w.summarize(2, "Without it.", 2);
+        w.summarize(3, "Without it, longer.", 3);
+        w.hide(1, false);
+        assert!(w.summary_stale());
+        w.summarize(4, "Tells of it.", 3);
+        assert!(!w.summary_stale());
+        // Hidden and shown once more: every text so far keeps what it was.
+        w.hide(1, true);
+        w.hide(1, false);
+
+        assert!(!restore(1, 5), "does not cover it");
+        assert!(!restore(2, 6), "written before it was hidden");
+        assert!(!restore(5, 7), "written after it was shown");
+        for (version, base) in [(3, 8), (4, 10)] {
+            assert!(restore(version, base), "written while it was hidden");
+            w.summarize(base + 1, "Right again.", 3);
+            assert!(!w.summary_stale());
+        }
+        // The restored text is a version too, and is no better as one.
+        assert!(restore(9, 12));
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_summary_shown_while_cleared_marks_its_versions_and_a_save_that_agrees_clears_them() {
+    with(|w| {
+        let (c, u, chat) = (w.c, w.user, w.chat);
+        w.hide(1, true);
+        w.summarize(0, "Sum.", 2);
+        memory::clear_summary(c, u, chat, 1)?;
+        w.hide(1, false);
+        w.summarize(2, "Tells of it.", 2);
+        assert!(memory::restore_summary(c, u, chat, 1, 3)?.stale);
+        // Somebody says the same words are right for these messages.
+        w.summarize(4, "Sum.", 2);
+        w.summarize(5, "Other.", 2);
+        assert!(!memory::restore_summary(c, u, chat, 1, 6)?.stale);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_version_that_covers_another_branch_is_not_marked() {
+    with(|w| {
+        // Beside the second message, so its id is higher but not below it.
+        let turn = NewTurn {
+            images: &[],
+            author: AuthorKind::User,
+            author_id: None,
+            author_name: "Alice",
+            text: "another way",
+            parent_id: Some(w.ids[0]),
+            extra: None,
+        };
+        let beside = conv::append(w.c, w.user, w.chat, &turn)?.message.id;
+        w.hide(1, true);
+        let n = NewSummary {
+            content: "Another way.",
+            last_message_id: beside,
+            source: Source::Manual,
+            connection_id: None,
+            prompt: None,
+        };
+        memory::save_summary(w.c, w.user, w.chat, 0, &n)?;
+        w.hide(1, false);
+        w.summarize(1, "Sum.", 2);
+        assert!(!memory::restore_summary(w.c, w.user, w.chat, 1, 2)?.stale);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_copy_of_a_chat_knows_that_its_summary_is_out_of_date() {
+    with(|w| {
+        let (c, u) = (w.c, w.user);
+        w.hide(1, true);
+        w.summarize(0, "Sum.", 2);
+        w.hide(1, false);
+        let copy = conv::duplicate(c, u, w.chat, None)?.chat_id;
+        let last = memory::summary(c, u, copy)?.unwrap().last_message_id;
+        let n = NewSummary {
+            content: "Tells of it.",
+            last_message_id: last,
+            source: Source::Manual,
+            connection_id: None,
+            prompt: None,
+        };
+        memory::save_summary(c, u, copy, 1, &n)?;
+        assert!(memory::restore_summary(c, u, copy, 1, 2)?.stale);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_summary_that_is_right_for_some_messages_is_not_for_more_of_them() {
+    with(|w| {
+        w.hide(1, true);
+        w.summarize(0, "Sum.", 3);
+        w.summarize(1, "Sum.", 2);
+        w.hide(1, false);
+        assert!(w.summary_stale());
+        w.summarize(2, "Sum.", 2);
+        assert!(!w.summary_stale());
+        assert!(memory::restore_summary(w.c, w.user, w.chat, 1, 3)?.stale);
         Ok(())
     })
     .await;

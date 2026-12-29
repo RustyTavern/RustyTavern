@@ -16,7 +16,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::json;
 
-use super::{Source, hash, up};
+use super::{Source, hash, up, up_to};
 use crate::conversation::{chat_row, live_parent_of, message_row};
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
@@ -195,12 +195,15 @@ enum Why {
     /// builds on one that was out of date (#966).
     SaveOutdated,
     Clear,
-    Restore,
+    /// `known`: the version is known to be out of date itself (#1019).
+    Restore {
+        known: bool,
+    },
 }
 
 /// Writes a new revision with `n`'s content. Clearing and restoring say
 /// nothing about whether the text still matches its messages, so they keep
-/// the out of date mark. Creates the row on the first save.
+/// the out of date mark, and restoring adds the version's own. Creates the row on the first save.
 fn write(
     conn: &Connection,
     user_id: i64,
@@ -212,8 +215,8 @@ fn write(
     let cleared = why == Why::Clear;
     let stale = match why {
         Why::Save => Some(false),
-        Why::SaveOutdated => Some(true),
-        Why::Clear | Why::Restore => None,
+        Why::SaveOutdated | Why::Restore { known: true } => Some(true),
+        Why::Clear | Why::Restore { known: false } => None,
     };
     let now = now_secs();
     let h = hash(n.content);
@@ -268,12 +271,24 @@ fn write(
     };
     conn.execute(
         "INSERT INTO memory_entry_versions (entry_id, rev, chat_id, content, last_message_id,
-            content_hash, source, connection_id, prompt, cleared, created_at)
+            content_hash, source, connection_id, prompt, cleared, created_at, text_rev,
+            stale)
          SELECT id, rev, chat_id, content, last_message_id, content_hash, source, connection_id, prompt,
-            ?2, ?3
+            ?2, ?3, text_rev, stale
          FROM memory_entries WHERE id = ?1",
         params![id, cleared, now],
     )?;
+    if why == Why::Save {
+        // A marked version with the text that was found right is right too,
+        // if it covers the same messages.
+        conn.execute(
+            "UPDATE memory_entry_versions AS v SET text_rev = e.text_rev, stale = e.stale
+             FROM memory_entries e
+             WHERE e.id = ?1 AND v.entry_id = e.id AND v.stale
+               AND v.content = e.content AND v.last_message_id = e.last_message_id",
+            params![id],
+        )?;
+    }
     let saved = load(conn, chat_id)?.ok_or_else(|| StoreError::NotFound(what(chat_id)))?;
     emit(conn, user_id, &saved)?;
     Ok(saved)
@@ -401,7 +416,8 @@ pub fn clear_summary(
 }
 
 /// Brings back stored revision `version` as a new revision (which also
-/// undoes a clear). The out of date mark stays as it is.
+/// undoes a clear). The out of date mark stays, and a version known to be out
+/// of date itself sets it (see [`mark_versions`]).
 pub fn restore_summary(
     conn: &Connection,
     user_id: i64,
@@ -419,6 +435,11 @@ pub fn restore_summary(
         .into_iter()
         .find(|v| v.rev == version)
         .ok_or_else(|| StoreError::NotFound(format!("Revision {version} of the summary")))?;
+    let known = conn.query_row(
+        "SELECT stale FROM memory_entry_versions WHERE entry_id = ?1 AND rev = ?2",
+        params![s.id, version],
+        |r| r.get(0),
+    )?;
     let n = NewSummary {
         content: &old.content,
         last_message_id: old.last_message_id,
@@ -426,7 +447,7 @@ pub fn restore_summary(
         connection_id: old.connection_id,
         prompt: old.prompt.as_deref(),
     };
-    write(conn, user_id, chat_id, Some(s), &n, Why::Restore)
+    write(conn, user_id, chat_id, Some(s), &n, Why::Restore { known })
 }
 
 /// `id` and every message above it, deleted ones included.
@@ -500,6 +521,42 @@ pub(super) fn mark_stale(
     Ok(())
 }
 
+/// Notes which stored texts miss message `id`, which is shown again, so that
+/// restoring one marks the summary (#1019). A text written by revision
+/// `told_until` of the chat tells of it, and one where that is not known is
+/// marked. This cannot wait for the restore: a message keeps only the last
+/// time it was hidden.
+pub(super) fn mark_versions(
+    conn: &Connection,
+    chat_id: i64,
+    id: i64,
+    told_until: Option<i64>,
+) -> Result<()> {
+    let Some(s) = load(conn, chat_id)? else {
+        return Ok(());
+    };
+    // Versions with the same end cover the same messages, so one walk does.
+    let ends: Vec<i64> = conn
+        .prepare_cached(
+            "SELECT DISTINCT last_message_id FROM memory_entry_versions
+             WHERE entry_id = ?1 AND stale = 0 AND last_message_id >= ?2
+               AND (?3 IS NULL OR text_rev IS NULL OR text_rev > ?3)",
+        )?
+        .query_map(params![s.id, id, told_until], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for end in ends {
+        if up_to(conn, end, id)?.contains(&id) {
+            conn.prepare_cached(
+                "UPDATE memory_entry_versions SET stale = 1
+                 WHERE entry_id = ?1 AND last_message_id = ?2
+                   AND (?3 IS NULL OR text_rev IS NULL OR text_rev > ?3)",
+            )?
+            .execute(params![s.id, end, told_until])?;
+        }
+    }
+    Ok(())
+}
+
 /// Copies the summary to a copy of the chat. `map` maps old message ids to
 /// the copies; the summary comes along only when its last covered message
 /// was copied (a copy cut inside the covered range gets none). Only the
@@ -543,9 +600,10 @@ pub fn copy_summary(
     let id = conn.last_insert_rowid();
     conn.execute(
         "INSERT INTO memory_entry_versions (entry_id, rev, chat_id, content, last_message_id,
-            content_hash, source, connection_id, prompt, cleared, created_at)
+            content_hash, source, connection_id, prompt, cleared, created_at, text_rev,
+            stale)
          SELECT id, rev, chat_id, content, last_message_id, content_hash, source, connection_id, prompt,
-            0, ?2
+            0, ?2, text_rev, stale
          FROM memory_entries WHERE id = ?1",
         params![id, now],
     )?;

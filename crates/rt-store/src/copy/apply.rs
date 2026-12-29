@@ -1073,8 +1073,9 @@ impl Apply<'_> {
                 self.conn.execute(
                     "INSERT INTO memory_entry_versions (entry_id, rev, content, first_message_id,
                         last_message_id, content_hash, source, prompt, cleared, created_at,
-                        chat_id)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                        chat_id, stale, text_rev)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+                        (SELECT rev FROM chats WHERE id = ?11))",
                     params![
                         id,
                         v.rev,
@@ -1086,7 +1087,8 @@ impl Apply<'_> {
                         v.text.prompt,
                         v.cleared,
                         v.created_at,
-                        chat
+                        chat,
+                        v.stale
                     ],
                 )?;
             }
