@@ -5,10 +5,13 @@
 //! finishes, starts queued jobs while each connection is under its limit,
 //! and runs each one in its own task.
 
+use std::any::Any;
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use futures_util::FutureExt;
 use rt_store::generations::{self as gens, GenKind, Progress};
 use rt_store::rusqlite::Transaction;
 use rt_store::{Durability, connections};
@@ -168,6 +171,14 @@ async fn let_go(engine: &Engine, id: i64) {
     }
 }
 
+/// The words of a panic, for the log.
+fn what(panic: &(dyn Any + Send)) -> &str {
+    let owned = panic.downcast_ref::<String>().map(String::as_str);
+    owned
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or("unknown panic")
+}
+
 /// Recovers from the last run, then runs the queue until the process ends.
 pub fn spawn(engine: Engine) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -254,7 +265,13 @@ async fn dispatch(engine: &Engine) -> Result<()> {
             // A reply that ended during an update is still to be read.
             let update = (g.owner == gens::OWNER_TRACKER).then_some(g.id);
             let tracked_in = replied_in.or(g.chat_id.filter(|_| update.is_some()));
-            run(&st, g, rx).await;
+            // Unwinding past here would leave the job in the queue's hands
+            // for good, and its connection with it (#610).
+            let ran = AssertUnwindSafe(run(&st, g, rx)).catch_unwind().await;
+            if let Err(panic) = ran {
+                tracing::error!(id, panic = what(&*panic), "a job panicked");
+                crate::run::panicked(&st, user, id).await;
+            }
             let_go(&st, id).await;
             st.host.notify(user);
             st.queue.wake();
@@ -270,6 +287,9 @@ async fn dispatch(engine: &Engine) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod panic_tests;
 
 #[cfg(test)]
 mod tests {

@@ -55,8 +55,8 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
         held: HashMap::new(),
     };
     if let (Some(id), History::Present | History::Summary) = (cx.speaker.id, cx.speaker.knows) {
-        // An item has a stricter rule than [`Loaded::limit`]: hidden messages
-        // count, and so does what came before the speaker joined.
+        // An item has a stricter rule than [`Loaded::limit`]: what came before
+        // the speaker joined always counts.
         for i in (0..loaded.memories.len()).rev() {
             let f = &loaded.memories[i];
             if f.memory.kind.is_item()
