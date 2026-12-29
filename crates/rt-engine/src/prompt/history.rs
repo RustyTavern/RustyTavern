@@ -13,12 +13,12 @@ use rt_store::generations::{self as gens, HistoryTurn};
 use rt_store::rusqlite::Connection;
 
 use super::job::LeftOut;
-use super::{JobContext, PromptContext, memory, summary, tracker};
+use super::{JobContext, PromptContext, memory, recall, summary, tracker};
 
 pub(super) struct Loaded {
     /// Hidden messages already left out.
     turns: Vec<HistoryTurn>,
-    /// Every message, the hidden ones too, oldest first.
+    /// Every message up to here, hidden ones too, oldest first.
     all: Vec<i64>,
     /// The messages a limited speaker was there for; `None` when they know
     /// the whole chat.
@@ -62,6 +62,9 @@ pub(super) struct Added {
     all: Vec<i64>,
     pub(super) skipped: Vec<Skipped>,
     pub(super) left_out: Option<LeftOut>,
+    /// All the speaker may know, also what a summary or a memory takes out
+    /// of the history later. Empty when nothing is to be recalled.
+    pub(super) known: Vec<recall::Known>,
 }
 
 impl Added {
@@ -92,6 +95,9 @@ pub(super) fn add(
     let budget = Budget::default();
     let first_member = loaded.first_member;
     let mut shown = Vec::with_capacity(turns.len());
+    let recall = recall::wanted(cx.g);
+    let mut known = Vec::new();
+    let mut numbers = loaded.all.iter().zip(1..);
     input.history = turns
         .into_iter()
         .map(|h| {
@@ -113,6 +119,19 @@ pub(super) fn add(
                 Some(t) if !scripts.is_empty() => scripts.apply(t, Stage::Prompt, &text, &budget),
                 _ => text,
             };
+            if recall {
+                known.push(recall::Known {
+                    role,
+                    line: rt_prompt::recall::Line {
+                        id: h.id,
+                        // Both lists are in the chat's order.
+                        number: numbers.find(|(id, _)| **id == h.id).map_or(0, |(_, n)| n),
+                        name: h.name.clone(),
+                        text: text.clone(),
+                        in_prompt: false,
+                    },
+                });
+            }
             // On a model that sees images, each attachment sits after the
             // text it came with; other models get the text alone.
             if cx.vision {
@@ -134,6 +153,7 @@ pub(super) fn add(
         all: loaded.all,
         skipped,
         left_out,
+        known,
     }
 }
 

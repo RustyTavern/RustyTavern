@@ -2474,6 +2474,7 @@ mod preset_prompts;
 mod preset_tools;
 mod preset_values;
 mod prompt_parts;
+mod recall;
 mod revise;
 mod server_extensions;
 mod st_extensions;

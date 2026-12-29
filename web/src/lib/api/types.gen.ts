@@ -1055,10 +1055,25 @@ left_out?: LeftOut,
  */
 memories_left_out?: Array<MemoryLeftOut>, 
 /**
+ * Earlier messages brought back into this prompt because their words
+ * came up again, in the chat's order.
+ */
+recalled?: Array<RecalledMessage>, 
+/**
  * The tool calls the preset starts the reply with. Only in a preview:
  * a sent request has them with their results.
  */
 first_calls?: Array<FirstCall>, };
+
+export type RecalledMessage = { message_id: number, 
+/**
+ * Its place in the chat when the prompt was built, from 1.
+ */
+number: number, name: string, 
+/**
+ * The words that matched.
+ */
+words: Array<string>, };
 
 export type LeftOut = { 
 /**

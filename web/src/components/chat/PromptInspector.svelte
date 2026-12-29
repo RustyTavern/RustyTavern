@@ -190,6 +190,16 @@
           {#if preview.left_out.summary}{t('chat.prompt.summaryLeftOut', { name: preview.left_out.name })}{/if}
         </p>
       {/if}
+      {#if edited === null && preview.recalled?.length}
+        <div class="muted small recalled">
+          {t('chat.prompt.recalled', { count: preview.recalled.length })}
+          <ul>
+            {#each preview.recalled as r (r.message_id)}
+              <li>{t('chat.prompt.recalledFor', { number: r.number, name: r.name, words: r.words.join(', ') })}</li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
       {#if edited === null && preview.first_calls?.length}
         <p class="muted small left-out">{t('chat.prompt.firstCalls', { calls: preview.first_calls.map((c) => `${c.label} (${c.tool})`).join(', ') })}</p>
       {/if}
@@ -293,6 +303,7 @@
   .msg .role { font-weight: 600; }
   :global(.select.which) { width: 100%; min-width: 0; }
   .sentline { margin: 0; }
+  .recalled ul { margin: 2px 0 0; padding-left: 18px; max-height: 20vh; overflow-y: auto; overflow-wrap: anywhere; }
   .partsbar { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 2px 0 4px; }
   .only { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
   details { background: var(--bg-2); border-radius: var(--radius-sm); padding: 4px 8px; border-left: 3px solid transparent; }

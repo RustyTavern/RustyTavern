@@ -58,6 +58,10 @@ pub struct Sent {
     /// Memories that applied and were left out (MEM-01).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memories_left_out: Vec<crate::prompt::MemoryLeftOut>,
+    /// Earlier messages brought back because their words came up again
+    /// (MEM-12).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recalled: Vec<crate::prompt::RecalledMessage>,
 }
 
 impl Sent {
