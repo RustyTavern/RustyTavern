@@ -302,6 +302,16 @@ pub fn start(
     Ok(true)
 }
 
+/// Writes to a job without changing it, to learn whether the store takes
+/// writes.
+pub fn try_write(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE generations SET status = status WHERE id = ?1",
+        params![id],
+    )?;
+    Ok(())
+}
+
 /// Puts a running background job back in the queue so a reply can use its
 /// connection; it starts over later. Only summary and text jobs can: their
 /// text is not in the chat, so nothing the user sees is lost. False when

@@ -166,7 +166,7 @@ It exports one function, `handle(event, input)`. Input and answer are JSON text.
 | `schedule` | `hook:schedule` | Nothing | Not used | 60 s |
 | `route` | (none) | `name`, `input`, `chat_id` | Any JSON, up to 1 MB | 30 s |
 
-- **`before-prompt`** adds text to replies, `depth` messages from the end of the history: at most 10 texts and 32 KB together. The prompt inspector shows it under the extension's name. It is also called when the inspector shows a prompt (`preview`), so change nothing then. Summaries and model requests of extensions do not call it.
+- **`before-prompt`** adds text to replies, `depth` messages from the end of the history: at most 10 texts and 32 KB together. The prompt inspector shows it under the extension's name. It is also called when the inspector shows a prompt (`preview`), so change nothing then. A reply that could not start, for example because the disk was full, is tried again and calls it each time, so do not count replies with it. Summaries and model requests of extensions do not call it.
 - **`after-reply`**, **`import`** and **`schedule`** wait in the database and run behind the chat, one at a time per extension and user, in order. Each runs at most once: one that the server's end cut off is reported and not repeated. After a pause a schedule runs once, not once for every time it missed. The folder import from SillyTavern does not call `import`.
 - **`route`** answers `rt.server.call(name, input)` from the extension's own module. A request sent again gets the first answer. To refuse, return an error; its message reaches the caller.
 
