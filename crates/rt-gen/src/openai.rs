@@ -256,7 +256,10 @@ fn settings(target: &Target, req: &TextRequest) -> Map<String, Value> {
 /// Whether the model answers `stop` with a 400. [`at_stops`] cuts its
 /// replies instead.
 fn refuses_stops(target: &Target, model: &str) -> bool {
-    is_openai(target) && !is_before_thinking(model)
+    match target.service {
+        Some(s) => s.refuses_stops(model),
+        None => is_openai(target) && !is_before_thinking(model),
+    }
 }
 
 /// The reply as the model writes it, cut at the stop sequences it could not
@@ -812,13 +815,14 @@ mod live_tests {
         assert_eq!(body["prompt"], "Hi");
     }
 
-    /// A stand-in for `api.openai.com` whose `o4-mini` refuses `stop` and
-    /// writes on as the other speaker.
-    async fn openai() -> Target {
+    /// A stand-in for the service at `host`. Its `o4-mini` and `grok-4.7`
+    /// refuse `stop`, and every model writes on as the other speaker.
+    async fn stand_in(host: &str) -> Target {
         let app = Router::new().route(
             "/v1/chat/completions",
             post(|Json(b): Json<Value>| async move {
-                if b["model"] == "o4-mini" && b.get("stop").is_some() {
+                let thinks = b["model"] == "o4-mini" || b["model"] == "grok-4.7";
+                if thinks && b.get("stop").is_some() {
                     let m = "Unsupported parameter: 'stop' is not supported with this model.";
                     return Err((
                         axum::http::StatusCode::BAD_REQUEST,
@@ -838,31 +842,34 @@ mod live_tests {
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let client = reqwest::Client::builder()
             .no_proxy()
-            .resolve("api.openai.com", addr)
+            .resolve(host, addr)
             .build()
             .unwrap();
-        let url = format!("http://api.openai.com:{}/v1", addr.port());
+        let url = format!("http://{host}:{}/v1", addr.port());
         Target::new(client, &url::Url::parse(&url).unwrap(), None)
     }
 
     #[tokio::test]
     async fn a_thinking_model_answers_and_is_cut_at_the_other_speaker() {
-        let target = openai().await;
-        let req = TextRequest {
-            model: Some("o4-mini".into()),
-            stop: vec!["\nYou:".into()],
-            ..TextRequest::default()
-        };
-        let chunks: Vec<crate::Chunk> = crate::stream(&target, crate::Kind::OpenaiChat, &req)
-            .await
-            .unwrap()
-            .map(|r| r.unwrap())
-            .collect()
-            .await;
-        assert_eq!(crate::text_of(&chunks), "Hello.");
-        assert_eq!(
-            chunks.last(),
-            Some(&crate::Chunk::Finish(crate::Finish::Stop))
-        );
+        for (host, model) in [("api.openai.com", "o4-mini"), ("api.x.ai", "grok-4.7")] {
+            let target = stand_in(host).await;
+            let req = TextRequest {
+                model: Some(model.into()),
+                stop: vec!["\nYou:".into()],
+                ..TextRequest::default()
+            };
+            let chunks: Vec<crate::Chunk> = crate::stream(&target, crate::Kind::OpenaiChat, &req)
+                .await
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+                .await;
+            assert_eq!(crate::text_of(&chunks), "Hello.", "{model}");
+            assert_eq!(
+                chunks.last(),
+                Some(&crate::Chunk::Finish(crate::Finish::Stop)),
+                "{model}"
+            );
+        }
     }
 }
