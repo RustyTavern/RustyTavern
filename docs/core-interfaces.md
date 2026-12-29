@@ -115,10 +115,11 @@ A part leaves out what it does not need: the author's note only has `add`. `add`
 | 6 | Memories (#86) by their order, then the chat summary | No | #881 |
 | 7 | History, with text at a depth between its messages | Oldest first | extension text #121 #126, tracker states #94 |
 | 8 | Post-history instructions | No | |
-| 9 | The reply being revised | No | #187 |
-| 10 | Instruction for this reply | No | #97 |
-| 11 | Reply start | No | |
-| 12 | What this reply wrote before its tool calls, the calls and their results, and the reply start again | No | #122 #185 |
+| 9 | In a group, whose turn it is | No | #998 |
+| 10 | The reply being revised | No | #187 |
+| 11 | Instruction for this reply | No | #97 |
+| 12 | Reply start | No | |
+| 13 | What this reply wrote before its tool calls, the calls and their results, and the reply start again | No | #122 #185 |
 
 Every part is its own labeled segment, so the inspector shows it without extra work. Extensions add text only at place 7, with their name in the label.
 
@@ -126,7 +127,7 @@ Every part is its own labeled segment, so the inspector shows it without extra w
 
 - `PartsOrder::read` gives every part once: unknown and repeated names are skipped, and a part that is missing is on and goes after the one it follows in the built-in order. So a new part needs only its place in `PARTS`, not a change to stored lists. A value that is no list is no order.
 - `rt-engine/src/prompt/parts.rs` turns it into `Input::order` and leaves out what is switched off before anything is trimmed. Card fields next to each other are one system turn. The story layout of a prompt format is used only while no order is set.
-- The tools text goes right before the history once an order is set, after a summary or memories that stand there. Places 9 to 12 stay last, and texts at a depth stay at their depth, also with the history off.
+- The tools text goes right before the history once an order is set, after a summary or memories that stand there. Places 9 to 13 stay last, and texts at a depth stay at their depth, also with the history off.
 - A chat completion preset with prompt entries has its own order, and this setting is not used while it is active.
 - A queued reply keeps the order it was queued with. Summaries and text jobs use the built-in order with every part on.
 - With Summary off, automatic summaries pause, unless `summary_auto_when_off` is `true`. The page stores that answer together with the switch.

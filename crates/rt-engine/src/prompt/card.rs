@@ -11,6 +11,10 @@ use super::{PromptContext, setting};
 const DEFAULT_SYSTEM_PROMPT: &str = "This is a fictional roleplay between {{user}} and {{char}}. \
 Write {{char}}'s next reply. Stay in character and keep the story moving.";
 
+/// The same in a group chat, which is not a story of two (#998).
+const DEFAULT_GROUP_SYSTEM_PROMPT: &str = "This is a fictional roleplay between {{user}} and \
+several characters. Write {{char}}'s next reply. Stay in character and keep the story moving.";
+
 pub(super) fn card_text(card: &Option<CardJson>, key: &str) -> String {
     card.as_ref()
         .and_then(|c| c.str_field(key))
@@ -26,7 +30,14 @@ pub(super) fn add(cx: &PromptContext, input: &mut Input) {
         .and_then(Value::as_str)
         .map(str::to_string)
         .or_else(|| Some(card_text(card, "system_prompt")).filter(|s| !s.trim().is_empty()))
-        .unwrap_or_else(|| DEFAULT_SYSTEM_PROMPT.to_string());
+        .unwrap_or_else(|| {
+            let default = if cx.members.is_empty() {
+                DEFAULT_SYSTEM_PROMPT
+            } else {
+                DEFAULT_GROUP_SYSTEM_PROMPT
+            };
+            default.to_string()
+        });
     input.description = card_text(card, "description");
     input.personality = card_text(card, "personality");
     // A group can set one scenario for everyone instead of each card's.
