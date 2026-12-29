@@ -734,17 +734,6 @@ pub(crate) async fn panicked(engine: &Engine, user_id: i64, id: i64) {
     }
 }
 
-/// Ends a job as cancelled if it is waiting in the queue.
-pub(crate) async fn cancel_queued(engine: &Engine, id: i64) {
-    if let Err(e) = engine
-        .store
-        .write(Durability::Full, move |tx| gens::cancel_queued(tx, id))
-        .await
-    {
-        tracing::error!(error = %e, id, "could not cancel the job");
-    }
-}
-
 async fn end(
     engine: &Engine,
     id: i64,

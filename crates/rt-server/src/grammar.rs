@@ -112,7 +112,7 @@ pub async fn stop(
     op(&state, uid, &headers, b.op_id, target, move |tx| {
         let jobs = gens::repairs_running(tx, uid, id)?;
         for &job in &jobs {
-            engine.cancel_stored(tx, job)?;
+            engine.cancel_stored(tx, uid, job)?;
         }
         Ok((json!({ "stopped": jobs.len() }), None))
     })
