@@ -10,6 +10,7 @@ use rt_store::library::{self, NewVersion};
 use rt_store::memory::entries::{self, MemoryPatch, NewMemory};
 use rt_store::memory::{self, NewSummary, Range, Source, books};
 use rt_store::rusqlite::{Connection, Transaction};
+use rt_store::trash::{self, Kind};
 use rt_store::users::{self, Role};
 use rt_store::{Durability, Store};
 
@@ -260,6 +261,88 @@ async fn it_is_marked_when_nobody_noted_what_came_first() {
         hide(w.c, w.user, copied, true);
         hide(w.c, w.user, copied, false);
         assert!(!w.stale(theirs));
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_restored_version_is_marked_when_it_does_not_tell_of_a_message_shown_since() {
+    with(|w| {
+        let restore = |id, version| {
+            let rev = entries::memory(w.c, w.user, id).unwrap().rev;
+            entries::restore(w.c, w.user, id, version, rev).unwrap()
+        };
+        let told = w.remember(0, 2);
+        let beside = w.remember(2, 3);
+        w.hide(1, true);
+        let m = w.remember(0, 2);
+        w.hide(1, false);
+        assert!(w.stale(m) && !w.stale(told));
+        for id in [told, beside, m] {
+            w.change(id, &patch("tells of it"));
+            assert!(!w.stale(id));
+        }
+        // Hidden and shown once more: every text so far keeps what it was.
+        w.hide(1, true);
+        w.hide(1, false);
+        assert!(!restore(told, 1).stale, "written before it was hidden");
+        assert!(!restore(beside, 1).stale, "does not cover it");
+        let back = restore(m, 1);
+        assert!(back.stale, "written while it was hidden");
+
+        // The restored text is a version too, and is no better as one.
+        w.change(m, &patch("tells of it again"));
+        assert!(!w.stale(m));
+        assert!(restore(m, back.rev).stale);
+        w.change(m, &patch("tells of it once more"));
+        assert!(!restore(m, 2).stale, "written after it was shown");
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_version_somebody_said_is_right_comes_back_without_a_mark() {
+    with(|w| {
+        w.hide(1, true);
+        let m = w.remember(0, 2);
+        w.hide(1, false);
+        assert!(w.stale(m));
+        // Saving the same text clears the mark and makes no version.
+        w.change(m, &patch("text"));
+        assert!(!w.stale(m));
+        w.change(m, &patch("other"));
+        let rev = entries::memory(w.c, w.user, m)?.rev;
+        assert!(!entries::restore(w.c, w.user, m, 1, rev)?.stale);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_version_whose_chat_is_gone_misses_nothing() {
+    with(|w| {
+        let (c, u) = (w.c, w.user);
+        // A book that stays when the chat goes.
+        let sera = c.query_row("SELECT id FROM characters", [], |r| r.get(0))?;
+        let hers = books::create(c, u, "Hers", Scope::Character(sera), 0)?.id;
+        w.hide(1, true);
+        let n = NewMemory {
+            content: "text".into(),
+            ranges: w.range(0, 2),
+            ..NewMemory::default()
+        };
+        let m = entries::create(c, u, hers, &n)?.id;
+        w.hide(1, false);
+        w.change(m, &patch("tells of it"));
+        let rev = c.query_row("SELECT rev FROM chats WHERE id = ?1", [w.chat], |r| {
+            r.get(0)
+        })?;
+        trash::delete(c, u, Kind::Chat, w.chat, rev)?;
+        assert!(trash::purge(c, u, Kind::Chat, w.chat)?);
+        let rev = entries::memory(c, u, m)?.rev;
+        assert!(!entries::restore(c, u, m, 1, rev)?.stale);
         Ok(())
     })
     .await;

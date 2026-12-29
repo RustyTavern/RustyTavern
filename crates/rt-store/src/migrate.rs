@@ -547,6 +547,47 @@ mod tests {
         assert_eq!(noted, "[null,9,null]");
     }
 
+    /// The newest text is the memory's own; older ones were written before
+    /// what is hidden next.
+    #[test]
+    fn memory_versions_get_a_revision_and_a_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let backups = dir.path().join("b");
+        let mut conn = Connection::open(dir.path().join("t.db")).unwrap();
+        let at = MIGRATIONS
+            .iter()
+            .position(|m| m.name.contains("version_marks"))
+            .unwrap();
+        run_list(&mut conn, &backups, &MIGRATIONS[..at]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, handle, role, created_at) VALUES (1, 'a', 'user', 1);
+             INSERT INTO chats (id, user_id, kind, title, rev, created_at, updated_at)
+                 VALUES (5, 1, 'solo', 't', 9, 1, 1);
+             INSERT INTO memory_books (id, user_id, name, scope_kind, scope_id, created_at,
+                    updated_at)
+                 VALUES (3, 1, 'Scenes', 'chat', 5, 1, 1);
+             INSERT INTO memory_entries (id, user_id, book_id, chat_id, kind, content,
+                    content_hash, source, created_at, updated_at, rev, stale, text_rev)
+                 VALUES (11, 1, 3, 5, 'memory', 'New.', 'h', 'manual', 1, 1, 4, 1, 6),
+                        (12, 1, NULL, 5, 'summary', 'Sum.', 'h', 'manual', 1, 1, 1, 1, 6);
+             INSERT INTO memory_entry_versions (entry_id, rev, chat_id, content, content_hash,
+                    source, created_at)
+                 VALUES (11, 1, 5, 'Old.', 'h', 'manual', 1), (11, 3, 5, 'New.', 'h', 'manual', 1),
+                        (12, 1, 5, 'Sum.', 'h', 'manual', 1);",
+        )
+        .unwrap();
+        run_list(&mut conn, &backups, MIGRATIONS).unwrap();
+        let noted: String = conn
+            .query_row(
+                "SELECT group_concat(json_array(entry_id, rev, text_rev, stale), ' ')
+                 FROM (SELECT * FROM memory_entry_versions ORDER BY entry_id, rev)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(noted, "[11,1,9,0] [11,3,6,1] [12,1,null,0]");
+    }
+
     /// The extension_storage migration replaced the table extension state was in.
     #[test]
     fn extension_state_moves_into_spaces() {
