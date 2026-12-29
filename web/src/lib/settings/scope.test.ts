@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { http } from '../api/http';
+import { ApiError, http, NetworkError } from '../api/http';
 import type { Entry, Event } from '../api/types';
 import { app } from '../app.svelte';
 import { ScopeSettings } from './scope.svelte';
@@ -134,5 +134,17 @@ describe('a page load whose answer comes after changes made elsewhere', () => {
     loaded({ [KEY]: { value: 7, rev: 1 } });
     await load;
     expect(settings.entries[KEY]).toEqual({ value: 7, rev: 1 });
+  });
+});
+
+describe('a save that did not get through', () => {
+  it.each([
+    ['no answer', new NetworkError('offline'), /was not saved/],
+    ['a server problem', new ApiError(500, { error: 'internal', message: 'boom', outcome: 'may_have_run' }), /may not be saved/],
+  ])('does not promise to send it again after %s', async (_, error, says) => {
+    vi.mocked(http.post).mockRejectedValue(error);
+    const toast = vi.spyOn(app, 'toast').mockImplementation(() => 0);
+    expect(await settings.set(KEY, 0.2)).toBe(false);
+    expect(toast).toHaveBeenCalledWith(expect.stringMatching(says), 'error');
   });
 });
