@@ -404,7 +404,7 @@ async fn changing_a_covered_message_marks_it_out_of_date() {
         change(ids[2], 2);
         assert!(!stale(moved.id));
         assert!(entries::restore(c, u, moved.id, 1, 2)?.stale);
-        // The same messages: they were watched all along.
+        // Somebody said that this very text is right for these messages.
         assert!(!entries::update(c, u, moved.id, 3, &to(covers(ids[2], ids[2])))?.stale);
         assert!(!entries::restore(c, u, moved.id, 1, 4)?.stale);
         entries::update(c, u, moved.id, 5, &to(vec![]))?;

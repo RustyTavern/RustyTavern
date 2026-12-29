@@ -103,8 +103,11 @@ fn newest_job(conn: &Connection, chat_id: i64) -> Result<Option<GenView>> {
 
 /// The chat's newest summary job when it ended in an error and left no
 /// draft, so the summary panel can say why the summary did not update.
+/// Not a later catch-up chunk once the finished one it handed back to was
+/// accepted or discarded: its error was shown with that draft, and says
+/// that the draft still waits (#1004).
 pub fn failed_summary_job(conn: &Connection, chat_id: i64) -> Result<Option<GenView>> {
-    Ok(conn
+    let failed = conn
         .query_row(
             &format!(
                 "SELECT {COLUMNS} FROM generations
@@ -115,7 +118,17 @@ pub fn failed_summary_job(conn: &Connection, chat_id: i64) -> Result<Option<GenV
             row,
         )
         .optional()?
-        .filter(|g| g.status == "error" && g.draft.is_none()))
+        .filter(|g| g.status == "error" && g.draft.is_none());
+    let Some(from) = failed.as_ref().and_then(catch_up_from) else {
+        return Ok(failed);
+    };
+    let reviewed: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM generations
+                        WHERE id = ?1 AND draft IN ('accepted', 'discarded'))",
+        [from],
+        |r| r.get(0),
+    )?;
+    Ok(failed.filter(|_| !reviewed))
 }
 
 /// Queues the chunk after `g` in its catch-up, in the write that ends
