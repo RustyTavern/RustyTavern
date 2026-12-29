@@ -227,3 +227,30 @@ async fn recalled_messages_never_push_out_the_newest_one_behind_failed_replies()
     }
     assert!(recalled > 0, "some prompts have a recalled message");
 }
+
+/// A few words can tip a prompt over that is almost full. They do not stand
+/// in for a long message.
+#[tokio::test]
+async fn a_short_reply_that_tips_the_prompt_over_is_not_continued() {
+    let mut refusals = 0;
+    // From room for both to room for the message alone.
+    for card in (1500..2000).step_by(50) {
+        let reply = long("REPLY", 230);
+        let (mut g, _) = kobold(&[&[&reply], &["More."]], Does::Answer).await;
+        with_card(&mut g, card).await;
+        g.say("op-room-say01", &long("NEWEST", 4000)).await;
+        g.user_setting("context_length", json!(CONTEXT)).await;
+        let first = g.reply("op-room-gen01").await;
+        assert_eq!(first["status"], "done", "card of {card}: {first}");
+        let (_, j) = g
+            .generate("op-room-gen02", json!({"kind": "continue"}))
+            .await;
+        let done = g.ended(&j["id"]).await;
+        if done["status"] == "error" {
+            refusals += 1;
+        } else {
+            assert!(sent(&g, 1).contains("NEWEST"), "card of {card}");
+        }
+    }
+    assert!((1..10).contains(&refusals), "{refusals}");
+}

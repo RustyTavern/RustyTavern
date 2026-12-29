@@ -28,11 +28,18 @@ pub(super) fn has_newest(input: &Input, built: &Built) -> bool {
 }
 
 /// Whether the newest message is only missing because the text this reply
-/// goes on with or rewrites takes its room. That text is in the prompt, so
-/// the model still knows what it works on. `reply` is how long the reply may
-/// get without the room a revision takes for that text.
+/// goes on with or rewrites takes its room. That text is in the prompt, and
+/// stands in for the message when it is at least as long: a few words that
+/// tip a full prompt over do not. `reply` is how long the reply may get
+/// without the room a revision takes for that text.
 fn own_text_took_it(input: &Input, built: &Built, reply: usize) -> bool {
-    if built.tokens > room(input) {
+    let own = match &input.reply {
+        Reply::Continue { text, .. } => text.trim().len(),
+        _ => input.revise.trim().len(),
+    };
+    let mut newest = input.history.iter().rev().map(|t| t.text.trim().len());
+    let message = newest.find(|len| *len > 0).unwrap_or(0);
+    if built.tokens > room(input) || own < message {
         return false;
     }
     let mut without = input.clone();
