@@ -23,6 +23,8 @@ tokio = { workspace = true, features = ["time"] }
 tracing.workspace = true
 
 [dev-dependencies]
+reqwest.workspace = true
+rt-gen = { workspace = true, features = ["fake"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
 

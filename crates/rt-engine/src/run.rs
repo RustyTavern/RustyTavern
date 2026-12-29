@@ -712,6 +712,28 @@ async fn report(engine: &Engine, g: &GenView, p: rt_gen::Progress) {
     }
 }
 
+const PANICKED: &str = "RustyTavern hit an internal error, so this stopped. Try again. If it keeps happening, the server log says why.";
+
+/// Ends a job whose [`run`] panicked, keeping the text that was saved. The
+/// panic can come before the job is marked running; it is ended then too, or
+/// the queue would start it again and again. One that waits for the user's
+/// answer is whole and stays.
+pub(crate) async fn panicked(engine: &Engine, user_id: i64, id: i64) {
+    let ended = engine
+        .store
+        .write(Durability::Full, move |tx| {
+            let g = gens::get(tx, user_id, id)?;
+            if g.status != "waiting" {
+                gens::finish(tx, id, End::Error, &tidy(&g, &g.output), Some(PANICKED))?;
+            }
+            Ok(())
+        })
+        .await;
+    if let Err(e) = ended {
+        tracing::error!(error = %e, id, "could not end a job that panicked");
+    }
+}
+
 /// Ends a job as cancelled if it is waiting in the queue.
 pub(crate) async fn cancel_queued(engine: &Engine, id: i64) {
     if let Err(e) = engine

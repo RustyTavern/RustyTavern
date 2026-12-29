@@ -2470,6 +2470,7 @@ mod memory_drafts;
 mod memory_facts;
 mod memory_topic;
 mod names;
+mod panics;
 mod preset_prompts;
 mod preset_tools;
 mod preset_values;
