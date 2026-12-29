@@ -563,3 +563,56 @@ async fn a_hidden_message_the_older_summary_tells_of_marks_a_catch_up() {
     assert_eq!(s, StatusCode::OK, "{saved}");
     assert_eq!(saved["stale"], true, "{saved}");
 }
+
+/// #993: no part builds on one that lacks its end.
+#[tokio::test]
+async fn a_cut_off_first_chunk_stops_the_run_and_waits_for_review() {
+    let long = ["word "; 60];
+    let g = setup(&long, 1).await;
+    long_chat(&g, "op-cut1").await;
+    let (s, j) = catch_up(&g, "op-cut1-gen", 0).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let first = j["id"].as_i64().unwrap();
+    g.finished(first).await;
+    let jobs = summary_jobs(&g).await;
+    assert_eq!(jobs.len(), 1, "nothing more was queued");
+    let d = draft(&g).await;
+    assert_eq!(
+        (&d["id"], &d["draft"], &d["cut"]),
+        (&json!(first), &json!("open"), &json!(true)),
+        "{d}"
+    );
+    assert!(d["summary_left"].as_i64() > Some(0), "{d}");
+}
+
+/// #993: a whole text of fewer messages beats one that lacks its end.
+#[tokio::test]
+async fn a_cut_off_later_chunk_keeps_the_finished_ones() {
+    let long = ["word "; 60];
+    let fake =
+        FakeKobold::start_script(&[&["The road", " began."], &long], Duration::from_millis(1))
+            .await;
+    let url = fake.url();
+    let g = setup_at(fake, &url, json!({})).await;
+    long_chat(&g, "op-cut2").await;
+    let (s, j) = catch_up(&g, "op-cut2-gen", 0).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let first = j["id"].as_i64().unwrap();
+
+    let d = settled(&g).await;
+    assert_eq!(d["id"].as_i64(), Some(first), "{d}");
+    assert_eq!(
+        (&d["output"], &d["cut"]),
+        (&json!("The road began."), &json!(false))
+    );
+    assert!(
+        d["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("longest summary"),
+        "{d}"
+    );
+    let jobs = summary_jobs(&g).await;
+    assert_eq!(jobs.len(), 2, "nothing more was queued");
+    assert_eq!((jobs[1].status.as_str(), jobs[1].draft), ("error", None));
+}

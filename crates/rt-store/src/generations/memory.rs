@@ -142,10 +142,12 @@ fn complete(g: &GenView, s: &MemoryJob) -> bool {
     g.status == "done" && has_text(g) && !s.cut
 }
 
-/// Records that the token limit ended a job's answer.
+/// Records that the token limit ended a job's answer. Before [`super::finish`],
+/// which does not use such an answer as if it were whole.
 pub fn cut_job(conn: &Connection, id: i64) -> Result<()> {
     conn.execute(
-        "UPDATE generations SET detail = json_set(detail, '$.cut', json('true')) WHERE id = ?1",
+        "UPDATE generations SET detail = json_set(coalesce(detail, '{}'), '$.cut', json('true'))
+         WHERE id = ?1",
         [id],
     )?;
     Ok(())

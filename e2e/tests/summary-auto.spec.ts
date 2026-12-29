@@ -126,6 +126,30 @@ test('save without review: the summary updates by itself', async ({ page }) => {
   await expect(panel(page).getByRole('textbox', { name: 'Draft summary' })).toHaveCount(0);
 });
 
+test('save without review: an update the length limit cut off waits and says so', { tag: '@phone' }, async ({ page }) => {
+  const title = 'cut off';
+  const id = await newChat(title);
+  const set = (key: string, value: unknown) => ({ scope: `chat:${id}`, key, value, base_rev: 0 });
+  await env.api.post('/api/settings', {
+    changes: [set('summary_auto_every', 3), set('summary_auto_save', true), set('summary_max_tokens', 4)],
+  });
+  await open(page, title);
+  await openPanel(page);
+  model.setReply('They crossed the river and then the bridge fell.');
+  await env.api.post(`/api/chats/${id}/messages`, { text: `more ${title}` });
+  await reply(id);
+  await expect(panel(page).getByRole('textbox', { name: 'Draft summary' })).toHaveValue('They crossed the river');
+  await expect(panel(page).getByTestId('summary-cut')).toContainText('its end is missing');
+  expect((await env.api.get<any>(`/api/chats/${id}/summary`)).summary).toBeNull();
+
+  // A longer limit, and the whole text has no such notice.
+  await env.api.post('/api/settings', { changes: [{ ...set('summary_max_tokens', 100), base_rev: 1 }] });
+  await panel(page).getByRole('button', { name: 'Discard' }).click();
+  await panel(page).getByRole('button', { name: 'Summarize', exact: true }).click();
+  await expect(panel(page).getByRole('textbox', { name: 'Draft summary' })).toHaveValue('They crossed the river and then the bridge fell.');
+  await expect(panel(page).getByTestId('summary-cut')).toHaveCount(0);
+});
+
 test('with the panel closed, the chat says a draft is waiting', { tag: '@phone' }, async ({ page }) => {
   const title = 'notice';
   const id = await newChat(title);
