@@ -413,17 +413,14 @@ fn whose_turn(input: &Input) -> Option<String> {
             input.user_name
         );
     }
-    let joins = joins_scene(input);
-    if joins {
-        out += &format!(
-            "The scene is only where the messages are set, and {name} is there too, away from \
-             any other place named above. "
-        );
+    let company = joins(input);
+    if let Some(company) = &company {
+        out += &format!("{name} has come to where {company}, and is with them now. ");
     }
     if to.is_some() {
-        out += &match joins {
-            true => format!("{name} heard it. "),
-            false => format!("{name} is in the same place and heard it. "),
+        out += &match company {
+            Some(_) => format!("{name} heard it. "),
+            None => format!("{name} is in the same place and heard it. "),
         };
         heard = ", as someone it was not said to";
     }
@@ -434,14 +431,22 @@ fn whose_turn(input: &Input) -> Option<String> {
     Some(out)
 }
 
-/// The speaker is new in a scene that others set, and brings a scenario from
-/// their own card. A model then often puts them in the card's place (#1008).
-/// Once they have written, their own messages say where they are.
-fn joins_scene(input: &Input) -> bool {
-    !input.spoke_before
-        && !input.shared_scenario
-        && !input.scenario.trim().is_empty()
-        && input.history.iter().any(|t| t.role == Role::Character)
+/// Who is in the scene the speaker comes into, as "Ann and Rin are". A model
+/// often puts someone new in the place of their own card's scenario instead
+/// (#1008). Naming who they are with works where naming the scene does not.
+/// `None` once they have written: their own messages then say where they are.
+fn joins(input: &Input) -> Option<String> {
+    if input.spoke_before || input.shared_scenario || input.scenario.trim().is_empty() {
+        return None;
+    }
+    let mut turns = input.history.iter().rev();
+    let last = turns.find(|t| t.role == Role::Character)?;
+    let user = &input.user_name;
+    Some(match input.others.contains(&last.name) {
+        true => format!("{} and {user} are", last.name),
+        // Whoever wrote it has left the chat.
+        false => format!("{user} is"),
+    })
 }
 
 /// Whom the user's newest message answers: the other characters who wrote
@@ -1521,39 +1526,48 @@ mod tests {
     }
 
     #[test]
-    fn a_character_new_in_a_scene_is_told_to_be_there() {
+    fn a_character_new_in_a_scene_is_told_who_is_there() {
         let mut i = input(0);
-        i.others = vec!["Ann".into()];
-        i.unbroken = 2;
-        i.history = [(Role::Character, "Ann"), (Role::User, "Rin")]
+        i.others = vec!["Ann".into(), "Bo".into()];
+        i.unbroken = 3;
+        let turns = [
+            (Role::Character, "Bo"),
+            (Role::Character, "Ann"),
+            (Role::User, "Rin"),
+        ];
+        i.history = turns
             .map(|(role, name)| Turn {
                 role,
                 name: name.into(),
                 text: "Hm.".into(),
             })
             .into();
-        let scene = "The scene is only where the messages are set, and Sera is there too";
+        let scene = "Sera has come to where Ann and Rin are, and is with them now. ";
         let text = whose_turn(&i).unwrap();
-        assert!(text.contains(scene), "{text}");
-        assert!(text.contains("named above. Sera heard it. "), "{text}");
+        assert!(text.contains(&format!("otherwise. {scene}Sera heard it. What")));
         i.unbroken = 0;
-        let text = whose_turn(&i).unwrap();
-        assert!(text.starts_with(&format!("[{scene}")), "{text}");
-        assert!(!text.contains("heard it"), "{text}");
-        i.unbroken = 2;
+        assert!(
+            whose_turn(&i)
+                .unwrap()
+                .starts_with(&format!("[{scene}What"))
+        );
+        i.others.remove(0);
+        assert!(whose_turn(&i).unwrap().contains("to where Rin is, and is"));
+        i.others.push("Ann".into());
+        i.unbroken = 3;
         let changes: [fn(&mut Input); 4] = [
             |i| i.spoke_before = true,
             |i| i.shared_scenario = true,
             |i| i.scenario = " ".into(),
-            |i| i.history[0].role = Role::User,
+            |i| i.history.retain(|t| t.role == Role::User),
         ];
         for (n, change) in changes.iter().enumerate() {
             let mut i = i.clone();
             change(&mut i);
             let text = whose_turn(&i).unwrap();
-            assert!(!text.contains("The scene is"), "{n}: {text}");
+            assert!(!text.contains("has come to"), "change {n}");
             let same_place = text.contains("Sera is in the same place and heard it. ");
-            assert_eq!(same_place, n < 3, "{n}: {text}");
+            assert_eq!(same_place, n < 3, "change {n}");
         }
     }
 

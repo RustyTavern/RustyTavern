@@ -57,7 +57,7 @@ test('a character added before the first message answers as itself', async ({ pa
   expect(sent).toContain("Write only Tobin's next message");
   // His card names another place, and he is new here (#1008).
   expect(sent).toContain('Tobin is at home.');
-  expect(sent).toContain('The scene is only where the messages are set, and Tobin is there too');
+  expect(sent).toContain('Tobin has come to where Mara and You are, and is with them now.');
 
   await page.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: /See and edit the prompt/ }).click();

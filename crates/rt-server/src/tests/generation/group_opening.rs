@@ -293,7 +293,7 @@ async fn the_group_scenario_replaces_the_cards() {
 }
 
 #[tokio::test]
-async fn a_member_new_in_the_chat_is_told_to_be_in_its_scene() {
+async fn a_member_new_in_the_chat_is_told_who_is_there() {
     let g = setup(&["Sure."], 1).await;
     let ann = v3_character(&g, "Ann").await;
     let bo = v3_character(&g, "Bo").await;
@@ -302,7 +302,7 @@ async fn a_member_new_in_the_chat_is_told_to_be_in_its_scene() {
         assert_eq!(s, StatusCode::OK, "{j}");
         let text = j["prompt"].as_str().unwrap();
         assert!(text.contains("own scenario."), "{text}");
-        text.contains("The scene is only where the messages are set")
+        text.contains(" has come to where ")
     };
     let new = |who: i64| json!({"kind": "new", "target": who});
 
