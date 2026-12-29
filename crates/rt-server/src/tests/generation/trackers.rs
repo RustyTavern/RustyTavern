@@ -415,6 +415,54 @@ async fn a_member_who_was_not_there_does_not_get_the_state() {
     check().await;
 }
 
+/// The state is of a message Ann was there for, but it also tells of earlier
+/// ones that she missed and that are deleted by now (#1029).
+#[tokio::test]
+async fn a_state_of_deleted_messages_still_stays_from_who_missed_them() {
+    let g = script(&[&[HURT]], 1).await;
+    let chat = g.chat;
+    let view = chat_view(&g, chat).await;
+    let sera = view["members"][0]["character_id"].clone();
+    let missed = view["messages"].as_array().unwrap().iter();
+    let missed: Vec<Value> = missed
+        .map(|m| json!({"id": m["id"], "base_rev": m["rev"]}))
+        .collect();
+    let ann = json!(named_character(&g.h.store, g.me, "Ann", "A sailor.").await);
+    for (path, op, history) in [
+        ("", "op-tr-d-mem1", None),
+        ("/update", "op-tr-d-mem2", Some("present")),
+    ] {
+        let mut body = json!({"character_id": ann, "op_id": op});
+        if let Some(history) = history {
+            body["history"] = json!(history);
+        }
+        body["base_rev"] = chat_view(&g, chat).await["rev"].clone();
+        let (s, j) = g
+            .send_to(&format!("/api/chats/{chat}/members{path}"), body)
+            .await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+    }
+    g.say("op-tr-d-say", "Welcome aboard.").await;
+    g.track("op-tr-d").await;
+    let (_, job) = g.run_trackers("op-tr-d-run").await;
+    g.finished(job["id"].as_i64().unwrap()).await;
+    let check = async || {
+        for (who, knows) in [(&sera, true), (&ann, false)] {
+            let body = json!({"kind": "new", "target": who});
+            let (s, p) = g.send_to(&format!("/api/chats/{chat}/prompt"), body).await;
+            assert_eq!(s, StatusCode::OK, "{p}");
+            assert_eq!(p.to_string().contains("Health: 60"), knows, "{p}");
+        }
+    };
+    check().await;
+    let body = json!({"op_id": "op-tr-d-del", "items": missed});
+    let (s, j) = g
+        .send_to(&format!("/api/chats/{chat}/messages/delete"), body)
+        .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    check().await;
+}
+
 #[tokio::test]
 async fn trackers_are_made_from_templates_changed_and_deleted() {
     let g = setup(&["x"], 1).await;
