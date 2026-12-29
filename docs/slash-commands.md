@@ -33,7 +33,7 @@ Several commands can run in a row: one per line, or with a `|` before the next s
 - One command takes at most 200 messages. A range outside the chat runs nothing. A service that wants a person to start each request (NovelAI) takes one message at a time.
 - "Stop fixing" above the message box, or `/stop`, ends all of it. What was fixed stays fixed, and the old text is under "edited".
 
-**Grammar fix limit** (Settings, Reply settings, Limits) says how much a fix may change before it waits for you to accept or reject it, from 0 to 100 percent of the words of each paragraph. 25 is the built-in value. It applies to every Fix grammar, and a command keeps the value it started with.
+**Grammar fix limit** (Settings, Reply settings, Limits) says how much a fix may change before it waits for you to accept or reject it, from 0 to 100 percent of the words of each paragraph. It is rounded up to whole words, so a short paragraph can change a little more. 25 is the built-in value. It applies to every Fix grammar, and a command keeps the value it started with.
 
 - Repaired spelling and endings do not count as changed words. Words that are only left out count four times, over the whole message.
 - Below 100, a fix also waits when it changes a name, a number, a "not", formatting, links or paragraphs, when it adds to or cuts the end of a paragraph, or when many of its changes are in one place.

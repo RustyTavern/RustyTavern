@@ -111,4 +111,10 @@ it('says how many were skipped, once', () => {
   n.skip(1, 2);
   end('cancelled', null);
   expect(said).toHaveLength(2);
+  // An earlier batch ended before the request was refused.
+  n.skip(1, 3);
+  end('done', true);
+  n.skip(1, -3);
+  end('done', true);
+  expect(said[3]![0]).not.toContain('skipped');
 });

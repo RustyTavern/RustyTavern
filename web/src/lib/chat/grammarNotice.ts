@@ -32,7 +32,8 @@ export class GrammarNotice {
   /** Messages left out of the repairs about to be asked for; less than 0 takes them back when the request was refused. */
   skip(chatId: number, count: number): void {
     const all = this.tally(chatId);
-    all.skipped += count;
+    // An earlier batch may have ended in between, and its notice said them.
+    all.skipped = Math.max(0, all.skipped + count);
     this.chats.set(chatId, all);
   }
 
