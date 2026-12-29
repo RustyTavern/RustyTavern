@@ -187,6 +187,9 @@ pub struct Input {
     pub others: Vec<String>,
     /// `scenario` was written for the whole group, not on the speaker's card.
     pub shared_scenario: bool,
+    /// The speaker has written in this chat before, also in a message that
+    /// is left out of the prompt.
+    pub spoke_before: bool,
     /// Memories that are not at a depth, right before the summary and always
     /// kept, as `(source, text)`.
     pub memories: Vec<(String, String)>,
@@ -403,12 +406,25 @@ fn whose_turn(input: &Input) -> Option<String> {
     let others = any_of(&input.others)?;
     let mut out = String::from("[");
     let mut heard = "";
-    if let Some(to) = answered(input, name) {
+    let to = answered(input, name);
+    if let Some(to) = &to {
         out += &format!(
-            "{}'s last message answers {to}, unless it says otherwise. {name} is in the same \
-             place and heard it. ",
+            "{}'s last message answers {to}, unless it says otherwise. ",
             input.user_name
         );
+    }
+    let joins = joins_scene(input);
+    if joins {
+        out += &format!(
+            "The scene is only where the messages are set, and {name} is there too, away from \
+             any other place named above. "
+        );
+    }
+    if to.is_some() {
+        out += &match joins {
+            true => format!("{name} heard it. "),
+            false => format!("{name} is in the same place and heard it. "),
+        };
         heard = ", as someone it was not said to";
     }
     out += &format!(
@@ -416,6 +432,16 @@ fn whose_turn(input: &Input) -> Option<String> {
          {what}{heard}.]"
     );
     Some(out)
+}
+
+/// The speaker is new in a scene that others set, and brings a scenario from
+/// their own card. A model then often puts them in the card's place (#1008).
+/// Once they have written, their own messages say where they are.
+fn joins_scene(input: &Input) -> bool {
+    !input.spoke_before
+        && !input.shared_scenario
+        && !input.scenario.trim().is_empty()
+        && input.history.iter().any(|t| t.role == Role::Character)
 }
 
 /// Whom the user's newest message answers: the other characters who wrote
@@ -1495,6 +1521,43 @@ mod tests {
     }
 
     #[test]
+    fn a_character_new_in_a_scene_is_told_to_be_there() {
+        let mut i = input(0);
+        i.others = vec!["Ann".into()];
+        i.unbroken = 2;
+        i.history = [(Role::Character, "Ann"), (Role::User, "Rin")]
+            .map(|(role, name)| Turn {
+                role,
+                name: name.into(),
+                text: "Hm.".into(),
+            })
+            .into();
+        let scene = "The scene is only where the messages are set, and Sera is there too";
+        let text = whose_turn(&i).unwrap();
+        assert!(text.contains(scene), "{text}");
+        assert!(text.contains("named above. Sera heard it. "), "{text}");
+        i.unbroken = 0;
+        let text = whose_turn(&i).unwrap();
+        assert!(text.starts_with(&format!("[{scene}")), "{text}");
+        assert!(!text.contains("heard it"), "{text}");
+        i.unbroken = 2;
+        let changes: [fn(&mut Input); 4] = [
+            |i| i.spoke_before = true,
+            |i| i.shared_scenario = true,
+            |i| i.scenario = " ".into(),
+            |i| i.history[0].role = Role::User,
+        ];
+        for (n, change) in changes.iter().enumerate() {
+            let mut i = i.clone();
+            change(&mut i);
+            let text = whose_turn(&i).unwrap();
+            assert!(!text.contains("The scene is"), "{n}: {text}");
+            let same_place = text.contains("Sera is in the same place and heard it. ");
+            assert_eq!(same_place, n < 3, "{n}: {text}");
+        }
+    }
+
+    #[test]
     fn nobody_is_named_as_answered_past_a_left_out_message() {
         let mut i = input(0);
         i.others = vec!["Ann".into(), "Bo".into()];
@@ -1647,6 +1710,7 @@ mod story_tests {
             members: vec![],
             others: vec![],
             shared_scenario: false,
+            spoke_before: false,
             before_history: vec![],
             memories: vec![],
             unbroken: 0,
@@ -1700,6 +1764,7 @@ mod macro_tests {
             members: vec![],
             others: vec![],
             shared_scenario: false,
+            spoke_before: false,
             before_history: vec![],
             memories: vec![],
             unbroken: 0,
