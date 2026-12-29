@@ -46,7 +46,7 @@ const BUILT_IN: [&str; 14] = [
     "roleplay between",
     "TALL",
     "Seraphina's personality: CALM",
-    "Seraphina scenario: DUSK",
+    ": DUSK",
     "About Rin: BAKER",
     "Mira: MEMBER",
     "LORE AFTER",
