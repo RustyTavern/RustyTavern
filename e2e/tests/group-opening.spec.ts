@@ -78,6 +78,7 @@ test('the opening and the scenario change on both devices', async ({ page, brows
   }
 
   const scenario = (p: Page) => p.getByRole('dialog').getByPlaceholder("Leave empty to use each character's own scenario");
+  await expect(page.getByRole('dialog')).toContainText('keeps the characters together in one place');
   await scenario(page).fill('Everyone is stuck in one lift.');
   await scenario(page).blur();
   await expect(scenario(other)).toHaveValue('Everyone is stuck in one lift.');

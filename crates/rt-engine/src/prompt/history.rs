@@ -25,11 +25,16 @@ pub(super) struct Loaded {
     seen: Option<HashSet<i64>>,
     /// Who `{{char}}` is in messages no character wrote.
     first_member: String,
+    spoke_before: bool,
 }
 
 pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> {
     let mut turns = gens::history(c, cx.chat_id, cx.history_end)?;
     let all: Vec<i64> = turns.iter().map(|h| h.id).collect();
+    // A reply that failed before its first word says nothing of a scene.
+    let spoke_before = turns.iter().any(|h| {
+        h.author_kind == "character" && h.author_id == cx.speaker.id && !h.text.trim().is_empty()
+    });
     turns.retain(|h| !h.hidden);
     let seen = match (cx.speaker.id, cx.speaker.knows) {
         (None, _) | (_, History::All) => None,
@@ -40,6 +45,7 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
         all,
         seen,
         first_member: rt_store::names::first_member(c, cx.chat_id)?,
+        spoke_before,
     })
 }
 
@@ -99,6 +105,7 @@ pub(super) fn add(
     let mut scripts = Prepared::new(cx.scripts, Stage::Prompt);
     let budget = Budget::default();
     let first_member = loaded.first_member;
+    input.spoke_before = loaded.spoke_before;
     let mut shown = Vec::with_capacity(turns.len());
     let recall = recall::wanted(cx.g);
     let mut known = Vec::new();
