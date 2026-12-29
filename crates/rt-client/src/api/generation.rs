@@ -137,12 +137,36 @@ pub struct Generation {
     pub progress: Option<ServiceProgress>,
 }
 
-/// The reply a job repairs. `changed` is null until the job has ended well;
-/// false means that there was nothing to repair.
+/// The reply a job repairs. `changed` is null until that is settled; false
+/// means that there was nothing to repair. `held` means that the fix changed
+/// too much to be saved without asking; see `HeldFix`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Repair {
     pub message_id: i64,
     pub changed: Option<bool>,
+    #[serde(default)]
+    pub held: bool,
+}
+
+/// `GET /api/chats/{id}/grammar-fixes`: a fix that waits for the user, who
+/// accepts it below or rejects it with `/api/generations/{id}/used`. It is
+/// for a reply that still reads `before`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct HeldFix {
+    pub generation_id: i64,
+    pub message_id: i64,
+    pub before: String,
+    pub after: String,
+    /// Why it was not saved without asking.
+    pub why: String,
+}
+
+/// `POST /api/grammar-fixes/{generation_id}/accept`: saves it as an edit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AcceptFix {
+    pub op_id: String,
+    /// The reply's revision that was on screen.
+    pub base_rev: i64,
 }
 
 /// `POST /api/chats/{id}/messages/fix-grammar`: one job for each reply.
@@ -547,5 +571,5 @@ pub struct RestoreMessageVersion {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; GenerateKind, GenerateRequest, GenerationStatus, Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration, FixGrammar, Repair, UseGeneration, MoveGeneration, PreviewRequest, Segment, PromptMessage, PromptRole, PromptPreview, RecalledMessage, LeftOut, FirstCall, LoreWhy, LoreUse, MessageLore, MessageVersion, VersionKind, MessageVersions, RestoreMessageVersion, SegmentChange, SegmentDiff, SentSummary, SentRequest, DraftStatus, SummaryCatchUp, AutoFinish, ServiceProgress]
+    crate::typescript::decls![cfg; GenerateKind, GenerateRequest, GenerationStatus, Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration, FixGrammar, Repair, HeldFix, AcceptFix, UseGeneration, MoveGeneration, PreviewRequest, Segment, PromptMessage, PromptRole, PromptPreview, RecalledMessage, LeftOut, FirstCall, LoreWhy, LoreUse, MessageLore, MessageVersion, VersionKind, MessageVersions, RestoreMessageVersion, SegmentChange, SegmentDiff, SentSummary, SentRequest, DraftStatus, SummaryCatchUp, AutoFinish, ServiceProgress]
 }

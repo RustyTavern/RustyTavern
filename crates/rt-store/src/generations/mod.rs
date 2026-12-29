@@ -25,7 +25,7 @@ use crate::conversation as conv;
 use crate::error::{Result, StoreError};
 use crate::sync;
 
-pub use grammar::{Repair, RepairView, to_repair};
+pub use grammar::{Held, HeldFix, Repair, RepairView, accept_fix, held_fixes, to_repair};
 pub(crate) use history::written_head;
 pub use history::{HistoryTurn, history, history_end, turns};
 pub use memory::{

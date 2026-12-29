@@ -12,7 +12,15 @@ she steps inside and calls out for {{user}} twice, listening to the clock.";
 const P3: &str = "Then she draws the knife. \"I know you killed him,\" she says.";
 
 fn repair(original: &str, fixed: &str) -> Result<String, &'static str> {
-    read(original, &format!("<reply>\n{fixed}\n</reply>"))
+    saved(original, &format!("<reply>\n{fixed}\n</reply>"))
+}
+
+/// What is saved without asking.
+fn saved(original: &str, answer: &str) -> Result<String, &'static str> {
+    match read(original, answer)? {
+        Fix::Repair(text) => Ok(text),
+        Fix::Review { why, .. } => Err(why),
+    }
 }
 
 #[track_caller]
@@ -31,7 +39,7 @@ fn takes_only_what_is_between_the_marks() {
         format!("<reply>\n{FIXED}\n</reply>"),
         format!("Sure!\n<reply>{FIXED}</reply>\nI fixed two errors."),
     ] {
-        assert_eq!(read(RUN_ON, &answer).as_deref(), Ok(FIXED), "{answer}");
+        assert_eq!(saved(RUN_ON, &answer).as_deref(), Ok(FIXED), "{answer}");
     }
     for answer in [
         FIXED.to_string(),
@@ -47,6 +55,30 @@ fn takes_only_what_is_between_the_marks() {
     let quoted = "She types </reply> and waits for him";
     taken(quoted, "She types </reply> and waits for him.");
     assert!(read(quoted, "<reply>She types </reply> and").is_err());
+}
+
+#[test]
+fn a_whole_answer_that_changes_too_much_is_left_to_a_person() {
+    let rewrite = "Thunder rolls over the hills while {{user}} waits.";
+    for text in [rewrite, "She doesn't like the rain and {{user}} waits."] {
+        let answer = format!("Here you go:\n<reply>\n{text}\n</reply>\nI fixed it.");
+        match read(RUN_ON, &answer) {
+            Ok(Fix::Review { text: t, why }) => {
+                assert_eq!(t, text);
+                assert!(!why.is_empty());
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    // Never one that is not whole, or that lost a variable.
+    for answer in [
+        rewrite.to_string(),
+        format!("<reply>{rewrite}"),
+        "<reply>Thunder rolls over the hills.</reply>".into(),
+        "<reply></reply>".into(),
+    ] {
+        assert!(read(RUN_ON, &answer).is_err(), "{answer}");
+    }
 }
 
 #[test]

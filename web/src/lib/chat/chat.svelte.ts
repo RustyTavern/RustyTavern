@@ -43,6 +43,7 @@ import { MemoryDrafts } from '../memory/drafts.svelte';
 import { isReply, queue, type ReplyJob } from './generation.svelte';
 import { t } from '../i18n/index.svelte';
 import { tabOverrides } from '../settings/tabOverrides.svelte';
+import { GrammarFixes } from './grammarFixes.svelte';
 import { fillNames } from './names';
 import { utf8Length } from './utf8';
 
@@ -112,6 +113,8 @@ export class ChatState {
   readonly summary = new SummaryState(this);
   /** The memories being written for this chat or waiting for review, and the panel (MEM-02). */
   readonly memories = new MemoryDrafts(this);
+  /** Grammar fixes that wait for the user to accept or reject them (#988). */
+  readonly fixes = new GrammarFixes(this);
   /** Asks for a reply the way the open chat does, with its instruction bar. Null while no view shows this chat. */
   askReply: (() => Promise<void>) | null = null;
   /** The reply request the last delivered message led to. */

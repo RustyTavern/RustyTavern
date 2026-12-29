@@ -49,7 +49,10 @@ async fn fix(g: &Gen, op: &str, items: &[(i64, i64)], more: Value) -> (StatusCod
 async fn one(g: &Gen, op: &str, m: i64, rev: i64) -> i64 {
     let (s, j) = fix(g, op, &[(m, rev)], json!({})).await;
     assert_eq!(s, StatusCode::OK, "{j}");
-    assert_eq!(j[0]["repair"], json!({"message_id": m, "changed": null}));
+    assert_eq!(
+        j[0]["repair"],
+        json!({"message_id": m, "changed": null, "held": false})
+    );
     j[0]["id"].as_i64().unwrap()
 }
 
@@ -104,7 +107,6 @@ async fn a_reply_without_mistakes_is_not_touched() {
 #[tokio::test]
 async fn an_answer_that_is_not_a_repair_changes_nothing() {
     for answer in [
-        "<reply>Thunder rolls over the hills while {{user}} waits for that door.</reply>",
         // Whole, but nothing says so, or where the reply ends.
         "She opens the gate. It creaks loudly, and {{user}} steps in. I fixed two mistakes!",
         "<reply>She opens the gate. It creaks loudly.</reply>",
@@ -119,6 +121,7 @@ async fn an_answer_that_is_not_a_repair_changes_nothing() {
         assert!(done["error"].as_str().unwrap().contains("left as it was"));
         let after = g.message(m).await;
         assert_eq!((text(&after), &after["rev"]), (BROKEN, &json!(rev)));
+        assert_eq!(held(&g).await, json!([]), "{answer}");
     }
 }
 
@@ -145,7 +148,7 @@ async fn a_passage_or_a_meaning_that_was_lost_is_not_saved() {
         ),
     ] {
         let (done, now) = repaired(&before, after).await;
-        assert_eq!(done["status"], "error", "{done}");
+        assert_eq!(done["repair"]["held"], true, "{done}");
         assert_eq!(now, before);
     }
 }
@@ -405,4 +408,163 @@ async fn one_of_several_is_not_sent_to_a_service_that_wants_a_person() {
         );
     }
     assert_eq!(g.fake.requests().len(), sent, "nothing was sent");
+}
+
+const REWRITE: &str = "Thunder rolls over the hills while {{user}} waits for that door.";
+
+async fn held(g: &Gen) -> Value {
+    let path = format!("/api/chats/{}/grammar-fixes", g.chat);
+    let (s, _, j) = send(&g.h.app, get(&path, None)).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    j
+}
+
+async fn accept(g: &Gen, op: &str, id: i64, rev: i64) -> (StatusCode, Value) {
+    let path = format!("/api/grammar-fixes/{id}/accept");
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(&path, json!({"op_id": op, "base_rev": rev})),
+    )
+    .await;
+    (s, j)
+}
+
+async fn reject(g: &Gen, op: &str, id: i64) -> Value {
+    let path = format!("/api/generations/{id}/used");
+    let (s, _, j) = send(&g.h.app, post_local(&path, json!({"op_id": op}))).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    j
+}
+
+/// A reply with a fix of it that waits: the message, its revision, the job.
+async fn waiting(g: &Gen) -> (i64, i64, i64) {
+    let (m, rev) = broken(g).await;
+    let id = one(g, "op-gr-held-1", m, rev).await;
+    let done = g.finished(id).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(
+        done["repair"],
+        json!({"message_id": m, "changed": null, "held": true})
+    );
+    assert!(done["used_at"].is_null(), "{done}");
+    (m, rev, id)
+}
+
+#[tokio::test]
+async fn a_fix_that_changes_too_much_waits_and_can_be_accepted() {
+    let g = setup(&[&marked(REWRITE)], 1).await;
+    let (m, rev, id) = waiting(&g).await;
+    let before = g.message(m).await;
+    assert_eq!((text(&before), &before["rev"]), (BROKEN, &json!(rev)));
+    // A restart does not lose it.
+    g.h.store
+        .write(rt_store::Durability::Full, |tx| gens::recover(tx))
+        .await
+        .unwrap();
+    let list = held(&g).await;
+    assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list[0]["generation_id"], id);
+    assert_eq!(list[0]["message_id"], m);
+    assert_eq!(list[0]["before"], BROKEN);
+    assert_eq!(list[0]["after"], REWRITE);
+    assert!(list[0]["why"].as_str().unwrap().contains("too many words"));
+
+    let (s, j) = accept(&g, "op-gr-yes-01", id, rev).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(text(&j["message"]), REWRITE);
+    // The answer was lost, so it is sent again.
+    let (s, again) = accept(&g, "op-gr-yes-01", id, rev).await;
+    assert_eq!((s, &again), (StatusCode::OK, &j));
+    // Another device accepts it too.
+    let now = j["message"]["rev"].as_i64().unwrap();
+    let (s, j) = accept(&g, "op-gr-yes-02", id, now).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+
+    let after = g.message(m).await;
+    assert_eq!((text(&after), &after["rev"]), (REWRITE, &json!(now)));
+    let (_, _, v) = send(&g.h.app, get(&format!("/api/messages/{m}/versions"), None)).await;
+    assert_eq!(v["versions"][0]["content"], BROKEN, "{v}");
+    assert_eq!(held(&g).await, json!([]));
+    let done = g.finished(id).await;
+    assert_eq!(done["repair"]["changed"], true);
+}
+
+#[tokio::test]
+async fn a_rejected_fix_is_gone_and_changes_nothing() {
+    let g = setup(&[&marked(REWRITE)], 1).await;
+    let (m, rev, id) = waiting(&g).await;
+    reject(&g, "op-gr-no-001", id).await;
+    assert_eq!(held(&g).await, json!([]));
+    let (s, j) = accept(&g, "op-gr-no-002", id, rev).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+    assert_eq!(g.message(m).await["rev"], rev);
+}
+
+#[tokio::test]
+async fn a_fix_of_a_text_that_changed_is_not_saved() {
+    let g = setup(&[&marked(REWRITE)], 1).await;
+    let (m, rev, id) = waiting(&g).await;
+    let now = edit(&g, "op-gr-late-1", m, "Typed on the phone.").await;
+    // From a screen that shows the old text, and from one that does not.
+    for (i, rev) in [rev, now].into_iter().enumerate() {
+        let (s, j) = accept(&g, &format!("op-gr-late-a{i}"), id, rev).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{j}");
+        assert_eq!(text(&j["current"]), "Typed on the phone.");
+    }
+    assert_eq!(text(&g.message(m).await), "Typed on the phone.");
+
+    // The old text is put back, so the fix is for it again.
+    let rev = edit(&g, "op-gr-late-2", m, BROKEN).await;
+    let (s, j) = accept(&g, "op-gr-late-3", id, rev).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+
+    let (s, _) = accept(&g, "op-gr-late-4", 9999, rev).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_newer_fix_takes_the_place_of_one_that_waits() {
+    let g = setup(&[&marked(REWRITE)], 1).await;
+    let (m, rev, first) = waiting(&g).await;
+    let id = one(&g, "op-gr-next-1", m, rev).await;
+    g.finished(id).await;
+    let list = held(&g).await;
+    assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list[0]["generation_id"], id);
+    let (s, j) = accept(&g, "op-gr-next-2", first, rev).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+}
+
+#[tokio::test]
+async fn a_fix_nobody_decides_about_goes_after_thirty_days() {
+    let g = setup(&[&marked(REWRITE)], 1).await;
+    let (m, rev, id) = waiting(&g).await;
+    let ended = g.finished(id).await["finished_at"].as_i64().unwrap();
+    for (now, left) in [
+        (ended + gens::UNUSED_KEEP_SECS - 1, 1),
+        (ended + gens::UNUSED_KEEP_SECS, 0),
+    ] {
+        g.h.store
+            .write(rt_store::Durability::Full, move |tx| {
+                gens::prune_at(tx, now)
+            })
+            .await
+            .unwrap();
+        assert_eq!(held(&g).await.as_array().unwrap().len(), left);
+    }
+    let (s, j) = accept(&g, "op-gr-old-02", id, rev).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{j}");
+    let after = g.message(m).await;
+    assert_eq!((text(&after), &after["rev"]), (BROKEN, &json!(rev)));
+}
+
+#[tokio::test]
+async fn a_reject_after_an_accept_says_that_the_reply_was_changed() {
+    let g = setup(&[&marked(REWRITE)], 1).await;
+    let (m, rev, id) = waiting(&g).await;
+    let (s, j) = accept(&g, "op-gr-both-1", id, rev).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let late = reject(&g, "op-gr-both-2", id).await;
+    assert_eq!(late["repair"]["changed"], true, "{late}");
+    assert_eq!(text(&g.message(m).await), REWRITE);
 }

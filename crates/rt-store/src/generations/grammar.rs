@@ -4,11 +4,13 @@
 //! made in the write that ends the job, so the text before it is kept like
 //! that of any edit. A reply that is not what the model read stays as it is.
 
+use rt_core::grammar::Fix;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
-use super::{ACTIVE, GenView, OWNER_GRAMMAR, active_text};
-use crate::conversation::{self as conv, Edit};
+use super::{ACTIVE, COLUMNS, GenKind, GenView, OWNER_GRAMMAR, active_text, get, mark_used, row};
+use crate::conversation::{self as conv, Changed, Edit};
 use crate::error::{Result, StoreError};
 use crate::{memory, sync};
 
@@ -25,9 +27,32 @@ pub struct Repair {
     /// The answer stopped at the token limit.
     #[serde(default)]
     pub cut: bool,
-    /// Whether the reply was changed, once the job is done.
+    /// Whether the reply was changed, once that is settled.
     #[serde(default)]
     pub changed: Option<bool>,
+    /// The fix changes too much to be saved without asking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<Held>,
+}
+
+/// A fix that waits for a person to accept or reject it, until the job's
+/// result is used.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Held {
+    /// The text that the model read.
+    pub before: String,
+    pub after: String,
+    pub why: String,
+}
+
+/// A [`Held`] fix as clients see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HeldFix {
+    /// The job, which names the fix.
+    pub generation_id: i64,
+    pub message_id: i64,
+    #[serde(flatten)]
+    pub held: Held,
 }
 
 /// The part of a [`Repair`] that clients see.
@@ -35,6 +60,8 @@ pub struct Repair {
 pub struct RepairView {
     pub message_id: i64,
     pub changed: Option<bool>,
+    /// The fix was kept for a person to accept or reject.
+    pub held: bool,
 }
 
 fn state(g: &GenView) -> Option<Repair> {
@@ -49,6 +76,7 @@ pub(super) fn view(owner: &str, detail: &serde_json::Value) -> Option<RepairView
     Some(RepairView {
         message_id: r.message_id,
         changed: r.changed,
+        held: r.held.is_some(),
     })
 }
 
@@ -104,14 +132,28 @@ pub fn to_repair(
             by_hand: false,
             cut: false,
             changed: None,
+            held: None,
         },
     ))
 }
 
-/// Saves what a finished job answered. Returns why the reply was left as it
-/// is instead, for the job's error.
-pub(super) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Option<String>> {
-    let kept = |why: &str| Ok(Some(format!("The reply was left as it was. {why}")));
+/// What became of a finished job's answer.
+pub(super) enum Settled {
+    /// It was saved, or there was nothing to change.
+    Used,
+    /// It waits for a person.
+    Held,
+    /// The reply was left as it was, for this reason.
+    Refused(String),
+}
+
+/// Saves what a finished job answered, or keeps it for review.
+pub(super) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Settled> {
+    let kept = |why: &str| {
+        Ok(Settled::Refused(format!(
+            "The reply was left as it was. {why}"
+        )))
+    };
     let Some(job) = state(g) else {
         return kept("This job was made by another version of RustyTavern. Try again.");
     };
@@ -132,7 +174,20 @@ pub(super) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Opt
         return kept("It was changed meanwhile.");
     }
     let fixed = match rt_core::grammar::read(&text, output) {
-        Ok(t) => t,
+        Ok(Fix::Repair(t)) => t,
+        Ok(Fix::Review { text: after, why }) => {
+            supersede(conn, g, &job)?;
+            let held = Held {
+                before: text,
+                after,
+                why: why.into(),
+            };
+            conn.execute(
+                "UPDATE generations SET detail = json_set(detail, '$.held', json(?2)) WHERE id = ?1",
+                params![g.id, json!(held).to_string()],
+            )?;
+            return Ok(Settled::Held);
+        }
         Err(why) => return kept(why),
     };
     let changed = fixed != text.trim();
@@ -148,9 +203,96 @@ pub(super) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Opt
             Err(e) => return Err(e),
         }
     }
+    set_changed(conn, g.id, changed)?;
+    supersede(conn, g, &job)?;
+    Ok(Settled::Used)
+}
+
+fn set_changed(conn: &Connection, id: i64, changed: bool) -> Result<()> {
     conn.execute(
         "UPDATE generations SET detail = json_set(detail, '$.changed', json(?2)) WHERE id = ?1",
-        params![g.id, if changed { "true" } else { "false" }],
+        params![id, if changed { "true" } else { "false" }],
     )?;
-    Ok(None)
+    Ok(())
+}
+
+/// Drops the fixes of this same text that still wait: the newer answer
+/// stands in for them.
+fn supersede(conn: &Connection, g: &GenView, job: &Repair) -> Result<()> {
+    for old in waiting(conn, g.user_id, g.chat()?)? {
+        let same =
+            state(&old).is_some_and(|r| r.message_id == job.message_id && r.read == job.read);
+        if same && old.id != g.id {
+            mark_used(conn, g.user_id, old.id)?;
+        }
+    }
+    Ok(())
+}
+
+/// The chat's jobs whose fix waits for a person, oldest first.
+fn waiting(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Vec<GenView>> {
+    let mut st = conn.prepare_cached(&format!(
+        "SELECT {COLUMNS} FROM generations
+         WHERE chat_id = ?1 AND user_id = ?2 AND kind = 'text' AND owner = ?3
+           AND status = 'done' AND used_at IS NULL
+           AND json_extract(detail, '$.held') IS NOT NULL
+         ORDER BY id"
+    ))?;
+    let rows = st.query_map(params![chat_id, user_id, OWNER_GRAMMAR], row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The fixes in a chat that wait for a person, oldest first. One whose
+/// message shows another text now is listed too: that text may come back.
+pub fn held_fixes(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Vec<HeldFix>> {
+    conv::chat_row(conn, user_id, chat_id)?;
+    let fixes = waiting(conn, user_id, chat_id)?
+        .into_iter()
+        .filter_map(|g| {
+            let r = state(&g)?;
+            Some(HeldFix {
+                generation_id: g.id,
+                message_id: r.message_id,
+                held: r.held?,
+            })
+        });
+    Ok(fixes.collect())
+}
+
+/// Saves a fix that waited, as an edit of the reply. An older `base_rev`,
+/// or another text than the one that was fixed, is a conflict. Rejecting one
+/// is [`mark_used`].
+pub fn accept_fix(conn: &Connection, user_id: i64, id: i64, base_rev: i64) -> Result<Changed> {
+    let g = get(conn, user_id, id)?;
+    let job = state(&g).filter(|_| g.kind == GenKind::Text && g.owner == OWNER_GRAMMAR);
+    let Some((message_id, read, held)) = job.and_then(|r| Some((r.message_id, r.read, r.held?)))
+    else {
+        return Err(StoreError::NotFound(format!("Grammar fix {id}")));
+    };
+    if g.used_at.is_some() {
+        return Err(StoreError::Invalid(
+            "this fix was already accepted or rejected".into(),
+        ));
+    }
+    let m = conv::message_row(conn, user_id, message_id)?;
+    if m.deleted {
+        return Err(StoreError::NotFound(format!("Message {message_id}")));
+    }
+    conv::ensure_idle(conn, message_id)?;
+    let text = active_text(conn, message_id, m.active_swipe)?;
+    if m.rev != base_rev || memory::hash(&text) != read {
+        return Err(StoreError::Conflict {
+            what: format!("Message {message_id}"),
+            current_rev: m.rev,
+            current: serde_json::to_value(conv::view_one(conn, m.chat_id, message_id)?).ok(),
+        });
+    }
+    let edit = Edit {
+        text: Some(held.after),
+        ..Edit::default()
+    };
+    let changed = conv::edit(conn, user_id, message_id, m.rev, &edit)?;
+    set_changed(conn, id, true)?;
+    mark_used(conn, user_id, id)?;
+    Ok(changed)
 }

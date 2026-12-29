@@ -5,6 +5,7 @@
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
+use super::grammar::Settled;
 use super::queue::SHOWN_SWIPE;
 use super::steps;
 use super::summary::{Draft, auto_save, catch_up_from, next_chunk, reopen_chunk, save_auto_draft};
@@ -162,10 +163,18 @@ pub fn finish(
     let called = steps::close(conn, &g)?;
     let tracker = g.kind == GenKind::Text && g.owner == OWNER_TRACKER;
     let grammar = g.kind == GenKind::Text && g.owner == OWNER_GRAMMAR;
+    let mut held = false;
     let wrong = if tracker && end == End::Done {
         crate::trackers::settle(conn, &g, output)?
     } else if grammar && end == End::Done {
-        super::grammar::settle(conn, &g, output)?
+        match super::grammar::settle(conn, &g, output)? {
+            Settled::Used => None,
+            Settled::Held => {
+                held = true;
+                None
+            }
+            Settled::Refused(why) => Some(why),
+        }
     } else {
         None
     };
@@ -189,8 +198,8 @@ pub fn finish(
     let draft =
         (g.kind == GenKind::Summary && wrote && !chains && back.is_none()).then_some("open");
     // The states an update wrote are stored, so nobody waits for its text.
-    // Nor for that of a repair, which was saved or refused above.
-    let used = (grammar || (tracker && end != End::Error)).then(now_secs);
+    // Nor for that of a repair, unless a person has to decide about it.
+    let used = ((grammar && !held) || (tracker && end != End::Error)).then(now_secs);
     conn.execute(
         "UPDATE generations SET status = ?2, output = ?3, error = ?4, finished_at = ?5,
             draft = coalesce(?6, draft), used_at = coalesce(?7, used_at), rev = rev + 1

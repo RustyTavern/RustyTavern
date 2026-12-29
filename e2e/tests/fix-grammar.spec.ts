@@ -13,6 +13,7 @@ test.describe.configure({ mode: 'serial' });
 
 const BROKEN = ['the gate creak and she dont move', 'he wait by teh old wall it rains'];
 const FIXED = ['The gate creaks, and she doesn\'t move.', 'He waits by the old wall. It rains.'];
+const REWRITE = 'Thunder rolls over some distant hills while wolves howl at an empty sky.';
 const answer = (text: string) => `<reply>\n${text}\n</reply>`;
 
 let env: Env;
@@ -82,7 +83,7 @@ test('fixes an earlier reply and keeps the old text', { tag: '@phone' }, async (
 test('fixes the replies among the selected messages', { tag: '@phone' }, async ({ page }) => {
   const id = await open(page);
   // One repair, and one answer that is another reply.
-  model.setReplies([answer(FIXED[0]!), answer('Thunder rolls over some distant hills while wolves howl at an empty sky.')]);
+  model.setReplies([answer(FIXED[0]!), answer(REWRITE)]);
   await act(page, BROKEN[0]!, 'Select messages');
   await row(page, BROKEN[1]!).click();
   const bar = page.getByRole('toolbar', { name: 'Selected messages' });
@@ -93,7 +94,8 @@ test('fixes the replies among the selected messages', { tag: '@phone' }, async (
   await expect(bar).toHaveCount(0);
 
   await expect(row(page, FIXED[0]!)).toBeVisible();
-  await expect(page.getByText(/Grammar fixed in 1 reply\..*changed too many words/)).toBeVisible();
+  await expect(page.getByText(/Grammar fixed in 1 reply\..*1 fix changed too much/)).toBeVisible();
+  await expect(row(page, BROKEN[1]!).getByRole('button', { name: 'review fix' })).toBeVisible();
   const texts = ((await env.api.get<any>(`/api/chats/${id}`)).messages as any[]).map((m) => m.parts[0].content);
   expect(texts.slice(1)).toEqual([FIXED[0], 'i says nothing', BROKEN[1]]);
   expect(model.requests).toHaveLength(2);
@@ -103,4 +105,49 @@ test('only your own messages selected leaves nothing to fix', { tag: '@phone' },
   await open(page);
   await act(page, 'i says nothing', 'Select messages');
   await expect(page.getByRole('toolbar', { name: 'Selected messages' }).getByRole('button', { name: 'Fix grammar' })).toBeDisabled();
+});
+
+/** Asks for a fix that changes too much, and opens it. */
+async function review(page: Page) {
+  model.setReplies([answer(REWRITE)]);
+  await act(page, BROKEN[0]!, 'Fix grammar');
+  await expect(page.getByText(/^1 fix changed too much/)).toBeVisible();
+  // It is kept on the server.
+  await page.reload();
+  await row(page, BROKEN[0]!).getByRole('button', { name: 'review fix' }).click();
+  const panel = page.getByRole('region', { name: 'Grammar fix to review' });
+  await expect(panel).toContainText('too many words');
+  await expect(panel.locator('del').first()).toContainText('the gate');
+  await expect(panel.locator('ins').first()).toContainText('Thunder');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  return panel;
+}
+
+test('a fix that changes too much is saved once accepted', { tag: '@phone' }, async ({ page }) => {
+  await open(page);
+  const panel = await review(page);
+  // With the keyboard.
+  await panel.getByRole('button', { name: 'Accept fix' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(row(page, REWRITE)).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'review fix' })).toHaveCount(0);
+  await row(page, REWRITE).getByRole('button', { name: 'edited', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Earlier versions' })).toContainText(BROKEN[0]!);
+});
+
+test('a rejected fix changes nothing, on every screen', { tag: '@phone' }, async ({ page, context }) => {
+  const id = await open(page);
+  const panel = await review(page);
+  const other = await context.newPage();
+  await other.goto(`${env.server.url}/#/chat/${id}`);
+  await expect(row(other, BROKEN[0]!).getByRole('button', { name: 'review fix' })).toBeVisible();
+  await panel.getByRole('button', { name: 'Reject fix' }).click();
+  await expect(page.getByText('Fix rejected.')).toBeVisible();
+  for (const p of [page, other]) {
+    await expect(p.getByRole('button', { name: 'review fix' })).toHaveCount(0);
+    await expect(row(p, BROKEN[0]!)).toBeVisible();
+  }
+  const texts = ((await env.api.get<any>(`/api/chats/${id}`)).messages as any[]).map((m) => m.parts[0].content);
+  expect(texts.slice(1)).toEqual([BROKEN[0], 'i says nothing', BROKEN[1]]);
 });

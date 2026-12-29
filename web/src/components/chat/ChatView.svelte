@@ -144,6 +144,7 @@
       void shown.loadSettings();
       void shown.summary.load();
       void shown.memories.load();
+      void shown.fixes.load();
     });
   });
 
