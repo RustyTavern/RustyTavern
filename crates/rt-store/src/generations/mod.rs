@@ -196,6 +196,9 @@ pub struct GenView {
     pub character_id: Option<i64>,
     /// The reply whose grammar the job repairs (AST-09).
     pub repair: Option<RepairView>,
+    /// Summary, memory, tracker and grammar jobs: the token limit stopped the
+    /// answer, so its end is missing.
+    pub cut: bool,
     /// State only one kind of job needs; null for most.
     #[serde(skip)]
     pub detail: Value,
@@ -267,6 +270,7 @@ impl GenView {
             progress: None,
             character_id: None,
             repair: None,
+            cut: false,
             detail: Value::Null,
             user_id,
         }
@@ -374,6 +378,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
         used_at: r.get(26)?,
         progress: None,
         character_id: detail.get(review::CHARACTER).and_then(Value::as_i64),
+        cut: detail.get("cut").and_then(Value::as_bool) == Some(true),
         detail,
     })
 }

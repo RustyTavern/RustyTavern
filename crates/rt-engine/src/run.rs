@@ -260,6 +260,9 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
         let later = g.catch_up.is_some_and(|c| c.chunk > 1);
         let why = if later { NO_LATER_SUMMARY } else { NO_SUMMARY };
         outcome = (End::Error, Some(why.into()));
+    } else if outcome.0 == End::Done && cut && g.catch_up.is_some_and(|c| c.chunk > 1) {
+        // The part before is whole, so that one opens for review instead.
+        outcome = (End::Error, Some(CUT_LATER_SUMMARY.into()));
     }
     // Output scripts change the stored reply, so they run on the final
     // text before it is saved (PRM-07). An impersonated reply is the
@@ -295,30 +298,16 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
     }
     // A memory stands in for its messages, so one without its end must say so.
     // And half an answer about trackers must not be taken for a whole one.
-    // Nor half a repaired reply for the reply.
-    if cut
-        && matches!(
-            g.owner.as_str(),
-            gens::OWNER_MEMORY | gens::OWNER_TRACKER | gens::OWNER_GRAMMAR
-        )
-    {
-        let marked = engine
-            .store
-            .write(Durability::Normal, move |tx| gens::cut_job(tx, id))
-            .await;
-        if let Err(e) = marked {
-            tracing::warn!(error = %e, id, "could not mark an answer as cut off");
-        }
-    }
-    end(
-        engine,
-        id,
-        outcome.0,
-        &text,
-        written.thinking.trim_end(),
-        outcome.1.as_deref(),
-    )
-    .await;
+    // Nor half a repaired reply for the reply, or a summary without its
+    // newest events for the messages it covers.
+    let cut = cut
+        && (g.kind == GenKind::Summary
+            || matches!(
+                g.owner.as_str(),
+                gens::OWNER_MEMORY | gens::OWNER_TRACKER | gens::OWNER_GRAMMAR
+            ));
+    let thinking = written.thinking.trim_end();
+    end_with(engine, id, outcome.0, &text, thinking, outcome.1, cut).await;
 }
 
 const ONLY_THOUGHT: &str = "The model wrote its thinking but no reply. Regenerate to try again, or raise the reply length if this keeps happening.";
@@ -327,6 +316,8 @@ const NO_SUMMARY: &str = "The model wrote no summary. Summarize again. If the mo
 
 /// For a catch-up with a finished part, which opens for review.
 const NO_LATER_SUMMARY: &str = "The model wrote no summary for the next part, so the catch-up stopped. The finished part waits for review; accept it, then Summarize again. If the model thinks before it answers, raise the longest summary in the summary settings first, because thinking counts toward it.";
+
+const CUT_LATER_SUMMARY: &str = "The next part reached the longest summary, so its end was missing and the catch-up stopped. The finished part waits for review; accept it, raise the longest summary in the summary settings, then Summarize again.";
 
 const TOO_MANY_CALLS: &str = "The model asked for more tool calls at once than RustyTavern runs, so the reply was stopped. Regenerate to try again.";
 
@@ -740,13 +731,30 @@ async fn end(
     thinking: &str,
     error: Option<&str>,
 ) {
-    let (out, err) = (output.to_string(), error.map(str::to_string));
-    let thinking = thinking.to_string();
+    let error = error.map(str::to_string);
+    end_with(engine, id, how, output, thinking, error, false).await;
+}
+
+/// [`end`] for an answer that may be `cut` off. Marked in the write that
+/// ends the job, because that write decides what the answer is used for.
+async fn end_with(
+    engine: &Engine,
+    id: i64,
+    how: End,
+    output: &str,
+    thinking: &str,
+    error: Option<String>,
+    cut: bool,
+) {
+    let (out, thinking) = (output.to_string(), thinking.to_string());
     if let Err(e) = engine
         .store
         .write(Durability::Full, move |tx| {
             gens::flush_thinking(tx, id, &thinking)?;
-            gens::finish(tx, id, how, &out, err.as_deref())
+            if cut {
+                gens::cut_job(tx, id)?;
+            }
+            gens::finish(tx, id, how, &out, error.as_deref())
         })
         .await
     {

@@ -934,6 +934,11 @@ character_id: number | null,
  */
 repair: Repair | null, 
 /**
+ * Summary, memory, tracker and grammar jobs: the token limit stopped the
+ * answer, so its end is missing.
+ */
+cut: boolean, 
+/**
  * Where a running job stands at a service that queues it (the AI
  * Horde), once the service has said so.
  */
