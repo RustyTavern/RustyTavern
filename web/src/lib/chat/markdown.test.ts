@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { highlightLive, renderBlock, splitBlocks } from './markdown';
 
-const strip = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, '')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&');
+/** The text a reader sees, as the browser reads the markup. */
+const strip = (html: string) => new DOMParser().parseFromString(html, 'text/html').body.textContent;
 
 describe('splitBlocks', () => {
   it('splits paragraphs at blank lines', () => {

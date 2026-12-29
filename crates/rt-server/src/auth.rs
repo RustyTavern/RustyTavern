@@ -217,10 +217,23 @@ pub fn verify_password(password: &str, phc: &str) -> bool {
 }
 
 /// A hash to verify against when the account does not exist, so a failed
-/// login takes the same time whether or not the name is real.
+/// login takes the same time whether or not the name is real. Made from a
+/// random value nobody knows.
 fn dummy_hash() -> &'static str {
     static DUMMY: OnceLock<String> = OnceLock::new();
-    DUMMY.get_or_init(|| hash_password("not a real password").expect("hashing works"))
+    DUMMY.get_or_init(|| hash_password(&new_token()).expect("hashing works"))
+}
+
+/// Whether `password` opens the account whose hash is `stored`. `None` is no
+/// such account, or one without a password (local only): it runs `verify`
+/// on the stand-in hash all the same, to spend the same time, and fails.
+fn password_opens(
+    stored: Option<&str>,
+    password: &str,
+    verify: impl FnOnce(&str, &str) -> bool,
+) -> bool {
+    let matches = verify(password, stored.unwrap_or_else(|| dummy_hash()));
+    matches && stored.is_some()
 }
 
 pub(crate) fn new_token() -> String {
@@ -459,17 +472,10 @@ pub async fn login(
         Err(e) => return internal(e),
     };
     let password = body.password;
-    let (user, ok) = match tokio::task::spawn_blocking(move || match found {
-        Some((user, Some(hash))) => {
-            let ok = verify_password(&password, &hash);
-            (Some(user), ok)
-        }
-        // No such account, or an account without a password (local only):
-        // spend the same time and fail.
-        other => {
-            let _ = verify_password(&password, dummy_hash());
-            (other.map(|(u, _)| u), false)
-        }
+    let (user, ok) = match tokio::task::spawn_blocking(move || {
+        let (user, stored) = found.unzip();
+        let ok = password_opens(stored.flatten().as_deref(), &password, verify_password);
+        (user, ok)
     })
     .await
     {
@@ -540,4 +546,44 @@ pub async fn logout(
 
 pub async fn me(axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>) -> Json<Me> {
     Json(Me::from(&user))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_name_checks_the_password_and_fails() {
+        let typed = new_token();
+        let mut checked = Vec::new();
+        // Even a password that matched the stand-in hash would not log in.
+        let ok = password_opens(None, &typed, |password, hash| {
+            checked.push((password.to_owned(), hash.to_owned()));
+            true
+        });
+        assert!(!ok);
+        assert_eq!(checked, [(typed, dummy_hash().to_owned())]);
+    }
+
+    #[test]
+    fn only_the_right_password_opens_an_account() {
+        let password = new_token();
+        let stored = hash_password(&password).unwrap();
+        assert!(password_opens(Some(&stored), &password, verify_password));
+        assert!(!password_opens(
+            Some(&stored),
+            &new_token(),
+            verify_password
+        ));
+    }
+
+    #[test]
+    fn the_stand_in_hash_costs_as_much_as_a_real_one() {
+        let real = hash_password(&new_token()).unwrap();
+        let real = PasswordHash::new(&real).unwrap();
+        let stand_in = PasswordHash::new(dummy_hash()).unwrap();
+        assert_eq!(stand_in.algorithm, real.algorithm);
+        assert_eq!(stand_in.version, real.version);
+        assert_eq!(stand_in.params, real.params);
+    }
 }

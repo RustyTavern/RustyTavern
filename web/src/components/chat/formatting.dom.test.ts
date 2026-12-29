@@ -37,8 +37,12 @@ function render<P extends Record<string, unknown>>(component: unknown, props: P)
 
 /** Markup without Svelte's scoping classes and anchors, so snapshots only change with the output. */
 function clean(el: Element): string {
-  return el.innerHTML
-    .replace(/<!--[^]*?-->/g, '')
+  const copy = el.cloneNode(true) as Element;
+  const walker = document.createTreeWalker(copy, NodeFilter.SHOW_COMMENT);
+  const anchors: Node[] = [];
+  while (walker.nextNode()) anchors.push(walker.currentNode);
+  for (const a of anchors) a.parentNode!.removeChild(a);
+  return copy.innerHTML
     .replace(/\s*\bsvelte-[a-z0-9]+\b/g, '')
     .replace(/ class=""/g, '');
 }

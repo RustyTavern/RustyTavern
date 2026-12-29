@@ -3,7 +3,7 @@
 // Starts and stops the real `rustytavern` binary on scratch data folders.
 
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import https from 'node:https';
 import http from 'node:http';
 import { createServer } from 'node:net';
@@ -74,8 +74,8 @@ export interface StartOptions {
   env?: Record<string, string>;
   /** Reuse a port (a restart that open pages should reconnect to). */
   port?: number;
-  /** The server was given `--tls-cert`: check health over HTTPS. */
-  tls?: boolean;
+  /** The certificate given as `--tls-cert`: check health over HTTPS and trust only this one. */
+  tlsCert?: string;
   host?: string;
 }
 
@@ -93,10 +93,10 @@ export interface Server {
   stop(signal?: NodeJS.Signals): Promise<void>;
 }
 
-function healthy(url: string): Promise<boolean> {
+function healthy(url: string, ca?: Buffer): Promise<boolean> {
   return new Promise((done) => {
     const get = url.startsWith('https') ? https.get : http.get;
-    const req = get(`${url}/api/health`, { rejectUnauthorized: false, timeout: 1000 }, (res) => {
+    const req = get(`${url}/api/health`, { ca, timeout: 1000 }, (res) => {
       res.resume();
       done(res.statusCode === 200);
     });
@@ -131,7 +131,8 @@ export async function startServer(options: StartOptions): Promise<Server> {
   proc.stdout!.on('data', (d) => (log += d));
   proc.stderr!.on('data', (d) => (log += d));
 
-  const at = (port: number) => `${options.tls ? 'https' : 'http'}://127.0.0.1:${port}`;
+  const ca = options.tlsCert ? readFileSync(options.tlsCert) : undefined;
+  const at = (port: number) => `${ca ? 'https' : 'http'}://127.0.0.1:${port}`;
   const stop = async (signal: NodeJS.Signals = 'SIGTERM') => {
     proc.kill(signal);
     await exited(proc);
@@ -141,7 +142,7 @@ export async function startServer(options: StartOptions): Promise<Server> {
     if (proc.exitCode !== null) throw new Error(`The server exited with code ${proc.exitCode} before it answered:\n${log}`);
     // From this server's own log, so another one on the port is never taken for it.
     const port = Number(LISTENING.exec(log)?.[1]);
-    if (port && (await healthy(at(port)))) {
+    if (port && (await healthy(at(port), ca))) {
       return { url: at(port), port, dataDir: options.dataDir, pid: proc.pid!, logs: () => log, stop };
     }
     if (Date.now() > deadline) {
