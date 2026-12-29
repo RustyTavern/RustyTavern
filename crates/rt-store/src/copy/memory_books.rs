@@ -82,6 +82,10 @@ pub struct BookMemoryVersion {
     pub rev: i64,
     pub text: BookMemoryText,
     pub created_at: i64,
+    /// Whether the text is known to be out of date. Left out by a server
+    /// from before that was noted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stale: bool,
 }
 
 /// The ids of the books of `scopes`, outside the trash.
@@ -179,6 +183,7 @@ pub(super) fn gather(
                 Ok::<_, StoreError>(t)
             };
             let mut kept = st_entries(conn, m.id)?;
+            let old = stale_versions(conn, m.id)?;
             memories.push(BookMemory {
                 meta: Meta {
                     id: m.id,
@@ -223,6 +228,7 @@ pub(super) fn gather(
                         Ok(BookMemoryVersion {
                             rev: v.rev,
                             created_at: v.created_at,
+                            stale: old.contains(&v.rev),
                             text: text(BookMemoryText {
                                 title: v.title,
                                 content: v.content,
@@ -257,6 +263,14 @@ pub(super) fn gather(
     }
     arcs::leave_out(conn, user_id, &mut out)?;
     Ok(out)
+}
+
+/// The revisions of a memory whose text is known to be out of date.
+fn stale_versions(conn: &Connection, id: i64) -> Result<HashSet<i64>> {
+    let mut st =
+        conn.prepare_cached("SELECT rev FROM memory_entry_versions WHERE entry_id = ?1 AND stale")?;
+    let rows = st.query_map(params![id], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// What a memory and its versions keep from a World Info entry, by revision.
@@ -456,8 +470,9 @@ impl Apply<'_> {
             self.conn.execute(
                 "INSERT INTO memory_entry_versions (entry_id, rev, chat_id, title, content,
                     keywords, first_message_id, last_message_id, ranges, content_hash, source,
-                    prompt, created_at, extra)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                    prompt, created_at, extra, stale, text_rev)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                    (SELECT rev FROM chats WHERE id = ?3))",
                 params![
                     id,
                     v.rev,
@@ -472,7 +487,8 @@ impl Apply<'_> {
                     v.text.source.as_str(),
                     v.text.prompt,
                     v.created_at,
-                    t.extra
+                    t.extra,
+                    v.stale
                 ],
             )?;
         }
