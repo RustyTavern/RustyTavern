@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
 import { CHAT_CONNECTION } from '../chat/summarySettings';
-import { BUILT_IN, CHAT_KEYS, isChanged, longChats, rowShown, ROWS, SECTIONS, toStore, typedCount, type CountKey } from './longChats';
+import { BUILT_IN, CHAT_KEYS, CHAT_TRACKER_KEYS, isChanged, longChats, rowShown, ROWS, SECTIONS, toStore, typedCount, type CountKey } from './longChats';
 
 const entries = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).map(([k, value]) => [k, { value, rev: 1 }]));
 const keys = SECTIONS.flatMap((s) => [...s.shown, ...(s.more?.keys ?? [])]);
@@ -31,9 +31,10 @@ describe('the settings for long chats', () => {
     expect(keys.filter((k) => isChanged(k, all))).toEqual(['memory_prompt', 'tracker_every', 'tracker_connection']);
   });
 
-  it('a chat has its own summary settings and none for memories and trackers', () => {
+  it('a chat has its own summary and tracker settings and none for memories', () => {
     expect(CHAT_KEYS.every((k) => k.startsWith('summary_') || k === 'history_keep_newest')).toBe(true);
     expect(CHAT_KEYS).toHaveLength(13);
+    expect(CHAT_TRACKER_KEYS).toEqual(['tracker_every', 'tracker_connection', 'tracker_max_tokens', 'tracker_in_prompt', 'tracker_depth']);
   });
 
   it('the depth shows only for a summary inside the history', () => {
@@ -75,5 +76,7 @@ describe('what is stored', () => {
     expect(toStore('summary_auto_every', 0, true)).toBe(0);
     expect(toStore('summary_prompt', '', true)).toBe('');
     expect(toStore('summary_connection', null, true)).toBe(CHAT_CONNECTION);
+    expect(toStore('tracker_connection', null, true)).toBe(CHAT_CONNECTION);
+    expect(longChats(entries({ tracker_connection: CHAT_CONNECTION }), entries({ tracker_connection: 7 })).tracker_connection).toBeNull();
   });
 });

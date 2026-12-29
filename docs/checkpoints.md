@@ -63,6 +63,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 
 - [ ] With your usual model, turn on Stats and Scene in a chat you know and write ten messages. The states match the story, failed updates are rare, and a reply never waits for an update.
 - [ ] The next replies take the states into account without quoting them.
+- [ ] On the phone, the tracker sheet opens from the chat menu, and the keyboard does not cover the value you type.
 
 ## JSONL destination
 

@@ -21,6 +21,7 @@ import { shell } from './en/shell';
 import { summary } from './en/summary';
 import { tags } from './en/tags';
 import { terms } from './en/terms';
+import { trackers } from './en/trackers';
 
 export const en = {
   common,
@@ -41,4 +42,5 @@ export const en = {
   lorebooks,
   summary,
   memory,
+  trackers,
 } as const satisfies Tree;

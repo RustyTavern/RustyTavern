@@ -30,6 +30,7 @@
   import { connectionInfo } from '../../lib/chat/connection.svelte';
   import MembersPanel from './MembersPanel.svelte';
   import PromptInspector from './PromptInspector.svelte';
+  import TrackerPanel from './TrackerPanel.svelte';
   import QuickReplyBar from './QuickReplyBar.svelte';
   import QuickReplyEditor from './QuickReplyEditor.svelte';
   import SummaryNotice from './SummaryNotice.svelte';
@@ -131,6 +132,16 @@
       app.toast(t('chat.message.deleted', { count: done.length }), 'info', { label: t('common.action.undo'), run: () => void chat.restoreMessages(done, endAt) });
     }
   }
+
+  /** From this width on the chat keeps a readable column next to the tracker panel. */
+  const PANEL_FITS = 780;
+  let chatWidth = $state(0);
+  let panelFits = $state(false);
+  $effect(() => {
+    // A hidden tab measures 0, which says nothing about how it will be shown.
+    if (chatWidth > 0) panelFits = chatWidth >= PANEL_FITS;
+  });
+  const beside = $derived(panelFits && chat.trackers.open);
 
   let inspecting = $state(false);
   let showMembers = $state(false);
@@ -503,7 +514,8 @@
 </script>
 
 <div
-  class={['chat', { dropping }]}
+  class={['chat', { dropping, beside }]}
+  bind:clientWidth={chatWidth}
   role="presentation"
   ondragover={dragOver}
   ondragleave={(e) => { if (e.currentTarget === e.target) dropping = false; }}
@@ -695,6 +707,9 @@
       </div>
     </div>
   {/if}
+  {#if chat.trackers.open}
+    <TrackerPanel {chat} beside={panelFits} onclose={() => (chat.trackers.open = false)} />
+  {/if}
   {#if remembering}
     <MakeMemory
       {chat}
@@ -713,6 +728,8 @@
 
 <style>
   .chat { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; padding-bottom: var(--kb); }
+  /* The width of the tracker panel. */
+  .chat.beside { padding-right: 340px; }
   .drop-hint { position: absolute; inset: 8px; z-index: 20; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: var(--radius); background: var(--scrim); color: var(--on-scrim); font-weight: 600; pointer-events: none; }
   .list { position: relative; flex: 1; min-height: 0; }
   .pad { padding: 16px; }
