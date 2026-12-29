@@ -120,6 +120,7 @@
       <section class="job">
         <h3>{t('summary.draft')}</h3>
         {#if job.status === 'cancelled'}<p class="muted">{t('summary.stopped')}</p>{/if}
+        {#if job.cut}<p class="error" data-testid="summary-cut">{t('summary.cut')}</p>{/if}
         {#if job.error}<p class="error">{t('summary.failed', { error: job.error })}</p>{/if}
         {#if job.catch_up && job.catch_up.done < job.catch_up.total}
           <p class="muted" data-testid="summary-progress">{t('summary.catchUp.stopped', { done: job.catch_up.done, total: job.catch_up.total })}</p>

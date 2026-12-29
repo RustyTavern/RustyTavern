@@ -189,8 +189,10 @@ pub fn finish(
     };
     let wrote = !output.trim().is_empty();
     // A catch-up chunk that finished with messages still to go hands its
-    // text to the next chunk instead of opening a draft.
-    let chains = g.catch_up.is_some() && end == End::Done && wrote && g.summary_left > Some(0);
+    // text to the next chunk instead of opening a draft. Not one that lacks
+    // its end: every later chunk would build on that.
+    let chains =
+        g.catch_up.is_some() && end == End::Done && wrote && !g.cut && g.summary_left > Some(0);
     // A later chunk that did not finish drops its partial text: the run
     // stops at the last finished chunk, whose draft opens instead.
     let back = catch_up_from(&g).filter(|_| !(end == End::Done && wrote));
@@ -282,7 +284,7 @@ pub fn finish(
         reopen_chunk(conn, prev, error)?;
         return load(conn, id);
     }
-    if end == End::Done && g.draft == Some(Draft::Open) && auto_save(&g) {
+    if end == End::Done && g.draft == Some(Draft::Open) && !g.cut && auto_save(&g) {
         return save_auto_draft(conn, g);
     }
     Ok(g)
