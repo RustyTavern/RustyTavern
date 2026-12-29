@@ -42,6 +42,7 @@ test('a typed number is held to what the setting takes', () => {
   expect(typedNumber(f('finish_sentences_tokens'), '500')).toBe(100);
   expect(typedNumber(f('sampler.temperature'), '0.85')).toBe(0.85);
   expect(typedNumber(f('sampler.seed'), '-1')).toBe(-1);
+  expect(typedNumber(f('sampler.dry_range'), '-1')).toBe(0);
 });
 
 test('shown built-in values match the server', () => {

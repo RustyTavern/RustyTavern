@@ -26,6 +26,7 @@ const TEXT_SAMPLERS: &[(&str, &str)] = &[
     ("dry_multiplier", "dry_multiplier"),
     ("dry_base", "dry_base"),
     ("dry_allowed_length", "dry_allowed_length"),
+    ("dry_penalty_last_n", "dry_range"),
     ("xtc_threshold", "xtc_threshold"),
     ("xtc_probability", "xtc_probability"),
     ("seed", "seed"),
@@ -93,10 +94,11 @@ mod tests {
 
     #[test]
     fn a_text_completion_file() {
-        let doc = json!({"temp": 0.7, "top_k": 0, "genamt": 250, "max_length": 8192, "flag": 1});
+        let doc = json!({"temp": 0.7, "top_k": 0, "genamt": 250, "max_length": 8192, "flag": 1,
+                         "dry_penalty_last_n": 2048});
         assert_eq!(
             Value::Object(of("text_completion", &doc)),
-            json!({"sampler.temperature": 0.7, "sampler.top_k": 0, "max_tokens": 250,
+            json!({"sampler.temperature": 0.7, "sampler.top_k": 0, "sampler.dry_range": 2048, "max_tokens": 250,
                    "context_length": 8192})
         );
     }

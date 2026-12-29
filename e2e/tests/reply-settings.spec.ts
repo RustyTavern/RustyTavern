@@ -98,7 +98,7 @@ test('a value for all chats, a connection and a preset: the closest is sent, and
   await set(page, 'sampler.temperature', '0.8');
   await openFold(page, 'More samplers');
   await set(page, 'sampler.top_k', '40');
-  await expect(page.locator('summary').filter({ hasText: 'More samplers' })).toContainText('16 settings · 1 changed');
+  await expect(page.locator('summary').filter({ hasText: 'More samplers' })).toContainText('17 settings · 1 changed');
   await expect.poll(async () => Object.keys(await entries(`preset:${slow}`)).sort()).toEqual(['sampler.temperature', 'sampler.top_k']);
   // Not in use yet, so replies go on as before.
   expect((await sent()).temperature).toBe(0.7);
@@ -124,6 +124,26 @@ test('a value for all chats, a connection and a preset: the closest is sent, and
   await page.getByRole('button', { name: 'Reset Temperature' }).click();
   await expect.poll(async () => 'sampler.temperature' in (await entries(`connection:${connection.id}`))).toBe(false);
   expect((await sent()).temperature).toBe(0.9);
+});
+
+test('the DRY range is sent, 0 as the whole context, and Reset leaves it to the model server', { tag: '@phone' }, async ({ page }) => {
+  expect(await sent()).not.toHaveProperty('dry_penalty_last_n');
+  await open(page, 'Reply settings');
+  await openFold(page, 'More samplers');
+  await set(page, 'sampler.dry_range', '2048');
+  await expect(row(page, 'sampler.dry_range')).toContainText('Changed by you');
+  await expect.poll(async () => (await entries())['sampler.dry_range']?.value).toBe(2048);
+  expect((await sent()).dry_penalty_last_n).toBe(2048);
+
+  await set(page, 'sampler.dry_range', '0');
+  await expect.poll(async () => (await entries())['sampler.dry_range']?.value).toBe(0);
+  const whole = await sent();
+  expect(whole.max_context_length).toBeGreaterThan(0);
+  expect(whole.dry_penalty_last_n).toBe(whole.max_context_length);
+
+  await page.getByRole('button', { name: 'Reset DRY range' }).click();
+  await expect.poll(async () => 'sampler.dry_range' in (await entries())).toBe(false);
+  expect(await sent()).not.toHaveProperty('dry_penalty_last_n');
 });
 
 test('an on or off setting can stay the same for a connection', { tag: '@phone' }, async ({ page }) => {

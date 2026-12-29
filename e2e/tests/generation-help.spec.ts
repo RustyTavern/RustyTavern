@@ -30,7 +30,7 @@ async function openPage(page: Page) {
 const FIELDS = [
   'Reply length', 'Context size', 'Temperature', 'Min P', 'Top P', 'Top K', 'Typical P',
   'Tail free sampling', 'Top A', 'Repetition penalty', 'Repetition penalty range', 'Presence penalty',
-  'Frequency penalty', 'DRY multiplier', 'DRY base', 'DRY allowed length', 'XTC threshold', 'XTC probability',
+  'Frequency penalty', 'DRY multiplier', 'DRY base', 'DRY allowed length', 'DRY range', 'XTC threshold', 'XTC probability',
   'Mirostat mode', 'Mirostat tau', 'Mirostat eta', 'Seed', 'World Info scan depth', 'World Info budget',
   'Finish cut-off sentences', 'Finishing budget',
 ];
@@ -39,7 +39,7 @@ test('placeholders show real values, never the bare word default', { tag: '@phon
   await openPage(page);
   await expect(page.getByRole('spinbutton', { name: 'Reply length' })).toHaveAttribute('placeholder', '300');
   await expect(page.getByRole('spinbutton', { name: 'World Info scan depth' })).toHaveAttribute('placeholder', '2');
-  for (const name of FIELDS.slice(2, 22)) {
+  for (const name of FIELDS.slice(2, 23)) {
     const ph = await page.getByRole('spinbutton', { name, exact: true }).getAttribute('placeholder');
     expect(ph, name).toBe('Server default');
   }

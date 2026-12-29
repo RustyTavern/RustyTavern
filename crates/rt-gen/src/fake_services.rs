@@ -119,6 +119,7 @@ impl FakeService {
                 "dry_multiplier",
                 "dry_base",
                 "dry_allowed_length",
+                "dry_range",
                 "xtc_probability",
                 "xtc_threshold",
                 "mirostat_mode",
@@ -469,7 +470,7 @@ mod tests {
             "temperature": 1.0, "top_p": 0.9, "top_k": 40, "min_p": 0.05, "top_a": 0.1,
             "typical_p": 0.9, "tfs": 0.9, "rep_pen": 1.1, "rep_pen_range": 512,
             "presence_penalty": 0.2, "frequency_penalty": 0.3, "seed": 7,
-            "dry_multiplier": 0.8, "xtc_probability": 0.5, "mirostat": 0,
+            "dry_multiplier": 0.8, "dry_range": 0, "xtc_probability": 0.5, "mirostat": 0,
         });
         TextRequest {
             prompt: "Hi".into(),
