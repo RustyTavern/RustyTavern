@@ -1469,7 +1469,7 @@ mod tests {
                 .collect();
             let text = whose_turn(&i).unwrap();
             let to = text.strip_prefix("[Rin's last message answers ")?;
-            assert!(text.contains("as someone it was not said to"), "{text}");
+            assert!(text.contains("as someone it was not said to"));
             Some(to.split(", unless").next().unwrap().to_string())
         };
         let ann = Some("Ann".to_string());
