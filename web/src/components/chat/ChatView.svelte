@@ -62,7 +62,9 @@
     if (!active || window.matchMedia('(pointer: coarse)').matches) return;
     queueMicrotask(() => {
       const a = document.activeElement;
-      if (!a || a === document.body || !a.closest('input, textarea, [contenteditable]')) composer?.focusBox();
+      // A tab switched by keyboard leaves focus in the hidden tab's box for a
+      // moment (the browser drops it later), so that box does not count.
+      if (!a || a === document.body || a.closest('.pane.hidden') || !a.closest('input, textarea, [contenteditable]')) composer?.focusBox();
     });
   });
 
