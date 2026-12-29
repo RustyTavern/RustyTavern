@@ -912,7 +912,7 @@ fn memory(conn: &Connection, chat_id: i64, messages: &[Message]) -> Result<Vec<M
         m.versions = conn
             .prepare_cached(
                 "SELECT rev, cleared, created_at, content, first_message_id, last_message_id,
-                        source, prompt
+                        source, prompt, stale
                  FROM memory_entry_versions WHERE entry_id = ?1 ORDER BY rev",
             )?
             .query_map(params![m.meta.id], |r| {
@@ -921,6 +921,7 @@ fn memory(conn: &Connection, chat_id: i64, messages: &[Message]) -> Result<Vec<M
                     cleared: r.get(1)?,
                     created_at: r.get(2)?,
                     text: text(r, 3)?,
+                    stale: r.get(8)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
