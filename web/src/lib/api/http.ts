@@ -39,10 +39,16 @@ export class ApiError extends Error {
   }
 }
 
-/** The request never got an answer (offline, server down, connection dropped). */
+const reads = (method: string) => method === 'GET' || method === 'HEAD';
+
+/**
+ * The request never got an answer (offline, server down, connection dropped).
+ * The message promises no resend: only the outbox resends, and it never shows
+ * this error.
+ */
 export class NetworkError extends Error {
-  constructor(cause: unknown) {
-    super(t('common.error.network'));
+  constructor(cause: unknown, method = 'POST') {
+    super(t(reads(method) ? 'common.error.network' : 'common.error.notSent'));
     this.name = 'NetworkError';
     (this as { cause?: unknown }).cause = cause;
   }
@@ -80,7 +86,7 @@ export interface RequestOptions {
 
 async function request<T>(method: string, path: string, body?: unknown, opts: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { accept: 'application/json', [DEVICE_HEADER]: deviceName };
-  if (method !== 'GET' && method !== 'HEAD') headers[CSRF_HEADER] = '1';
+  if (!reads(method)) headers[CSRF_HEADER] = '1';
   const raw = body instanceof Blob;
   if (body !== undefined) headers['content-type'] = raw ? body.type || 'application/octet-stream' : 'application/json';
   let res: Response;
@@ -94,7 +100,7 @@ async function request<T>(method: string, path: string, body?: unknown, opts: Re
     });
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') throw e;
-    throw new NetworkError(e);
+    throw new NetworkError(e, method);
   }
   if (res.status === 204) return undefined as T;
   const text = await res.text();
@@ -107,7 +113,7 @@ async function request<T>(method: string, path: string, body?: unknown, opts: Re
     }
   }
   if (!res.ok) {
-    const err = new ApiError(res.status, isErrorBody(parsed) ? parsed : fallbackError(res.status));
+    const err = new ApiError(res.status, isErrorBody(parsed) ? parsed : fallbackError(res.status, method));
     if (res.status === 401 && !opts.quietAuth) authListeners.forEach((fn) => fn(err));
     throw err;
   }
@@ -122,10 +128,13 @@ function isErrorBody(v: unknown): v is ApiErrorBody {
  * A proxy or an older server answered without the error shape. A 5xx may
  * have run; anything else did not.
  */
-export function fallbackError(status: number): ApiErrorBody {
+export function fallbackError(status: number, method = 'POST'): ApiErrorBody {
   return {
     error: status === 404 ? 'not_found' : 'http_' + status,
-    message: status >= 500 ? t('errors.http.serverProblem') : t('errors.http.status', { status: String(status) }),
+    message:
+      status < 500
+        ? t('errors.http.status', { status: String(status) })
+        : t(reads(method) ? 'errors.http.loadProblem' : 'errors.http.serverProblem'),
     outcome: status >= 500 ? 'may_have_run' : 'not_applied',
   };
 }
