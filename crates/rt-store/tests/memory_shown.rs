@@ -324,14 +324,16 @@ async fn a_version_somebody_said_is_right_comes_back_without_a_mark() {
 async fn a_version_whose_chat_is_gone_misses_nothing() {
     with(|w| {
         let (c, u) = (w.c, w.user);
-        let all = books::create(c, u, "All", Scope::User, 0)?.id;
+        // A book that stays when the chat goes.
+        let sera = c.query_row("SELECT id FROM characters", [], |r| r.get(0))?;
+        let hers = books::create(c, u, "Hers", Scope::Character(sera), 0)?.id;
         w.hide(1, true);
         let n = NewMemory {
             content: "text".into(),
             ranges: w.range(0, 2),
             ..NewMemory::default()
         };
-        let m = entries::create(c, u, all, &n)?.id;
+        let m = entries::create(c, u, hers, &n)?.id;
         w.hide(1, false);
         w.change(m, &patch("tells of it"));
         let rev = c.query_row("SELECT rev FROM chats WHERE id = ?1", [w.chat], |r| {
