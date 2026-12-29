@@ -22,6 +22,7 @@ mod parts;
 mod persona;
 mod preset_prompts;
 mod preset_tools;
+mod recall;
 mod reply;
 mod revise;
 mod speaker;
@@ -40,6 +41,7 @@ pub use options::{context_length, setting};
 pub use preset_prompts::PRESET_PROMPTS;
 pub(crate) use preset_tools::from_preset;
 pub use preset_tools::{FirstCall, PRESET_TOOLS};
+pub use recall::RecalledMessage;
 pub(crate) use text::{asked, prepare_alone};
 pub use tools::Toolset;
 
@@ -242,6 +244,11 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     if from_preset && edited.is_none() {
         preset_prompts::check_room(&input, &built)?;
     }
+    let mut recalled = Vec::new();
+    if edited.is_none() {
+        let known = std::mem::take(&mut history.known);
+        recalled = recall::rebuild(known, &history.shown, &mut built, g, &mut input).await?;
+    }
     if let Some(edited) = edited {
         lore = None;
         memories_left_out.clear();
@@ -259,7 +266,8 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     let mut request = request_for(g, &built, limits, stop, images);
     request.tools = toolset.specs();
     request.rounds = toolset.state();
-    toolset.keep(input);
+    let recall_share = recall::share(g, input.context_length);
+    toolset.keep(input, recall_share);
     Ok(Job {
         kind,
         target,
@@ -276,6 +284,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         summary: None,
         left_out: history.left_out,
         memories_left_out,
+        recalled,
     })
 }
 

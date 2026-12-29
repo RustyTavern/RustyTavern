@@ -9,6 +9,12 @@ import { t } from '../i18n/index.svelte';
 
 type Entries = Record<string, Entry>;
 
+/** rt-engine prompt::recall, DEFAULT_MESSAGES and DEFAULT_SHARE. */
+const RECALL_MESSAGES = 4;
+const RECALL_SHARE = 10;
+/** The names of rt_prompt::recall::Level, the default second. */
+export const RECALL_LEVELS = ['quiet', 'balanced', 'eager'] as const;
+export type RecallLevel = (typeof RECALL_LEVELS)[number];
 /** What the server uses when none is set (rt-engine scene::DEFAULT_MAX_TOKENS). */
 const MEMORY_TOKENS = 600;
 /** rt-engine trackers::DEFAULT_MAX_TOKENS. */
@@ -16,6 +22,11 @@ const TRACKER_TOKENS = 800;
 
 export interface LongChats extends SummarySettings {
   history_keep_newest: number;
+  recall_earlier: boolean;
+  recall_level: RecallLevel;
+  recall_messages: number;
+  /** Of the context size, in percent. */
+  recall_share: number;
   memory_hide: boolean;
   /** A connection's id, or null for the one the chat replies with. */
   memory_connection: number | null;
@@ -36,7 +47,7 @@ export type LongChatKey = keyof LongChats;
 export type CountKey = { [K in LongChatKey]: number extends LongChats[K] ? (null extends LongChats[K] ? never : K) : never }[LongChatKey];
 
 export type Control =
-  | { kind: 'switch' | 'connection' | 'place' | 'line' | 'text' }
+  | { kind: 'switch' | 'connection' | 'place' | 'level' | 'line' | 'text' }
   | {
       kind: 'count';
       min: number;
@@ -55,9 +66,15 @@ export interface Row {
 const messages = () => t('settings.row.unit.messages');
 const minutes = () => t('settings.row.unit.minutes');
 const tokens = () => t('settings.row.unit.tokens');
+const percent = () => t('settings.row.unit.percentOfContext');
 
 export const ROWS: Record<LongChatKey, Row> = {
   history_keep_newest: { name: () => t('summary.keepNewest'), help: () => t('summary.keepNewestHint'), control: { kind: 'count', min: 1, max: 10_000, unit: messages } },
+
+  recall_earlier: { name: () => t('settings.longChats.recall.on'), help: () => t('settings.longChats.recall.onHint'), control: { kind: 'switch' } },
+  recall_level: { name: () => t('settings.longChats.recall.level'), help: () => t('settings.longChats.recall.levelHint'), control: { kind: 'level' } },
+  recall_messages: { name: () => t('settings.longChats.recall.messages'), help: () => t('settings.longChats.recall.messagesHint'), control: { kind: 'count', min: 1, max: 100, unit: messages } },
+  recall_share: { name: () => t('settings.longChats.recall.share'), help: () => t('settings.longChats.recall.shareHint'), control: { kind: 'count', min: 1, max: 50, unit: percent } },
 
   summary_auto_every: { name: () => t('summary.autoEvery'), help: () => t('summary.autoEveryHint'), control: { kind: 'count', min: 0, max: 10_000, unit: messages, off: true } },
   summary_auto_save: { name: () => t('summary.autoSave'), help: () => t('summary.autoSaveHint'), control: { kind: 'switch' } },
@@ -86,7 +103,7 @@ export const ROWS: Record<LongChatKey, Row> = {
 };
 
 export interface Section {
-  id: 'prompt' | 'summaries' | 'memories' | 'trackers';
+  id: 'prompt' | 'recall' | 'summaries' | 'memories' | 'trackers';
   title: () => string;
   shown: LongChatKey[];
   /** The settings in the section's fold, and the fold's name. */
@@ -95,6 +112,12 @@ export interface Section {
 
 export const SECTIONS: Section[] = [
   { id: 'prompt', title: () => t('settings.longChats.prompt'), shown: ['history_keep_newest'] },
+  {
+    id: 'recall',
+    title: () => t('settings.longChats.recall.title'),
+    shown: ['recall_earlier', 'recall_level'],
+    more: { title: () => t('settings.longChats.recall.more'), keys: ['recall_messages', 'recall_share'] },
+  },
   {
     id: 'summaries',
     title: () => t('settings.longChats.summaries'),
@@ -122,7 +145,7 @@ export const SECTIONS: Section[] = [
 ];
 
 /** The settings a chat can have for itself, in the order its Summary panel shows them. */
-export const CHAT_KEYS: LongChatKey[] = SECTIONS.filter((s) => s.id === 'prompt' || s.id === 'summaries').flatMap((s) => [...s.shown, ...(s.more?.keys ?? [])]);
+export const CHAT_KEYS: LongChatKey[] = SECTIONS.filter((s) => s.id !== 'memories' && s.id !== 'trackers').flatMap((s) => [...s.shown, ...(s.more?.keys ?? [])]);
 
 /** The same for its Trackers panel. */
 export const CHAT_TRACKER_KEYS: LongChatKey[] = SECTIONS.filter((s) => s.id === 'trackers').flatMap((s) => [...s.shown, ...(s.more?.keys ?? [])]);
@@ -132,12 +155,28 @@ export function rowShown(key: LongChatKey, now: LongChats): boolean {
   return key !== 'summary_depth' || now.summary_position === 'depth';
 }
 
+export function recallLevel(value: unknown): RecallLevel {
+  return RECALL_LEVELS.find((l) => l === value) ?? 'balanced';
+}
+
+const LEVEL_NAMES: Record<RecallLevel, () => string> = {
+  quiet: () => t('settings.longChats.recall.levels.quiet'),
+  balanced: () => t('settings.longChats.recall.levels.balanced'),
+  eager: () => t('settings.longChats.recall.levels.eager'),
+};
+
+export const levelName = (level: RecallLevel) => LEVEL_NAMES[level]();
+
 /** The values in use for a chat with settings `own`, or for all chats without. */
 export function longChats(own: Entries, all: Entries): LongChats {
   const { flag, count, text, connection } = reader(own, all);
   return {
     ...inUse(own, all),
     history_keep_newest: keepNewest((own['history_keep_newest'] ?? all['history_keep_newest'])?.value),
+    recall_earlier: flag('recall_earlier', false),
+    recall_level: recallLevel((own['recall_level'] ?? all['recall_level'])?.value),
+    recall_messages: count('recall_messages', 0) || RECALL_MESSAGES,
+    recall_share: count('recall_share', 0) || RECALL_SHARE,
     memory_hide: flag('memory_hide', true),
     memory_connection: connection('memory_connection'),
     memory_max_tokens: count('memory_max_tokens', 0) || MEMORY_TOKENS,

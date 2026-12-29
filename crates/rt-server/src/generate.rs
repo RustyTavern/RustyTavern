@@ -154,6 +154,9 @@ pub struct Preview {
     /// Memories that applied and are not in this prompt (MEM-01).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub memories_left_out: Vec<rt_engine::prompt::MemoryLeftOut>,
+    /// Earlier messages brought back into this prompt (MEM-12).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recalled: Vec<rt_engine::prompt::RecalledMessage>,
     /// The tool calls the preset starts the reply with (PRM-16). They run
     /// when the reply starts, so their results are not in `body` yet.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -186,6 +189,7 @@ impl Preview {
             regex_skipped: sent.regex_skipped,
             left_out: sent.left_out,
             memories_left_out: sent.memories_left_out,
+            recalled: sent.recalled,
             first_calls: Vec::new(),
         })
     }

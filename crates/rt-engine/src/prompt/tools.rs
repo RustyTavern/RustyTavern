@@ -22,6 +22,8 @@ pub struct Toolset {
     pub offers: Vec<Offer>,
     preset: PresetTools,
     input: Input,
+    /// How much history recalled messages may cost, in tokens (MEM-12).
+    recall_share: usize,
     /// The prompt as edited in the inspector.
     edited: Option<String>,
 }
@@ -32,6 +34,7 @@ impl Toolset {
             offers,
             preset,
             input: Input::default(),
+            recall_share: 0,
             edited: edited.map(str::to_string),
         }
     }
@@ -67,8 +70,9 @@ impl Toolset {
     }
 
     /// Keeps the finished input for the rounds to come.
-    pub(super) fn keep(&mut self, input: Input) {
+    pub(super) fn keep(&mut self, input: Input, recall_share: usize) {
         self.input = input;
+        self.recall_share = recall_share;
     }
 
     /// The label and answer of a tool the preset answers (PRM-16).
@@ -78,6 +82,11 @@ impl Toolset {
 
     /// Builds the prompt with these rounds.
     fn build(&mut self, rounds: &[Round], closed: bool) -> Built {
+        self.put(rounds, closed);
+        rt_prompt::build(&self.input, &images::count_with_images)
+    }
+
+    fn put(&mut self, rounds: &[Round], closed: bool) {
         let last = rounds.len().saturating_sub(1);
         self.input.rounds = rounds
             .iter()
@@ -90,7 +99,6 @@ impl Toolset {
                 round_text(r, closed && i == last, preset)
             })
             .collect();
-        rt_prompt::build(&self.input, &images::count_with_images)
     }
 
     /// The same, or `None` when the newest message has no room beside them.
@@ -111,6 +119,8 @@ impl Toolset {
     /// Builds the prompt with `rounds`, whose results are shortened, the
     /// longest first, until the newest message fits too (#863).
     fn fit(&mut self, rounds: Vec<Round>, closed: bool) -> Result<(Built, Vec<Round>), JobError> {
+        self.put(&rounds, closed);
+        super::recall::give_way(&mut self.input, self.recall_share);
         if let Some(built) = self.build_with_newest(&rounds, closed) {
             return Ok((built, rounds));
         }
