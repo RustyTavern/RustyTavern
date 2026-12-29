@@ -26,7 +26,7 @@ const MAX_SHIFT: usize = 64;
 /// as in "don't say nothing".
 const NEAR: usize = 3;
 
-const REWRITE: &str = "The model changed too many words, so this was a rewrite and not a repair.";
+const REWRITE: &str = "The model changed too many words for a repair.";
 
 /// Says why `fixed` is not `original` with its grammar repaired.
 pub fn same_reply(original: &str, fixed: &str) -> Result<(), &'static str> {

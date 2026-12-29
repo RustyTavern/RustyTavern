@@ -25,9 +25,19 @@ pub fn request(reply: &str) -> String {
     format!("{OPEN}\n{}\n{CLOSE}", reply.trim())
 }
 
-/// The repaired reply in a model's answer, or why it is not used. Errs on the
-/// side of refusing: a reply that stays as it was costs nothing.
-pub fn read(original: &str, answer: &str) -> Result<String, &'static str> {
+/// A whole answer about the reply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fix {
+    /// The same reply with its grammar repaired.
+    Repair(String),
+    /// It changes more than a repair does, so a person decides.
+    Review { text: String, why: &'static str },
+}
+
+/// The fixed reply in a model's answer, or why there is nothing to use or to
+/// review. What is refused here is refused whatever it changed; how much a
+/// repair may change is up to [`compare::same_reply`] alone.
+pub fn read(original: &str, answer: &str) -> Result<Fix, &'static str> {
     // Without both marks nothing tells the reply from what the model says
     // about it, or a whole answer from half of one.
     let fixed = answer
@@ -45,8 +55,11 @@ pub fn read(original: &str, answer: &str) -> Result<String, &'static str> {
     if variables(original) != variables(fixed) {
         return Err("The model changed a variable such as {{user}}.");
     }
-    compare::same_reply(original, fixed)?;
-    Ok(fixed.to_string())
+    let text = fixed.to_string();
+    Ok(match compare::same_reply(original, fixed) {
+        Ok(()) => Fix::Repair(text),
+        Err(why) => Fix::Review { text, why },
+    })
 }
 
 /// Everything in double braces, in order.

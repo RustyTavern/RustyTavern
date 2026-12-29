@@ -317,6 +317,7 @@ fn generation_view_parses() {
         repair: Some(rt_store::generations::RepairView {
             message_id: 3,
             changed: Some(true),
+            held: false,
         }),
         detail: serde_json::Value::Null,
         user_id: 1,

@@ -57,7 +57,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] In the desktop window, dropping an image file on the chat attaches it.
 - [ ] Guide the next reply and Write my reply for me: a real model follows the instruction and does not mention it.
 - [ ] Revise with an instruction on an edited reply: a real model returns the whole reply with the change made, keeps the manual edits, and does not mention the instruction.
-- [ ] Fix grammar on a few older replies with your usual model and settings: mistakes are gone, the wording, markup and paragraphs are the same, and few repairs are refused as a rewrite.
+- [ ] Fix grammar on a few older replies with your usual model and settings: mistakes are gone, the wording, markup and paragraphs are the same, and few repairs wait for review. For one that does, "review fix" shows a diff you can judge.
 
 ## Trackers (0.5)
 

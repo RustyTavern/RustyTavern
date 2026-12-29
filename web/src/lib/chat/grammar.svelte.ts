@@ -3,8 +3,8 @@
 // the server saves a repair as an edit. This says which replies can be
 // repaired.
 
-import type { Message } from '../api/types';
-import { textOf } from './chat.svelte';
+import type { HeldFix, Message } from '../api/types';
+import { type ChatState, textOf } from './chat.svelte';
 import { queue } from './generation.svelte';
 
 export function beingFixed(m: Message): boolean {
@@ -13,4 +13,10 @@ export function beingFixed(m: Message): boolean {
 
 export function canFix(m: Message): boolean {
   return m.author_kind === 'character' && m.status !== 'streaming' && m.status !== 'queued' && textOf(m).trim() !== '' && !beingFixed(m);
+}
+
+/** The fix that waits for the user's word, as long as the reply still shows the text it was made from. */
+export function heldFix(chat: Pick<ChatState, 'fixes'>, m: Message): HeldFix | null {
+  if (beingFixed(m)) return null;
+  return chat.fixes.list.filter((f) => f.message_id === m.id && f.before === textOf(m)).at(-1) ?? null;
 }

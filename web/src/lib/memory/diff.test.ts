@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { expect, it } from 'vitest';
-import { changes } from './diff';
+import { changes, phrases } from './diff';
 
 const marked = (a: string, b: string) => changes(a, b).map((p) => ({ same: p.text, added: `[+${p.text}]`, removed: `[-${p.text}]` })[p.kind]).join('');
 
@@ -11,6 +11,18 @@ it('marks the words that differ and keeps both texts whole', () => {
   expect(marked('', 'New')).toBe('[+New]');
   for (const [a, b] of [['a b c d', 'b x d a'], ['  a  b', 'a b  '], ['x', '']] as const) {
     const all = changes(a, b);
+    expect(all.filter((p) => p.kind !== 'added').map((p) => p.text).join('')).toBe(a);
+    expect(all.filter((p) => p.kind !== 'removed').map((p) => p.text).join('')).toBe(b);
+  }
+});
+
+it('shows a phrase written anew as one change', () => {
+  const joined = (a: string, b: string) => phrases(changes(a, b)).map((p) => ({ same: p.text, added: `[+${p.text}]`, removed: `[-${p.text}]` })[p.kind]).join('');
+  expect(joined('the gate creak now', 'some old door squeaks now')).toBe('[-the gate creak][+some old door squeaks] now');
+  expect(joined('One two.\n\nThree.', 'Six ten.\n\nFour.')).toBe('[-One two.][+Six ten.]\n\n[-Three.][+Four.]');
+  expect(joined('Same words.', 'Same words.')).toBe('Same words.');
+  for (const [a, b] of [['a b c d', 'b x d a'], ['x', '']] as const) {
+    const all = phrases(changes(a, b));
     expect(all.filter((p) => p.kind !== 'added').map((p) => p.text).join('')).toBe(a);
     expect(all.filter((p) => p.kind !== 'removed').map((p) => p.text).join('')).toBe(b);
   }
