@@ -77,11 +77,21 @@ impl Queue {
     /// one gets the signal. Call it in a write. The queue holds a job from
     /// before the write that starts it until after the last one of its run,
     /// so no job can start or go back in the queue in between.
-    pub fn cancel_stored(&self, tx: &Transaction<'_>, id: i64) -> rt_store::Result<()> {
+    ///
+    /// A part of a catch-up summary may have ended and queued the next part
+    /// after the user pressed Stop, so the stop goes to that one (#916).
+    /// Returns the job it went to.
+    pub fn cancel_stored(
+        &self,
+        tx: &Transaction<'_>,
+        user_id: i64,
+        id: i64,
+    ) -> rt_store::Result<i64> {
+        let id = gens::catch_up_successor(tx, user_id, id)?.unwrap_or(id);
         if !gens::cancel_queued(tx, id)? {
             self.cancel(id);
         }
-        Ok(())
+        Ok(id)
     }
 
     /// Where a running job stands at the service that will write it, when
@@ -161,12 +171,22 @@ impl Queue {
 }
 
 /// Lets go of a job whose run is over. A stop that came too late for the run
-/// was told a task would act on it, but the job may wait for an answer or be
-/// queued again, so it is ended here. That happens before the queue forgets
-/// the job, or it could be started again first.
-async fn let_go(engine: &Engine, id: i64) {
+/// was told a task would act on it, but the job may wait for an answer, be
+/// queued again or have handed over to the next part of a catch-up, so it is
+/// acted on here. That happens before the queue forgets the job, or it could
+/// be started again first.
+async fn let_go(engine: &Engine, user_id: i64, id: i64) {
     if !engine.queue.ended(id, false) {
-        crate::run::cancel_queued(engine, id).await;
+        let queue = engine.queue.clone();
+        let stopped = engine
+            .store
+            .write(Durability::Full, move |tx| {
+                queue.cancel_stored(tx, user_id, id)
+            })
+            .await;
+        if let Err(e) = stopped {
+            tracing::error!(error = %e, id, "could not cancel the job");
+        }
         engine.queue.ended(id, true);
     }
 }
@@ -272,7 +292,7 @@ async fn dispatch(engine: &Engine) -> Result<()> {
                 tracing::error!(id, panic = what(&*panic), "a job panicked");
                 crate::run::panicked(&st, user, id).await;
             }
-            let_go(&st, id).await;
+            let_go(&st, user, id).await;
             st.host.notify(user);
             st.queue.wake();
             // New messages may make the chat's summary due (MEM-03).
@@ -288,6 +308,8 @@ async fn dispatch(engine: &Engine) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+mod catch_up_tests;
 #[cfg(test)]
 mod panic_tests;
 
@@ -305,7 +327,7 @@ mod tests {
     use crate::{ExtensionText, Host, PromptAsk};
 
     /// Nothing runs in these tests, so nothing is asked of the server.
-    struct NoServer;
+    pub(super) struct NoServer;
 
     impl Host for NoServer {
         fn target<'a>(
@@ -394,7 +416,7 @@ mod tests {
         for left in ["waiting", "queued"] {
             let (_dir, engine, user, id) = just_ran(left).await;
             assert!(engine.queue.cancel(id));
-            let_go(&engine, id).await;
+            let_go(&engine, user, id).await;
             assert_eq!(status(&engine, user, id).await, "cancelled", "{left}");
             assert!(!engine.queue.busy());
         }
@@ -404,7 +426,7 @@ mod tests {
     async fn a_job_nobody_stopped_stays_as_its_run_left_it() {
         for left in ["waiting", "queued"] {
             let (_dir, engine, user, id) = just_ran(left).await;
-            let_go(&engine, id).await;
+            let_go(&engine, user, id).await;
             assert_eq!(status(&engine, user, id).await, left);
             assert!(!engine.queue.busy());
         }
@@ -419,7 +441,7 @@ mod tests {
             let queue = engine.queue.clone();
             let stopped = move |tx: &Transaction<'_>| {
                 assert!(gens::start(tx, id, None, None)?);
-                queue.cancel_stored(tx, id)?;
+                queue.cancel_stored(tx, user, id)?;
                 // The run may leave it like this before it sees the stop.
                 tx.execute(
                     "UPDATE generations SET status = ?2 WHERE id = ?1",
@@ -432,7 +454,7 @@ mod tests {
             let signal = *engine.queue.running.lock().unwrap()[&id].stop.borrow();
             assert_eq!(signal, Stop::Cancel, "{then}");
             if then != "running" {
-                let_go(&engine, id).await;
+                let_go(&engine, user, id).await;
                 assert_eq!(status(&engine, user, id).await, "cancelled", "{then}");
             }
         }
@@ -458,7 +480,7 @@ mod tests {
         started.await.unwrap();
 
         assert!(engine.queue.cancel(id));
-        let going = let_go(&engine, id);
+        let going = let_go(&engine, user, id);
         tokio::pin!(going);
         tokio::select! {
             biased;
