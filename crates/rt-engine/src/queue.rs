@@ -24,8 +24,11 @@ use crate::{Engine, Result};
 /// The engine checks the queue at least this often, in case a wake-up was
 /// missed.
 const POLL: Duration = Duration::from_secs(15);
-/// The longest wait before another try to end a job in [`Queue::unended`].
-const LONGEST_WAIT: Duration = Duration::from_secs(5 * 60);
+/// The longest wait before another try with a job that the store refused.
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
+/// How often the store may refuse to start one job while it takes other
+/// writes. After that the job is at fault, not the store.
+const START_TRIES: u32 = 3;
 
 #[derive(Default)]
 pub struct Queue {
@@ -38,6 +41,21 @@ pub struct Queue {
     /// ended, with a longer wait after each try (#1028). A restart recovers
     /// them like any other job.
     unended: Mutex<HashMap<i64, Unended>>,
+    /// Queued jobs that the store refused to start. They keep their place
+    /// and are tried again, with a longer wait after each try.
+    unstarted: Mutex<HashMap<i64, Unstarted>>,
+}
+
+struct Unstarted {
+    next: Instant,
+    /// How long it waits for `next`.
+    wait: Duration,
+    /// How often it was refused while the store took other writes.
+    refused: u32,
+}
+
+fn longer(wait: Option<Duration>) -> Duration {
+    wait.map_or(POLL, |w| (w * 2).min(LONGEST_WAIT))
 }
 
 struct Unended {
@@ -128,9 +146,7 @@ impl Queue {
     /// while the queue holds the job, or it could be started again first.
     pub(crate) fn could_not_end(&self, id: i64, user_id: i64, ending: Ending) {
         let mut unended = self.unended.lock().unwrap();
-        let wait = unended
-            .get(&id)
-            .map_or(POLL, |u| (u.wait * 2).min(LONGEST_WAIT));
+        let wait = longer(unended.get(&id).map(|u| u.wait));
         let next = Instant::now() + wait;
         unended.insert(
             id,
@@ -141,6 +157,31 @@ impl Queue {
                 ending,
             },
         );
+    }
+
+    /// Keeps a job that the store refused to start, to try again later.
+    /// `job_at_fault` when the store takes other writes. False when it was
+    /// refused too often like that. Call it while the queue holds the job.
+    pub(crate) fn could_not_start(&self, id: i64, job_at_fault: bool) -> bool {
+        let mut unstarted = self.unstarted.lock().unwrap();
+        let before = unstarted.get(&id);
+        let refused = before.map_or(0, |u| u.refused) + u32::from(job_at_fault);
+        let wait = longer(before.map(|u| u.wait));
+        let next = Instant::now() + wait;
+        unstarted.insert(
+            id,
+            Unstarted {
+                next,
+                wait,
+                refused,
+            },
+        );
+        refused < START_TRIES
+    }
+
+    /// Forgets that a job could not start. True if it could not.
+    pub(crate) fn forget_unstarted(&self, id: i64) -> bool {
+        self.unstarted.lock().unwrap().remove(&id).is_some()
     }
 
     /// Where a running job stands at the service that will write it, when
@@ -227,6 +268,10 @@ impl Queue {
 async fn let_go(engine: &Engine, user_id: i64, id: i64) {
     if !engine.queue.ended(id, false) {
         // In case the write below fails too.
+        if engine.queue.forget_unstarted(id) {
+            let ending = Ending::broke().stopped();
+            engine.queue.could_not_end(id, user_id, ending);
+        }
         if let Some(u) = engine.queue.unended.lock().unwrap().get_mut(&id) {
             u.ending = u.ending.stopped();
         }
@@ -310,6 +355,9 @@ async fn end_unended(engine: &Engine) {
 async fn dispatch(engine: &Engine) -> Result<()> {
     end_unended(engine).await;
     let queued = engine.store.read(gens::queued).await?;
+    // Some were stopped while they waited.
+    let still = |id: &i64| queued.iter().any(|g| g.id == *id);
+    (engine.queue.unstarted.lock().unwrap()).retain(|id, _| still(id));
     let mut limits: HashMap<i64, usize> = HashMap::new();
     for g in queued {
         let limit = match limits.get(&g.connection_id) {
@@ -333,6 +381,10 @@ async fn dispatch(engine: &Engine) -> Result<()> {
             continue;
         }
         if engine.queue.unended.lock().unwrap().contains_key(&g.id) {
+            continue;
+        }
+        let waits = |u: &Unstarted| u.next > Instant::now();
+        if (engine.queue.unstarted.lock().unwrap().get(&g.id)).is_some_and(waits) {
             continue;
         }
         if engine.queue.running_on(g.connection_id) >= limit {

@@ -39,6 +39,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
         .await;
     let (g, mut steps) = match stored {
         Ok(s) => s,
+        Err(e) if may_wait(&g, &e) => return wait_to_start(engine, &g, &e).await,
         Err(e) => {
             let e = JobError::from(e);
             end(engine, &g, End::Error, &g.output, "", Some(&e.message())).await;
@@ -67,6 +68,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
     };
     let mut job = match prepared {
         Ok(j) => j,
+        Err(JobError::Store(e)) if may_wait(&g, &e) => return wait_to_start(engine, &g, &e).await,
         Err(e) => {
             tracing::warn!(error = %e, id, "could not prepare generation");
             let msg = match (&choice, &e) {
@@ -83,9 +85,41 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
     };
     let tokens = job.prompt_tokens as i64;
     let lore = job.lore.clone();
+    // The request is stored in the write that marks the job running, so
+    // the inspector can show what was sent even after a crash mid-reply.
+    let mut sent_view = job.sent(g.connection_id);
+    let sent = serde_json::to_vec(&sent_view).unwrap_or_default();
+    let range = job.summary.take();
+    match engine
+        .store
+        .write(Durability::Full, move |tx| {
+            let started = gens::start(tx, id, Some(tokens), lore.as_deref())?;
+            if started && !sent.is_empty() {
+                gens::save_request(tx, id, &sent)?;
+            }
+            if let (true, Some(r)) = (started, range) {
+                gens::set_summary_range(tx, id, r.to, r.left, r.rev, &r.read)?;
+            }
+            Ok(started)
+        })
+        .await
+    {
+        Ok(true) => {
+            engine.queue.forget_unstarted(id);
+            engine.host.notify(g.user_id);
+        }
+        Ok(false) => return,
+        Err(e) if may_wait(&g, &e) => return wait_to_start(engine, &g, &e).await,
+        Err(e) => {
+            tracing::error!(error = %e, id, "could not start generation");
+            give_up(engine, user_id, id).await;
+            return;
+        }
+    }
     // Variables that macros changed are kept for the next prompt. The
     // inspector builds prompts too but never saves these, and neither does
-    // a text job, which never changes a chat.
+    // a text job, which never changes a chat. Not before the job runs: one
+    // that cannot start is prepared again and would change them twice.
     if let Some(chat) = g.chat_id
         && g.kind.is_reply()
         && !resumed
@@ -106,33 +140,6 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
             .await;
         if let Err(e) = saved {
             tracing::warn!(error = %e, id, "could not save macro variables");
-        }
-    }
-    // The request is stored in the write that marks the job running, so
-    // the inspector can show what was sent even after a crash mid-reply.
-    let mut sent_view = job.sent(g.connection_id);
-    let sent = serde_json::to_vec(&sent_view).unwrap_or_default();
-    let range = job.summary.take();
-    match engine
-        .store
-        .write(Durability::Full, move |tx| {
-            let started = gens::start(tx, id, Some(tokens), lore.as_deref())?;
-            if started && !sent.is_empty() {
-                gens::save_request(tx, id, &sent)?;
-            }
-            if let (true, Some(r)) = (started, range) {
-                gens::set_summary_range(tx, id, r.to, r.left, r.rev, &r.read)?;
-            }
-            Ok(started)
-        })
-        .await
-    {
-        Ok(true) => engine.host.notify(g.user_id),
-        Ok(false) => return,
-        Err(e) => {
-            tracing::error!(error = %e, id, "could not start generation");
-            give_up(engine, user_id, id).await;
-            return;
         }
     }
     let mut written = Written::new(engine, &g, resumed).await;
@@ -790,7 +797,9 @@ impl Ending {
             Err(StoreError::NotFound(_)) => return Ok(()),
             g => g?,
         };
-        if !g.is_active() {
+        // One that waits for an answer is whole, so only a stop ends it.
+        let whole = g.status == "waiting" && self.how != End::Cancelled;
+        if whole || !g.is_active() {
             return Ok(());
         }
         let error = match self.how {
@@ -815,6 +824,35 @@ impl Ending {
     }
 }
 
+/// Whether a job that hit `e` before it was marked running can wait for the
+/// store to work again. Only one that never reached the model.
+fn may_wait(g: &GenView, e: &StoreError) -> bool {
+    let store_failed = matches!(
+        e,
+        StoreError::Sqlite(_)
+            | StoreError::Io { .. }
+            | StoreError::WriterGone
+            | StoreError::WritePanicked(_)
+    );
+    store_failed && g.started_at.is_none()
+}
+
+/// Leaves a job queued until the store works again. When the store takes
+/// other writes to the job and still refuses to start it a few times, waiting
+/// does not help and the job ends as an error.
+async fn wait_to_start(engine: &Engine, g: &GenView, e: &StoreError) {
+    let id = g.id;
+    tracing::error!(error = %e, id, "could not start generation");
+    let works = engine
+        .store
+        .write(Durability::Full, move |tx| gens::try_write(tx, id))
+        .await
+        .is_ok();
+    if !engine.queue.could_not_start(id, works) {
+        give_up(engine, g.user_id, id).await;
+    }
+}
+
 /// Ends a job whose [`run`] panicked or could not save its start, keeping the
 /// text that was saved. The job can still be queued; it is ended then too, or
 /// the queue would start it again and again. One that waits for the user's
@@ -827,13 +865,17 @@ pub(crate) async fn give_up(engine: &Engine, user_id: i64, id: i64) {
     finish(engine, user_id, id, Ending::broke()).await;
 }
 
-/// Ends a job. If the store refuses, what the answer was used for may be the
-/// cause, so the job ends as an error instead: first with all of its text,
+/// Ends a job. If the store refuses twice, what the answer was used for may be
+/// the cause, so the job ends as an error instead: first with all of its text,
 /// then with what was saved before. If it refuses that too, the queue tries
 /// again later, and this is false.
 pub(crate) async fn finish(engine: &Engine, user_id: i64, id: i64, ending: Ending) -> bool {
-    let tries: [fn(&Ending) -> Ending; 3] =
-        [Ending::clone, |e| e.failed(true), |e| e.failed(false)];
+    let tries: [fn(&Ending) -> Ending; 4] = [
+        Ending::clone,
+        Ending::clone,
+        |e| e.failed(true),
+        |e| e.failed(false),
+    ];
     for attempt in tries {
         let e = attempt(&ending);
         let ended = engine
@@ -841,10 +883,14 @@ pub(crate) async fn finish(engine: &Engine, user_id: i64, id: i64, ending: Endin
             .write(Durability::Full, move |tx| e.save(tx, user_id, id))
             .await;
         match ended {
-            Ok(()) => return true,
+            Ok(()) => {
+                engine.queue.forget_unstarted(id);
+                return true;
+            }
             Err(e) => tracing::error!(error = %e, id, "could not finish generation"),
         }
     }
+    engine.queue.forget_unstarted(id);
     engine.queue.could_not_end(id, user_id, ending);
     false
 }

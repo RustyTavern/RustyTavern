@@ -6,12 +6,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 use futures_util::future::BoxFuture;
+use rt_core::settings::Scope;
 use rt_gen::Target;
 use rt_gen::fake::FakeKobold;
 use rt_store::Store;
 use rt_store::connections::{ConnectionView, NewConnection};
 use rt_store::conversation as conv;
 use rt_store::generations::{Enqueue, GenView};
+use rt_store::settings;
 use rt_store::users::{self, Role, User};
 use serde_json::{Map, json};
 
@@ -93,6 +95,8 @@ pub(super) fn two_replies(
         caps: &json!({}),
     };
     let connection = connections::create(tx, user, &new)?.id;
+    let counts = json!("Turn {{incvar::turn}}.");
+    settings::set_latest(tx, user, Scope::User, "system_prompt", &counts)?;
     let fields = Map::from_iter([("name".to_string(), json!("Mira"))]);
     let (character, _) = rt_store::library::create_blank(tx, user, fields)?;
     let reply = || {
