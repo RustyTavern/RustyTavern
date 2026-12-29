@@ -44,15 +44,23 @@ async function longChat(title: string): Promise<{ id: number; last: number }> {
   return { id, last };
 }
 
-async function open(page: Page, title: string) {
+async function openChat(page: Page, title: string) {
   await page.goto(env.server.url);
   const chats = page.getByRole('button', { name: /^Chats/ });
   if (await chats.isVisible()) await chats.click();
   await page.locator('.list .row').first().click();
   await expect(page.getByText(new RegExp(`^${title} 7 `))).toBeVisible();
+}
+
+async function openPanel(page: Page) {
   await page.getByRole('button', { name: 'Chat menu' }).click();
   await page.getByRole('menuitem', { name: 'Summary…' }).click();
   await expect(panel(page)).toBeVisible();
+}
+
+async function open(page: Page, title: string) {
+  await openChat(page, title);
+  await openPanel(page);
 }
 
 function panel(page: Page) {
@@ -108,10 +116,15 @@ test('After the finished part is accepted, a reload no longer says that it waits
   await panel(page).getByRole('button', { name: 'Accept' }).click();
   await expect(panel(page).getByTestId('summary-reach')).toBeVisible();
 
+  // As on a device that never showed the failure, where the mark would come back.
+  await page.evaluate(() => {
+    for (const k of Object.keys(localStorage)) if (k.startsWith('rt.summary.seen.')) localStorage.removeItem(k);
+  });
   const answered = page.waitForResponse((r) => r.url().endsWith('/summary/draft'));
-  await open(page, 'failing');
-  await answered;
+  await openChat(page, 'failing');
+  await (await answered).finished();
+  await expect(page.getByTestId('summary-dot')).toHaveCount(0);
+  await openPanel(page);
   await expect(panel(page).getByRole('textbox', { name: 'Summary text' })).toHaveValue('The road began.');
   await expect(panel(page).getByText('The finished part waits for review')).toHaveCount(0);
-  await expect(page.getByTestId('summary-dot')).toHaveCount(0);
 });
