@@ -250,7 +250,8 @@ const COMMON_PAIRS: &str = "です ます ました まし した して てい 
 
 /// Words of daily life that fill any scene: gestures, the body, the home,
 /// food, time. They bring nothing back by themselves. Written for this file,
-/// with the 500 most frequent words of the books below.
+/// with the 500 most frequent words of the books below. Things a story can
+/// turn on, such as "key", are in the other list.
 const EVERYDAY: &str = include_str!("words/everyday.txt");
 
 /// The next most frequent words of 18 English books in the public domain
@@ -737,6 +738,7 @@ mod tests {
         // Among the same prose, what the chat is about does come back.
         l[7].text.push_str(" She hid the locket under the bridge.");
         l[9].text.push_str(" The ring was a present from the king.");
+        l[11].text.push_str(" He hid the key in the clock.");
         for (turn, number) in [
             ("Do you still have that locket?", 8),
             (
@@ -744,6 +746,7 @@ mod tests {
                 8,
             ),
             ("Where is the ring?", 10),
+            ("Do you still have my key?", 12),
         ] {
             assert_eq!(numbers(turn, before, &l), [number], "{turn}");
         }
