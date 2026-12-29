@@ -48,5 +48,6 @@
   .diff { white-space: pre-wrap; overflow-wrap: anywhere; }
   ins { color: var(--ok); }
   del { color: var(--danger); }
+  del + ins { margin-left: 0.25em; }
   .foot { display: flex; gap: 6px; justify-content: flex-end; }
 </style>
