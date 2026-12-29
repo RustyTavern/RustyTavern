@@ -30,7 +30,7 @@ test('a late joiner only knows what they were there for', async ({ page }) => {
   const [a, b, c] = chars.map((x) => x.id);
   const created = await env.api.post('/api/chats/group', { character_ids: [a, b] });
   const chatId = created.chat_id;
-  await env.api.post(`/api/chats/${chatId}/messages`, { text: 'The map is under the floor.' });
+  const map = await env.api.post(`/api/chats/${chatId}/messages`, { text: 'The map is under the floor.' });
   const rev = async () => (await env.api.get<any>(`/api/chats/${chatId}`)).rev;
   await env.api.post(`/api/chats/${chatId}/members`, { character_id: c, base_rev: await rev() });
   // Only the newcomer can be picked, so the preview is theirs.
@@ -62,4 +62,18 @@ test('a late joiner only knows what they were there for', async ({ page }) => {
   const preview = await env.api.post<any>(`/api/chats/${chatId}/prompt`, { kind: 'new', target: c });
   expect(preview.prompt).not.toContain('under the floor');
   expect(preview.prompt).toContain('Welcome aboard.');
+
+  // Hiding what a summary covers does not make it known to them (#851).
+  await env.api.post(`/api/chats/${chatId}/summary`, {
+    base_rev: 0,
+    content: 'They hid a map.',
+    last_message_id: map.message.id,
+  });
+  for (const m of view.messages.filter((m: any) => m.id <= map.message.id)) {
+    await env.api.post(`/api/messages/${m.id}/edit`, { base_rev: m.rev, hidden: true });
+  }
+  const prompt = async (target: number) =>
+    (await env.api.post<any>(`/api/chats/${chatId}/prompt`, { kind: 'new', target })).prompt;
+  expect(await prompt(c)).not.toContain('They hid a map.');
+  expect(await prompt(a)).toContain('They hid a map.');
 });

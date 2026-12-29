@@ -20,7 +20,7 @@ pub(super) struct Loaded {
     turns: Vec<HistoryTurn>,
     /// Every message up to here, hidden ones too, oldest first.
     all: Vec<i64>,
-    /// The messages a limited speaker was there for; `None` when they know
+    /// Those of `all` a limited speaker was there for; `None` when they know
     /// the whole chat.
     seen: Option<HashSet<i64>>,
     /// Who `{{char}}` is in messages no character wrote.
@@ -29,14 +29,11 @@ pub(super) struct Loaded {
 
 pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> {
     let mut turns = gens::history(c, cx.chat_id, cx.history_end)?;
-    let all = turns.iter().map(|h| h.id).collect();
+    let all: Vec<i64> = turns.iter().map(|h| h.id).collect();
     turns.retain(|h| !h.hidden);
     let seen = match (cx.speaker.id, cx.speaker.knows) {
         (None, _) | (_, History::All) => None,
-        (Some(id), _) => {
-            let ids: Vec<i64> = turns.iter().map(|h| h.id).collect();
-            Some(rt_store::presence::seen_by(c, id, &ids)?)
-        }
+        (Some(id), _) => Some(rt_store::presence::seen_by(c, id, &all)?),
     };
     Ok(Loaded {
         turns,
@@ -86,9 +83,17 @@ pub(super) fn add(
     input: &mut Input,
 ) -> Added {
     let mut turns = loaded.turns;
-    let left_out = loaded
-        .seen
-        .map(|seen| limit(&mut turns, &seen, summary, memories, trackers, cx));
+    let left_out = loaded.seen.map(|seen| {
+        limit(
+            &mut turns,
+            &loaded.all,
+            &seen,
+            summary,
+            memories,
+            trackers,
+            cx,
+        )
+    });
     // Scripts change the copy of the history sent to the model; stored
     // messages stay as they are.
     let mut scripts = Prepared::new(cx.scripts, Stage::Prompt);
@@ -157,8 +162,11 @@ pub(super) fn add(
     }
 }
 
+/// `all` also has the hidden messages: a summary, a memory or a tracker can
+/// still tell of those (#851).
 fn limit(
     turns: &mut Vec<HistoryTurn>,
+    all: &[i64],
     seen: &HashSet<i64>,
     summary: &mut summary::Loaded,
     memories: &mut memory::Loaded,
@@ -166,11 +174,10 @@ fn limit(
     cx: &PromptContext,
 ) -> LeftOut {
     let flags_for = |covered: &dyn Fn(i64) -> bool| -> Vec<knowledge::Turn> {
-        turns
-            .iter()
-            .map(|h| knowledge::Turn {
-                present: seen.contains(&h.id),
-                covered: covered(h.id),
+        all.iter()
+            .map(|&id| knowledge::Turn {
+                present: seen.contains(&id),
+                covered: covered(id),
             })
             .collect()
     };
@@ -186,8 +193,13 @@ fn limit(
     let covered = summary.as_ref().map(|(_, c)| c);
     let flags = flags_for(&|id| covered.is_some_and(|c| c.contains(&id)));
     let kept = knowledge::limit(&flags, summary.is_some(), cx.speaker.knows);
-    let mut keep = kept.keep.iter();
-    turns.retain(|_| keep.next().copied().unwrap_or(true));
+    let keep: HashSet<i64> = all
+        .iter()
+        .zip(&kept.keep)
+        .filter_map(|(&id, &keep)| keep.then_some(id))
+        .collect();
+    let before = turns.len();
+    turns.retain(|h| keep.contains(&h.id));
     let summary_dropped = summary.is_some() && !kept.summary;
     if summary_dropped {
         *summary = None;
@@ -195,7 +207,8 @@ fn limit(
     LeftOut {
         name: cx.speaker.name.clone(),
         history: cx.speaker.knows,
-        messages: kept.left_out(),
+        // Hidden ones are in nobody's history.
+        messages: before - turns.len(),
         summary: summary_dropped,
     }
 }

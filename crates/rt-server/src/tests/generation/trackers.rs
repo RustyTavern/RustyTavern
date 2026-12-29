@@ -392,12 +392,27 @@ async fn a_member_who_was_not_there_does_not_get_the_state() {
         assert_eq!(s, StatusCode::OK, "{j}");
     }
     g.say("op-tr-k-say", "Welcome aboard.").await;
-    for (who, knows) in [(sera, true), (json!(ann), false)] {
-        let body = json!({"kind": "new", "target": who});
-        let (s, p) = g.send_to(&format!("/api/chats/{chat}/prompt"), body).await;
-        assert_eq!(s, StatusCode::OK, "{p}");
-        assert_eq!(p.to_string().contains("Health: 60"), knows, "{p}");
+    let check = async || {
+        for (who, knows) in [(&sera, true), (&json!(ann), false)] {
+            let body = json!({"kind": "new", "target": who});
+            let (s, p) = g.send_to(&format!("/api/chats/{chat}/prompt"), body).await;
+            assert_eq!(s, StatusCode::OK, "{p}");
+            assert_eq!(p.to_string().contains("Health: 60"), knows, "{p}");
+        }
+    };
+    check().await;
+    // Nor once the messages it tells of are hidden (#851).
+    for m in chat_view(&g, chat).await["messages"].as_array().unwrap() {
+        if m["parts"][0]["content"] == "Welcome aboard." {
+            continue;
+        }
+        let id = m["id"].as_i64().unwrap();
+        let body = json!({"op_id": format!("op-tr-k-hide{id}"), "base_rev": m["rev"],
+                          "hidden": true});
+        let (s, j) = g.send_to(&format!("/api/messages/{id}/edit"), body).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
     }
+    check().await;
 }
 
 #[tokio::test]
