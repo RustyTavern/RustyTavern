@@ -65,6 +65,10 @@ pub struct ExportedState {
     /// The names of the trackers whose state here only a person wrote: no
     /// model has read the messages up to it yet.
     pub by_hand: Vec<String>,
+    /// The trackers whose model read another text than the message has now,
+    /// by name, with what the model wrote. `values` can differ from that by
+    /// what a person changed.
+    pub outdated: Map<String, Value>,
 }
 
 pub fn export(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Exported> {
@@ -91,16 +95,23 @@ pub fn export(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Exported>
         };
         let value = rules::by_name(fields, &row.stands(conn)?.values);
         let by_hand = row.by_hand().then(|| name.clone());
+        let outdated = if by_hand.is_none() && !row.is_current(conn)? {
+            Some((name.clone(), rules::by_name(fields, &row.value).into()))
+        } else {
+            None
+        };
         match out.states.last_mut() {
             Some(s) if (s.message_id, s.swipe_index) == (message_id, swipe_index) => {
                 s.values.insert(name.clone(), value.into());
                 s.by_hand.extend(by_hand);
+                s.outdated.extend(outdated);
             }
             _ => out.states.push(ExportedState {
                 message_id,
                 swipe_index,
                 values: [(name.clone(), value.into())].into_iter().collect(),
                 by_hand: by_hand.into_iter().collect(),
+                outdated: outdated.into_iter().collect(),
             }),
         }
     }
@@ -128,6 +139,14 @@ pub fn find_or_create(
 pub enum Imported<'a> {
     /// A model read the messages up to it.
     Read(&'a Map<String, Value>),
+    /// A model read the messages up to it, but its own message had another
+    /// text then. The next update reads that one again.
+    Outdated {
+        /// What the model wrote.
+        read: &'a Map<String, Value>,
+        /// The same with what a person changed since.
+        now: &'a Map<String, Value>,
+    },
     /// Only a person wrote it, so the next update still reads its message.
     ByHand {
         /// What the file has before the message, where the person started.
@@ -135,6 +154,10 @@ pub enum Imported<'a> {
         now: &'a Map<String, Value>,
     },
 }
+
+/// In place of the hash of a text that is not known any more. No text has it,
+/// and it is not empty, which would say that no model read any.
+const OTHER_TEXT: &str = "other";
 
 /// Stores a state from a file. What does not fit the fields is left out.
 pub fn import_state(
@@ -151,6 +174,11 @@ pub fn import_state(
         Imported::Read(now) => {
             let text = message_versions::current(conn, message_id, swipe, "text")?;
             (values(now), None, memory::hash(&text))
+        }
+        Imported::Outdated { read, now } => {
+            let (read, now) = (values(read), values(now));
+            let edited = (now != read).then_some(now);
+            (read, edited, OTHER_TEXT.to_string())
         }
         Imported::ByHand { before, now } => (
             before.map(values).unwrap_or_default(),

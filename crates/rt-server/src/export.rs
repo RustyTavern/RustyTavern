@@ -109,6 +109,7 @@ pub(crate) fn gather(
                     swipe: s.swipe_index.max(0) as usize,
                     values: s.values.clone(),
                     by_hand: s.by_hand.clone(),
+                    outdated: s.outdated.clone(),
                 })
                 .collect(),
         });
