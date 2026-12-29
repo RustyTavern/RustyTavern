@@ -32,6 +32,18 @@ pub fn history(conn: &Connection, chat_id: i64, upto: Option<i64>) -> Result<Vec
     turns(conn, &ids)
 }
 
+/// Every message from the root through `upto` as `(id, trashed)`, oldest
+/// first. A summary or a memory can still tell of a trashed one.
+pub fn branch(conn: &Connection, chat_id: i64, upto: Option<i64>) -> Result<Vec<(i64, bool)>> {
+    let mut ids = Vec::new();
+    conv::walk_up_all(conn, chat_id, upto, |id, trashed| {
+        ids.push((id, trashed));
+        true
+    })?;
+    ids.reverse();
+    Ok(ids)
+}
+
 /// These messages as history turns, in the order given.
 pub fn turns(conn: &Connection, ids: &[i64]) -> Result<Vec<HistoryTurn>> {
     let mut stmt = conn.prepare_cached(

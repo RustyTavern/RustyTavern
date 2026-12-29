@@ -29,7 +29,7 @@ pub use grammar::{
     Held, HeldFix, Repair, RepairView, accept_fix, held_fixes, repairs_running, to_repair,
 };
 pub(crate) use history::written_head;
-pub use history::{HistoryTurn, history, history_end, turns};
+pub use history::{HistoryTurn, branch, history, history_end, turns};
 pub use memory::{
     About, Facts, MemoryJob, ReadItem, ReadMessage, Topic, cut_job, has_text,
     memory_job_to_replace, memory_jobs, open_memory_job, save_facts, settle_memory_job,
