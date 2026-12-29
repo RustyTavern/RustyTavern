@@ -347,8 +347,8 @@ pub fn edit_draft(
 /// the draft's text when given.
 ///
 /// When a message the job read has changed since, or the summary it built on
-/// was out of date, the new one is saved as out of date. When the last one was deleted, it covers up to the message
-/// before it.
+/// was out of date, the new one is saved as out of date. When the last one
+/// was deleted, it covers up to the message before it.
 pub fn accept_draft(
     conn: &Connection,
     user_id: i64,

@@ -115,9 +115,17 @@ test('a draft accepted after one of its messages was edited says it is out of da
   await expect(mark).toBeVisible();
 
   // Saving the text as it is clears it.
+  await expect(mark).toContainText('Saving the text clears this mark.');
   await panel(page).getByRole('button', { name: 'Save', exact: true }).click();
   await expect(mark).toHaveCount(0);
   expect((await env.api.get<any>(`/api/chats/${id}/summary`)).summary.stale).toBe(false);
+
+  // With its last message deleted a save fails (#1030), so none is offered.
+  const golf = (await messages(id)).at(-1);
+  await env.api.post(`/api/chats/${id}/messages/delete`, { items: [{ id: golf.id, base_rev: golf.rev }] });
+  await expect(mark).toBeVisible();
+  await expect(mark).not.toContainText('Saving the text');
+  await expect(panel(page).getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
 });
 
 test('Summarize up to here ends the summary at that message, and Discard drops the draft', { tag: '@phone' }, async ({ page }) => {
