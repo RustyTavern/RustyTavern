@@ -339,4 +339,21 @@ async fn a_member_new_in_the_chat_is_told_who_is_there() {
     let chat = group(&g, "op-scene-0007", &[ann, bo], one).await;
     assert!(told(chat, new(ann)).await);
     assert!(!told(chat, new(bo)).await);
+
+    // A reply that failed before its first word is not a first reply.
+    g.fake.send_previous(usize::MAX);
+    let body = json!({"op_id": "op-scene-0008", "kind": "new", "target": ann});
+    let (s, j) = post(&g, &format!("/api/chats/{chat}/generate"), body).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let done = g.finished(j["id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "error", "{done}");
+    assert_eq!(done["output"], "");
+    assert!(told(chat, new(ann)).await);
+
+    // After a written greeting whoever answers first is told so too.
+    let written = json!({"mode": "written", "texts": ["The inn is full."]});
+    let chat = group(&g, "op-scene-0009", &[ann, bo], written).await;
+    for who in [ann, bo] {
+        assert!(told(chat, new(who)).await);
+    }
 }

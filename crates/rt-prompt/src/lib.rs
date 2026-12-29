@@ -199,8 +199,8 @@ pub struct Input {
     /// Oldest first, hidden messages already left out.
     pub history: Vec<Turn>,
     /// How many of the newest turns follow each other in the chat with no
-    /// message left out between them. Whom the user answered is only looked
-    /// for in these.
+    /// message left out between them. Whom the user answered, and who wrote
+    /// last, is only looked for in these.
     pub unbroken: usize,
     pub injections: Vec<Injection>,
     pub reply: Reply,
@@ -415,6 +415,10 @@ fn whose_turn(input: &Input) -> Option<String> {
     }
     let company = joins(input);
     if let Some(company) = &company {
+        // A user who goes to the speaker instead says so.
+        if input.history.iter().any(|t| t.role == Role::User) {
+            out += &format!("Unless {}'s last message says otherwise, ", input.user_name);
+        }
         out += &format!("{name} has come to where {company}, and is with them now. ");
     }
     if to.is_some() {
@@ -436,16 +440,21 @@ fn whose_turn(input: &Input) -> Option<String> {
 /// (#1008). Naming who they are with works where naming the scene does not.
 /// `None` once they have written: their own messages then say where they are.
 fn joins(input: &Input) -> Option<String> {
-    if input.spoke_before || input.shared_scenario || input.scenario.trim().is_empty() {
+    if input.spoke_before
+        || input.shared_scenario
+        || input.scenario.trim().is_empty()
+        || input.history.is_empty()
+    {
         return None;
     }
-    let mut turns = input.history.iter().rev();
-    let last = turns.find(|t| t.role == Role::Character)?;
+    // Past a left out message, someone else can be the last who wrote.
+    let mut turns = input.history.iter().rev().take(input.unbroken);
+    let last = turns.find(|t| t.role == Role::Character);
     let user = &input.user_name;
-    Some(match input.others.contains(&last.name) {
-        true => format!("{} and {user} are", last.name),
-        // Whoever wrote it has left the chat.
-        false => format!("{user} is"),
+    Some(match last {
+        Some(t) if input.others.contains(&t.name) => format!("{} and {user} are", t.name),
+        // Nobody wrote yet, a summary has it, or they left the chat.
+        _ => format!("{user} is"),
     })
 }
 
@@ -1542,24 +1551,41 @@ mod tests {
                 text: "Hm.".into(),
             })
             .into();
-        let scene = "Sera has come to where Ann and Rin are, and is with them now. ";
+        let scene = |company: &str| {
+            format!(
+                "Unless Rin's last message says otherwise, Sera has come to where {company}, \
+                 and is with them now. "
+            )
+        };
+        let both = scene("Ann and Rin are");
         let text = whose_turn(&i).unwrap();
-        assert!(text.contains(&format!("otherwise. {scene}Sera heard it. What")));
-        i.unbroken = 0;
-        assert!(
-            whose_turn(&i)
-                .unwrap()
-                .starts_with(&format!("[{scene}What"))
-        );
-        i.others.remove(0);
-        assert!(whose_turn(&i).unwrap().contains("to where Rin is, and is"));
-        i.others.push("Ann".into());
-        i.unbroken = 3;
+        assert!(text.contains(&format!("otherwise. {both}Sera heard it. What")));
+
+        // Someone else may have written last, or nobody did, or they left.
+        let alone = format!("[{}What", scene("Rin is"));
+        let changes: [fn(&mut Input); 3] = [
+            |i| i.unbroken = 1,
+            |i| i.history.retain(|t| t.role == Role::User),
+            |i| {
+                i.others.remove(0);
+            },
+        ];
+        for (n, change) in changes.iter().enumerate() {
+            let mut i = i.clone();
+            change(&mut i);
+            assert!(whose_turn(&i).unwrap().starts_with(&alone), "change {n}");
+        }
+        // No message of the user to say otherwise.
+        let mut greeted = i.clone();
+        greeted.history.pop();
+        let text = whose_turn(&greeted).unwrap();
+        assert!(text.starts_with("[Sera has come to where Ann and Rin are, "));
+
         let changes: [fn(&mut Input); 4] = [
             |i| i.spoke_before = true,
             |i| i.shared_scenario = true,
             |i| i.scenario = " ".into(),
-            |i| i.history.retain(|t| t.role == Role::User),
+            |i| i.history.clear(),
         ];
         for (n, change) in changes.iter().enumerate() {
             let mut i = i.clone();

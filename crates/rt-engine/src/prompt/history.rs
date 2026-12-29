@@ -31,9 +31,10 @@ pub(super) struct Loaded {
 pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> {
     let mut turns = gens::history(c, cx.chat_id, cx.history_end)?;
     let all: Vec<i64> = turns.iter().map(|h| h.id).collect();
-    let spoke_before = turns
-        .iter()
-        .any(|h| h.author_kind == "character" && h.author_id == cx.speaker.id);
+    // A reply that failed before its first word says nothing of a scene.
+    let spoke_before = turns.iter().any(|h| {
+        h.author_kind == "character" && h.author_id == cx.speaker.id && !h.text.trim().is_empty()
+    });
     turns.retain(|h| !h.hidden);
     let seen = match (cx.speaker.id, cx.speaker.knows) {
         (None, _) | (_, History::All) => None,
