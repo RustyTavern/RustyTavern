@@ -69,7 +69,11 @@ test("CodeQL scans Rust at night and on release branches, not on pull requests o
   assert.deepEqual(languages("push", main), cheap);
   assert.deepEqual(languages("push", "refs/heads/release/0.6"), ["rust"]);
   assert.deepEqual(languages("workflow_dispatch", main), [...cheap, "rust"]);
-  const crons = [...readFileSync(new URL("../.github/workflows/codeql.yml", import.meta.url), "utf8").matchAll(/- cron: "(.*)"/g)].map((m) => m[1]);
+  const triggers = readFileSync(new URL("../.github/workflows/codeql.yml", import.meta.url), "utf8").match(/^on:\n([^]*?)^\S/m)[1];
+  assert.match(triggers, /^  push:\n    branches: \[main, "release\/\[0-9\]\*"\]$/m);
+  assert.match(triggers, /^  pull_request:$/m);
+  assert.match(triggers, /^  workflow_dispatch:$/m);
+  const crons = [...triggers.matchAll(/- cron: "(.*)"/g)].map((m) => m[1]);
   assert.deepEqual(crons.map((schedule) => languages("schedule", main, { schedule })), [["rust"], [...cheap, "rust"]]);
   // The step that skips a night has to know the nightly one by the same text.
   assert.ok(analyze.includes(`if: github.event.schedule == '${crons[0]}'`));
