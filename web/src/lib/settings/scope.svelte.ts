@@ -5,7 +5,7 @@
 // conflict reloads the scope and says so.
 
 import { t } from '../i18n/index.svelte';
-import { ApiError, http, newOpId, qs } from '../api/http';
+import { ApiError, NetworkError, http, newOpId, qs } from '../api/http';
 import type { Entry, ScopeView, SetResult, SettingEvent } from '../api/types';
 import { app, errText } from '../app.svelte';
 import { SettingRequests } from './heard';
@@ -94,10 +94,18 @@ export class ScopeSettings {
         await this.load();
         return 'conflict';
       }
-      app.toast(errText(e), 'error');
+      app.toast(saveErrText(e), 'error');
       return null;
     }
   }
+}
+
+// These saves skip the outbox, so the usual texts for a lost answer, which
+// promise to send the change again, would not be true here.
+function saveErrText(e: unknown): string {
+  if (e instanceof NetworkError) return t('common.error.notSaved');
+  if (e instanceof ApiError && e.mayHaveRun) return t('common.error.notConfirmed');
+  return errText(e);
 }
 
 /** Number input values: empty means "not set". */
