@@ -381,6 +381,72 @@ async fn a_chat_without_a_summary_has_none() {
 const TRACKED: &str = r#"{"user_name":"U","character_name":"Ada","chat_metadata":{"rustytavern_trackers":[{"name":"Stats","fields":[{"name":"Health","kind":"number","min":0,"max":100}]},{"name":"Broken","fields":"no"}]}}"#;
 const TRACKED_REPLY: &str = r#"{"name":"Ada","is_user":false,"is_system":false,"mes":"b","swipes":["a","b"],"swipe_id":1,"swipe_info":[{"extra":{"rustytavern_trackers":{"Stats":{"Health":90}}}},{"extra":{}}],"extra":{"rustytavern_trackers":{"Stats":{"Health":40,"Mood":"odd"},"Broken":{"x":1},"Unknown":{}}}}"#;
 
+/// The ids of the messages the next update would read, newest first.
+async fn unread(store: &Store, user: i64, chat: i64) -> Vec<i64> {
+    use rt_store::trackers;
+    store
+        .read(move |c| Ok(trackers::plan(c, user, chat, None, false, None)?.map(|p| p.messages)))
+        .await
+        .unwrap()
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn an_update_reads_what_only_a_person_tracked_before_the_export() {
+    use rt_store::trackers;
+    const BY_HAND: &str = r#"{"name":"U","is_user":true,"is_system":false,"mes":"c","extra":{"rustytavern_trackers":{"Stats":{"Health":30}},"rustytavern_trackers_by_hand":["Stats"]}}"#;
+    const LATER: &str = r#"{"name":"U","is_user":true,"is_system":false,"mes":"d","extra":{"rustytavern_trackers":{"Stats":{"Health":20}},"rustytavern_trackers_by_hand":["Stats"]}}"#;
+    let (st, _data, store, user, folder) = setup().await;
+    write_first(st.path(), &[TRACKED, TRACKED_REPLY, BY_HAND]);
+    import_all(&store, user, &folder).await.unwrap();
+    let chat = chat_id(&store, "first").await;
+    store
+        .write(Durability::Full, move |tx| {
+            let id = trackers::of_chat(tx, user, chat)?[0].tracker.id;
+            let on = trackers::turn(tx, user, chat, id, true, 0)?.state.unwrap();
+            assert_eq!((on.edited, &on.values["1"]), (true, &30.into()));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let ids = |n: usize| {
+        let store = store.clone();
+        async move {
+            let all: Vec<i64> = store
+                .read(move |c| {
+                    let mut st =
+                        c.prepare("SELECT id FROM messages WHERE chat_id = ?1 ORDER BY id DESC")?;
+                    let ids = st.query_map([chat], |r| r.get(0))?;
+                    Ok(ids.collect::<Result<_, _>>()?)
+                })
+                .await
+                .unwrap();
+            all[..n].to_vec()
+        }
+    };
+    assert_eq!(unread(&store, user, chat).await, ids(1).await);
+
+    // A longer file starts from the states of the messages that are here.
+    write_first(st.path(), &[TRACKED, TRACKED_REPLY, BY_HAND, LATER]);
+    import_all(&store, user, &folder).await.unwrap();
+    assert_eq!(unread(&store, user, chat).await, ids(2).await);
+    let rows: Vec<(i64, Option<i64>)> = store
+        .read(move |c| {
+            let mut st = c.prepare(
+                "SELECT value ->> '1', edited ->> '1' FROM tracker_states
+                 WHERE chat_id = ?1 ORDER BY message_id, swipe_index",
+            )?;
+            let rows = st.query_map([chat], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        rows,
+        [(90, None), (40, None), (40, Some(30)), (30, Some(20))]
+    );
+}
+
 #[tokio::test]
 async fn trackers_in_a_file_come_along_switched_off() {
     use rt_store::trackers;

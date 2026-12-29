@@ -6,7 +6,7 @@ use rt_store::conversation::{self as conv, Edit, NewTurn};
 use rt_store::generations::{self as gens, End, Enqueue, GenKind, GenView};
 use rt_store::library::{self, NewVersion};
 use rt_store::rusqlite::{Connection, params};
-use rt_store::trackers::{self, Plan, Seen, State, TrackerJob};
+use rt_store::trackers::{self, Imported, Plan, Seen, State, TrackerJob};
 use rt_store::trash::{self, Kind};
 use rt_store::users::{self, Role};
 use rt_store::{Durability, Result, Store, StoreError, connections};
@@ -636,6 +636,49 @@ fn copies_of_a_chat_have_the_states_of_their_messages() {
         assert_eq!(trackers::find_or_create(w.c, w.user, &name, fields)?.id, t);
         let other = trackers::find_or_create(w.c, w.user, &name, self::fields("stats"))?;
         assert_ne!(other.id, t);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_file_says_which_states_no_model_has_read_up_to() {
+    with(|w| {
+        let t = w.on("scene");
+        w.say("one");
+        w.update(json!({"scene": {"Place": "docks", "Time": "noon"}}));
+        w.edit(t, json!({"3": "rain"}))?;
+        let two = w.say("two");
+        w.edit(t, json!({"2": "night"}))?;
+        let file = trackers::export(w.c, w.user, w.chat)?;
+        // An edit to what a model wrote does not undo the reading.
+        let by_hand: Vec<_> = file.states.iter().map(|s| s.by_hand.len()).collect();
+        assert_eq!(by_hand, [0, 1]);
+        assert_eq!(file.states[1].by_hand, ["scene"]);
+
+        // Stored again as from a file.
+        let tracker = trackers::get(w.c, w.user, t)?;
+        let at = |i: usize| file.states[i].values["scene"].as_object().unwrap();
+        w.c.execute("DELETE FROM tracker_states", [])?;
+        for (i, s) in file.states.iter().enumerate() {
+            let state = match i {
+                0 => Imported::Read(at(0)),
+                _ => Imported::ByHand {
+                    before: Some(at(0)),
+                    now: at(1),
+                },
+            };
+            trackers::import_state(w.c, w.chat, s.message_id, s.swipe_index, &tracker, state)?;
+        }
+        let now = json!({"1": "docks", "2": "night", "3": "rain"});
+        assert_eq!(w.values(t), now);
+        assert!(w.state(t).unwrap().edited);
+        let plan = w.plan(None, false).unwrap();
+        assert_eq!(plan.messages, [two], "the first one was read");
+        // What the person wrote stays where the model changes nothing.
+        w.end(&w.queue(plan), &json!({"scene": {"Place": "tavern"}}));
+        let now = json!({"1": "tavern", "2": "night", "3": "rain"});
+        assert_eq!(w.values(t), now);
+        assert_eq!(w.plan(None, false), None);
         Ok(())
     });
 }
