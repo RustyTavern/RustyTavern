@@ -464,6 +464,8 @@ export const chat = {
       other: '{name} was not in the chat for {count} messages, so they are left out.',
     },
     summaryLeftOut: 'The summary is left out: it covers messages {name} was not there for.',
+    recalled: { one: 'Recalled {count} earlier message', other: 'Recalled {count} earlier messages' },
+    recalledFor: 'Message {number}, {name}. Matched: {words}',
     firstCalls: 'The preset starts the reply with: {calls}. The results are added when they have run.',
     countExactly: 'Count exactly',
     parts: 'Parts',

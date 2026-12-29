@@ -13,6 +13,7 @@ pub mod finish;
 pub mod format;
 pub mod lore;
 pub mod macros;
+pub mod recall;
 pub mod scripts;
 pub mod st;
 pub mod summary;

@@ -263,6 +263,13 @@ Features to cover (detail in `FEATURES.md`): scene memories from a message range
 - Each memory task can use its own connection (a small local model for summaries).
 - Review modes per trigger: auto-save, or hold drafts for review.
 
+**Recalling earlier messages (MEM-12, #189):** with `recall_earlier` on (off by default; a chat can have its own), a reply also gets excerpts of earlier messages whose words come up again.
+
+- **The query** is the newest user message, with the reply before it at half the weight. Common words are dropped (a list for English, and whatever more than an eighth of the messages have), and the 12 rarest are used. Any of them can match; the search page needs all of them. A message needs one rare word of the user's message, or two others, and nothing goes in when none has that.
+- **Looked through** are the messages of the shown branch, in their shown swipes, that the prompt does not have: those that did not fit, and those a summary or memory stands in for. Never hidden ones, nor in a group those the speaker was not there for (GRP-07). The prompt is built once to know what fits, then again with the block.
+- **The texts themselves are looked through** (`rt_prompt::recall`), not the full-text index: a job has read the whole branch anyway, the index does not have names filled in or regex scripts applied, and it cannot split Chinese, Japanese and Korean into words. There each pair of characters counts as a word.
+- **What goes in** is one system block right before the newest message, so a local model reads again only from there: per message its number, author and an excerpt of about 150 tokens around the match, in story order. At most `recall_messages` (4) and `recall_share` percent of the context (10). It is left out when it would cost the message before the newest one. The request inspector lists the messages and the words that matched (`recalled`).
+
 ## 8. Group chats (first usable version)
 
 - A group chat has members (characters), each pinned to a card version, with per-member settings: muted, talk frequency, whether their card is in the prompt when they are not speaking.

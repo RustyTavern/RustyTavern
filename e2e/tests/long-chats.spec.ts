@@ -29,7 +29,7 @@ test.afterAll(async () => {
 // The desktop and phone runs share the server.
 test.beforeEach(async () => {
   for (const key of Object.keys(await stored())) {
-    if (/^(summary|memory|tracker)_|^history_/.test(key)) await env.api.setUserSetting(key, null);
+    if (/^(summary|memory|tracker|recall)_|^history_/.test(key)) await env.api.setUserSetting(key, null);
   }
 });
 

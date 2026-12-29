@@ -87,7 +87,7 @@ export const settings = {
     same: 'Same ({value})',
     count: { one: '{count} setting', other: '{count} settings' },
     countChanged: { one: '{count} changed', other: '{count} changed' },
-    unit: { messages: 'messages', minutes: 'minutes', tokens: 'tokens' },
+    unit: { messages: 'messages', minutes: 'minutes', tokens: 'tokens', percent: 'percent' },
   },
   place: {
     title: 'Change these for',
@@ -104,6 +104,16 @@ export const settings = {
   longChats: {
     about: 'How the model keeps track when a chat no longer fits. A chat can have its own summary settings, in its menu under Summary. Those stay as they are when you change something here.',
     prompt: 'Always in the prompt',
+    recall: {
+      title: 'Earlier messages',
+      more: 'More recall settings',
+      on: 'Recall earlier messages',
+      onHint: 'When your message has a rare word from earlier in the chat, the reply also gets excerpts of the messages with that word. The prompt view lists them.',
+      messages: 'Recall at most',
+      messagesHint: 'The best matches go in.',
+      share: 'Room for recalled messages',
+      shareHint: 'Of the context size. Recent messages give up this much at most.',
+    },
     summaries: 'Summaries',
     moreSummaries: 'More summary settings',
     memories: 'Memories',
