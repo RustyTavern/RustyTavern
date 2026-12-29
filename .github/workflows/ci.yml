@@ -181,7 +181,13 @@ jobs:
         with:
           # Leaves behind the Windows cache that holds the short paths.
           key: ${{ runner.os == 'Windows' && 'long-paths' || '' }}
-      - run: cargo test --workspace --locked
+      # No answer means every crate is tested.
+      - name: Which crates can this not reach?
+        id: tests
+        if: github.event_name == 'pull_request' && steps.changed.outputs.run != 'false'
+        continue-on-error: true
+        run: node scripts/rust-tests.mjs
+      - run: cargo test --workspace --locked ${{ steps.tests.outputs.exclude }}
         if: steps.changed.outputs.run != 'false'
 
   test-windows:

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// For the tests of docker-needed.mjs and rust-needed.mjs: a scratch repository
-// with a pull request in it.
+// For the tests of docker-needed.mjs, rust-needed.mjs and rust-tests.mjs: a
+// scratch repository with a pull request in it.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** Runs a script of this folder on a pull request's merge commit, or on a plain commit. */
-export function answerOf(script, change, { merge = true } = {}) {
+export function answerOf(script, change, { merge = true, base = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "pr-changes-"));
   try {
     const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: dir, stdio: "pipe" });
@@ -22,6 +22,7 @@ export function answerOf(script, change, { merge = true } = {}) {
     git("init", "-q", "-b", "main");
     write("Dockerfile", "FROM scratch\n");
     write("e2e/a.ts", "a\n");
+    for (const [path, text] of Object.entries(base)) write(path, text);
     commit("base");
     git("checkout", "-qb", "work");
     change({ git, write });

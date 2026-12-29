@@ -23,7 +23,7 @@ const READ = [
   /^web\/src\/app\.css$/,
   /^web\/src\/lib\/i18n\/en\/errors\.ts$/,
   /^web\/src\/lib\/api\/types\.gen\.ts$/,
-  /^scripts\/(rust-needed|pr-changes)\.mjs$/,
+  /^scripts\/(rust-needed|rust-tests|pr-changes)\.mjs$/,
   /^\.github\/workflows\/ci\.yml$/,
 ];
 
