@@ -167,6 +167,15 @@ test('the DRY range is listed with its unit and can be reset', async ({ page }) 
   expect('sampler.dry_range' in (await entries())).toBe(false);
 });
 
+test('the grammar fix limit is listed and can be reset', async ({ page }) => {
+  await env.api.setUserSetting('grammar_limit', 60);
+  await open(page);
+  await expect(line(page, 'grammar_limit')).toContainText('Grammar fix limit: 60 % of the words');
+  await line(page, 'grammar_limit').getByRole('button', { name: 'Reset Grammar fix limit' }).click();
+  await expect(line(page, 'grammar_limit')).toHaveCount(0);
+  expect('grammar_limit' in (await entries())).toBe(false);
+});
+
 test('a reset does not take away a change made meanwhile', async ({ page }) => {
   await env.api.setUserSetting('tool_rounds', 8);
   await open(page);

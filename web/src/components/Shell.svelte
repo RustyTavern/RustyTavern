@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
+  import { tick } from 'svelte';
   import LeaveDialog from './LeaveDialog.svelte';
   import DialogHost from './DialogHost.svelte';
   import { t } from '../lib/i18n/index.svelte';
@@ -85,6 +86,16 @@
     document.title = unread.count ? `(${unread.count}) ${baseTitle}` : baseTitle;
   });
 
+  /** Switches tabs from the keyboard, taking the cursor along from a message box. */
+  function switchTab(to: number) {
+    const inBox = !!document.activeElement?.closest('.composer textarea');
+    app.focus(to);
+    phoneView = 'tabs';
+    // A tab that was hidden focuses its own box. In split view the one switched
+    // to may already be on screen, so nothing about it changes but the focus.
+    if (inBox) void tick().then(() => panesEl?.querySelector<HTMLElement>('.pane.focused .composer textarea')?.focus());
+  }
+
   function keydown(e: KeyboardEvent) {
     if (e.defaultPrevented || e.isComposing) return;
     if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.metaKey) {
@@ -97,8 +108,7 @@
       const count = app.tabSet.tabs.length;
       if (!count) return;
       e.preventDefault();
-      app.focus(n === 9 ? count - 1 : Math.min(n, count) - 1);
-      phoneView = 'tabs';
+      switchTab(n === 9 ? count - 1 : Math.min(n, count) - 1);
       return;
     }
     // Ctrl+W closes the front tab, Ctrl+Shift+W all of them, Ctrl+Tab and
@@ -118,10 +128,7 @@
       if (e.key === 'Tab') {
         e.preventDefault();
         const to = tabs.neighbour(app.tabSet, e.shiftKey ? -1 : 1);
-        if (to !== undefined) {
-          app.focus(to);
-          phoneView = 'tabs';
-        }
+        if (to !== undefined) switchTab(to);
         return;
       }
     }

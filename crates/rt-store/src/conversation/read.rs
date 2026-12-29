@@ -279,6 +279,24 @@ pub fn chat(
     })
 }
 
+/// Which message of the visible path this is, from 1. Apart from [`chat`],
+/// because it reads the whole path before it (#259).
+pub fn number(conn: &Connection, user_id: i64, message_id: i64) -> Result<usize> {
+    let m = message_row(conn, user_id, message_id)?;
+    let head = chat_row(conn, user_id, m.chat_id)?.head;
+    let mut n = 0;
+    walk_up(conn, m.chat_id, head, |id| {
+        n += usize::from(n > 0 || id == message_id);
+        true
+    })?;
+    if n == 0 {
+        return Err(StoreError::Invalid(format!(
+            "message {message_id} is not on this chat's current branch"
+        )));
+    }
+    Ok(n)
+}
+
 /// Every message of a chat, deleted ones included, for the branch tree view.
 pub fn tree(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Vec<TreeNode>> {
     chat_row(conn, user_id, chat_id)?;

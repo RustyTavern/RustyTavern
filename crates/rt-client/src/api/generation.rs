@@ -173,11 +173,12 @@ pub struct AcceptFix {
     pub base_rev: i64,
 }
 
-/// `POST /api/chats/{id}/messages/fix-grammar`: one job for each reply.
+/// `POST /api/chats/{id}/messages/fix-grammar`: one job for each message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct FixGrammar {
     pub op_id: String,
-    /// The replies, each with the revision that was on screen.
+    /// The replies or messages of the user, each with the revision that was
+    /// on screen.
     pub items: Vec<super::chats::DeleteItem>,
     /// This tab's own overrides, as for a generation.
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]

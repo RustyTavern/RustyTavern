@@ -25,6 +25,7 @@ const SHOWN: &[&str] = &[
     "lore_scan_depth",
     "lore_budget",
     "system_prompt",
+    rt_core::grammar::LIMIT_KEY,
 ];
 
 /// The values one scope sets.

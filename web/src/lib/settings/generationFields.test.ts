@@ -57,3 +57,8 @@ test('the finishing budget matches the server', () => {
   expect(rs).toContain(`MIN_BUDGET: u32 = ${FINISH_BUDGET.min};`);
   expect(rs).toContain(`MAX_BUDGET: u32 = ${FINISH_BUDGET.max};`);
 });
+
+test('the grammar fix limit matches the server', () => {
+  const rs = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../../../crates/rt-core/src/grammar.rs'), 'utf8');
+  expect(rs).toContain(`DEFAULT_LIMIT: u32 = ${BUILT_IN.grammarLimit};`);
+});

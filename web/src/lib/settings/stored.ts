@@ -6,7 +6,7 @@
 import type { Connection, Entry } from '../api/types';
 import { t } from '../i18n/index.svelte';
 import { isGeneric, SIZES, type Fonts, type Part } from '../theme/fonts';
-import { changedValue, unsetting, type Field } from './generationFields';
+import { changedValue, UNITS, unsetting, type Field } from './generationFields';
 import { isChanged, longChats, ROWS, type LongChatKey } from './longChats';
 
 type Entries = Record<string, Entry>;
@@ -70,7 +70,7 @@ export const field = (f: Field): Stored => ({
     const v = changedValue(entries, f);
     if (v === null) return null;
     if (typeof v === 'boolean') return onOff(v);
-    return f.unit ? `${String(v)} ${t(`settings.row.unit.${f.unit}`)}` : shorten(String(v));
+    return f.unit ? `${String(v)} ${t(UNITS[f.unit])}` : shorten(String(v));
   },
   clear: (entries) => unsetting(entries, f.key),
 });

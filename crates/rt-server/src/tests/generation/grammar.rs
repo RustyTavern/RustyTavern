@@ -7,6 +7,8 @@ use rt_store::generations as gens;
 
 use super::*;
 
+mod batch;
+
 const BROKEN: &str = "she opens the gate it creak loudly and {{user}} steps in";
 const FIXED: &str = "She opens the gate. It creaks loudly, and {{user}} steps in.";
 
@@ -237,13 +239,17 @@ async fn a_new_alternate_being_written_is_left_alone() {
 async fn a_request_with_one_bad_reply_queues_nothing() {
     let g = setup(&[&marked(FIXED)], 200).await;
     let (m, rev) = broken(&g).await;
-    let mine = g.say("op-gr-say-2", "my own words").await;
-    let mine = (mine["id"].as_i64().unwrap(), mine["rev"].as_i64().unwrap());
+    let told = json!({"op_id": "op-gr-say-2", "text": "night fall", "send_as": "narrator"});
+    let path = format!("/api/chats/{}/messages", g.chat);
+    let (s, _, told) = send(&g.h.app, post_local(&path, told)).await;
+    assert_eq!(s, StatusCode::OK, "{told}");
+    let told = &told["message"];
+    let told = (told["id"].as_i64().unwrap(), told["rev"].as_i64().unwrap());
 
     let (s, j) = fix(&g, "op-gr-old-01", &[(m, rev - 1)], json!({})).await;
     assert_eq!(s, StatusCode::CONFLICT, "{j}");
     assert_eq!(text(&j["current"]), BROKEN);
-    for (i, items) in [vec![], vec![(m, rev), mine], vec![(m, rev), (m, rev)]]
+    for (i, items) in [vec![], vec![(m, rev), told], vec![(m, rev), (m, rev)]]
         .into_iter()
         .enumerate()
     {
@@ -353,7 +359,7 @@ async fn a_service_that_wants_a_person_gets_one_reply_at_a_time() {
         })
     };
     let why = ask(vec![(m, rev), (m + 1, 1)]).await.unwrap_err();
-    assert!(why.to_string().contains("one reply at a time"), "{why}");
+    assert!(why.to_string().contains("one message at a time"), "{why}");
     let id = ask(vec![(m, rev)]).await.unwrap()[0].id;
     // It was running when the server stopped, so nobody started it this time.
     g.h.store
