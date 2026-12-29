@@ -26,8 +26,8 @@ use crate::{Engine, Result};
 const POLL: Duration = Duration::from_secs(15);
 /// The longest wait before another try with a job that the store refused.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
-/// How often the store may refuse to start one job while it takes other
-/// writes. After that the job is at fault, not the store.
+/// How often in a row the store may refuse to start one job while it takes
+/// other writes. After that the job is at fault, not the store.
 const START_TRIES: u32 = 3;
 
 #[derive(Default)]
@@ -50,7 +50,7 @@ struct Unstarted {
     next: Instant,
     /// How long it waits for `next`.
     wait: Duration,
-    /// How often it was refused while the store took other writes.
+    /// How often in a row it was refused while the store took other writes.
     refused: u32,
 }
 
@@ -165,7 +165,11 @@ impl Queue {
     pub(crate) fn could_not_start(&self, id: i64, job_at_fault: bool) -> bool {
         let mut unstarted = self.unstarted.lock().unwrap();
         let before = unstarted.get(&id);
-        let refused = before.map_or(0, |u| u.refused) + u32::from(job_at_fault);
+        let refused = match before {
+            _ if !job_at_fault => 0,
+            Some(u) => u.refused + 1,
+            None => 1,
+        };
         let wait = longer(before.map(|u| u.wait));
         let next = Instant::now() + wait;
         unstarted.insert(

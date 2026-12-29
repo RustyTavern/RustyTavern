@@ -262,6 +262,47 @@ async fn queued_replies_run_once_the_store_works_again() {
     queue.abort();
 }
 
+/// There is room to change a job, but not to store what it sends.
+#[tokio::test]
+async fn a_nearly_full_disk_is_not_the_fault_of_a_job() {
+    let (_dir, engine, user, id) = super::tests::just_ran("queued").await;
+    // Numbers in no order, since what a job sends is stored compressed.
+    let long: String = (1..20_000u64)
+        .map(|n| (n.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40).to_string())
+        .collect();
+    let save = move |tx: &Transaction<'_>| gens::save_request(tx, id, long.as_bytes());
+    let store = &engine.store;
+    let fill = |tx: &Transaction<'_>| {
+        let pages: i64 = tx.query_row("PRAGMA page_count", [], |r| r.get(0))?;
+        tx.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |_| Ok(()))?;
+        Ok(())
+    };
+    store.write(Durability::Full, fill).await.unwrap();
+    let full = store.write(Durability::Full, save).await.unwrap_err();
+    let small = move |tx: &Transaction<'_>| gens::try_write(tx, id);
+    store.write(Durability::Full, small).await.unwrap();
+
+    let job = store.read(move |c| gens::get(c, user, id)).await.unwrap();
+    for _ in 0..START_TRIES + 2 {
+        crate::run::wait_to_start(&engine, &job, &full).await;
+        assert_eq!(super::tests::status(&engine, user, id).await, "queued");
+    }
+}
+
+/// Failures of the store in between say nothing about the job.
+#[test]
+fn only_refusals_in_a_row_count_against_a_job() {
+    let queue = Queue::default();
+    for _ in 0..START_TRIES {
+        assert!(queue.could_not_start(1, true));
+        assert!(queue.could_not_start(1, false));
+    }
+    for _ in 1..START_TRIES {
+        assert!(queue.could_not_start(1, true));
+    }
+    assert!(!queue.could_not_start(1, true));
+}
+
 /// Its reply waited for an answer, so it has reached the model before.
 #[tokio::test]
 async fn a_job_that_had_started_before_is_not_kept_waiting() {

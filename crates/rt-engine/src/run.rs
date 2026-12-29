@@ -9,7 +9,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use rt_core::settings::Scope;
 use rt_store::generations::{self as gens, End, GenKind, GenView};
-use rt_store::rusqlite::Transaction;
+use rt_store::rusqlite::{ErrorCode, Transaction};
 use rt_store::{Durability, StoreError, settings};
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -837,18 +837,41 @@ fn may_wait(g: &GenView, e: &StoreError) -> bool {
     store_failed && g.started_at.is_none()
 }
 
+/// Whether the error says that the store itself does not work now. A nearly
+/// full disk can still have room for a small write, so trying one does not
+/// tell.
+fn store_is_down(e: &StoreError) -> bool {
+    match e {
+        StoreError::Sqlite(e) => matches!(
+            e.sqlite_error_code(),
+            Some(
+                ErrorCode::DiskFull
+                    | ErrorCode::SystemIoFailure
+                    | ErrorCode::DatabaseBusy
+                    | ErrorCode::DatabaseLocked
+                    | ErrorCode::ReadOnly
+                    | ErrorCode::CannotOpen
+                    | ErrorCode::OutOfMemory
+            )
+        ),
+        StoreError::Io { .. } | StoreError::WriterGone => true,
+        _ => false,
+    }
+}
+
 /// Leaves a job queued until the store works again. When the store takes
-/// other writes to the job and still refuses to start it a few times, waiting
-/// does not help and the job ends as an error.
-async fn wait_to_start(engine: &Engine, g: &GenView, e: &StoreError) {
+/// other writes to the job and still refuses to start it a few times in a
+/// row, waiting does not help and the job ends as an error.
+pub(crate) async fn wait_to_start(engine: &Engine, g: &GenView, e: &StoreError) {
     let id = g.id;
     tracing::error!(error = %e, id, "could not start generation");
-    let works = engine
-        .store
-        .write(Durability::Full, move |tx| gens::try_write(tx, id))
-        .await
-        .is_ok();
-    if !engine.queue.could_not_start(id, works) {
+    let job_at_fault = !store_is_down(e)
+        && engine
+            .store
+            .write(Durability::Full, move |tx| gens::try_write(tx, id))
+            .await
+            .is_ok();
+    if !engine.queue.could_not_start(id, job_at_fault) {
         give_up(engine, g.user_id, id).await;
     }
 }
