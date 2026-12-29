@@ -173,7 +173,7 @@ pub(crate) fn walk_up(
 }
 
 /// [`walk_up`] with trashed messages too: `visit(id, trashed)`.
-pub(super) fn walk_up_all(
+pub(crate) fn walk_up_all(
     conn: &Connection,
     chat_id: i64,
     head: Option<i64>,

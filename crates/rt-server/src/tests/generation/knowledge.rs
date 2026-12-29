@@ -300,3 +300,97 @@ async fn hidden_messages_still_count_as_missed() {
         ["MAP-SCENE", "BOARD-SCENE", "BELL-SCENE", "BELL-SUMMARY"]
     );
 }
+
+async fn delete(g: &Gen, id: i64) {
+    let rev = g.message(id).await["rev"].clone();
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            &format!("/api/chats/{}/messages/delete", g.chat),
+            json!({"op_id": format!("op-kd-del{id:04}"),
+                   "items": [{"id": id, "base_rev": rev}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+}
+
+/// Deleting the messages a summary or a memory tells of does not make them
+/// something the member knows either, nor does deleting the message that
+/// made a gap a gap (#1029).
+#[tokio::test]
+async fn deleted_messages_still_count_as_missed() {
+    let g = setup(&["Aye."], 1).await;
+    let chat = g.chat;
+    let view = chat_view(&g, chat).await;
+    let sera = view["members"][0]["character_id"].as_i64().unwrap();
+    let greeting = view["messages"][0]["id"].as_i64().unwrap();
+    let before = say_in(&g, chat, "op-kd-say001", "The map is under the floor.").await;
+    let ann = named_character(&g.h.store, g.me, "Ann", "A sailor.").await;
+    let who = || json!({"character_id": ann});
+    let set = |history| json!({"character_id": ann, "history": history});
+    member(&g, chat, "", "op-kd-mem001", who()).await;
+    let there = say_in(&g, chat, "op-kd-say002", "Ann, welcome aboard.").await;
+    member(&g, chat, "/remove", "op-kd-mem002", who()).await;
+    let gap = say_in(&g, chat, "op-kd-say003", "The key is in the bell.").await;
+    member(&g, chat, "", "op-kd-mem003", who()).await;
+    say_in(&g, chat, "op-kd-say004", "Ann is back.").await;
+
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/memory/books",
+            json!({"op_id": "op-kd-book01", "name": "Scenes", "scope": format!("chat:{chat}")}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let book = j["id"].as_i64().unwrap();
+    memory_of(&g, book, "op-kd-note01", "MAP-SCENE", greeting, before).await;
+    memory_of(&g, book, "op-kd-note02", "BOARD-SCENE", there, there).await;
+    memory_of(&g, book, "op-kd-note03", "BELL-SCENE", gap, gap).await;
+    save_summary(&g, "op-kd-sum001", 0, "BELL-SUMMARY", gap).await;
+
+    let words = ["MAP-SCENE", "BOARD-SCENE", "BELL-SCENE", "BELL-SUMMARY"];
+    let told = async |who: i64| -> (Vec<&str>, Value) {
+        let p = preview_for(&g, chat, who).await;
+        let prompt = p["prompt"].as_str().unwrap();
+        // The texts of deleted messages are in nobody's history.
+        let found = words.into_iter().filter(|w| prompt.contains(w)).collect();
+        (found, p["left_out"].clone())
+    };
+    let summary = ["MAP-SCENE", "BOARD-SCENE"];
+    member(&g, chat, "/update", "op-kd-mem004", set("summary")).await;
+    assert_eq!(told(ann).await.0, summary);
+
+    // The only message Ann saw before the gap: it still is a gap.
+    delete(&g, there).await;
+    let (found, left_out) = told(ann).await;
+    assert_eq!(found, summary);
+    assert_eq!(left_out["summary"], true);
+    assert_eq!(left_out["messages"], 3);
+
+    delete(&g, gap).await;
+    let (found, left_out) = told(ann).await;
+    assert_eq!(found, summary);
+    assert_eq!(left_out["summary"], true);
+    // Deleted messages were in nobody's history, so they are not counted.
+    assert_eq!(left_out["messages"], 2);
+    let p = preview_for(&g, chat, ann).await;
+    let prompt = p["prompt"].as_str().unwrap();
+    assert!(prompt.contains("Ann is back"), "{prompt}");
+    assert!(!prompt.contains("welcome aboard"), "{prompt}");
+
+    member(&g, chat, "/update", "op-kd-mem005", set("present")).await;
+    delete(&g, before).await;
+    delete(&g, greeting).await;
+    let (found, left_out) = told(ann).await;
+    assert_eq!(found, ["BOARD-SCENE"]);
+    assert_eq!(left_out["summary"], true);
+    assert_eq!(left_out["messages"], 0);
+
+    // Who was there, and who knows the whole chat, gets everything.
+    assert_eq!(told(sera).await.0, words);
+    member(&g, chat, "/update", "op-kd-mem006", set("all")).await;
+    assert_eq!(told(ann).await.0, words);
+}

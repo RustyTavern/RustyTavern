@@ -76,4 +76,12 @@ test('a late joiner only knows what they were there for', async ({ page }) => {
     (await env.api.post<any>(`/api/chats/${chatId}/prompt`, { kind: 'new', target })).prompt;
   expect(await prompt(c)).not.toContain('They hid a map.');
   expect(await prompt(a)).toContain('They hid a map.');
+
+  // Nor does deleting it (#1029).
+  const now = (await env.api.get<any>(`/api/chats/${chatId}`)).messages;
+  await env.api.post(`/api/chats/${chatId}/messages/delete`, {
+    items: now.filter((m: any) => m.id <= map.message.id).map((m: any) => ({ id: m.id, base_rev: m.rev })),
+  });
+  expect(await prompt(c)).not.toContain('They hid a map.');
+  expect(await prompt(a)).toContain('They hid a map.');
 });
