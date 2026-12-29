@@ -221,6 +221,23 @@ export const chat = {
     same: { one: '{count} reply had nothing to fix.', other: '{count} replies had nothing to fix.' },
     failed: { one: '{count} reply could not be fixed: {error}', other: '{count} replies could not be fixed. The last one: {error}' },
     changed: 'A reply was changed on another device or tab. It now shows the latest version. Check it, then fix it again.',
+    held: {
+      one: '{count} fix changed too much to be saved without asking. Open "review fix" on the reply to accept or reject it.',
+      other: '{count} fixes changed too much to be saved without asking. Open "review fix" on each reply to accept or reject it.',
+    },
+    review: {
+      open: 'review fix',
+      hint: 'A grammar fix changed too much to be saved without asking. See what it changes, then accept or reject it.',
+      region: 'Grammar fix to review',
+      legend: 'Text to remove is struck through and text to add is underlined.',
+      accept: 'Accept fix',
+      reject: 'Reject fix',
+      accepted: 'Fix accepted. The old text is under "edited".',
+      rejected: 'Fix rejected. The reply stays as it was.',
+      elsewhere: 'This fix was already accepted on another device or tab. The old text is under "edited".',
+      gone: 'This fix is no longer there, so nothing was saved. Fix the grammar again to get a new one.',
+      changed: 'This reply was changed on another device or tab. It now shows the latest version, and nothing was saved.',
+    },
   },
   attach: {
     button: 'Attach images',

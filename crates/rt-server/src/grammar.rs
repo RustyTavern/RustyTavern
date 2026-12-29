@@ -4,25 +4,29 @@
 //! stopped like any other with `/api/generations/{id}/cancel`. A repair is
 //! saved as an edit, so the text before it is under
 //! `/api/messages/{id}/versions`; one that is refused is the job's error.
+//! One that changes too much waits: it is accepted here, or rejected with
+//! `/api/generations/{id}/used`.
 
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
+use rt_store::generations::{self as gens, HeldFix};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use utoipa::ToSchema;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
-use crate::chats::queue_op;
+use crate::chats::{op, queue_op};
 use crate::error::ApiResult;
 
 /// This area's routes, for signed-in users.
 pub fn routes() -> axum::Router<AppState> {
-    axum::Router::new().route(
-        "/api/chats/{id}/messages/fix-grammar",
-        axum::routing::post(fix),
-    )
+    use axum::routing;
+    axum::Router::new()
+        .route("/api/chats/{id}/messages/fix-grammar", routing::post(fix))
+        .route("/api/chats/{id}/grammar-fixes", routing::get(held))
+        .route("/api/grammar-fixes/{id}/accept", routing::post(accept))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -71,6 +75,63 @@ pub async fn fix(
     queue_op(&state, uid, &headers, b.op_id, target, move |tx| {
         let jobs = rt_engine::grammar::queue_repairs(tx, uid, id, &replies, &b.overrides)?;
         Ok((jobs, None))
+    })
+    .await
+}
+
+/// The fixes that changed too much to be saved without asking and wait for
+/// the user, oldest first. One is for its message only while that still reads
+/// `before`.
+#[utoipa::path(
+    get,
+    path = "/api/chats/{id}/grammar-fixes",
+    params(("id" = i64, Path, description = "The chat")),
+    responses((status = 200, body = Vec<Object>, description = "`{ generation_id, message_id, before, after, why }` for each")),
+)]
+pub async fn held(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<HeldFix>>> {
+    let fixes = state
+        .store
+        .read(move |c| gens::held_fixes(c, user.id, id))
+        .await?;
+    Ok(Json(fixes))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct AcceptFix {
+    pub op_id: String,
+    /// The reply's revision that was on screen.
+    pub base_rev: i64,
+}
+
+/// Saves a fix that waited, as an edit of its reply. Answers like an edit.
+#[utoipa::path(
+    post,
+    path = "/api/grammar-fixes/{id}/accept",
+    params(("id" = i64, Path, description = "The job that made the fix")),
+    request_body = AcceptFix,
+    responses(
+        (status = 200, body = Object, description = "`{ chat_rev, message }`"),
+        (status = 400, description = "It was accepted or rejected before"),
+        (status = 409, description = "The reply was changed since; nothing was saved"),
+    ),
+)]
+pub async fn accept(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<AcceptFix>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    let target = format!("grammar-fix/{id}/accept");
+    op(&state, uid, &headers, b.op_id, target, move |tx| {
+        let changed = gens::accept_fix(tx, uid, id, b.base_rev)?;
+        let rev = changed.message.rev;
+        Ok((changed, Some(rev)))
     })
     .await
 }

@@ -957,7 +957,19 @@ items: Array<DeleteItem>,
  */
 overrides?: Record<string, unknown>, };
 
-export type Repair = { message_id: number, changed: boolean | null, };
+export type Repair = { message_id: number, changed: boolean | null, held: boolean, };
+
+export type HeldFix = { generation_id: number, message_id: number, before: string, after: string, 
+/**
+ * Why it was not saved without asking.
+ */
+why: string, };
+
+export type AcceptFix = { op_id: string, 
+/**
+ * The reply's revision that was on screen.
+ */
+base_rev: number, };
 
 export type UseGeneration = { op_id: string, };
 

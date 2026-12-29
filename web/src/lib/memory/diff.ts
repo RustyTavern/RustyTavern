@@ -40,6 +40,39 @@ export function changes(before: string, after: string): Piece[] {
   return out;
 }
 
+/** Joins changes with nothing but a space between them, so that a phrase
+ *  written anew reads as one change and not as pairs of words. */
+export function phrases(pieces: readonly Piece[]): Piece[] {
+  const out: Piece[] = [];
+  let removed = '';
+  let added = '';
+  const flush = () => {
+    push(out, 'removed', removed);
+    push(out, 'added', added);
+    removed = added = '';
+  };
+  pieces.forEach((p, i) => {
+    if (p.kind === 'removed') removed += p.text;
+    else if (p.kind === 'added') added += p.text;
+    // Between two changes: a "same" piece never follows another.
+    else if (/^[^\S\n]+$/.test(p.text) && i > 0 && i < pieces.length - 1) {
+      removed += p.text;
+      added += p.text;
+    } else {
+      flush();
+      push(out, 'same', p.text);
+    }
+  });
+  flush();
+  return out;
+}
+
+/** Shows a mark at each paragraph or line break. Without it a break that was
+ *  added or removed looks like the break itself. */
+export function markBreaks(text: string): string {
+  return text.replace(/\s*\n\s*/g, (gap) => `¶${gap}`);
+}
+
 /** The longest common run of words, with what is only on one side between. */
 function middle(a: string[], b: string[], out: Piece[]): void {
   const wide = b.length + 1;

@@ -2,7 +2,7 @@
 import { afterEach, expect, it } from 'vitest';
 import type { Generation, GenerationEvent, Message } from '../api/types';
 import { queue } from './generation.svelte';
-import { canFix } from './grammar.svelte';
+import { canFix, heldFix } from './grammar.svelte';
 import { GrammarNotice } from './grammarNotice';
 
 const reply = (over: object = {}) =>
@@ -15,7 +15,7 @@ it('offers a finished reply with text that is not being fixed', () => {
   expect(canFix(reply({ author_kind: 'user' }))).toBe(false);
   expect(canFix(reply({ status: 'streaming' }))).toBe(false);
   expect(canFix(reply({ parts: [{ kind: 'text', content: ' ' }] }))).toBe(false);
-  queue.items = [{ id: 1, repair: { message_id: 7, changed: null } } as Generation];
+  queue.items = [{ id: 1, repair: { message_id: 7, changed: null, held: false } } as Generation];
   expect(canFix(reply())).toBe(false);
   expect(canFix(reply({ id: 8 }))).toBe(true);
 });
@@ -24,9 +24,9 @@ function notice() {
   const said: [string, string][] = [];
   let left = 0;
   const n = new GrammarNotice((text, kind) => said.push([text, kind]), () => left > 0);
-  const end = (status: string, changed: boolean | null, still = 0, error: string | null = null, op = 'finished') => {
+  const end = (status: string, changed: boolean | null, still = 0, error: string | null = null, op = 'finished', held = false) => {
     left = still;
-    n.apply({ op, generation: { chat_id: 1, status, error, repair: { message_id: 7, changed } } } as unknown as GenerationEvent);
+    n.apply({ op, generation: { chat_id: 1, status, error, repair: { message_id: 7, changed, held } } } as unknown as GenerationEvent);
   };
   return { said, end };
 }
@@ -54,4 +54,26 @@ it('says nothing about one the user stopped, or one that goes back in the queue'
   end('queued', null, 1, null, 'requeued');
   end('cancelled', null);
   expect(said).toEqual([]);
+});
+
+it('counts a fix to review apart from one that failed', () => {
+  const { said, end } = notice();
+  end('done', true, 1);
+  end('done', null, 0, null, 'finished', true);
+  expect(said).toHaveLength(1);
+  expect(said[0]![0]).toContain('1 fix changed too much');
+  expect(said[0]![1]).toBe('info');
+  // Accepting it later is not another end.
+  end('done', true, 0, null, 'used', true);
+  expect(said).toHaveLength(1);
+});
+
+it('offers a fix only while the reply shows the text it was made from', () => {
+  const fix = (generation_id: number, before: string) => ({ generation_id, message_id: 7, before, after: 'x', why: '' });
+  const chat = { fixes: { list: [fix(1, 'helo'), fix(2, 'helo'), fix(3, 'another alternate')] } } as unknown as Parameters<typeof heldFix>[0];
+  expect(heldFix(chat, reply())?.generation_id).toBe(2);
+  expect(heldFix(chat, reply({ id: 8 }))).toBeNull();
+  expect(heldFix(chat, reply({ parts: [{ kind: 'text', content: 'edited' }] }))).toBeNull();
+  queue.items = [{ id: 9, repair: { message_id: 7, changed: null, held: false } } as Generation];
+  expect(heldFix(chat, reply())).toBeNull();
 });

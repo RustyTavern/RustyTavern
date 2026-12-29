@@ -394,6 +394,7 @@ class App {
       void c.reload();
       if (c.summary.loaded) void c.summary.load();
       if (c.memories.loaded) void c.memories.load();
+      void c.fixes.load();
     }
     if (library.loaded) void library.load().catch(() => undefined);
   }
@@ -557,6 +558,7 @@ class App {
         const chat = g.chat_id === null ? undefined : knownChat(g.chat_id);
         if (g.kind === 'summary') chat?.summary.applyJob(g);
         if (g.owner === MEMORY_JOBS) void chat?.memories.load();
+        if (g.repair?.held) void chat?.fixes.load();
         if (g.character_id !== null) library.reviews[g.character_id] = (library.reviews[g.character_id] ?? 0) + 1;
         if (p.op === 'finished') {
           chat?.applyFinished(g);

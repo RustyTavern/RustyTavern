@@ -10,6 +10,7 @@ import { queue } from './generation.svelte';
 interface Tally {
   fixed: number;
   same: number;
+  held: number;
   failed: number;
   error: string;
 }
@@ -26,7 +27,7 @@ export class GrammarNotice {
   /** Call it after the queue has heard the event. */
   apply({ op, generation: g }: GenerationEvent): void {
     if (op !== 'finished' || g.chat_id === null || !g.repair) return;
-    const all = this.chats.get(g.chat_id) ?? { fixed: 0, same: 0, failed: 0, error: '' };
+    const all = this.chats.get(g.chat_id) ?? { fixed: 0, same: 0, held: 0, failed: 0, error: '' };
     count(all, g);
     if (this.left(g.chat_id)) {
       this.chats.set(g.chat_id, all);
@@ -44,7 +45,8 @@ function count(all: Tally, g: Generation): void {
     all.failed += 1;
     all.error = g.error ?? '';
   } else if (g.status === 'done') {
-    if (g.repair?.changed) all.fixed += 1;
+    if (g.repair?.held) all.held += 1;
+    else if (g.repair?.changed) all.fixed += 1;
     else all.same += 1;
   }
 }
@@ -53,6 +55,7 @@ function say(all: Tally): string {
   const parts: string[] = [];
   if (all.fixed) parts.push(t('chat.grammar.fixed', { count: all.fixed }));
   if (all.same) parts.push(t('chat.grammar.same', { count: all.same }));
+  if (all.held) parts.push(t('chat.grammar.held', { count: all.held }));
   if (all.failed === 1) parts.push(all.error);
   else if (all.failed) parts.push(t('chat.grammar.failed', { count: all.failed, error: all.error }));
   return parts.join(' ');

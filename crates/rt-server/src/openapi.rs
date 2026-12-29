@@ -16,6 +16,8 @@ use crate::AppState;
         crate::chats::history,
         crate::search::messages,
         crate::grammar::fix,
+        crate::grammar::held,
+        crate::grammar::accept,
         crate::memory::list_books,
         crate::memory::create_book,
         crate::memory::get_book,
