@@ -103,17 +103,28 @@ jobs:
           TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           REF: ${{ github.ref }}
+          # A pull request's merge commit and its parents, to see what changed.
+          DEPTH: ${{ github.event_name == 'pull_request' && 2 || 1 }}
         run: |
           git init -q --object-format=sha256 .
-          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
+          git fetch -q --depth="$DEPTH" "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
           git checkout -q FETCH_HEAD
+      # No answer means run: the steps below skip only on a clear "false".
+      - name: Does this change a Rust input?
+        id: changed
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: node scripts/rust-needed.mjs
       - name: Rust, from rust-toolchain.toml
+        if: steps.changed.outputs.run != 'false'
         run: rustup toolchain install
       - name: Desktop window libraries
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && steps.changed.outputs.run != 'false'
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.changed.outputs.run != 'false'
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        if: steps.changed.outputs.run != 'false'
 
   # Linux and Windows test every pull request and every push. macOS does not:
   # GitHub often has no macOS runner to give (#490), and that held up every
@@ -139,28 +150,39 @@ jobs:
           TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           REF: ${{ github.ref }}
+          # A pull request's merge commit and its parents, to see what changed.
+          DEPTH: ${{ github.event_name == 'pull_request' && 2 || 1 }}
         run: |
           git init -q --object-format=sha256 .
-          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
+          git fetch -q --depth="$DEPTH" "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
           git checkout -q FETCH_HEAD
+      # No answer means run: the steps below skip only on a clear "false".
+      - name: Does this change a Rust input?
+        id: changed
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: node scripts/rust-needed.mjs
       # aws-lc-sys records the short (8.3) form of its source path, and the
       # short name a folder gets (AWS-LC~1 or ~2) depends on the order crates
       # were unpacked in. A cache built with one order made every later run
       # rebuild aws-lc-sys and what depends on it (about 40 s). Without short
       # names the recorded path is the same on every runner.
       - name: Stable paths for cached build scripts
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.changed.outputs.run != 'false'
         run: fsutil behavior set disable8dot3 1
       - name: Rust, from rust-toolchain.toml
+        if: steps.changed.outputs.run != 'false'
         run: rustup toolchain install
       - name: Desktop window libraries
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && steps.changed.outputs.run != 'false'
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.changed.outputs.run != 'false'
         with:
           # Leaves behind the Windows cache that holds the short paths.
           key: ${{ runner.os == 'Windows' && 'long-paths' || '' }}
       - run: cargo test --workspace --locked
+        if: steps.changed.outputs.run != 'false'
 
   test-windows:
     name: test (windows-latest)
@@ -391,26 +413,37 @@ jobs:
           TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           REF: ${{ github.ref }}
+          # A pull request's merge commit and its parents, to see what changed.
+          DEPTH: ${{ github.event_name == 'pull_request' && 2 || 1 }}
         run: |
           git init -q --object-format=sha256 .
-          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
+          git fetch -q --depth="$DEPTH" "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
           git checkout -q FETCH_HEAD
+      # No answer means run: the steps below skip only on a clear "false".
+      - name: Does this change a Rust input?
+        id: changed
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: node scripts/rust-needed.mjs
       - name: Rust, from rust-toolchain.toml
+        if: steps.changed.outputs.run != 'false'
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.changed.outputs.run != 'false'
       - name: Counts against the baseline and budgets
+        if: steps.changed.outputs.run != 'false'
         env:
           RT_PERF_RESULTS: perf-results.json
         run: cargo run -p rt-perf --release --locked -- check
       - name: Keep the measured counts
-        if: always()
+        if: always() && steps.changed.outputs.run != 'false'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: perf-results-linux
           path: perf-results.json
           if-no-files-found: ignore
       - name: Baseline increases need the perf-baseline-increase label
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.changed.outputs.run != 'false'
         env:
           TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
