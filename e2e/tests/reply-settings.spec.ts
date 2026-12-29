@@ -304,15 +304,21 @@ test('text that could not be saved stays in the box', { tag: '@phone' }, async (
   await open(page, 'Prompt');
   const prompt = page.getByRole('textbox', { name: 'System prompt' });
   await expect(prompt).toHaveValue('');
-  for (const fail of [(r: Route) => r.abort(), (r: Route) => r.fulfill({ status: 500, body: '' })]) {
+  for (const [fail, says, typed] of [
+    [(r: Route) => r.abort(), /your change was not saved/, 'Long and dear to me.'],
+    [(r: Route) => r.fulfill({ status: 500, body: '' }), /your change may not be saved/, 'Long and dear to me!'],
+  ] as const) {
     const handler = (r: Route) => (r.request().method() === 'POST' ? fail(r) : r.fallback());
     await page.route('**/api/settings', handler);
-    await prompt.fill('Long and dear to me.');
+    // A box left with the same text as before saves nothing, so each try types its own.
+    await prompt.fill(typed);
     const failed = page.locator('.toast');
     await prompt.press('Tab');
-    await expect(failed.first()).toBeVisible();
+    // These saves are not queued, so nothing may promise to send them again.
+    await expect(failed.filter({ hasText: says })).toBeVisible();
+    await expect(failed.filter({ hasText: /sent again/ })).toHaveCount(0);
     await page.waitForTimeout(200);
-    await expect(prompt).toHaveValue('Long and dear to me.');
+    await expect(prompt).toHaveValue(typed);
     await page.unroute('**/api/settings', handler);
   }
   await prompt.fill('Long and dear to me, still.');
