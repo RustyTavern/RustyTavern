@@ -377,7 +377,7 @@ fn apply(
     let book = books::own_or_new(tx, uid, chat_id)?.id;
     let made = item::create(tx, uid, book, new)?;
     if changed {
-        return item::set_stale(tx, uid, made.id).map(Some);
+        return item::set_learned_stale(tx, uid, made.id).map(Some);
     }
     Ok(Some(made))
 }
