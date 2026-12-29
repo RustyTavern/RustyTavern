@@ -467,6 +467,28 @@ async fn stop_on_a_chunk_that_handed_over_stops_the_run() {
     assert_eq!(g.job(second.id).await["status"], "cancelled");
 }
 
+/// #916: the route looked for the next chunk before there was one, and the
+/// chunk was over when it asked the store, so that step is called here.
+#[tokio::test]
+async fn a_stop_that_arrived_before_the_hand_over_stops_the_run() {
+    let tokens = slow_tokens();
+    let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    let g = setup(&tokens, 15).await;
+    long_chat(&g, "op-cu6").await;
+    let (_, j) = catch_up(&g, "op-cu6-gen", 0).await;
+    let first = j["id"].as_i64().unwrap();
+    let second = second_chunk_running(&g).await;
+
+    let headers = axum::http::HeaderMap::new();
+    let op_id = "op-cu6-cancel".to_string();
+    let answer = crate::generate::cancel_waiting(&g.h.state, g.me, &headers, op_id, first).await;
+    assert_eq!(answer.unwrap().0["id"].as_i64(), Some(second.id));
+    let d = settled(&g).await;
+    assert_eq!(d["id"].as_i64(), Some(first), "{d}");
+    assert_eq!(g.job(second.id).await["status"], "cancelled");
+    assert_eq!(summary_jobs(&g).await.len(), 2, "nothing more was queued");
+}
+
 /// #819: an empty later chunk fails, and what was finished stays to review.
 #[tokio::test]
 async fn an_empty_later_chunk_keeps_the_finished_ones() {

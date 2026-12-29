@@ -496,7 +496,8 @@ pub async fn cancel(
 }
 
 /// Stops a job the engine did not hold when it was asked. The queue may have
-/// started it since, so a running one is still stopped.
+/// started it since, so a running one is still stopped, and so is the part of
+/// a catch-up summary that comes after it.
 pub(crate) async fn cancel_waiting(
     state: &AppState,
     uid: i64,
@@ -513,8 +514,8 @@ pub(crate) async fn cancel_waiting(
         format!("generation/{id}/cancel"),
         move |tx| {
             gens::get(tx, uid, id)?;
-            engine.cancel_stored(tx, id)?;
-            let g = gens::get(tx, uid, id)?;
+            let stopped = engine.cancel_stored(tx, uid, id)?;
+            let g = gens::get(tx, uid, stopped)?;
             let rev = g.rev;
             Ok((g, Some(rev)))
         },
