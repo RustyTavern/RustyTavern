@@ -103,6 +103,41 @@ describe.each(views)('$name', ({ scope, save, entries }) => {
     expect(server[KEY]).toEqual({ value: 4, rev: 1 });
   });
 
+  it('keep later picks when the events of saves come after their answers', async () => {
+    void save(901);
+    void save(902);
+    void save(903);
+    await answer();
+    hear(901, 1);
+    expect(entries()[KEY]).toEqual({ value: 903, rev: 1 });
+    // Only the last save is left, on its way: the event of the one before it.
+    await answer();
+    hear(902, 2);
+    expect(entries()[KEY]).toEqual({ value: 903, rev: 2 });
+    void save(904);
+    await answer();
+    await answer();
+    hear(903, 3);
+    expect(entries()[KEY]).toEqual({ value: 904, rev: 4 });
+    hear(904, 4);
+    expect(entries()[KEY]).toEqual({ value: 904, rev: 4 });
+  });
+
+  it('keep the last save when all events come after all answers', async () => {
+    const saves = [save(1), save(null), save(2)];
+    for (let i = 0; i < 3; i++) await answer();
+    await Promise.all(saves);
+    for (const [value, rev] of [[1, 1], [null, 0]] as const) {
+      hear(value, rev);
+      expect(entries()[KEY]).toEqual({ value: 2, rev: 1 });
+    }
+    hear(2, 1);
+    expect(entries()[KEY]).toEqual({ value: 2, rev: 1 });
+    // All heard: a change from elsewhere with an old value is taken as it is.
+    hear(1, 1);
+    expect(entries()[KEY]).toEqual({ value: 1, rev: 1 });
+  });
+
   it('go on from a removal', async () => {
     hear(1, elsewhere(1));
     const saves = [save(null), save(2)];
