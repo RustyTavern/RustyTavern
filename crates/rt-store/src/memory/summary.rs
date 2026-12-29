@@ -171,7 +171,8 @@ fn emit(conn: &Connection, user_id: i64, s: &Summary) -> Result<()> {
 enum Why {
     /// Somebody stands by the text, so it is up to date.
     Save,
-    /// A new text whose messages changed since they were read (#961).
+    /// A new text whose messages changed since they were read (#961), or that
+    /// builds on one that was out of date (#966).
     SaveOutdated,
     Clear,
     Restore,
@@ -281,8 +282,8 @@ pub fn save_summary(
     save(conn, user_id, chat_id, base_rev, n, Why::Save)
 }
 
-/// [`save_summary`] for a text the model wrote from messages that may have
-/// changed since; `outdated` says whether they did.
+/// [`save_summary`] for a text the model wrote; `outdated` says whether it
+/// no longer matches the messages it covers.
 pub(crate) fn save_draft(
     conn: &Connection,
     user_id: i64,

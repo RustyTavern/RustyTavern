@@ -346,9 +346,9 @@ pub fn edit_draft(
 /// stale one is a conflict and the draft stays open. `content` replaces
 /// the draft's text when given.
 ///
-/// When a message the job read has changed since, the summary is saved as
-/// out of date. When the last one was deleted, it covers up to the message
-/// before it.
+/// When a message the job read has changed since, or the summary it built on
+/// was out of date, the new one is saved as out of date. When the last one
+/// was deleted, it covers up to the message before it.
 pub fn accept_draft(
     conn: &Connection,
     user_id: i64,
@@ -375,7 +375,7 @@ pub fn accept_draft(
         || match summary_read(&g) {
             Some(read) => {
                 let current = crate::memory::summary(conn, user_id, chat_id)?;
-                read.summary_went_stale(current.as_ref())
+                read.summary_outdated(current.as_ref())
                     || branch_now(conn, chat_id, to)?.differs(&read, to)
             }
             None => false,
