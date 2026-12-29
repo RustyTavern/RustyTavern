@@ -131,6 +131,10 @@ pub struct Generation {
     pub character_id: Option<i64>,
     /// Jobs that repair the grammar of a reply: which one.
     pub repair: Option<Repair>,
+    /// Summary, memory, tracker and grammar jobs: the token limit stopped the
+    /// answer, so its end is missing.
+    #[serde(default)]
+    pub cut: bool,
     /// Where a running job stands at a service that queues it (the AI
     /// Horde), once the service has said so.
     #[serde(default)]

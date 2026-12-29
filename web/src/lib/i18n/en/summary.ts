@@ -26,6 +26,7 @@ export const summary = {
   draftLabel: 'Draft summary',
   draftHint: 'Edit the draft if you like, then accept it to save it as the summary.',
   stopped: 'Stopped. The text so far is kept below.',
+  cut: 'The summary reached its length limit, so its end is missing. Finish it yourself, or discard it, raise the longest summary in the settings below and Summarize again.',
   accept: 'Accept',
   discard: 'Discard',
   left: { one: '{count} message did not fit and is not covered yet. Accept, then Summarize again.', other: '{count} messages did not fit and are not covered yet. Accept, then Summarize again.' },
@@ -94,5 +95,5 @@ export const summary = {
   switchedOffPaused: 'Automatic updates are paused.',
   switchedOffKept: 'Automatic updates go on.',
   autoSave: 'Save updates without review',
-  autoSaveHint: 'If you change the summary while an update runs, that update waits for review instead.',
+  autoSaveHint: 'An update waits for review anyway if you changed the summary while it ran, or if it reached the longest summary and lacks its end.',
 } as const;
