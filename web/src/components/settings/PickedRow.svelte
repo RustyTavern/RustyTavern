@@ -41,7 +41,8 @@
   const turn = new SaveTurn(
     () => settings.entries[f.key]?.rev ?? 0,
     async (raw, base) => {
-      const revs = await settings.save(raw === null ? unsetting(settings.entries, f.key) : { [f.key]: raw }, { [f.key]: base });
+      const from = { [f.key]: base };
+      const revs = await (raw === null ? settings.rework((entries) => unsetting(entries, f.key), from) : settings.save({ [f.key]: raw }, from));
       if (!Array.isArray(revs)) return revs;
       return raw === null ? 0 : (revs[0] ?? 0);
     },

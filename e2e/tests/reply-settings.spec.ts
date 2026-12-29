@@ -146,6 +146,23 @@ test('the DRY range is sent, 0 as the whole context, and Reset leaves it to the 
   expect(await sent()).not.toHaveProperty('dry_penalty_last_n');
 });
 
+test('two quick Resets of values from an older samplers object both count', { tag: '@phone' }, async ({ page }) => {
+  await env.api.setUserSetting('samplers', { temperature: 0.9, min_p: 0.1, top_k: 40 });
+  await open(page, 'Reply settings');
+  await expect(box(page, 'sampler.min_p')).toHaveValue('0.1');
+  await page.route('**/api/settings', async (route) => {
+    if (route.request().method() === 'POST') await new Promise((r) => setTimeout(r, 400));
+    await route.fallback();
+  });
+  await page.getByRole('button', { name: 'Reset Temperature' }).click();
+  await page.getByRole('button', { name: 'Reset Min P' }).click();
+  await expect.poll(async () => (await entries()).samplers?.value).toEqual({ top_k: 40 });
+  await expect(box(page, 'sampler.temperature')).toHaveValue('');
+  await expect(box(page, 'sampler.min_p')).toHaveValue('');
+  await expect(page.locator('.toast').filter({ hasText: /changed somewhere else/ })).toHaveCount(0);
+  await env.api.setUserSetting('samplers', null);
+});
+
 test('an on or off setting can stay the same for a connection', { tag: '@phone' }, async ({ page }) => {
   await open(page, 'Reply settings');
   await page.getByRole('switch', { name: 'Finish cut-off sentences' }).check();
