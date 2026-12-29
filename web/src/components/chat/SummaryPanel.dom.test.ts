@@ -95,8 +95,8 @@ it('an older answer does not bring back that the summary is switched off', async
   vi.spyOn(http, 'get').mockImplementation(((path: string) =>
     path.endsWith('/draft') ? Promise.resolve({ generation: null }) : new Promise((ok) => held.push(ok))) as never);
   const loads = [chat.summary.load(), chat.summary.load()];
-  held[1]!({ summary: null, switched_off: false, auto_when_off: false });
-  held[0]!({ summary: null, switched_off: true, auto_when_off: true });
+  held[1]!({ summary: null, switched_off: false, auto_when_off: false, save_confirms: true });
+  held[0]!({ summary: null, switched_off: true, auto_when_off: true, save_confirms: false });
   await Promise.all(loads);
-  expect([chat.summary.loaded, chat.summary.switchedOff, chat.summary.autoWhenOff]).toEqual([true, false, false]);
+  expect([chat.summary.loaded, chat.summary.switchedOff, chat.summary.autoWhenOff, chat.summary.saveConfirms]).toEqual([true, false, false, true]);
 });
