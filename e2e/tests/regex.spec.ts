@@ -166,3 +166,93 @@ test("a save answered late does not show one character's script on another (#959
   expect((await stored(first))['regex_script.late'].value.enabled).toBe(false);
   expect(await stored(second)).toEqual({});
 });
+
+test.describe('changing character while a change is on its way (#1041)', () => {
+  const script = { pattern: 'a', flags: 'g', replacement: 'b', on_input: false, on_output: true, prompt_only: false, enabled: true };
+  const stored = async (id: number) => (await env.api.get<any>(`/api/settings?scope=character:${id}`)).entries;
+
+  /** Two new characters; the first has the scripts named, in that order. */
+  async function twoCharacters(tag: string, names: string[]) {
+    const make = async (name: string) => (await env.api.post<{ id: number }>('/api/characters', { fields: { name, first_mes: 'Hello.' } })).id;
+    const first = await make(`${tag} Anna`);
+    const second = await make(`${tag} Berta`);
+    const changes = names.map((name, order) => ({ scope: `character:${first}`, key: `regex_script.${name.toLowerCase()}`, value: { ...script, name, order }, base_rev: 0 }));
+    await env.api.post('/api/settings', { op_id: `${tag}-scripts`, changes });
+    return { first, second };
+  }
+
+  async function pick(page: Page, name: string) {
+    await page.getByRole('searchbox', { name: 'Search characters' }).fill(name);
+    await page.getByRole('option', { name }).click();
+  }
+
+  async function openCharacter(page: Page, name: string) {
+    await openPage(page);
+    await page.getByRole('tab', { name: 'A character' }).click();
+    await pick(page, name);
+  }
+
+  test('Undo gives a deleted script back to the character it was on', async ({ page }) => {
+    const { first, second } = await twoCharacters('Undo', ['Kept']);
+    await openCharacter(page, 'Undo Anna');
+    const items = page.locator('ul.scripts > li');
+    await items.getByRole('button', { name: 'Delete' }).click();
+    const undo = page.getByRole('button', { name: 'Undo', exact: true });
+    await expect(undo).toBeVisible();
+    expect(await stored(first)).toEqual({});
+
+    await page.getByRole('button', { name: 'Other character' }).click();
+    await pick(page, 'Undo Berta');
+    await expect(page.getByText('No scripts here yet.')).toBeVisible();
+    await undo.click();
+    await expect.poll(async () => (await stored(first))['regex_script.kept']?.value.name).toBe('Kept');
+    expect(await stored(second)).toEqual({});
+    await expect(items).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Other character' }).click();
+    await pick(page, 'Undo Anna');
+    await expect(items).toContainText('Kept');
+  });
+
+  test('Undo gives a deleted global script back to the global list', async ({ page }) => {
+    const { second } = await twoCharacters('Global', ['Other']);
+    await env.api.post('/api/settings', { op_id: 'global-undo', changes: [{ scope: 'user', key: 'regex_script.everywhere', value: { ...script, name: 'Everywhere', order: 99 }, base_rev: 0 }] });
+    await openPage(page);
+    const item = page.locator('ul.scripts > li').filter({ hasText: 'Everywhere' });
+    await item.getByRole('button', { name: 'Delete' }).click();
+    await expect(item).toHaveCount(0);
+    await page.getByRole('tab', { name: 'A character' }).click();
+    await pick(page, 'Global Berta');
+    await expect(page.getByText('No scripts here yet.')).toBeVisible();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect.poll(async () => (await userScripts()).map((s) => s.name)).toContain('Everywhere');
+    expect(await stored(second)).toEqual({});
+  });
+
+  test('a move goes on with the character it began on', async ({ page }) => {
+    const { first, second } = await twoCharacters('Move', ['One', 'Two']);
+    await openCharacter(page, 'Move Anna');
+    const items = page.locator('ul.scripts > li');
+    await expect(items).toHaveCount(2);
+
+    // The move saves one script after the other. The first answer is held
+    // back until the other character is shown.
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    await page.route('**/api/settings', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      const response = await route.fetch();
+      await held;
+      await route.fulfill({ response });
+    });
+    await page.getByRole('button', { name: 'Move Two up' }).click();
+    await page.getByRole('button', { name: 'Other character' }).click();
+    await pick(page, 'Move Berta');
+    await expect(page.getByText('No scripts here yet.')).toBeVisible();
+    release();
+    await expect(page.getByRole('button', { name: 'Add script' })).toBeEnabled();
+    const orders = Object.values(await stored(first)).map((e: any) => [e.value.name, e.value.order]);
+    expect(Object.fromEntries(orders)).toEqual({ One: 1, Two: 0 });
+    expect(await stored(second)).toEqual({});
+  });
+});
