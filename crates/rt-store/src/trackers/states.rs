@@ -14,6 +14,7 @@ use crate::conversation as conv;
 use crate::error::{Result, StoreError};
 use crate::generations;
 use crate::migrate::now_secs;
+use crate::{memory, message_versions};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -56,6 +57,12 @@ impl Row {
     /// state as it was, and `edited` what they made of it.
     pub fn by_hand(&self) -> bool {
         self.text_hash.is_empty() && self.edited.is_some()
+    }
+
+    /// Whether a model read its message with the text it has now.
+    pub fn is_current(&self, conn: &Connection) -> Result<bool> {
+        let text = message_versions::current(conn, self.message_id, self.swipe_index, "text")?;
+        Ok(self.text_hash == memory::hash(&text))
     }
 
     fn state(self, conn: &Connection, t: &Tracker) -> Result<State> {

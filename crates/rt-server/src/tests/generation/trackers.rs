@@ -464,20 +464,10 @@ async fn an_exported_file_brings_its_states_along() {
     );
 }
 
-#[tokio::test]
-async fn an_imported_chat_still_has_its_unread_messages() {
+/// Imports the chat's exported file as another chat. Gives the messages the
+/// next update there reads, newest first, and the state it has before.
+async fn unread_after_import(g: &Gen) -> (Vec<String>, rt_core::tracker::Values) {
     use rt_store::{Durability, trackers};
-    let g = script(&[&["Ouch."], &[HURT]], 1).await;
-    let id = g.track("op-tr-y").await;
-    g.reply_and_wait("op-tr-y-gen", "new").await;
-    let j = g.tracked(|j| !state(j).is_null()).await;
-    g.say("op-tr-y-say", "They go to the tavern.").await;
-    let seen = json!({"id": state(&j)["id"], "rev": state(&j)["rev"]});
-    let body = json!({"op_id": "op-tr-y-edit", "seen": seen, "values": {"1": 50}});
-    let path = format!("/api/chats/{}/trackers/{id}/state", g.chat);
-    let (s, j) = g.send_to(&path, body).await;
-    assert_eq!(s, StatusCode::OK, "{j}");
-
     let (me, chat) = (g.me, g.chat);
     let store = &g.h.store;
     let file = store
@@ -499,7 +489,7 @@ async fn an_imported_chat_still_has_its_unread_messages() {
         .await
         .unwrap();
 
-    let (texts, values) = store
+    store
         .write(Durability::Full, move |c| {
             let chat: i64 = c.query_row("SELECT MAX(id) FROM chats", [], |r| r.get(0))?;
             let id = trackers::of_chat(c, me, chat)?[0].tracker.id;
@@ -517,9 +507,42 @@ async fn an_imported_chat_still_has_its_unread_messages() {
             Ok((texts, on.values))
         })
         .await
-        .unwrap();
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_imported_chat_still_has_its_unread_messages() {
+    let g = script(&[&["Ouch."], &[HURT]], 1).await;
+    let id = g.track("op-tr-y").await;
+    g.reply_and_wait("op-tr-y-gen", "new").await;
+    let j = g.tracked(|j| !state(j).is_null()).await;
+    g.say("op-tr-y-say", "They go to the tavern.").await;
+    let seen = json!({"id": state(&j)["id"], "rev": state(&j)["rev"]});
+    let body = json!({"op_id": "op-tr-y-edit", "seen": seen, "values": {"1": 50}});
+    let path = format!("/api/chats/{}/trackers/{id}/state", g.chat);
+    let (s, j) = g.send_to(&path, body).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+
+    let (texts, values) = unread_after_import(&g).await;
     assert_eq!(texts, ["They go to the tavern."]);
     assert_eq!(values["1"], 50);
+}
+
+#[tokio::test]
+async fn an_imported_chat_reads_a_message_edited_after_its_update() {
+    let g = script(&[&["Ouch."], &[HURT]], 1).await;
+    g.track("op-tr-z").await;
+    g.reply_and_wait("op-tr-z-gen", "new").await;
+    let j = g.tracked(|j| !state(j).is_null()).await;
+    let id = state(&j)["message_id"].as_i64().unwrap();
+    let (_, _, m) = send(&g.h.app, get(&format!("/api/messages/{id}"), None)).await;
+    let body = json!({"op_id": "op-tr-z-edit", "base_rev": m["rev"], "text": "A miss."});
+    let (s, j) = g.send_to(&format!("/api/messages/{id}/edit"), body).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+
+    let (texts, values) = unread_after_import(&g).await;
+    assert_eq!(texts[0], "A miss.");
+    assert_eq!(values["1"], 60, "the state stays until the update");
 }
 
 #[tokio::test]
