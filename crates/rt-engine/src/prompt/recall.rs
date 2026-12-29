@@ -12,7 +12,7 @@ use rt_store::generations::GenView;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::setting;
+use super::{room, setting};
 use crate::JobError;
 
 const DEFAULT_MESSAGES: u64 = 4;
@@ -107,7 +107,7 @@ pub(super) fn has_block(segments: &[Segment]) -> bool {
 /// history for them than `share` tokens, next to `without`. What the newest
 /// message answers is worth more than anything recalled.
 fn worth_it(with: &Built, without: &Built, input: &Input, share: usize) -> bool {
-    let kept = |b: &Built| (input.history.len() - b.dropped).min(2);
+    let kept = |b: &Built| room::messages_in(input, b).min(2);
     let rest = |b: &Built| -> usize {
         let others = b.segments.iter().filter(|s| s.source != recall::SOURCE);
         others.map(|s| s.tokens).sum()
@@ -131,7 +131,7 @@ pub(super) fn give_way(input: &mut Input, share: usize) {
     let with = rt_prompt::build(input, &super::images::count_with_images);
     let block = input.injections.remove(at);
     let without = rt_prompt::build(input, &super::images::count_with_images);
-    if without.dropped < input.history.len() && worth_it(&with, &without, input, share) {
+    if room::has_newest(input, &without) && worth_it(&with, &without, input, share) {
         input.injections.insert(at, block);
     }
 }
