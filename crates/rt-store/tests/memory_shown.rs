@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! What a hidden message that is shown again does to the memories and the
-//! summary that cover it (#864).
+//! summary that cover it (#864), and what a change to a message does to the
+//! older texts of a memory (#1020).
 
 use rt_core::settings::Scope;
-use rt_store::chats::AuthorKind;
+use rt_store::chats::{AuthorKind, Part, PartKind};
 use rt_store::conversation::{self as conv, Edit, NewTurn};
 use rt_store::library::{self, NewVersion};
 use rt_store::memory::entries::{self, MemoryPatch, NewMemory};
@@ -78,6 +79,17 @@ fn hide(c: &Connection, user: i64, id: i64, hidden: bool) {
 impl World<'_> {
     fn hide(&self, at: usize, hidden: bool) {
         hide(self.c, self.user, self.ids[at], hidden);
+    }
+
+    fn reword(&self, at: usize) {
+        let id = self.ids[at];
+        let rev = "SELECT rev FROM messages WHERE id = ?1";
+        let rev = self.c.query_row(rev, [id], |r| r.get(0)).unwrap();
+        let e = Edit {
+            text: Some("changed".into()),
+            ..Edit::default()
+        };
+        conv::edit(self.c, self.user, id, rev, &e).unwrap();
     }
 
     fn remember(&self, first: usize, last: usize) -> i64 {
@@ -343,6 +355,139 @@ async fn a_version_whose_chat_is_gone_misses_nothing() {
         assert!(trash::purge(c, u, Kind::Chat, w.chat)?);
         let rev = entries::memory(c, u, m)?.rev;
         assert!(!entries::restore(c, u, m, 1, rev)?.stale);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_restored_version_from_before_a_covered_message_changed_is_marked() {
+    type Change = fn(&World<'_>, i64, i64);
+    let changes: [(&str, Change); 4] = [
+        ("edited", |w, id, rev| {
+            let e = Edit {
+                text: Some("changed".into()),
+                ..Edit::default()
+            };
+            conv::edit(w.c, w.user, id, rev, &e).unwrap();
+        }),
+        ("deleted", |w, id, rev| {
+            conv::delete_messages(w.c, w.user, w.chat, &[(id, rev)]).unwrap();
+        }),
+        ("brought back", |w, id, _| {
+            conv::undelete_messages(w.c, w.user, w.chat, &[id]).unwrap();
+        }),
+        ("given another swipe", |w, id, _| {
+            let part = Part {
+                kind: PartKind::Text,
+                content: "another".into(),
+            };
+            conv::add_swipe(w.c, w.user, id, &[part]).unwrap();
+        }),
+    ];
+    for (what, change) in changes {
+        with(move |w| {
+            let restore = |id, version| {
+                let rev = entries::memory(w.c, w.user, id).unwrap().rev;
+                entries::restore(w.c, w.user, id, version, rev).unwrap()
+            };
+            let (covers, beside) = (w.remember(0, 2), w.remember(2, 3));
+            // Two older texts, neither of them the current one.
+            w.change(covers, &patch("second"));
+            w.change(covers, &patch("third"));
+            let rev =
+                w.c.query_row("SELECT rev FROM messages WHERE id = ?1", [w.ids[1]], |r| {
+                    r.get(0)
+                })?;
+            change(&w, w.ids[1], rev);
+            assert!(w.stale(covers) && !w.stale(beside), "{what}");
+            for id in [covers, beside] {
+                w.change(id, &patch("written after"));
+                assert!(!w.stale(id), "{what}");
+            }
+            let after = entries::memory(w.c, w.user, covers)?.rev;
+
+            for version in 1..=3 {
+                assert!(restore(covers, version).stale, "{what}: version {version}");
+                w.change(covers, &patch("right again"));
+                assert!(!w.stale(covers), "{what}");
+            }
+            assert!(!restore(covers, after).stale, "{what}: written after");
+            assert!(!restore(beside, 1).stale, "{what}: does not cover it");
+            Ok(())
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_changed_message_marks_only_the_versions_with_ranges_that_hold_it() {
+    with(|w| {
+        // Read from the table: restoring other ranges marks the memory anyway.
+        let marks = |id: i64| -> Vec<bool> {
+            let sql = "SELECT stale FROM memory_entry_versions WHERE entry_id = ?1 ORDER BY rev";
+            let mut st = w.c.prepare(sql).unwrap();
+            let rows = st.query_map([id], |r| r.get(0)).unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+        let to = |ranges: &[Range]| MemoryPatch {
+            ranges: Some(ranges.to_vec()),
+            ..MemoryPatch::default()
+        };
+        let gap = [w.range(0, 0), w.range(2, 3)].concat();
+        let n = NewMemory {
+            content: "text".into(),
+            ranges: gap.clone(),
+            ..NewMemory::default()
+        };
+        let m = entries::create(w.c, w.user, w.book, &n)?.id;
+        w.change(m, &to(&w.range(0, 3)));
+        w.reword(1);
+        assert_eq!(marks(m), [false, true]);
+        // The same words are right for these messages, not for the others.
+        w.change(m, &to(&gap));
+        assert_eq!(marks(m), [false, true, false]);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn saying_that_a_text_is_right_leaves_versions_with_another_title_marked() {
+    with(|w| {
+        let titled = |title: &str| MemoryPatch {
+            title: Some(title.into()),
+            ..patch("text")
+        };
+        let m = w.remember(0, 2);
+        w.change(m, &titled("Anna agrees"));
+        let wrong = entries::memory(w.c, w.user, m)?.rev;
+        w.reword(1);
+        // The editor sends the text along with a new title.
+        w.change(m, &titled("Anna refuses"));
+        assert!(!w.stale(m));
+        let rev = entries::memory(w.c, w.user, m)?.rev;
+        assert!(entries::restore(w.c, w.user, m, wrong, rev)?.stale);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn saving_the_same_words_again_keeps_when_an_older_version_was_written() {
+    with(|w| {
+        let m = w.remember(0, 2);
+        w.hide(1, true);
+        w.change(m, &patch("other"));
+        w.change(m, &patch("text"));
+        w.hide(1, false);
+        assert!(w.stale(m), "written while it was hidden");
+        w.change(m, &patch("tells of it"));
+        let rev = entries::memory(w.c, w.user, m)?.rev;
+        assert!(
+            !entries::restore(w.c, w.user, m, 1, rev)?.stale,
+            "written before it was hidden"
+        );
         Ok(())
     })
     .await;
