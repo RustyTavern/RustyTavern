@@ -16,15 +16,17 @@
   import CharacterPicker from '../CharacterPicker.svelte';
 
   const global = new ScopeSettings('user');
-  const own = new ScopeSettings('user');
+  /** The scripts of the character shown. Each pick makes a new view, so a save
+   *  that began on one character stays with it when another is picked (#1041). */
+  let own = $state.raw<ScopeSettings | null>(null);
   let level = $state<'global' | 'character'>('global');
   let character = $state<CharacterPick | null>(null);
   let picking = $state(false);
   let card = $state<CardRegexScripts | null>(null);
   let busy = $state(false);
 
-  const view = $derived(level === 'global' ? global : character ? own : null);
-  const list = $derived(view && view.scope === (level === 'global' ? 'user' : `character:${character?.id}`) ? scriptsOf(view.entries) : []);
+  const view = $derived(level === 'global' ? global : own);
+  const list = $derived(view ? scriptsOf(view.entries) : []);
   const levelName = $derived(level === 'global' ? t('settings.regex.global') : (character?.name ?? t('settings.regex.character')));
   const pending = $derived(card ? card.scripts.filter((s) => !s.added) : []);
 
@@ -52,20 +54,17 @@
 
   onMount(() => {
     void global.load('user');
-    const a = global.follow();
-    const b = own.follow();
-    return () => {
-      a();
-      b();
-    };
+    return global.follow();
   });
+  $effect(() => own?.follow());
 
   async function pick(c: CharacterPick) {
     character = c;
     picking = false;
     editing = null;
     card = null;
-    await own.load(`character:${c.id}`);
+    own = new ScopeSettings(`character:${c.id}`);
+    await own.load();
     await loadCard();
   }
 
@@ -103,30 +102,37 @@
   function saveForm() {
     if (!form.pattern) return;
     const trim = trimLines(trimText);
+    const saved = form;
     const value: RegexScript = { ...form, trim: trim.length ? trim : undefined };
     const key = editing === 'new' || editing === null ? newKey() : editing;
     if (editing === 'new') value.order = nextOrder(list);
     void run(async () => {
-      if (await save(key, value)) editing = null;
+      // Only the form that was saved closes, not one opened since.
+      if ((await save(key, value)) && form === saved) editing = null;
     });
   }
 
   function remove(s: Listed) {
+    const from = view;
+    if (!from) return;
     void run(async () => {
-      if (!(await save(s.key, null))) return;
+      if (!(await from.set(s.key, null))) return;
       const kept = { ...s.script };
       app.toast(t('settings.regex.deleted', { name: s.script.name || t('settings.regex.unnamed') }), 'info', {
         label: t('common.action.undo'),
-        run: () => void save(s.key, kept),
+        // Another view may show the same character by now.
+        run: () => void (own?.scope === from.scope ? own : from).set(s.key, kept),
       });
     });
   }
 
   function move(s: Listed, dir: -1 | 1) {
+    const from = view;
+    if (!from) return;
     void run(async () => {
       for (const c of moved(list, s.key, dir)) {
-        const cur = list.find((x) => x.key === c.key)!;
-        if (!(await save(c.key, { ...cur.script, order: c.order }))) return;
+        const cur = scriptsOf(from.entries).find((x) => x.key === c.key);
+        if (cur && !(await from.set(c.key, { ...cur.script, order: c.order }))) return;
       }
     });
   }
@@ -151,8 +157,8 @@
     const input = e.currentTarget;
     const file = input.files?.[0];
     input.value = '';
-    if (!file || !view) return;
-    const scope = view.scope;
+    const into = view;
+    if (!file || !into) return;
     void run(async () => {
       let scripts: unknown;
       try {
@@ -160,9 +166,9 @@
       } catch {
         throw new Error(t('settings.regex.notJson', { file: file.name }));
       }
-      const body: ImportRegex = { op_id: newOpId(), scope, scripts };
+      const body: ImportRegex = { op_id: newOpId(), scope: into.scope, scripts };
       const r = await http.post<RegexImported>('/api/regex/import', body);
-      await view.load(scope);
+      await into.load();
       report(t('settings.regex.imported', { count: r.imported }), r);
     });
   }
@@ -175,11 +181,12 @@
   }
 
   function allowCard() {
-    if (!character) return;
+    const into = own;
+    if (!character || !into) return;
     const id = character.id;
     void run(async () => {
       const r = await http.post<RegexImported>(`/api/regex/card/${id}/allow`, { op_id: newOpId() });
-      await own.load(`character:${id}`);
+      await into.load();
       await loadCard();
       report(t('settings.regex.card.allowed', { count: r.imported }), { ...r, skipped: [] });
     });
