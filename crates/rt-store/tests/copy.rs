@@ -1658,7 +1658,7 @@ async fn copying_again_does_not_leave_the_old_fact_beside_the_new() {
                 [chat],
                 |r| r.get(0),
             )?;
-            let all = memory::books_for_prompt(c, u, chat, Some(who), end)?;
+            let all = memory::books_for_prompt(c, u, chat, Some(who), false, end)?;
             let all = all.into_iter().filter(|f| f.memory.kind.is_item());
             Ok(all.map(|f| f.memory.content).collect::<Vec<_>>())
         }
@@ -1919,7 +1919,7 @@ impl Twice {
 
 async fn in_prompt(s: &Server, chat: i64) -> Vec<String> {
     s.w(move |c, u| {
-        let all = memory::books_for_prompt(c, u, chat, None, None)?;
+        let all = memory::books_for_prompt(c, u, chat, None, false, None)?;
         let mut all: Vec<_> = all.into_iter().map(|f| f.memory.content).collect();
         all.retain(|t| t.starts_with("Scene") || t.starts_with("Arc"));
         all.sort();

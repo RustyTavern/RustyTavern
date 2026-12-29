@@ -1054,3 +1054,62 @@ async fn a_purge_that_turns_a_fact_off_raises_its_revision() {
         "changed under the same revision"
     );
 }
+
+/// Ann is there for OLD, away while it changes to NEW, and back again. Gives
+/// the message she missed and her id. She only knows what she was there for.
+async fn with_a_missed_change(answers: &[&[&str]]) -> (Gen, i64, i64) {
+    let one = r#"[{"do":"add","text":"OLD","message":1}]"#;
+    let change = r#"[{"do":"change","note":1,"text":"NEW","message":1}]"#;
+    let (one, change) = ([one], [change]);
+    let mut all: Vec<&[&str]> = vec![&one, &change];
+    all.extend(answers);
+    let g = scripted(&all, 1).await;
+    story(&g).await;
+    let ann = add_ann(&g).await;
+    let there = id(&g.say("op-mf-say001", "Ann, welcome aboard.").await);
+    let d = found(&g, "op-mf-start1", there, there, Some(ann)).await;
+    ok(&g, &accept(d), nth("op-mf-yes001", 0)).await;
+    let members = async |op: &str, path: &str| {
+        let rev = chat_view(&g, g.chat).await["rev"].clone();
+        let b = json!({"op_id": op, "character_id": ann, "base_rev": rev});
+        ok(&g, &format!("/api/chats/{}/{path}", g.chat), b).await;
+    };
+    members("op-mf-left01", "members/remove").await;
+    let missed = id(&g.say("op-mf-say002", "While Ann is away.").await);
+    members("op-mf-back01", "members").await;
+    set_knows(&g, "op-mf-hist01", ann, "all").await;
+    let d = found(&g, "op-mf-start2", missed, missed, Some(ann)).await;
+    ok(&g, &accept(d), nth("op-mf-yes002", 0)).await;
+    assert!(tells(&g, g.chat, ann, "NEW").await);
+    assert!(!tells(&g, g.chat, ann, "OLD").await, "she knows it changed");
+    set_knows(&g, "op-mf-hist02", ann, "present").await;
+    (g, missed, ann)
+}
+
+#[tokio::test]
+async fn who_missed_the_end_still_has_the_old_fact() {
+    let (g, _, ann) = with_a_missed_change(&[]).await;
+    for (op, knows) in [("op-mf-hist03", "summary"), ("op-mf-hist04", "present")] {
+        set_knows(&g, op, ann, knows).await;
+        assert!(!tells(&g, g.chat, ann, "NEW").await, "{knows}: leaked");
+        assert!(tells(&g, g.chat, ann, "OLD").await, "{knows}: has neither");
+    }
+    let copy = copy_upto(&g, "op-mf-copy01", None).await;
+    assert!(!tells(&g, copy, ann, "NEW").await, "the copy leaks");
+    assert!(tells(&g, copy, ann, "OLD").await, "the copy has neither");
+}
+
+/// Find facts reads the old fact for her too, and it can end once more, at a
+/// message she is there for.
+#[tokio::test]
+async fn who_missed_the_end_can_learn_of_a_later_one() {
+    let later = r#"[{"do":"change","note":1,"text":"LATER","message":1}]"#;
+    let (g, _, ann) = with_a_missed_change(&[&[later]]).await;
+    let back = id(&g.say("op-mf-say003", "Ann is back.").await);
+    let d = found(&g, "op-mf-start3", back, back, Some(ann)).await;
+    let read = sent(&g, 2);
+    assert!(read.contains("OLD") && !read.contains("NEW"), "{read}");
+    ok(&g, &accept(d), nth("op-mf-yes003", 0)).await;
+    assert!(tells(&g, g.chat, ann, "LATER").await);
+    assert!(!tells(&g, g.chat, ann, "OLD").await, "she was there for it");
+}

@@ -198,10 +198,30 @@ pub(super) fn may_move_to(conn: &Connection, book_id: i64, scope: Scope) -> Resu
 /// chat it was learned from is there, and none it ended at. On another branch
 /// it did not happen, or has not ended. One that ended in another chat does
 /// not count here: what took its place there may be in the same book.
-pub(super) fn holds(m: &Memory, chat_id: i64, path: &HashSet<i64>) -> bool {
+///
+/// When its character only knows what they were there for (`limited`), an end
+/// in this chat that they missed is no end to them: they never learned of it,
+/// and do not get what took its place either.
+pub(super) fn holds(
+    conn: &Connection,
+    m: &Memory,
+    chat_id: i64,
+    path: &HashSet<i64>,
+    limited: bool,
+) -> Result<bool> {
     let mut told = m.tells_of.iter().filter(|t| t.chat_id == chat_id);
-    let ended = |e: &MessageRef| e.chat_id != chat_id || path.contains(&e.message_id);
-    told.all(|t| path.contains(&t.range.last)) && !m.ended.iter().any(ended)
+    if !told.all(|t| path.contains(&t.range.last)) {
+        return Ok(false);
+    }
+    if m.ended.iter().any(|e| e.chat_id != chat_id) {
+        return Ok(false);
+    }
+    let mut ends: Vec<i64> = m.ended.iter().map(|e| e.message_id).collect();
+    ends.retain(|id| path.contains(id));
+    match m.character_id {
+        Some(who) if limited => Ok(crate::presence::seen_by(conn, who, &ends)?.is_empty()),
+        _ => Ok(ends.is_empty()),
+    }
 }
 
 /// An item that a job may read.
@@ -233,7 +253,7 @@ pub fn known(
         for memory in b.memories {
             if !memory.kind.is_item()
                 || memory.character_id != Some(character)
-                || !holds(&memory, chat_id, &path)
+                || !holds(conn, &memory, chat_id, &path, limited)?
             {
                 continue;
             }
