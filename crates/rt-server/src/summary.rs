@@ -110,7 +110,8 @@ pub struct SaveBody {
     /// 0 when the chat has no summary yet.
     pub base_rev: i64,
     pub content: String,
-    /// The last message the summary covers.
+    /// The last message the summary covers. When it is the one the stored
+    /// summary ends at and it was deleted, the live message before it is used.
     pub last_message_id: i64,
 }
 

@@ -17,7 +17,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::{Source, hash, up};
-use crate::conversation::{chat_row, message_row};
+use crate::conversation::{chat_row, live_parent_of, message_row};
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
 use crate::sync;
@@ -259,19 +259,36 @@ fn write(
     Ok(saved)
 }
 
-fn check_covered_message(conn: &Connection, user_id: i64, chat_id: i64, id: i64) -> Result<()> {
+/// The last message a save that names `id` covers: `id`, or the live message
+/// before it when the summary already ended there and it was deleted since
+/// (#1030). A client saving a text by hand has no other message to name.
+fn last_covered(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    current: Option<&Summary>,
+    id: i64,
+) -> Result<i64> {
     let m = message_row(conn, user_id, id)?;
-    if m.chat_id != chat_id || m.deleted {
-        return Err(StoreError::Invalid(format!(
-            "message {id} is not a live message of chat {chat_id}; pick the last message the summary covers"
-        )));
+    if m.chat_id == chat_id && !m.deleted {
+        return Ok(id);
     }
-    Ok(())
+    if m.chat_id == chat_id && current.is_some_and(|s| s.last_message_id == id) {
+        return live_parent_of(conn, id)?.ok_or_else(|| {
+            StoreError::Invalid(
+                "every message this summary covers was deleted; clear the summary, then Summarize the messages that are left".into(),
+            )
+        });
+    }
+    Err(StoreError::Invalid(format!(
+        "message {id} is not a live message of chat {chat_id}; pick the last message the summary covers"
+    )))
 }
 
 /// Saves a new revision of the chat's summary. `base_rev` is the revision
 /// the client saw, 0 when the chat had none. Saving clears the out of date
-/// mark and brings back a cleared summary.
+/// mark and brings back a cleared summary. When the summary's last covered
+/// message was deleted, it covers up to the live message before it.
 pub fn save_summary(
     conn: &Connection,
     user_id: i64,
@@ -322,8 +339,11 @@ fn save(
             MAX_SUMMARY_BYTES / 1024
         )));
     }
-    check_covered_message(conn, user_id, chat_id, n.last_message_id)?;
-    write(conn, user_id, chat_id, current, n, why)
+    let n = NewSummary {
+        last_message_id: last_covered(conn, user_id, chat_id, current.as_ref(), n.last_message_id)?,
+        ..n.clone()
+    };
+    write(conn, user_id, chat_id, current, &n, why)
 }
 
 /// Clears the summary: it stays stored and restorable, and leaves the
