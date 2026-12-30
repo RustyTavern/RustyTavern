@@ -92,7 +92,7 @@ Pull requests do not compile this program, so test a change to it by hand. On Li
 cd crates/rt-servo-host && xvfb-run -a cargo test --locked --target-dir ../../target/servo-host -- --include-ignored
 ```
 
-It also closes the window on Wayland, in a `sway` without a screen, so it needs `sway` installed.
+It also closes the window on Wayland, in a `sway` without a screen, and picks a file with a real click, so it needs `sway` and `xdotool` installed.
 
 The window of the system webview on Linux has the same kind of test:
 
@@ -107,5 +107,6 @@ xvfb-run -a cargo test -p rt-webview-host -- --include-ignored
 ## Known limits
 
 - `window.prompt()` returns `null` in the Servo window. `alert()` and `confirm()` use native message boxes, and file inputs use the native file picker.
+- A file picked in the Servo window is read into memory before it is sent (`crates/rt-servo-host/src/upload.js`), because Servo 0.9 crashes when it sends one from disk. When Servo is updated, run `tests/upload.rs` without that script and delete it if the test passes.
 - Files dropped on the Servo window are read by the window program and handed to the page (`crates/rt-servo-host/src/drop.rs`), up to 256 MB per drop. Only Windows says where they were dropped. On macOS and Linux they go to the focused pane, or to the middle of the window. The "Drop images" hint does not show while dragging. On Linux this needs an X11 session: the window library (winit 0.30) has no file drops on Wayland.
 - Only Windows has been run so far. The release workflow builds macOS and Linux; they need a manual check before each release.

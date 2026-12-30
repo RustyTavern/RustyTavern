@@ -18,7 +18,8 @@ path = "src/main.rs"
 # For rt-desktop's icon.rs, which src/main.rs includes by path.
 image.workspace = true
 open = "5"
-rfd = "0.18"
+# The same features as in rt-desktop: a workspace build gives both the sum.
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 tao.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

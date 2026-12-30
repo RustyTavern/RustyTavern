@@ -13,7 +13,9 @@ thiserror.workspace = true
 tracing.workspace = true
 url = "2"
 tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }
-rfd = "0.18"
+# Without `wayland`, which only a dialog with a parent window needs. It links
+# libwayland-client, and then `rustytavern` does not start on a server.
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 open = "5"
 image.workspace = true
 
