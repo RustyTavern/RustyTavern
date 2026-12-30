@@ -30,9 +30,11 @@ pub(super) struct Loaded {
 
 /// A message of the branch, whether or not it is in the history: a summary,
 /// a memory or a tracker can still tell of one that is hidden (#851) or
-/// deleted (#1029).
+/// deleted (#1029). One deleted from the end of the chat is beside the
+/// branch once a newer one was written (#1063).
 struct Moment {
     id: i64,
+    on_branch: bool,
     /// The speaker was in the chat when it was written.
     present: bool,
 }
@@ -54,6 +56,7 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
             let seen = rt_store::presence::seen_by(c, who, &ids)?;
             let moment = |id| Moment {
                 id,
+                on_branch: true,
                 present: seen.contains(&id),
             };
             Some(ids.into_iter().map(moment).collect())
@@ -69,6 +72,34 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
 }
 
 impl Loaded {
+    /// Looks up whether a limited speaker was there for those of `told` that
+    /// are not on the branch.
+    pub(super) fn look_beside(
+        &mut self,
+        c: &Connection,
+        cx: &JobContext,
+        mut told: Vec<i64>,
+    ) -> rt_store::Result<()> {
+        let (Some(there), Some(who)) = (&mut self.there, cx.speaker.id) else {
+            return Ok(());
+        };
+        told.sort_unstable();
+        let branch: Vec<i64> = there.iter().map(|m| m.id).collect();
+        let beside = rt_store::memory::beside(c, &branch, &told)?;
+        if beside.is_empty() {
+            return Ok(());
+        }
+        let seen = rt_store::presence::seen_by(c, who, &beside)?;
+        there.extend(beside.into_iter().map(|id| Moment {
+            id,
+            on_branch: false,
+            present: seen.contains(&id),
+        }));
+        // Ids rise with time, along a branch and beside it.
+        there.sort_unstable_by_key(|m| m.id);
+        Ok(())
+    }
+
     /// Leaves out everything before this message.
     pub(super) fn start_at(&mut self, id: i64) {
         if let Some(at) = self.turns.iter().position(|h| h.id == id) {
@@ -188,26 +219,31 @@ fn limit(
     trackers: &mut tracker::Loaded,
     cx: &PromptContext,
 ) -> LeftOut {
-    let flags_for = |covered: &dyn Fn(i64) -> bool| -> Vec<knowledge::Turn> {
+    let flags_for = |covered: &dyn Fn(&Moment) -> bool| -> Vec<knowledge::Turn> {
         there
             .iter()
             .map(|m| knowledge::Turn {
                 present: m.present,
-                covered: covered(m.id),
+                covered: covered(m),
             })
             .collect()
     };
     // The summary's rule, for each memory on its own.
     memories.limit(|covered| {
         let covered: HashSet<i64> = covered.iter().copied().collect();
-        let flags = flags_for(&|id| covered.contains(&id));
+        let flags = flags_for(&|m| covered.contains(&m.id));
         knowledge::limit(&flags, true, cx.speaker.knows).summary
     });
     tracker::limit(trackers, |covered| {
-        knowledge::limit(&flags_for(covered), true, cx.speaker.knows).summary
+        // A state is of the branch: it was not made from what is beside it.
+        let flags = flags_for(&|m| m.on_branch && covered(m.id));
+        knowledge::limit(&flags, true, cx.speaker.knows).summary
     });
-    let covered = summary.as_ref().map(|(_, c)| c);
-    let flags = flags_for(&|id| covered.is_some_and(|c| c.contains(&id)));
+    let flags = flags_for(&|m| {
+        summary
+            .as_ref()
+            .is_some_and(|s| s.covered.contains(&m.id) || s.tells_of.contains(&m.id))
+    });
     let kept = knowledge::limit(&flags, summary.is_some(), cx.speaker.knows);
     let keep: HashSet<i64> = there
         .iter()

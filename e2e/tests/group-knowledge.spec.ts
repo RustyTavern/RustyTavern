@@ -84,4 +84,21 @@ test('a late joiner only knows what they were there for', async ({ page }) => {
   });
   expect(await prompt(c)).not.toContain('They hid a map.');
   expect(await prompt(a)).toContain('They hid a map.');
+
+  // Nor does saving a summary again after the last message it tells of was
+  // deleted (#1063).
+  const member = async (path: string, body: object) =>
+    env.api.post(`/api/chats/${chatId}/members${path}`, { character_id: c, ...body, base_rev: await rev() });
+  await member('/remove', {});
+  const gap = await env.api.post(`/api/chats/${chatId}/messages`, { text: 'The key is in the bell.' });
+  await member('', {});
+  await member('/update', { history: 'summary' });
+  const summary = { content: 'They hid a key.', last_message_id: gap.message.id };
+  const first = await env.api.post<any>(`/api/chats/${chatId}/summary`, { base_rev: 1, ...summary });
+  const last = (await env.api.get<any>(`/api/chats/${chatId}`)).messages.find((m: any) => m.id === gap.message.id);
+  await env.api.post(`/api/chats/${chatId}/messages/delete`, { items: [{ id: last.id, base_rev: last.rev }] });
+  await env.api.post(`/api/chats/${chatId}/summary`, { base_rev: first.rev, ...summary });
+  await env.api.post(`/api/chats/${chatId}/messages`, { text: 'Dawn.' });
+  expect(await prompt(c)).not.toContain('They hid a key.');
+  expect(await prompt(a)).toContain('They hid a key.');
 });

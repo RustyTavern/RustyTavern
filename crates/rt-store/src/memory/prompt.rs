@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{Connection, params};
 
 use super::entries::{COLUMNS, Memory, MemoryKind, row};
-use super::{Range, item, up};
+use super::{Range, item, told_ids, up};
 use crate::error::Result;
 
 /// A memory that applies to a prompt.
@@ -18,9 +18,10 @@ pub struct ForPrompt {
     pub book_priority: i64,
     /// The messages of this prompt's branch that it covers.
     pub covered: Vec<i64>,
-    /// The messages of this prompt's branch that its text tells of: those it
-    /// covers, or for a topic those the memories it was written from did, or
-    /// for an item those it was learned from.
+    /// The messages of this chat that its text tells of: those it covers and
+    /// those deleted before it was saved, which can be off the branch
+    /// (#1063). For a topic, those on the branch that the memories it was
+    /// written from covered; for an item, those it was learned from.
     pub tells_of: Vec<i64>,
     /// What to use when this one is not: the memories it was made from that
     /// combining turned off and that apply themselves.
@@ -58,7 +59,7 @@ impl Branch {
                 return instead;
             }
             f.covered = self.within(&f.memory.ranges);
-            f.tells_of.clone_from(&f.covered);
+            f.tells_of.extend(&f.covered);
         }
         f.instead = instead;
         vec![f]
@@ -131,6 +132,10 @@ pub fn books_for_prompt(
     for f in found.iter_mut().filter(|f| f.memory.enabled && told(f)) {
         let list = f.memory.tells_of.iter().filter(|t| t.chat_id == chat_id);
         f.tells_of = branch.within(&list.map(|t| t.range).collect::<Vec<_>>());
+    }
+    // Also the ones that are off: they can be used instead of another.
+    for f in found.iter_mut().filter(|f| !told(f)) {
+        f.tells_of = told_ids(conn, chat_id, &f.memory.tells_of)?;
     }
     let (on, off): (Vec<_>, Vec<_>) = found.into_iter().partition(|f| f.memory.enabled);
     let mut off = off.into_iter().map(|f| (f.memory.id, f)).collect();

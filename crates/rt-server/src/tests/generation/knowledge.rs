@@ -4,6 +4,7 @@
 //! there for gets only those messages, the summary only when it tells them
 //! nothing they missed, and the inspector says what was left out.
 
+use super::memory_drafts::ok;
 use super::*;
 
 async fn rev(g: &Gen, chat: i64) -> i64 {
@@ -393,4 +394,199 @@ async fn deleted_messages_still_count_as_missed() {
     assert_eq!(told(sera).await.0, words);
     member(&g, chat, "/update", "op-kd-mem006", set("all")).await;
     assert_eq!(told(ann).await.0, words);
+}
+
+/// A chat whose last message Ann missed: she left after `there` and is back.
+struct Missed {
+    g: Gen,
+    sera: i64,
+    ann: i64,
+    there: i64,
+    gap: i64,
+}
+
+impl Missed {
+    async fn new() -> Missed {
+        let g = setup(&["BELL-TEXT"], 1).await;
+        let chat = g.chat;
+        let sera = chat_view(&g, chat).await["members"][0]["character_id"]
+            .as_i64()
+            .unwrap();
+        let ann = named_character(&g.h.store, g.me, "Ann", "A sailor.").await;
+        let who = || json!({"character_id": ann});
+        member(&g, chat, "", "op-kc-mem001", who()).await;
+        let there = say_in(&g, chat, "op-kc-say001", "Ann, welcome aboard.").await;
+        member(&g, chat, "/remove", "op-kc-mem002", who()).await;
+        let gap = say_in(&g, chat, "op-kc-say002", "The key is in the bell.").await;
+        member(&g, chat, "", "op-kc-mem003", who()).await;
+        let m = Missed {
+            g,
+            sera,
+            ann,
+            there,
+            gap,
+        };
+        m.knows("op-kc-mem004", "summary").await;
+        m
+    }
+
+    async fn knows(&self, op: &str, history: &str) {
+        let set = json!({"character_id": self.ann, "history": history});
+        member(&self.g, self.g.chat, "/update", op, set).await;
+    }
+
+    async fn told_in(&self, chat: i64, who: i64, text: &str) -> bool {
+        let p = preview_for(&self.g, chat, who).await;
+        p["prompt"].as_str().unwrap().contains(text)
+    }
+
+    /// Whether the prompts of Ann and of Seraphina have the text.
+    async fn told(&self, text: &str) -> [bool; 2] {
+        let chat = self.g.chat;
+        [
+            self.told_in(chat, self.ann, text).await,
+            self.told_in(chat, self.sera, text).await,
+        ]
+    }
+
+    async fn draft(&self, op: &str, base: i64) -> i64 {
+        let path = format!("/api/chats/{}/summary/generate", self.g.chat);
+        let job = ok(&self.g, &path, json!({"op_id": op, "base_rev": base})).await;
+        let id = job["id"].as_i64().unwrap();
+        assert_eq!(self.g.finished(id).await["draft"], "open");
+        id
+    }
+
+    async fn accept(&self, op: &str, id: i64, base: i64) -> Value {
+        let path = format!("/api/chats/{}/summary/draft/accept", self.g.chat);
+        let body = json!({"op_id": op, "generation_id": id, "base_rev": base});
+        ok(&self.g, &path, body).await
+    }
+}
+
+const ONLY_SERA: [bool; 2] = [false, true];
+
+/// A summary saved again covers less once its last messages are deleted, but
+/// its text still tells of them (#1063).
+#[tokio::test]
+async fn a_summary_saved_after_a_delete_stays_from_who_missed_it() {
+    let m = Missed::new().await;
+    let (g, chat) = (&m.g, m.g.chat);
+    let first = save_summary(g, "op-kc-sum001", 0, "BELL-SUMMARY", m.gap).await;
+    assert_eq!(m.told("BELL-SUMMARY").await, ONLY_SERA);
+
+    delete(g, m.gap).await;
+    let rev = save_summary(g, "op-kc-sum002", first, "BELL-SUMMARY", m.gap).await;
+    // At the end of the chat, and with another message in its place.
+    assert_eq!(m.told("BELL-SUMMARY").await, ONLY_SERA);
+    say_in(g, chat, "op-kc-say003", "Dawn.").await;
+    assert_eq!(m.told("BELL-SUMMARY").await, ONLY_SERA);
+    let p = preview_for(g, chat, m.ann).await;
+    assert_eq!(p["left_out"]["summary"], true);
+    // The message is beside the branch, so it is not one of those left out.
+    assert_eq!(p["left_out"]["messages"], 1, "only the greeting: {p}");
+    assert!(p["prompt"].as_str().unwrap().contains("welcome aboard"));
+
+    // Another save, which has nothing left to cut off, and one with changes.
+    let rev = save_summary(g, "op-kc-sum003", rev, "BELL-SUMMARY", m.there).await;
+    let rev = save_summary(g, "op-kc-sum004", rev, "BELL-SUMMARY.", m.there).await;
+    assert_eq!(m.told("BELL-SUMMARY").await, ONLY_SERA);
+    m.knows("op-kc-mem005", "present").await;
+    assert_eq!(m.told("BELL-SUMMARY").await, ONLY_SERA);
+    m.knows("op-kc-mem006", "summary").await;
+
+    // Cleared and restored.
+    let path = format!("/api/chats/{chat}/summary");
+    let clear = json!({"op_id": "op-kc-clear1", "base_rev": rev});
+    ok(g, &format!("{path}/clear"), clear).await;
+    let back = json!({"op_id": "op-kc-back01", "base_rev": rev + 1, "version": rev});
+    ok(g, &format!("{path}/restore"), back).await;
+    assert_eq!(m.told("BELL-SUMMARY").await, ONLY_SERA);
+
+    // In a copy of the whole chat.
+    let copy = json!({"op_id": "op-kc-dup001"});
+    let copy = ok(g, &format!("/api/chats/{chat}/duplicate"), copy).await["chat_id"]
+        .as_i64()
+        .unwrap();
+    assert!(!m.told_in(copy, m.ann, "BELL-SUMMARY").await);
+    assert!(m.told_in(copy, m.sera, "BELL-SUMMARY").await);
+
+    // An update builds on that text; a new start does not.
+    let id = m.draft("op-kc-gen001", rev + 2).await;
+    m.accept("op-kc-acc001", id, rev + 2).await;
+    assert_eq!(m.told("BELL-TEXT").await, ONLY_SERA);
+    let clear = json!({"op_id": "op-kc-clear2", "base_rev": rev + 3});
+    ok(g, &format!("{path}/clear"), clear).await;
+    let id = m.draft("op-kc-gen002", rev + 4).await;
+    m.accept("op-kc-acc002", id, rev + 4).await;
+    assert_eq!(m.told("BELL-TEXT").await, [true, true]);
+}
+
+#[tokio::test]
+async fn a_memory_of_a_deleted_message_a_member_saw_is_still_theirs() {
+    let m = Missed::new().await;
+    let g = &m.g;
+    m.knows("op-kc-mem005", "present").await;
+    let seen = say_in(g, g.chat, "op-kc-say003", "Ann is back.").await;
+    let body = json!({"op_id": "op-kc-scene1", "range": {"first": seen, "last": seen}});
+    let job = ok(g, &format!("/api/chats/{}/memory/drafts", g.chat), body).await;
+    let id = job["id"].as_i64().unwrap();
+    g.finished(id).await;
+    delete(g, seen).await;
+    let body = json!({"op_id": "op-kc-save01", "content": "BACK-SCENE", "changed_ok": true});
+    ok(g, &format!("/api/memory/drafts/{id}/save"), body).await;
+    say_in(g, g.chat, "op-kc-say004", "Dawn.").await;
+    assert_eq!(m.told("BACK-SCENE").await, [true, true]);
+}
+
+#[tokio::test]
+async fn a_draft_accepted_after_a_delete_stays_from_who_missed_it() {
+    let m = Missed::new().await;
+    let (g, chat) = (&m.g, m.g.chat);
+    let id = m.draft("op-kc-gen001", 0).await;
+    // Down to and including the one message Ann saw before the gap.
+    delete(g, m.gap).await;
+    delete(g, m.there).await;
+    m.accept("op-kc-acc001", id, 0).await;
+    say_in(g, chat, "op-kc-say003", "Dawn.").await;
+    assert_eq!(m.told("BELL-TEXT").await, ONLY_SERA);
+}
+
+/// The same for a scene memory, also when none of its messages is left.
+#[tokio::test]
+async fn a_scene_memory_saved_after_a_delete_stays_from_who_missed_it() {
+    for (all, from_first) in [(false, false), (true, false), (false, true)] {
+        let m = Missed::new().await;
+        let (g, chat) = (&m.g, m.g.chat);
+        let last = if from_first {
+            say_in(g, chat, "op-kc-say003", "Ann is back.").await
+        } else {
+            m.gap
+        };
+        let first = if from_first { m.gap } else { m.there };
+        let body = json!({"op_id": "op-kc-scene1", "range": {"first": first, "last": last}});
+        let job = ok(g, &format!("/api/chats/{chat}/memory/drafts"), body).await;
+        let id = job["id"].as_i64().unwrap();
+        g.finished(id).await;
+        delete(g, m.gap).await;
+        if all {
+            delete(g, m.there).await;
+        }
+        let body = json!({"op_id": "op-kc-save01", "content": "BELL-TEXT", "changed_ok": true});
+        let saved = ok(g, &format!("/api/memory/drafts/{id}/save"), body).await;
+        let left = match (all, from_first) {
+            (true, _) => json!([]),
+            (_, false) => json!([{"first": m.there, "last": m.there}]),
+            (_, true) => json!([{"first": last, "last": last}]),
+        };
+        assert_eq!(saved["memory"]["ranges"], left);
+        say_in(g, chat, "op-kc-say004", "Dawn.").await;
+        assert_eq!(m.told("BELL-TEXT").await, ONLY_SERA, "{all} {from_first}");
+        let copy = json!({"op_id": "op-kc-dup001"});
+        let copy = ok(g, &format!("/api/chats/{chat}/duplicate"), copy).await["chat_id"]
+            .as_i64()
+            .unwrap();
+        assert!(!m.told_in(copy, m.ann, "BELL-TEXT").await);
+        assert!(m.told_in(copy, m.sera, "BELL-TEXT").await);
+    }
 }

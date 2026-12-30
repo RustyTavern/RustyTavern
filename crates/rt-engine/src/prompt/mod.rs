@@ -110,10 +110,16 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
                 chat_id,
                 g: gc,
             };
+            let mut history = history::load(c, &cx)?;
+            let summary = summary::load(c, &cx)?;
+            let memories = memory::load(c, &cx)?;
+            let mut told = memories.tells_of();
+            told.extend(summary.iter().flat_map(|s| &s.tells_of));
+            history.look_beside(c, &cx, told)?;
             let parts = (
-                history::load(c, &cx)?,
-                summary::load(c, &cx)?,
-                memory::load(c, &cx)?,
+                history,
+                summary,
+                memories,
                 tracker::load(c, &cx)?,
                 persona::load(c, &cx)?,
                 lore::load(c, &cx)?,

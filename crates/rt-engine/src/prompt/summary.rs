@@ -10,11 +10,26 @@ use serde_json::Value;
 
 use super::{JobContext, PromptContext, keep_newest, setting};
 
-/// The summary and the messages it covers.
-pub(super) type Loaded = Option<(rt_store::memory::Summary, HashSet<i64>)>;
+pub(super) type Loaded = Option<Applies>;
+
+pub(super) struct Applies {
+    summary: rt_store::memory::Summary,
+    /// The messages it covers.
+    pub(super) covered: HashSet<i64>,
+    /// Messages off the branch that its text can still tell of (#1063).
+    pub(super) tells_of: Vec<i64>,
+}
 
 pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> {
-    rt_store::memory::for_prompt(c, cx.chat_id, cx.history_end)
+    let Some((summary, covered)) = rt_store::memory::for_prompt(c, cx.chat_id, cx.history_end)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(Applies {
+        tells_of: rt_store::memory::told_ids(c, cx.chat_id, &summary.tells_of)?,
+        summary,
+        covered,
+    }))
 }
 
 /// Adds the summary and takes the messages it covers out of the history.
@@ -22,7 +37,12 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
 /// `shown` holds the ids of the messages in the history and stays in step
 /// with it.
 pub(super) fn add(loaded: Loaded, shown: &mut Vec<i64>, cx: &PromptContext, input: &mut Input) {
-    let Some((s, covered)) = loaded else {
+    let Some(Applies {
+        summary: s,
+        covered,
+        ..
+    }) = loaded
+    else {
         return;
     };
     let summary = rt_prompt::summary::Summary {

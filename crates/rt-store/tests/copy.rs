@@ -17,7 +17,7 @@ use rt_store::generations::{self as gens, Enqueue, GenKind};
 use rt_store::library::{self, NewVersion};
 use rt_store::lore_uses::{self, LoreUse, LoreWhy};
 use rt_store::memory::entries::{self as memories, MadeFrom, MemoryPatch, NewMemory};
-use rt_store::memory::{self, NewSummary, Range, Source, books as memory_books};
+use rt_store::memory::{self, NewSummary, Range, Source, Told, books as memory_books};
 use rt_store::personas::{self, Patch};
 use rt_store::rusqlite::{Connection, Transaction, params};
 use rt_store::trash::{self, Kind};
@@ -1208,6 +1208,80 @@ async fn a_copied_summary_version_stays_out_of_date() {
         })
         .await;
     assert!(!before && after);
+}
+
+/// Messages deleted before a text was saved stay noted on the other server:
+/// a group member who missed them must not be told there either (#1063).
+#[tokio::test]
+async fn what_a_text_tells_of_deleted_messages_goes_along() {
+    let a = world().await;
+    let chat = a.chat;
+    a.server
+        .w(move |c, u| {
+            let kept = say(c, u, chat, "Kept", None);
+            let gone = say(c, u, chat, "Gone", None);
+            let rev = memory::summary(c, u, chat)?.unwrap().rev;
+            let n = NewSummary {
+                content: "Sum.",
+                last_message_id: gone,
+                source: Source::Manual,
+                connection_id: None,
+                prompt: None,
+            };
+            let rev = memory::save_summary(c, u, chat, rev, &n)?.rev;
+            let at = c.query_row("SELECT rev FROM messages WHERE id = ?1", [gone], |r| {
+                r.get(0)
+            })?;
+            conv::delete_messages(c, u, chat, &[(gone, at)])?;
+            let s = memory::save_summary(c, u, chat, rev, &n)?;
+            assert_eq!(s.last_message_id, kept);
+            let told = Told {
+                chat_id: chat,
+                range: Range {
+                    first: gone,
+                    last: gone,
+                },
+                source: false,
+            };
+            assert_eq!(s.tells_of, [told]);
+            let book = memory_books::create(c, u, "Scenes", SettingScope::Chat(chat), 0)?.id;
+            let new = NewMemory {
+                content: "Told.".into(),
+                ranges: vec![Range {
+                    first: kept,
+                    last: kept,
+                }],
+                tells_of: vec![told],
+                ..NewMemory::default()
+            };
+            memories::create(c, u, book, &new).map(|_| ())
+        })
+        .await;
+    let sent = a.server.send(a.one_chat()).await;
+
+    let b = Server::new().await;
+    b.receive(sent).await.unwrap();
+    b.w(|c, u| {
+        let told = with_text(c, u, "Told.");
+        let chat = told.chat_id.unwrap();
+        let s = memory::summary(c, u, chat)?.unwrap();
+        let versions = memory::summary_versions(c, u, chat)?;
+        assert_eq!(versions[0].tells_of, s.tells_of);
+        assert!(versions[1].tells_of.is_empty());
+        for list in [&s.tells_of, &told.tells_of] {
+            let ids = memory::told_ids(c, chat, list)?;
+            assert_eq!(ids.len(), 1);
+            let (text, deleted): (String, bool) = c.query_row(
+                "SELECT p.content, m.deleted_at IS NOT NULL
+                 FROM messages m JOIN message_parts p ON p.message_id = m.id WHERE m.id = ?1",
+                [ids[0]],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            assert_eq!((text.as_str(), deleted), ("Gone", true));
+        }
+        Ok(())
+    })
+    .await;
 }
 
 /// What a memory and its versions, oldest first, keep from a World Info entry.

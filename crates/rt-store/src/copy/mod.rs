@@ -32,6 +32,7 @@ pub use memory_books::{BookMemory, BookMemoryText, BookMemoryVersion, MemoryBook
 pub use trackers::{ChatTracker, Tracker, TrackerState};
 
 use crate::error::Result;
+use crate::memory::Told;
 
 /// What the user picked.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -388,6 +389,10 @@ pub struct MemoryText {
     pub last: i64,
     pub source: String,
     pub prompt: Option<String>,
+    /// Deleted messages it can still tell of. Left out by a server from before
+    /// that was noted (#1063).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tells_of: Vec<Told>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

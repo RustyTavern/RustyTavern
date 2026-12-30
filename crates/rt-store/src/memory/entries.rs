@@ -163,10 +163,11 @@ pub struct Memory {
     pub ranges: Vec<Range>,
     /// The memories it was made from. For a topic, all that were read for it.
     pub made_from: Vec<MadeFrom>,
-    /// For a topic, the messages that the memories it was written from
-    /// covered when they were read. For an item, those it was learned from.
-    /// It covers none of them, but its text tells of them, also once such a
-    /// memory is gone.
+    /// Messages its text tells of besides those it covers. For a topic, those
+    /// that the memories it was written from covered when they were read,
+    /// also once such a memory is gone. For an item, those it was learned
+    /// from. For the others, those the model read when some were deleted
+    /// before the text was saved (#1063).
     #[serde(skip)]
     pub tells_of: Vec<Told>,
     /// Whom an item is about; null for the other kinds, and once that
@@ -302,6 +303,11 @@ fn extra(r: &Row<'_>, at: usize) -> rusqlite::Result<Extra> {
         return Ok(Extra::default());
     }
     json_column(r, at)
+}
+
+/// Only the `tells_of` of an `extra` column.
+pub(crate) fn told(r: &Row<'_>, at: usize) -> rusqlite::Result<Vec<Told>> {
+    Ok(extra(r, at)?.tells_of)
 }
 
 /// What [`extra`] reads back.
@@ -465,7 +471,7 @@ pub(crate) fn version_rows(conn: &Connection, id: i64) -> Result<Vec<MemoryVersi
             connection_id: r.get(10)?,
             prompt: r.get(11)?,
             created_at: r.get(12)?,
-            tells_of: extra(r, 13)?.tells_of,
+            tells_of: told(r, 13)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
