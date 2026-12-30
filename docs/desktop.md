@@ -90,6 +90,12 @@ Pull requests do not compile this program, so test a change to it by hand. On Li
 cd crates/rt-servo-host && xvfb-run -a cargo test --locked --target-dir ../../target/servo-host -- --include-ignored
 ```
 
+The window of the system webview on Linux has the same kind of test:
+
+```
+xvfb-run -a cargo test -p rt-webview-host -- --include-ignored
+```
+
 ## Console and logs on Windows
 
 `rustytavern.exe` is a GUI-subsystem program, so starting it from Explorer opens no console window. Started from a terminal it attaches to that terminal, and `--help`, `--headless` and the subcommands print and prompt there. A terminal does not wait for a GUI-subsystem program: in `cmd` use `start /wait rustytavern.exe ...` when a script needs the exit code. A launch with the desktop window also writes `<data>/logs/rustytavern.log` (moved to `rustytavern.log.1` at the next start once past 5 MB).
