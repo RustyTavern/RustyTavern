@@ -21,6 +21,8 @@ mod platform;
 mod servo_host;
 mod shell;
 mod tray;
+#[cfg(target_os = "linux")]
+mod tray_host;
 
 use std::fmt;
 use std::path::PathBuf;
