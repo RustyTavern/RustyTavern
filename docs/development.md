@@ -161,6 +161,8 @@ npx --prefix e2e playwright install chromium               # once; skip where Ch
 npm --prefix e2e test                                      # or: npx --prefix e2e playwright test tests/chat.spec.ts
 ```
 
+`tests/every-button.spec.ts` presses every button it can reach and fails on a page error, a console error, an answer of 500 or higher or a blank page. It takes about seven minutes on four cores and is not part of `npm test`: run it with `npm --prefix e2e run test:walk`. It finds new buttons by itself; one that must not be pressed goes in `LEFT_OUT` in that file, with why. Each press and the presses that led to it are in `walk.json` in its results folder.
+
 A failed test keeps a trace and a screenshot in `e2e/test-results/` (`npx playwright show-trace <zip>`). Every feature a person can click or call ships with a test here: if a check would otherwise go into [checkpoints-runbook.md](checkpoints-runbook.md), write it as a test instead. Only checks that need the owner's real library, a real phone, Tailscale or a real model belong in the runbook.
 
 ## Release archives on other distributions

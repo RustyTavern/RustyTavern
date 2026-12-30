@@ -19,12 +19,13 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   projects: [
-    { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } } },
+    { name: 'desktop', testIgnore: 'every-button.spec.ts', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } } },
     // Tests tagged `@phone` also run at a phone's width (390 px):
     // test('name', { tag: '@phone' }, ...). Tests in one file share a server
     // and run in order, so tag every test in the file.
     {
       name: 'phone',
+      testIgnore: 'every-button.spec.ts',
       grep: /@phone/,
       use: { ...devices['iPhone 13'], browserName: 'chromium', defaultBrowserType: 'chromium' },
     },

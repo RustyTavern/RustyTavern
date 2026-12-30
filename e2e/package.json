@@ -6,6 +6,7 @@
   "license": "AGPL-3.0-or-later",
   "scripts": {
     "test": "playwright test",
+    "test:walk": "playwright test -c playwright.walk.config.ts --output test-results/walk",
     "check": "tsc --noEmit",
     "fake-model": "node fake-model.mjs"
   },
