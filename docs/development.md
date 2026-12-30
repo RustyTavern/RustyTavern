@@ -165,7 +165,7 @@ A failed test keeps a trace and a screenshot in `e2e/test-results/` (`npx playwr
 
 ## Release archives on other distributions
 
-`scripts/vm-test` tests a Linux x86_64 release archive in throwaway virtual machines, to find what GitHub's Ubuntu runners hide, such as a library they already have. Run it by hand on a Linux computer with KVM. It needs no root. It does need QEMU, `ssh`, `genisoimage` and Podman, and names what is missing.
+`scripts/vm-test` tests a Linux x86_64 release archive in virtual machines, to find what GitHub's Ubuntu runners hide, such as a library they already have. Run it by hand on a Linux computer with KVM. It needs no root. It does need QEMU, `ssh`, `genisoimage` and Podman, and names what is missing.
 
 ```
 gh release download v0.5.0 -p '*x86_64-unknown-linux-gnu.tar.gz'
@@ -179,6 +179,36 @@ Each machine is tested in three stages, every one from a clean copy: `bare` (as 
 The first run downloads the images and installs packages in them, which took about 10 minutes and 5 GB for two machines. Later runs take about 2 minutes. Everything is in `~/rt-vms` (`--dir` or `RT_VM_DIR` changes it): logs and screenshots in `results/`, images in `images/` and `prepared/`. Look at the screenshots too: a check only sees that something was drawn. Delete `prepared/` to get newer packages, or the whole folder to start over.
 
 To add a distribution, add an entry to `MACHINES` in the script: an image address, the checksum file next to it, and the commands that install the desktop and WebKitGTK. `cloud` is for an image with cloud-init, `rootfs` for a root filesystem archive, which also needs commands that install a kernel. The archive is built for glibc, so Alpine and other musl systems cannot run it.
+
+### Kept machines and upgrades
+
+The tests above use a clean copy each time, because a missing library only shows on a clean machine. A kept machine is the other half: it stays between runs with RustyTavern and its data, so it shows what an upgrade does to a computer that already has both.
+
+```
+scripts/vm-test upgrade rustytavern-v0.4.0-x86_64-unknown-linux-gnu.tar.gz   # the first one installs
+scripts/vm-test upgrade rustytavern-v0.5.0-x86_64-unknown-linux-gnu.tar.gz   # the next ones upgrade
+scripts/vm-test status
+```
+
+`upgrade` takes the archive and, if you like, machine names. In each machine it:
+
+1. takes a snapshot of the disk,
+2. starts the installed version and reads all characters with their pictures, chats with their messages, and user settings,
+3. unpacks the new archive over the old one, the way a person would, and starts it,
+4. checks the version, that the page loads, and that everything from step 2 is still there and the same. New fields and new records are fine,
+5. adds a character, a chat and a setting with the new version, for the next upgrade to find.
+
+A good upgrade is the next starting point. After a failed one the machine is left as it is, so you can look at it, and it takes no new upgrade until you run `rollback` or `reset`. `before.json` and `after.json` in the results folder show what was compared.
+
+| Command | What it does |
+|---|---|
+| `start MACHINE...` | Starts the machine with its desktop, opens RustyTavern and leaves it running. Prints the addresses for a VNC viewer and SSH, which only this computer can reach. |
+| `screen MACHINE...` | Opens the screen of a running machine in GNOME Connections or another VNC viewer. |
+| `stop MACHINE...` | Shuts it down. |
+| `rollback MACHINE...` | Goes back to the disk from before the last upgrade, whether that failed or not. What you did in the machine since is gone. |
+| `reset MACHINE...` | Deletes the kept machine and its data. The next `upgrade` or `start` makes a clean one. |
+
+A kept machine is a full copy in `~/rt-vms/kept/`, 2 to 4 GB each, so deleting `prepared/` does not harm it. It has the desktop and WebKitGTK. Any local account can open its screen without a password while it runs. Use scratch data only.
 
 ## What cannot be checked here
 
