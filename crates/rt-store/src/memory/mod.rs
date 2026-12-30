@@ -18,7 +18,7 @@ pub mod summary;
 mod told;
 pub mod topic;
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -150,24 +150,26 @@ pub fn told_ids(conn: &Connection, chat_id: i64, told: &[Told]) -> Result<Vec<i6
     Ok(ids)
 }
 
-/// Those of `ids` that are not on `branch`, with every message between them
-/// and it, in order. Messages deleted from the end of a chat are there: the
-/// next one follows the last that was left.
-pub fn beside(conn: &Connection, branch: &[i64], ids: &[i64]) -> Result<Vec<i64>> {
-    let branch: HashSet<i64> = branch.iter().copied().collect();
-    let mut found = BTreeSet::new();
-    // Newest first, so most of the others are above one that was walked.
-    for &id in ids.iter().rev() {
-        if branch.contains(&id) || found.contains(&id) {
+/// Those of `ids` that are not on `branch` and every message between them and
+/// it, each with the one it follows there; `None` when that is on the branch.
+/// Messages deleted from the end of a chat are there: the next one follows the
+/// last that was left.
+pub fn beside(
+    conn: &Connection,
+    branch: &HashSet<i64>,
+    ids: &[i64],
+) -> Result<HashMap<i64, Option<i64>>> {
+    let mut found = HashMap::new();
+    for &id in ids {
+        if branch.contains(&id) || found.contains_key(&id) {
             continue;
         }
-        found.extend(
-            up(conn, id)?
-                .into_iter()
-                .take_while(|id| !branch.contains(id)),
-        );
+        let mut path = up(conn, id)?;
+        path.retain(|id| !branch.contains(id));
+        let after = path.iter().skip(1).copied().map(Some).chain([None]);
+        found.extend(path.iter().copied().zip(after));
     }
-    Ok(found.into_iter().collect())
+    Ok(found)
 }
 
 /// Marks what covers any of `ids` out of date. Called by the message

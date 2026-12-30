@@ -590,3 +590,54 @@ async fn a_scene_memory_saved_after_a_delete_stays_from_who_missed_it() {
         assert!(m.told_in(copy, m.sera, "BELL-TEXT").await);
     }
 }
+
+/// What one text tells of beside the branch says nothing about another: a
+/// memory of a deleted message Ann saw does not take the summary from her.
+#[tokio::test]
+async fn a_memory_of_a_deleted_message_leaves_the_summary_alone() {
+    let g = setup(&["TEXT"], 1).await;
+    let chat = g.chat;
+    let ann = named_character(&g.h.store, g.me, "Ann", "A sailor.").await;
+    let who = || json!({"character_id": ann});
+    member(&g, chat, "", "op-kn-mem001", who()).await;
+    let seen = say_in(&g, chat, "op-kn-say001", "Hello Ann.").await;
+    let body = json!({"op_id": "op-kn-scene1", "range": {"first": seen, "last": seen}});
+    let job = ok(&g, &format!("/api/chats/{chat}/memory/drafts"), body).await;
+    let id = job["id"].as_i64().unwrap();
+    g.finished(id).await;
+    delete(&g, seen).await;
+    member(&g, chat, "/remove", "op-kn-mem002", who()).await;
+    let gap = say_in(&g, chat, "op-kn-say002", "While away.").await;
+    member(&g, chat, "", "op-kn-mem003", who()).await;
+    say_in(&g, chat, "op-kn-say003", "Ann is back.").await;
+    let set = json!({"character_id": ann, "history": "summary"});
+    member(&g, chat, "/update", "op-kn-mem004", set).await;
+    save_summary(&g, "op-kn-sum001", 0, "THE-SUMMARY", gap).await;
+
+    let body = json!({"op_id": "op-kn-save01", "content": "HELLO-SCENE", "changed_ok": true});
+    ok(&g, &format!("/api/memory/drafts/{id}/save"), body).await;
+    let p = preview_for(&g, chat, ann).await;
+    let prompt = p["prompt"].as_str().unwrap();
+    assert!(prompt.contains("HELLO-SCENE"), "{prompt}");
+    assert!(prompt.contains("THE-SUMMARY"), "{prompt}");
+}
+
+/// Of two limited members, the one who saw the deleted message keeps the
+/// summary that is saved again.
+#[tokio::test]
+async fn a_limited_member_who_saw_the_deleted_message_keeps_the_summary() {
+    let m = Missed::new().await;
+    let (g, chat) = (&m.g, m.g.chat);
+    say_in(g, chat, "op-kn-say001", "Ann is back.").await;
+    let bo = named_character(&g.h.store, g.me, "Bo", "A cook.").await;
+    member(g, chat, "", "op-kn-mem001", json!({"character_id": bo})).await;
+    let set = json!({"character_id": bo, "history": "summary"});
+    member(g, chat, "/update", "op-kn-mem002", set).await;
+    let last = say_in(g, chat, "op-kn-say002", "Bo, the pot is hot.").await;
+    let rev = save_summary(g, "op-kn-sum001", 0, "POT-SUMMARY", last).await;
+    delete(g, last).await;
+    save_summary(g, "op-kn-sum002", rev, "POT-SUMMARY", last).await;
+    say_in(g, chat, "op-kn-say003", "Dawn.").await;
+    assert!(m.told_in(chat, bo, "POT-SUMMARY").await);
+    assert!(!m.told_in(chat, m.ann, "POT-SUMMARY").await);
+}

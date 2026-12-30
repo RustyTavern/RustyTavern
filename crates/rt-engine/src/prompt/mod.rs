@@ -115,7 +115,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
             let memories = memory::load(c, &cx)?;
             let mut told = memories.tells_of();
             told.extend(summary.iter().flat_map(|s| &s.tells_of));
-            history.look_beside(c, &cx, told)?;
+            history.look_beside(c, &cx, &told)?;
             let parts = (
                 history,
                 summary,
