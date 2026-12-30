@@ -22,6 +22,8 @@ mod notice;
 mod platform;
 mod shell;
 mod tray;
+#[cfg(target_os = "linux")]
+mod tray_host;
 #[cfg(not(target_os = "linux"))]
 mod webview;
 mod window_host;

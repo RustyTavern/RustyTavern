@@ -28,6 +28,15 @@ tao.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 
+# Asks the session bus whether the desktop shows tray icons. Already in the
+# tree: tray-icon talks to the tray through it.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Lets a test be the desktop that is asked, without a bus.
+zbus = { version = "5", default-features = false, features = ["p2p"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
 

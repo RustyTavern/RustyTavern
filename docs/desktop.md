@@ -36,7 +36,7 @@ The archives need glibc 2.35 or later (Ubuntu 22.04, Debian 12 or later). There 
 | Debian, Ubuntu | `libfontconfig1 libegl1 libxcursor1 libxi6 libxkbcommon-x11-0` | `libwebkit2gtk-4.1-0` |
 | Fedora | `fontconfig mesa-libEGL libXcursor libXi libxkbcommon-x11` | `webkit2gtk4.1` |
 | Arch Linux | `fontconfig mesa libxcursor libxi libxkbcommon-x11` | `webkit2gtk-4.1` |
-| Void Linux | `fontconfig libEGL libXcursor libXi libxkbcommon-x11` | `libwebkit2gtk41` |
+| Void Linux | `fontconfig libglvnd libXcursor libXi libxkbcommon-x11` | `libwebkit2gtk41` |
 
 When the system webview is needed and WebKitGTK is missing, RustyTavern names the missing library, keeps serving and shows the address to open in a browser. Up to 0.5.0 `rustytavern` did not start at all without WebKitGTK and GTK.
 
@@ -61,7 +61,9 @@ The window can show a RustyTavern server that runs somewhere else, such as a hom
 
 ## Tray icon and closing
 
-Closing the window hides it; the server keeps running so phones and browsers stay connected. The tray icon brings the window back (left click, or "Open RustyTavern"), opens the same address in your browser, or quits. Where no tray is available, closing the window quits.
+Closing the window hides it; the server keeps running so phones and browsers stay connected. The tray icon brings the window back (left click, or "Open RustyTavern"), opens the same address in your browser, or quits. Where nothing shows tray icons, closing the window quits. On Linux that is a desktop without a StatusNotifier host, such as GNOME without the AppIndicator extension; RustyTavern asks each time the window closes, because a tray may start later.
+
+Wayland has no way to hide a window. There, closing the Servo window ends the window program, and the tray icon starts it again with the page loaded anew. The system webview is hidden as usual.
 
 Other options:
 
@@ -89,6 +91,8 @@ Pull requests do not compile this program, so test a change to it by hand. On Li
 ```
 cd crates/rt-servo-host && xvfb-run -a cargo test --locked --target-dir ../../target/servo-host -- --include-ignored
 ```
+
+It also closes the window on Wayland, in a `sway` without a screen, so it needs `sway` installed.
 
 The window of the system webview on Linux has the same kind of test:
 

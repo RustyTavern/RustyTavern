@@ -71,6 +71,21 @@ impl Tray {
         }
     }
 
+    /// Whether the user can see the icon now. On Linux the icon is created
+    /// even where nothing shows it, so that it appears if a tray starts
+    /// later. Asked when it matters, not once at the start, for the same
+    /// reason.
+    pub(crate) fn is_shown(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            crate::tray_host::is_running()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            true
+        }
+    }
+
     pub(crate) fn action_for(&self, id: MenuId) -> Action {
         if id == self.show {
             Action::ShowWindow

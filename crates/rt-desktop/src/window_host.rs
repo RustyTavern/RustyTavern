@@ -28,6 +28,9 @@ pub(crate) enum HostEvent {
     Ready,
     /// The user closed the window.
     Closed,
+    /// The program ends because the user closed the window and it cannot be
+    /// hidden (Wayland).
+    Ending,
     /// The page's button for choosing another server.
     ChooseServer,
     Failed(String),
@@ -41,6 +44,7 @@ pub(crate) fn parse_line(line: &str) -> Option<HostEvent> {
     match word {
         "ready" => Some(HostEvent::Ready),
         "closed" => Some(HostEvent::Closed),
+        "ending" => Some(HostEvent::Ending),
         "choose-server" => Some(HostEvent::ChooseServer),
         "failed" => Some(HostEvent::Failed(if rest.is_empty() {
             "no reason given".into()
@@ -149,6 +153,11 @@ pub(crate) struct Host {
     stdin: ChildStdin,
     pub(crate) started: Instant,
     pub(crate) ready: bool,
+    /// Said it is [`HostEvent::Ending`], so its end is no failure.
+    pub(crate) ending: bool,
+    /// Asked to show since then. An ending program cannot, so a new one has
+    /// to.
+    pub(crate) wanted: bool,
 }
 
 impl Host {
@@ -189,10 +198,13 @@ impl Host {
             stdin,
             started: Instant::now(),
             ready: false,
+            ending: false,
+            wanted: false,
         })
     }
 
     pub(crate) fn show(&mut self) {
+        self.wanted = self.ending;
         self.send("show");
     }
 
@@ -233,6 +245,7 @@ mod tests {
     fn parses_host_lines() {
         assert_eq!(parse_line("ready"), Some(HostEvent::Ready));
         assert_eq!(parse_line("closed\r"), Some(HostEvent::Closed));
+        assert_eq!(parse_line("ending"), Some(HostEvent::Ending));
         assert_eq!(parse_line("choose-server"), Some(HostEvent::ChooseServer));
         assert_eq!(
             parse_line("failed could not set up OpenGL drawing"),
