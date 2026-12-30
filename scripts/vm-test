@@ -1,0 +1,598 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Tests a Linux release archive in throwaway virtual machines.
+
+  scripts/vm-test ARCHIVE [MACHINE...]     test in every machine, or those named
+  scripts/vm-test --prepare [MACHINE...]   only download and prepare the images
+  scripts/vm-test --list                   the machines and their stages
+
+Needs Linux with KVM, and no root. docs/development.md, "Release archives on
+other distributions", explains the stages and how to add a machine.
+"""
+
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+TOOLS = ["qemu-system-x86_64", "qemu-img", "ssh", "scp", "ssh-keygen"]
+
+# Each machine goes through these stages in order, each on top of the last.
+STAGES = {
+    "bare": "as installed, no graphics",
+    "desktop": "an X11 desktop, no WebKitGTK",
+    "webkit": "the desktop with WebKitGTK",
+}
+CHECKS = {
+    "bare": ["version", "help", "headless"],
+    "desktop": ["version", "help", "headless", "window-servo"],
+    "webkit": ["version", "help", "headless", "window-system", "window-servo"],
+}
+
+# Runs in a container made from Void's root filesystem, which has no kernel.
+VOID_KERNEL = """
+set -e
+# Firmware for real hardware is hundreds of megabytes that a VM never reads.
+mkdir -p /etc/xbps.d
+for p in amd broadcom intel network nvidia; do
+  echo "ignorepkg=linux-firmware-$p"
+done > /etc/xbps.d/90-vm.conf
+echo "ignorepkg=sof-firmware" >> /etc/xbps.d/90-vm.conf
+xbps-install -Syu xbps
+xbps-install -yu
+xbps-install -y linux
+version=$(ls /usr/lib/modules | head -n 1)
+dracut --force --no-hostonly --add-drivers "virtio_blk virtio_pci ext4" /boot/initramfs.img "$version"
+cp "/boot/vmlinuz-$version" /boot/vmlinuz
+ln -sf /etc/sv/sshd /etc/sv/dhcpcd /etc/runit/runsvdir/default/
+echo rt-vm > /etc/hostname
+useradd -m -s /bin/bash tester
+for home in /root /home/tester; do
+  mkdir -p "$home/.ssh"
+  echo "$SSH_KEY" > "$home/.ssh/authorized_keys"
+  chmod 700 "$home/.ssh"
+done
+chown -R tester:tester /home/tester/.ssh
+"""
+
+MACHINES = {
+    "void": {
+        "about": "Void Linux, glibc, rolling",
+        "kind": "rootfs",
+        "url": "https://repo-default.voidlinux.org/live/current/void-x86_64-ROOTFS-20250202.tar.xz",
+        "sums": "sha256sum.txt",
+        "hash": "sha256",
+        "container": VOID_KERNEL,
+        "desktop": "xbps-install -Sy xorg-server xf86-input-libinput openbox dbus xdotool"
+        " mesa mesa-dri libglvnd libxkbcommon-x11 fontconfig dejavu-fonts-ttf",
+        "webkit": "xbps-install -Sy libwebkit2gtk41",
+    },
+    "debian-13": {
+        "about": "Debian 13 (trixie)",
+        "kind": "cloud",
+        "url": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2",
+        "sums": "SHA512SUMS",
+        "hash": "sha512",
+        # The cloud kernel has no graphics drivers.
+        "desktop": "export DEBIAN_FRONTEND=noninteractive; apt-get update &&"
+        " apt-get install -y linux-image-amd64 xserver-xorg-core xserver-xorg-input-libinput"
+        " openbox dbus xdotool libgl1-mesa-dri libegl1 libgles2 libxkbcommon-x11-0"
+        " libfontconfig1 fonts-dejavu-core &&"
+        " apt-get purge -y 'linux-image*cloud-amd64'",
+        "webkit": "export DEBIAN_FRONTEND=noninteractive; apt-get update &&"
+        " apt-get install -y libwebkit2gtk-4.1-0",
+    },
+}
+
+
+class Failed(Exception):
+    """A check or a step that did not work, with a reason to show."""
+
+
+def say(text):
+    print(text, flush=True)
+
+
+def run(args, **kwargs):
+    done = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **kwargs)
+    if done.returncode:
+        raise Failed(f"{args[0]} failed ({done.returncode}):\n{done.stdout[-3000:]}")
+    return done.stdout
+
+
+def wait_for(what, seconds, check):
+    """Calls check until it returns something true. It may raise Failed to stop early."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        found = check()
+        if found:
+            return found
+        time.sleep(0.5)
+    raise Failed(f"{what} did not happen in {seconds} s")
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def missing_tools(names):
+    needed = list(TOOLS)
+    kinds = {MACHINES[n]["kind"] for n in names}
+    if "cloud" in kinds:
+        needed.append("genisoimage")
+    if "rootfs" in kinds:
+        needed += ["podman", "mke2fs"]
+    lost = [t for t in needed if not shutil.which(t)]
+    problems = [f"these programs are not installed: {', '.join(lost)}"] if lost else []
+    if not os.access("/dev/kvm", os.R_OK | os.W_OK):
+        problems.append("/dev/kvm is missing or this user cannot open it (turn on virtualization, or join the kvm group)")
+    return problems
+
+
+class Vm:
+    """One running virtual machine. Leaving the `with` block stops it."""
+
+    def __init__(self, home, disk, log, extra=()):
+        self.home, self.log = home, log
+        self.port = free_port()
+        # A socket path has a length limit, so it cannot live in a deep folder.
+        self.tmp = tempfile.mkdtemp(prefix="rt-vm-")
+        self.args = [
+            "qemu-system-x86_64", "-accel", "kvm", "-cpu", "host", "-smp", "4", "-m", "4096",
+            "-display", "none", "-device", "virtio-vga,xres=1920,yres=1080", "-device", "virtio-rng-pci",
+            "-nic", f"user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:{self.port}-:22",
+            "-drive", f"file={disk},if=virtio,format=qcow2",
+            "-serial", f"file:{log}", "-qmp", f"unix:{self.tmp}/qmp,server=on,wait=off",
+            *extra,
+        ]
+
+    def __enter__(self):
+        self.process = subprocess.Popen(self.args, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        try:
+            wait_for("signing in over SSH", 180, self._answers)
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *_):
+        if self.process.poll() is None:
+            self.process.kill()
+        self.process.wait()
+        self.process.stderr.close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _answers(self):
+        if self.process.poll() is not None:
+            raise Failed(f"the virtual machine stopped: {self.process.stderr.read()[-1000:]}")
+        return self.ssh("true", check=False, timeout=15).returncode == 0
+
+    def _options(self, port_flag):
+        return [
+            "-i", str(self.home / "ssh-key"), port_flag, str(self.port),
+            "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+            "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+            "-o", "LogLevel=ERROR", "-F", "none",
+        ]
+
+    def ssh_args(self, command, user="root", extra=()):
+        return ["ssh", *self._options("-p"), *extra, f"{user}@127.0.0.1", command]
+
+    def ssh(self, command, user="root", check=True, timeout=120):
+        try:
+            done = subprocess.run(
+                self.ssh_args(command, user), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, errors="replace", timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            if not check:
+                return subprocess.CompletedProcess(command, 124, "")
+            raise Failed(f"no answer in {timeout} s: {command[:80]}") from None
+        if check and done.returncode:
+            raise Failed(f"exit code {done.returncode}: {done.stdout.strip()[-1500:]}")
+        return done
+
+    def copy_in(self, path, user):
+        run(["scp", "-q", *self._options("-P"), str(path), f"{user}@127.0.0.1:"])
+
+    def shut_down(self):
+        self.ssh("sync; poweroff", check=False, timeout=30)
+        try:
+            self.process.wait(120)
+        except subprocess.TimeoutExpired:
+            raise Failed("the virtual machine did not shut down") from None
+
+    def screenshot(self, path, kind="png"):
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(30)
+            s.connect(f"{self.tmp}/qmp")
+            lines = s.makefile("rw")
+            lines.readline()
+            shot = {"execute": "screendump", "arguments": {"filename": str(path), "format": kind}}
+            for command in ({"execute": "qmp_capabilities"}, shot):
+                lines.write(json.dumps(command) + "\n")
+                lines.flush()
+                while True:
+                    answer = json.loads(lines.readline())
+                    if "error" in answer:
+                        raise Failed(f"screenshot: {answer['error']['desc']}")
+                    if "return" in answer:
+                        break
+
+    def colors(self):
+        """How many different colors are on the screen. A blank window has a few."""
+        path = Path(self.tmp) / "screen.ppm"
+        self.screenshot(path, "ppm")
+        data = path.read_bytes()
+        pixels = data[data.index(b"\n255\n") + 5:]
+        return len({pixels[i:i + 3] for i in range(0, len(pixels) - 2, 3)})
+
+
+# --- Preparing images -------------------------------------------------------
+
+
+def download(machine, folder):
+    url = machine["url"]
+    target = folder / url.rsplit("/", 1)[1]
+    if target.exists():
+        return target
+    say(f"  downloading {url}")
+    part = target.with_name(target.name + ".part")
+    base = url.rsplit("/", 1)[0]
+    with urllib.request.urlopen(f"{base}/{machine['sums']}", timeout=60) as answer:
+        sums = answer.read().decode()
+    want = None
+    for line in sums.splitlines():
+        words = line.replace("(", " ").replace(")", " ").split()
+        if target.name in [w.lstrip("*") for w in words]:
+            # "HASH  name", or BSD's "SHA256 (name) = HASH".
+            want = max(words, key=lambda w: len(w) if w != target.name else 0)
+    if not want:
+        raise Failed(f"{machine['sums']} does not name {target.name}")
+    got = hashlib.new(machine["hash"])
+    with urllib.request.urlopen(url, timeout=60) as answer, open(part, "wb") as out:
+        while block := answer.read(1 << 20):
+            got.update(block)
+            out.write(block)
+    if got.hexdigest() != want:
+        part.unlink()
+        raise Failed(f"{target.name} does not match the published checksum")
+    part.rename(target)
+    return target
+
+
+def recipe_id(machine, stage):
+    """Changes when anything the stage is made from changes, so old images are not reused."""
+    names = list(STAGES)[: list(STAGES).index(stage) + 1]
+    parts = [machine["url"], machine.get("container", ""), CLOUD_CONFIG] + [machine.get(n, "") for n in names]
+    return hashlib.sha256("\0".join(parts).encode()).hexdigest()[:10]
+
+
+CLOUD_CONFIG = """#cloud-config
+disable_root: false
+hostname: rt-vm
+users:
+  - name: root
+    ssh_authorized_keys: ["KEY"]
+  - name: tester
+    shell: /bin/bash
+    ssh_authorized_keys: ["KEY"]
+"""
+
+
+def new_disk(path, backing):
+    run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", str(backing), str(path), "12G"])
+
+
+def make_bare_cloud(home, machine, image, disk, log):
+    key = (home / "ssh-key.pub").read_text().strip()
+    with tempfile.TemporaryDirectory(dir=home) as tmp:
+        tmp = Path(tmp)
+        (tmp / "user-data").write_text(CLOUD_CONFIG.replace("KEY", key))
+        (tmp / "meta-data").write_text("instance-id: rt-vm\n")
+        run(["genisoimage", "-quiet", "-o", str(tmp / "seed.iso"), "-V", "cidata", "-r", "-J",
+             str(tmp / "user-data"), str(tmp / "meta-data")])
+        new_disk(disk, image)
+        seed = ["-drive", f"file={tmp / 'seed.iso'},if=virtio,format=raw,readonly=on"]
+        with Vm(home, disk, log, seed) as vm:
+            vm.ssh("cloud-init status --wait", check=False, timeout=300)
+            # Later starts have no seed, and must keep this user and network.
+            vm.ssh("touch /etc/cloud/cloud-init.disabled")
+            vm.shut_down()
+
+
+def make_bare_rootfs(home, machine, image, disk, log):
+    key = (home / "ssh-key.pub").read_text().strip()
+    tag = f"localhost/rt-vm-{os.getpid()}"
+    name = f"rt-vm-{os.getpid()}"
+    boot = boot_folder(disk)
+    boot.mkdir(exist_ok=True)
+    raw = disk.with_suffix(".raw")
+    try:
+        run(["podman", "import", "-q", str(image), tag])
+        log.write_text(run(["podman", "run", "--name", name, "-e", f"SSH_KEY={key}", tag,
+                            "/bin/sh", "-c", machine["container"]]))
+        # Inside podman's user namespace the files keep their owners.
+        run(["podman", "unshare", "sh", "-ec",
+             'root=$(podman mount "$1"); cp "$root/boot/vmlinuz" "$root/boot/initramfs.img" "$2/";'
+             ' mke2fs -q -t ext4 -d "$root" "$3" 12G; podman unmount "$1" >/dev/null',
+             "sh", name, str(boot), str(raw)])
+        run(["qemu-img", "convert", "-O", "qcow2", str(raw), str(disk)])
+    finally:
+        raw.unlink(missing_ok=True)
+        subprocess.run(["podman", "rm", "-f", name], capture_output=True)
+        subprocess.run(["podman", "rmi", tag], capture_output=True)
+
+
+def boot_folder(bare_disk):
+    return bare_disk.with_name(bare_disk.name.split(".")[0] + "-boot")
+
+
+def boot_args(machine, bare_disk):
+    if machine["kind"] != "rootfs":
+        return []
+    boot = boot_folder(bare_disk)
+    return ["-kernel", str(boot / "vmlinuz"), "-initrd", str(boot / "initramfs.img"),
+            "-append", "root=/dev/vda rw console=ttyS0"]
+
+
+def prepare(home, name):
+    """Makes the images of all stages that are missing. Returns {stage: disk}."""
+    machine = MACHINES[name]
+    prepared, logs = home / "prepared", home / "logs"
+    for folder in (home / "images", prepared, logs):
+        folder.mkdir(parents=True, exist_ok=True)
+    if not (home / "ssh-key").exists():
+        run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "rt-vm-test", "-f", str(home / "ssh-key")])
+    disks = {}
+    for stage in STAGES:
+        disk = prepared / f"{name}-{stage}-{recipe_id(machine, stage)}.qcow2"
+        disks[stage] = disk
+        if disk.exists():
+            continue
+        say(f"{name}: preparing '{stage}' ({STAGES[stage]})")
+        log = logs / f"prepare-{name}-{stage}.log"
+        part = disk.with_suffix(".part.qcow2")
+        part.unlink(missing_ok=True)
+        if stage == "bare":
+            image = download(machine, home / "images")
+            {"cloud": make_bare_cloud, "rootfs": make_bare_rootfs}[machine["kind"]](home, machine, image, part, log)
+        else:
+            new_disk(part, disks[list(STAGES)[list(STAGES).index(stage) - 1]])
+            with Vm(home, part, log, boot_args(machine, disks["bare"])) as vm:
+                vm.ssh(machine[stage], timeout=1800)
+                vm.shut_down()
+        part.rename(disk)
+        disk.chmod(0o444)
+    return disks
+
+
+# --- Checks -----------------------------------------------------------------
+
+
+@contextlib.contextmanager
+def app_running(vm, out, check, flags, port, environment=""):
+    """Runs the app in the machine, with its port reachable here. Yields (local port, log)."""
+    local = free_port()
+    log = out / f"{check}.log"
+    # The shell's own process ID is the app's after exec, so it can be stopped by it.
+    command = (f"cd app && echo $$ > ~/{check}.pid && {environment} exec ./rustytavern"
+               f" --data-dir ~/data-{check} --port {port} {flags}")
+    with open(log, "w") as sink:
+        ssh = subprocess.Popen(
+            vm.ssh_args(command, "tester", ["-L", f"127.0.0.1:{local}:127.0.0.1:{port}"]),
+            stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.STDOUT)
+        try:
+            yield local, log, ssh
+        finally:
+            vm.ssh(f"kill $(cat ~/{check}.pid)", "tester", check=False)
+            try:
+                ssh.wait(20)
+            except subprocess.TimeoutExpired:
+                ssh.kill()
+                ssh.wait()
+
+
+def last_line(log):
+    lines = log.read_text(errors="replace").strip().splitlines()
+    return lines[-1] if lines else "it printed nothing"
+
+
+def page_loads(local, log, ssh):
+    """The server's page, once it answers."""
+    def answers():
+        if ssh.poll() is not None:
+            raise Failed(f"the program stopped: {last_line(log)}")
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{local}/", timeout=5) as answer:
+                return answer.read().decode(errors="replace")
+        except OSError:
+            return None
+    page = wait_for("the web page", 60, answers)
+    if "<title>RustyTavern</title>" not in page:
+        raise Failed("the page is not the RustyTavern web app")
+
+
+def check_version(vm, out, version):
+    says = vm.ssh("cd app && ./rustytavern --version", "tester").stdout.strip()
+    (out / "version.log").write_text(says + "\n")
+    if version and version not in says.split():
+        raise Failed(f"the archive is {version} but the program says: {says}")
+
+
+def check_help(vm, out, version):
+    says = vm.ssh("cd app && ./rustytavern --help", "tester").stdout
+    (out / "help.log").write_text(says)
+    if "--headless" not in says:
+        raise Failed("--help does not mention --headless")
+
+
+def check_headless(vm, out, version):
+    with app_running(vm, out, "headless", "--headless", 8801) as running:
+        page_loads(*running)
+
+
+def start_desktop(vm):
+    vm.ssh("mkdir -p /run/dbus /run/user/$(id -u tester); dbus-uuidgen --ensure;"
+           " chown tester: /run/user/$(id -u tester); chmod 700 /run/user/$(id -u tester);"
+           " nohup Xorg :0 -ac -noreset vt7 >/root/xorg.log 2>&1 </dev/null &")
+    wait_for("the X server", 30, lambda: vm.ssh("test -S /tmp/.X11-unix/X0", check=False).returncode == 0)
+    # What a login manager does: access to the graphics device, and the display
+    # for programs that D-Bus starts. Without it they hang until D-Bus gives up.
+    vm.ssh("usermod -aG video tester")
+    vm.ssh("[ ! -S /run/user/$(id -u)/bus ] || DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/$(id -u)"
+           " dbus-update-activation-environment --systemd DISPLAY", "tester")
+    vm.ssh("DISPLAY=:0 nohup openbox >~/openbox.log 2>&1 </dev/null &", "tester")
+    # A screen that blanks itself would look like an empty window.
+    vm.ssh("command -v xset >/dev/null && DISPLAY=:0 xset s off -dpms; true", "tester")
+
+
+def check_window(engine):
+    def check(vm, out, version):
+        name = f"window-{engine}"
+        environment = "DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/$(id -u) LIBGL_ALWAYS_SOFTWARE=1"
+        port = {"system": 8802, "servo": 8803}[engine]
+        before = vm.colors()
+        with app_running(vm, out, name, f"--webview={engine}", port, environment) as running:
+            _, log, ssh = running
+            page_loads(*running)
+            try:
+                def opened():
+                    if ssh.poll() is not None:
+                        raise Failed(f"the program stopped: {last_line(log)}")
+                    if "using the system webview" in log.read_text(errors="replace"):
+                        raise Failed("Servo did not work, so the system webview opened instead")
+                    find = "DISPLAY=:0 xdotool search --onlyvisible --name RustyTavern"
+                    return vm.ssh(find, "tester", check=False).returncode == 0
+                wait_for("a visible window", 60, opened)
+                # Text has smooth edges, so a drawn page has many colors.
+                wait_for("a drawn page in the window", 60, lambda: opened() and vm.colors() > before + 60)
+                time.sleep(3)
+                opened()
+            finally:
+                vm.screenshot(out / f"{name}.png")
+    return check
+
+
+RUN = {
+    "version": check_version,
+    "help": check_help,
+    "headless": check_headless,
+    "window-system": check_window("system"),
+    "window-servo": check_window("servo"),
+}
+
+
+def test(home, name, disks, archive, out):
+    """Runs every check. Returns [(stage, check, reason or None)]."""
+    top = archive.name.removesuffix(".tar.gz")
+    version = top.removeprefix("rustytavern-").removesuffix("-x86_64-unknown-linux-gnu").removeprefix("v")
+    results = []
+    for stage, checks in CHECKS.items():
+        folder = out / name / stage
+        folder.mkdir(parents=True)
+        disk = folder / "disk.qcow2"
+        try:
+            new_disk(disk, disks[stage])
+            with Vm(home, disk, folder / "console.log", boot_args(MACHINES[name], disks["bare"])) as vm:
+                vm.copy_in(archive, "tester")
+                vm.ssh(f"mkdir app && tar xzf '{archive.name}' -C app --strip-components=1", "tester")
+                if stage != "bare":
+                    start_desktop(vm)
+                for check in checks:
+                    try:
+                        RUN[check](vm, folder, version)
+                        reason = None
+                    except Failed as e:
+                        reason = str(e)
+                        (folder / f"{check}.failed.txt").write_text(reason + "\n")
+                    results.append((stage, check, reason))
+                    say(f"  {'ok  ' if reason is None else 'FAIL'} {name} {stage} {check}")
+        except Failed as e:
+            done = {c for s, c, _ in results if s == stage}
+            results += [(stage, c, f"the machine: {e}") for c in checks if c not in done]
+            say(f"  FAIL {name} {stage}: {e}")
+        finally:
+            disk.unlink(missing_ok=True)
+    return results
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--prepare", action="store_true", help="only download and prepare the images")
+    parser.add_argument("--list", action="store_true", help="show the machines and their stages")
+    parser.add_argument("--dir", type=Path, default=Path(os.environ.get("RT_VM_DIR", "~/rt-vms")),
+                        help="folder for images and results (default: $RT_VM_DIR or ~/rt-vms)")
+    parser.add_argument("names", nargs="*", metavar="ARCHIVE MACHINE")
+    options = parser.parse_args()
+
+    if options.list:
+        for name, machine in MACHINES.items():
+            print(f"{name:12} {machine['about']}")
+        print()
+        for stage, about in STAGES.items():
+            print(f"{stage:12} {about}: {', '.join(CHECKS[stage])}")
+        return 0
+
+    names = options.names
+    archive = None
+    if not options.prepare:
+        if not names:
+            parser.error("name a release archive (rustytavern-...-x86_64-unknown-linux-gnu.tar.gz)")
+        archive = Path(names[0]).resolve()
+        names = names[1:]
+        if not archive.is_file() or not archive.name.endswith("-x86_64-unknown-linux-gnu.tar.gz"):
+            parser.error(f"not a Linux x86_64 release archive: {archive}")
+    unknown = [n for n in names if n not in MACHINES]
+    if unknown:
+        parser.error(f"no machine called {', '.join(unknown)}. There are: {', '.join(MACHINES)}")
+    names = names or list(MACHINES)
+    problems = missing_tools(names)
+    if problems:
+        print("Cannot run virtual machines here: " + "; ".join(problems) + ".", file=sys.stderr)
+        return 2
+
+    # So that Ctrl+C and a plain kill both go through the cleanup.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    home = options.dir.expanduser().resolve()
+    out = home / "results" / time.strftime("%Y%m%d-%H%M%S")
+    rows = []
+    for name in names:
+        try:
+            disks = prepare(home, name)
+        except Failed as e:
+            say(f"{name}: could not prepare the images: {e}")
+            rows += [(name, s, c, "the images could not be prepared") for s in STAGES for c in CHECKS[s]]
+            continue
+        if archive:
+            say(f"{name}: testing {archive.name}")
+            rows += [(name, *row) for row in test(home, name, disks, archive, out)]
+        else:
+            say(f"{name}: ready")
+
+    if archive:
+        lines = ["| Machine | Stage | Check | Result |", "|---|---|---|---|"]
+        for name, stage, check, reason in rows:
+            short = "pass" if reason is None else "FAIL: " + reason.strip().splitlines()[-1][:160]
+            lines.append(f"| {name} | {stage} | {check} | {short} |")
+        table = "\n".join(lines)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "results.md").write_text(f"{archive.name}\n\n{table}\n")
+        say(f"\n{table}\n\nLogs and screenshots: {out}")
+    return 1 if any(row[3] for row in rows) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

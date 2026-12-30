@@ -19,6 +19,10 @@ use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 
 use crate::{icon, nav};
 
+#[cfg(feature = "automation")]
+pub(crate) static AUTOMATION: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 pub(crate) struct Spec<'a> {
     pub(crate) title: &'a str,
     /// What to load. The window never leaves its origin.
@@ -54,6 +58,8 @@ impl WebWindow {
             .map_err(|e| format!("could not create the window: {e}"))?;
 
         let mut context = WebContext::new(Some(spec.profile_dir));
+        #[cfg(feature = "automation")]
+        context.set_allows_automation(AUTOMATION.load(std::sync::atomic::Ordering::Relaxed));
         let app = spec.url.clone();
         let popup_app = app.clone();
         let builder = WebViewBuilder::new_with_web_context(&mut context)

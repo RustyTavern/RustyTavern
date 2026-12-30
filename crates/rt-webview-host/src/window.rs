@@ -37,6 +37,10 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--title" => title = value("--title")?,
             "--profile-dir" => profile_dir = Some(value("--profile-dir")?.into()),
             "--hidden" => hidden = true,
+            #[cfg(feature = "automation")]
+            "--automation" => {
+                crate::webview::AUTOMATION.store(true, std::sync::atomic::Ordering::Relaxed)
+            }
             "--no-focus" => no_focus = true,
             "--hide-on-close" => hide_on_close = true,
             other => return Err(format!("unknown argument {other}")),

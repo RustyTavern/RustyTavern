@@ -20,6 +20,8 @@
 //! server. It is a separate program because Servo links its own SQLite,
 //! which cannot share a binary with the server's (see `Cargo.toml`).
 
+#[cfg(feature = "automation")]
+mod automation;
 mod drop;
 #[path = "../../rt-desktop/src/icon.rs"]
 mod icon;
@@ -65,6 +67,8 @@ struct Args {
     hide_on_close: bool,
     /// Saves a PNG of the page once it has loaded. For smoke tests.
     screenshot: Option<PathBuf>,
+    #[cfg(feature = "automation")]
+    automation: Option<u16>,
 }
 
 fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -77,6 +81,8 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         no_focus: false,
         hide_on_close: false,
         screenshot: None,
+        #[cfg(feature = "automation")]
+        automation: None,
     };
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -88,6 +94,14 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--title" => args.title = value("--title")?,
             "--profile-dir" => args.profile_dir = Some(value("--profile-dir")?.into()),
             "--screenshot" => args.screenshot = Some(value("--screenshot")?.into()),
+            #[cfg(feature = "automation")]
+            "--automation" => {
+                args.automation = Some(
+                    value("--automation")?
+                        .parse()
+                        .map_err(|e| format!("--automation: {e}"))?,
+                )
+            }
             "--hidden" => args.hidden = true,
             "--no-focus" => args.no_focus = true,
             "--hide-on-close" => args.hide_on_close = true,
@@ -274,6 +288,10 @@ impl App {
             modifiers: Cell::new(ModifiersState::empty()),
             screenshot: RefCell::new(a.screenshot.clone()),
             dropped: RefCell::new(Vec::new()),
+            #[cfg(feature = "automation")]
+            automation: a.automation.map(|port| {
+                automation::Automation::start(port, Box::new(Waker(self.proxy.clone())))
+            }),
         });
         *shell.me.borrow_mut() = Rc::downgrade(&shell);
 
@@ -365,6 +383,8 @@ impl ApplicationHandler<Wake> for App {
             Wake::Quit => event_loop.exit(),
             Wake::Servo => {
                 if let Some(shell) = &self.shell {
+                    #[cfg(feature = "automation")]
+                    shell.automate();
                     shell.servo.spin_event_loop();
                 }
             }
@@ -452,6 +472,8 @@ struct Shell {
     screenshot: RefCell<Option<PathBuf>>,
     /// Files of the drop being received; winit sends them one by one.
     dropped: RefCell<Vec<PathBuf>>,
+    #[cfg(feature = "automation")]
+    automation: Option<automation::Automation>,
 }
 
 impl Shell {
@@ -726,6 +748,18 @@ fn confirm(
 }
 
 impl WebViewDelegate for Shell {
+    #[cfg(feature = "automation")]
+    fn notify_input_event_handled(
+        &self,
+        _: WebView,
+        id: servo::InputEventId,
+        _: servo::InputEventResult,
+    ) {
+        if let Some(a) = &self.automation {
+            a.pending.borrow_mut().remove(&id);
+        }
+    }
+
     fn notify_new_frame_ready(&self, _: WebView) {
         self.window.request_redraw();
     }
