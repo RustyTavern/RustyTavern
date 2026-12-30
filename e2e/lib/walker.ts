@@ -20,9 +20,13 @@ const PRESSABLE = [
   '[role="menuitemcheckbox"]',
   '[role="menuitemradio"]',
   '[role="option"]',
+  '[role="switch"]',
   '[role="tab"]',
   'a[href^="#"]',
 ].join(',');
+
+/** Longer than any press takes, its way there included. */
+const PRESS_MS = 45_000;
 
 export interface LeftOut {
   name: RegExp;
@@ -84,7 +88,7 @@ async function find(page: Page, mark: boolean): Promise<Found[]> {
         if (top && !top.contains(el)) continue;
         const box = el.getBoundingClientRect();
         if (box.width < 2 || box.height < 2) continue;
-        const name = tidy(el.getAttribute('aria-label') || el.textContent || el.getAttribute('title') || (el as HTMLInputElement).value || '');
+        const name = tidy(el.getAttribute('aria-label') || el.textContent || (el as HTMLInputElement).labels?.[0]?.textContent || el.getAttribute('title') || (el as HTMLInputElement).value || '');
         // Which component it is in: tags and Svelte's per-component classes,
         // without positions, so every row of a list looks the same.
         const where: string[] = [];
@@ -151,7 +155,12 @@ async function watch(browser: Browser, options: BrowserContextOptions): Promise<
     last = Date.now();
   };
   context.on('requestfinished', (r) => done(r.url()));
-  context.on('requestfailed', (r) => done(r.url()));
+  context.on('requestfailed', (r) => {
+    done(r.url());
+    // A server that drops a request answers nothing: no status says so.
+    const why = r.failure()?.errorText ?? '';
+    if (counts(r.url()) && !why.includes('ERR_ABORTED')) w.problems.push(`${r.method()} ${new URL(r.url()).pathname} got no answer: ${why}`);
+  });
   context.on('response', (r) => {
     if (r.status() < 500) return;
     const what = `${r.request().method()} ${new URL(r.url()).pathname} answered ${r.status()}`;
@@ -162,9 +171,9 @@ async function watch(browser: Browser, options: BrowserContextOptions): Promise<
   context.on('weberror', (e) => w.problems.push(`page error: ${e.error().message}`));
   context.on('console', (m) => {
     if (m.type() !== 'error') return;
-    // Chromium logs every refused request here. Below 500 that is the server
-    // saying no, which a button may be meant to show; 500 and up is caught above.
-    if (/^Failed to load resource/.test(m.text())) return;
+    // Chromium logs every refused request here. A 4xx is the server saying no,
+    // which a button may be meant to show.
+    if (/^Failed to load resource: the server responded with a status of 4\d\d/.test(m.text())) return;
     w.problems.push(`console error: ${m.text()}`);
   });
   // A button that opens a window or a file picker is done once it has.
@@ -213,10 +222,16 @@ export async function walk(options: WalkOptions): Promise<Walk> {
   const seen = new Set<string>();
   const queue: { path: Found[] }[] = [];
   const limit = options.limit ?? 3000;
+  let full = false;
 
   function add(path: Found[], found: Found[]) {
     for (const f of found) {
-      if (seen.has(f.key) || seen.size >= limit) continue;
+      if (seen.has(f.key)) continue;
+      if (seen.size >= limit) {
+        if (!full) out.failures.push({ button: f.name, path: path.map((p) => p.name), problem: `more than ${limit} buttons: the walk stopped adding them` });
+        full = true;
+        continue;
+      }
       seen.add(f.key);
       const skip = options.leftOut.find((s) => s.name.test(f.name));
       if (skip) out.left.push(`${f.name}: ${skip.reason}`);
@@ -226,47 +241,66 @@ export async function walk(options: WalkOptions): Promise<Walk> {
 
   const blank = (page: Page) => page.evaluate(() => !document.body.innerText.trim() && !document.querySelector('button, input, textarea, img, svg'));
 
+  /**
+   * Makes the presses of `path`. Says whether the server's data may have
+   * changed. A button that freezes the page or takes the server down is named
+   * like any other fault, and the walk goes on.
+   */
   async function press(server: Server, path: Found[]): Promise<boolean> {
     const w = await watch(options.browser, options.context);
     const names = path.map((p) => p.name);
     const fail = (problem: string) => out.failures.push({ button: names.at(-1) ?? 'the front page', path: names, problem });
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, no) => {
+      timer = setTimeout(() => no(new Error(`no end after ${PRESS_MS} ms: the page may have frozen`)), PRESS_MS);
+    });
     try {
-      await w.page.goto(server.url);
-      await w.page.locator(PRESSABLE).first().waitFor();
-      await w.quiet();
-      for (const [i, step] of path.entries()) {
-        const target = i === path.length - 1;
-        let index = (await find(w.page, true)).findIndex((f) => f.key === step.key);
-        // Some buttons only come once something has loaded.
-        for (let tries = 0; index < 0 && tries < 20; tries++) {
-          await w.page.waitForTimeout(100);
-          index = (await find(w.page, true)).findIndex((f) => f.key === step.key);
-        }
-        if (index < 0) {
-          out.lost.push(names.slice(0, i + 1).join(' > '));
-          return w.wrote;
-        }
-        w.problems.length = 0;
-        try {
-          await click(w.page, index);
-        } catch (e) {
-          const why = String(e).split('\n').filter((l) => l.trim());
-          // A button can go while it is being aimed at, such as one that counts
-          // the replies still waiting. One that is gone is not a dead button.
-          if ((await w.page.locator(`[data-walk="${index}"]`).count()) === 0) out.lost.push(names.slice(0, i + 1).join(' > '));
-          else if (target) fail(`could not be pressed: ${[why[0], ...why.slice(-6)].join(' ')}`);
-          return w.wrote;
-        }
-        await w.quiet();
-      }
-      if (path.length) out.pressed.push(names.join(' > '));
-      if (await blank(w.page)) fail('the page went blank');
+      return await Promise.race([follow(w, server, path, names, fail), late]);
+    } catch (e) {
+      fail(`could not go on: ${String(e).split('\n')[0]}`);
       for (const p of new Set(w.problems)) fail(p);
-      add(path, await find(w.page, false));
-      return w.wrote;
+      // Whatever state the server is in, the next press gets a new one.
+      return true;
     } finally {
+      clearTimeout(timer);
       await w.close();
     }
+  }
+
+  async function follow(w: Watched, server: Server, path: Found[], names: string[], fail: (problem: string) => void): Promise<boolean> {
+    await w.page.goto(server.url);
+    await w.page.locator(PRESSABLE).first().waitFor();
+    await w.quiet();
+    for (const [i, step] of path.entries()) {
+      const target = i === path.length - 1;
+      let index = (await find(w.page, true)).findIndex((f) => f.key === step.key);
+      // Some buttons only come once something has loaded.
+      for (let tries = 0; index < 0 && tries < 20; tries++) {
+        await w.page.waitForTimeout(100);
+        index = (await find(w.page, true)).findIndex((f) => f.key === step.key);
+      }
+      if (index < 0) {
+        out.lost.push(names.slice(0, i + 1).join(' > '));
+        return w.wrote;
+      }
+      w.problems.length = 0;
+      try {
+        await click(w.page, index);
+      } catch (e) {
+        const why = String(e).split('\n').filter((l) => l.trim());
+        // A button can go while it is being aimed at, such as one that counts
+        // the replies still waiting. One that is gone is not a dead button.
+        if (target && (await w.page.locator(`[data-walk="${index}"]`).count()) > 0) fail(`could not be pressed: ${[why[0], ...why.slice(-6)].join(' ')}`);
+        else out.lost.push(names.slice(0, i + 1).join(' > '));
+        return w.wrote;
+      }
+      await w.quiet();
+    }
+    if (path.length) out.pressed.push(names.join(' > '));
+    if (await blank(w.page)) fail('the page went blank');
+    for (const p of new Set(w.problems)) fail(p);
+    add(path, await find(w.page, false));
+    return w.wrote;
   }
 
   let busy = 0;

@@ -19,9 +19,6 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   projects: [
-    // Presses every button, on several servers at once. `npm test` runs it
-    // after the others, so that it does not slow them past their timeouts.
-    { name: 'walk', testMatch: 'every-button.spec.ts', use: { ...devices['Desktop Chrome'] } },
     { name: 'desktop', testIgnore: 'every-button.spec.ts', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } } },
     // Tests tagged `@phone` also run at a phone's width (390 px):
     // test('name', { tag: '@phone' }, ...). Tests in one file share a server
