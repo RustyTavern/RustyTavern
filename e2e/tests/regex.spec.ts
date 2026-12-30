@@ -122,6 +122,38 @@ test("a card's scripts are listed and join the character's only once allowed", a
   expect(own.entries['regex_script.mira-1'].value.origin).toBe('card');
 });
 
+test("a card's scripts answered late are not offered on another character (#1056)", async ({ page }) => {
+  const make = async (name: string, fields: object = {}) => (await env.api.post<{ id: number }>('/api/characters', { fields: { name, first_mes: 'Hello.', ...fields } })).id;
+  const anna = await make('Slow Anna', { extensions: { regex_scripts: [{ id: 'anna-1', scriptName: 'Anna only', findRegex: '/a/g', replaceString: 'b', placement: [1] }] } });
+  await make('Slow Berta');
+  const pick = async (name: string) => {
+    await page.getByRole('searchbox', { name: 'Search characters' }).fill(name);
+    await page.getByRole('option', { name }).click();
+  };
+  await openPage(page);
+  await page.getByRole('tab', { name: 'A character' }).click();
+
+  // Anna's answer is held until Berta is shown.
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  // Only Anna's answer is held, so Berta's comes first.
+  let asked = false;
+  await page.route(`**/api/regex/card/${anna}`, async (route) => {
+    asked = true;
+    await held;
+    await route.continue();
+  });
+  await pick('Slow Anna');
+  await expect.poll(() => asked).toBe(true);
+  await page.getByRole('button', { name: 'Other character' }).click();
+  await pick('Slow Berta');
+  await expect(page.getByText('No scripts here yet.')).toBeVisible();
+  release();
+  await page.waitForTimeout(500);
+  await expect(page.getByText(/This card comes with/)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Allow card scripts' })).toHaveCount(0);
+});
+
 test("a save answered late does not show one character's script on another (#959)", async ({ page }) => {
   const make = async (name: string) => (await env.api.post<{ id: number }>('/api/characters', { fields: { name, first_mes: 'Hello.' } })).id;
   const first = await make('Late Anna');
