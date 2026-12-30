@@ -1211,3 +1211,40 @@ async fn a_job_in_a_chat_in_the_trash_still_ends_and_marks() {
         .await;
     }
 }
+
+/// A copy made while the reply is written has no job that ends.
+#[tokio::test]
+async fn a_chat_copied_while_a_covered_reply_is_written_is_marked_in_the_copy() {
+    for kind in [GenKind::Swipe, GenKind::Continue] {
+        // The status, and the text so far.
+        for (status, text) in [("running", " More"), ("waiting", " More"), ("running", "")] {
+            with(move |mut w| {
+                let reply = cover(&mut w);
+                let job = w.job(kind, reply);
+                run(&w, job, text);
+                let sql = "UPDATE generations SET status = ?2 WHERE id = ?1";
+                w.c.execute(sql, (job, status))?;
+                let all = conv::duplicate(w.c, w.user, w.chat, None)?.chat_id;
+                let path = conv::duplicate(w.c, w.user, w.chat, Some(reply))?.chat_id;
+                let before = conv::duplicate(w.c, w.user, w.chat, Some(w.ids[3]))?.chat_id;
+                let stale = |chat: i64| -> (i64, i64) {
+                    let sql = "SELECT coalesce(sum(stale), 0), count(*) FROM memory_entries
+                               WHERE coalesce(chat_id, (SELECT scope_id FROM memory_books b
+                                                        WHERE b.id = book_id)) = ?1";
+                    w.c.query_row(sql, [chat], |r| Ok((r.get(0)?, r.get(1)?)))
+                        .unwrap()
+                };
+                for chat in [all, path] {
+                    let (marked, texts) = stale(chat);
+                    assert_eq!(texts, 3);
+                    let expected = if text.is_empty() { 0 } else { texts };
+                    assert_eq!(marked, expected, "{kind:?} {status} {text:?}");
+                }
+                assert_eq!(stale(before).0, 0, "{kind:?}: without the reply");
+                assert_eq!(stale(w.chat).0, 0, "{kind:?}: it still runs here");
+                Ok(())
+            })
+            .await;
+        }
+    }
+}

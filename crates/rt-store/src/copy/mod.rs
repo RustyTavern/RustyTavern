@@ -328,6 +328,10 @@ pub struct Message {
     pub author_name: String,
     pub hidden: bool,
     pub status: String,
+    /// A regenerate or Continue has given it text and still runs, so what
+    /// covers it is not marked out of date yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rewritten: bool,
     pub active_swipe: i64,
     pub extra: Option<String>,
     pub import_raw: Option<String>,
