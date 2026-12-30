@@ -45,3 +45,15 @@ fn starts_without_any_window_library() {
         "rustytavern does not start on a Linux system without {extra:?}"
     );
 }
+
+/// Rust links with lld on x86-64 and with GNU ld on ARM. Only lld leaves out a
+/// library whose code nothing calls, so the test above passed on x86-64 and
+/// failed in the ARM release build. This one fails on both.
+#[test]
+fn no_dependency_links_wayland() {
+    let lock = include_str!("../../../Cargo.lock");
+    assert!(
+        !lock.lines().any(|l| l == "name = \"wayland-sys\""),
+        "wayland-sys links libwayland-client. See who wants it: cargo tree --workspace -i wayland-sys"
+    );
+}
