@@ -13,7 +13,7 @@ use super::*;
 use crate::character_shelves::MAX_NOTE;
 use crate::chat_shelves::{self, ShelfKind};
 use crate::error::StoreError;
-use crate::generations::ACTIVE;
+use crate::generations::{ACTIVE, mark_rewritten};
 use crate::lore_uses::LoreUse;
 use crate::migrate::now_secs;
 use crate::tag_rules::{Index, Resolved};
@@ -91,6 +91,7 @@ pub fn apply(
         missing: HashSet::new(),
         ids: HashMap::new(),
         added: HashSet::new(),
+        rewritten: Vec::new(),
         report: Report::default(),
     };
     match a.run(records) {
@@ -129,6 +130,8 @@ pub(super) struct Apply<'a> {
     pub(super) ids: HashMap<Key, i64>,
     /// Records this copy created, by the sender's id.
     added: HashSet<Key>,
+    /// New messages that were being written again, with their chat.
+    rewritten: Vec<(i64, i64)>,
     report: Report,
 }
 
@@ -220,6 +223,9 @@ impl Apply<'_> {
             }
         }
         self.memory_books(r)?;
+        for (chat, m) in std::mem::take(&mut self.rewritten) {
+            mark_rewritten(self.conn, self.user_id, chat, m)?;
+        }
         for s in &r.settings {
             self.setting(s)?;
         }
@@ -930,6 +936,9 @@ impl Apply<'_> {
             let id = self.note(MESSAGE, m.id, &m.uid, m.rev)?;
             self.message_rows(id, m)?;
             added.insert(id);
+            if m.rewritten {
+                self.rewritten.push((chat, id));
+            }
         }
         self.report.messages += added.len();
         Ok(added)
@@ -1073,8 +1082,9 @@ impl Apply<'_> {
                 self.conn.execute(
                     "INSERT INTO memory_entry_versions (entry_id, rev, content, first_message_id,
                         last_message_id, content_hash, source, prompt, cleared, created_at,
-                        chat_id)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                        chat_id, stale, text_rev)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+                        (SELECT rev FROM chats WHERE id = ?11))",
                     params![
                         id,
                         v.rev,
@@ -1086,7 +1096,8 @@ impl Apply<'_> {
                         v.text.prompt,
                         v.cleared,
                         v.created_at,
-                        chat
+                        chat,
+                        v.stale
                     ],
                 )?;
             }

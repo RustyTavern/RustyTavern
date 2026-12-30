@@ -31,6 +31,9 @@ export const common = {
     gb: '{n} GB',
   },
   error: {
-    network: 'Could not reach the RustyTavern server. Check the connection; your change is kept and will be sent again.',
+    network: 'Could not reach the RustyTavern server. Check the connection and try again.',
+    notSent: 'Could not reach the RustyTavern server, so this did not go through. Check the connection and try again.',
+    notSaved: 'Could not reach the RustyTavern server, so your change was not saved. Check the connection and make the change again.',
+    notConfirmed: 'The server had a problem, so your change may not be saved. Make the change again.',
   },
 } as const;

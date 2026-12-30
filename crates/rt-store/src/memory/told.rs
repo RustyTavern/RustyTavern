@@ -30,11 +30,17 @@ pub struct SummaryRead {
 }
 
 impl SummaryRead {
-    /// Whether the chat's summary went out of date after the job read it.
-    /// It can tell of messages that were hidden since it was written, which
+    /// Whether the job built on a summary that is out of date. When it was
+    /// already, the job did not read what changed, since it reads only the
+    /// messages after that summary (#966). When it went out of date later,
+    /// that can be for a message hidden since the summary was written, which
     /// this note leaves out.
-    pub fn summary_went_stale(&self, now: Option<&Summary>) -> bool {
-        self.summary_stale == Some(false) && now.is_some_and(|s| s.stale)
+    pub fn summary_outdated(&self, now: Option<&Summary>) -> bool {
+        match self.summary_stale {
+            None => false,
+            Some(true) => true,
+            Some(false) => now.is_some_and(|s| s.stale),
+        }
     }
 
     fn was_hidden(&self, id: i64) -> bool {

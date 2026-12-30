@@ -82,6 +82,11 @@ impl Draft {
 /// whose draft waits for review.
 pub fn summary_job(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Option<GenView>> {
     conv::chat_row(conn, user_id, chat_id)?;
+    newest_job(conn, chat_id)
+}
+
+/// [`summary_job`] of a chat that may be in the trash.
+fn newest_job(conn: &Connection, chat_id: i64) -> Result<Option<GenView>> {
     Ok(conn
         .query_row(
             &format!(
@@ -98,8 +103,11 @@ pub fn summary_job(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Opti
 
 /// The chat's newest summary job when it ended in an error and left no
 /// draft, so the summary panel can say why the summary did not update.
+/// Not a later catch-up chunk once the finished one it handed back to was
+/// accepted or discarded: its error was shown with that draft, and says
+/// that the draft still waits (#1004).
 pub fn failed_summary_job(conn: &Connection, chat_id: i64) -> Result<Option<GenView>> {
-    Ok(conn
+    let failed = conn
         .query_row(
             &format!(
                 "SELECT {COLUMNS} FROM generations
@@ -110,7 +118,17 @@ pub fn failed_summary_job(conn: &Connection, chat_id: i64) -> Result<Option<GenV
             row,
         )
         .optional()?
-        .filter(|g| g.status == "error" && g.draft.is_none()))
+        .filter(|g| g.status == "error" && g.draft.is_none());
+    let Some(from) = failed.as_ref().and_then(catch_up_from) else {
+        return Ok(failed);
+    };
+    let reviewed: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM generations
+                        WHERE id = ?1 AND draft IN ('accepted', 'discarded'))",
+        [from],
+        |r| r.get(0),
+    )?;
+    Ok(failed.filter(|_| !reviewed))
 }
 
 /// Queues the chunk after `g` in its catch-up, in the write that ends
@@ -153,13 +171,14 @@ pub(super) fn next_chunk(conn: &Connection, g: GenView) -> Result<GenView> {
 }
 
 /// The active chunk a finished catch-up chunk `id` handed over to, if
-/// any, following the chain.
+/// any, following the chain. Trashing a chat does not end its jobs, so they
+/// can still be stopped there.
 pub fn catch_up_successor(conn: &Connection, user_id: i64, id: i64) -> Result<Option<i64>> {
     let g = get(conn, user_id, id)?;
     if g.catch_up.is_none() || g.is_active() || g.draft.is_some() {
         return Ok(None);
     }
-    let Some(n) = summary_job(conn, user_id, g.chat()?)?.filter(GenView::is_active) else {
+    let Some(n) = newest_job(conn, g.chat()?)?.filter(GenView::is_active) else {
         return Ok(None);
     };
     // Only a chunk of the same run: walk its hand-overs back to `id`.
@@ -346,9 +365,9 @@ pub fn edit_draft(
 /// stale one is a conflict and the draft stays open. `content` replaces
 /// the draft's text when given.
 ///
-/// When a message the job read has changed since, the summary is saved as
-/// out of date. When the last one was deleted, it covers up to the message
-/// before it.
+/// When a message the job read has changed since, or the summary it built on
+/// was out of date, the new one is saved as out of date. When the last one
+/// was deleted, it covers up to the message before it.
 pub fn accept_draft(
     conn: &Connection,
     user_id: i64,
@@ -375,7 +394,7 @@ pub fn accept_draft(
         || match summary_read(&g) {
             Some(read) => {
                 let current = crate::memory::summary(conn, user_id, chat_id)?;
-                read.summary_went_stale(current.as_ref())
+                read.summary_outdated(current.as_ref())
                     || branch_now(conn, chat_id, to)?.differs(&read, to)
             }
             None => false,

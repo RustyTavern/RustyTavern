@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! A summary draft saved after its messages changed is out of date (#961).
+//! A summary draft saved after its messages changed is out of date (#961),
+//! and so is one that builds on a summary that already was (#966). A save by
+//! hand works after the last covered message was deleted (#1030).
 
 use super::memory_drafts::{hide, ok, post, set, story};
 use super::*;
@@ -138,6 +140,128 @@ async fn a_draft_of_messages_that_are_all_deleted_cannot_be_saved() {
     assert!(j.to_string().contains("was deleted"), "{j}");
 }
 
+async fn hand(g: &Gen, op: &str, base: i64, text: &str, last: i64) -> (StatusCode, Value) {
+    let path = format!("/api/chats/{}/summary", g.chat);
+    let body = json!({"op_id": op, "base_rev": base, "content": text, "last_message_id": last});
+    post(g, &path, body).await
+}
+
+#[tokio::test]
+async fn a_save_by_hand_covers_up_to_the_message_before_a_deleted_last_one() {
+    let g = setup(&["Recap."], 1).await;
+    let ids = story(&g).await;
+    let (s, j) = hand(&g, "op-sc-hand1", 0, "Rin came.", ids[3]).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    // The two newest: it goes up to the nearest live one.
+    delete(&g, "op-sc-del01", ids[2]).await;
+    delete(&g, "op-sc-del02", ids[3]).await;
+    let path = format!("/api/chats/{}/summary", g.chat);
+    let (_, _, now) = send(&g.h.app, get(&path, None)).await;
+    assert_eq!(now["summary"]["stale"], true);
+
+    // A tab on an older revision is still a conflict.
+    let (s, j) = hand(&g, "op-sc-hand2", 0, "Rin left.", ids[3]).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{j}");
+    let (s, saved) = hand(&g, "op-sc-hand3", 1, "Rin left.", ids[3]).await;
+    assert_eq!(s, StatusCode::OK, "{saved}");
+    assert_eq!(
+        (&saved["content"], &saved["last_message_id"]),
+        (&json!("Rin left."), &json!(ids[1]))
+    );
+    assert_eq!((&saved["stale"], &saved["rev"]), (&json!(false), &json!(2)));
+    let again = hand(&g, "op-sc-hand3", 1, "Rin left.", ids[3]).await;
+    assert_eq!(again, (StatusCode::OK, saved), "the same request again");
+
+    // Only the summary's own last message is replaced; naming another
+    // deleted one is still an error.
+    let (s, j) = hand(&g, "op-sc-hand4", 2, "Rin hid.", ids[2]).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+}
+
+#[tokio::test]
+async fn a_cleared_summary_is_saved_again_after_its_last_message_was_deleted() {
+    let g = setup(&["Recap."], 1).await;
+    let ids = story(&g).await;
+    hand(&g, "op-sc-hand1", 0, "Rin came.", ids[3]).await;
+    let path = format!("/api/chats/{}/summary/clear", g.chat);
+    ok(&g, &path, json!({"op_id": "op-sc-clr01", "base_rev": 1})).await;
+    delete(&g, "op-sc-del01", ids[3]).await;
+    let (s, saved) = hand(&g, "op-sc-hand2", 2, "Rin came.", ids[3]).await;
+    assert_eq!(s, StatusCode::OK, "{saved}");
+    assert_eq!(
+        (
+            &saved["last_message_id"],
+            &saved["cleared"],
+            &saved["stale"]
+        ),
+        (&json!(ids[2]), &json!(false), &json!(false))
+    );
+}
+
+#[tokio::test]
+async fn a_save_by_hand_with_every_covered_message_deleted_says_what_to_do() {
+    let g = setup(&["Recap."], 1).await;
+    let (_, _, chat) = send(&g.h.app, get(&format!("/api/chats/{}", g.chat), None)).await;
+    let greeting = chat["messages"][0]["id"].as_i64().unwrap();
+    hand(&g, "op-sc-hand1", 0, "A greeting.", greeting).await;
+    let ids = story(&g).await;
+    delete(&g, "op-sc-del01", greeting).await;
+    let (s, j) = hand(&g, "op-sc-hand2", 1, "Nothing.", greeting).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+    let text = j.to_string();
+    assert!(text.contains("clear the summary, then Summarize"), "{j}");
+    assert!(!confirms(&g).await);
+
+    // Doing that works.
+    let path = format!("/api/chats/{}/summary/clear", g.chat);
+    ok(&g, &path, json!({"op_id": "op-sc-clr01", "base_rev": 1})).await;
+    // Cleared already, so it does not say that again.
+    let (s, j) = hand(&g, "op-sc-hand3", 2, "Nothing.", greeting).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+    let text = j.to_string();
+    assert!(text.contains("deleted; Summarize"), "{j}");
+    let id = draft(&g, "op-sc-gen01", 2).await;
+    let saved = accept(&g, "op-sc-acc01", id, 2).await;
+    assert_eq!(
+        (&saved["last_message_id"], &saved["stale"]),
+        (&json!(ids[3]), &json!(false))
+    );
+}
+
+async fn confirms(g: &Gen) -> bool {
+    let path = format!("/api/chats/{}/summary", g.chat);
+    let (_, _, j) = send(&g.h.app, get(&path, None)).await;
+    j["save_confirms"].as_bool().unwrap()
+}
+
+#[tokio::test]
+async fn saving_as_it_is_is_offered_only_on_the_branch_the_summary_tells_of() {
+    let g = setup(&["Recap."], 1).await;
+    let ids = story(&g).await;
+    assert!(!confirms(&g).await, "no summary yet");
+    let path = format!("/api/chats/{}/messages", g.chat);
+    let a = g.say("op-sc-say01", "Branch A.").await["id"]
+        .as_i64()
+        .unwrap();
+    hand(&g, "op-sc-hand1", 0, "Tells of A.", a).await;
+    assert!(confirms(&g).await);
+
+    // Deleted at the end of its branch, and with a newer message after it.
+    delete(&g, "op-sc-del01", a).await;
+    assert!(confirms(&g).await);
+    let undo = format!("/api/chats/{}/messages/restore", g.chat);
+    ok(&g, &undo, json!({"op_id": "op-sc-undo1", "ids": [a]})).await;
+    let after = json!({"op_id": "op-sc-say02", "text": "After A.", "parent_id": a});
+    ok(&g, &path, after).await;
+    delete(&g, "op-sc-del02", a).await;
+    assert!(confirms(&g).await);
+
+    // Another branch from the message before it.
+    let b = json!({"op_id": "op-sc-say03", "text": "Branch B.", "parent_id": ids[3]});
+    ok(&g, &path, b).await;
+    assert!(!confirms(&g).await);
+}
+
 #[tokio::test]
 async fn another_alternate_reply_marks_it() {
     let g = setup(&["Same."], 1).await;
@@ -218,4 +342,91 @@ async fn a_hidden_message_the_older_summary_tells_of_marks_the_update() {
         let saved = accept(&g, "op-sc-acc02", id, base).await;
         assert_eq!(saved["stale"], stale, "cleared: {cleared}");
     }
+}
+
+/// An update reads the old text and the messages after it, not the covered
+/// one that changed.
+#[tokio::test]
+async fn an_update_of_an_outdated_summary_keeps_the_mark() {
+    for change in ["shown", "edited", "deleted"] {
+        let g = setup(&["Recap."], 1).await;
+        let ids = story(&g).await;
+        if change == "shown" {
+            hide(&g, "op-sc-hide1", ids[1], true).await;
+        }
+        let path = format!("/api/chats/{}/summary", g.chat);
+        let body = json!({"op_id": "op-sc-hand1", "base_rev": 0, "content": "Rin came.",
+            "last_message_id": ids[2]});
+        assert_eq!(ok(&g, &path, body).await["stale"], false);
+        match change {
+            "shown" => hide(&g, "op-sc-show1", ids[1], false).await,
+            "edited" => edit(&g, "op-sc-edit1", ids[1], "The gate is open.").await,
+            _ => delete(&g, "op-sc-del01", ids[1]).await,
+        }
+
+        // Also the update after that one, which reads a text the first wrote.
+        for base in [1, 2] {
+            let id = draft(&g, &format!("op-sc-gen0{base}"), base).await;
+            let sent = g.fake.requests().last().unwrap()["prompt"].to_string();
+            assert!(!sent.contains("The gate is"), "{change}: {sent}");
+            let saved = accept(&g, &format!("op-sc-acc0{base}"), id, base).await;
+            assert_eq!(saved["stale"], true, "{change}, update {base}");
+            g.say(&format!("op-sc-say0{base}"), "Night falls.").await;
+        }
+
+        // The same text saved by hand: somebody stands by it.
+        let body = json!({"op_id": "op-sc-hand2", "base_rev": 3, "content": "Recap.",
+            "last_message_id": ids[3]});
+        assert_eq!(ok(&g, &path, body).await["stale"], false, "{change}");
+        let id = draft(&g, "op-sc-gen04", 4).await;
+        let saved = accept(&g, "op-sc-acc04", id, 4).await;
+        assert_eq!(saved["stale"], false, "{change}, after a save by hand");
+    }
+}
+
+/// A cleared summary is not built on: the job reads every message again.
+#[tokio::test]
+async fn a_summary_started_over_drops_the_mark() {
+    let g = setup(&["Recap."], 1).await;
+    let ids = story(&g).await;
+    let id = draft(&g, "op-sc-gen01", 0).await;
+    accept(&g, "op-sc-acc01", id, 0).await;
+    edit(&g, "op-sc-edit1", ids[1], "The gate is open.").await;
+    let path = format!("/api/chats/{}/summary/clear", g.chat);
+    let cleared = ok(&g, &path, json!({"op_id": "op-sc-clr01", "base_rev": 1})).await;
+    assert_eq!(cleared["stale"], true);
+    let id = draft(&g, "op-sc-gen02", 2).await;
+    let sent = g.fake.requests().last().unwrap()["prompt"].to_string();
+    assert!(sent.contains("The gate is open."), "{sent}");
+    assert_eq!(accept(&g, "op-sc-acc02", id, 2).await["stale"], false);
+}
+
+#[tokio::test]
+async fn an_automatic_update_of_an_outdated_summary_keeps_the_mark() {
+    let g = setup(&["Recap."], 1).await;
+    set(&g, "op-sc-set01", "summary_auto_every", json!(2)).await;
+    set(&g, "op-sc-set02", "summary_auto_save", json!(true)).await;
+    let ids = story(&g).await;
+    let path = format!("/api/chats/{}/summary", g.chat);
+    let body = json!({"op_id": "op-sc-hand1", "base_rev": 0, "content": "Rin came.",
+        "last_message_id": ids[1]});
+    ok(&g, &path, body).await;
+    edit(&g, "op-sc-edit1", ids[0], "I am Mira.").await;
+    let engine = crate::engine::of(&g.h.state);
+    assert_eq!(rt_engine::summary::auto_once(&engine).await, 1);
+    let (me, chat) = (g.me, g.chat);
+    let job =
+        g.h.store
+            .read(move |c| rt_store::generations::summary_job(c, me, chat))
+            .await
+            .unwrap();
+    if let Some(job) = job {
+        g.finished(job.id).await;
+    }
+    let (_, _, now) = send(&g.h.app, get(&path, None)).await;
+    let s = &now["summary"];
+    assert_eq!(
+        (&s["content"], &s["last_message_id"], &s["stale"]),
+        (&json!("Recap."), &json!(ids[3]), &json!(true))
+    );
 }

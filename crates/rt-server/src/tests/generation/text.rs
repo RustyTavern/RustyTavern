@@ -537,6 +537,31 @@ async fn a_job_back_in_the_queue_can_still_be_cancelled() {
         .unwrap();
 }
 
+/// Its end could not be saved, so the store has it running and no task will
+/// ever end it (#1028).
+#[tokio::test]
+async fn a_running_job_without_a_task_can_be_stopped() {
+    let g = setup(&["ok"], 1).await;
+    let me = g.me;
+    let start = move |tx: &rt_store::rusqlite::Transaction<'_>| {
+        let id = rt_engine::text::queue(tx, me, OWNER, &job(json!({})))?.id;
+        assert!(gens::start(tx, id, None, None)?);
+        gens::flush(tx, id, "half")?;
+        Ok(id)
+    };
+    let id = g.h.store.write(Durability::Full, start).await.unwrap();
+    let path = format!("/api/generations/{id}/cancel");
+    // A retry of the same request gets the same answer.
+    for _ in 0..2 {
+        let (s, j) = post(&g, &path, "op-cancel-t03").await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        assert_eq!(
+            (&j["status"], &j["output"]),
+            (&json!("cancelled"), &json!("half"))
+        );
+    }
+}
+
 #[test]
 fn only_replies_count_as_replies() {
     for (kind, reply) in [

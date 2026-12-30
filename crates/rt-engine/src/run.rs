@@ -9,6 +9,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use rt_core::settings::Scope;
 use rt_store::generations::{self as gens, End, GenKind, GenView};
+use rt_store::rusqlite::{ErrorCode, Transaction};
 use rt_store::{Durability, StoreError, settings};
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -38,9 +39,10 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
         .await;
     let (g, mut steps) = match stored {
         Ok(s) => s,
+        Err(e) if may_wait(&g, &e) => return wait_to_start(engine, &g, &e).await,
         Err(e) => {
             let e = JobError::from(e);
-            end(engine, id, End::Error, &g.output, "", Some(&e.message())).await;
+            end(engine, &g, End::Error, &g.output, "", Some(&e.message())).await;
             return;
         }
     };
@@ -66,6 +68,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
     };
     let mut job = match prepared {
         Ok(j) => j,
+        Err(JobError::Store(e)) if may_wait(&g, &e) => return wait_to_start(engine, &g, &e).await,
         Err(e) => {
             tracing::warn!(error = %e, id, "could not prepare generation");
             let msg = match (&choice, &e) {
@@ -76,15 +79,47 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
                 }
                 _ => e.message(),
             };
-            end(engine, id, End::Error, &g.output, "", Some(&msg)).await;
+            end(engine, &g, End::Error, &g.output, "", Some(&msg)).await;
             return;
         }
     };
     let tokens = job.prompt_tokens as i64;
     let lore = job.lore.clone();
+    // The request is stored in the write that marks the job running, so
+    // the inspector can show what was sent even after a crash mid-reply.
+    let mut sent_view = job.sent(g.connection_id);
+    let sent = serde_json::to_vec(&sent_view).unwrap_or_default();
+    let range = job.summary.take();
+    match engine
+        .store
+        .write(Durability::Full, move |tx| {
+            let started = gens::start(tx, id, Some(tokens), lore.as_deref())?;
+            if started && !sent.is_empty() {
+                gens::save_request(tx, id, &sent)?;
+            }
+            if let (true, Some(r)) = (started, range) {
+                gens::set_summary_range(tx, id, r.to, r.left, r.rev, &r.read)?;
+            }
+            Ok(started)
+        })
+        .await
+    {
+        Ok(true) => {
+            engine.queue.forget_unstarted(id);
+            engine.host.notify(g.user_id);
+        }
+        Ok(false) => return,
+        Err(e) if may_wait(&g, &e) => return wait_to_start(engine, &g, &e).await,
+        Err(e) => {
+            tracing::error!(error = %e, id, "could not start generation");
+            give_up(engine, user_id, id).await;
+            return;
+        }
+    }
     // Variables that macros changed are kept for the next prompt. The
     // inspector builds prompts too but never saves these, and neither does
-    // a text job, which never changes a chat.
+    // a text job, which never changes a chat. Not before the job runs: one
+    // that cannot start is prepared again and would change them twice.
     if let Some(chat) = g.chat_id
         && g.kind.is_reply()
         && !resumed
@@ -107,32 +142,6 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
             tracing::warn!(error = %e, id, "could not save macro variables");
         }
     }
-    // The request is stored in the write that marks the job running, so
-    // the inspector can show what was sent even after a crash mid-reply.
-    let mut sent_view = job.sent(g.connection_id);
-    let sent = serde_json::to_vec(&sent_view).unwrap_or_default();
-    let range = job.summary.take();
-    match engine
-        .store
-        .write(Durability::Full, move |tx| {
-            let started = gens::start(tx, id, Some(tokens), lore.as_deref())?;
-            if started && !sent.is_empty() {
-                gens::save_request(tx, id, &sent)?;
-            }
-            if let (true, Some(r)) = (started, range) {
-                gens::set_summary_range(tx, id, r.to, r.left, r.rev, &r.read)?;
-            }
-            Ok(started)
-        })
-        .await
-    {
-        Ok(true) => engine.host.notify(g.user_id),
-        Ok(false) => return,
-        Err(e) => {
-            tracing::error!(error = %e, id, "could not start generation");
-            return;
-        }
-    }
     let mut written = Written::new(engine, &g, resumed).await;
     // The preset can start the reply with calls (PRM-16). They are recorded
     // like the model's own, so a restart never makes them twice.
@@ -149,7 +158,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
             steps = match made {
                 Ok(s) => s,
                 Err(e) => {
-                    end(engine, id, End::Error, "", "", Some(&e.message())).await;
+                    end(engine, &g, End::Error, "", "", Some(&e.message())).await;
                     return;
                 }
             };
@@ -307,7 +316,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
                 gens::OWNER_MEMORY | gens::OWNER_TRACKER | gens::OWNER_GRAMMAR
             ));
     let thinking = written.thinking.trim_end();
-    end_with(engine, id, outcome.0, &text, thinking, outcome.1, cut).await;
+    end_with(engine, &g, outcome.0, &text, thinking, outcome.1, cut).await;
 }
 
 const ONLY_THOUGHT: &str = "The model wrote its thinking but no reply. Regenerate to try again, or raise the reply length if this keeps happening.";
@@ -712,52 +721,225 @@ async fn report(engine: &Engine, g: &GenView, p: rt_gen::Progress) {
     }
 }
 
-/// Ends a job as cancelled if it is waiting in the queue.
-pub(crate) async fn cancel_queued(engine: &Engine, id: i64) {
-    if let Err(e) = engine
-        .store
-        .write(Durability::Full, move |tx| gens::cancel_queued(tx, id))
-        .await
-    {
-        tracing::error!(error = %e, id, "could not cancel the job");
+const BROKE: &str = "RustyTavern hit an internal error, so this stopped. Try again. If it keeps happening, the server log says why.";
+
+/// How a job is to end. Kept while the store refuses it, so that a later try
+/// loses neither the text nor the reason.
+#[derive(Debug, Clone)]
+pub(crate) struct Ending {
+    how: End,
+    /// Why it failed; [`BROKE`] when an error has no reason of its own.
+    error: Option<String>,
+    /// All it wrote. `None` for what the store has.
+    text: Option<Wrote>,
+    /// The answer is cut off.
+    cut: bool,
+}
+
+#[derive(Debug, Clone)]
+struct Wrote {
+    output: String,
+    thinking: String,
+}
+
+impl Ending {
+    pub(crate) fn new(
+        how: End,
+        output: &str,
+        thinking: &str,
+        error: Option<String>,
+        cut: bool,
+    ) -> Ending {
+        let text = Wrote {
+            output: output.to_string(),
+            thinking: thinking.to_string(),
+        };
+        Ending {
+            how,
+            error,
+            text: Some(text),
+            cut,
+        }
     }
+
+    /// For a job that broke, with the text that was saved.
+    pub(crate) fn broke() -> Ending {
+        Ending {
+            how: End::Error,
+            error: None,
+            text: None,
+            cut: false,
+        }
+    }
+
+    /// The same text, but because the user stopped the job.
+    pub(crate) fn stopped(&self) -> Ending {
+        Ending {
+            how: End::Cancelled,
+            error: None,
+            ..self.clone()
+        }
+    }
+
+    /// The same as an error, with its text or with what the store has.
+    fn failed(&self, with_text: bool) -> Ending {
+        Ending {
+            how: End::Error,
+            text: self.text.clone().filter(|_| with_text),
+            ..self.clone()
+        }
+    }
+
+    /// Ends the job in the store. Nothing happens to one that is over.
+    pub(crate) fn save(&self, tx: &Transaction<'_>, user_id: i64, id: i64) -> rt_store::Result<()> {
+        let g = match gens::get(tx, user_id, id) {
+            // Deleted for good, so there is nothing left to end.
+            Err(StoreError::NotFound(_)) => return Ok(()),
+            g => g?,
+        };
+        // One that waits for an answer is whole, so only a stop ends it.
+        let whole = g.status == "waiting" && self.how != End::Cancelled;
+        if whole || !g.is_active() {
+            return Ok(());
+        }
+        let error = match self.how {
+            End::Error => Some(self.error.as_deref().unwrap_or(BROKE)),
+            _ => self.error.as_deref(),
+        };
+        // Marked in the write that ends the job, because that write decides
+        // what the answer is used for.
+        if self.cut {
+            gens::cut_job(tx, id)?;
+        }
+        match &self.text {
+            Some(t) => {
+                gens::flush_thinking(tx, id, &t.thinking)?;
+                gens::finish(tx, id, self.how, &t.output, error)?;
+            }
+            None => {
+                gens::finish(tx, id, self.how, &tidy(&g, &g.output), error)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether a job that hit `e` before it was marked running can wait for the
+/// store to work again. Only one that never reached the model.
+fn may_wait(g: &GenView, e: &StoreError) -> bool {
+    let store_failed = matches!(
+        e,
+        StoreError::Sqlite(_)
+            | StoreError::Io { .. }
+            | StoreError::WriterGone
+            | StoreError::WritePanicked(_)
+    );
+    store_failed && g.started_at.is_none()
+}
+
+/// Whether the error says that the store itself does not work now. A nearly
+/// full disk can still have room for a small write, so trying one does not
+/// tell.
+fn store_is_down(e: &StoreError) -> bool {
+    match e {
+        StoreError::Sqlite(e) => matches!(
+            e.sqlite_error_code(),
+            Some(
+                ErrorCode::DiskFull
+                    | ErrorCode::SystemIoFailure
+                    | ErrorCode::DatabaseBusy
+                    | ErrorCode::DatabaseLocked
+                    | ErrorCode::ReadOnly
+                    | ErrorCode::CannotOpen
+                    | ErrorCode::OutOfMemory
+            )
+        ),
+        StoreError::Io { .. } | StoreError::WriterGone => true,
+        _ => false,
+    }
+}
+
+/// Leaves a job queued until the store works again. When the store takes
+/// other writes to the job and still refuses to start it a few times in a
+/// row, waiting does not help and the job ends as an error.
+pub(crate) async fn wait_to_start(engine: &Engine, g: &GenView, e: &StoreError) {
+    let id = g.id;
+    tracing::error!(error = %e, id, "could not start generation");
+    let job_at_fault = !store_is_down(e)
+        && engine
+            .store
+            .write(Durability::Full, move |tx| gens::try_write(tx, id))
+            .await
+            .is_ok();
+    if !engine.queue.could_not_start(id, job_at_fault) {
+        give_up(engine, g.user_id, id).await;
+    }
+}
+
+/// Ends a job whose [`run`] panicked or could not save its start, keeping the
+/// text that was saved. The job can still be queued; it is ended then too, or
+/// the queue would start it again and again. One that waits for the user's
+/// answer is whole and stays.
+pub(crate) async fn give_up(engine: &Engine, user_id: i64, id: i64) {
+    let job = engine.store.read(move |c| gens::get(c, user_id, id)).await;
+    if job.is_ok_and(|g| g.status == "waiting") {
+        return;
+    }
+    finish(engine, user_id, id, Ending::broke()).await;
+}
+
+/// Ends a job. If the store refuses twice, what the answer was used for may be
+/// the cause, so the job ends as an error instead: first with all of its text,
+/// then with what was saved before. If it refuses that too, the queue tries
+/// again later, and this is false.
+pub(crate) async fn finish(engine: &Engine, user_id: i64, id: i64, ending: Ending) -> bool {
+    let tries: [fn(&Ending) -> Ending; 4] = [
+        Ending::clone,
+        Ending::clone,
+        |e| e.failed(true),
+        |e| e.failed(false),
+    ];
+    for attempt in tries {
+        let e = attempt(&ending);
+        let ended = engine
+            .store
+            .write(Durability::Full, move |tx| e.save(tx, user_id, id))
+            .await;
+        match ended {
+            Ok(()) => {
+                engine.queue.forget_unstarted(id);
+                return true;
+            }
+            Err(e) => tracing::error!(error = %e, id, "could not finish generation"),
+        }
+    }
+    engine.queue.forget_unstarted(id);
+    engine.queue.could_not_end(id, user_id, ending);
+    false
 }
 
 async fn end(
     engine: &Engine,
-    id: i64,
+    g: &GenView,
     how: End,
     output: &str,
     thinking: &str,
     error: Option<&str>,
 ) {
     let error = error.map(str::to_string);
-    end_with(engine, id, how, output, thinking, error, false).await;
+    end_with(engine, g, how, output, thinking, error, false).await;
 }
 
-/// [`end`] for an answer that may be `cut` off. Marked in the write that
-/// ends the job, because that write decides what the answer is used for.
+/// [`end`] for an answer that may be `cut` off.
 async fn end_with(
     engine: &Engine,
-    id: i64,
+    g: &GenView,
     how: End,
     output: &str,
     thinking: &str,
     error: Option<String>,
     cut: bool,
 ) {
-    let (out, thinking) = (output.to_string(), thinking.to_string());
-    if let Err(e) = engine
-        .store
-        .write(Durability::Full, move |tx| {
-            gens::flush_thinking(tx, id, &thinking)?;
-            if cut {
-                gens::cut_job(tx, id)?;
-            }
-            gens::finish(tx, id, how, &out, error.as_deref())
-        })
-        .await
-    {
-        tracing::error!(error = %e, id, "could not finish generation");
-    }
+    let ending = Ending::new(how, output, thinking, error, cut);
+    finish(engine, g.user_id, g.id, ending).await;
 }

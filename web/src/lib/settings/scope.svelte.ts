@@ -5,16 +5,18 @@
 // conflict reloads the scope and says so.
 
 import { t } from '../i18n/index.svelte';
-import { ApiError, http, newOpId, qs } from '../api/http';
+import { ApiError, NetworkError, http, newOpId, qs } from '../api/http';
 import type { Entry, ScopeView, SetResult, SettingEvent } from '../api/types';
 import { app, errText } from '../app.svelte';
 import { SettingRequests } from './heard';
+import { Reworks } from './reworks';
 
 export class ScopeSettings {
   scope = $state('user');
   entries = $state<Record<string, Entry>>({});
   loaded = $state(false);
   private readonly requests = new SettingRequests();
+  private readonly reworks = new Reworks();
 
   constructor(scope = 'user') {
     this.scope = scope;
@@ -74,30 +76,51 @@ export class ScopeSettings {
    * null when nothing was saved. `base` holds the revisions the editor
    * started from, for keys that may have changed since.
    */
-  async save(values: Record<string, unknown>, base: Record<string, number> = {}): Promise<number[] | 'conflict' | null> {
-    const keys = Object.keys(values);
+  save(values: Record<string, unknown>, base: Record<string, number> = {}): Promise<number[] | 'conflict' | null> {
+    return this.send(this.scope, this.entries, values, base);
+  }
+
+  /**
+   * Like `save`, for values worked out from the stored ones. It waits for the
+   * earlier ones that change the same keys, and `change` gets what they left.
+   */
+  rework(change: (entries: Record<string, Entry>) => Record<string, unknown>, base: Record<string, number> = {}): Promise<number[] | 'conflict' | null> {
     const { scope } = this;
+    return this.reworks.save(scope, this.entries, change, (values, from) => this.send(scope, from, values, base));
+  }
+
+  /** `from` holds the entries the values were made from. */
+  private async send(scope: string, from: Record<string, Entry>, values: Record<string, unknown>, base: Record<string, number>): Promise<number[] | 'conflict' | null> {
+    const keys = Object.keys(values);
     try {
       const r = await this.requests.during(async (asked) => {
         const r = await http.post<SetResult>('/api/settings', {
           op_id: newOpId(),
-          changes: keys.map((key) => ({ scope, key, value: values[key], base_rev: base[key] ?? this.entries[key]?.rev ?? 0 })),
+          changes: keys.map((key) => ({ scope, key, value: values[key], base_rev: base[key] ?? from[key]?.rev ?? 0 })),
         });
-        keys.forEach((key, i) => asked.saved(scope, this.entries, key, values[key], r.revs[i] ?? 0));
+        // The view may have gone to another scope meanwhile (#959).
+        if (this.scope === scope) keys.forEach((key, i) => asked.saved(scope, this.entries, key, values[key], r.revs[i] ?? 0));
         return r;
       });
-      if (this.scope === 'user') await app.loadSettings();
+      if (scope === 'user') await app.loadSettings();
       return r.revs;
     } catch (e) {
       if (e instanceof ApiError && e.code === 'conflict') {
         app.toast(t('shell.settingConflict.elsewhere'), 'info');
-        await this.load();
+        if (this.scope === scope) await this.load();
         return 'conflict';
       }
-      app.toast(errText(e), 'error');
+      app.toast(saveErrText(e), 'error');
       return null;
     }
   }
+}
+
+// A settings page can be exact about what was lost: a change to make again.
+function saveErrText(e: unknown): string {
+  if (e instanceof NetworkError) return t('common.error.notSaved');
+  if (e instanceof ApiError && e.mayHaveRun) return t('common.error.notConfirmed');
+  return errText(e);
 }
 
 /** Number input values: empty means "not set". */

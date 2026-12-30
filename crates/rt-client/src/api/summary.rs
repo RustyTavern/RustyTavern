@@ -48,6 +48,9 @@ pub struct SummaryState {
     pub switched_off: bool,
     /// Automatic updates go on while it is switched off.
     pub auto_when_off: bool,
+    /// The summary tells of the branch the chat is on, so saving it as it is
+    /// clears its out of date mark.
+    pub save_confirms: bool,
 }
 
 /// One row of `GET /api/chats/{id}/summary/versions`, newest first.

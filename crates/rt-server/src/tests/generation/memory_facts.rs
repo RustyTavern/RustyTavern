@@ -555,6 +555,24 @@ async fn an_edited_message_marks_what_was_learned_from_it() {
     edit_message(&g, "op-mf-edit04", ids[2], "Use the axe.").await;
     let debt = ok(&g, &accept(draft), nth("op-mf-yes002", 1)).await;
     assert_eq!(debt["memory"]["stale"], true);
+    // Their first texts are still from before the changes.
+    let debt = id(&debt["memory"]);
+    change(&g, "op-mf-edit05", fear, json!({"content": "likes water"})).await;
+    change(
+        &g,
+        "op-mf-edit06",
+        debt,
+        json!({"content": "owes her an axe"}),
+    )
+    .await;
+    for (op, one, marked) in [("op-mf-back01", fear, false), ("op-mf-back02", debt, true)] {
+        let m = memory(&g, one).await;
+        assert_eq!(m["stale"], false);
+        let body = json!({"op_id": op, "rev": 1, "base_rev": m["rev"]});
+        let m = ok(&g, &format!("/api/memory/entries/{one}/restore"), body).await;
+        // The first text of the one was found right above.
+        assert_eq!(m["stale"], marked);
+    }
 }
 
 #[tokio::test]

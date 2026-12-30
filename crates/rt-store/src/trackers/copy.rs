@@ -62,6 +62,16 @@ pub struct ExportedState {
     pub swipe_index: i64,
     /// By the tracker's name, then by the names of its fields.
     pub values: Map<String, Value>,
+    /// The names of the trackers whose state here only a person wrote: no
+    /// model has read the messages up to it yet.
+    pub by_hand: Vec<String>,
+    /// The trackers whose model read another text than the message has now,
+    /// by name, with what the model wrote. `values` can differ from that by
+    /// what a person changed.
+    pub outdated: Map<String, Value>,
+    /// The trackers whose model read the message as it is, but whose values a
+    /// person changed since, by name, with what the model wrote.
+    pub changed: Map<String, Value>,
 }
 
 pub fn export(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Exported> {
@@ -87,14 +97,30 @@ pub fn export(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Exported>
             continue;
         };
         let value = rules::by_name(fields, &row.stands(conn)?.values);
+        let by_hand = row.by_hand().then(|| name.clone());
+        let (mut outdated, mut changed) = (None, None);
+        if by_hand.is_none() {
+            let read = rules::by_name(fields, &row.value);
+            if !row.is_current(conn)? {
+                outdated = Some((name.clone(), read.into()));
+            } else if read != value {
+                changed = Some((name.clone(), read.into()));
+            }
+        }
         match out.states.last_mut() {
             Some(s) if (s.message_id, s.swipe_index) == (message_id, swipe_index) => {
                 s.values.insert(name.clone(), value.into());
+                s.by_hand.extend(by_hand);
+                s.outdated.extend(outdated);
+                s.changed.extend(changed);
             }
             _ => out.states.push(ExportedState {
                 message_id,
                 swipe_index,
                 values: [(name.clone(), value.into())].into_iter().collect(),
+                by_hand: by_hand.into_iter().collect(),
+                outdated: outdated.into_iter().collect(),
+                changed: changed.into_iter().collect(),
             }),
         }
     }
@@ -117,6 +143,38 @@ pub fn find_or_create(
     create(conn, user_id, name, fields)
 }
 
+/// A state from a file, by the names of its tracker's fields.
+#[derive(Debug, Clone, Copy)]
+pub enum Imported<'a> {
+    /// A model read the messages up to it.
+    Read(&'a Map<String, Value>),
+    /// The same, and a person changed values since. They stay theirs when the
+    /// message is read again.
+    Changed {
+        /// What the model wrote.
+        read: &'a Map<String, Value>,
+        now: &'a Map<String, Value>,
+    },
+    /// A model read the messages up to it, but its own message had another
+    /// text then. The next update reads that one again.
+    Outdated {
+        /// What the model wrote.
+        read: &'a Map<String, Value>,
+        /// The same with what a person changed since.
+        now: &'a Map<String, Value>,
+    },
+    /// Only a person wrote it, so the next update still reads its message.
+    ByHand {
+        /// What the file has before the message, where the person started.
+        before: Option<&'a Map<String, Value>>,
+        now: &'a Map<String, Value>,
+    },
+}
+
+/// In place of the hash of a text that is not known any more. No text has it,
+/// and it is not empty, which would say that no model read any.
+const OTHER_TEXT: &str = "other";
+
 /// Stores a state from a file. What does not fit the fields is left out.
 pub fn import_state(
     conn: &Connection,
@@ -124,14 +182,39 @@ pub fn import_state(
     message_id: i64,
     swipe: i64,
     tracker: &Tracker,
-    named: &Map<String, Value>,
+    state: Imported<'_>,
 ) -> Result<()> {
-    let value = rules::from_names(&tracker.fields, named);
-    let text = message_versions::current(conn, message_id, swipe, "text")?;
+    let values = |named| rules::from_names(&tracker.fields, named);
+    let changed = |read, now| {
+        let (read, now) = (values(read), values(now));
+        let edited = (now != read).then_some(now);
+        (read, edited)
+    };
+    let hash = || -> Result<String> {
+        let text = message_versions::current(conn, message_id, swipe, "text")?;
+        Ok(memory::hash(&text))
+    };
+    // The same as `states::edit` stores where no model read the message.
+    let (value, edited, text_hash) = match state {
+        Imported::Read(now) => (values(now), None, hash()?),
+        Imported::Changed { read, now } => {
+            let (read, edited) = changed(read, now);
+            (read, edited, hash()?)
+        }
+        Imported::Outdated { read, now } => {
+            let (read, edited) = changed(read, now);
+            (read, edited, OTHER_TEXT.to_string())
+        }
+        Imported::ByHand { before, now } => (
+            before.map(values).unwrap_or_default(),
+            Some(values(now)),
+            String::new(),
+        ),
+    };
     conn.prepare_cached(
         "INSERT OR IGNORE INTO tracker_states (chat_id, message_id, swipe_index, tracker_id, value,
-            text_hash, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+            edited, text_hash, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
     )?
     .execute(params![
         chat_id,
@@ -139,7 +222,8 @@ pub fn import_state(
         swipe,
         tracker.id,
         json!(value).to_string(),
-        memory::hash(&text),
+        edited.map(|e| json!(e).to_string()),
+        text_hash,
         now_secs()
     ])?;
     Ok(())

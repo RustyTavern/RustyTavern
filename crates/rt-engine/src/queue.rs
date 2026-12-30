@@ -5,22 +5,30 @@
 //! finishes, starts queued jobs while each connection is under its limit,
 //! and runs each one in its own task.
 
+use std::any::Any;
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use futures_util::FutureExt;
 use rt_store::generations::{self as gens, GenKind, Progress};
 use rt_store::rusqlite::Transaction;
 use rt_store::{Durability, connections};
 use serde_json::Value;
 use tokio::sync::{Notify, watch};
 
-use crate::run::run;
+use crate::run::{Ending, run};
 use crate::{Engine, Result};
 
 /// The engine checks the queue at least this often, in case a wake-up was
 /// missed.
 const POLL: Duration = Duration::from_secs(15);
+/// The longest wait before another try with a job that the store refused.
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
+/// How often in a row the store may refuse to start one job while it takes
+/// other writes. After that the job is at fault, not the store.
+const START_TRIES: u32 = 3;
 
 #[derive(Default)]
 pub struct Queue {
@@ -28,6 +36,35 @@ pub struct Queue {
     running: Mutex<HashMap<i64, Running>>,
     /// Follows whether `running` is empty.
     busy: watch::Sender<bool>,
+    /// Jobs that are over but could not be ended in the store, so they are
+    /// still `queued` or `running` there. They are never run again, only
+    /// ended, with a longer wait after each try (#1028). A restart recovers
+    /// them like any other job.
+    unended: Mutex<HashMap<i64, Unended>>,
+    /// Queued jobs that the store refused to start. They keep their place
+    /// and are tried again, with a longer wait after each try.
+    unstarted: Mutex<HashMap<i64, Unstarted>>,
+}
+
+struct Unstarted {
+    next: Instant,
+    /// How long it waits for `next`.
+    wait: Duration,
+    /// How often in a row it was refused while the store took other writes.
+    refused: u32,
+}
+
+fn longer(wait: Option<Duration>) -> Duration {
+    wait.map_or(POLL, |w| (w * 2).min(LONGEST_WAIT))
+}
+
+struct Unended {
+    user_id: i64,
+    next: Instant,
+    /// How long it waits for `next`.
+    wait: Duration,
+    /// How it ended, with the text that is not in the store yet.
+    ending: Ending,
 }
 
 struct Running {
@@ -73,12 +110,82 @@ impl Queue {
     /// Stops a job as the store has it: a waiting one is ended, a running
     /// one gets the signal. Call it in a write. The queue holds a job from
     /// before the write that starts it until after the last one of its run,
-    /// so no job can start or go back in the queue in between.
-    pub fn cancel_stored(&self, tx: &Transaction<'_>, id: i64) -> rt_store::Result<()> {
-        if !gens::cancel_queued(tx, id)? {
-            self.cancel(id);
+    /// so no job can start or go back in the queue in between, and a running
+    /// one that it does not hold is ended here: no task would do it.
+    ///
+    /// A part of a catch-up summary may have ended and queued the next part
+    /// after the user pressed Stop, so the stop goes to that one (#916).
+    /// Returns the job it went to.
+    pub fn cancel_stored(
+        &self,
+        tx: &Transaction<'_>,
+        user_id: i64,
+        id: i64,
+    ) -> rt_store::Result<i64> {
+        let id = gens::catch_up_successor(tx, user_id, id)?.unwrap_or(id);
+        if !gens::cancel_queued(tx, id)? && !self.cancel(id) {
+            self.end_stopped(tx, user_id, id)?;
         }
-        Ok(())
+        Ok(id)
+    }
+
+    /// Ends a stopped job that no task runs, with all the text it wrote.
+    fn end_stopped(&self, tx: &Transaction<'_>, user_id: i64, id: i64) -> rt_store::Result<()> {
+        let kept = self
+            .unended
+            .lock()
+            .unwrap()
+            .get(&id)
+            .map(|u| &u.ending)
+            .cloned();
+        let ending = kept.unwrap_or_else(Ending::broke);
+        ending.stopped().save(tx, user_id, id)
+    }
+
+    /// Keeps a job that could not be ended, to try again later. Call it
+    /// while the queue holds the job, or it could be started again first.
+    pub(crate) fn could_not_end(&self, id: i64, user_id: i64, ending: Ending) {
+        let mut unended = self.unended.lock().unwrap();
+        let wait = longer(unended.get(&id).map(|u| u.wait));
+        let next = Instant::now() + wait;
+        unended.insert(
+            id,
+            Unended {
+                user_id,
+                next,
+                wait,
+                ending,
+            },
+        );
+    }
+
+    /// Keeps a job that the store refused to start, to try again later.
+    /// `job_at_fault` when the store takes other writes. False when it was
+    /// refused too often like that. Call it while the queue holds the job.
+    pub(crate) fn could_not_start(&self, id: i64, job_at_fault: bool) -> bool {
+        let mut unstarted = self.unstarted.lock().unwrap();
+        let before = unstarted.get(&id);
+        let refused = match before {
+            _ if !job_at_fault => 0,
+            Some(u) => u.refused + 1,
+            None => 1,
+        };
+        let wait = longer(before.map(|u| u.wait));
+        let next = Instant::now() + wait;
+        unstarted.insert(
+            id,
+            Unstarted {
+                next,
+                wait,
+                refused,
+            },
+        );
+        refused < START_TRIES
+    }
+
+    /// Forgets that a job could not start. True if it could not.
+    pub(crate) fn forget_unstarted(&self, id: i64) -> bool {
+        self.unstarted.lock().unwrap().remove(&id).is_some()
     }
 
     /// Where a running job stands at the service that will write it, when
@@ -158,14 +265,44 @@ impl Queue {
 }
 
 /// Lets go of a job whose run is over. A stop that came too late for the run
-/// was told a task would act on it, but the job may wait for an answer or be
-/// queued again, so it is ended here. That happens before the queue forgets
-/// the job, or it could be started again first.
-async fn let_go(engine: &Engine, id: i64) {
+/// was told a task would act on it, but the job may wait for an answer, be
+/// queued again or have handed over to the next part of a catch-up, so it is
+/// acted on here. That happens before the queue forgets the job, or it could
+/// be started again first.
+async fn let_go(engine: &Engine, user_id: i64, id: i64) {
     if !engine.queue.ended(id, false) {
-        crate::run::cancel_queued(engine, id).await;
+        // In case the write below fails too.
+        if engine.queue.forget_unstarted(id) {
+            let ending = Ending::broke().stopped();
+            engine.queue.could_not_end(id, user_id, ending);
+        }
+        if let Some(u) = engine.queue.unended.lock().unwrap().get_mut(&id) {
+            u.ending = u.ending.stopped();
+        }
+        let queue = engine.queue.clone();
+        let stopped = engine
+            .store
+            .write(Durability::Full, move |tx| {
+                // The run is over, so nobody is left to hear the signal.
+                if queue.cancel_stored(tx, user_id, id)? == id {
+                    queue.end_stopped(tx, user_id, id)?;
+                }
+                Ok(())
+            })
+            .await;
+        if let Err(e) = stopped {
+            tracing::error!(error = %e, id, "could not cancel the job");
+        }
         engine.queue.ended(id, true);
     }
+}
+
+/// The words of a panic, for the log.
+fn what(panic: &(dyn Any + Send)) -> &str {
+    let owned = panic.downcast_ref::<String>().map(String::as_str);
+    owned
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or("unknown panic")
 }
 
 /// Recovers from the last run, then runs the queue until the process ends.
@@ -201,8 +338,30 @@ pub fn spawn(engine: Engine) -> tokio::task::JoinHandle<()> {
     })
 }
 
+/// Tries again to end the jobs whose wait is over.
+async fn end_unended(engine: &Engine) {
+    let now = Instant::now();
+    let due: Vec<(i64, i64, Ending)> = {
+        let unended = engine.queue.unended.lock().unwrap();
+        let due = unended.iter().filter(|(_, u)| u.next <= now);
+        due.map(|(id, u)| (*id, u.user_id, u.ending.clone()))
+            .collect()
+    };
+    for (id, user, ending) in due {
+        if crate::run::finish(engine, user, id, ending).await {
+            engine.queue.unended.lock().unwrap().remove(&id);
+            engine.host.notify(user);
+            engine.host.replied();
+        }
+    }
+}
+
 async fn dispatch(engine: &Engine) -> Result<()> {
+    end_unended(engine).await;
     let queued = engine.store.read(gens::queued).await?;
+    // Some were stopped while they waited.
+    let still = |id: &i64| queued.iter().any(|g| g.id == *id);
+    (engine.queue.unstarted.lock().unwrap()).retain(|id, _| still(id));
     let mut limits: HashMap<i64, usize> = HashMap::new();
     for g in queued {
         let limit = match limits.get(&g.connection_id) {
@@ -223,6 +382,13 @@ async fn dispatch(engine: &Engine) -> Result<()> {
         };
         // A job still starting is queued in the database but already ours.
         if engine.queue.running.lock().unwrap().contains_key(&g.id) {
+            continue;
+        }
+        if engine.queue.unended.lock().unwrap().contains_key(&g.id) {
+            continue;
+        }
+        let waits = |u: &Unstarted| u.next > Instant::now();
+        if (engine.queue.unstarted.lock().unwrap().get(&g.id)).is_some_and(waits) {
             continue;
         }
         if engine.queue.running_on(g.connection_id) >= limit {
@@ -254,8 +420,14 @@ async fn dispatch(engine: &Engine) -> Result<()> {
             // A reply that ended during an update is still to be read.
             let update = (g.owner == gens::OWNER_TRACKER).then_some(g.id);
             let tracked_in = replied_in.or(g.chat_id.filter(|_| update.is_some()));
-            run(&st, g, rx).await;
-            let_go(&st, id).await;
+            // Unwinding past here would leave the job in the queue's hands
+            // for good, and its connection with it (#610).
+            let ran = AssertUnwindSafe(run(&st, g, rx)).catch_unwind().await;
+            if let Err(panic) = ran {
+                tracing::error!(id, panic = what(&*panic), "a job panicked");
+                crate::run::give_up(&st, user, id).await;
+            }
+            let_go(&st, user, id).await;
             st.host.notify(user);
             st.queue.wake();
             // New messages may make the chat's summary due (MEM-03).
@@ -272,6 +444,13 @@ async fn dispatch(engine: &Engine) -> Result<()> {
 }
 
 #[cfg(test)]
+mod catch_up_tests;
+#[cfg(test)]
+mod failed_write_tests;
+#[cfg(test)]
+mod panic_tests;
+
+#[cfg(test)]
 mod tests {
     use futures_util::future::BoxFuture;
     use rt_gen::Target;
@@ -285,7 +464,7 @@ mod tests {
     use crate::{ExtensionText, Host, PromptAsk};
 
     /// Nothing runs in these tests, so nothing is asked of the server.
-    struct NoServer;
+    pub(super) struct NoServer;
 
     impl Host for NoServer {
         fn target<'a>(
@@ -311,9 +490,9 @@ mod tests {
         }
     }
 
-    /// An engine that holds one job whose run left it `queued` or `waiting`
+    /// An engine that holds one job whose run left it in the status `left`
     /// and is over, but which the queue has not let go of yet.
-    async fn just_ran(left: &'static str) -> (tempfile::TempDir, Engine, i64, i64) {
+    pub(super) async fn just_ran(left: &'static str) -> (tempfile::TempDir, Engine, i64, i64) {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         let (user, connection, id) = store
@@ -364,7 +543,7 @@ mod tests {
         (dir, engine, user, id)
     }
 
-    async fn status(engine: &Engine, user: i64, id: i64) -> String {
+    pub(super) async fn status(engine: &Engine, user: i64, id: i64) -> String {
         let job = engine.store.read(move |c| gens::get(c, user, id)).await;
         job.unwrap().status
     }
@@ -374,7 +553,7 @@ mod tests {
         for left in ["waiting", "queued"] {
             let (_dir, engine, user, id) = just_ran(left).await;
             assert!(engine.queue.cancel(id));
-            let_go(&engine, id).await;
+            let_go(&engine, user, id).await;
             assert_eq!(status(&engine, user, id).await, "cancelled", "{left}");
             assert!(!engine.queue.busy());
         }
@@ -384,7 +563,7 @@ mod tests {
     async fn a_job_nobody_stopped_stays_as_its_run_left_it() {
         for left in ["waiting", "queued"] {
             let (_dir, engine, user, id) = just_ran(left).await;
-            let_go(&engine, id).await;
+            let_go(&engine, user, id).await;
             assert_eq!(status(&engine, user, id).await, left);
             assert!(!engine.queue.busy());
         }
@@ -399,7 +578,7 @@ mod tests {
             let queue = engine.queue.clone();
             let stopped = move |tx: &Transaction<'_>| {
                 assert!(gens::start(tx, id, None, None)?);
-                queue.cancel_stored(tx, id)?;
+                queue.cancel_stored(tx, user, id)?;
                 // The run may leave it like this before it sees the stop.
                 tx.execute(
                     "UPDATE generations SET status = ?2 WHERE id = ?1",
@@ -412,7 +591,7 @@ mod tests {
             let signal = *engine.queue.running.lock().unwrap()[&id].stop.borrow();
             assert_eq!(signal, Stop::Cancel, "{then}");
             if then != "running" {
-                let_go(&engine, id).await;
+                let_go(&engine, user, id).await;
                 assert_eq!(status(&engine, user, id).await, "cancelled", "{then}");
             }
         }
@@ -438,7 +617,7 @@ mod tests {
         started.await.unwrap();
 
         assert!(engine.queue.cancel(id));
-        let going = let_go(&engine, id);
+        let going = let_go(&engine, user, id);
         tokio::pin!(going);
         tokio::select! {
             biased;

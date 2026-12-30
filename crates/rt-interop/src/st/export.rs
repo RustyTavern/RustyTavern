@@ -15,6 +15,23 @@ pub struct ExportPart {
     pub content: String,
 }
 
+/// What a chat's trackers held after a swipe.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SwipeStates {
+    pub swipe: usize,
+    /// By the names of the tracker and its fields.
+    pub values: Map<String, Value>,
+    /// The trackers whose state only a person wrote, before a model read
+    /// the message.
+    pub by_hand: Vec<String>,
+    /// The trackers whose model read the swipe before its text changed, with
+    /// what the model wrote then.
+    pub outdated: Map<String, Value>,
+    /// The trackers whose values a person changed after a model read the
+    /// swipe as it is, with what the model wrote.
+    pub changed: Map<String, Value>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExportMessage {
     /// `user`, `character`, `narrator` or `system`.
@@ -25,9 +42,8 @@ pub struct ExportMessage {
     /// Every swipe, each as its parts.
     pub swipes: Vec<Vec<ExportPart>>,
     pub active_swipe: usize,
-    /// What the chat's trackers held after a swipe, by the names of the
-    /// tracker and its fields. Swipes without any are left out.
-    pub trackers: Vec<(usize, Map<String, Value>)>,
+    /// Swipes without any are left out.
+    pub trackers: Vec<SwipeStates>,
     /// For each swipe, the fields of an imported `extra` that RustyTavern
     /// does not use (see [`super::kept`]).
     pub kept: Vec<Map<String, Value>>,
@@ -168,6 +184,16 @@ fn tools_of(parts: &[ExportPart]) -> Vec<Value> {
 /// Where trackers go (MEM-09): what they are in the header's
 /// `chat_metadata`, and what they held in the `extra` of each swipe.
 pub(super) const TRACKERS_KEY: &str = "rustytavern_trackers";
+/// Beside the states in `extra`: a list of the trackers whose state only a
+/// person wrote. An older RustyTavern ignores it.
+pub(super) const BY_HAND_KEY: &str = "rustytavern_trackers_by_hand";
+/// Beside them too: the trackers whose model read another text than the file
+/// has, each with what the model wrote. An older RustyTavern ignores it.
+pub(super) const OUTDATED_KEY: &str = "rustytavern_trackers_outdated";
+/// And the trackers whose model read the text the file has, but whose values
+/// a person changed since, each with what the model wrote. An older
+/// RustyTavern ignores it.
+pub(super) const CHANGED_KEY: &str = "rustytavern_trackers_changed";
 
 /// Fields as a file has them. Their ids count in one database only.
 fn fields_of(fields: &[Field]) -> Vec<Value> {
@@ -193,8 +219,8 @@ fn trackers_of(chat: &ExportChat) -> Vec<Value> {
         .collect()
 }
 
-fn states_of(m: &ExportMessage, swipe: usize) -> Option<&Map<String, Value>> {
-    m.trackers.iter().find(|(i, _)| *i == swipe).map(|(_, s)| s)
+fn states_of(m: &ExportMessage, swipe: usize) -> Option<&SwipeStates> {
+    m.trackers.iter().find(|s| s.swipe == swipe)
 }
 
 /// The `extra` of one swipe.
@@ -204,11 +230,20 @@ fn swipe_extra(m: &ExportMessage, swipe: usize) -> Map<String, Value> {
     if let Some(r) = reasoning_of(parts) {
         extra.insert("reasoning".into(), json!(r));
     }
-    // Of these two, only what the swipe has now counts.
+    // Of these, only what the swipe has now counts.
     let tools = tools_of(parts);
     let tools = (!tools.is_empty()).then(|| json!(tools));
-    let states = states_of(m, swipe).map(|s| json!(s));
-    for (key, now) in [(TOOLS_KEY, tools), (TRACKERS_KEY, states)] {
+    let states = states_of(m, swipe);
+    let by_hand = states.map(|s| &s.by_hand).filter(|b| !b.is_empty());
+    let outdated = states.map(|s| &s.outdated).filter(|o| !o.is_empty());
+    let changed = states.map(|s| &s.changed).filter(|c| !c.is_empty());
+    for (key, now) in [
+        (TOOLS_KEY, tools),
+        (TRACKERS_KEY, states.map(|s| json!(s.values))),
+        (BY_HAND_KEY, by_hand.map(|b| json!(b))),
+        (OUTDATED_KEY, outdated.map(|o| json!(o))),
+        (CHANGED_KEY, changed.map(|c| json!(c))),
+    ] {
         match now {
             Some(v) => extra.insert(key.into(), v),
             None => extra.shift_remove(key),
@@ -335,7 +370,16 @@ pub fn to_native(chat: &ExportChat) -> Value {
             })).collect::<Vec<_>>()).collect::<Vec<_>>(),
             // One place per swipe, null for one without states.
             "trackers": (!m.trackers.is_empty()).then(|| {
-                (0..m.swipes.len()).map(|i| states_of(m, i)).collect::<Vec<_>>()
+                (0..m.swipes.len()).map(|i| states_of(m, i).map(|s| &s.values)).collect::<Vec<_>>()
+            }),
+            "trackers_by_hand": m.trackers.iter().any(|s| !s.by_hand.is_empty()).then(|| {
+                (0..m.swipes.len()).map(|i| states_of(m, i).map(|s| &s.by_hand)).collect::<Vec<_>>()
+            }),
+            "trackers_outdated": m.trackers.iter().any(|s| !s.outdated.is_empty()).then(|| {
+                (0..m.swipes.len()).map(|i| states_of(m, i).map(|s| &s.outdated)).collect::<Vec<_>>()
+            }),
+            "trackers_changed": m.trackers.iter().any(|s| !s.changed.is_empty()).then(|| {
+                (0..m.swipes.len()).map(|i| states_of(m, i).map(|s| &s.changed)).collect::<Vec<_>>()
             }),
         })).collect::<Vec<_>>(),
     })
@@ -484,21 +528,30 @@ mod tests {
     #[test]
     fn trackers_come_back_on_the_swipe_they_belong_to() {
         let health = rt_core::tracker::templates()[2].fields.clone();
-        let state = |n: i64| {
-            json!({ "Stats": { "Characters": { "Mira": { "Health": n } } } })
+        let state = |swipe: usize, n: i64, by_hand: &[&str]| SwipeStates {
+            swipe,
+            values: json!({ "Stats": { "Characters": { "Mira": { "Health": n } } } })
                 .as_object()
                 .cloned()
-                .unwrap()
+                .unwrap(),
+            by_hand: by_hand.iter().map(|s| s.to_string()).collect(),
+            outdated: Map::new(),
+            changed: Map::new(),
         };
         let mut c = sample();
         c.metadata = Some(
             json!({ "chat_metadata": { (TRACKERS_KEY): "old", "note_prompt": "x" } }).to_string(),
         );
         // Nothing is left of the trackers of the file it came from.
+        let old = json!({ (TRACKERS_KEY): {}, (BY_HAND_KEY): ["Stats"], (OUTDATED_KEY): {},
+            (CHANGED_KEY): {} });
+        c.messages[0].kept = vec![old.as_object().cloned().unwrap()];
         assert!(!to_st_jsonl(&c).contains(TRACKERS_KEY));
         c.trackers = vec![("Stats".into(), health.clone())];
-        c.messages[1].trackers = vec![(0, state(90)), (1, state(40))];
-        c.messages[2].trackers = vec![(0, state(30))];
+        c.messages[1].trackers = vec![state(0, 90, &["Stats"]), state(1, 40, &[])];
+        c.messages[1].trackers[1].outdated = state(1, 60, &[]).values;
+        c.messages[2].trackers = vec![state(0, 30, &[])];
+        c.messages[2].trackers[0].changed = state(0, 20, &[]).values;
         let text = to_st_jsonl(&c);
         assert!(!text.contains(r#""id":"#), "ids mean nothing in a file");
         let parsed = chats::parse_chat(&text);
@@ -507,6 +560,15 @@ mod tests {
         assert_eq!(parsed.messages[1].trackers, c.messages[1].trackers);
         assert_eq!(parsed.messages[2].trackers, c.messages[2].trackers);
         assert!(text.contains("note_prompt"));
+        let native = &to_native(&c)["messages"];
+        assert_eq!(native[1]["trackers_by_hand"], json!([["Stats"], []]));
+        assert_eq!(native[0]["trackers_by_hand"], Value::Null);
+        let read = json!(state(1, 60, &[]).values);
+        assert_eq!(native[1]["trackers_outdated"], json!([{}, read]));
+        assert_eq!(native[2]["trackers_outdated"], Value::Null);
+        let read = json!(state(0, 20, &[]).values);
+        assert_eq!(native[2]["trackers_changed"], json!([read]));
+        assert_eq!(native[1]["trackers_changed"], Value::Null);
     }
 
     #[test]

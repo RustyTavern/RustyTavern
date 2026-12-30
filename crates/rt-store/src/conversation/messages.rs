@@ -275,6 +275,7 @@ pub fn delete_messages(
         ));
     }
     let now = now_secs();
+    let mut gone = Vec::new();
     for &(id, base) in items {
         let m = message_row(conn, user_id, id)?;
         if m.chat_id != chat_id {
@@ -290,6 +291,7 @@ pub fn delete_messages(
             "UPDATE messages SET deleted_at = ?2, rev = rev + 1 WHERE id = ?1",
             params![id, now],
         )?;
+        gone.push(id);
     }
     let tree = Tree::load(conn, chat_id)?;
     let head = match row.head {
@@ -297,7 +299,7 @@ pub fn delete_messages(
         other => other,
     };
     let ids: Vec<i64> = items.iter().map(|i| i.0).collect();
-    crate::memory::mark_stale(conn, user_id, chat_id, &ids)?;
+    crate::memory::mark_stale(conn, user_id, chat_id, &gone)?;
     touch(
         conn,
         user_id,
@@ -315,6 +317,7 @@ pub fn undelete_messages(
     ids: &[i64],
 ) -> Result<i64> {
     chat_row(conn, user_id, chat_id)?;
+    let mut back = Vec::new();
     for &id in ids {
         let m = message_row(conn, user_id, id)?;
         if m.chat_id != chat_id {
@@ -322,13 +325,16 @@ pub fn undelete_messages(
                 "message {id} is in another chat"
             )));
         }
-        conn.execute(
+        let changed = conn.execute(
             "UPDATE messages SET deleted_at = NULL, rev = rev + 1
              WHERE id = ?1 AND deleted_at IS NOT NULL",
             params![id],
         )?;
+        if changed > 0 {
+            back.push(id);
+        }
     }
-    crate::memory::mark_stale(conn, user_id, chat_id, ids)?;
+    crate::memory::mark_stale(conn, user_id, chat_id, &back)?;
     touch(
         conn,
         user_id,

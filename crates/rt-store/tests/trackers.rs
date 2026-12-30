@@ -6,11 +6,11 @@ use rt_store::conversation::{self as conv, Edit, NewTurn};
 use rt_store::generations::{self as gens, End, Enqueue, GenKind, GenView};
 use rt_store::library::{self, NewVersion};
 use rt_store::rusqlite::{Connection, params};
-use rt_store::trackers::{self, Plan, Seen, State, TrackerJob};
+use rt_store::trackers::{self, Imported, Plan, Seen, State, TrackerJob};
 use rt_store::trash::{self, Kind};
 use rt_store::users::{self, Role};
 use rt_store::{Durability, Result, Store, StoreError, connections};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 /// A user with a chat that starts with a greeting, inside one write.
 struct W<'a> {
@@ -636,6 +636,181 @@ fn copies_of_a_chat_have_the_states_of_their_messages() {
         assert_eq!(trackers::find_or_create(w.c, w.user, &name, fields)?.id, t);
         let other = trackers::find_or_create(w.c, w.user, &name, self::fields("stats"))?;
         assert_ne!(other.id, t);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_file_says_which_states_no_model_has_read_up_to() {
+    with(|w| {
+        let t = w.on("scene");
+        w.say("one");
+        w.update(json!({"scene": {"Place": "docks", "Time": "noon"}}));
+        w.edit(t, json!({"3": "rain"}))?;
+        let two = w.say("two");
+        w.edit(t, json!({"2": "night"}))?;
+        let file = trackers::export(w.c, w.user, w.chat)?;
+        // An edit to what a model wrote does not undo the reading.
+        let by_hand: Vec<_> = file.states.iter().map(|s| s.by_hand.len()).collect();
+        assert_eq!(by_hand, [0, 1]);
+        assert_eq!(file.states[1].by_hand, ["scene"]);
+
+        // Stored again as from a file.
+        let tracker = trackers::get(w.c, w.user, t)?;
+        let at = |i: usize| file.states[i].values["scene"].as_object().unwrap();
+        w.c.execute("DELETE FROM tracker_states", [])?;
+        for (i, s) in file.states.iter().enumerate() {
+            let state = match i {
+                0 => Imported::Read(at(0)),
+                _ => Imported::ByHand {
+                    before: Some(at(0)),
+                    now: at(1),
+                },
+            };
+            trackers::import_state(w.c, w.chat, s.message_id, s.swipe_index, &tracker, state)?;
+        }
+        let now = json!({"1": "docks", "2": "night", "3": "rain"});
+        assert_eq!(w.values(t), now);
+        assert!(w.state(t).unwrap().edited);
+        let plan = w.plan(None, false).unwrap();
+        assert_eq!(plan.messages, [two], "the first one was read");
+        // What the person wrote stays where the model changes nothing.
+        w.end(&w.queue(plan), &json!({"scene": {"Place": "tavern"}}));
+        let now = json!({"1": "tavern", "2": "night", "3": "rain"});
+        assert_eq!(w.values(t), now);
+        assert_eq!(w.plan(None, false), None);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_file_says_which_messages_changed_after_an_update_read_them() {
+    with(|w| {
+        let t = w.on("stats");
+        w.update(health(100));
+        let m = w.say("Mira loses 10.");
+        w.update(health(90));
+        let outdated = || {
+            let file = trackers::export(w.c, w.user, w.chat).unwrap();
+            let last = file.states.last().unwrap().clone();
+            assert!(last.by_hand.is_empty());
+            assert!(file.states[0].outdated.is_empty(), "read as it is");
+            last
+        };
+        assert!(outdated().outdated.is_empty());
+        let text = |text: &str| {
+            let edit = Edit {
+                text: Some(text.into()),
+                ..Edit::default()
+            };
+            conv::edit(w.c, w.user, m, w.rev(m), &edit).unwrap();
+        };
+        text("Mira loses 30.");
+        // The state as it is, also when nobody changed it.
+        let state = outdated();
+        assert_eq!(state.outdated, state.values);
+        w.edit(t, json!({"5": {"Ash": {"1": 7}}}))?;
+        let first = trackers::export(w.c, w.user, w.chat)?.states[0].clone();
+        let last = outdated();
+        assert_ne!(last.outdated, last.values);
+
+        // From a file, the next update starts where it would have here.
+        let here = w.plan(None, false).unwrap();
+        let tracker = trackers::get(w.c, w.user, t)?;
+        let of = |values: &Map<String, Value>| values["stats"].as_object().unwrap().clone();
+        let import = |edited: bool| {
+            w.c.execute("DELETE FROM tracker_states", []).unwrap();
+            let (read, now) = (of(&last.outdated), of(&last.values));
+            let now = if edited { &now } else { &read };
+            for (s, state) in [
+                (&first, Imported::Read(&of(&first.values))),
+                (&last, Imported::Outdated { read: &read, now }),
+            ] {
+                let (id, swipe) = (s.message_id, s.swipe_index);
+                trackers::import_state(w.c, w.chat, id, swipe, &tracker, state).unwrap();
+            }
+        };
+        import(false);
+        assert!(!w.state(t).unwrap().edited);
+        assert_eq!(w.values(t), json!({"5": {"Mira": {"1": 90}}}));
+        let plan = w.plan(None, false).unwrap();
+        assert_eq!(plan.messages, [m]);
+        let from = json!({"5": {"Mira": {"1": 100}}});
+        assert_eq!(json!(plan.trackers[0].values), from);
+
+        import(true);
+        assert!(w.state(t).unwrap().edited);
+        let plan = w.plan(None, false).unwrap();
+        assert_eq!(plan.messages, here.messages);
+        assert_eq!(plan.trackers[0].values, here.trackers[0].values);
+        // A second copy still says so.
+        assert_eq!(outdated().outdated, last.outdated);
+        // What the person wrote stays, and the message counts once.
+        w.end(&w.queue(plan), &health(70));
+        let now = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 70}}});
+        assert_eq!(w.values(t), now);
+        assert_eq!(w.plan(None, false), None);
+        assert!(outdated().outdated.is_empty());
+        Ok(())
+    });
+}
+
+#[test]
+fn hand_changes_from_a_file_stay_when_the_message_is_edited_later() {
+    with(|w| {
+        let t = w.on("stats");
+        w.update(health(100));
+        let m = w.say("Mira loses 10.");
+        w.update(health(90));
+        let exported = || {
+            let file = trackers::export(w.c, w.user, w.chat).unwrap();
+            let last = file.states.last().unwrap().clone();
+            assert!(last.by_hand.is_empty());
+            last
+        };
+        assert!(exported().changed.is_empty(), "nobody changed it");
+        w.edit(t, json!({"5": {"Ash": {"1": 7}}}))?;
+        let last = exported();
+        assert!(last.outdated.is_empty(), "read as it is");
+        let text = |text: &str| {
+            let edit = Edit {
+                text: Some(text.into()),
+                ..Edit::default()
+            };
+            conv::edit(w.c, w.user, m, w.rev(m), &edit).unwrap();
+        };
+        text("Mira loses 30.");
+        let here = w.plan(None, false).unwrap();
+        let outdated = exported();
+        assert!(outdated.changed.is_empty(), "named once");
+        assert_eq!(outdated.outdated, last.changed);
+        text("Mira loses 10.");
+
+        let tracker = trackers::get(w.c, w.user, t)?;
+        w.c.execute("DELETE FROM tracker_states WHERE message_id = ?1", [m])?;
+        let of = |values: &Map<String, Value>| values["stats"].as_object().unwrap().clone();
+        let (read, now) = (of(&last.changed), of(&last.values));
+        let state = Imported::Changed {
+            read: &read,
+            now: &now,
+        };
+        trackers::import_state(w.c, w.chat, m, last.swipe_index, &tracker, state)?;
+        assert!(w.state(t).unwrap().edited);
+        assert_eq!(w.plan(None, false), None, "the model has read it");
+        assert_eq!(exported(), last, "a second copy still says so");
+
+        text("Mira loses 30.");
+        let plan = w.plan(None, false).unwrap();
+        assert_eq!(plan.messages, [m]);
+        let from = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 100}}});
+        assert_eq!(json!(plan.trackers[0].values), from);
+        assert_eq!(plan.trackers[0].values, here.trackers[0].values);
+        w.end(&w.queue(plan), &health(70));
+        let now = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 70}}});
+        assert_eq!(w.values(t), now);
+        // Still theirs after the message was read again.
+        let who = &exported().changed["stats"]["Characters"];
+        assert_eq!((&who["Mira"]["Health"], who.get("Ash")), (&json!(70), None));
         Ok(())
     });
 }

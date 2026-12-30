@@ -5,6 +5,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
+use super::run::mark_covering;
 use super::summary::summary_job;
 use super::{
     GenKind, GenView, OWNER_GRAMMAR, OWNER_TRACKER, Revise, active_in_chat, active_text, emit, get,
@@ -251,8 +252,6 @@ fn into_chat(
                      WHERE id = ?1",
                     params![id, index],
                 )?;
-                // An earlier reply may be in the chat summary's range.
-                crate::memory::mark_stale(conn, user_id, chat_id, &[id])?;
                 message_changed(conn, user_id, chat_id, id)?;
                 // Where to go back to if the job ends without any text.
                 if let Some(r) = request.as_object_mut() {
@@ -300,6 +299,16 @@ pub fn start(
     }
     emit(conn, &g, json!({ "op": "started" }))?;
     Ok(true)
+}
+
+/// Writes to a job without changing it, to learn whether the store takes
+/// writes.
+pub fn try_write(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE generations SET status = status WHERE id = ?1",
+        params![id],
+    )?;
+    Ok(())
 }
 
 /// Puts a running background job back in the queue so a reply can use its
@@ -358,6 +367,7 @@ pub fn recover(conn: &Connection) -> Result<Vec<i64>> {
         )?;
         super::steps::close(conn, &g)?;
         if let Some(m) = g.message_id {
+            mark_covering(conn, &g, &g.output)?;
             set_message_status(conn, m, "interrupted")?;
             message_changed(conn, g.user_id, g.chat()?, m)?;
         }

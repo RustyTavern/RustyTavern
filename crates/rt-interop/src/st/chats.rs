@@ -14,10 +14,11 @@ use rt_store::chats::{
 use rt_store::library;
 use rt_store::memory;
 use rt_store::rusqlite;
-use rt_store::trackers::{self, Tracker};
+use rt_store::trackers::{self, Imported, Tracker};
 use rt_store::{Durability, Store, StoreError};
 use serde_json::{Map, Value};
 
+use super::export::SwipeStates;
 use super::{ImportError, Report, SOURCE, Skipped, StFolder};
 
 fn now_secs() -> i64 {
@@ -54,9 +55,8 @@ pub struct ParsedMessage {
     /// The Summarize extension's text (`extra.memory`): the summary of the
     /// chat up to and including this message, when it was written here.
     pub summary: Option<String>,
-    /// What trackers held after a swipe, from our own export: by the names
-    /// of the tracker and its fields.
-    pub trackers: Vec<(usize, Map<String, Value>)>,
+    /// What trackers held after a swipe, from our own export.
+    pub trackers: Vec<SwipeStates>,
 }
 
 fn is_header(v: &Value) -> bool {
@@ -109,11 +109,28 @@ fn header_trackers(header: &Value) -> Vec<(String, Vec<Field>)> {
         .collect()
 }
 
-fn states(extra: Option<&Value>) -> Option<Map<String, Value>> {
-    extra?
-        .get(super::export::TRACKERS_KEY)?
-        .as_object()
-        .cloned()
+fn states(swipe: usize, extra: Option<&Value>) -> Option<SwipeStates> {
+    let extra = extra?;
+    let by_hand = extra.get(super::export::BY_HAND_KEY);
+    let map = |key| {
+        let found = extra.get(key).and_then(Value::as_object);
+        found.cloned().unwrap_or_default()
+    };
+    Some(SwipeStates {
+        swipe,
+        values: extra
+            .get(super::export::TRACKERS_KEY)?
+            .as_object()
+            .cloned()?,
+        by_hand: by_hand
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|n| Some(n.as_str()?.to_string()))
+            .collect(),
+        outdated: map(super::export::OUTDATED_KEY),
+        changed: map(super::export::CHANGED_KEY),
+    })
 }
 
 fn str_at<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
@@ -220,7 +237,7 @@ fn parse_message(raw: &str, v: &Value) -> ParsedMessage {
     let trackers = sources
         .iter()
         .enumerate()
-        .filter_map(|(i, s)| Some((i, states(s.extra)?)))
+        .filter_map(|(i, s)| states(i, s.extra))
         .collect();
     let swipes = sources
         .into_iter()
@@ -597,7 +614,14 @@ fn apply_chat(
             found.get(tx, user_id, plan, name)?;
         }
     }
-    for m in &plan.parsed.messages[skip..] {
+    // What the file's trackers held before a message. Messages that are here
+    // already count too.
+    let mut before: HashMap<&str, &Map<String, Value>> = HashMap::new();
+    for (i, m) in plan.parsed.messages.iter().enumerate() {
+        if i < skip {
+            before.extend(shown_states(m));
+            continue;
+        }
         let author_id = match m.kind {
             AuthorKind::Character => m
                 .avatar
@@ -621,16 +645,29 @@ fn apply_chat(
                 created_at: m.created_at.unwrap_or_else(now_secs),
             },
         )?;
-        for (swipe, states) in &m.trackers {
-            for (name, values) in states {
+        for s in &m.trackers {
+            for (name, values) in &s.values {
                 let (Some(t), Some(values)) =
                     (found.get(tx, user_id, plan, name)?, values.as_object())
                 else {
                     continue;
                 };
-                trackers::import_state(tx, chat_id, id, *swipe as i64, t, values)?;
+                let state = if s.by_hand.contains(name) {
+                    Imported::ByHand {
+                        before: before.get(name.as_str()).copied(),
+                        now: values,
+                    }
+                } else if let Some(read) = s.outdated.get(name).and_then(Value::as_object) {
+                    Imported::Outdated { read, now: values }
+                } else if let Some(read) = s.changed.get(name).and_then(Value::as_object) {
+                    Imported::Changed { read, now: values }
+                } else {
+                    Imported::Read(values)
+                };
+                trackers::import_state(tx, chat_id, id, s.swipe as i64, t, state)?;
             }
         }
+        before.extend(shown_states(m));
         added += 1;
     }
     import_summaries(tx, user_id, chat_id, plan)?;
@@ -644,6 +681,14 @@ fn apply_chat(
         &plan.content_hash,
     )?;
     Ok((outcome, added))
+}
+
+/// The states of the swipe on screen, which count for the messages after it.
+fn shown_states(m: &ParsedMessage) -> impl Iterator<Item = (&str, &Map<String, Value>)> {
+    let shown = m.trackers.iter().filter(|s| s.swipe == m.active_swipe);
+    shown
+        .flat_map(|s| &s.values)
+        .filter_map(|(name, v)| Some((name.as_str(), v.as_object()?)))
 }
 
 /// The user's trackers for the names a file uses. They stay off in the

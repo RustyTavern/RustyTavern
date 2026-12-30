@@ -123,6 +123,11 @@ impl Service {
         }
     }
 
+    /// Whether `model` refuses to be sent stop sequences.
+    pub(crate) fn refuses_stops(self, model: &str) -> bool {
+        self.max_stops(model) == 0
+    }
+
     /// How many stop sequences fit in a request to `model`.
     fn max_stops(self, model: &str) -> usize {
         match self {

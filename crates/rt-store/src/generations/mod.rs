@@ -34,7 +34,7 @@ pub use memory::{
     About, Facts, MemoryJob, ReadItem, ReadMessage, Topic, cut_job, has_text,
     memory_job_to_replace, memory_jobs, open_memory_job, save_facts, settle_memory_job,
 };
-pub use queue::{Enqueue, enqueue, recover, reorder, requeue, start};
+pub use queue::{Enqueue, enqueue, recover, reorder, requeue, start, try_write};
 pub use requests::{
     KEPT_REQUESTS, SentRequest, SentSummary, request, request_before, requests, save_request,
 };
@@ -44,6 +44,7 @@ pub use run::{
     End, cancel_queued, finish, flush, flush_thinking, report_progress, set_auto_finish,
     stored_thinking,
 };
+pub(crate) use run::{being_rewritten, mark_rewritten};
 pub use steps::{
     Answer, MAX_ANSWER_BYTES, NewStep, Question, Step, StepState, UNKNOWN, add_steps, answer_step,
     begin_step, end_step, steps,

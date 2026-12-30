@@ -146,6 +146,23 @@ test('the DRY range is sent, 0 as the whole context, and Reset leaves it to the 
   expect(await sent()).not.toHaveProperty('dry_penalty_last_n');
 });
 
+test('two quick Resets of values from an older samplers object both count', { tag: '@phone' }, async ({ page }) => {
+  await env.api.setUserSetting('samplers', { temperature: 0.9, min_p: 0.1, top_k: 40 });
+  await open(page, 'Reply settings');
+  await expect(box(page, 'sampler.min_p')).toHaveValue('0.1');
+  await page.route('**/api/settings', async (route) => {
+    if (route.request().method() === 'POST') await new Promise((r) => setTimeout(r, 400));
+    await route.fallback();
+  });
+  await page.getByRole('button', { name: 'Reset Temperature' }).click();
+  await page.getByRole('button', { name: 'Reset Min P' }).click();
+  await expect.poll(async () => (await entries()).samplers?.value).toEqual({ top_k: 40 });
+  await expect(box(page, 'sampler.temperature')).toHaveValue('');
+  await expect(box(page, 'sampler.min_p')).toHaveValue('');
+  await expect(page.locator('.toast').filter({ hasText: /changed somewhere else/ })).toHaveCount(0);
+  await env.api.setUserSetting('samplers', null);
+});
+
 test('an on or off setting can stay the same for a connection', { tag: '@phone' }, async ({ page }) => {
   await open(page, 'Reply settings');
   await page.getByRole('switch', { name: 'Finish cut-off sentences' }).check();
@@ -304,15 +321,21 @@ test('text that could not be saved stays in the box', { tag: '@phone' }, async (
   await open(page, 'Prompt');
   const prompt = page.getByRole('textbox', { name: 'System prompt' });
   await expect(prompt).toHaveValue('');
-  for (const fail of [(r: Route) => r.abort(), (r: Route) => r.fulfill({ status: 500, body: '' })]) {
+  for (const [fail, says, typed] of [
+    [(r: Route) => r.abort(), /your change was not saved/, 'Long and dear to me.'],
+    [(r: Route) => r.fulfill({ status: 500, body: '' }), /your change may not be saved/, 'Long and dear to me!'],
+  ] as const) {
     const handler = (r: Route) => (r.request().method() === 'POST' ? fail(r) : r.fallback());
     await page.route('**/api/settings', handler);
-    await prompt.fill('Long and dear to me.');
+    // A box left with the same text as before saves nothing, so each try types its own.
+    await prompt.fill(typed);
     const failed = page.locator('.toast');
     await prompt.press('Tab');
-    await expect(failed.first()).toBeVisible();
+    // These saves are not queued, so nothing may promise to send them again.
+    await expect(failed.filter({ hasText: says })).toBeVisible();
+    await expect(failed.filter({ hasText: /sent again/ })).toHaveCount(0);
     await page.waitForTimeout(200);
-    await expect(prompt).toHaveValue('Long and dear to me.');
+    await expect(prompt).toHaveValue(typed);
     await page.unroute('**/api/settings', handler);
   }
   await prompt.fill('Long and dear to me, still.');

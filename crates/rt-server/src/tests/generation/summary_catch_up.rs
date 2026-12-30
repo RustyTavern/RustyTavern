@@ -467,6 +467,28 @@ async fn stop_on_a_chunk_that_handed_over_stops_the_run() {
     assert_eq!(g.job(second.id).await["status"], "cancelled");
 }
 
+/// #916: the route looked for the next chunk before there was one, and the
+/// chunk was over when it asked the store, so that step is called here.
+#[tokio::test]
+async fn a_stop_that_arrived_before_the_hand_over_stops_the_run() {
+    let tokens = slow_tokens();
+    let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    let g = setup(&tokens, 15).await;
+    long_chat(&g, "op-cu6").await;
+    let (_, j) = catch_up(&g, "op-cu6-gen", 0).await;
+    let first = j["id"].as_i64().unwrap();
+    let second = second_chunk_running(&g).await;
+
+    let headers = axum::http::HeaderMap::new();
+    let op_id = "op-cu6-cancel".to_string();
+    let answer = crate::generate::cancel_waiting(&g.h.state, g.me, &headers, op_id, first).await;
+    assert_eq!(answer.unwrap().0["id"].as_i64(), Some(second.id));
+    let d = settled(&g).await;
+    assert_eq!(d["id"].as_i64(), Some(first), "{d}");
+    assert_eq!(g.job(second.id).await["status"], "cancelled");
+    assert_eq!(summary_jobs(&g).await.len(), 2, "nothing more was queued");
+}
+
 /// #819: an empty later chunk fails, and what was finished stays to review.
 #[tokio::test]
 async fn an_empty_later_chunk_keeps_the_finished_ones() {
@@ -615,4 +637,71 @@ async fn a_cut_off_later_chunk_keeps_the_finished_ones() {
     let jobs = summary_jobs(&g).await;
     assert_eq!(jobs.len(), 2, "nothing more was queued");
     assert_eq!((jobs[1].status.as_str(), jobs[1].draft), ("error", None));
+}
+
+/// #1004: the error of a later chunk says that the finished part waits, so
+/// it goes away with that part's draft, accepted or discarded.
+#[tokio::test]
+async fn a_failed_later_chunk_is_not_shown_once_the_finished_part_was_reviewed() {
+    for (tag, verb) in [("op-rev-a", "accept"), ("op-rev-d", "discard")] {
+        let fake = FakeKobold::start_script(
+            &[&["The road", " began."], &[" "]],
+            Duration::from_millis(1),
+        )
+        .await;
+        let url = fake.url();
+        let g = setup_at(fake, &url, json!({})).await;
+        long_chat(&g, tag).await;
+        let (s, j) = catch_up(&g, &format!("{tag}-gen"), 0).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        let d = settled(&g).await;
+        assert_eq!(summary_jobs(&g).await[1].status, "error");
+
+        let (s, j) = post(
+            &g,
+            &format!("/draft/{verb}"),
+            json!({"op_id": format!("{tag}-{verb}"), "generation_id": d["id"], "base_rev": 0}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        assert_eq!(draft(&g).await, Value::Null, "{verb}: nothing waits");
+    }
+}
+
+/// A new run that fails at its first part still says so after an earlier
+/// one was reviewed.
+#[tokio::test]
+async fn a_new_failure_after_a_reviewed_part_is_shown() {
+    let fake = FakeKobold::start_script(
+        &[&["The road", " began."], &[" "], &[" "]],
+        Duration::from_millis(1),
+    )
+    .await;
+    let url = fake.url();
+    let g = setup_at(fake, &url, json!({})).await;
+    long_chat(&g, "op-new").await;
+    let (s, j) = catch_up(&g, "op-new-gen", 0).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let d = settled(&g).await;
+    let (s, j) = post(
+        &g,
+        "/draft/accept",
+        json!({"op_id": "op-new-accept", "generation_id": d["id"], "base_rev": 0}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (s, j) = catch_up(&g, "op-new-again", j["rev"].as_i64().unwrap()).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let id = j["id"].as_i64().unwrap();
+
+    for _ in 0..1500 {
+        let d = draft(&g).await;
+        if d["status"] == "error" {
+            assert_eq!(d["id"].as_i64(), Some(id), "{d}");
+            assert!(!d["error"].as_str().unwrap().contains("accept it"), "{d}");
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the failure never showed: {}", draft(&g).await);
 }
