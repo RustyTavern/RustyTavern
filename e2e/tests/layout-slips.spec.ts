@@ -62,3 +62,23 @@ test('sampler boxes do not overlap or leave the page', { tag: '@phone' }, async 
     }
   }
 });
+
+// Servo widened this dialog with an ordinary line of text (#1088). Chromium
+// wraps that line, so a model name that cannot wrap stands in for it. More
+// than 12 models show the search box, fewer a plain list.
+for (const count of [13, 2]) {
+  test(`the Add connection dialog is not wider than its frame with ${count} long model names`, { tag: '@phone' }, async ({ page }) => {
+    const models = Array.from({ length: count }, (_, i) => `model-${i}-${'long_name_'.repeat(12)}`);
+    const caps = { kind: 'openai_chat', version: null, model: models[0], context_length: null, can_stream: true, can_count_tokens: false, can_abort: false, vision: false, models };
+    await page.route('**/api/connections/probe', (r) => r.fulfill({ json: { base_url: 'https://models.example/v1/', caps } }));
+    await openTab(page, 'connections');
+    await page.getByRole('textbox', { name: 'Server address' }).fill('https://models.example/v1');
+    await page.getByRole('button', { name: 'Check', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Server found' });
+    await expect(dialog.getByRole('button', { name: 'Add connection' })).toBeFocused();
+    const form = await dialog.locator('form').evaluate((el) => ({ left: el.scrollLeft, content: el.scrollWidth, frame: el.clientWidth }));
+    expect(form.content).toBeLessThanOrEqual(form.frame);
+    expect(form.left).toBe(0);
+    await expect(dialog.getByRole('heading', { name: 'Server found' })).toBeInViewport();
+  });
+}
