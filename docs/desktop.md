@@ -40,7 +40,9 @@ The window can show a RustyTavern server that runs somewhere else, such as a hom
 
 ## Tray icon and closing
 
-Closing the window hides it; the server keeps running so phones and browsers stay connected. The tray icon brings the window back (left click, or "Open RustyTavern"), opens the same address in your browser, or quits. Where no tray is available, closing the window quits.
+Closing the window hides it; the server keeps running so phones and browsers stay connected. The tray icon brings the window back (left click, or "Open RustyTavern"), opens the same address in your browser, or quits. Where nothing shows tray icons, closing the window quits. On Linux that is a desktop without a StatusNotifier host, such as GNOME without the AppIndicator extension; RustyTavern asks each time the window closes, because a tray may start later.
+
+Wayland has no way to hide a window. There, closing the Servo window ends the window program, and the tray icon starts it again with the page loaded anew. The system webview is hidden as usual.
 
 Other options:
 
@@ -67,6 +69,8 @@ Pull requests do not compile this program, so test a change to it by hand. On Li
 ```
 cd crates/rt-servo-host && xvfb-run -a cargo test --locked --target-dir ../../target/servo-host -- --include-ignored
 ```
+
+It also closes the window on Wayland, in a `sway` without a screen, so it needs `sway` installed.
 
 ## Console and logs on Windows
 
