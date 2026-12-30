@@ -85,7 +85,9 @@
 
 <style>
   .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; padding: 12px; padding-bottom: calc(12px + var(--kb, 0px)); }
-  .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(440px, 100%); max-height: 100%; overflow-y: auto; display: grid; gap: 10px; margin: 0; box-sizing: border-box; }
+  /* minmax(0, 1fr), not auto: an auto column grows past the dialog with a line
+     that does not wrap, and Servo counts the check box text as one (#1088). */
+  .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(440px, 100%); max-height: 100%; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 0; box-sizing: border-box; }
   h2 { margin: 0; font-size: var(--text-2xl); }
   dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
   dt { color: var(--muted); font-size: var(--text-sm); align-self: center; }
@@ -94,7 +96,7 @@
   .small { font-size: var(--text-sm); }
   .warn { color: var(--danger); }
   .check { display: flex; gap: 6px; align-items: flex-start; }
-  .field { display: grid; gap: 2px; }
+  .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .field input, .field :global(.select) { width: 100%; box-sizing: border-box; }
   .row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 </style>
