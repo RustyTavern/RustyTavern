@@ -137,6 +137,30 @@ pub fn cancel_queued(conn: &Connection, id: i64) -> Result<bool> {
     Ok(true)
 }
 
+/// Marks what covers a regenerated or continued reply out of date, if the
+/// job gave it text (#1071, #1072). Done when the job is over: one that ends
+/// without text changes nothing, and a summary saved while the text still
+/// arrives can miss the rest of it.
+pub(super) fn mark_covering(conn: &Connection, g: &GenView, output: &str) -> Result<()> {
+    let (GenKind::Swipe | GenKind::Continue, Some(m)) = (g.kind, g.message_id) else {
+        return Ok(());
+    };
+    if output.trim().is_empty() {
+        return Ok(());
+    }
+    // Deleting the reply marked them already, and bringing it back will. Its
+    // chat can be in the trash, which must not keep the job from ending.
+    let live: bool = conn.query_row(
+        "SELECT deleted_at IS NULL FROM messages WHERE id = ?1",
+        params![m],
+        |r| r.get(0),
+    )?;
+    if !live {
+        return Ok(());
+    }
+    crate::memory::mark_stale(conn, g.user_id, g.chat()?, &[m])
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
     Done,
@@ -257,6 +281,7 @@ pub fn finish(
             }
             _ => {
                 write_text(conn, m, s, &format!("{}{output}", g.prefix))?;
+                mark_covering(conn, &g, output)?;
                 let status = if end == End::Error {
                     "error"
                 } else {
