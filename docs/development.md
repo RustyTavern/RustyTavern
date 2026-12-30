@@ -163,6 +163,23 @@ npm --prefix e2e test                                      # or: npx --prefix e2
 
 A failed test keeps a trace and a screenshot in `e2e/test-results/` (`npx playwright show-trace <zip>`). Every feature a person can click or call ships with a test here: if a check would otherwise go into [checkpoints-runbook.md](checkpoints-runbook.md), write it as a test instead. Only checks that need the owner's real library, a real phone, Tailscale or a real model belong in the runbook.
 
+## Release archives on other distributions
+
+`scripts/vm-test` tests a Linux x86_64 release archive in throwaway virtual machines, to find what GitHub's Ubuntu runners hide, such as a library they already have. Run it by hand on a Linux computer with KVM. It needs no root. It does need QEMU, `ssh`, `genisoimage` and Podman, and names what is missing.
+
+```
+gh release download v0.5.0 -p '*x86_64-unknown-linux-gnu.tar.gz'
+scripts/vm-test rustytavern-v0.5.0-x86_64-unknown-linux-gnu.tar.gz          # every machine
+scripts/vm-test rustytavern-v0.5.0-x86_64-unknown-linux-gnu.tar.gz void     # one of them
+scripts/vm-test --list
+```
+
+Each machine is tested in three stages, every one from a clean copy: `bare` (as installed), `desktop` (X11, no WebKitGTK) and `webkit` (the desktop with WebKitGTK). The checks are `--version`, `--help`, `--headless` serving the page, and the window with each engine. The result is a table, and the exit code is 1 when a check failed.
+
+The first run downloads the images and installs packages in them, which took about 10 minutes and 5 GB for two machines. Later runs take about 2 minutes. Everything is in `~/rt-vms` (`--dir` or `RT_VM_DIR` changes it): logs and screenshots in `results/`, images in `images/` and `prepared/`. Look at the screenshots too: a check only sees that something was drawn. Delete `prepared/` to get newer packages, or the whole folder to start over.
+
+To add a distribution, add an entry to `MACHINES` in the script: an image address, the checksum file next to it, and the commands that install the desktop and WebKitGTK. `cloud` is for an image with cloud-init, `rootfs` for a root filesystem archive, which also needs commands that install a kernel. The archive is built for glibc, so Alpine and other musl systems cannot run it.
+
 ## What cannot be checked here
 
 Say so in the PR under "How to test" when a change touches one of these, and add it to [checkpoints.md](checkpoints.md) if it is not there:
