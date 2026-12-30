@@ -4852,6 +4852,7 @@ dependencies = [
  "rt-core",
  "serde",
  "serde_json",
+ "unicode-normalization",
 ]
 
 [[package]]

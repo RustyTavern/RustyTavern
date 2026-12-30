@@ -3,7 +3,7 @@
 //! The chat history: what the speaker knows of it (GRP-07), with
 //! prompt-only regex scripts applied (PRM-07) and images marked.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rt_core::knowledge::{self, History};
 use rt_core::names;
@@ -13,36 +13,123 @@ use rt_store::generations::{self as gens, HistoryTurn};
 use rt_store::rusqlite::Connection;
 
 use super::job::LeftOut;
-use super::{JobContext, PromptContext, memory, summary, tracker};
+use super::{JobContext, PromptContext, memory, recall, summary, tracker};
 
 pub(super) struct Loaded {
     /// Hidden messages already left out.
     turns: Vec<HistoryTurn>,
-    /// The messages a limited speaker was there for; `None` when they know
-    /// the whole chat.
-    seen: Option<HashSet<i64>>,
+    /// Every message up to here, hidden ones too, oldest first.
+    all: Vec<i64>,
+    /// What a limited speaker was there for; `None` when they know the whole
+    /// chat.
+    there: Option<There>,
     /// Who `{{char}}` is in messages no character wrote.
     first_member: String,
+    spoke_before: bool,
+}
+
+/// A message of the branch, whether or not it is in the history: a summary,
+/// a memory or a tracker can still tell of one that is hidden (#851) or
+/// deleted (#1029).
+#[derive(Clone, Copy)]
+struct Moment {
+    id: i64,
+    /// The speaker was in the chat when it was written.
+    present: bool,
+}
+
+struct There {
+    /// The branch, oldest first.
+    branch: Vec<Moment>,
+    /// Messages off the branch that a text still tells of, and those between
+    /// them and it: deleted from the end of the chat before a newer one was
+    /// written (#1063). Each with the one it follows, if that is here too.
+    beside: HashMap<i64, (Moment, Option<i64>)>,
+}
+
+impl There {
+    /// The branch with what is beside it of one text, which tells of `told`.
+    /// Not what only another text tells of: that must not make a gap in this
+    /// one.
+    fn with(&self, told: impl IntoIterator<Item = i64>) -> Vec<Moment> {
+        let mut own = HashMap::new();
+        for id in told {
+            let mut next = Some(id);
+            while let Some((m, after)) = next.and_then(|id| self.beside.get(&id)) {
+                if own.insert(m.id, *m).is_some() {
+                    break;
+                }
+                next = *after;
+            }
+        }
+        let mut all = self.branch.clone();
+        if !own.is_empty() {
+            all.extend(own.into_values());
+            // Ids rise with time, along a branch and beside it.
+            all.sort_unstable_by_key(|m| m.id);
+        }
+        all
+    }
 }
 
 pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> {
-    let mut turns = gens::history(c, cx.chat_id, cx.history_end)?;
+    let branch = gens::branch(c, cx.chat_id, cx.history_end)?;
+    let live = branch.iter().filter(|(_, trashed)| !trashed);
+    let all: Vec<i64> = live.map(|&(id, _)| id).collect();
+    let mut turns = gens::turns(c, &all)?;
+    // A reply that failed before its first word says nothing of a scene.
+    let spoke_before = turns.iter().any(|h| {
+        h.author_kind == "character" && h.author_id == cx.speaker.id && !h.text.trim().is_empty()
+    });
     turns.retain(|h| !h.hidden);
-    let seen = match (cx.speaker.id, cx.speaker.knows) {
+    let there = match (cx.speaker.id, cx.speaker.knows) {
         (None, _) | (_, History::All) => None,
-        (Some(id), _) => {
-            let ids: Vec<i64> = turns.iter().map(|h| h.id).collect();
-            Some(rt_store::presence::seen_by(c, id, &ids)?)
+        (Some(who), _) => {
+            let ids: Vec<i64> = branch.iter().map(|&(id, _)| id).collect();
+            let seen = rt_store::presence::seen_by(c, who, &ids)?;
+            let moment = |id| Moment {
+                id,
+                present: seen.contains(&id),
+            };
+            Some(There {
+                branch: ids.into_iter().map(moment).collect(),
+                beside: HashMap::new(),
+            })
         }
     };
     Ok(Loaded {
         turns,
-        seen,
+        all,
+        there,
         first_member: rt_store::names::first_member(c, cx.chat_id)?,
+        spoke_before,
     })
 }
 
 impl Loaded {
+    /// Looks up whether a limited speaker was there for those of `told` that
+    /// are not on the branch.
+    pub(super) fn look_beside(
+        &mut self,
+        c: &Connection,
+        cx: &JobContext,
+        told: &[i64],
+    ) -> rt_store::Result<()> {
+        let (Some(there), Some(who)) = (&mut self.there, cx.speaker.id) else {
+            return Ok(());
+        };
+        let branch = there.branch.iter().map(|m| m.id).collect();
+        let beside = rt_store::memory::beside(c, &branch, told)?;
+        let ids: Vec<i64> = beside.keys().copied().collect();
+        let seen = rt_store::presence::seen_by(c, who, &ids)?;
+        let moment = |(id, after)| {
+            let present = seen.contains(&id);
+            (id, (Moment { id, present }, after))
+        };
+        there.beside = beside.into_iter().map(moment).collect();
+        Ok(())
+    }
+
     /// Leaves out everything before this message.
     pub(super) fn start_at(&mut self, id: i64) {
         if let Some(at) = self.turns.iter().position(|h| h.id == id) {
@@ -55,8 +142,20 @@ impl Loaded {
 pub(super) struct Added {
     /// Ids of the messages in `Input::history`.
     pub(super) shown: Vec<i64>,
+    all: Vec<i64>,
     pub(super) skipped: Vec<Skipped>,
     pub(super) left_out: Option<LeftOut>,
+    /// All the speaker may know, also what a summary or a memory takes out
+    /// of the history later. Empty when nothing is to be recalled.
+    pub(super) known: Vec<recall::Known>,
+}
+
+impl Added {
+    /// Runs once nothing more leaves the history.
+    pub(super) fn add_unbroken(&self, input: &mut Input) {
+        let pairs = self.all.iter().rev().zip(self.shown.iter().rev());
+        input.unbroken = pairs.take_while(|(all, shown)| all == shown).count();
+    }
 }
 
 /// Adds the history. Takes `summary` away, and each of `memories` and
@@ -71,14 +170,18 @@ pub(super) fn add(
 ) -> Added {
     let mut turns = loaded.turns;
     let left_out = loaded
-        .seen
-        .map(|seen| limit(&mut turns, &seen, summary, memories, trackers, cx));
+        .there
+        .map(|there| limit(&mut turns, &there, summary, memories, trackers, cx));
     // Scripts change the copy of the history sent to the model; stored
     // messages stay as they are.
     let mut scripts = Prepared::new(cx.scripts, Stage::Prompt);
     let budget = Budget::default();
     let first_member = loaded.first_member;
+    input.spoke_before = loaded.spoke_before;
     let mut shown = Vec::with_capacity(turns.len());
+    let recall = recall::wanted(cx.g);
+    let mut known = Vec::new();
+    let mut numbers = loaded.all.iter().zip(1..);
     input.history = turns
         .into_iter()
         .map(|h| {
@@ -100,6 +203,19 @@ pub(super) fn add(
                 Some(t) if !scripts.is_empty() => scripts.apply(t, Stage::Prompt, &text, &budget),
                 _ => text,
             };
+            if recall {
+                known.push(recall::Known {
+                    role,
+                    line: rt_prompt::recall::Line {
+                        id: h.id,
+                        // Both lists are in the chat's order.
+                        number: numbers.find(|(id, _)| **id == h.id).map_or(0, |(_, n)| n),
+                        name: h.name.clone(),
+                        text: text.clone(),
+                        in_prompt: false,
+                    },
+                });
+            }
             // On a model that sees images, each attachment sits after the
             // text it came with; other models get the text alone.
             if cx.vision {
@@ -118,42 +234,54 @@ pub(super) fn add(
     crate::scripts::log_skipped(&skipped, "the prompt");
     Added {
         shown,
+        all: loaded.all,
         skipped,
         left_out,
+        known,
     }
 }
 
 fn limit(
     turns: &mut Vec<HistoryTurn>,
-    seen: &HashSet<i64>,
+    there: &There,
     summary: &mut summary::Loaded,
     memories: &mut memory::Loaded,
     trackers: &mut tracker::Loaded,
     cx: &PromptContext,
 ) -> LeftOut {
-    let flags_for = |covered: &dyn Fn(i64) -> bool| -> Vec<knowledge::Turn> {
-        turns
+    let limit = |moments: &[Moment], covered: &dyn Fn(i64) -> bool, has_summary| {
+        let flags: Vec<knowledge::Turn> = moments
             .iter()
-            .map(|h| knowledge::Turn {
-                present: seen.contains(&h.id),
-                covered: covered(h.id),
+            .map(|m| knowledge::Turn {
+                present: m.present,
+                covered: covered(m.id),
             })
-            .collect()
+            .collect();
+        knowledge::limit(&flags, has_summary, cx.speaker.knows)
     };
     // The summary's rule, for each memory on its own.
-    memories.limit(|covered| {
-        let covered: HashSet<i64> = covered.iter().copied().collect();
-        let flags = flags_for(&|id| covered.contains(&id));
-        knowledge::limit(&flags, true, cx.speaker.knows).summary
+    memories.limit(|told| {
+        let told: HashSet<i64> = told.iter().copied().collect();
+        let moments = there.with(told.iter().copied());
+        limit(&moments, &|id| told.contains(&id), true).summary
     });
     tracker::limit(trackers, |covered| {
-        knowledge::limit(&flags_for(covered), true, cx.speaker.knows).summary
+        limit(&there.branch, covered, true).summary
     });
-    let covered = summary.as_ref().map(|(_, c)| c);
-    let flags = flags_for(&|id| covered.is_some_and(|c| c.contains(&id)));
-    let kept = knowledge::limit(&flags, summary.is_some(), cx.speaker.knows);
-    let mut keep = kept.keep.iter();
-    turns.retain(|_| keep.next().copied().unwrap_or(true));
+    let moments = there.with(summary.iter().flat_map(|s| s.tells_of.iter().copied()));
+    let covered = |id| {
+        summary
+            .as_ref()
+            .is_some_and(|s| s.covered.contains(&id) || s.tells_of.contains(&id))
+    };
+    let kept = limit(&moments, &covered, summary.is_some());
+    let keep: HashSet<i64> = moments
+        .iter()
+        .zip(&kept.keep)
+        .filter_map(|(m, &keep)| keep.then_some(m.id))
+        .collect();
+    let before = turns.len();
+    turns.retain(|h| keep.contains(&h.id));
     let summary_dropped = summary.is_some() && !kept.summary;
     if summary_dropped {
         *summary = None;
@@ -161,7 +289,8 @@ fn limit(
     LeftOut {
         name: cx.speaker.name.clone(),
         history: cx.speaker.knows,
-        messages: kept.left_out(),
+        // Hidden and deleted ones are in nobody's history.
+        messages: before - turns.len(),
         summary: summary_dropped,
     }
 }

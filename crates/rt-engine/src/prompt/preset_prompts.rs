@@ -5,12 +5,11 @@
 //! built-in system prompt.
 
 use rt_core::preset_prompts::{CHAT_HISTORY, MAIN, POST_HISTORY, PresetPrompts, PromptEntry};
-use rt_prompt::{Built, Injection, Input, Piece, Role};
+use rt_prompt::{Injection, Input, Piece, Role};
 use rt_store::generations::{GenKind, GenView};
 
 use super::PromptContext;
 use super::card::card_text;
-use crate::JobError;
 
 /// Where a queued job keeps the entries, so a preset edited while the job
 /// waits does not change its reply.
@@ -62,20 +61,6 @@ pub(super) fn add(preset: Loaded, cx: &PromptContext, shown: &mut Vec<i64>, inpu
         shown.clear();
     }
     place(&preset, &own, input);
-}
-
-/// Refuses a prompt whose preset leaves no room for the newest message: the
-/// model would answer without it, and nothing would say so.
-pub(super) fn check_room(input: &Input, built: &Built) -> Result<(), JobError> {
-    let room = input.context_length.saturating_sub(input.max_tokens);
-    let no_message = !input.history.is_empty() && built.dropped == input.history.len();
-    if built.tokens <= room && !no_message {
-        return Ok(());
-    }
-    Err(JobError::invalid(format!(
-        "The preset's prompt entries, the character and the newest message do not fit in the context: there is room for {room} tokens beside a reply of up to {}. Raise the context size, turn off entries of the preset or pick a connection with a larger context.",
-        input.max_tokens
-    )))
 }
 
 /// The card's own instructions.

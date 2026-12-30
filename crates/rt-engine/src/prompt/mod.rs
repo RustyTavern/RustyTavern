@@ -22,8 +22,10 @@ mod parts;
 mod persona;
 mod preset_prompts;
 mod preset_tools;
+mod recall;
 mod reply;
 mod revise;
+mod room;
 mod speaker;
 mod st;
 mod summary;
@@ -40,6 +42,7 @@ pub use options::{context_length, setting};
 pub use preset_prompts::PRESET_PROMPTS;
 pub(crate) use preset_tools::from_preset;
 pub use preset_tools::{FirstCall, PRESET_TOOLS};
+pub use recall::RecalledMessage;
 pub(crate) use text::{asked, prepare_alone};
 pub use tools::Toolset;
 
@@ -107,10 +110,16 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
                 chat_id,
                 g: gc,
             };
+            let mut history = history::load(c, &cx)?;
+            let summary = summary::load(c, &cx)?;
+            let memories = memory::load(c, &cx)?;
+            let mut told = memories.tells_of();
+            told.extend(summary.iter().flat_map(|s| &s.tells_of));
+            history.look_beside(c, &cx, &told)?;
             let parts = (
-                history::load(c, &cx)?,
-                summary::load(c, &cx)?,
-                memory::load(c, &cx)?,
+                history,
+                summary,
+                memories,
                 tracker::load(c, &cx)?,
                 persona::load(c, &cx)?,
                 lore::load(c, &cx)?,
@@ -154,6 +163,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
 
     let req = &g.request;
     let mut limits = Limits::of(req, &conn_view.caps);
+    let reply_tokens = limits.max_tokens as usize;
     if let Some(r) = g.revise() {
         limits.fit_revision(rt_prompt::estimate_tokens(&r.text) as u64);
     }
@@ -171,14 +181,17 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
             .unwrap_or(false)
             && part.is_none(),
     };
+    let mut format = if chat {
+        // Chat backends apply the model's own template.
+        Format::chat(false)
+    } else {
+        format_from(req, limits.model.as_deref())
+    };
+    // Only names tell group members apart, so a format that leaves them out
+    // gets them in a group (#998).
+    format.names |= !members.is_empty();
     let mut input = Input {
-        // Chat backends apply the model's own template; names tell group
-        // members apart.
-        format: if chat {
-            Format::chat(!members.is_empty())
-        } else {
-            format_from(req, limits.model.as_deref())
-        },
+        format,
         chat,
         context_length: limits.context_length as usize,
         max_tokens: limits.max_tokens as usize,
@@ -225,6 +238,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     let from_preset = preset_order.is_some();
     preset_prompts::add(preset_order, &cx, &mut history.shown, &mut input);
     order.add(&mut history.shown, &mut input);
+    history.add_unbroken(&mut input);
     // Whoever reads the prompt adds its own text.
     if part.is_none() {
         st::add(st, &history.shown, &mut input);
@@ -238,9 +252,15 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     let mut toolset = tools::Toolset::new(offers, preset, edited);
     toolset.add(&mut input);
 
-    let mut built = rt_prompt::build(&input, &images::count_with_images);
-    if from_preset && edited.is_none() {
-        preset_prompts::check_room(&input, &built)?;
+    let (mut built, rounds) = toolset.fit_first(&mut input);
+    // Other jobs ask for something else than an answer to that message.
+    if g.kind.is_reply() && edited.is_none() {
+        room::check(&input, &built, reply_tokens, from_preset)?;
+    }
+    let mut recalled = Vec::new();
+    if edited.is_none() {
+        let known = std::mem::take(&mut history.known);
+        recalled = recall::rebuild(known, &history.shown, &mut built, g, &mut input).await?;
     }
     if let Some(edited) = edited {
         lore = None;
@@ -258,8 +278,9 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     }
     let mut request = request_for(g, &built, limits, stop, images);
     request.tools = toolset.specs();
-    request.rounds = toolset.state();
-    toolset.keep(input);
+    request.rounds = rounds;
+    let recall_share = recall::share(g, input.context_length);
+    toolset.keep(input, recall_share);
     Ok(Job {
         kind,
         target,
@@ -276,6 +297,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         summary: None,
         left_out: history.left_out,
         memories_left_out,
+        recalled,
     })
 }
 

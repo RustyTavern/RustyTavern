@@ -49,7 +49,7 @@ jobs:
         run: node --test scripts/*.test.mjs
       # Here because this job is required.
       - name: How the release workflows are used
-        uses: AbyssinianSystems/release-workflows/check-project@f263b44ed3dfff800798ba3a0fbf21e1df7a1a9e # v1.2.1
+        uses: AbyssinianSystems/release-workflows/check-project@01a2267ba25880e5e8275a3accefd6fbc5179844 # v1.3.0
       # The title becomes the squash commit, so the commits in the branch are
       # not checked: without force-pushes a bad message could not be fixed.
       # Here and not in a job of its own so that a required check enforces it
@@ -103,17 +103,28 @@ jobs:
           TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           REF: ${{ github.ref }}
+          # A pull request's merge commit and its parents, to see what changed.
+          DEPTH: ${{ github.event_name == 'pull_request' && 2 || 1 }}
         run: |
           git init -q --object-format=sha256 .
-          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
+          git fetch -q --depth="$DEPTH" "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
           git checkout -q FETCH_HEAD
+      # No answer means run: the steps below skip only on a clear "false".
+      - name: Does this change a Rust input?
+        id: changed
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: node scripts/rust-needed.mjs
       - name: Rust, from rust-toolchain.toml
+        if: steps.changed.outputs.run != 'false'
         run: rustup toolchain install
       - name: Desktop window libraries
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && steps.changed.outputs.run != 'false'
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.changed.outputs.run != 'false'
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        if: steps.changed.outputs.run != 'false'
 
   # Linux and Windows test every pull request and every push. macOS does not:
   # GitHub often has no macOS runner to give (#490), and that held up every
@@ -139,28 +150,45 @@ jobs:
           TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           REF: ${{ github.ref }}
+          # A pull request's merge commit and its parents, to see what changed.
+          DEPTH: ${{ github.event_name == 'pull_request' && 2 || 1 }}
         run: |
           git init -q --object-format=sha256 .
-          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
+          git fetch -q --depth="$DEPTH" "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
           git checkout -q FETCH_HEAD
+      # No answer means run: the steps below skip only on a clear "false".
+      - name: Does this change a Rust input?
+        id: changed
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: node scripts/rust-needed.mjs
       # aws-lc-sys records the short (8.3) form of its source path, and the
       # short name a folder gets (AWS-LC~1 or ~2) depends on the order crates
       # were unpacked in. A cache built with one order made every later run
       # rebuild aws-lc-sys and what depends on it (about 40 s). Without short
       # names the recorded path is the same on every runner.
       - name: Stable paths for cached build scripts
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.changed.outputs.run != 'false'
         run: fsutil behavior set disable8dot3 1
       - name: Rust, from rust-toolchain.toml
+        if: steps.changed.outputs.run != 'false'
         run: rustup toolchain install
       - name: Desktop window libraries
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && steps.changed.outputs.run != 'false'
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.changed.outputs.run != 'false'
         with:
           # Leaves behind the Windows cache that holds the short paths.
           key: ${{ runner.os == 'Windows' && 'long-paths' || '' }}
-      - run: cargo test --workspace --locked
+      # No answer means every crate is tested.
+      - name: Which crates can this not reach?
+        id: tests
+        if: github.event_name == 'pull_request' && steps.changed.outputs.run != 'false'
+        continue-on-error: true
+        run: node scripts/rust-tests.mjs
+      - run: cargo test --workspace --locked ${{ steps.tests.outputs.exclude }}
+        if: steps.changed.outputs.run != 'false'
 
   test-windows:
     name: test (windows-latest)
@@ -168,6 +196,9 @@ jobs:
     env: *test-env
     steps: *test-steps
 
+  # On a pull request the image is built only when the change can break it alone
+  # (#803). Every push builds it. The choice is a step in the job, because a
+  # required check has to report on every pull request.
   docker:
     runs-on: ubuntu-latest
     steps:
@@ -179,17 +210,27 @@ jobs:
           TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           REF: ${{ github.ref }}
+          # A pull request's merge commit and its parents, to see what changed.
+          DEPTH: ${{ github.event_name == 'pull_request' && 2 || 1 }}
         run: |
           git init -q --object-format=sha256 .
-          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
+          git fetch -q --depth="$DEPTH" "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
           git checkout -q FETCH_HEAD
+      # No answer means build: the steps below skip only on a clear "false".
+      - name: Can this change the image?
+        id: changed
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: node scripts/docker-needed.mjs
       # The dependency layer comes from the cache that runs on main save;
       # pull requests read it and never write, so they cannot fill the quota.
       # Without LTO, because this image is only smoke tested: the one that
       # ships is built once per release, by semantic-release.yml.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.changed.outputs.run != 'false'
       - name: Build the server image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        if: steps.changed.outputs.run != 'false'
         with:
           context: .
           load: true
@@ -200,6 +241,7 @@ jobs:
           cache-from: type=gha,scope=docker-pr
           cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'type=gha,scope=docker-pr,mode=max' || '' }}
       - name: Smoke test
+        if: steps.changed.outputs.run != 'false'
         run: scripts/smoke-image rustytavern:ci
 
   # End-to-end tests (e2e/): the real server on scratch data, driven by a
@@ -377,26 +419,37 @@ jobs:
           TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           REF: ${{ github.ref }}
+          # A pull request's merge commit and its parents, to see what changed.
+          DEPTH: ${{ github.event_name == 'pull_request' && 2 || 1 }}
         run: |
           git init -q --object-format=sha256 .
-          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
+          git fetch -q --depth="$DEPTH" "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
           git checkout -q FETCH_HEAD
+      # No answer means run: the steps below skip only on a clear "false".
+      - name: Does this change a Rust input?
+        id: changed
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: node scripts/rust-needed.mjs
       - name: Rust, from rust-toolchain.toml
+        if: steps.changed.outputs.run != 'false'
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.changed.outputs.run != 'false'
       - name: Counts against the baseline and budgets
+        if: steps.changed.outputs.run != 'false'
         env:
           RT_PERF_RESULTS: perf-results.json
         run: cargo run -p rt-perf --release --locked -- check
       - name: Keep the measured counts
-        if: always()
+        if: always() && steps.changed.outputs.run != 'false'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: perf-results-linux
           path: perf-results.json
           if-no-files-found: ignore
       - name: Baseline increases need the perf-baseline-increase label
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.changed.outputs.run != 'false'
         env:
           TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

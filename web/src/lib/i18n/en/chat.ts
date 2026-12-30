@@ -432,6 +432,8 @@ export const chat = {
     },
     scenario: 'Scenario for the whole group',
     scenarioPlaceholder: "Leave empty to use each character's own scenario",
+    scenarioHint:
+      'Says where everyone is, which keeps the characters together in one place. It is used instead of the scenarios on their cards.',
   },
   greeting: {
     title: 'How the chat opens',
@@ -489,6 +491,8 @@ export const chat = {
       other: '{name} was not in the chat for {count} messages, so they are left out.',
     },
     summaryLeftOut: 'The summary is left out: it covers messages {name} was not there for.',
+    recalled: { one: 'Recalled {count} earlier message', other: 'Recalled {count} earlier messages' },
+    recalledFor: 'Message {number}, {name}. Matched: {words}',
     firstCalls: 'The preset starts the reply with: {calls}. The results are added when they have run.',
     countExactly: 'Count exactly',
     parts: 'Parts',

@@ -18,7 +18,7 @@ use rt_engine::scene::{
 use rt_store::StoreError;
 use rt_store::generations::{self as gens, About, GenView, MemoryJob, Topic};
 use rt_store::memory::entries::{self, MadeFrom, Memory, Mode, NewMemory};
-use rt_store::memory::{Range, Source, books, combine, scene, topic};
+use rt_store::memory::{Range, Source, Told, books, combine, scene, topic};
 use rt_store::rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -707,8 +707,19 @@ pub async fn save(
             Some(book) => book,
             None => books::own_or_new(tx, uid, chat_id)?.id,
         };
+        // The text can still tell of the ones deleted since (#1063).
+        let tells_of = if now.range == Some(range) {
+            Vec::new()
+        } else {
+            vec![Told {
+                chat_id,
+                range,
+                source: false,
+            }]
+        };
         let new = NewMemory {
             ranges: now.range.into_iter().collect(),
+            tells_of,
             ..new
         };
         let memory = entries::create(tx, uid, book, &new)?;

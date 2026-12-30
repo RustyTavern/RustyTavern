@@ -12,6 +12,7 @@ use crate::chat_shelves::MAX_CHATS;
 use crate::error::StoreError;
 use crate::generations;
 use crate::library::decompress;
+use crate::memory::{Told, copied_part, entries};
 
 /// The records a copy holds, by row id.
 #[derive(Debug, Clone, Default)]
@@ -890,13 +891,23 @@ fn memory(conn: &Connection, chat_id: i64, messages: &[Message]) -> Result<Vec<M
             last: r.get(at + 2)?,
             source: r.get(at + 3)?,
             prompt: r.get(at + 4)?,
+            tells_of: entries::told(r, at + 5)?,
         })
+    };
+    let here = |t: &mut MemoryText| -> Result<()> {
+        let mut told = Vec::with_capacity(t.tells_of.len());
+        for &old in &t.tells_of {
+            let part = copied_part(conn, old.range, |id| have.contains(&id).then_some(id))?;
+            told.extend(part.map(|range| Told { range, ..old }));
+        }
+        t.tells_of = told;
+        Ok(())
     };
     let mut out: Vec<Memory> = conn
         .prepare_cached(
             "SELECT e.id, r.uid, e.rev, e.created_at, 0, e.kind, e.stale, e.updated_at,
                     e.deleted_at, e.content, e.first_message_id, e.last_message_id, e.source,
-                    e.prompt
+                    e.prompt, e.extra
              FROM memory_entries e JOIN copied_records r ON r.kind = 'memory' AND r.local_id = e.id
              WHERE e.chat_id = ?1 AND e.book_id IS NULL ORDER BY e.id",
         )?
@@ -917,7 +928,7 @@ fn memory(conn: &Connection, chat_id: i64, messages: &[Message]) -> Result<Vec<M
         m.versions = conn
             .prepare_cached(
                 "SELECT rev, cleared, created_at, content, first_message_id, last_message_id,
-                        source, prompt, stale
+                        source, prompt, extra, stale
                  FROM memory_entry_versions WHERE entry_id = ?1 ORDER BY rev",
             )?
             .query_map(params![m.meta.id], |r| {
@@ -926,11 +937,15 @@ fn memory(conn: &Connection, chat_id: i64, messages: &[Message]) -> Result<Vec<M
                     cleared: r.get(1)?,
                     created_at: r.get(2)?,
                     text: text(r, 3)?,
-                    stale: r.get(8)?,
+                    stale: r.get(9)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
         m.versions.retain(|v| whole(&v.text));
+        here(&mut m.now)?;
+        for v in &mut m.versions {
+            here(&mut v.text)?;
+        }
     }
     Ok(out)
 }

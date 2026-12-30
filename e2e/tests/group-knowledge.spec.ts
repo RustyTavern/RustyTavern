@@ -30,7 +30,7 @@ test('a late joiner only knows what they were there for', async ({ page }) => {
   const [a, b, c] = chars.map((x) => x.id);
   const created = await env.api.post('/api/chats/group', { character_ids: [a, b] });
   const chatId = created.chat_id;
-  await env.api.post(`/api/chats/${chatId}/messages`, { text: 'The map is under the floor.' });
+  const map = await env.api.post(`/api/chats/${chatId}/messages`, { text: 'The map is under the floor.' });
   const rev = async () => (await env.api.get<any>(`/api/chats/${chatId}`)).rev;
   await env.api.post(`/api/chats/${chatId}/members`, { character_id: c, base_rev: await rev() });
   // Only the newcomer can be picked, so the preview is theirs.
@@ -62,4 +62,43 @@ test('a late joiner only knows what they were there for', async ({ page }) => {
   const preview = await env.api.post<any>(`/api/chats/${chatId}/prompt`, { kind: 'new', target: c });
   expect(preview.prompt).not.toContain('under the floor');
   expect(preview.prompt).toContain('Welcome aboard.');
+
+  // Hiding what a summary covers does not make it known to them (#851).
+  await env.api.post(`/api/chats/${chatId}/summary`, {
+    base_rev: 0,
+    content: 'They hid a map.',
+    last_message_id: map.message.id,
+  });
+  for (const m of view.messages.filter((m: any) => m.id <= map.message.id)) {
+    await env.api.post(`/api/messages/${m.id}/edit`, { base_rev: m.rev, hidden: true });
+  }
+  const prompt = async (target: number) =>
+    (await env.api.post<any>(`/api/chats/${chatId}/prompt`, { kind: 'new', target })).prompt;
+  expect(await prompt(c)).not.toContain('They hid a map.');
+  expect(await prompt(a)).toContain('They hid a map.');
+
+  // Nor does deleting it (#1029).
+  const now = (await env.api.get<any>(`/api/chats/${chatId}`)).messages;
+  await env.api.post(`/api/chats/${chatId}/messages/delete`, {
+    items: now.filter((m: any) => m.id <= map.message.id).map((m: any) => ({ id: m.id, base_rev: m.rev })),
+  });
+  expect(await prompt(c)).not.toContain('They hid a map.');
+  expect(await prompt(a)).toContain('They hid a map.');
+
+  // Nor does saving a summary again after the last message it tells of was
+  // deleted (#1063).
+  const member = async (path: string, body: object) =>
+    env.api.post(`/api/chats/${chatId}/members${path}`, { character_id: c, ...body, base_rev: await rev() });
+  await member('/remove', {});
+  const gap = await env.api.post(`/api/chats/${chatId}/messages`, { text: 'The key is in the bell.' });
+  await member('', {});
+  await member('/update', { history: 'summary' });
+  const summary = { content: 'They hid a key.', last_message_id: gap.message.id };
+  const first = await env.api.post<any>(`/api/chats/${chatId}/summary`, { base_rev: 1, ...summary });
+  const last = (await env.api.get<any>(`/api/chats/${chatId}`)).messages.find((m: any) => m.id === gap.message.id);
+  await env.api.post(`/api/chats/${chatId}/messages/delete`, { items: [{ id: last.id, base_rev: last.rev }] });
+  await env.api.post(`/api/chats/${chatId}/summary`, { base_rev: first.rev, ...summary });
+  await env.api.post(`/api/chats/${chatId}/messages`, { text: 'Dawn.' });
+  expect(await prompt(c)).not.toContain('They hid a key.');
+  expect(await prompt(a)).toContain('They hid a key.');
 });

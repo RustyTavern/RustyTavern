@@ -10,7 +10,7 @@ const NOTHING: &str = "";
 
 impl<F> Gen<F> {
     /// Makes a preset with these tool entries, all on, and uses it.
-    async fn use_tools(&self, entries: &[Value]) -> i64 {
+    pub(super) async fn use_tools(&self, entries: &[Value]) -> i64 {
         let (s, _, p) = send(
             &self.h.app,
             post_local(

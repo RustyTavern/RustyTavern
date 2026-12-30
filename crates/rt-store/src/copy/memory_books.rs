@@ -66,7 +66,7 @@ pub struct BookMemoryText {
     pub chat: Option<i64>,
     pub ranges: Vec<Range>,
     pub made_from: Vec<MadeFrom>,
-    /// The messages in the copy that a text about a topic tells of.
+    /// The messages in the copy that it tells of without covering them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tells_of: Vec<Told>,
     pub source: Source,
@@ -504,17 +504,7 @@ impl Apply<'_> {
         checked(entries::text_ok(&t.title, &t.content))?;
         let keywords = checked(entries::clean_keywords(&t.keywords))?;
         let (chat, ranges) = self.covers(t.chat, &t.ranges)?;
-        let mut told = Vec::with_capacity(t.tells_of.len());
-        for t in &t.tells_of {
-            let (chat, ranges) = self.covers(Some(t.chat_id), &[t.range])?;
-            if let Some(chat_id) = chat {
-                told.extend(ranges.iter().map(|&range| Told {
-                    chat_id,
-                    range,
-                    ..*t
-                }));
-            }
-        }
+        let told = self.told(&t.tells_of)?;
         let ends = self.ends_here(ended)?;
         Ok(Checked {
             lost_end: ends.len() < ended.len(),
@@ -548,6 +538,22 @@ impl Apply<'_> {
             }
         }
         Ok(ends)
+    }
+
+    /// The messages here that a text tells of.
+    pub(super) fn told(&self, tells_of: &[Told]) -> Result<Vec<Told>> {
+        let mut told = Vec::with_capacity(tells_of.len());
+        for t in tells_of {
+            let (chat, ranges) = self.covers(Some(t.chat_id), &[t.range])?;
+            if let Some(chat_id) = chat {
+                told.extend(ranges.iter().map(|&range| Told {
+                    chat_id,
+                    range,
+                    ..*t
+                }));
+            }
+        }
+        Ok(told)
     }
 
     /// The chat and messages here that a text covers. Nothing when that

@@ -49,14 +49,22 @@ pub enum MemoryLeftOutWhy {
 }
 
 pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> {
+    let limited = matches!(cx.speaker.knows, History::Present | History::Summary);
     let mut loaded = Loaded {
-        memories: books_for_prompt(c, cx.g.user_id, cx.chat_id, cx.speaker.id, cx.history_end)?,
+        memories: books_for_prompt(
+            c,
+            cx.g.user_id,
+            cx.chat_id,
+            cx.speaker.id,
+            limited,
+            cx.history_end,
+        )?,
         left_out: Vec::new(),
         held: HashMap::new(),
     };
-    if let (Some(id), History::Present | History::Summary) = (cx.speaker.id, cx.speaker.knows) {
-        // An item has a stricter rule than [`Loaded::limit`]: hidden messages
-        // count, and so does what came before the speaker joined.
+    if let Some(id) = cx.speaker.id.filter(|_| limited) {
+        // An item has a stricter rule than [`Loaded::limit`]: what came before
+        // the speaker joined always counts.
         for i in (0..loaded.memories.len()).rev() {
             let f = &loaded.memories[i];
             if f.memory.kind.is_item()
@@ -113,6 +121,19 @@ impl Loaded {
     /// for them.
     pub(super) fn drop_covering(&mut self) {
         self.sift(None, |f| f.covered.is_empty());
+    }
+
+    /// All that the texts tell of, those used instead of another included.
+    pub(super) fn tells_of(&self) -> Vec<i64> {
+        fn add(list: &[ForPrompt], ids: &mut Vec<i64>) {
+            for f in list {
+                ids.extend(&f.tells_of);
+                add(&f.instead, ids);
+            }
+        }
+        let mut ids = Vec::new();
+        add(&self.memories, &mut ids);
+        ids
     }
 
     /// For a prompt without memories.

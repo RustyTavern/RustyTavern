@@ -18,6 +18,8 @@ pub mod summary;
 mod told;
 pub mod topic;
 
+use std::collections::{HashMap, HashSet};
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -123,6 +125,51 @@ fn up_to(conn: &Connection, id: i64, first: i64) -> Result<Vec<i64>> {
     )?;
     let rows = st.query_map(params![id, first], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// `more` added to `before`, each once.
+fn joined(before: &[Told], more: impl IntoIterator<Item = Told>) -> Vec<Told> {
+    let mut all = before.to_vec();
+    for t in more {
+        if !all.contains(&t) {
+            all.push(t);
+        }
+    }
+    all
+}
+
+/// The messages of `chat_id` among what a text tells of, deleted ones and
+/// those on other branches included.
+pub fn told_ids(conn: &Connection, chat_id: i64, told: &[Told]) -> Result<Vec<i64>> {
+    let mut ids = Vec::new();
+    for t in told.iter().filter(|t| t.chat_id == chat_id) {
+        ids.extend(up_to(conn, t.range.last, t.range.first)?);
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(ids)
+}
+
+/// Those of `ids` that are not on `branch` and every message between them and
+/// it, each with the one it follows there; `None` when that is on the branch.
+/// Messages deleted from the end of a chat are there: the next one follows the
+/// last that was left.
+pub fn beside(
+    conn: &Connection,
+    branch: &HashSet<i64>,
+    ids: &[i64],
+) -> Result<HashMap<i64, Option<i64>>> {
+    let mut found = HashMap::new();
+    for &id in ids {
+        if branch.contains(&id) || found.contains_key(&id) {
+            continue;
+        }
+        let mut path = up(conn, id)?;
+        path.retain(|id| !branch.contains(id));
+        let after = path.iter().skip(1).copied().map(Some).chain([None]);
+        found.extend(path.iter().copied().zip(after));
+    }
+    Ok(found)
 }
 
 /// Marks what covers any of `ids` out of date. Called by the message

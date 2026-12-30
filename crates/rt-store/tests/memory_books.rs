@@ -9,7 +9,7 @@ use rt_store::conversation::{self as conv, Edit, NewTurn};
 use rt_store::library::{self, NewVersion};
 use rt_store::memory::books::{self, BookPatch};
 use rt_store::memory::entries::{self, MadeFrom, Memory, MemoryPatch, Mode, NewMemory, Place};
-use rt_store::memory::{self, NewSummary, Range, Source, books_for_prompt};
+use rt_store::memory::{self, NewSummary, Range, Source, Told, books_for_prompt, combine, topic};
 use rt_store::rusqlite::{Connection, Transaction, params};
 use rt_store::trash::{self, Kind};
 use rt_store::users::{self, Role};
@@ -91,7 +91,7 @@ fn text(content: &str, ranges: Vec<Range>) -> NewMemory {
 }
 
 fn titles(c: &Connection, user: i64, chat: i64, who: Option<i64>, end: i64) -> Vec<String> {
-    books_for_prompt(c, user, chat, who, Some(end))
+    books_for_prompt(c, user, chat, who, false, Some(end))
         .unwrap()
         .into_iter()
         .map(|f| f.memory.content)
@@ -275,7 +275,7 @@ async fn what_it_covers_is_on_one_branch_of_one_chat() {
         ];
         let m = entries::create(c, u, book, &text("Both.", two.clone()))?;
         assert_eq!(m.ranges, two);
-        let used = books_for_prompt(c, u, chat, None, Some(ids[4]))?;
+        let used = books_for_prompt(c, u, chat, None, false, Some(ids[4]))?;
         let mut covered = used[0].covered.clone();
         covered.sort_unstable();
         assert_eq!(covered, [ids[0], ids[1], ids[3], ids[4]]);
@@ -333,7 +333,7 @@ async fn where_a_memory_applies() {
         // Another chat with her: her book always counts, covering nothing.
         let next = conv::create_chat(c, u, sera, None)?.chat_id;
         let end = say(c, u, next, "hi");
-        let used = books_for_prompt(c, u, next, Some(sera), Some(end))?;
+        let used = books_for_prompt(c, u, next, Some(sera), false, Some(end))?;
         assert_eq!(used.len(), 1);
         assert!(used[0].covered.is_empty());
 
@@ -606,7 +606,7 @@ async fn a_copied_chat_gets_the_books_with_what_was_copied() {
         assert_eq!(kept(&full[1]), both(st(60)));
         assert_eq!(kept(&full[2]), [None, None]);
         let there = |m: &Memory| {
-            let path = books_for_prompt(c, u, copy, None, Some(m.ranges[0].last)).unwrap();
+            let path = books_for_prompt(c, u, copy, None, false, Some(m.ranges[0].last)).unwrap();
             path.iter().any(|f| f.memory.id == m.id)
         };
         assert_eq!(full[0].chat_id, Some(copy));
@@ -640,6 +640,47 @@ async fn a_copied_chat_gets_the_books_with_what_was_copied() {
         let copy = conv::duplicate(c, u, chat, Some(ids[2]))?.chat_id;
         let found = books::in_scope(c, u, Scope::Chat(copy))?;
         assert_eq!(books::full(c, u, found[0].id)?.memories.len(), 3);
+        Ok(())
+    })
+    .await;
+}
+
+/// What is written from a text tells of all that the text does, also of
+/// messages deleted before that one was saved (#1063).
+#[tokio::test]
+async fn an_arc_and_a_topic_tell_of_what_their_sources_do() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three"].map(|t| say(c, u, chat, t));
+        let book = books::create(c, u, "Scenes", Scope::Chat(chat), 0)?.id;
+        let told = Told {
+            chat_id: chat,
+            range: Range {
+                first: ids[1],
+                last: ids[2],
+            },
+            source: false,
+        };
+        let mut scene = text("A", covers(ids[0], ids[0]));
+        scene.tells_of = vec![told];
+        let a = entries::create(c, u, book, &scene)?;
+        let b = entries::create(c, u, book, &text("B", covers(ids[1], ids[1])))?;
+        assert!(topic::tells_of(&[], std::slice::from_ref(&a)).contains(&told));
+
+        let sources = [&a, &b].map(|m| MadeFrom {
+            id: m.id,
+            rev: m.rev,
+            turned_off: false,
+        });
+        // Its text was read before it went to the trash.
+        trash::delete(c, u, Kind::Memory, a.id, a.rev)?;
+        let read = combine::Read {
+            sources: &sources,
+            covers: Some((chat, covers(ids[0], ids[1]))),
+            at: i64::MAX,
+            changed: true,
+        };
+        let arc = combine::create(c, u, book, &read, text("Arc", Vec::new()))?;
+        assert_eq!(arc.tells_of, [told]);
         Ok(())
     })
     .await;

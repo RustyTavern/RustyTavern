@@ -556,6 +556,7 @@ fn inbox_items() {
 fn summary_parses() {
     use rt_store::memory::{Source, Summary, SummaryVersion};
     let s = Summary {
+        tells_of: Vec::new(),
         id: 1,
         chat_id: 2,
         content: "They met.".into(),
@@ -574,6 +575,7 @@ fn summary_parses() {
     assert_eq!(c.source, api::SummarySource::Generated);
     assert!(c.stale);
     let v = SummaryVersion {
+        tells_of: Vec::new(),
         rev: 4,
         content: "They met.".into(),
         last_message_id: 9,

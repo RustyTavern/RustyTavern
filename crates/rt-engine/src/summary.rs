@@ -499,6 +499,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         }),
         left_out: None,
         memories_left_out: Vec::new(),
+        recalled: Vec::new(),
         tools: None,
     })
 }

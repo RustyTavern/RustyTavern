@@ -63,6 +63,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 
 - [ ] With your usual model, turn on Stats and Scene in a chat you know and write ten messages. The states match the story, failed updates are rare, and a reply never waits for an update.
 - [ ] The next replies take the states into account without quoting them.
+- [ ] On the phone, the tracker sheet opens from the chat menu, and the keyboard does not cover the value you type.
 
 ## JSONL destination
 
@@ -220,6 +221,15 @@ With a real model, in Settings, Prompt, Prompt order:
 - [ ] Move Summary and Memories above the card in a long chat: replies still know both, and the character stays itself.
 - [ ] Move Post-history instructions or the system prompt after the chat history, on a KoboldCpp connection and on a hosted chat service: both answer normally. Some hosted services refuse or move a system message that comes late.
 - [ ] Switch Example dialogue off: replies stay in character and get shorter prompts.
+
+## Recall earlier messages (0.6)
+
+In a real long chat, with a real model, switch on **Recall earlier messages** in Settings, Long chats:
+
+- [ ] Mention something from near the start, in other words around the same key word. **See and edit the prompt** lists the message it came from, and the reply knows it.
+- [ ] Play ten ordinary turns on **Balanced** and look at what was recalled each time: about a third of the turns, mostly something that fits. Note what does not belong, and whether **Quiet** or **Catch nearly every mention** suits the chat better.
+- [ ] Replies treat the excerpts as past and do not repeat them.
+- [ ] On KoboldCpp, the time before the first word stays about the same as with it off. Use a chat longer than the context: the size of the excerpts changes from turn to turn, and with it the oldest message that fits.
 
 ## DRY range (#990)
 
