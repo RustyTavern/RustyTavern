@@ -230,6 +230,7 @@ With a real model on KoboldCpp, in Settings, Reply settings, More samplers:
 ## Each release
 
 - [ ] The desktop window opens with Servo, falls back to the system webview when Servo is missing, and the tray keeps the server running after the window closes.
+- [ ] On a Linux desktop with Wayland, with each engine: closing the window makes it go away within 3 seconds. With tray icons (KDE Plasma) the tray opens it again; without them (plain GNOME) RustyTavern quits.
 - [ ] The phone PWA installs and reconnects after sleep without losing typed text.
 
 ## Extension catalog (0.4)
