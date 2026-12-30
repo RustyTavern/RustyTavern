@@ -64,5 +64,9 @@ npm --prefix web ci --no-audit --no-fund
 npm --prefix web run build
 # The binary embeds web/dist, so the web build comes first.
 cargo build -p rt-server --release --locked ${features[@]+"${features[@]}"}
+# On Linux the system webview is a program of its own, next to that one.
+if [ "$(uname -s)" = Linux ] && [ ${#features[@]} = 0 ]; then
+  cargo build -p rt-webview-host --release --locked
+fi
 
 echo "update: done. Binary: target/release/rustytavern"

@@ -7,7 +7,7 @@ Running `rustytavern` starts the server and opens a desktop window onto it. The 
 | Engine | What draws the window | When it is used |
 |---|---|---|
 | Servo | `rustytavern-servo`, a separate program shipped in the `lib` folder next to `rustytavern` | Default whenever that program is installed (release builds) |
-| System webview | WebView2 (Windows), WKWebView (macOS), WebKitGTK (Linux), built into `rustytavern` | When Servo is not installed (dev builds), when picked, or automatically when Servo cannot start |
+| System webview | WebView2 (Windows) and WKWebView (macOS), built into `rustytavern`; WebKitGTK (Linux), in `rustytavern-webview`, a separate program in `lib` | When Servo is not installed (dev builds), when picked, or automatically when Servo cannot start |
 
 Pick one in Settings, Tabs and notifications, under Desktop window. The choice shows only inside the window, to an admin, and is used from the next start: quit from the tray icon and start again. It belongs to the computer running RustyTavern, not to an account.
 
@@ -17,7 +17,28 @@ If Servo fails to start, or stops within 30 seconds of starting, the window swit
 
 **Why Servo is a separate program.** Servo links its own, older SQLite, and Cargo allows only one SQLite per program, so Servo cannot be built into the server binary. Running it as its own process has two side benefits: a Servo crash never takes the server down, and Servo upgrades never have to agree with the server's dependency versions. `rustytavern` starts it, talks to it over standard input and output (`crates/rt-servo-host/src/main.rs` describes the protocol), and it quits when its standard input closes, so it never outlives the server.
 
-**Where the programs are.** A release folder has one program to open, `rustytavern`, and the window program in `lib/`. Opening the window program by hand starts `rustytavern`. Without a `lib` folder, `rustytavern` looks for the window program next to itself, which is how the AUR package and releases up to 0.4 are laid out. With one it looks only there, so a `rustytavern-servo` left at the top by an update is never used and can be deleted. The rules are in `crates/rt-desktop/src/layout.rs`, shared by both programs.
+**Why the system webview is a separate program on Linux.** Linux refuses to start a program when a library it links is missing, and many systems do not have WebKitGTK. In its own program only the system webview needs it; the server and the Servo window start without it. It speaks the same protocol as the Servo program. `crates/rt-server/tests/linux_libraries.rs` fails when `rustytavern` links a window library again.
+
+**Where the programs are.** A release folder has one program to open, `rustytavern`, and the window programs in `lib/`. Opening a window program by hand starts `rustytavern`. Without a `lib` folder, `rustytavern` looks for the window programs next to itself, which is how the AUR package and releases up to 0.4 are laid out. With one it looks only there, so a `rustytavern-servo` left at the top by an update is never used and can be deleted. The rules are in `crates/rt-desktop/src/layout.rs`, shared by all of them.
+
+## What Linux needs
+
+The archives need glibc 2.35 or later (Ubuntu 22.04, Debian 12 or later). There is no build for musl systems; use [Docker](docker.md) there.
+
+| What you use | What has to be installed |
+|---|---|
+| The server: `--headless`, the command line | The `ca-certificates` package, which nearly every system has |
+| The Servo window (default) | fontconfig and EGL (Mesa or your graphics driver); on X11 also libXcursor, libXi and libxkbcommon-x11; on Wayland libwayland and libxkbcommon. A desktop with a web browser usually has them all |
+| The system webview: `--webview=system`, or when Servo cannot start | WebKitGTK 4.1, which brings GTK 3 |
+
+| System | Servo window | System webview |
+|---|---|---|
+| Debian, Ubuntu | `libfontconfig1 libegl1 libxcursor1 libxi6 libxkbcommon-x11-0` | `libwebkit2gtk-4.1-0` |
+| Fedora | `fontconfig mesa-libEGL libXcursor libXi libxkbcommon-x11` | `webkit2gtk4.1` |
+| Arch Linux | `fontconfig mesa libxcursor libxi libxkbcommon-x11` | `webkit2gtk-4.1` |
+| Void Linux | `fontconfig libglvnd libXcursor libXi libxkbcommon-x11` | `libwebkit2gtk41` |
+
+When the system webview is needed and WebKitGTK is missing, RustyTavern names the missing library, keeps serving and shows the address to open in a browser. Up to 0.5.0 `rustytavern` did not start at all without WebKitGTK and GTK.
 
 ## Using a server on another computer
 
@@ -58,11 +79,12 @@ Each engine keeps its cache, cookies and local storage under `data/desktop/` (`s
 ## Building
 
 ```
-cargo build -p rt-server                    # rustytavern with the system webview
+cargo build -p rt-server                    # rustytavern; on Windows and macOS with the system webview
+cargo build -p rt-webview-host              # Linux: rustytavern-webview, the system webview
 cargo build --release --manifest-path crates/rt-servo-host/Cargo.toml --target-dir target/servo-host
 ```
 
-The second command builds `rustytavern-servo` (a first build takes a long time; Servo is large). Put it in a `lib` folder next to `rustytavern`, or point `RUSTYTAVERN_SERVO_HOST` at it, to use Servo in a dev build. Linux needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` to build the system webview.
+The last command builds `rustytavern-servo` (a first build takes a long time; Servo is large). Put it in a `lib` folder next to `rustytavern`, or point `RUSTYTAVERN_SERVO_HOST` at it, to use Servo in a dev build. `rustytavern-webview` needs no copying: Cargo puts it next to `rustytavern`, and `RUSTYTAVERN_WEBVIEW_HOST` can point elsewhere. Linux needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` to build it.
 
 Pull requests do not compile this program, so test a change to it by hand. On Linux without a display (needs `xvfb` and `libxkbcommon-x11-0`), this also opens the window, quits it and checks that the sign-in survives:
 
@@ -71,6 +93,12 @@ cd crates/rt-servo-host && xvfb-run -a cargo test --locked --target-dir ../../ta
 ```
 
 It also closes the window on Wayland, in a `sway` without a screen, so it needs `sway` installed.
+
+The window of the system webview on Linux has the same kind of test:
+
+```
+xvfb-run -a cargo test -p rt-webview-host -- --include-ignored
+```
 
 ## Console and logs on Windows
 
