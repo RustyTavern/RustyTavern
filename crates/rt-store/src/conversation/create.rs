@@ -14,6 +14,7 @@ use super::tree::Tree;
 use super::{chat_row, text_part, touch};
 use crate::chats::{AuthorKind, Part};
 use crate::error::{Result, StoreError};
+use crate::generations;
 use crate::library;
 use crate::migrate::now_secs;
 use crate::sync;
@@ -192,6 +193,10 @@ pub fn duplicate(
     copy_member_spans(conn, chat_id, new_chat, &map, prev)?;
     crate::memory::copy_summary(conn, user_id, chat_id, new_chat, &map)?;
     crate::memory::copy_books(conn, user_id, chat_id, new_chat, &map)?;
+    // A reply being written again stops here with the text it has so far.
+    if let Some(&m) = generations::being_rewritten(conn, chat_id)?.and_then(|m| map.get(&m)) {
+        generations::mark_rewritten(conn, user_id, new_chat, m)?;
+    }
     crate::chat_shelves::copy(conn, chat_id, new_chat)?;
     crate::st_data::copy_chat(conn, user_id, chat_id, new_chat)?;
     crate::trackers::copy_chat(conn, chat_id, new_chat, &map)?;

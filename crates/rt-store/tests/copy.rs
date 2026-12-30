@@ -10,8 +10,10 @@ use rt_core::settings::Scope as SettingScope;
 use rt_store::character_shelves::{self, CharacterAt};
 use rt_store::chat_shelves::{self as shelves, Change, ChatAt, ShelfKind};
 use rt_store::chats::AuthorKind;
+use rt_store::connections::{self, NewConnection};
 use rt_store::conversation::{self as conv, Edit, NewTurn};
 use rt_store::copy::{self, Pick, Raw, Records, Report};
+use rt_store::generations::{self as gens, Enqueue, GenKind};
 use rt_store::library::{self, NewVersion};
 use rt_store::lore_uses::{self, LoreUse, LoreWhy};
 use rt_store::memory::entries::{self as memories, MadeFrom, MemoryPatch, NewMemory};
@@ -1099,6 +1101,77 @@ async fn a_copied_version_stays_out_of_date() {
         })
         .await;
     assert!(back.stale);
+}
+
+/// The reply has messages after it, so it goes along half written.
+#[tokio::test]
+async fn a_copy_made_while_a_covered_reply_is_written_is_marked() {
+    for text in ["More", ""] {
+        let a = world().await;
+        let chat = a.chat;
+        a.server
+            .w(move |c, u| {
+                let turn = NewTurn {
+                    images: &[],
+                    author: AuthorKind::Character,
+                    author_id: None,
+                    author_name: "Mira",
+                    text: "Reply.",
+                    parent_id: None,
+                    extra: None,
+                };
+                let reply = conv::append(c, u, chat, &turn)?.message.id;
+                let last = say(c, u, chat, "Afterwards", None);
+                let rev = memory::summary(c, u, chat)?.unwrap().rev;
+                let n = NewSummary {
+                    content: "Sum.",
+                    last_message_id: last,
+                    source: Source::Manual,
+                    connection_id: None,
+                    prompt: None,
+                };
+                memory::save_summary(c, u, chat, rev, &n)?;
+                let book = memory_books::create(c, u, "Scenes", SettingScope::Chat(chat), 0)?.id;
+                let range = Range {
+                    first: reply,
+                    last: reply,
+                };
+                memory(c, u, book, "Told.", &[range]);
+                let new = NewConnection {
+                    name: "Test",
+                    kind: "koboldcpp",
+                    base_url: "http://127.0.0.1:1",
+                    caps: &json!({}),
+                };
+                let job = Enqueue {
+                    chat_id: Some(chat),
+                    kind: GenKind::Swipe,
+                    target: Some(reply),
+                    connection_id: connections::create(c, u, &new)?.id,
+                    request: json!({}),
+                    priority: 0,
+                    revise: None,
+                    owner: gens::OWNER_CHAT.into(),
+                    label: String::new(),
+                    detail: Value::Null,
+                };
+                let job = gens::enqueue(c, u, &job)?.id;
+                gens::start(c, job, None, None)?;
+                gens::flush(c, job, text)
+            })
+            .await;
+        let b = Server::new().await;
+        b.receive(a.server.send(a.one_chat()).await).await.unwrap();
+        let stale = b
+            .w(|c, _| {
+                Ok(["Sum.", "Told."].map(|text| {
+                    let sql = "SELECT stale FROM memory_entries WHERE content = ?1";
+                    c.query_row(sql, [text], |r| r.get::<_, bool>(0)).unwrap()
+                }))
+            })
+            .await;
+        assert_eq!(stale, [!text.is_empty(); 2], "{text:?}");
+    }
 }
 
 #[tokio::test]

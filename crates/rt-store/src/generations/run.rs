@@ -10,8 +10,8 @@ use super::queue::SHOWN_SWIPE;
 use super::steps;
 use super::summary::{Draft, auto_save, catch_up_from, next_chunk, reopen_chunk, save_auto_draft};
 use super::{
-    AutoFinish, GenKind, GenView, OWNER_GRAMMAR, OWNER_TRACKER, Progress, emit, load,
-    message_changed, set_message_status, write_text, write_thinking,
+    AutoFinish, GenKind, GenView, OWNER_GRAMMAR, OWNER_TRACKER, Progress, active_in_chat, emit,
+    load, message_changed, set_message_status, write_text, write_thinking,
 };
 use crate::conversation::{self as conv, Tree};
 use crate::error::Result;
@@ -137,6 +137,51 @@ pub fn cancel_queued(conn: &Connection, id: i64) -> Result<bool> {
     Ok(true)
 }
 
+/// The reply a regenerate or Continue changed, if it gave it text.
+fn rewrote(g: &GenView, output: &str) -> Option<i64> {
+    g.message_id.filter(|_| {
+        matches!(g.kind, GenKind::Swipe | GenKind::Continue) && !output.trim().is_empty()
+    })
+}
+
+/// Marks what covers a regenerated or continued reply out of date, if the
+/// job gave it text (#1071, #1072). Done when the job is over: one that ends
+/// without text changes nothing, and a summary saved while the text still
+/// arrives can miss the rest of it.
+pub(super) fn mark_covering(conn: &Connection, g: &GenView, output: &str) -> Result<()> {
+    match rewrote(g, output) {
+        Some(m) => mark_rewritten(conn, g.user_id, g.chat()?, m),
+        None => Ok(()),
+    }
+}
+
+/// The reply in a chat that an active job gave text, but whose end has not
+/// marked what covers it yet. A copy of the chat has to do that itself, since
+/// no job ends there.
+pub(crate) fn being_rewritten(conn: &Connection, chat_id: i64) -> Result<Option<i64>> {
+    Ok(active_in_chat(conn, chat_id)?.and_then(|g| rewrote(&g, &g.output)))
+}
+
+/// Marks what covers a reply that got other text.
+pub(crate) fn mark_rewritten(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    message_id: i64,
+) -> Result<()> {
+    // Deleting the reply marked them already, and bringing it back will. Its
+    // chat can be in the trash, which must not keep the job from ending.
+    let live: bool = conn.query_row(
+        "SELECT deleted_at IS NULL FROM messages WHERE id = ?1",
+        params![message_id],
+        |r| r.get(0),
+    )?;
+    if !live {
+        return Ok(());
+    }
+    crate::memory::mark_stale(conn, user_id, chat_id, &[message_id])
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
     Done,
@@ -257,6 +302,7 @@ pub fn finish(
             }
             _ => {
                 write_text(conn, m, s, &format!("{}{output}", g.prefix))?;
+                mark_covering(conn, &g, output)?;
                 let status = if end == End::Error {
                     "error"
                 } else {
