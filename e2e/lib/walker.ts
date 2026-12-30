@@ -186,14 +186,15 @@ async function watch(browser: Browser, options: BrowserContextOptions): Promise<
   return w;
 }
 
-async function click(page: Page, index: number): Promise<void> {
+export async function click(page: Page, index: number): Promise<void> {
   const el = page.locator(`[data-walk="${index}"]`);
   // A notice goes away by itself, so one in front of the button is not a fault.
   await el.evaluate((target) => {
     for (const toasts of document.querySelectorAll<HTMLElement>('.toasts')) {
       if (!toasts.contains(target)) toasts.style.display = 'none';
     }
-  });
+    // Without a limit this waits forever for a button that is already gone.
+  }, undefined, { timeout: 2000 });
   await el.click({ timeout: 2000 });
 }
 
