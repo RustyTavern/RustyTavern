@@ -112,6 +112,10 @@ fn header_trackers(header: &Value) -> Vec<(String, Vec<Field>)> {
 fn states(swipe: usize, extra: Option<&Value>) -> Option<SwipeStates> {
     let extra = extra?;
     let by_hand = extra.get(super::export::BY_HAND_KEY);
+    let map = |key| {
+        let found = extra.get(key).and_then(Value::as_object);
+        found.cloned().unwrap_or_default()
+    };
     Some(SwipeStates {
         swipe,
         values: extra
@@ -124,11 +128,8 @@ fn states(swipe: usize, extra: Option<&Value>) -> Option<SwipeStates> {
             .flatten()
             .filter_map(|n| Some(n.as_str()?.to_string()))
             .collect(),
-        outdated: extra
-            .get(super::export::OUTDATED_KEY)
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default(),
+        outdated: map(super::export::OUTDATED_KEY),
+        changed: map(super::export::CHANGED_KEY),
     })
 }
 
@@ -658,6 +659,8 @@ fn apply_chat(
                     }
                 } else if let Some(read) = s.outdated.get(name).and_then(Value::as_object) {
                     Imported::Outdated { read, now: values }
+                } else if let Some(read) = s.changed.get(name).and_then(Value::as_object) {
+                    Imported::Changed { read, now: values }
                 } else {
                     Imported::Read(values)
                 };

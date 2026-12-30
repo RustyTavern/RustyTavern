@@ -27,6 +27,9 @@ pub struct SwipeStates {
     /// The trackers whose model read the swipe before its text changed, with
     /// what the model wrote then.
     pub outdated: Map<String, Value>,
+    /// The trackers whose values a person changed after a model read the
+    /// swipe as it is, with what the model wrote.
+    pub changed: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -187,6 +190,10 @@ pub(super) const BY_HAND_KEY: &str = "rustytavern_trackers_by_hand";
 /// Beside them too: the trackers whose model read another text than the file
 /// has, each with what the model wrote. An older RustyTavern ignores it.
 pub(super) const OUTDATED_KEY: &str = "rustytavern_trackers_outdated";
+/// And the trackers whose model read the text the file has, but whose values
+/// a person changed since, each with what the model wrote. An older
+/// RustyTavern ignores it.
+pub(super) const CHANGED_KEY: &str = "rustytavern_trackers_changed";
 
 /// Fields as a file has them. Their ids count in one database only.
 fn fields_of(fields: &[Field]) -> Vec<Value> {
@@ -229,11 +236,13 @@ fn swipe_extra(m: &ExportMessage, swipe: usize) -> Map<String, Value> {
     let states = states_of(m, swipe);
     let by_hand = states.map(|s| &s.by_hand).filter(|b| !b.is_empty());
     let outdated = states.map(|s| &s.outdated).filter(|o| !o.is_empty());
+    let changed = states.map(|s| &s.changed).filter(|c| !c.is_empty());
     for (key, now) in [
         (TOOLS_KEY, tools),
         (TRACKERS_KEY, states.map(|s| json!(s.values))),
         (BY_HAND_KEY, by_hand.map(|b| json!(b))),
         (OUTDATED_KEY, outdated.map(|o| json!(o))),
+        (CHANGED_KEY, changed.map(|c| json!(c))),
     ] {
         match now {
             Some(v) => extra.insert(key.into(), v),
@@ -368,6 +377,9 @@ pub fn to_native(chat: &ExportChat) -> Value {
             }),
             "trackers_outdated": m.trackers.iter().any(|s| !s.outdated.is_empty()).then(|| {
                 (0..m.swipes.len()).map(|i| states_of(m, i).map(|s| &s.outdated)).collect::<Vec<_>>()
+            }),
+            "trackers_changed": m.trackers.iter().any(|s| !s.changed.is_empty()).then(|| {
+                (0..m.swipes.len()).map(|i| states_of(m, i).map(|s| &s.changed)).collect::<Vec<_>>()
             }),
         })).collect::<Vec<_>>(),
     })
@@ -524,19 +536,22 @@ mod tests {
                 .unwrap(),
             by_hand: by_hand.iter().map(|s| s.to_string()).collect(),
             outdated: Map::new(),
+            changed: Map::new(),
         };
         let mut c = sample();
         c.metadata = Some(
             json!({ "chat_metadata": { (TRACKERS_KEY): "old", "note_prompt": "x" } }).to_string(),
         );
         // Nothing is left of the trackers of the file it came from.
-        let old = json!({ (TRACKERS_KEY): {}, (BY_HAND_KEY): ["Stats"], (OUTDATED_KEY): {} });
+        let old = json!({ (TRACKERS_KEY): {}, (BY_HAND_KEY): ["Stats"], (OUTDATED_KEY): {},
+            (CHANGED_KEY): {} });
         c.messages[0].kept = vec![old.as_object().cloned().unwrap()];
         assert!(!to_st_jsonl(&c).contains(TRACKERS_KEY));
         c.trackers = vec![("Stats".into(), health.clone())];
         c.messages[1].trackers = vec![state(0, 90, &["Stats"]), state(1, 40, &[])];
         c.messages[1].trackers[1].outdated = state(1, 60, &[]).values;
-        c.messages[2].trackers = vec![state(0, 30, &["Stats"])];
+        c.messages[2].trackers = vec![state(0, 30, &[])];
+        c.messages[2].trackers[0].changed = state(0, 20, &[]).values;
         let text = to_st_jsonl(&c);
         assert!(!text.contains(r#""id":"#), "ids mean nothing in a file");
         let parsed = chats::parse_chat(&text);
@@ -551,6 +566,9 @@ mod tests {
         let read = json!(state(1, 60, &[]).values);
         assert_eq!(native[1]["trackers_outdated"], json!([{}, read]));
         assert_eq!(native[2]["trackers_outdated"], Value::Null);
+        let read = json!(state(0, 20, &[]).values);
+        assert_eq!(native[2]["trackers_changed"], json!([read]));
+        assert_eq!(native[1]["trackers_changed"], Value::Null);
     }
 
     #[test]
