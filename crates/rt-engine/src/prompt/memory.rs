@@ -123,6 +123,19 @@ impl Loaded {
         self.sift(None, |f| f.covered.is_empty());
     }
 
+    /// All that the texts tell of, those used instead of another included.
+    pub(super) fn tells_of(&self) -> Vec<i64> {
+        fn add(list: &[ForPrompt], ids: &mut Vec<i64>) {
+            for f in list {
+                ids.extend(&f.tells_of);
+                add(&f.instead, ids);
+            }
+        }
+        let mut ids = Vec::new();
+        add(&self.memories, &mut ids);
+        ids
+    }
+
     /// For a prompt without memories.
     pub(super) fn clear(&mut self) {
         self.memories.clear();

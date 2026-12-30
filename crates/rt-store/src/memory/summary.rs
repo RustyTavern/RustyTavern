@@ -16,7 +16,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::json;
 
-use super::{Source, hash, up, up_to};
+use super::{Range, Source, Told, copied_part, entries, hash, joined, up, up_to};
 use crate::conversation::{chat_row, live_parent_of, message_row};
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
@@ -36,6 +36,10 @@ pub struct Summary {
     /// The last message covered; the summary covers the path from the
     /// chat's first message to this one.
     pub last_message_id: i64,
+    /// Messages after that one its text can still tell of: they were deleted
+    /// before it was saved (#1063).
+    #[serde(skip)]
+    pub tells_of: Vec<Told>,
     pub content_hash: String,
     pub source: Source,
     pub connection_id: Option<i64>,
@@ -56,6 +60,8 @@ pub struct SummaryVersion {
     pub rev: i64,
     pub content: String,
     pub last_message_id: i64,
+    #[serde(skip)]
+    pub tells_of: Vec<Told>,
     pub content_hash: String,
     pub source: Source,
     pub connection_id: Option<i64>,
@@ -76,7 +82,8 @@ pub struct NewSummary<'a> {
 }
 
 const COLUMNS: &str = "id, chat_id, content, last_message_id, content_hash, source,
-    connection_id, prompt, stale, deleted_at IS NOT NULL, rev, created_at, updated_at";
+    connection_id, prompt, stale, deleted_at IS NOT NULL, rev, created_at, updated_at,
+    extra";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Summary> {
     Ok(Summary {
@@ -93,6 +100,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Summary> {
         rev: r.get(10)?,
         created_at: r.get(11)?,
         updated_at: r.get(12)?,
+        tells_of: entries::told(r, 13)?,
     })
 }
 
@@ -141,7 +149,7 @@ pub fn summary_versions(
     chat_row(conn, user_id, chat_id)?;
     let mut st = conn.prepare_cached(
         "SELECT v.rev, v.content, v.last_message_id, v.content_hash, v.source,
-                v.connection_id, v.prompt, v.cleared, v.created_at
+                v.connection_id, v.prompt, v.cleared, v.created_at, v.extra
          FROM memory_entry_versions v JOIN memory_entries e ON e.id = v.entry_id
          WHERE e.chat_id = ?1 AND e.kind = ?2 ORDER BY v.rev DESC",
     )?;
@@ -156,6 +164,7 @@ pub fn summary_versions(
             prompt: r.get(6)?,
             cleared: r.get(7)?,
             created_at: r.get(8)?,
+            tells_of: entries::told(r, 9)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -203,15 +212,18 @@ enum Why {
 
 /// Writes a new revision with `n`'s content. Clearing and restoring say
 /// nothing about whether the text still matches its messages, so they keep
-/// the out of date mark, and restoring adds the version's own. Creates the row on the first save.
+/// the out of date mark, and restoring adds the version's own. `tells_of` is
+/// [`Summary::tells_of`]. Creates the row on the first save.
 fn write(
     conn: &Connection,
     user_id: i64,
     chat_id: i64,
     current: Option<Summary>,
     n: &NewSummary<'_>,
+    tells_of: &[Told],
     why: Why,
 ) -> Result<Summary> {
+    let extra = entries::extra_column(tells_of, None, &[])?;
     let cleared = why == Why::Clear;
     let stale = match why {
         Why::Save => Some(false),
@@ -226,7 +238,7 @@ fn write(
                 "UPDATE memory_entries SET content = ?2, last_message_id = ?3, content_hash = ?4,
                     source = ?5, connection_id = ?6, prompt = ?7, stale = coalesce(?10, stale),
                     rev = rev + 1,
-                    updated_at = ?8, deleted_at = ?9,
+                    updated_at = ?8, deleted_at = ?9, extra = ?11,
                     text_rev = CASE WHEN content = ?2 AND last_message_id = ?3 AND NOT stale
                         THEN text_rev ELSE (SELECT rev FROM chats WHERE id = chat_id) END
                  WHERE id = ?1",
@@ -240,7 +252,8 @@ fn write(
                     n.prompt,
                     now,
                     cleared.then_some(now),
-                    stale
+                    stale,
+                    extra
                 ],
             )?;
             s.id
@@ -249,8 +262,8 @@ fn write(
             conn.execute(
                 "INSERT INTO memory_entries (user_id, chat_id, kind, content, last_message_id,
                     content_hash, source, connection_id, prompt, created_at, updated_at, stale,
-                    text_rev)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11,
+                    extra, text_rev)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11, ?12,
                     (SELECT rev FROM chats WHERE id = ?2))",
                 params![
                     user_id,
@@ -263,7 +276,8 @@ fn write(
                     n.connection_id,
                     n.prompt,
                     now,
-                    stale.unwrap_or(false)
+                    stale.unwrap_or(false),
+                    extra
                 ],
             )?;
             conn.last_insert_rowid()
@@ -272,9 +286,9 @@ fn write(
     conn.execute(
         "INSERT INTO memory_entry_versions (entry_id, rev, chat_id, content, last_message_id,
             content_hash, source, connection_id, prompt, cleared, created_at, text_rev,
-            stale)
+            stale, extra)
          SELECT id, rev, chat_id, content, last_message_id, content_hash, source, connection_id, prompt,
-            ?2, ?3, text_rev, stale
+            ?2, ?3, text_rev, stale, extra
          FROM memory_entries WHERE id = ?1",
         params![id, cleared, now],
     )?;
@@ -326,10 +340,26 @@ fn last_covered(
     )))
 }
 
+/// What a text that told of the messages up to `end` still tells of once it
+/// is saved to cover up to `last`: those deleted from the end since.
+fn cut_off(conn: &Connection, chat_id: i64, end: i64, last: i64) -> Result<Option<Told>> {
+    let covered = ancestors(conn, last)?;
+    let cut = up(conn, end)?
+        .into_iter()
+        .take_while(|id| !covered.contains(id));
+    Ok(cut.last().map(|first| Told {
+        chat_id,
+        range: Range { first, last: end },
+        source: false,
+    }))
+}
+
 /// Saves a new revision of the chat's summary. `base_rev` is the revision
 /// the client saw, 0 when the chat had none. Saving clears the out of date
 /// mark and brings back a cleared summary. When the summary's last covered
-/// message was deleted, it covers up to the live message before it.
+/// message was deleted, it covers up to the live message before it. The text
+/// can still tell of what was deleted, so that is noted (#1063), and stays
+/// noted until a summary is written that does not build on this one.
 pub fn save_summary(
     conn: &Connection,
     user_id: i64,
@@ -337,33 +367,62 @@ pub fn save_summary(
     base_rev: i64,
     n: &NewSummary<'_>,
 ) -> Result<Summary> {
-    save(conn, user_id, chat_id, base_rev, n, Why::Save)
+    save(conn, user_id, chat_id, base_rev, n, None, Why::Save)
 }
 
-/// [`save_summary`] for a text the model wrote; `outdated` says whether it
-/// no longer matches the messages it covers.
+/// A text the model wrote, for [`save_draft`].
+pub(crate) struct Wrote {
+    /// It no longer matches the messages it covers.
+    pub outdated: bool,
+    /// The last message it read, when it covers less by now.
+    pub read_to: i64,
+    /// The revision of the summary it builds on.
+    pub builds_on: Option<i64>,
+}
+
+/// [`save_summary`] for a text the model wrote.
 pub(crate) fn save_draft(
     conn: &Connection,
     user_id: i64,
     chat_id: i64,
     base_rev: i64,
     n: &NewSummary<'_>,
-    outdated: bool,
+    wrote: &Wrote,
 ) -> Result<Summary> {
-    let why = if outdated {
+    let why = if wrote.outdated {
         Why::SaveOutdated
     } else {
         Why::Save
     };
-    save(conn, user_id, chat_id, base_rev, n, why)
+    let mut tells_of = match wrote.builds_on {
+        Some(rev) => version(conn, user_id, chat_id, rev)?.map_or(Vec::new(), |v| v.tells_of),
+        None => Vec::new(),
+    };
+    let cut = cut_off(conn, chat_id, wrote.read_to, n.last_message_id)?;
+    tells_of = joined(&tells_of, cut);
+    save(conn, user_id, chat_id, base_rev, n, Some(tells_of), why)
 }
 
+/// Stored revision `rev` of the chat's summary.
+fn version(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    rev: i64,
+) -> Result<Option<SummaryVersion>> {
+    let all = summary_versions(conn, user_id, chat_id)?;
+    Ok(all.into_iter().find(|v| v.rev == rev))
+}
+
+/// `tells_of` is `None` for a text written by hand. It can be the current one
+/// with changes, so it tells of what that one does.
 fn save(
     conn: &Connection,
     user_id: i64,
     chat_id: i64,
     base_rev: i64,
     n: &NewSummary<'_>,
+    tells_of: Option<Vec<Told>>,
     why: Why,
 ) -> Result<Summary> {
     chat_row(conn, user_id, chat_id)?;
@@ -384,7 +443,21 @@ fn save(
         last_message_id: last_covered(conn, user_id, chat_id, current.as_ref(), n.last_message_id)?,
         ..n.clone()
     };
-    write(conn, user_id, chat_id, current, &n, why)
+    let tells_of = match (tells_of, &current) {
+        (Some(told), _) => told,
+        (None, None) => Vec::new(),
+        (None, Some(s)) => {
+            // Its end can be on another branch without being deleted. A text
+            // for this one is not about that.
+            let cut = if message_row(conn, user_id, s.last_message_id)?.deleted {
+                cut_off(conn, chat_id, s.last_message_id, n.last_message_id)?
+            } else {
+                None
+            };
+            joined(&s.tells_of, cut)
+        }
+    };
+    write(conn, user_id, chat_id, current, &n, &tells_of, why)
 }
 
 /// Clears the summary: it stays stored and restorable, and leaves the
@@ -405,6 +478,7 @@ pub fn clear_summary(
         return Ok(s);
     }
     let (content, prompt) = (s.content.clone(), s.prompt.clone());
+    let tells_of = s.tells_of.clone();
     let n = NewSummary {
         content: &content,
         last_message_id: s.last_message_id,
@@ -412,7 +486,7 @@ pub fn clear_summary(
         connection_id: s.connection_id,
         prompt: prompt.as_deref(),
     };
-    write(conn, user_id, chat_id, Some(s), &n, Why::Clear)
+    write(conn, user_id, chat_id, Some(s), &n, &tells_of, Why::Clear)
 }
 
 /// Brings back stored revision `version` as a new revision (which also
@@ -431,9 +505,7 @@ pub fn restore_summary(
     let Some(s) = current else {
         return Err(StoreError::NotFound(what(chat_id)));
     };
-    let old = summary_versions(conn, user_id, chat_id)?
-        .into_iter()
-        .find(|v| v.rev == version)
+    let old = self::version(conn, user_id, chat_id, version)?
         .ok_or_else(|| StoreError::NotFound(format!("Revision {version} of the summary")))?;
     let known = conn.query_row(
         "SELECT stale FROM memory_entry_versions WHERE entry_id = ?1 AND rev = ?2",
@@ -447,7 +519,8 @@ pub fn restore_summary(
         connection_id: old.connection_id,
         prompt: old.prompt.as_deref(),
     };
-    write(conn, user_id, chat_id, Some(s), &n, Why::Restore { known })
+    let why = Why::Restore { known };
+    write(conn, user_id, chat_id, Some(s), &n, &old.tells_of, why)
 }
 
 /// `id` and every message above it, deleted ones included.
@@ -581,11 +654,21 @@ pub fn copy_summary(
     let Some(&last) = map.get(&s.last_message_id) else {
         return Ok(());
     };
+    let mut tells_of = Vec::with_capacity(s.tells_of.len());
+    for t in &s.tells_of {
+        let part = copied_part(conn, t.range, |id| map.get(&id).copied())?;
+        tells_of.extend(part.map(|range| Told {
+            chat_id: to_chat,
+            range,
+            ..*t
+        }));
+    }
     let now = now_secs();
     conn.execute(
         "INSERT INTO memory_entries (user_id, chat_id, kind, content, last_message_id,
-            content_hash, source, connection_id, prompt, stale, created_at, updated_at, text_rev)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11,
+            content_hash, source, connection_id, prompt, stale, created_at, updated_at, extra,
+            text_rev)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12,
             (SELECT rev FROM chats WHERE id = ?2))",
         params![
             user_id,
@@ -598,16 +681,17 @@ pub fn copy_summary(
             s.connection_id,
             s.prompt,
             s.stale,
-            now
+            now,
+            entries::extra_column(&tells_of, None, &[])?
         ],
     )?;
     let id = conn.last_insert_rowid();
     conn.execute(
         "INSERT INTO memory_entry_versions (entry_id, rev, chat_id, content, last_message_id,
             content_hash, source, connection_id, prompt, cleared, created_at, text_rev,
-            stale)
+            stale, extra)
          SELECT id, rev, chat_id, content, last_message_id, content_hash, source, connection_id, prompt,
-            0, ?2, text_rev, stale
+            0, ?2, text_rev, stale, extra
          FROM memory_entries WHERE id = ?1",
         params![id, now],
     )?;

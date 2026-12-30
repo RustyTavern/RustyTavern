@@ -269,6 +269,12 @@ pub fn create(
     };
     n.tier = tier(&sources)?;
     n.ranges = ranges;
+    // Also of a source that is in the trash by now: its text was read.
+    for f in read.sources {
+        if let Some(m) = entries::anywhere(conn, user_id, f.id)? {
+            n.tells_of = super::joined(&n.tells_of, m.tells_of);
+        }
+    }
     n.made_from = sources
         .iter()
         .map(|m| MadeFrom {

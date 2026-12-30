@@ -9,7 +9,7 @@ use rt_store::conversation::{self as conv, Edit, NewTurn};
 use rt_store::library::{self, NewVersion};
 use rt_store::memory::books::{self, BookPatch};
 use rt_store::memory::entries::{self, MadeFrom, Memory, MemoryPatch, Mode, NewMemory, Place};
-use rt_store::memory::{self, NewSummary, Range, Source, books_for_prompt};
+use rt_store::memory::{self, NewSummary, Range, Source, Told, books_for_prompt, combine, topic};
 use rt_store::rusqlite::{Connection, Transaction, params};
 use rt_store::trash::{self, Kind};
 use rt_store::users::{self, Role};
@@ -640,6 +640,47 @@ async fn a_copied_chat_gets_the_books_with_what_was_copied() {
         let copy = conv::duplicate(c, u, chat, Some(ids[2]))?.chat_id;
         let found = books::in_scope(c, u, Scope::Chat(copy))?;
         assert_eq!(books::full(c, u, found[0].id)?.memories.len(), 3);
+        Ok(())
+    })
+    .await;
+}
+
+/// What is written from a text tells of all that the text does, also of
+/// messages deleted before that one was saved (#1063).
+#[tokio::test]
+async fn an_arc_and_a_topic_tell_of_what_their_sources_do() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three"].map(|t| say(c, u, chat, t));
+        let book = books::create(c, u, "Scenes", Scope::Chat(chat), 0)?.id;
+        let told = Told {
+            chat_id: chat,
+            range: Range {
+                first: ids[1],
+                last: ids[2],
+            },
+            source: false,
+        };
+        let mut scene = text("A", covers(ids[0], ids[0]));
+        scene.tells_of = vec![told];
+        let a = entries::create(c, u, book, &scene)?;
+        let b = entries::create(c, u, book, &text("B", covers(ids[1], ids[1])))?;
+        assert!(topic::tells_of(&[], std::slice::from_ref(&a)).contains(&told));
+
+        let sources = [&a, &b].map(|m| MadeFrom {
+            id: m.id,
+            rev: m.rev,
+            turned_off: false,
+        });
+        // Its text was read before it went to the trash.
+        trash::delete(c, u, Kind::Memory, a.id, a.rev)?;
+        let read = combine::Read {
+            sources: &sources,
+            covers: Some((chat, covers(ids[0], ids[1]))),
+            at: i64::MAX,
+            changed: true,
+        };
+        let arc = combine::create(c, u, book, &read, text("Arc", Vec::new()))?;
+        assert_eq!(arc.tells_of, [told]);
         Ok(())
     })
     .await;
