@@ -43,8 +43,9 @@ use servo::{
     AlertDialog, ConfirmDialog, CreateNewWebViewRequest, DevicePoint, EmbedderControl,
     EventLoopWaker, FilePicker, ImeEvent, InputEvent, LoadStatus, MouseButtonAction,
     MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent, NavigationRequest, Opts,
-    RenderingContext, SelectElement, Servo, ServoBuilder, SimpleDialog, Theme, WebView,
-    WebViewBuilder, WebViewDelegate, WebViewPoint, WheelEvent, WindowRenderingContext,
+    RenderingContext, SelectElement, Servo, ServoBuilder, SimpleDialog, Theme, UserContentManager,
+    UserScript, WebView, WebViewBuilder, WebViewDelegate, WebViewPoint, WheelEvent,
+    WindowRenderingContext,
 };
 use url::Url;
 use winit::application::ApplicationHandler;
@@ -277,8 +278,11 @@ impl App {
         });
         *shell.me.borrow_mut() = Rc::downgrade(&shell);
 
+        let scripts = Rc::new(UserContentManager::new(&shell.servo));
+        scripts.add_script(Rc::new(UserScript::from(include_str!("upload.js"))));
         let webview = WebViewBuilder::new(&shell.servo, shell.ctx.clone())
             .url(a.url.clone())
+            .user_content_manager(scripts)
             .hidpi_scale_factor(Scale::new(shell.window.scale_factor() as f32))
             .delegate(shell.clone())
             .build();
