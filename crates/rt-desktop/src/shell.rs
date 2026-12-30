@@ -115,7 +115,7 @@ pub(crate) fn run(engine: Engine, options: &Options, handle: &WindowHandle) -> R
                 ..
             } => {
                 if let View::System(Some(w)) = &view {
-                    if tray.is_some() {
+                    if tray.as_ref().is_some_and(Tray::is_shown) {
                         w.window.set_visible(false);
                     } else {
                         exit = true;
@@ -129,18 +129,19 @@ pub(crate) fn run(engine: Engine, options: &Options, handle: &WindowHandle) -> R
                 if !matches!(view, View::Servo { run, .. } if run == from) {
                     return;
                 }
+                let has_tray = tray.as_ref().is_some_and(Tray::is_shown);
                 let cx = Context {
                     target,
                     proxy: &proxy,
                     options,
                     page: &page,
                     handle,
-                    has_tray: tray.is_some(),
+                    has_tray,
                 };
                 if let Err(e) = on_host_event(e, &mut view, &cx) {
                     error = Some(e);
                     exit = true;
-                } else if matches!(view, View::Servo { host: None, .. }) && tray.is_none() {
+                } else if matches!(view, View::Servo { host: None, .. }) && !has_tray {
                     // Without a tray, closing the window is quitting.
                     exit = true;
                 }
@@ -277,8 +278,8 @@ fn show(view: &mut View, cx: &Context<'_>) -> Result<(), String> {
             h.show();
             Ok(())
         }
-        // The Servo window ended (crash, or closed without a tray); start a
-        // new one.
+        // The Servo window ended (crash, or closed on Wayland); start a new
+        // one.
         View::Servo { host: None, .. } => open(view, cx, false),
         View::System(Some(w)) => {
             w.window.set_visible(true);
@@ -313,6 +314,12 @@ fn on_host_event(event: HostEvent, view: &mut View, cx: &Context<'_>) -> Result<
             }
             Ok(())
         }
+        HostEvent::Ending => {
+            if let Some(h) = host {
+                h.ending = true;
+            }
+            Ok(())
+        }
         HostEvent::Failed(reason) => {
             if let Some(h) = host.take() {
                 h.quit();
@@ -324,7 +331,18 @@ fn on_host_event(event: HostEvent, view: &mut View, cx: &Context<'_>) -> Result<
                 return Ok(());
             };
             let (ready, age) = (h.ready, h.started.elapsed());
+            let (ending, wanted) = (h.ending, h.wanted);
             let status = h.reap();
+            // Servo can crash while it stops. That says nothing about
+            // whether it can show a window.
+            if ending {
+                tracing::debug!(?status, "the closed Servo window ended");
+                return if wanted {
+                    open(view, cx, false)
+                } else {
+                    Ok(())
+                };
+            }
             if status.is_some_and(|s| s.success()) {
                 return Ok(());
             }

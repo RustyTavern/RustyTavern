@@ -8,9 +8,13 @@
 //!
 //! - to this program: `show` (bring the window back), `quit`;
 //! - from it: `ready` (the window is up), `closed` (the user closed the
-//!   window), `choose-server` (the page asked for the page that changes the
+//!   window), `ending` (it was closed and cannot be hidden, so this program
+//!   ends), `choose-server` (the page asked for the page that changes the
 //!   server), `failed <reason>` (Servo could not start; the shell falls back
 //!   to the system webview).
+//!
+//! With `--hide-on-close` a closed window is hidden. Wayland cannot hide one, so
+//! there the program ends and the shell starts it again when it is wanted.
 //!
 //! Standard input closing also quits, so the window never outlives the
 //! server. It is a separate program because Servo links its own SQLite,
@@ -306,6 +310,21 @@ fn show_without_focus(window: &Window) {
     window.set_visible(true);
 }
 
+/// Whether `set_visible(false)` works. Wayland has no way to hide a window:
+/// it would stay open and turn blank, because the page stops drawing.
+fn can_hide(event_loop: &ActiveEventLoop) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use winit::platform::wayland::ActiveEventLoopExtWayland;
+        !event_loop.is_wayland()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = event_loop;
+        true
+    }
+}
+
 fn theme_of(theme: winit::window::Theme) -> Theme {
     match theme {
         winit::window::Theme::Light => Theme::Light,
@@ -398,12 +417,15 @@ impl ApplicationHandler<Wake> for App {
         shell.servo.spin_event_loop();
         if matches!(event, WindowEvent::CloseRequested) {
             send("closed");
-            if self.args.hide_on_close {
+            if self.args.hide_on_close && can_hide(event_loop) {
                 shell.window.set_visible(false);
                 if let Some(w) = shell.main() {
                     w.hide();
                 }
             } else {
+                if self.args.hide_on_close {
+                    send("ending");
+                }
                 event_loop.exit();
             }
             return;
