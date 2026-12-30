@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Which links stay in the window (shared with the Servo window program,
-//! `crates/rt-servo-host`, by path). The window only ever shows RustyTavern
+//! Which links stay in the window (shared by path with the window programs,
+//! `crates/rt-servo-host` and `crates/rt-webview-host`). The window only ever shows RustyTavern
 //! itself; a link to anywhere else (a card's source page, docs) opens in the
 //! user's browser, so a page from the internet never runs with the app's
 //! cookies inside the app's frame.
+
+// On Linux `rustytavern` draws no window itself and only opens links.
+#![allow(dead_code)]
 
 use url::Url;
 
