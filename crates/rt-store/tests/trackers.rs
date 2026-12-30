@@ -756,6 +756,66 @@ fn a_file_says_which_messages_changed_after_an_update_read_them() {
 }
 
 #[test]
+fn hand_changes_from_a_file_stay_when_the_message_is_edited_later() {
+    with(|w| {
+        let t = w.on("stats");
+        w.update(health(100));
+        let m = w.say("Mira loses 10.");
+        w.update(health(90));
+        let exported = || {
+            let file = trackers::export(w.c, w.user, w.chat).unwrap();
+            let last = file.states.last().unwrap().clone();
+            assert!(last.by_hand.is_empty());
+            last
+        };
+        assert!(exported().changed.is_empty(), "nobody changed it");
+        w.edit(t, json!({"5": {"Ash": {"1": 7}}}))?;
+        let last = exported();
+        assert!(last.outdated.is_empty(), "read as it is");
+        let text = |text: &str| {
+            let edit = Edit {
+                text: Some(text.into()),
+                ..Edit::default()
+            };
+            conv::edit(w.c, w.user, m, w.rev(m), &edit).unwrap();
+        };
+        text("Mira loses 30.");
+        let here = w.plan(None, false).unwrap();
+        let outdated = exported();
+        assert!(outdated.changed.is_empty(), "named once");
+        assert_eq!(outdated.outdated, last.changed);
+        text("Mira loses 10.");
+
+        let tracker = trackers::get(w.c, w.user, t)?;
+        w.c.execute("DELETE FROM tracker_states WHERE message_id = ?1", [m])?;
+        let of = |values: &Map<String, Value>| values["stats"].as_object().unwrap().clone();
+        let (read, now) = (of(&last.changed), of(&last.values));
+        let state = Imported::Changed {
+            read: &read,
+            now: &now,
+        };
+        trackers::import_state(w.c, w.chat, m, last.swipe_index, &tracker, state)?;
+        assert!(w.state(t).unwrap().edited);
+        assert_eq!(w.plan(None, false), None, "the model has read it");
+        assert_eq!(exported(), last, "a second copy still says so");
+
+        text("Mira loses 30.");
+        let plan = w.plan(None, false).unwrap();
+        assert_eq!(plan.messages, [m]);
+        let from = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 100}}});
+        assert_eq!(json!(plan.trackers[0].values), from);
+        assert_eq!(plan.trackers[0].values, here.trackers[0].values);
+        w.end(&w.queue(plan), &health(70));
+        let now = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 70}}});
+        assert_eq!(w.values(t), now);
+        // Still theirs after the message was read again.
+        let who = &exported().changed["stats"]["Characters"];
+        assert_eq!((&who["Mira"]["Health"], who.get("Ash")), (&json!(70), None));
+        Ok(())
+    });
+}
+
+#[test]
 fn an_edit_stays_on_its_branch_and_reply() {
     with(|w| {
         let t = w.on("scene");

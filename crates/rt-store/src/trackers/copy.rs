@@ -69,6 +69,9 @@ pub struct ExportedState {
     /// by name, with what the model wrote. `values` can differ from that by
     /// what a person changed.
     pub outdated: Map<String, Value>,
+    /// The trackers whose model read the message as it is, but whose values a
+    /// person changed since, by name, with what the model wrote.
+    pub changed: Map<String, Value>,
 }
 
 pub fn export(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Exported> {
@@ -95,16 +98,21 @@ pub fn export(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Exported>
         };
         let value = rules::by_name(fields, &row.stands(conn)?.values);
         let by_hand = row.by_hand().then(|| name.clone());
-        let outdated = if by_hand.is_none() && !row.is_current(conn)? {
-            Some((name.clone(), rules::by_name(fields, &row.value).into()))
-        } else {
-            None
-        };
+        let (mut outdated, mut changed) = (None, None);
+        if by_hand.is_none() {
+            let read = rules::by_name(fields, &row.value);
+            if !row.is_current(conn)? {
+                outdated = Some((name.clone(), read.into()));
+            } else if read != value {
+                changed = Some((name.clone(), read.into()));
+            }
+        }
         match out.states.last_mut() {
             Some(s) if (s.message_id, s.swipe_index) == (message_id, swipe_index) => {
                 s.values.insert(name.clone(), value.into());
                 s.by_hand.extend(by_hand);
                 s.outdated.extend(outdated);
+                s.changed.extend(changed);
             }
             _ => out.states.push(ExportedState {
                 message_id,
@@ -112,6 +120,7 @@ pub fn export(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Exported>
                 values: [(name.clone(), value.into())].into_iter().collect(),
                 by_hand: by_hand.into_iter().collect(),
                 outdated: outdated.into_iter().collect(),
+                changed: changed.into_iter().collect(),
             }),
         }
     }
@@ -139,6 +148,13 @@ pub fn find_or_create(
 pub enum Imported<'a> {
     /// A model read the messages up to it.
     Read(&'a Map<String, Value>),
+    /// The same, and a person changed values since. They stay theirs when the
+    /// message is read again.
+    Changed {
+        /// What the model wrote.
+        read: &'a Map<String, Value>,
+        now: &'a Map<String, Value>,
+    },
     /// A model read the messages up to it, but its own message had another
     /// text then. The next update reads that one again.
     Outdated {
@@ -169,15 +185,24 @@ pub fn import_state(
     state: Imported<'_>,
 ) -> Result<()> {
     let values = |named| rules::from_names(&tracker.fields, named);
+    let changed = |read, now| {
+        let (read, now) = (values(read), values(now));
+        let edited = (now != read).then_some(now);
+        (read, edited)
+    };
+    let hash = || -> Result<String> {
+        let text = message_versions::current(conn, message_id, swipe, "text")?;
+        Ok(memory::hash(&text))
+    };
     // The same as `states::edit` stores where no model read the message.
     let (value, edited, text_hash) = match state {
-        Imported::Read(now) => {
-            let text = message_versions::current(conn, message_id, swipe, "text")?;
-            (values(now), None, memory::hash(&text))
+        Imported::Read(now) => (values(now), None, hash()?),
+        Imported::Changed { read, now } => {
+            let (read, edited) = changed(read, now);
+            (read, edited, hash()?)
         }
         Imported::Outdated { read, now } => {
-            let (read, now) = (values(read), values(now));
-            let edited = (now != read).then_some(now);
+            let (read, edited) = changed(read, now);
             (read, edited, OTHER_TEXT.to_string())
         }
         Imported::ByHand { before, now } => (

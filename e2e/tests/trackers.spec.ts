@@ -99,17 +99,13 @@ test('an answer that does not fit keeps the last state and can be tried again', 
   expect((await view(chat)).update).toBeNull();
 });
 
-test('an imported chat reads a message again that was edited after its update', async () => {
-  const chat = await trackedChat();
-  const state = await reply(chat, 'new', 60);
-  const message = await env.api.get<any>(`/api/messages/${state.message_id}`);
-  await env.api.post(`/api/messages/${message.id}/edit`, { base_rev: message.rev, text: 'A narrow miss.' });
+/** Exports the chat, imports the file into a new server and turns its tracker on there. */
+async function imported(chat: number, name: string) {
   const file = await (await env.api.raw('GET', `/api/chats/${chat}/export?format=st-jsonl`)).text();
-
-  const st = join(scratch('trackers-st'), 'default-user');
+  const st = join(scratch(`${name}-st`), 'default-user');
   seedStFolder(st, { cards: 1, chats: 1, quickReplies: false });
   writeFileSync(join(st, 'chats', 'Seed 000', 'first.jsonl'), file);
-  const dataDir = scratch('trackers-import');
+  const dataDir = scratch(name);
   const r = cli(dataDir, ['import-st', st]);
   expect(r.status, r.stderr).toBe(0);
   const server = await startServer({ dataDir });
@@ -117,14 +113,56 @@ test('an imported chat reads a message again that was edited after its update', 
     const api = new Api(server.url);
     const conn = await api.addConnection(model.url);
     await api.setUserSetting('connection', conn.id ?? conn.connection?.id);
-    const copy = (await api.get<any>('/api/chats/index')).chats[0].id;
-    const trackers = async () => (await api.get<any>(`/api/chats/${copy}/trackers`)).trackers[0];
-    const { tracker } = await trackers();
+    const copy = (await api.get<any>('/api/chats/index')).chats[0].id as number;
+    const tracked = async () => (await api.get<any>(`/api/chats/${copy}/trackers`)).trackers[0];
+    const { tracker } = await tracked();
     await api.post(`/api/chats/${copy}/trackers/${tracker.id}/turn`, { on: true, base_rev: 0 });
-    expect(shown((await trackers()).state)).toBe(60);
+    return { server, api, copy, tracked };
+  } catch (e) {
+    await server.stop();
+    throw e;
+  }
+}
+
+async function rewrite(api: Api, id: number, text: string) {
+  const message = await api.get<any>(`/api/messages/${id}`);
+  await api.post(`/api/messages/${id}/edit`, { base_rev: message.rev, text });
+}
+
+test('an imported chat reads a message again that was edited after its update', async () => {
+  const chat = await trackedChat();
+  const state = await reply(chat, 'new', 60);
+  await rewrite(env.api, state.message_id, 'A narrow miss.');
+  const { server, api, copy, tracked } = await imported(chat, 'trackers-import');
+  try {
+    expect(shown((await tracked()).state)).toBe(60);
     model.setReplies([answer(95)]);
     await api.post(`/api/chats/${copy}/trackers/update`, {});
-    await until('the message was read again', async () => shown((await trackers()).state) === 95);
+    await until('the message was read again', async () => shown((await tracked()).state) === 95);
+  } finally {
+    await server.stop();
+  }
+});
+
+test('values changed by hand stay when a message is edited in an imported chat', async () => {
+  const chat = await trackedChat();
+  const state = await reply(chat, 'new', 60);
+  const seen = { id: state.id, rev: state.rev };
+  const values = { [who()]: { Ash: { [what()]: 7 } } };
+  await env.api.post(`/api/chats/${chat}/trackers/${stats.id}/state`, { seen, values });
+  const { server, api, copy, tracked } = await imported(chat, 'trackers-by-hand');
+  try {
+    const { state: before } = await tracked();
+    expect(shown(before)).toBe(60);
+    expect(before.values[who()].Ash[what()]).toBe(7);
+    await rewrite(api, before.message_id, 'A narrow miss.');
+    model.setReplies([answer(95)]);
+    await api.post(`/api/chats/${copy}/trackers/update`, {});
+    const after = await until('the message was read again', async () => {
+      const { state: now } = await tracked();
+      return shown(now) === 95 && now;
+    });
+    expect(after.values[who()].Ash?.[what()]).toBe(7);
   } finally {
     await server.stop();
   }
