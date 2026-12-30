@@ -53,7 +53,9 @@
   $effect(() => {
     if (active) {
       void chat.ensureLoaded();
-      chat.syncPending();
+      // Untracked: it reads and replaces `pending`, so this effect would rerun
+      // itself. The outbox calls it again on every later change.
+      untrack(() => chat.syncPending());
     }
   });
 
