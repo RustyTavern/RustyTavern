@@ -1,0 +1,1008 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Tests a Linux release archive in virtual machines.
+
+On a clean copy each time:
+  scripts/vm-test ARCHIVE [MACHINE...]     test in every machine, or those named
+  scripts/vm-test --prepare [MACHINE...]   only download and prepare the images
+  scripts/vm-test --list                   the machines and their stages
+
+On kept machines, which hold on to RustyTavern and its data between runs:
+  scripts/vm-test upgrade ARCHIVE [MACHINE...]   install over what is there and
+                                                 check that the data is still there
+  scripts/vm-test status                   the kept machines
+  scripts/vm-test start MACHINE...         start, open RustyTavern and leave it running
+  scripts/vm-test screen MACHINE...        open the screen of a running machine
+  scripts/vm-test stop MACHINE...          shut down
+  scripts/vm-test rollback MACHINE...      back to before the last upgrade
+  scripts/vm-test reset MACHINE...         delete the kept machine and its data
+
+Needs Linux with KVM, and no root. docs/development.md, "Release archives on
+other distributions", explains the stages and how to add a machine.
+"""
+
+import argparse
+import base64
+import contextlib
+import hashlib
+import json
+import os
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import uuid
+import zlib
+from pathlib import Path
+
+TOOLS = ["qemu-system-x86_64", "qemu-img", "ssh", "scp", "ssh-keygen"]
+
+# Each machine goes through these stages in order, each on top of the last.
+STAGES = {
+    "bare": "as installed, no graphics",
+    "desktop": "an X11 desktop, no WebKitGTK",
+    "webkit": "the desktop with WebKitGTK",
+}
+CHECKS = {
+    "bare": ["version", "help", "headless"],
+    "desktop": ["version", "help", "headless", "window-servo"],
+    "webkit": ["version", "help", "headless", "window-system", "window-servo"],
+}
+
+# Runs in a container made from Void's root filesystem, which has no kernel.
+VOID_KERNEL = """
+set -e
+# Firmware for real hardware is hundreds of megabytes that a VM never reads.
+mkdir -p /etc/xbps.d
+for p in amd broadcom intel network nvidia; do
+  echo "ignorepkg=linux-firmware-$p"
+done > /etc/xbps.d/90-vm.conf
+echo "ignorepkg=sof-firmware" >> /etc/xbps.d/90-vm.conf
+xbps-install -Syu xbps
+xbps-install -yu
+xbps-install -y linux
+version=$(ls /usr/lib/modules | head -n 1)
+dracut --force --no-hostonly --add-drivers "virtio_blk virtio_pci ext4" /boot/initramfs.img "$version"
+cp "/boot/vmlinuz-$version" /boot/vmlinuz
+ln -sf /etc/sv/sshd /etc/sv/dhcpcd /etc/runit/runsvdir/default/
+echo rt-vm > /etc/hostname
+useradd -m -s /bin/bash tester
+for home in /root /home/tester; do
+  mkdir -p "$home/.ssh"
+  echo "$SSH_KEY" > "$home/.ssh/authorized_keys"
+  chmod 700 "$home/.ssh"
+done
+chown -R tester:tester /home/tester/.ssh
+"""
+
+MACHINES = {
+    "void": {
+        "about": "Void Linux, glibc, rolling",
+        "kind": "rootfs",
+        "url": "https://repo-default.voidlinux.org/live/current/void-x86_64-ROOTFS-20250202.tar.xz",
+        "sums": "sha256sum.txt",
+        "hash": "sha256",
+        "container": VOID_KERNEL,
+        "desktop": "xbps-install -Sy xorg-server xf86-input-libinput openbox dbus xdotool"
+        " mesa mesa-dri libglvnd libxkbcommon-x11 fontconfig dejavu-fonts-ttf",
+        "webkit": "xbps-install -Sy libwebkit2gtk41",
+    },
+    "debian-13": {
+        "about": "Debian 13 (trixie)",
+        "kind": "cloud",
+        "url": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2",
+        "sums": "SHA512SUMS",
+        "hash": "sha512",
+        # The cloud kernel has no graphics drivers.
+        "desktop": "export DEBIAN_FRONTEND=noninteractive; apt-get update &&"
+        " apt-get install -y linux-image-amd64 xserver-xorg-core xserver-xorg-input-libinput"
+        " openbox dbus xdotool libgl1-mesa-dri libegl1 libgles2 libxkbcommon-x11-0"
+        " libfontconfig1 fonts-dejavu-core &&"
+        " apt-get purge -y 'linux-image*cloud-amd64'",
+        "webkit": "export DEBIAN_FRONTEND=noninteractive; apt-get update &&"
+        " apt-get install -y libwebkit2gtk-4.1-0",
+    },
+}
+
+
+class Failed(Exception):
+    """A check or a step that did not work, with a reason to show."""
+
+
+def say(text):
+    print(text, flush=True)
+
+
+def run(args, **kwargs):
+    done = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **kwargs)
+    if done.returncode:
+        raise Failed(f"{args[0]} failed ({done.returncode}):\n{done.stdout[-3000:]}")
+    return done.stdout
+
+
+def wait_for(what, seconds, check):
+    """Calls check until it returns something true. It may raise Failed to stop early."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        found = check()
+        if found:
+            return found
+        time.sleep(0.5)
+    raise Failed(f"{what} did not happen in {seconds} s")
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def missing_tools(names):
+    needed = list(TOOLS)
+    kinds = {MACHINES[n]["kind"] for n in names}
+    if "cloud" in kinds:
+        needed.append("genisoimage")
+    if "rootfs" in kinds:
+        needed += ["podman", "mke2fs"]
+    lost = [t for t in needed if not shutil.which(t)]
+    problems = [f"these programs are not installed: {', '.join(lost)}"] if lost else []
+    if not os.access("/dev/kvm", os.R_OK | os.W_OK):
+        problems.append("/dev/kvm is missing or this user cannot open it (turn on virtualization, or join the kvm group)")
+    return problems
+
+
+class Vm:
+    """One running virtual machine. Leaving the `with` block stops it."""
+
+    def __init__(self, home, disk, log, extra=()):
+        self.home, self.log = home, log
+        self.port = free_port()
+        # A socket path has a length limit, so it cannot live in a deep folder.
+        self.tmp = tempfile.mkdtemp(prefix="rt-vm-")
+        self.args = [
+            "qemu-system-x86_64", "-accel", "kvm", "-cpu", "host", "-smp", "4", "-m", "4096",
+            "-display", "none", "-device", "virtio-vga,xres=1920,yres=1080", "-device", "virtio-rng-pci",
+            "-nic", f"user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:{self.port}-:22",
+            "-drive", f"file={disk},if=virtio,format=qcow2",
+            "-serial", f"file:{log}", "-qmp", f"unix:{self.tmp}/qmp,server=on,wait=off",
+            *extra,
+        ]
+
+    def __enter__(self):
+        return self.start()
+
+    def start(self, **popen):
+        self.errors = Path(self.tmp) / "qemu.log"
+        with open(self.errors, "w") as errors:
+            self.process = subprocess.Popen(
+                self.args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errors, **popen)
+        try:
+            wait_for("signing in over SSH", 180, self._answers)
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *_):
+        if self.process.poll() is None:
+            self.process.kill()
+        self.process.wait()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _answers(self):
+        if self.process.poll() is not None:
+            raise Failed(f"the virtual machine stopped: {self.errors.read_text(errors='replace')[-1000:]}")
+        return self.ssh("true", check=False, timeout=15).returncode == 0
+
+    def _options(self, port_flag):
+        return [
+            "-i", str(self.home / "ssh-key"), port_flag, str(self.port),
+            "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+            "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+            "-o", "LogLevel=ERROR", "-F", "none",
+        ]
+
+    def ssh_args(self, command, user="root", extra=()):
+        return ["ssh", *self._options("-p"), *extra, f"{user}@127.0.0.1", command]
+
+    def ssh(self, command, user="root", check=True, timeout=120):
+        try:
+            done = subprocess.run(
+                self.ssh_args(command, user), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, errors="replace", timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            if not check:
+                return subprocess.CompletedProcess(command, 124, "")
+            raise Failed(f"no answer in {timeout} s: {command[:80]}") from None
+        if check and done.returncode:
+            raise Failed(f"exit code {done.returncode}: {done.stdout.strip()[-1500:]}")
+        return done
+
+    def copy_in(self, path, user):
+        run(["scp", "-q", *self._options("-P"), str(path), f"{user}@127.0.0.1:"])
+
+    def shut_down(self):
+        self.ssh("sync; poweroff", check=False, timeout=30)
+        try:
+            self.process.wait(120)
+        except subprocess.TimeoutExpired:
+            raise Failed("the virtual machine did not shut down") from None
+
+    def screenshot(self, path, kind="png"):
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(30)
+            s.connect(f"{self.tmp}/qmp")
+            lines = s.makefile("rw")
+            lines.readline()
+            shot = {"execute": "screendump", "arguments": {"filename": str(path), "format": kind}}
+            for command in ({"execute": "qmp_capabilities"}, shot):
+                lines.write(json.dumps(command) + "\n")
+                lines.flush()
+                while True:
+                    answer = json.loads(lines.readline())
+                    if "error" in answer:
+                        raise Failed(f"screenshot: {answer['error']['desc']}")
+                    if "return" in answer:
+                        break
+
+    def colors(self):
+        """How many different colors are on the screen. A blank window has a few."""
+        path = Path(self.tmp) / "screen.ppm"
+        self.screenshot(path, "ppm")
+        data = path.read_bytes()
+        pixels = data[data.index(b"\n255\n") + 5:]
+        return len({pixels[i:i + 3] for i in range(0, len(pixels) - 2, 3)})
+
+
+# --- Preparing images -------------------------------------------------------
+
+
+def download(machine, folder):
+    url = machine["url"]
+    target = folder / url.rsplit("/", 1)[1]
+    if target.exists():
+        return target
+    say(f"  downloading {url}")
+    part = target.with_name(target.name + ".part")
+    base = url.rsplit("/", 1)[0]
+    with urllib.request.urlopen(f"{base}/{machine['sums']}", timeout=60) as answer:
+        sums = answer.read().decode()
+    want = None
+    for line in sums.splitlines():
+        words = line.replace("(", " ").replace(")", " ").split()
+        if target.name in [w.lstrip("*") for w in words]:
+            # "HASH  name", or BSD's "SHA256 (name) = HASH".
+            want = max(words, key=lambda w: len(w) if w != target.name else 0)
+    if not want:
+        raise Failed(f"{machine['sums']} does not name {target.name}")
+    got = hashlib.new(machine["hash"])
+    with urllib.request.urlopen(url, timeout=60) as answer, open(part, "wb") as out:
+        while block := answer.read(1 << 20):
+            got.update(block)
+            out.write(block)
+    if got.hexdigest() != want:
+        part.unlink()
+        raise Failed(f"{target.name} does not match the published checksum")
+    part.rename(target)
+    return target
+
+
+def recipe_id(machine, stage):
+    """Changes when anything the stage is made from changes, so old images are not reused."""
+    names = list(STAGES)[: list(STAGES).index(stage) + 1]
+    parts = [machine["url"], machine.get("container", ""), CLOUD_CONFIG] + [machine.get(n, "") for n in names]
+    return hashlib.sha256("\0".join(parts).encode()).hexdigest()[:10]
+
+
+CLOUD_CONFIG = """#cloud-config
+disable_root: false
+hostname: rt-vm
+users:
+  - name: root
+    ssh_authorized_keys: ["KEY"]
+  - name: tester
+    shell: /bin/bash
+    ssh_authorized_keys: ["KEY"]
+"""
+
+
+def new_disk(path, backing):
+    run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", str(backing), str(path), "12G"])
+
+
+def make_bare_cloud(home, machine, image, disk, log):
+    key = (home / "ssh-key.pub").read_text().strip()
+    with tempfile.TemporaryDirectory(dir=home) as tmp:
+        tmp = Path(tmp)
+        (tmp / "user-data").write_text(CLOUD_CONFIG.replace("KEY", key))
+        (tmp / "meta-data").write_text("instance-id: rt-vm\n")
+        run(["genisoimage", "-quiet", "-o", str(tmp / "seed.iso"), "-V", "cidata", "-r", "-J",
+             str(tmp / "user-data"), str(tmp / "meta-data")])
+        new_disk(disk, image)
+        seed = ["-drive", f"file={tmp / 'seed.iso'},if=virtio,format=raw,readonly=on"]
+        with Vm(home, disk, log, seed) as vm:
+            vm.ssh("cloud-init status --wait", check=False, timeout=300)
+            # Later starts have no seed, and must keep this user and network.
+            vm.ssh("touch /etc/cloud/cloud-init.disabled")
+            vm.shut_down()
+
+
+def make_bare_rootfs(home, machine, image, disk, log):
+    key = (home / "ssh-key.pub").read_text().strip()
+    tag = f"localhost/rt-vm-{os.getpid()}"
+    name = f"rt-vm-{os.getpid()}"
+    boot = boot_folder(disk)
+    boot.mkdir(exist_ok=True)
+    raw = disk.with_suffix(".raw")
+    try:
+        run(["podman", "import", "-q", str(image), tag])
+        log.write_text(run(["podman", "run", "--name", name, "-e", f"SSH_KEY={key}", tag,
+                            "/bin/sh", "-c", machine["container"]]))
+        # Inside podman's user namespace the files keep their owners.
+        run(["podman", "unshare", "sh", "-ec",
+             'root=$(podman mount "$1"); cp "$root/boot/vmlinuz" "$root/boot/initramfs.img" "$2/";'
+             ' mke2fs -q -t ext4 -d "$root" "$3" 12G; podman unmount "$1" >/dev/null',
+             "sh", name, str(boot), str(raw)])
+        run(["qemu-img", "convert", "-O", "qcow2", str(raw), str(disk)])
+    finally:
+        raw.unlink(missing_ok=True)
+        subprocess.run(["podman", "rm", "-f", name], capture_output=True)
+        subprocess.run(["podman", "rmi", tag], capture_output=True)
+
+
+def boot_folder(bare_disk):
+    return bare_disk.with_name(bare_disk.name.split(".")[0] + "-boot")
+
+
+def boot_args(machine, bare_disk):
+    if machine["kind"] != "rootfs":
+        return []
+    boot = boot_folder(bare_disk)
+    return ["-kernel", str(boot / "vmlinuz"), "-initrd", str(boot / "initramfs.img"),
+            "-append", "root=/dev/vda rw console=ttyS0"]
+
+
+def prepare(home, name):
+    """Makes the images of all stages that are missing. Returns {stage: disk}."""
+    machine = MACHINES[name]
+    prepared, logs = home / "prepared", home / "logs"
+    for folder in (home / "images", prepared, logs):
+        folder.mkdir(parents=True, exist_ok=True)
+    if not (home / "ssh-key").exists():
+        run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "rt-vm-test", "-f", str(home / "ssh-key")])
+    disks = {}
+    for stage in STAGES:
+        disk = prepared / f"{name}-{stage}-{recipe_id(machine, stage)}.qcow2"
+        disks[stage] = disk
+        if disk.exists():
+            continue
+        say(f"{name}: preparing '{stage}' ({STAGES[stage]})")
+        log = logs / f"prepare-{name}-{stage}.log"
+        part = disk.with_suffix(".part.qcow2")
+        part.unlink(missing_ok=True)
+        if stage == "bare":
+            image = download(machine, home / "images")
+            {"cloud": make_bare_cloud, "rootfs": make_bare_rootfs}[machine["kind"]](home, machine, image, part, log)
+        else:
+            new_disk(part, disks[list(STAGES)[list(STAGES).index(stage) - 1]])
+            with Vm(home, part, log, boot_args(machine, disks["bare"])) as vm:
+                vm.ssh(machine[stage], timeout=1800)
+                vm.shut_down()
+        part.rename(disk)
+        disk.chmod(0o444)
+    return disks
+
+
+# --- Checks -----------------------------------------------------------------
+
+
+@contextlib.contextmanager
+def app_running(vm, out, check, flags, port, environment="", data=None):
+    """Runs the app in the machine, with its port reachable here. Yields (local port, log, ssh)."""
+    local = free_port()
+    log = out / f"{check}.log"
+    # The shell's own process ID is the app's after exec, so it can be stopped by it.
+    command = (f"cd app && echo $$ > ~/{check}.pid && {environment} exec ./rustytavern"
+               f" --data-dir {data or f'~/data-{check}'} --port {port} {flags}")
+    with open(log, "w") as sink:
+        ssh = subprocess.Popen(
+            vm.ssh_args(command, "tester", ["-L", f"127.0.0.1:{local}:127.0.0.1:{port}"]),
+            stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.STDOUT)
+        try:
+            yield local, log, ssh
+        finally:
+            vm.ssh(f"kill $(cat ~/{check}.pid)", "tester", check=False)
+            try:
+                ssh.wait(20)
+            except subprocess.TimeoutExpired:
+                ssh.kill()
+                ssh.wait()
+
+
+def last_line(log):
+    lines = log.read_text(errors="replace").strip().splitlines()
+    return lines[-1] if lines else "it printed nothing"
+
+
+def page_loads(local, log, ssh):
+    """The server's page, once it answers."""
+    def answers():
+        if ssh.poll() is not None:
+            raise Failed(f"the program stopped: {last_line(log)}")
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{local}/", timeout=5) as answer:
+                return answer.read().decode(errors="replace")
+        except OSError:
+            return None
+    page = wait_for("the web page", 60, answers)
+    if "<title>RustyTavern</title>" not in page:
+        raise Failed("the page is not the RustyTavern web app")
+
+
+def check_version(vm, out, version):
+    says = vm.ssh("cd app && ./rustytavern --version", "tester").stdout.strip()
+    (out / "version.log").write_text(says + "\n")
+    if version and version not in says.split():
+        raise Failed(f"the archive is {version} but the program says: {says}")
+
+
+def check_help(vm, out, version):
+    says = vm.ssh("cd app && ./rustytavern --help", "tester").stdout
+    (out / "help.log").write_text(says)
+    if "--headless" not in says:
+        raise Failed("--help does not mention --headless")
+
+
+def check_headless(vm, out, version):
+    with app_running(vm, out, "headless", "--headless", 8801) as running:
+        page_loads(*running)
+
+
+def start_desktop(vm):
+    vm.ssh("mkdir -p /run/dbus /run/user/$(id -u tester); dbus-uuidgen --ensure;"
+           " chown tester: /run/user/$(id -u tester); chmod 700 /run/user/$(id -u tester);"
+           " nohup Xorg :0 -ac -noreset vt7 >/root/xorg.log 2>&1 </dev/null &")
+    wait_for("the X server", 30, lambda: vm.ssh("test -S /tmp/.X11-unix/X0", check=False).returncode == 0)
+    # What a login manager does: access to the graphics device, and the display
+    # for programs that D-Bus starts. Without it they hang until D-Bus gives up.
+    vm.ssh("usermod -aG video tester")
+    vm.ssh("[ ! -S /run/user/$(id -u)/bus ] || DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/$(id -u)"
+           " dbus-update-activation-environment --systemd DISPLAY", "tester")
+    vm.ssh("DISPLAY=:0 nohup openbox >~/openbox.log 2>&1 </dev/null &", "tester")
+    # A screen that blanks itself would look like an empty window.
+    vm.ssh("command -v xset >/dev/null && DISPLAY=:0 xset s off -dpms; true", "tester")
+
+
+def check_window(engine):
+    def check(vm, out, version):
+        name = f"window-{engine}"
+        environment = "DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/$(id -u) LIBGL_ALWAYS_SOFTWARE=1"
+        port = {"system": 8802, "servo": 8803}[engine]
+        before = vm.colors()
+        with app_running(vm, out, name, f"--webview={engine}", port, environment) as running:
+            _, log, ssh = running
+            page_loads(*running)
+            try:
+                def opened():
+                    if ssh.poll() is not None:
+                        raise Failed(f"the program stopped: {last_line(log)}")
+                    if "using the system webview" in log.read_text(errors="replace"):
+                        raise Failed("Servo did not work, so the system webview opened instead")
+                    find = "DISPLAY=:0 xdotool search --onlyvisible --name RustyTavern"
+                    return vm.ssh(find, "tester", check=False).returncode == 0
+                wait_for("a visible window", 60, opened)
+                # Text has smooth edges, so a drawn page has many colors.
+                wait_for("a drawn page in the window", 60, lambda: opened() and vm.colors() > before + 60)
+                time.sleep(3)
+                opened()
+            finally:
+                vm.screenshot(out / f"{name}.png")
+    return check
+
+
+RUN = {
+    "version": check_version,
+    "help": check_help,
+    "headless": check_headless,
+    "window-system": check_window("system"),
+    "window-servo": check_window("servo"),
+}
+
+
+def test(home, name, disks, archive, out):
+    """Runs every check. Returns [(stage, check, reason or None)]."""
+    version = archive_version(archive)
+    results = []
+    for stage, checks in CHECKS.items():
+        folder = out / name / stage
+        folder.mkdir(parents=True)
+        disk = folder / "disk.qcow2"
+        try:
+            new_disk(disk, disks[stage])
+            with Vm(home, disk, folder / "console.log", boot_args(MACHINES[name], disks["bare"])) as vm:
+                vm.copy_in(archive, "tester")
+                vm.ssh(f"mkdir app && tar xzf '{archive.name}' -C app --strip-components=1", "tester")
+                if stage != "bare":
+                    start_desktop(vm)
+                for check in checks:
+                    try:
+                        RUN[check](vm, folder, version)
+                        reason = None
+                    except Failed as e:
+                        reason = str(e)
+                        (folder / f"{check}.failed.txt").write_text(reason + "\n")
+                    results.append((stage, check, reason))
+                    say(f"  {'ok  ' if reason is None else 'FAIL'} {name} {stage} {check}")
+        except Failed as e:
+            done = {c for s, c, _ in results if s == stage}
+            results += [(stage, c, f"the machine: {e}") for c in checks if c not in done]
+            say(f"  FAIL {name} {stage}: {e}")
+        finally:
+            disk.unlink(missing_ok=True)
+    return results
+
+
+# --- Kept machines -----------------------------------------------------------
+
+KEPT_STAGE = "webkit"
+SNAPSHOT = "before-upgrade"
+KEPT_PORT = 8800
+# The app's own default: a folder next to the program. Unpacking over it keeps it.
+KEPT_DATA = "data"
+# Programs that open a vnc:// address.
+VIEWERS = ["gnome-connections", "remote-viewer", "krdc", "remmina"]
+
+
+class Api:
+    def __init__(self, port):
+        self.base = f"http://127.0.0.1:{port}"
+
+    def raw(self, path, body=None, kind="application/json"):
+        ask = urllib.request.Request(self.base + path, body, {"x-rt-csrf": "1", "content-type": kind})
+        try:
+            with urllib.request.urlopen(ask, timeout=30) as answer:
+                return answer.read()
+        except urllib.error.HTTPError as e:
+            raise Failed(f"{path} answered {e.code}: {e.read().decode(errors='replace')[:300]}") from None
+        except OSError as e:
+            raise Failed(f"{path} did not answer: {e}") from None
+
+    def get(self, path):
+        return json.loads(self.raw(path))
+
+    def post(self, path, **body):
+        return json.loads(self.raw(path, json.dumps({"op_id": str(uuid.uuid4()), **body}).encode()))
+
+
+def card_png(name, color):
+    """A 1x1 picture with a character card in it."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    card = {"spec": "chara_card_v2", "spec_version": "2.0", "data": {
+        "name": name, "description": "Scratch character of scripts/vm-test.", "first_mes": f"Hello, I am {name}."}}
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+            + chunk(b"tEXt", b"chara\0" + base64.b64encode(json.dumps(card).encode()))
+            + chunk(b"IDAT", zlib.compress(b"\0" + color)) + chunk(b"IEND", b""))
+
+
+def add_data(api, version):
+    """A character, a chat and a setting, for the next upgrade to find."""
+    label = f"{version} {time.strftime('%Y-%m-%d %H:%M:%S')}"
+    made = json.loads(api.raw(f"/api/characters/import?filename=card.png&op_id={uuid.uuid4()}",
+                              card_png(f"Made by {label}", os.urandom(3)), "application/octet-stream"))
+    chat = api.post("/api/chats", character_id=made["id"], title=f"Chat from {label}")["chat_id"]
+    for text in ("First message.", f"Written by {label}."):
+        api.post(f"/api/chats/{chat}/messages", text=text)
+    old = api.get("/api/settings?scope=user")["entries"].get("ui.custom_css", {"rev": 0})
+    api.post("/api/settings", changes=[{
+        "scope": "user", "key": "ui.custom_css", "value": f"/* {label} */", "base_rev": old["rev"]}])
+
+
+def pick(record, *names):
+    return {n: record[n] for n in names}
+
+
+def messages(api, chat):
+    found, before = [], ""
+    while True:
+        page = api.get(f"/api/chats/{chat}?limit=100{before}")
+        found = page["messages"] + found
+        if not page["has_more"]:
+            return found
+        before = f"&before={found[0]['id']}"
+
+
+def inventory(api):
+    """Everything a person would miss, by ID."""
+    listed = api.get("/api/characters")
+    if len(listed["characters"]) != listed["total"]:
+        raise Failed("the character list is not complete, so it cannot be compared")
+    characters = {}
+    for one in listed["characters"]:
+        card = api.get(f"/api/characters/{one['id']}")
+        characters[str(one["id"])] = {
+            "fields": card["fields"],
+            "picture": card["image"] and hashlib.sha256(api.raw(f"/api/images/{card['image']}")).hexdigest(),
+        }
+    chats = {}
+    for one in api.get("/api/chats?limit=1000"):
+        chats[str(one["id"])] = {
+            **pick(one, "title", "member_ids", "message_count"),
+            "messages": [pick(m, "id", "author_name", "status", "hidden", "active_swipe", "parts")
+                         for m in messages(api, one["id"])],
+        }
+    entries = api.get("/api/settings?scope=user")["entries"]
+    return {"characters": characters, "chats": chats, "settings": {k: e["value"] for k, e in entries.items()}}
+
+
+def lost(before, after, where=""):
+    """What is in before and not the same in after. A new version may add things."""
+    if isinstance(before, dict) and isinstance(after, dict):
+        found = []
+        for key, value in before.items():
+            here = f"{where} > {key}" if where else key
+            found += lost(value, after[key], here) if key in after else [f"{here} is gone"]
+        return found
+    if isinstance(before, list) and isinstance(after, list) and len(before) == len(after):
+        return [x for i, (b, a) in enumerate(zip(before, after)) for x in lost(b, a, f"{where} > {i + 1}")]
+    return [] if before == after else [f"{where} changed"]
+
+
+class Kept:
+    """A machine whose disk stays between runs, in kept/NAME."""
+
+    def __init__(self, home, name):
+        self.home, self.name = home, name
+        self.folder = home / "kept" / name
+        self.disk = self.folder / "disk.qcow2"
+
+    def _read(self, file):
+        try:
+            return json.loads((self.folder / file).read_text())
+        except FileNotFoundError:
+            return None
+
+    def _write(self, file, value):
+        part = self.folder / f"{file}.part"
+        part.write_text(json.dumps(value, indent=2) + "\n")
+        part.replace(self.folder / file)
+
+    @property
+    def state(self):
+        """version: what is installed. result: good, failed, or unfinished if a run was cut
+        off. before: the state in the snapshot, or None when there is no snapshot."""
+        return self._read("state.json") or {"version": None, "result": "good", "before": None}
+
+    def save(self, **state):
+        self._write("state.json", state)
+
+    def running(self):
+        """How to reach the machine if it runs now, or None."""
+        saved = self._read("running.json")
+        if not saved:
+            return None
+        try:
+            command = Path(f"/proc/{saved['pid']}/cmdline").read_bytes()
+        except OSError:
+            return None
+        # After a restart of this computer the process ID can be another program's.
+        return saved if os.fsencode(str(self.disk)) in command else None
+
+    def must_exist(self):
+        if not self.disk.exists():
+            raise Failed(f"there is no kept machine yet: run `vm-test upgrade ARCHIVE {self.name}` or `vm-test start {self.name}`")
+
+    def must_be_off(self):
+        if self.running():
+            raise Failed(f"it is running: run `vm-test stop {self.name}` first")
+
+    def create(self):
+        if self.disk.exists():
+            return
+        disks = prepare(self.home, self.name)
+        say(f"{self.name}: making the kept machine")
+        part = self.folder.with_name(self.name + ".part")
+        shutil.rmtree(part, ignore_errors=True)
+        part.mkdir(parents=True)
+        # A full copy, so that new prepared images or none do not break it.
+        run(["qemu-img", "convert", "-O", "qcow2", str(disks[KEPT_STAGE]), str(part / self.disk.name)])
+        if MACHINES[self.name]["kind"] == "rootfs":
+            shutil.copytree(boot_folder(disks["bare"]), boot_folder(part / self.disk.name))
+        part.rename(self.folder)
+
+    def vm(self, log, extra=()):
+        return Vm(self.home, self.disk, log, [*boot_args(MACHINES[self.name], self.disk), *extra])
+
+    def _snapshot(self, flag, check=True):
+        done = subprocess.run(["qemu-img", "snapshot", flag, SNAPSHOT, str(self.disk)], capture_output=True, text=True)
+        if check and done.returncode:
+            raise Failed(f"qemu-img snapshot failed: {done.stderr.strip()}")
+
+    def take_snapshot(self):
+        now = self.state
+        # In this order a cut-off run never leaves a state that names a wrong snapshot.
+        self.save(**{**now, "before": None})
+        self._snapshot("-d", check=False)
+        self._snapshot("-c")
+        self.save(version=now["version"], result="unfinished", before=pick(now, "version", "result"))
+
+    def rollback(self):
+        self.must_exist()
+        self.must_be_off()
+        before = self.state["before"]
+        if not before:
+            raise Failed("there is no upgrade to undo")
+        self._snapshot("-a")
+        self.save(**before, before=None)
+        self._snapshot("-d")
+        say(f"{self.name}: back to {before['version'] or 'a clean machine'}")
+
+    def reset(self):
+        self.must_be_off()
+        if self.folder.exists():
+            shutil.rmtree(self.folder)
+        say(f"{self.name}: deleted. The next upgrade or start makes a clean one")
+
+    def upgrade(self, archive, out):
+        """Returns [(stage, check, reason or None)]."""
+        self.create()
+        self.must_be_off()
+        old = self.state
+        if old["result"] != "good":
+            raise Failed(f"its last upgrade {'failed' if old['result'] == 'failed' else 'was cut off'}: run `vm-test rollback {self.name}` or `vm-test reset {self.name}` first")
+        new = archive_version(archive)
+        folder = out / self.name / "kept"
+        folder.mkdir(parents=True)
+        results = []
+
+        def step(what, action):
+            try:
+                value, reason = action(), None
+            except Failed as e:
+                value, reason = None, str(e)
+            results.append(("kept", what, reason))
+            say(f"  {'ok  ' if reason is None else 'FAIL'} {self.name} {what}")
+            if reason is not None:
+                (folder / "failed.txt").write_text(f"{what}: {reason}\n")
+                raise Stop
+            return value
+
+        def started(name, version, use):
+            with app_running(vm, folder, name, "--headless", KEPT_PORT, data=KEPT_DATA) as (local, log, ssh):
+                page_loads(local, log, ssh)
+                api = Api(local)
+                says = api.get("/api/health")["version"]
+                if says != version:
+                    raise Failed(f"{version} should be running, but the program says {says}")
+                return use(api)
+
+        def look(name):
+            def use(api):
+                found = inventory(api)
+                (folder / f"{name}.json").write_text(json.dumps(found, indent=2, ensure_ascii=False) + "\n")
+                return found
+            return use
+
+        def install():
+            vm.copy_in(archive, "tester")
+            vm.ssh(f"mkdir -p app && tar xzf '{archive.name}' -C app --strip-components=1 && rm '{archive.name}'", "tester")
+
+        def compare():
+            gone = lost(before, after)
+            if gone:
+                raise Failed(f"{len(gone)} differences, see before.json and after.json: " + "; ".join(gone[:5]))
+
+        self.take_snapshot()
+        with self.vm(folder / "console.log") as vm:
+            try:
+                before = None
+                if old["version"]:
+                    before = step(f"data in {old['version']}", lambda: started("before", old["version"], look("before")))
+                step(f"install {new}", install)
+                after = step(f"start {new}", lambda: started("after", new, look("after")))
+                if before is not None:
+                    step("data still there", compare)
+                step("new data", lambda: started("new-data", new, lambda api: add_data(api, new)))
+                step("shut down", vm.shut_down)
+            except Stop:
+                vm.ssh("sync", check=False)
+        good = all(reason is None for *_, reason in results)
+        self.save(**{**self.state, "version": new, "result": "good" if good else "failed"})
+        if not good:
+            say(f"  {self.name} is left as it failed. `vm-test start {self.name}` to look, `vm-test rollback {self.name}` to undo")
+        return results
+
+    def start(self):
+        self.create()
+        self.must_be_off()
+        display = free_port()
+        # A tablet gives the pointer a place; a mouse only gives it moves, which drift.
+        vm = self.vm(self.folder / "console.log", [
+            "-vnc", f"127.0.0.1:{display - 5900}", "-device", "qemu-xhci", "-device", "usb-tablet"])
+        # Its own session, so that Ctrl+C in this terminal does not reach it later.
+        vm.start(start_new_session=True)
+        self._write("running.json", {"pid": vm.process.pid, "ssh": vm.port, "vnc": display, "tmp": vm.tmp})
+        # The disk can still hold these from the last time, and they would look like a running X server.
+        vm.ssh("rm -f /tmp/.X0-lock /tmp/.X11-unix/X0")
+        start_desktop(vm)
+        say(f"{self.name}: running")
+        version = self.state["version"]
+        if version:
+            # Not "cd app && ... &": that shell would keep the connection open.
+            vm.ssh(f"cd app; DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/$(id -u) LIBGL_ALWAYS_SOFTWARE=1"
+                   f" nohup ./rustytavern --port {KEPT_PORT} >~/window.log 2>&1 </dev/null &", "tester")
+            find = "DISPLAY=:0 xdotool search --onlyvisible --name RustyTavern"
+            try:
+                wait_for("the window", 60, lambda: vm.ssh(find, "tester", check=False).returncode == 0)
+                say(f"  RustyTavern {version} is open")
+            except Failed as e:
+                say(f"  RustyTavern {version} did not open: {e}. See ~/window.log in the machine")
+        else:
+            say("  RustyTavern is not installed in it yet")
+        say(f"  screen: scripts/vm-test screen {self.name}, or a VNC viewer at 127.0.0.1:{display}")
+        say(f"  shell:  {self._shell(vm.port)}")
+
+    def _shell(self, port):
+        return (f"ssh -i {self.home / 'ssh-key'} -p {port} -o StrictHostKeyChecking=no"
+                " -o UserKnownHostsFile=/dev/null tester@127.0.0.1")
+
+    def _must_run(self):
+        now = self.running()
+        if not now:
+            raise Failed(f"it is not running: run `vm-test start {self.name}` first")
+        return now
+
+    def screen(self):
+        address = f"127.0.0.1:{self._must_run()['vnc']}"
+        say(f"{self.name}: the screen is at vnc://{address}")
+        if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            raise Failed("this terminal has no display to open it on")
+        viewer = next((v for v in VIEWERS if shutil.which(v)), None)
+        if not viewer:
+            raise Failed(f"open that address in a VNC viewer. None of these is installed: {', '.join(VIEWERS)}")
+        subprocess.Popen([viewer, f"vnc://{address}"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+
+    def stop(self):
+        now = self.running()
+        if not now:
+            say(f"{self.name}: not running")
+            return
+        vm = Vm.__new__(Vm)
+        vm.home, vm.port = self.home, now["ssh"]
+        vm.ssh("sync; poweroff", check=False, timeout=30)
+        try:
+            wait_for("shutting down", 120, lambda: not self.running())
+        except Failed as e:
+            raise Failed(f"{e}. To cut its power, stop process {now['pid']}") from None
+        shutil.rmtree(now["tmp"], ignore_errors=True)
+        (self.folder / "running.json").unlink()
+        say(f"{self.name}: stopped")
+
+    def status(self):
+        if not self.disk.exists():
+            say(f"{self.name:12} not made yet")
+            return
+        state, now = self.state, self.running()
+        words = [f"RustyTavern {state['version']}" if state["version"] else "RustyTavern not installed"]
+        if state["result"] != "good":
+            words.append("last upgrade failed" if state["result"] == "failed" else "last upgrade was cut off")
+        if state["before"]:
+            words.append(f"can roll back to {state['before']['version'] or 'clean'}")
+        words.append("running" if now else "off")
+        say(f"{self.name:12} {', '.join(words)}")
+        if now:
+            say(f"{'':12} {self._shell(now['ssh'])}")
+
+
+class Stop(Exception):
+    """Ends an upgrade after a step that failed."""
+
+
+COMMANDS = ("upgrade", "status", "start", "screen", "stop", "rollback", "reset")
+
+
+def archive_version(archive):
+    top = archive.name.removesuffix(".tar.gz")
+    return top.removeprefix("rustytavern-").removesuffix("-x86_64-unknown-linux-gnu").removeprefix("v")
+
+
+def report(archive, rows, out):
+    lines = ["| Machine | Stage | Check | Result |", "|---|---|---|---|"]
+    for name, stage, check, reason in rows:
+        short = "pass" if reason is None else "FAIL: " + reason.strip().splitlines()[-1][:160]
+        lines.append(f"| {name} | {stage} | {check} | {short} |")
+    table = "\n".join(lines)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "results.md").write_text(f"{archive.name}\n\n{table}\n")
+    say(f"\n{table}\n\nLogs and screenshots: {out}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--prepare", action="store_true", help="only download and prepare the images")
+    parser.add_argument("--list", action="store_true", help="show the machines and their stages")
+    parser.add_argument("--dir", type=Path, default=Path(os.environ.get("RT_VM_DIR", "~/rt-vms")),
+                        help="folder for images and results (default: $RT_VM_DIR or ~/rt-vms)")
+    parser.add_argument("names", nargs="*", metavar="COMMAND ARCHIVE MACHINE")
+    options = parser.parse_args()
+
+    if options.list:
+        for name, machine in MACHINES.items():
+            print(f"{name:12} {machine['about']}")
+        print()
+        for stage, about in STAGES.items():
+            print(f"{stage:12} {about}: {', '.join(CHECKS[stage])}")
+        return 0
+
+    names = options.names
+    command = names.pop(0) if names and names[0] in COMMANDS and not options.prepare else None
+    archive = None
+    if command in (None, "upgrade") and not options.prepare:
+        if not names:
+            parser.error("name a release archive (rustytavern-...-x86_64-unknown-linux-gnu.tar.gz)")
+        archive = Path(names[0]).resolve()
+        names = names[1:]
+        if not archive.is_file() or not archive.name.endswith("-x86_64-unknown-linux-gnu.tar.gz"):
+            parser.error(f"not a Linux x86_64 release archive: {archive}")
+    unknown = [n for n in names if n not in MACHINES]
+    if unknown:
+        parser.error(f"no machine called {', '.join(unknown)}. There are: {', '.join(MACHINES)}")
+    if command not in (None, "upgrade", "status") and not names:
+        parser.error(f"name the machine to {command}: {', '.join(MACHINES)}")
+    names = names or list(MACHINES)
+    problems = missing_tools(names) if command != "status" else []
+    if problems:
+        print("Cannot run virtual machines here: " + "; ".join(problems) + ".", file=sys.stderr)
+        return 2
+
+    # So that Ctrl+C and a plain kill both go through the cleanup.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    home = options.dir.expanduser().resolve()
+    out = home / "results" / time.strftime("%Y%m%d-%H%M%S")
+    rows = []
+    if command:
+        failed = False
+        for name in names:
+            kept = Kept(home, name)
+            try:
+                if command == "upgrade":
+                    say(f"{name}: upgrading to {archive.name}")
+                    rows += [(name, *row) for row in kept.upgrade(archive, out)]
+                else:
+                    getattr(kept, command)()
+            except Failed as e:
+                say(f"{name}: {e}")
+                rows.append((name, "kept", command, str(e)))
+                failed = True
+        if command == "upgrade":
+            report(archive, rows, out)
+        return 1 if failed or any(row[3] for row in rows) else 0
+
+    for name in names:
+        try:
+            disks = prepare(home, name)
+        except Failed as e:
+            say(f"{name}: could not prepare the images: {e}")
+            rows += [(name, s, c, "the images could not be prepared") for s in STAGES for c in CHECKS[s]]
+            continue
+        if archive:
+            say(f"{name}: testing {archive.name}")
+            rows += [(name, *row) for row in test(home, name, disks, archive, out)]
+        else:
+            say(f"{name}: ready")
+
+    if archive:
+        report(archive, rows, out)
+    return 1 if any(row[3] for row in rows) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

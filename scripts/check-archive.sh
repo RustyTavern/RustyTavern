@@ -24,7 +24,7 @@ if [[ "$name" == *windows* ]]; then
 fi
 cd "$(dirname "$0")/.."
 
-# One program to open at the top; the window program is in lib.
+# One program to open at the top; the window programs are in lib.
 ls -R "$folder"
 [[ "$(cd "$folder" && echo rustytavern*)" == "rustytavern$exe" ]] || { echo "::error::The top folder must hold one program, rustytavern$exe"; exit 1; }
 [[ -x "$folder/lib/rustytavern-servo$exe" ]] || { echo "::error::lib/rustytavern-servo$exe is missing"; exit 1; }
@@ -32,6 +32,13 @@ says=$("$folder/rustytavern$exe" --version)
 echo "$says"
 [[ " $says " == *" $version "* ]] || { echo "::error::The archive for $version says: $says"; exit 1; }
 "$folder/rustytavern$exe" --help | grep -- --webview >/dev/null
+
+# This runner has WebKitGTK and GTK, so it cannot show that the program starts
+# without them (#1094). A plain Debian has neither.
+if [[ "$name" == *linux* ]]; then
+  "$folder/lib/rustytavern-webview" --check || { echo "::error::lib/rustytavern-webview does not load"; exit 1; }
+  scripts/check-bare-linux.sh "$folder"
+fi
 
 cd e2e
 npm ci

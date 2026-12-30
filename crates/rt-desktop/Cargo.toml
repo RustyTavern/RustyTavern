@@ -17,11 +17,13 @@ rfd = "0.18"
 open = "5"
 image.workspace = true
 
-# The system webview (WebView2, WKWebView, WebKitGTK) and the event loop
-# that also runs the tray. Servo runs in its own program,
-# `crates/rt-servo-host`.
-wry = "0.58"
-tao = "0.38"
+# The system webview (WebView2, WKWebView) and the event loop that also runs
+# the tray. Not on Linux: these link WebKitGTK and GTK, and the program would
+# not start without them. There `crates/rt-webview-host` has them. Servo runs
+# in its own program everywhere, `crates/rt-servo-host`.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+wry.workspace = true
+tao.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
