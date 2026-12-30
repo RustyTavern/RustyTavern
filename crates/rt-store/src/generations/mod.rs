@@ -44,6 +44,7 @@ pub use run::{
     End, cancel_queued, finish, flush, flush_thinking, report_progress, set_auto_finish,
     stored_thinking,
 };
+pub(crate) use run::{being_rewritten, mark_rewritten};
 pub use steps::{
     Answer, MAX_ANSWER_BYTES, NewStep, Question, Step, StepState, UNKNOWN, add_steps, answer_step,
     begin_step, end_step, steps,

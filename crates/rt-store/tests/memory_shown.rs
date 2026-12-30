@@ -3,11 +3,14 @@
 //! What a hidden message that is shown again does to the memories and the
 //! summary that cover it (#864), and what a change to a message does to the
 //! older texts of a memory (#1020), of a fact and of a combined memory (#1043).
-//! Older texts of a summary: #1019 and #1051.
+//! Older texts of a summary: #1019 and #1051. What a job that regenerates or
+//! continues a covered reply does to all of them: #1071 and #1072.
 
 use rt_core::settings::Scope;
 use rt_store::chats::{AuthorKind, Part, PartKind};
+use rt_store::connections::{self, NewConnection};
 use rt_store::conversation::{self as conv, Edit, NewTurn};
+use rt_store::generations::{self as gens, End, Enqueue, GenKind};
 use rt_store::library::{self, NewVersion};
 use rt_store::memory::combine::{self, Read};
 use rt_store::memory::entries::{self, MadeFrom, MemoryKind, MemoryPatch, MessageRef, NewMemory};
@@ -975,4 +978,273 @@ async fn deleting_or_bringing_back_a_message_again_marks_nothing() {
         Ok(())
     })
     .await;
+}
+
+/// How a job on a covered reply goes, once it is queued.
+type Course = fn(&World<'_>, i64);
+
+fn run(w: &World<'_>, job: i64, saved: &str) {
+    assert!(gens::start(w.c, job, None, None).unwrap());
+    if !saved.is_empty() {
+        gens::flush(w.c, job, saved).unwrap();
+    }
+}
+
+fn end(w: &World<'_>, job: i64, how: End, text: &str) {
+    gens::finish(w.c, job, how, text, None).unwrap();
+}
+
+const WITH_TEXT: [(&str, Course); 5] = [
+    ("done", |w, job| {
+        run(w, job, " More");
+        end(w, job, End::Done, " More text.");
+    }),
+    ("done before a flush", |w, job| {
+        run(w, job, "");
+        end(w, job, End::Done, " More text.");
+    }),
+    ("stopped part way", |w, job| {
+        run(w, job, " More");
+        end(w, job, End::Cancelled, " More");
+    }),
+    ("failed part way", |w, job| {
+        run(w, job, " More");
+        end(w, job, End::Error, " More");
+    }),
+    ("cut off by a crash", |w, job| {
+        run(w, job, " More");
+        gens::recover(w.c).unwrap();
+    }),
+];
+
+const WITHOUT_TEXT: [(&str, Course); 6] = [
+    ("stopped in the queue", |w, job| {
+        assert!(gens::cancel_queued(w.c, job).unwrap());
+    }),
+    ("stopped before any text", |w, job| {
+        run(w, job, "");
+        end(w, job, End::Cancelled, "");
+    }),
+    ("done with nothing", |w, job| {
+        run(w, job, "");
+        end(w, job, End::Done, "");
+    }),
+    ("only blank text", |w, job| {
+        run(w, job, " \n");
+        end(w, job, End::Done, " \n");
+    }),
+    ("failed before any text", |w, job| {
+        run(w, job, "");
+        end(w, job, End::Error, "");
+    }),
+    ("a crash before any text", |w, job| {
+        run(w, job, "");
+        gens::recover(w.c).unwrap();
+    }),
+];
+
+impl World<'_> {
+    /// Adds a reply of Sera as the fifth message.
+    fn reply(&mut self) -> i64 {
+        let turn = NewTurn {
+            images: &[],
+            author: AuthorKind::Character,
+            author_id: Some(self.sera()),
+            author_name: "Sera",
+            text: "Reply.",
+            parent_id: None,
+            extra: None,
+        };
+        let id = conv::append(self.c, self.user, self.chat, &turn)
+            .unwrap()
+            .message
+            .id;
+        self.ids.push(id);
+        id
+    }
+
+    /// Queues a job that writes to the message `target`.
+    fn job(&self, kind: GenKind, target: i64) -> i64 {
+        let new = NewConnection {
+            name: "Test",
+            kind: "koboldcpp",
+            base_url: "http://127.0.0.1:1",
+            caps: &serde_json::json!({}),
+        };
+        let connection_id = connections::create(self.c, self.user, &new).unwrap().id;
+        let job = Enqueue {
+            chat_id: Some(self.chat),
+            kind,
+            target: Some(target),
+            connection_id,
+            request: serde_json::json!({}),
+            priority: 0,
+            revise: None,
+            owner: gens::OWNER_CHAT.into(),
+            label: String::new(),
+            detail: serde_json::Value::Null,
+        };
+        gens::enqueue(self.c, self.user, &job).unwrap().id
+    }
+
+    /// Of the current texts and of all stored ones: `(marked, all)`.
+    fn marks(&self) -> [(i64, i64); 2] {
+        ["memory_entries", "memory_entry_versions"].map(|table| {
+            let sql = format!("SELECT coalesce(sum(stale), 0), count(*) FROM {table}");
+            self.c
+                .query_row(&sql, [], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+        })
+    }
+}
+
+/// The reply, covered by a summary, a memory and a fact with two texts each.
+fn cover(w: &mut World<'_>) -> i64 {
+    let id = w.reply();
+    w.summarize(0, "First.", 4);
+    w.summarize(1, "Second.", 4);
+    let memory = w.remember(3, 4);
+    w.change(memory, &patch("second"));
+    let fact = w.learn(w.book, MemoryKind::Fact, 4);
+    w.change(fact, &patch("second"));
+    id
+}
+
+#[tokio::test]
+async fn a_job_that_gives_a_covered_reply_text_marks_what_covers_it() {
+    for kind in [GenKind::Swipe, GenKind::Continue] {
+        for (what, course) in WITH_TEXT {
+            with(move |mut w| {
+                let reply = cover(&mut w);
+                let [(_, texts), (_, versions)] = w.marks();
+                // This one ends before the reply.
+                let other = w.remember(0, 3);
+                let job = w.job(kind, reply);
+                let queued = w.marks().map(|(marked, _)| marked);
+                assert_eq!(queued, [0, 0], "{kind:?} {what}: queued");
+                course(&w, job);
+                assert!(!w.stale(other), "{kind:?} {what}");
+                let [(marked, _), (marked_versions, _)] = w.marks();
+                assert_eq!(
+                    (marked, marked_versions),
+                    (texts, versions),
+                    "{kind:?} {what}"
+                );
+                Ok(())
+            })
+            .await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_job_that_gives_a_covered_reply_no_text_marks_nothing() {
+    for kind in [GenKind::Swipe, GenKind::Continue] {
+        for (what, course) in WITHOUT_TEXT {
+            with(move |mut w| {
+                let reply = cover(&mut w);
+                let job = w.job(kind, reply);
+                course(&w, job);
+                let [(marked, _), (versions, _)] = w.marks();
+                assert_eq!((marked, versions), (0, 0), "{kind:?} {what}");
+                Ok(())
+            })
+            .await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_summary_saved_while_a_covered_reply_is_written_is_marked_at_the_end() {
+    with(|mut w| {
+        let reply = w.reply();
+        let job = w.job(GenKind::Continue, reply);
+        run(&w, job, " More");
+        w.summarize(0, "Tells of the first half.", 4);
+        end(&w, job, End::Done, " More text.");
+        assert!(w.summary_stale());
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_reply_deleted_while_it_is_written_marks_no_summary_saved_since() {
+    with(|mut w| {
+        let reply = w.reply();
+        w.ids.push(say(w.c, w.user, w.chat));
+        let job = w.job(GenKind::Swipe, reply);
+        run(&w, job, "More");
+        let rev = "SELECT rev FROM messages WHERE id = ?1";
+        let rev = w.c.query_row(rev, [reply], |r| r.get(0))?;
+        conv::delete_messages(w.c, w.user, w.chat, &[(reply, rev)])?;
+        w.summarize(0, "Written without it.", 5);
+        end(&w, job, End::Done, "More text.");
+        assert!(!w.summary_stale());
+        conv::undelete_messages(w.c, w.user, w.chat, &[reply])?;
+        assert!(w.summary_stale());
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_job_in_a_chat_in_the_trash_still_ends_and_marks() {
+    for crash in [false, true] {
+        with(move |mut w| {
+            let reply = cover(&mut w);
+            let job = w.job(GenKind::Continue, reply);
+            run(&w, job, " More");
+            let rev = "SELECT rev FROM chats WHERE id = ?1";
+            let rev = w.c.query_row(rev, [w.chat], |r| r.get(0))?;
+            trash::delete(w.c, w.user, Kind::Chat, w.chat, rev)?;
+            if crash {
+                gens::recover(w.c)?;
+            } else {
+                end(&w, job, End::Done, " More text.");
+            }
+            for (marked, all) in w.marks() {
+                assert_eq!(marked, all, "crash: {crash}");
+            }
+            Ok(())
+        })
+        .await;
+    }
+}
+
+/// A copy made while the reply is written has no job that ends.
+#[tokio::test]
+async fn a_chat_copied_while_a_covered_reply_is_written_is_marked_in_the_copy() {
+    for kind in [GenKind::Swipe, GenKind::Continue] {
+        // The status, and the text so far.
+        for (status, text) in [("running", " More"), ("waiting", " More"), ("running", "")] {
+            with(move |mut w| {
+                let reply = cover(&mut w);
+                let job = w.job(kind, reply);
+                run(&w, job, text);
+                let sql = "UPDATE generations SET status = ?2 WHERE id = ?1";
+                w.c.execute(sql, (job, status))?;
+                let all = conv::duplicate(w.c, w.user, w.chat, None)?.chat_id;
+                let path = conv::duplicate(w.c, w.user, w.chat, Some(reply))?.chat_id;
+                let before = conv::duplicate(w.c, w.user, w.chat, Some(w.ids[3]))?.chat_id;
+                let stale = |chat: i64| -> (i64, i64) {
+                    let sql = "SELECT coalesce(sum(stale), 0), count(*) FROM memory_entries
+                               WHERE coalesce(chat_id, (SELECT scope_id FROM memory_books b
+                                                        WHERE b.id = book_id)) = ?1";
+                    w.c.query_row(sql, [chat], |r| Ok((r.get(0)?, r.get(1)?)))
+                        .unwrap()
+                };
+                for chat in [all, path] {
+                    let (marked, texts) = stale(chat);
+                    assert_eq!(texts, 3);
+                    let expected = if text.is_empty() { 0 } else { texts };
+                    assert_eq!(marked, expected, "{kind:?} {status} {text:?}");
+                }
+                assert_eq!(stale(before).0, 0, "{kind:?}: without the reply");
+                assert_eq!(stale(w.chat).0, 0, "{kind:?}: it still runs here");
+                Ok(())
+            })
+            .await;
+        }
+    }
 }

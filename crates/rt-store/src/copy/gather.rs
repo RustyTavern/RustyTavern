@@ -10,6 +10,7 @@ use serde_json::Value;
 use super::*;
 use crate::chat_shelves::MAX_CHATS;
 use crate::error::StoreError;
+use crate::generations;
 use crate::library::decompress;
 
 /// The records a copy holds, by row id.
@@ -780,6 +781,7 @@ fn messages(conn: &Connection, chat_id: i64) -> Result<Vec<Message>> {
                 author_name: r.get(6)?,
                 hidden: r.get(7)?,
                 status: r.get(8)?,
+                rewritten: false,
                 active_swipe: r.get(9)?,
                 extra: r.get(10)?,
                 import_raw: r.get(11)?,
@@ -794,6 +796,9 @@ fn messages(conn: &Connection, chat_id: i64) -> Result<Vec<Message>> {
         .collect::<rusqlite::Result<_>>()?;
 
     let at: HashMap<i64, usize> = out.iter().enumerate().map(|(i, m)| (m.id, i)).collect();
+    if let Some(&i) = generations::being_rewritten(conn, chat_id)?.and_then(|m| at.get(&m)) {
+        out[i].rewritten = true;
+    }
     let mut st = conn.prepare_cached(
         "SELECT p.message_id, p.swipe_index, p.idx, p.kind, p.content
          FROM messages m JOIN message_parts p ON p.message_id = m.id
