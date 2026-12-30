@@ -6,6 +6,61 @@ GitHub release notes list every merged pull request, grouped by label (`.github/
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-30
+
+### Bug Fixes
+
+* bring 23 finished fixes for memory, trackers, settings and chat to 0.5.1 ([#1119](https://github.com/RustyTavern/RustyTavern/issues/1119)) ([fb585e8](https://github.com/RustyTavern/RustyTavern/commit/fb585e84fa082050d4f46942ee9006bb79562063476cb861a09bf93c86c7713f)), closes [#1012](https://github.com/RustyTavern/RustyTavern/issues/1012) [#926](https://github.com/RustyTavern/RustyTavern/issues/926) [#610](https://github.com/RustyTavern/RustyTavern/issues/610) [#896](https://github.com/RustyTavern/RustyTavern/issues/896) [#966](https://github.com/RustyTavern/RustyTavern/issues/966) [#967](https://github.com/RustyTavern/RustyTavern/issues/967) [#916](https://github.com/RustyTavern/RustyTavern/issues/916) [#912](https://github.com/RustyTavern/RustyTavern/issues/912) [#1016](https://github.com/RustyTavern/RustyTavern/issues/1016) [#959](https://github.com/RustyTavern/RustyTavern/issues/959) [#1024](https://github.com/RustyTavern/RustyTavern/issues/1024) [#1004](https://github.com/RustyTavern/RustyTavern/issues/1004) [#1020](https://github.com/RustyTavern/RustyTavern/issues/1020) [#1030](https://github.com/RustyTavern/RustyTavern/issues/1030) [#927](https://github.com/RustyTavern/RustyTavern/issues/927) [#1041](https://github.com/RustyTavern/RustyTavern/issues/1041) [#1043](https://github.com/RustyTavern/RustyTavern/issues/1043) [#1028](https://github.com/RustyTavern/RustyTavern/issues/1028) [#1019](https://github.com/RustyTavern/RustyTavern/issues/1019) [#1051](https://github.com/RustyTavern/RustyTavern/issues/1051) [#1071](https://github.com/RustyTavern/RustyTavern/issues/1071) [#1072](https://github.com/RustyTavern/RustyTavern/issues/1072) [#1052](https://github.com/RustyTavern/RustyTavern/issues/1052) [#1056](https://github.com/RustyTavern/RustyTavern/issues/1056) [#1022](https://github.com/RustyTavern/RustyTavern/issues/1022) [#1045](https://github.com/RustyTavern/RustyTavern/issues/1045) [#1061](https://github.com/RustyTavern/RustyTavern/issues/1061) [#1081](https://github.com/RustyTavern/RustyTavern/issues/1081) [#1003](https://github.com/RustyTavern/RustyTavern/issues/1003) [#1026](https://github.com/RustyTavern/RustyTavern/issues/1026) [#1032](https://github.com/RustyTavern/RustyTavern/issues/1032), references [#1018](https://github.com/RustyTavern/RustyTavern/issues/1018) [#1017](https://github.com/RustyTavern/RustyTavern/issues/1017) [#1025](https://github.com/RustyTavern/RustyTavern/issues/1025) [#1027](https://github.com/RustyTavern/RustyTavern/issues/1027) [#1023](https://github.com/RustyTavern/RustyTavern/issues/1023) [#1021](https://github.com/RustyTavern/RustyTavern/issues/1021) [#1036](https://github.com/RustyTavern/RustyTavern/issues/1036) [#1038](https://github.com/RustyTavern/RustyTavern/issues/1038) [#1039](https://github.com/RustyTavern/RustyTavern/issues/1039) [#1042](https://github.com/RustyTavern/RustyTavern/issues/1042) [#1047](https://github.com/RustyTavern/RustyTavern/issues/1047) [#1046](https://github.com/RustyTavern/RustyTavern/issues/1046) [#1044](https://github.com/RustyTavern/RustyTavern/issues/1044) [#1048](https://github.com/RustyTavern/RustyTavern/issues/1048) [#1058](https://github.com/RustyTavern/RustyTavern/issues/1058) [#1057](https://github.com/RustyTavern/RustyTavern/issues/1057) [#1062](https://github.com/RustyTavern/RustyTavern/issues/1062) [#1053](https://github.com/RustyTavern/RustyTavern/issues/1053) [#1064](https://github.com/RustyTavern/RustyTavern/issues/1064) [#1070](https://github.com/RustyTavern/RustyTavern/issues/1070) [#1076](https://github.com/RustyTavern/RustyTavern/issues/1076) [#1079](https://github.com/RustyTavern/RustyTavern/issues/1079) [#1080](https://github.com/RustyTavern/RustyTavern/issues/1080) [#1081](https://github.com/RustyTavern/RustyTavern/issues/1081) [#1115](https://github.com/RustyTavern/RustyTavern/issues/1115)
+* end replies from Grok thinking models where your name starts ([#1038](https://github.com/RustyTavern/RustyTavern/issues/1038)) ([a5f71dc](https://github.com/RustyTavern/RustyTavern/commit/a5f71dc3815df5f15a0af9c0c2d530f6877fc84a87de32de0e2b877447ed2aff))
+
+#### Chat
+
+* end a reply whose start or end cannot be saved ([#1053](https://github.com/RustyTavern/RustyTavern/issues/1053)) ([7243510](https://github.com/RustyTavern/RustyTavern/commit/7243510a67f63f90a21f7d5c1219148733c862851399a4158286444fc26b295e))
+* keep a connection working after a reply crashes ([#1025](https://github.com/RustyTavern/RustyTavern/issues/1025)) ([8e04c2e](https://github.com/RustyTavern/RustyTavern/commit/8e04c2e97328e117bfa70350eaa6b030d0edab4f67bfabe0823873f810ab3825))
+* stop the error raised in the browser on every message send ([#1121](https://github.com/RustyTavern/RustyTavern/issues/1121)) ([ba7e4c4](https://github.com/RustyTavern/RustyTavern/commit/ba7e4c4699dcc377939fa0b530a433ae7c8403c62d28a2b937615f4489de1236))
+
+#### Connections
+
+* show the whole Add connection dialog in the Servo window ([#1098](https://github.com/RustyTavern/RustyTavern/issues/1098)) ([a8e0e14](https://github.com/RustyTavern/RustyTavern/commit/a8e0e14248403cb2b07cf8101fe4651282233bd8e67f54cc345d7d92f7f96c12))
+
+#### Desktop
+
+* close the window on Linux instead of leaving it blank or hiding the app for good ([#1100](https://github.com/RustyTavern/RustyTavern/issues/1100)) ([e89be54](https://github.com/RustyTavern/RustyTavern/commit/e89be544592e8d723a6a13ed96867e42ce89f90cb58f42663a8ae8e9dc0bef7f))
+* start on Linux without WebKitGTK or GTK installed ([#1115](https://github.com/RustyTavern/RustyTavern/issues/1115)) ([233323c](https://github.com/RustyTavern/RustyTavern/commit/233323cf3abd877a98bea126f3247479e631e95ccdb536fa2ca0a0fd590013ea))
+
+#### Memory
+
+* keep the out of date mark when an outdated summary is updated ([#1023](https://github.com/RustyTavern/RustyTavern/issues/1023)) ([fde4425](https://github.com/RustyTavern/RustyTavern/commit/fde4425510acc80dcba1ba48f9d87d077c6620a733960ab932952109aa4c9889))
+* mark a restored fact or combined memory out of date when its source changed since ([#1062](https://github.com/RustyTavern/RustyTavern/issues/1062)) ([b16ac6f](https://github.com/RustyTavern/RustyTavern/commit/b16ac6fca1a1ba22fac93efcb9892f8e7dc2a37b1b1606cf589e0b7853add8fb))
+* mark a restored memory out of date when a message changed since ([#1044](https://github.com/RustyTavern/RustyTavern/issues/1044)) ([ddf3d0d](https://github.com/RustyTavern/RustyTavern/commit/ddf3d0da432729f1b8928c48351a3ffa9d379dbc9219b6033d386e3853e348a6))
+* mark a restored memory out of date when it misses a message ([#1021](https://github.com/RustyTavern/RustyTavern/issues/1021)) ([ff47eb9](https://github.com/RustyTavern/RustyTavern/commit/ff47eb9e8f739098ab6f8d0f20c17abf619afd914b88b48e931e59f680b88ed8))
+* mark a restored summary out of date when a message it covers changed since ([#1070](https://github.com/RustyTavern/RustyTavern/issues/1070)) ([1423381](https://github.com/RustyTavern/RustyTavern/commit/1423381f1b3e95e9e9a16eae35e46e38ec9cdc0e586706fd6a63f867f7cf8b7a))
+* mark a restored summary out of date when it misses a message shown since ([#1064](https://github.com/RustyTavern/RustyTavern/issues/1064)) ([e866936](https://github.com/RustyTavern/RustyTavern/commit/e866936d9ca594af8ccc799e692baafe57b82ea6b47a36e118b1ff5b752666ed))
+* mark a summary out of date when a reply it covers is continued, not when a regenerate gives no text ([#1076](https://github.com/RustyTavern/RustyTavern/issues/1076)) ([88a1350](https://github.com/RustyTavern/RustyTavern/commit/88a1350bf7361e8606e291d5c8fd3dbd7a8718ea7bae3fb590de1aadf0a89eba))
+* save a summary by hand after its last message was deleted ([#1048](https://github.com/RustyTavern/RustyTavern/issues/1048)) ([6843474](https://github.com/RustyTavern/RustyTavern/commit/68434743f25e01b045177d7d6ee0c252baaffed40f181de80601500c0deae7d7))
+* stop a catch-up summary when Stop lands as a part ends ([#1036](https://github.com/RustyTavern/RustyTavern/issues/1036)) ([6436fe7](https://github.com/RustyTavern/RustyTavern/commit/6436fe7a0c063d771e4a0e91e876253f2ce2dc8e0d65c283670977fe7990bd5c))
+* stop saying a finished summary part waits after it was reviewed ([#1046](https://github.com/RustyTavern/RustyTavern/issues/1046)) ([859ceae](https://github.com/RustyTavern/RustyTavern/commit/859ceaeb7548d32589c76fb5292f32f24d223fa715a0ced8294f1c3b5d36b4e5))
+
+#### Settings
+
+* count every quick press of a number on a slow connection ([#1018](https://github.com/RustyTavern/RustyTavern/issues/1018)) ([ab93d51](https://github.com/RustyTavern/RustyTavern/commit/ab93d5131e34045ce54517cb3713b696e63105baaea8f75e9db379b2e7d8daee))
+* give a deleted regex script back to its own character on Undo ([#1057](https://github.com/RustyTavern/RustyTavern/issues/1057)) ([d13919a](https://github.com/RustyTavern/RustyTavern/commit/d13919acdeb99e4866553535018208bdde9ad844436bdab09527086481bc1f21))
+* keep a late save from showing on another character ([#1042](https://github.com/RustyTavern/RustyTavern/issues/1042)) ([734414f](https://github.com/RustyTavern/RustyTavern/commit/734414f4ecd9bf193f01dbdbecb52d9879e42a0e040557aa5555695458fee0b8))
+* reset every sampler when several are reset quickly ([#1058](https://github.com/RustyTavern/RustyTavern/issues/1058)) ([2656c03](https://github.com/RustyTavern/RustyTavern/commit/2656c03d5da98206b633df4e57aab4d8f28e412fd30bb8b23cdb7c7a87c01ee8))
+* say a failed settings save was not saved ([#1017](https://github.com/RustyTavern/RustyTavern/issues/1017)) ([6cdc9c3](https://github.com/RustyTavern/RustyTavern/commit/6cdc9c382c303cc27b8597177284955089f62baea155be4b21510cdd2978a85c))
+
+#### Trackers
+
+* keep values changed by hand when a message is edited in an imported chat ([#1079](https://github.com/RustyTavern/RustyTavern/issues/1079)) ([06eabd1](https://github.com/RustyTavern/RustyTavern/commit/06eabd16bcbc428f1f9382c5adca6996b6877f3d4b5b77618d94acdb0149469b))
+* read a message again in an imported chat when it was edited after its update ([#1047](https://github.com/RustyTavern/RustyTavern/issues/1047)) ([4c2a936](https://github.com/RustyTavern/RustyTavern/commit/4c2a9366c083a7b6076ffccfdf17ab2e29de100fbdbeb40d46d5f7eb69f1c379))
+* read messages of an imported chat that no model has read ([#1027](https://github.com/RustyTavern/RustyTavern/issues/1027)) ([c35dd35](https://github.com/RustyTavern/RustyTavern/commit/c35dd35a16e7eeed8709ed0320d56ae8e669f8355dc1d0838234f20965377bb8))
+
+#### Web
+
+* let the Remove button on a connection remove it ([#1099](https://github.com/RustyTavern/RustyTavern/issues/1099)) ([a0d499b](https://github.com/RustyTavern/RustyTavern/commit/a0d499b759bdd62a043ea1b50687df5cf79c11d6081e80dd0e5048c82930f1aa))
+* stop one character's card regex scripts showing on another ([#1080](https://github.com/RustyTavern/RustyTavern/issues/1080)) ([54e856b](https://github.com/RustyTavern/RustyTavern/commit/54e856bec69d2cec795ddbe7af77f302f55438bb527ecde52b3ca56c17caf6d7))
+* stop promising to resend changes that are not queued ([#1039](https://github.com/RustyTavern/RustyTavern/issues/1039)) ([8e2f209](https://github.com/RustyTavern/RustyTavern/commit/8e2f2094268c7b6b86c23dfdb01dc8a766b71bf4159ab3ed06e97fdcf0d98195))
+
 ## [0.5.0] - 2026-12-29
 
 ### Features
