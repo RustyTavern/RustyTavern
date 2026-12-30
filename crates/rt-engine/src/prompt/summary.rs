@@ -17,7 +17,7 @@ pub(super) struct Applies {
     /// The messages it covers.
     pub(super) covered: HashSet<i64>,
     /// Messages off the branch that its text can still tell of (#1063).
-    pub(super) tells_of: Vec<i64>,
+    pub(super) tells_of: HashSet<i64>,
 }
 
 pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> {
@@ -26,7 +26,9 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
         return Ok(None);
     };
     Ok(Some(Applies {
-        tells_of: rt_store::memory::told_ids(c, cx.chat_id, &summary.tells_of)?,
+        tells_of: rt_store::memory::told_ids(c, cx.chat_id, &summary.tells_of)?
+            .into_iter()
+            .collect(),
         summary,
         covered,
     }))
