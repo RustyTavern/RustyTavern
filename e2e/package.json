@@ -5,7 +5,7 @@
   "type": "module",
   "license": "AGPL-3.0-or-later",
   "scripts": {
-    "test": "playwright test",
+    "test": "playwright test --project desktop --project phone && playwright test --project walk --output test-results/walk",
     "check": "tsc --noEmit",
     "fake-model": "node fake-model.mjs"
   },
