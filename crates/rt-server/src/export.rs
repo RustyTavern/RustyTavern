@@ -112,6 +112,7 @@ pub(crate) fn gather(
                     values: s.values.clone(),
                     by_hand: s.by_hand.clone(),
                     outdated: s.outdated.clone(),
+                    changed: s.changed.clone(),
                 })
                 .collect(),
         });
