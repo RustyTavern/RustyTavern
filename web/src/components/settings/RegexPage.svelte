@@ -69,11 +69,14 @@
   }
 
   async function loadCard() {
-    if (!character) return;
+    const id = character?.id;
+    if (id === undefined) return;
     try {
-      card = await http.get<CardRegexScripts>(`/api/regex/card/${character.id}`);
+      const answer = await http.get<CardRegexScripts>(`/api/regex/card/${id}`);
+      // A slow answer for a character no longer shown would offer its scripts here.
+      if (character?.id === id) card = answer;
     } catch (e) {
-      app.toast(errText(e), 'error');
+      if (character?.id === id) app.toast(errText(e), 'error');
     }
   }
 
