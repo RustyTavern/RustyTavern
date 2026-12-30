@@ -251,7 +251,10 @@ export async function walk(options: WalkOptions): Promise<Walk> {
           await click(w.page, index);
         } catch (e) {
           const why = String(e).split('\n').filter((l) => l.trim());
-          if (target) fail(`could not be pressed: ${[why[0], ...why.slice(-6)].join(' ')}`);
+          // A button can go while it is being aimed at, such as one that counts
+          // the replies still waiting. One that is gone is not a dead button.
+          if ((await w.page.locator(`[data-walk="${index}"]`).count()) === 0) out.lost.push(names.slice(0, i + 1).join(' > '));
+          else if (target) fail(`could not be pressed: ${[why[0], ...why.slice(-6)].join(' ')}`);
           return w.wrote;
         }
         await w.quiet();
