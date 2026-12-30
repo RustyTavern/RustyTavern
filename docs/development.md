@@ -14,7 +14,7 @@ You need Rust (rustup installs the version in `rust-toolchain.toml` by itself), 
 sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
 ```
 
-Without them `cargo build --workspace`, `cargo test --workspace` and clippy fail in `rt-desktop`. If you cannot install them, build the server alone with `cargo build -p rt-server --no-default-features`; CI still runs the full workspace.
+Without them `cargo build --workspace`, `cargo test --workspace` and clippy fail in `rt-webview-host`, the only crate that needs them. If you cannot install them, leave it out with `--exclude rt-webview-host`; `cargo build -p rt-server` works without them. CI still runs the full workspace.
 
 Build the web client before the server, because the binary embeds `web/dist`:
 

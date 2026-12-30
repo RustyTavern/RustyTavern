@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The system loader refuses to start a program when a library it links is
+//! missing, so on Linux `rustytavern` may link nothing a server does not
+//! have. v0.5.0 linked WebKitGTK, and even `--help` failed without it
+//! (#1094). Window libraries belong in `rustytavern-webview`.
+#![cfg(target_os = "linux")]
+
+use std::process::Command;
+
+/// What every glibc system has.
+const EVERYWHERE: &[&str] = &[
+    "linux-vdso.so",
+    "ld-linux",
+    "libc.so",
+    "libm.so",
+    "libgcc_s.so",
+    "libdl.so",
+    "libpthread.so",
+    "librt.so",
+];
+
+/// The names in what `ldd` prints: "libm.so.6 => /lib/libm.so.6 (0x..)".
+fn libraries(ldd: &str) -> Vec<&str> {
+    let first = ldd.lines().filter_map(|l| l.split_whitespace().next());
+    first
+        .map(|path| path.rsplit('/').next().unwrap_or(path))
+        .collect()
+}
+
+#[test]
+fn starts_without_any_window_library() {
+    let program = env!("CARGO_BIN_EXE_rustytavern");
+    let out = Command::new("ldd").arg(program).output().unwrap();
+    let said = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success(), "ldd {program}: {said}");
+    let needed = libraries(&said);
+    assert!(needed.iter().any(|l| l.starts_with("libc.so")), "{said}");
+    let extra: Vec<_> = needed
+        .iter()
+        .filter(|l| !EVERYWHERE.iter().any(|e| l.starts_with(e)))
+        .collect();
+    assert!(
+        extra.is_empty(),
+        "rustytavern does not start on a Linux system without {extra:?}"
+    );
+}

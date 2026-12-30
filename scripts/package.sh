@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Builds one release archive: rustytavern (with the web UI built into it),
-# the rustytavern-servo window program in lib/, the license and the docs. The
-# top folder holds one program, so it is clear which one to open.
+# the window programs in lib/, the license and the docs. The top folder holds
+# one program, so it is clear which one to open. The window programs are
+# rustytavern-servo and, on Linux, rustytavern-webview: the system webview is a
+# program of its own there, so that rustytavern starts without WebKitGTK.
 # Needs Node.js and npm for the web UI.
 #
 #   scripts/package.sh [version] [target-triple]
@@ -34,6 +36,9 @@ fi
 npm --prefix web ci
 npm --prefix web run build
 cargo build --release --locked -p rt-server ${target_args[@]+"${target_args[@]}"}
+if [[ "$triple" == *linux* ]]; then
+  cargo build --release --locked -p rt-webview-host ${target_args[@]+"${target_args[@]}"}
+fi
 cargo build --release --locked --manifest-path crates/rt-servo-host/Cargo.toml \
   --target-dir target/servo-host ${target_args[@]+"${target_args[@]}"}
 
@@ -47,6 +52,7 @@ rm -rf "$out"
 mkdir -p "$out/docs" "$out/lib"
 cp "$server_dir/rustytavern$exe" "$out/"
 cp "$servo_dir/rustytavern-servo$exe" "$out/lib/"
+if [[ "$triple" == *linux* ]]; then cp "$server_dir/rustytavern-webview" "$out/lib/"; fi
 cp LICENSE README.md "$out/"
 cp docs/desktop.md docs/docker.md "$out/docs/"
 

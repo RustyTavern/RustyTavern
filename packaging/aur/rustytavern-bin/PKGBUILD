@@ -7,7 +7,8 @@ pkgdesc='Self-hosted chat frontend for LLM roleplay, with a desktop window and a
 arch=('x86_64' 'aarch64')
 url='https://github.com/RustyTavern/RustyTavern'
 license=('AGPL-3.0-or-later')
-depends=('gtk3' 'webkit2gtk-4.1' 'glibc' 'gcc-libs')
+depends=('glibc' 'gcc-libs' 'fontconfig' 'zlib')
+optdepends=('webkit2gtk-4.1: the system webview, for when the Servo window does not work')
 provides=("$_name")
 conflicts=("$_name")
 options=('!strip' '!debug')
@@ -20,11 +21,14 @@ sha256sums_aarch64=('039db3ce6f9e5ce5bbb0f9202aea5c9494c525faa91d891f9ab66b31392
 package() {
   cd "$_name-v$pkgver-$CARCH-unknown-linux-gnu"
   # Archives up to 0.4 keep rustytavern-servo at the top, later ones in lib.
-  # rustytavern also looks for it next to itself, so both go in /usr/bin.
+  # rustytavern also looks for its window programs next to itself, so all go
+  # in /usr/bin. Needs 0.5.1 or later: before it there was no
+  # rustytavern-webview, and rustytavern itself needed WebKitGTK.
   local servo=lib/rustytavern-servo
   [[ -f $servo ]] || servo=rustytavern-servo
   install -Dm755 rustytavern -t "$pkgdir/usr/bin"
   install -Dm755 "$servo" -t "$pkgdir/usr/bin"
+  install -Dm755 lib/rustytavern-webview -t "$pkgdir/usr/bin"
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
   install -Dm644 README.md -t "$pkgdir/usr/share/doc/$pkgname"
   install -Dm644 docs/*.md -t "$pkgdir/usr/share/doc/$pkgname/docs"
