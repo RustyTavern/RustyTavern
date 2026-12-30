@@ -175,13 +175,13 @@
   }
 
   async function remove(c: Connection) {
-    const body: TrashTarget = { op_id: newOpId(), kind: 'connection', id: c.id };
+    const body: TrashTarget = { op_id: newOpId(), kind: 'connection', id: c.id, base_rev: c.rev };
     try {
       await http.post('/api/trash/delete', body);
-      await load();
     } catch (err) {
       app.toast(errText(err), 'error');
     }
+    await load();
   }
 </script>
 
