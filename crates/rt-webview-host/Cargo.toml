@@ -1,0 +1,33 @@
+[package]
+name = "rt-webview-host"
+description = "rustytavern-webview: RustyTavern's window with the system webview, as a program of its own on Linux."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rustytavern-webview"
+path = "src/main.rs"
+
+# Linux only: on Windows and macOS the system webview is part of
+# `rustytavern`. This is the one crate that links GTK and WebKitGTK.
+[target.'cfg(target_os = "linux")'.dependencies]
+# For rt-desktop's icon.rs, which src/main.rs includes by path.
+image.workspace = true
+open = "5"
+rfd = "0.18"
+tao.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+wry.workspace = true
+
+# For the tests in rt-desktop's layout.rs.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -7,22 +7,26 @@
 //! WKWebView, WebKitGTK) as the fallback. Servo runs as a separate program,
 //! `rustytavern-servo`, which this crate starts and supervises; if it cannot
 //! start or keeps crashing, the shell switches to the system webview and
-//! tells the user.
+//! tells the user. On Linux the system webview is a separate program too,
+//! `rustytavern-webview`, so nothing here links GTK or WebKitGTK there.
 //!
 //! The window is only a frame: closing it keeps the server running (the tray
 //! icon reopens it or quits), so phones and browsers stay connected.
 
+mod event_loop;
 mod icon;
 mod layout;
 mod nav;
 mod notice;
 #[cfg(windows)]
 mod platform;
-mod servo_host;
 mod shell;
 mod tray;
 #[cfg(target_os = "linux")]
 mod tray_host;
+#[cfg(not(target_os = "linux"))]
+mod webview;
+mod window_host;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -50,12 +54,13 @@ impl Engine {
         }
     }
 
-    /// Whether this install can use the engine. The system webview is always
-    /// built in; Servo needs `rustytavern-servo` in the `lib` folder
-    /// (release builds ship it, dev builds usually do not).
+    /// Whether this install has the engine. Servo needs `rustytavern-servo`
+    /// in the `lib` folder (release builds ship it, dev builds usually do
+    /// not). The system webview always counts: where it cannot start, [`run`]
+    /// says what is missing.
     pub fn is_installed(self) -> bool {
         match self {
-            Engine::Servo => servo_host::find().is_some(),
+            Engine::Servo => window_host::find_servo().is_some(),
             Engine::System => true,
         }
     }
@@ -167,9 +172,9 @@ pub enum Error {
     #[error(
         "the Servo window ({program}) is not in the {lib} folder next to RustyTavern; start it without \
          --webview to use the system webview, or set {env} to its path",
-        program = layout::WINDOW,
+        program = layout::SERVO,
         lib = layout::LIB,
-        env = servo_host::PATH_ENV
+        env = window_host::SERVO_ENV
     )]
     NotInstalled(Engine),
     #[error(
