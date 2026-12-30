@@ -86,7 +86,7 @@
 <style>
   .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; padding: 12px; padding-bottom: calc(12px + var(--kb, 0px)); }
   /* minmax(0, 1fr), not auto: an auto column grows past the dialog with a line
-     that does not wrap, and Servo counts the check box text as one (#1088). */
+     that does not wrap, and Servo counts the check box text as one. */
   .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(440px, 100%); max-height: 100%; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 0; box-sizing: border-box; }
   h2 { margin: 0; font-size: var(--text-2xl); }
   dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
