@@ -260,3 +260,7 @@ Needs `catalog/extensions.json` on `main`. The tests use a site on the same mach
 ## File picker of the Servo window on Linux
 
 - [ ] On a normal Linux desktop, a USB stick that is plugged in shows on the left of the file picker, and a card on it can be imported. At a display scale other than 100% the picker is sharp and a click lands on the right row.
+
+## Missing libraries of the window on Linux
+
+- [ ] On a KDE Plasma or GNOME computer without `libxkbcommon-x11` (X11 session), start `rustytavern` from the file manager. A message names it, **Install...** shows the command, the system asks for the password, and then the window opens. Closing the password prompt installs nothing and says so.

@@ -57,3 +57,31 @@ fn no_dependency_links_wayland() {
         "wayland-sys links libwayland-client. See who wants it: cargo tree --workspace -i wayland-sys"
     );
 }
+
+/// `rustytavern` itself stands in for the window program, so this works
+/// without a Servo build. What is missing depends on the computer.
+#[test]
+fn install_libraries_asks_first_and_touches_no_data() {
+    let program = env!("CARGO_BIN_EXE_rustytavern");
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let out = Command::new(program)
+        .arg("--install-libraries")
+        .arg("--data-dir")
+        .arg(&data)
+        .env("RUSTYTAVERN_SERVO_HOST", program)
+        .env("DISPLAY", ":0")
+        .env_remove("WAYLAND_DISPLAY")
+        // Nobody says yes.
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let said = String::from_utf8(out.stdout).unwrap();
+    if out.status.success() {
+        assert!(said.starts_with("Nothing is missing."), "{said}");
+    } else {
+        assert!(said.contains("which this computer does not have"), "{said}");
+        assert!(!said.contains("can open now"), "{said}");
+    }
+    assert!(!data.exists(), "it made a data folder");
+}

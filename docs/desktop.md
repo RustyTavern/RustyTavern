@@ -30,15 +30,36 @@ The archives need glibc 2.35 or later (Ubuntu 22.04, Debian 12 or later). There 
 | What you use | What has to be installed |
 |---|---|
 | The server: `--headless`, the command line | Nothing more. For https addresses (card sites, online models, extension downloads) the `ca-certificates` package, which nearly every system has. Without it those requests fail with a message that names it, and work once it is installed |
-| The Servo window (default) | fontconfig and EGL (Mesa or your graphics driver); on X11 also libXcursor, libXi and libxkbcommon-x11; on Wayland libwayland and libxkbcommon. A desktop with a web browser usually has them all |
+| The Servo window (default) | fontconfig and EGL with a graphics driver (Mesa or the one for your graphics card); on X11 also libX11, libXcursor, libXi and libxkbcommon-x11; on Wayland libwayland and libxkbcommon. A desktop with a web browser usually has them all |
 | The system webview: `--webview=system`, or when Servo cannot start | WebKitGTK 4.1, which brings GTK 3 |
 
-| System | Servo window | System webview |
-|---|---|---|
-| Debian, Ubuntu | `libfontconfig1 libegl1 libxcursor1 libxi6 libxkbcommon-x11-0` | `libwebkit2gtk-4.1-0` |
-| Fedora | `fontconfig mesa-libEGL libXcursor libXi libxkbcommon-x11` | `webkit2gtk4.1` |
-| Arch Linux | `fontconfig mesa libxcursor libxi libxkbcommon-x11` | `webkit2gtk-4.1` |
-| Void Linux | `fontconfig libglvnd libXcursor libXi libxkbcommon-x11` | `libwebkit2gtk41` |
+| System | Servo window | and on X11 | and on Wayland | System webview |
+|---|---|---|---|---|
+| Debian, Ubuntu | `libfontconfig1 libegl1 libegl-mesa0` | `libx11-6 libx11-xcb1 libxcursor1 libxi6 libxkbcommon0 libxkbcommon-x11-0` | `libwayland-client0 libwayland-egl1 libxkbcommon0` | `libwebkit2gtk-4.1-0` |
+| Fedora | `fontconfig mesa-libEGL` | `libX11 libX11-xcb libXcursor libXi libxkbcommon libxkbcommon-x11` | `libwayland-client libwayland-egl libxkbcommon` | `webkit2gtk4.1` |
+| Arch Linux | `fontconfig mesa` | `libx11 libxcursor libxi libxkbcommon libxkbcommon-x11` | `wayland libxkbcommon` | `webkit2gtk-4.1` |
+| Void Linux | `fontconfig mesa-dri` | `libX11 libXcursor libXi libxkbcommon libxkbcommon-x11` | `wayland libxkbcommon` | `libwebkit2gtk41` |
+
+With a graphics driver that brings its own EGL, such as NVIDIA's, the Mesa package is not needed.
+
+### Installing what is missing
+
+RustyTavern looks for these libraries each time it opens the Servo window. When some are missing, one message names them all, in the terminal and on screen, with the command that installs them on your system. The server keeps running, and the message has its address. If WebKitGTK is installed, the system webview opens instead.
+
+```
+./rustytavern --install-libraries
+```
+
+This installs what is missing on Debian, Ubuntu, systems based on them, Fedora and Void Linux. When RustyTavern starts without a terminal, its message has a button that does the same.
+
+- It shows the packages and the exact command, and does nothing without a yes. The package names come only from the table above.
+- Only the package manager runs as root, through `sudo` in a terminal and `pkexec` on the desktop. Where neither is installed, or no program can ask for the password, it shows the command to run by hand.
+- The package manager first says what it would do. When it would remove, update or downgrade other packages, RustyTavern shows that plan and stops.
+- On Arch Linux it installs nothing, because a package added without a full update can break other programs. It shows the command, which includes that update.
+- On systems it does not know, and on read-only ones such as Fedora Silverblue, it lists what is missing without a command.
+- Afterwards it checks again and says whether the window can open.
+
+On screen the message needs `zenity`, `kdialog` or a desktop that shows notifications. Without them it is only in the terminal and in `<data>/logs/rustytavern.log`.
 
 When the system webview is needed and WebKitGTK is missing, RustyTavern names the missing library, keeps serving and shows the address to open in a browser. Up to 0.5.0 `rustytavern` did not start at all without WebKitGTK and GTK.
 
