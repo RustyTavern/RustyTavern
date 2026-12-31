@@ -102,3 +102,5 @@ pub(crate) fn popup_menu(hwnd: isize, x: i32, y: i32, entries: &[Entry]) -> Opti
         (chosen > 0).then(|| chosen as usize - 1)
     }
 }
+
+const BROKEN_ON_PURPOSE: u32 = "windows only";
