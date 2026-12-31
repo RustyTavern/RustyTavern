@@ -42,7 +42,7 @@ use euclid::Scale;
 use servo::{
     AlertDialog, ConfirmDialog, CreateNewWebViewRequest, DevicePoint, EmbedderControl,
     EventLoopWaker, FilePicker, ImeEvent, InputEvent, LoadStatus, MouseButtonAction,
-    MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent, NavigationRequest, Opts,
+    MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent, NavigationRequest, Opts, Preferences,
     RenderingContext, SelectElement, Servo, ServoBuilder, SimpleDialog, Theme, UserContentManager,
     UserScript, WebView, WebViewBuilder, WebViewDelegate, WebViewPoint, WheelEvent,
     WindowRenderingContext,
@@ -257,8 +257,16 @@ impl App {
             config_dir: a.profile_dir.clone(),
             ..Opts::default()
         };
+        // Servo never ends a shared worker, and its shutdown waits for every
+        // script thread, so one would hang the exit and then crash it. The
+        // page opens its own event stream without one, and it is the only page.
+        let preferences = Preferences {
+            dom_sharedworker_enabled: false,
+            ..Preferences::default()
+        };
         let servo = ServoBuilder::default()
             .opts(opts)
+            .preferences(preferences)
             .event_loop_waker(Box::new(Waker(self.proxy.clone())))
             .build();
 
