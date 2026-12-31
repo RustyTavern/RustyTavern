@@ -55,7 +55,8 @@ pub fn context_length(req: &Value, caps: &Value) -> u64 {
     match setting(req, "context_length").and_then(Value::as_u64) {
         // Requests carry it as a u32.
         Some(set) => set.min(limit.unwrap_or(u32::MAX.into())),
-        None => of_backend.unwrap_or(DEFAULT_CONTEXT),
+        // A server that moved and could not be checked has only a limit.
+        None => of_backend.unwrap_or(DEFAULT_CONTEXT.min(limit.unwrap_or(DEFAULT_CONTEXT))),
     }
 }
 

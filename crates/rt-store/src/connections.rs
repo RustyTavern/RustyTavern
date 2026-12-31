@@ -29,6 +29,10 @@ const MODEL_FACTS: &[&str] = &[
 /// or kind of its server changed. The next check that works takes it away.
 const UNCHECKED: &str = "unchecked";
 
+/// The most context a connection is trusted with after its server moved and
+/// it could not be checked there. The same as the engine's default.
+const UNCHECKED_CONTEXT: u64 = 4096;
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ConnectionView {
     pub id: i64,
@@ -562,6 +566,8 @@ pub fn update(
 
 /// Marks the other connections to a server as not checked. A new address
 /// is another program, so nothing they knew about their model holds there.
+/// Their context size stays as a limit, so that a larger setting does not
+/// get prompts which are too long.
 fn mark_unchecked(conn: &Connection, server_id: i64, but: i64, new_address: bool) -> Result<()> {
     let others: Vec<(i64, String)> = conn
         .prepare_cached("SELECT id, caps FROM connections WHERE server_id = ?1 AND id <> ?2")?
@@ -570,7 +576,17 @@ fn mark_unchecked(conn: &Connection, server_id: i64, but: i64, new_address: bool
     for (id, caps) in others {
         let mut caps = object(&caps);
         if new_address {
+            let limit = ["context_length", "max_context_length"]
+                .iter()
+                .filter_map(|k| caps.get(*k)?.as_u64())
+                .min();
             caps.retain(|k, _| k == "model");
+            if let Some(limit) = limit {
+                caps.insert(
+                    "max_context_length".into(),
+                    limit.min(UNCHECKED_CONTEXT).into(),
+                );
+            }
         }
         caps.insert(UNCHECKED.into(), true.into());
         conn.execute(
