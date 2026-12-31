@@ -3,6 +3,8 @@
 //! Searching message text across all chats (CHAT-12) through the FTS5
 //! index that migration 0025 keeps up to date with triggers.
 
+use std::ops::Range;
+
 use rt_core::cjk::is_cjk;
 use rusqlite::{Connection, OptionalExtension, Row, params_from_iter, types::Value as Sql};
 use serde::Serialize;
@@ -217,6 +219,35 @@ fn cut_snippet(mut h: Hit, names: &mut Filler<'_>, terms: &[String]) -> Result<H
     Ok(h)
 }
 
+/// [`cut_snippet`] from one piece of the text. An edit since the piece was
+/// found can leave no such place: then from the whole text.
+fn cut_piece(
+    mut h: Hit,
+    range: &Range<usize>,
+    names: &mut Filler<'_>,
+    terms: &[String],
+) -> Result<Hit> {
+    let (before, after) = match h.snippet.get(range.clone()) {
+        Some(piece) => {
+            let around = (
+                !h.snippet[..range.start].trim().is_empty(),
+                !h.snippet[range.end..].trim().is_empty(),
+            );
+            h.snippet = piece.to_string();
+            around
+        }
+        None => (false, false),
+    };
+    let mut h = cut_snippet(h, names, terms)?;
+    if before && !h.snippet.starts_with('…') {
+        h.snippet.insert(0, '…');
+    }
+    if after && !h.snippet.ends_with('…') {
+        h.snippet.push('…');
+    }
+    Ok(h)
+}
+
 /// Best matches first when the index ranks them, otherwise newest first.
 pub fn messages(conn: &Connection, user_id: i64, q: &Query, f: &Filter) -> Result<Vec<Hit>> {
     let mut args: Vec<Sql> = vec![Sql::Integer(user_id)];
@@ -339,15 +370,23 @@ pub fn snippet(text: &str, terms: &[String], around: usize) -> String {
     )
 }
 
-/// Text parts of `users`' live chats that have no vector from `model`
-/// yet, newest first (recent chats are searched most): `(search_id,
-/// text)`.
+/// A text part that search by meaning has not read to its end.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unembedded {
+    pub search_id: i64,
+    pub text: String,
+    /// How many of its pieces have a vector.
+    pub done: usize,
+}
+
+/// Text parts of `users`' live chats that are not fully indexed by `model`
+/// yet, newest first (recent chats are searched most).
 pub fn unembedded(
     conn: &Connection,
     users: &[i64],
     model: &str,
     limit: usize,
-) -> Result<Vec<(i64, String)>> {
+) -> Result<Vec<Unembedded>> {
     if users.is_empty() {
         return Ok(Vec::new());
     }
@@ -357,68 +396,141 @@ pub fn unembedded(
         .collect::<Vec<_>>()
         .join(",");
     let mut st = conn.prepare(&format!(
-        "SELECT m.id, p.content FROM search_map m
+        "SELECT m.id, p.content,
+           (SELECT count(*) FROM message_vectors d WHERE d.search_id = m.id AND d.model = ?1)
+         FROM search_map m
          JOIN message_parts p
            ON p.message_id = m.message_id AND p.swipe_index = m.swipe_index AND p.idx = m.idx
          JOIN messages msg ON msg.id = m.message_id AND msg.deleted_at IS NULL
            AND msg.status IN ('complete', 'interrupted')
          JOIN chats c ON c.id = msg.chat_id AND c.deleted_at IS NULL AND c.user_id IN ({list})
-         LEFT JOIN message_vectors v ON v.search_id = m.id AND v.model = ?1
+         LEFT JOIN message_vectors v ON v.search_id = m.id AND v.model = ?1 AND v.last = 1
          WHERE v.search_id IS NULL AND length(trim(p.content)) > 0
          ORDER BY m.id DESC LIMIT ?2"
     ))?;
     let rows = st.query_map(rusqlite::params![model, limit as i64], |r| {
-        Ok((r.get(0)?, r.get(1)?))
+        Ok(Unembedded {
+            search_id: r.get(0)?,
+            text: r.get(1)?,
+            done: r.get::<_, i64>(2)? as usize,
+        })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-pub fn put_vectors(conn: &Connection, model: &str, items: &[(i64, Vec<u8>)]) -> Result<()> {
-    let mut st = conn.prepare_cached(
-        "INSERT OR REPLACE INTO message_vectors (search_id, model, vector)
-         SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM search_map WHERE id = ?1)",
-    )?;
-    for (id, v) in items {
-        st.execute(rusqlite::params![id, model, v])?;
-    }
-    Ok(())
+/// The vector of one piece of a text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PieceVector {
+    /// Its place in the text, in bytes.
+    pub range: Range<usize>,
+    pub vector: Vec<u8>,
 }
 
-/// `(indexed, total)` text parts in the user's live chats.
+/// Saves vectors for the pieces of a text from number `first` on; `last`
+/// says that they reach its end. Returns whether they were saved: not when
+/// the part no longer has this text (an edited part can get the same
+/// `search_id` again) or its pieces before `first` are gone.
+pub fn put_vectors(
+    conn: &Connection,
+    model: &str,
+    search_id: i64,
+    text: &str,
+    first: usize,
+    pieces: &[PieceVector],
+    last: bool,
+) -> Result<bool> {
+    let same: bool = conn
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM search_map m
+             JOIN message_parts p
+               ON p.message_id = m.message_id AND p.swipe_index = m.swipe_index AND p.idx = m.idx
+             WHERE m.id = ?1 AND p.content = ?2)",
+        )?
+        .query_row(rusqlite::params![search_id, text], |r| r.get(0))?;
+    if !same {
+        return Ok(false);
+    }
+    if first == 0 {
+        // Another model's, or of a text that was split another way.
+        conn.prepare_cached("DELETE FROM message_vectors WHERE search_id = ?1")?
+            .execute([search_id])?;
+    } else {
+        let before: i64 = conn
+            .prepare_cached(
+                "SELECT count(*) FROM message_vectors WHERE search_id = ?1 AND model = ?2",
+            )?
+            .query_row(rusqlite::params![search_id, model], |r| r.get(0))?;
+        if before != first as i64 {
+            return Ok(false);
+        }
+    }
+    let mut st = conn.prepare_cached(
+        "INSERT INTO message_vectors (search_id, piece, model, start, end, last, vector)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    )?;
+    for (i, p) in pieces.iter().enumerate() {
+        st.execute(rusqlite::params![
+            search_id,
+            (first + i) as i64,
+            model,
+            p.range.start as i64,
+            p.range.end as i64,
+            last && i + 1 == pieces.len(),
+            p.vector
+        ])?;
+    }
+    Ok(true)
+}
+
+/// `(indexed, total)` text parts, indexed to their end, in the user's live chats.
 pub fn index_status(conn: &Connection, user_id: i64, model: &str) -> Result<(i64, i64)> {
     Ok(conn.query_row(
         "SELECT count(v.search_id), count(*) FROM search_map m
          JOIN messages msg ON msg.id = m.message_id AND msg.deleted_at IS NULL
          JOIN chats c ON c.id = msg.chat_id AND c.deleted_at IS NULL AND c.user_id = ?1
-         LEFT JOIN message_vectors v ON v.search_id = m.id AND v.model = ?2",
+         LEFT JOIN message_vectors v ON v.search_id = m.id AND v.model = ?2 AND v.last = 1",
         rusqlite::params![user_id, model],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?)
 }
 
-/// A stamp that changes whenever the user's vectors may have: used to
-/// know when a cached copy is stale.
-pub fn vectors_stamp(conn: &Connection, model: &str) -> Result<(i64, i64)> {
-    Ok(conn.query_row(
-        "SELECT count(*), coalesce(max(search_id), 0) FROM message_vectors WHERE model = ?1",
-        [model],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?)
+/// One stored piece, as [`each_vector`] hands it out.
+#[derive(Debug, Clone, Copy)]
+pub struct StoredPiece<'a> {
+    pub search_id: i64,
+    pub chat_id: i64,
+    /// Its place in the text, in bytes.
+    pub start: usize,
+    pub end: usize,
+    pub vector: &'a [u8],
 }
 
-/// Every vector of the user's live chats: `(search_id, chat_id, vector)`.
-pub fn vectors(conn: &Connection, user_id: i64, model: &str) -> Result<Vec<(i64, i64, Vec<u8>)>> {
+/// Calls `f` with every vector of the user's live chats. They are not
+/// collected: a large library has hundreds of megabytes of them.
+pub fn each_vector(
+    conn: &Connection,
+    user_id: i64,
+    model: &str,
+    mut f: impl FnMut(StoredPiece<'_>),
+) -> Result<()> {
     let mut st = conn.prepare(
-        "SELECT v.search_id, msg.chat_id, v.vector FROM message_vectors v
+        "SELECT v.search_id, msg.chat_id, v.start, v.end, v.vector FROM message_vectors v
          JOIN search_map m ON m.id = v.search_id
          JOIN messages msg ON msg.id = m.message_id AND msg.deleted_at IS NULL
          JOIN chats c ON c.id = msg.chat_id AND c.deleted_at IS NULL AND c.user_id = ?1
          WHERE v.model = ?2",
     )?;
-    let rows = st.query_map(rusqlite::params![user_id, model], |r| {
-        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-    })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut rows = st.query(rusqlite::params![user_id, model])?;
+    while let Some(r) = rows.next()? {
+        f(StoredPiece {
+            search_id: r.get(0)?,
+            chat_id: r.get(1)?,
+            start: r.get::<_, i64>(2)? as usize,
+            end: r.get::<_, i64>(3)? as usize,
+            vector: r.get_ref(4)?.as_blob().map_err(rusqlite::Error::from)?,
+        });
+    }
+    Ok(())
 }
 
 /// Chats a character is or was a member of.
@@ -431,12 +543,12 @@ pub fn character_chats(conn: &Connection, user_id: i64, character_id: i64) -> Re
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Hits for given text parts, in the order given; `None` for parts that
-/// went away meanwhile.
+/// Hits for given text parts, in the order given, with a snippet from the
+/// given bytes of the text; `None` for parts that went away meanwhile.
 pub fn hits_by_id(
     conn: &Connection,
     user_id: i64,
-    ids: &[i64],
+    parts: &[(i64, Range<usize>)],
     terms: &[String],
 ) -> Result<Vec<Option<Hit>>> {
     let mut st = conn.prepare_cached(&format!(
@@ -449,12 +561,12 @@ pub fn hits_by_id(
     ))?;
     let mut names = Filler::new(conn, user_id);
     let mut out = Vec::new();
-    for id in ids {
+    for (id, range) in parts {
         let found = st
             .query_row(rusqlite::params![user_id, id], hit)
             .optional()?;
         out.push(match found {
-            Some(h) => Some(cut_snippet(h, &mut names, terms)?),
+            Some(h) => Some(cut_piece(h, range, &mut names, terms)?),
             None => None,
         });
     }

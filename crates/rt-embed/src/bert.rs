@@ -22,7 +22,10 @@ pub struct ModelSpec {
     pub config: ModelFile,
     pub vocab: ModelFile,
     pub weights: ModelFile,
-    /// Input tokens per text; tags and short texts are far below this.
+    /// Input tokens per text. A longer text is cut there: give the pieces
+    /// of [`Builtin::split`] instead. The model could take more, but one
+    /// vector for a long text finds less in it than several, and takes
+    /// longer (#994).
     pub max_tokens: usize,
 }
 
@@ -91,6 +94,12 @@ impl Builtin {
             tokenizer,
             device,
         })
+    }
+
+    /// The pieces of `text` that [`Builtin::embed`] reads whole.
+    pub fn split(&self, text: &str) -> Vec<std::ops::Range<usize>> {
+        // `[CLS]` and `[SEP]` take two.
+        crate::split::split(text, self.spec.max_tokens - 2, |w| self.tokenizer.count(w))
     }
 
     /// One normalized vector per text, in order. Texts are run in batches

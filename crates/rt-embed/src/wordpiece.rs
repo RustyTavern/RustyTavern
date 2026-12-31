@@ -22,14 +22,14 @@ pub struct WordPiece {
 /// Words longer than this become `[UNK]`, as in the reference.
 const MAX_WORD_CHARS: usize = 100;
 
-fn is_cjk(c: char) -> bool {
+pub(crate) fn is_cjk(c: char) -> bool {
     matches!(c as u32,
         0x4E00..=0x9FFF | 0x3400..=0x4DBF | 0x20000..=0x2A6DF | 0x2A700..=0x2B73F
         | 0x2B740..=0x2B81F | 0x2B820..=0x2CEAF | 0xF900..=0xFAFF | 0x2F800..=0x2FA1F)
 }
 
 /// ASCII symbols count as punctuation for BERT, as do Unicode P* classes.
-fn is_punct(c: char) -> bool {
+pub(crate) fn is_punct(c: char) -> bool {
     if c.is_ascii() {
         c.is_ascii_punctuation()
     } else {
@@ -144,6 +144,15 @@ impl WordPiece {
             }
         }
         out.extend(ids);
+    }
+
+    /// How many ids `text` is, without `[CLS]` and `[SEP]`.
+    pub fn count(&self, text: &str) -> usize {
+        let mut ids = Vec::new();
+        for w in Self::words(&Self::normalize(text)) {
+            self.pieces(&w, &mut ids);
+        }
+        ids.len()
     }
 
     /// `[CLS] pieces [SEP]`, cut to `max_len` ids in all.

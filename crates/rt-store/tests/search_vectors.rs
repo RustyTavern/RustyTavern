@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The vectors of search by meaning: a long text has one per piece, and is
+//! done only with its last one (#994).
+
+use rt_store::rusqlite::Connection;
+use rt_store::search::{self, PieceVector};
+use rt_store::users::{self, Role};
+use rt_store::{Durability, Store};
+
+const MODEL: &str = "m";
+
+/// A database with one user and one message, and the message's place in the
+/// search index.
+async fn world(text: &'static str) -> (tempfile::TempDir, Store, i64, i64) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let (user, id) = store
+        .write(Durability::Full, move |tx| {
+            let user = users::create(tx, "ann", None, Role::User)?.unwrap().id;
+            tx.execute(
+                "INSERT INTO chats (id, user_id, kind, title, created_at, updated_at)
+                 VALUES (1, ?1, 'solo', 't', 0, 0)",
+                [user],
+            )?;
+            tx.execute(
+                "INSERT INTO messages (id, chat_id, author_kind, author_name, created_at)
+                 VALUES (1, 1, 'user', 'Ann', 0)",
+                [],
+            )?;
+            tx.execute(
+                "INSERT INTO message_parts VALUES (1, 0, 0, 'text', ?1)",
+                [text],
+            )?;
+            Ok((
+                user,
+                tx.query_row("SELECT id FROM search_map", [], |r| r.get(0))?,
+            ))
+        })
+        .await
+        .unwrap();
+    (dir, store, user, id)
+}
+
+fn piece(start: usize, end: usize) -> PieceVector {
+    PieceVector {
+        range: start..end,
+        vector: vec![start as u8; 4],
+    }
+}
+
+/// `(done, indexed)`: the pieces an unfinished text has, and how many texts
+/// count as indexed.
+fn state(c: &Connection, user: i64, model: &str) -> (Option<usize>, i64) {
+    let todo = search::unembedded(c, &[user], model, 10).unwrap();
+    let (indexed, total) = search::index_status(c, user, model).unwrap();
+    assert_eq!(total, 1);
+    (todo.first().map(|t| t.done), indexed)
+}
+
+fn stored(c: &Connection, user: i64, model: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    search::each_vector(c, user, model, |p| {
+        assert_eq!(p.vector, vec![p.start as u8; 4]);
+        out.push((p.start, p.end));
+    })
+    .unwrap();
+    out
+}
+
+#[tokio::test]
+async fn a_text_is_done_with_its_last_piece() {
+    let text = "one two three";
+    let (_dir, store, user, id) = world(text).await;
+    store
+        .write(Durability::Full, move |tx| {
+            assert_eq!(state(tx, user, MODEL), (Some(0), 0));
+            // Out of turn: the first piece is not there.
+            assert!(!search::put_vectors(
+                tx,
+                MODEL,
+                id,
+                text,
+                1,
+                &[piece(4, 7)],
+                false
+            )?);
+            assert!(search::put_vectors(
+                tx,
+                MODEL,
+                id,
+                text,
+                0,
+                &[piece(0, 3)],
+                false
+            )?);
+            assert_eq!(state(tx, user, MODEL), (Some(1), 0));
+            let rest = [piece(4, 7), piece(8, 13)];
+            assert!(search::put_vectors(tx, MODEL, id, text, 1, &rest, true)?);
+            assert_eq!(state(tx, user, MODEL), (None, 1));
+            assert_eq!(stored(tx, user, MODEL), [(0, 3), (4, 7), (8, 13)]);
+
+            // Another model starts over, and leaves nothing of the first.
+            assert_eq!(state(tx, user, "other"), (Some(0), 0));
+            assert!(search::put_vectors(
+                tx,
+                "other",
+                id,
+                text,
+                0,
+                &[piece(0, 13)],
+                true
+            )?);
+            assert_eq!(state(tx, user, "other"), (None, 1));
+            assert_eq!(stored(tx, user, MODEL), []);
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_edited_text_never_gets_vectors_of_the_old_one() {
+    let text = "one two three";
+    let (_dir, store, user, id) = world(text).await;
+    store
+        .write(Durability::Full, move |tx| {
+            assert!(search::put_vectors(
+                tx,
+                MODEL,
+                id,
+                text,
+                0,
+                &[piece(0, 3)],
+                false
+            )?);
+            tx.execute("UPDATE message_parts SET content = 'four five six'", [])?;
+            // The newest part gets the id of its old text again, so the id
+            // alone does not tell them apart.
+            let now: i64 = tx.query_row("SELECT id FROM search_map", [], |r| r.get(0))?;
+            assert_eq!(now, id);
+            assert_eq!(state(tx, user, MODEL), (Some(0), 0));
+            assert!(!search::put_vectors(
+                tx,
+                MODEL,
+                id,
+                text,
+                0,
+                &[piece(0, 13)],
+                true
+            )?);
+            assert!(!search::put_vectors(
+                tx,
+                MODEL,
+                id,
+                text,
+                1,
+                &[piece(4, 13)],
+                true
+            )?);
+            assert_eq!(stored(tx, user, MODEL), []);
+            // Gone altogether.
+            tx.execute("DELETE FROM message_parts", [])?;
+            assert!(!search::put_vectors(
+                tx,
+                MODEL,
+                id,
+                text,
+                0,
+                &[piece(0, 13)],
+                true
+            )?);
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_snippet_comes_from_the_piece_that_was_found() {
+    let text = "The storm is over. {{user}} finds a silver locket. They go home.";
+    let (_dir, store, user, id) = world(text).await;
+    store
+        .read(move |c| {
+            let snippet = |range: std::ops::Range<usize>| {
+                let hits = search::hits_by_id(c, user, &[(id, range)], &[]).unwrap();
+                hits[0].as_ref().unwrap().snippet.clone()
+            };
+            assert_eq!(snippet(19..50), "…You finds a silver locket.…");
+            assert_eq!(snippet(0..18), "The storm is over.…");
+            assert_eq!(snippet(51..64), "…They go home.");
+            // An edit since then: no such place, so all of it.
+            assert!(snippet(60..900).starts_with("The storm"));
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+/// Vectors from before stand for the start of a message only, so the
+/// migration drops them and the messages are indexed again.
+#[tokio::test]
+async fn the_migration_has_every_message_indexed_again() {
+    let (_dir, store, user, _) = world("one two three").await;
+    let sql = rt_store::migrate::MIGRATIONS
+        .iter()
+        .find(|m| m.name == "message_vector_pieces")
+        .unwrap()
+        .sql;
+    store
+        .write(Durability::Full, move |tx| {
+            tx.execute_batch(
+                "DROP TABLE message_vectors;
+                 CREATE TABLE message_vectors (
+                     search_id INTEGER PRIMARY KEY, model TEXT NOT NULL, vector BLOB NOT NULL
+                 ) STRICT;
+                 INSERT INTO message_vectors SELECT id, 'm', x'00' FROM search_map;",
+            )?;
+            tx.execute_batch(sql)?;
+            assert_eq!(state(tx, user, MODEL), (Some(0), 0));
+            // The trigger that clears the vectors of a removed text still works.
+            tx.execute(
+                "INSERT INTO message_vectors SELECT id, 0, 'm', 0, 3, 1, x'00' FROM search_map",
+                [],
+            )?;
+            tx.execute("DELETE FROM message_parts", [])?;
+            let left: i64 =
+                tx.query_row("SELECT count(*) FROM message_vectors", [], |r| r.get(0))?;
+            assert_eq!(left, 0);
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
