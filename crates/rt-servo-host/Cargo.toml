@@ -42,6 +42,9 @@ tempfile = "3"
 # vendor/webdriver/VENDORED.md says when to delete this.
 [patch.crates-io]
 webdriver = { path = "vendor/webdriver" }
+# On Windows, surfman would draw with the processor where the only graphics card is Intel's.
+# vendor/surfman/VENDORED.md says when to delete this.
+surfman = { path = "vendor/surfman" }
 
 [target.'cfg(windows)'.dependencies]
 # Draws through ANGLE on Direct3D, as Servo's own browser does. Without it Servo needs an
