@@ -26,6 +26,8 @@ pub fn routes() -> axum::Router<AppState> {
         .route("/api/connections", routing::get(list).post(create))
         .route("/api/connections/probe", routing::post(probe))
         .route("/api/connections/{id}/update", routing::post(update))
+        .route("/api/connections/{id}/duplicate", routing::post(duplicate))
+        .route("/api/connections/{id}/remove", routing::post(remove))
         .route("/api/connections/{id}/refresh", routing::post(refresh))
         .route("/api/connections/{id}/tokens", routing::post(count_tokens))
 }
@@ -345,6 +347,71 @@ pub async fn create(
             Ok((view, Some(rev)))
         },
     )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DuplicateBody {
+    pub op_id: String,
+    pub name: String,
+    /// Copy the profile's own settings too.
+    pub settings: bool,
+}
+
+/// `POST /api/connections/{id}/duplicate {op_id, name, settings}`: another
+/// profile on the same server, with the same model. No key is needed.
+pub async fn duplicate(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): UserExt,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<DuplicateBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    let target = format!("connection/{id}/duplicate");
+    op(&state, uid, &headers, b.op_id, target, move |tx| {
+        let view = store::duplicate(tx, uid, id, &b.name, b.settings)?;
+        let rev = view.rev;
+        Ok((view, Some(rev)))
+    })
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SeenProfile {
+    pub id: i64,
+    pub base_rev: i64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RemoveBody {
+    pub op_id: String,
+    /// Every profile on the server, as the user saw them. A 409 when that is
+    /// no longer so.
+    pub profiles: Vec<SeenProfile>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Removed {
+    pub removed: Vec<i64>,
+}
+
+/// `POST /api/connections/{id}/remove {op_id, profiles}`: moves the server of
+/// this profile to the trash, with all of its profiles as one item.
+pub async fn remove(
+    State(state): State<AppState>,
+    axum::Extension(CurrentUser(user)): UserExt,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    Json(b): Json<RemoveBody>,
+) -> ApiResult<Json<Value>> {
+    let uid = user.id;
+    let seen = b.profiles.iter().map(|p| (p.id, p.base_rev)).collect();
+    let target = format!("connection/{id}/remove");
+    op(&state, uid, &headers, b.op_id, target, move |tx| {
+        let removed = store::remove_server(tx, uid, id, &seen)?;
+        Ok((Removed { removed }, None))
+    })
     .await
 }
 

@@ -6,6 +6,9 @@
 //! Probing happens in the server before a write; this module only stores what
 //! the probe found. Deleting goes through the trash.
 
+use std::collections::BTreeMap;
+
+use rt_core::settings::Scope;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -429,6 +432,69 @@ pub fn create_with(
         touch_others(conn, user_id, server_id, view.id)?;
     }
     Ok(view)
+}
+
+/// Adds another profile to a connection's server, with the same model. With
+/// `settings` it gets a copy of the profile's own settings too.
+pub fn duplicate(
+    conn: &Connection,
+    user_id: i64,
+    id: i64,
+    name: &str,
+    settings: bool,
+) -> Result<ConnectionView> {
+    let name = check_name(name)?;
+    get(conn, user_id, id)?;
+    let new: i64 = conn.query_row(
+        "INSERT INTO connections (user_id, server_id, name, caps, load_model, probed_at, created_at, updated_at)
+         SELECT user_id, server_id, ?2, caps, load_model, probed_at, ?3, ?3 FROM connections WHERE id = ?1
+         RETURNING id",
+        params![id, name, now_secs()],
+        |r| r.get(0),
+    )?;
+    if settings {
+        let own = crate::settings::scope(conn, user_id, Scope::Connection(id))?;
+        for (key, entry) in own {
+            crate::settings::set_latest(conn, user_id, Scope::Connection(new), &key, &entry.value)?;
+        }
+    }
+    let view = get(conn, user_id, new)?;
+    emit(conn, user_id, &view, "created")?;
+    Ok(view)
+}
+
+/// Moves every profile of a connection's server to the trash as one item.
+/// `seen` holds the id and revision of each one the user was told about:
+/// when one was added, removed or changed since, nothing happens.
+pub fn remove_server(
+    conn: &Connection,
+    user_id: i64,
+    id: i64,
+    seen: &BTreeMap<i64, i64>,
+) -> Result<Vec<i64>> {
+    let server_id = get(conn, user_id, id)?.server_id;
+    let mut now = list(conn, user_id)?;
+    now.retain(|c| c.server_id == server_id);
+    for c in &now {
+        let base = seen.get(&c.id).copied().unwrap_or(0);
+        sync::check_rev(&format!("Connection {}", c.id), base, c.rev, || {
+            serde_json::to_value(c).ok()
+        })?;
+    }
+    let ids: Vec<i64> = now.iter().map(|c| c.id).collect();
+    if let Some(other) = seen.keys().find(|id| !ids.contains(id)) {
+        return Err(StoreError::Conflict {
+            what: format!("Connection {other}"),
+            current_rev: 0,
+            current: None,
+        });
+    }
+    crate::trash::delete_together(
+        conn,
+        user_id,
+        &now.iter().map(|c| (c.id, c.rev)).collect::<Vec<_>>(),
+    )?;
+    Ok(ids)
 }
 
 /// What a probe found, and what it was sent to.

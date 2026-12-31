@@ -25,6 +25,8 @@ const SHOWN: &[&str] = &[
     "lore_scan_depth",
     "lore_budget",
     "system_prompt",
+    "instruct_format",
+    "tool_rounds",
     rt_core::grammar::LIMIT_KEY,
 ];
 
@@ -37,8 +39,7 @@ pub(crate) struct Layer {
     pub values: Map<String, Value>,
 }
 
-/// The layers of `scopes`, widest first; two of the same rank stay in the
-/// order given. Every sampler has its own `sampler.*` key here: older and
+/// The layers of `scopes`, which are widest first. Every sampler has its own `sampler.*` key here: older and
 /// imported settings keep them in one `samplers` object, which the scope's
 /// own `sampler.*` keys win over. `file` holds the numbers of the preset's
 /// file.
@@ -48,10 +49,8 @@ pub(crate) fn layers(
     scopes: &[Scope],
     file: &Map<String, Value>,
 ) -> rt_store::Result<Vec<Layer>> {
-    let mut scopes = scopes.to_vec();
-    scopes.sort_by_key(|s| s.rank());
     let mut out = Vec::new();
-    for from in scopes {
+    for &from in scopes {
         if matches!(from, Scope::Preset(_)) {
             out.push(Layer {
                 from,
@@ -147,9 +146,14 @@ pub fn in_use(c: &Connection, uid: i64, scope: Scope) -> rt_store::Result<InUse>
         .transpose()?;
     let (scopes, preset) = match scope {
         Scope::Preset(id) => {
-            let mut scopes = vec![Scope::User];
-            scopes.extend(connection.as_ref().map(|x| Scope::Connection(x.id)));
-            scopes.push(scope);
+            let mut scopes = vec![Scope::User, scope];
+            if let Some(x) = &connection {
+                let profile = Scope::Connection(x.id);
+                // The profile that picks this preset wins over it.
+                let picks = settings::value(c, uid, profile, "preset")?;
+                let at = if picks == Some(id.into()) { 2 } else { 1 };
+                scopes.insert(at, profile);
+            }
             (scopes, Some(rt_store::books::preset(c, uid, id)?))
         }
         _ => with_preset(c, uid, base, connection.as_ref().map(|x| x.id))?,

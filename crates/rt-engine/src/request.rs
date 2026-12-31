@@ -155,8 +155,11 @@ pub fn snapshot(
     if let Some(p) = &mut preset_prompts {
         // A system prompt set closer to the chat than the preset wins over
         // the preset's, like any other setting.
-        let set = closest(&layers, "system_prompt")
-            .filter(|(l, _)| l.from.rank() > Scope::Preset(0).rank());
+        let preset = layers
+            .iter()
+            .rposition(|l| matches!(l.from, Scope::Preset(_)));
+        let closer = &layers[preset.map_or(0, |at| at + 1)..];
+        let set = closest(closer, "system_prompt");
         p.system_prompt = match overrides.get("system_prompt") {
             Some(v) => v.as_str(),
             None => set.and_then(|(_, v)| v.as_str()),

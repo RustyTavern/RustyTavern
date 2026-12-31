@@ -29,6 +29,8 @@ pub enum Source {
     Chat,
     Group,
     Character,
+    /// The profile of the connection that writes picks it. Only for presets.
+    Connection,
     /// The user's own default.
     User,
     /// Nothing is set: the first connection in the list.
@@ -41,6 +43,7 @@ impl Source {
             Scope::Chat(_) => Source::Chat,
             Scope::Group(_) => Source::Group,
             Scope::Character(_) => Source::Character,
+            Scope::Connection(_) => Source::Connection,
             _ => Source::User,
         }
     }
@@ -56,6 +59,7 @@ impl Source {
             Source::Chat => "set on this chat",
             Source::Group => "set on this group",
             Source::Character => "set on this character",
+            Source::Connection => "set in its profile",
             Source::User => "your default",
             Source::Fallback => "the first in your list",
         }
@@ -154,22 +158,28 @@ pub fn chat_scopes(
 /// `scopes` (as [`chat_scopes`] gives them) with the connection and the
 /// active preset (SYS-17) in their place between the user's defaults and the
 /// character, so a chat can still override one value. Also gives the preset.
+/// The preset wins over the connection, except for one that the connection's
+/// own profile picks (#1196). The order is the result: sorting by rank would
+/// lose that.
 pub fn with_preset(
     c: &Connection,
     uid: i64,
     mut scopes: Vec<Scope>,
     connection_id: Option<i64>,
 ) -> rt_store::Result<(Vec<Scope>, Option<rt_store::books::PresetView>)> {
-    let mut at = 1;
     if let Some(id) = connection_id {
-        scopes.insert(at, Scope::Connection(id));
-        at += 1;
+        scopes.insert(1, Scope::Connection(id));
     }
-    let preset = preset(c, uid, &scopes)?.map(|(p, _)| p);
-    if let Some(p) = &preset {
-        scopes.insert(at, Scope::Preset(p.id));
-    }
-    Ok((scopes, preset))
+    let Some((preset, from)) = preset(c, uid, &scopes)? else {
+        return Ok((scopes, None));
+    };
+    let at = if connection_id.is_some() && from != Source::Connection {
+        2
+    } else {
+        1
+    };
+    scopes.insert(at, Scope::Preset(preset.id));
+    Ok((scopes, Some(preset)))
 }
 
 /// The connection's name, even when it is in the trash.

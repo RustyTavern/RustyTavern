@@ -105,6 +105,13 @@ impl Kind {
             Kind::Character => {
                 "(SELECT name FROM card_versions v WHERE v.id = t.current_version_id)"
             }
+            // Those that were removed together are one item.
+            Kind::Connection => {
+                "coalesce((SELECT group_concat(name, ', ') FROM
+                    (SELECT name FROM connections o
+                     WHERE o.removed_with = t.removed_with AND o.deleted_at IS NOT NULL
+                     ORDER BY name COLLATE NOCASE, id)), t.name)"
+            }
             Kind::ExtensionData => "t.extension",
             // The book tells entries with the same title apart.
             Kind::LoreEntry => {
@@ -117,6 +124,18 @@ impl Kind {
                  || ' (' || (SELECT name FROM memory_books b WHERE b.id = t.book_id) || ')'"
             }
             _ => "t.name",
+        }
+    }
+
+    /// Leaves out rows that another row of the list stands for.
+    fn listed(self) -> &'static str {
+        match self {
+            Kind::Connection => {
+                " AND (t.removed_with IS NULL OR t.id =
+                    (SELECT min(o.id) FROM connections o
+                     WHERE o.removed_with = t.removed_with AND o.deleted_at IS NOT NULL))"
+            }
+            _ => "",
         }
     }
 
@@ -242,8 +261,46 @@ pub fn delete(conn: &Connection, user_id: i64, kind: Kind, id: i64, base_rev: i6
     Ok(rev)
 }
 
-/// Takes a record out of the trash. Returns the new revision; for a
-/// lorebook entry, that of its book.
+/// Moves connections, each with its revision, to the trash as one item.
+pub(crate) fn delete_together(
+    conn: &Connection,
+    user_id: i64,
+    connections: &[(i64, i64)],
+) -> Result<()> {
+    let number: i64 = conn.query_row(
+        "SELECT coalesce(max(removed_with), 0) + 1 FROM connections",
+        [],
+        |r| r.get(0),
+    )?;
+    for &(id, rev) in connections {
+        delete(conn, user_id, Kind::Connection, id, rev)?;
+        conn.execute(
+            "UPDATE connections SET removed_with = ?2 WHERE id = ?1",
+            params![id, number],
+        )?;
+    }
+    Ok(())
+}
+
+/// The records in the trash that are one item with this one, itself first.
+fn together(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<Vec<i64>> {
+    let mut ids = vec![id];
+    if kind == Kind::Connection {
+        let others = conn
+            .prepare_cached(
+                "SELECT o.id FROM connections c JOIN connections o ON o.removed_with = c.removed_with
+                 WHERE c.id = ?1 AND c.user_id = ?2 AND o.user_id = ?2 AND o.id <> c.id
+                   AND o.deleted_at IS NOT NULL ORDER BY o.id",
+            )?
+            .query_map(params![id, user_id], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<i64>>>()?;
+        ids.extend(others);
+    }
+    Ok(ids)
+}
+
+/// Takes a record out of the trash, with those that are one item with it.
+/// Returns the new revision; for a lorebook entry, that of its book.
 pub fn restore(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<i64> {
     let (rev, deleted_at) = state(conn, user_id, kind, id)?;
     if deleted_at.is_none() {
@@ -264,14 +321,30 @@ pub fn restore(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<i
         let revs = crate::lore_entries::restore(conn, user_id, &[id])?;
         return Ok(revs.first().map_or(rev, |r| r.1));
     }
+    if kind == Kind::Connection {
+        return restore_connections(conn, user_id, &together(conn, user_id, kind, id)?);
+    }
     let rev = set_deleted(conn, user_id, kind, id, None)?;
     if kind == Kind::Memory {
         crate::memory::topic::recheck(conn, user_id, id)?;
     }
-    if kind == Kind::Connection {
+    Ok(rev)
+}
+
+/// Returns the new revision of the first.
+fn restore_connections(conn: &Connection, user_id: i64, ids: &[i64]) -> Result<i64> {
+    let mut revs = Vec::new();
+    for &id in ids {
+        revs.push(set_deleted(conn, user_id, Kind::Connection, id, None)?);
+        conn.execute(
+            "UPDATE connections SET removed_with = NULL WHERE id = ?1",
+            params![id],
+        )?;
+    }
+    for &id in ids {
         crate::connections::join_same(conn, user_id, id)?;
     }
-    Ok(rev)
+    Ok(revs.first().copied().unwrap_or_default())
 }
 
 /// Everything in one user's trash, most recently deleted first.
@@ -280,10 +353,11 @@ pub fn list(conn: &Connection, user_id: i64) -> Result<Vec<Item>> {
     for kind in Kind::ALL {
         let sql = format!(
             "SELECT t.id, coalesce({}, ''), t.deleted_at FROM {} t
-             WHERE t.user_id = ?1 AND t.deleted_at IS NOT NULL{}",
+             WHERE t.user_id = ?1 AND t.deleted_at IS NOT NULL{}{}",
             kind.name_sql(),
             kind.table(),
-            kind.only()
+            kind.only(),
+            kind.listed()
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params![user_id], |r| {
@@ -501,6 +575,16 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
         &json!({ "kind": kind, "id": id, "action": "purged" }),
     )?;
     Ok(true)
+}
+
+/// [`purge`] for a whole item of the trash. `false` when any part of it has to
+/// stay.
+pub fn purge_item(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<bool> {
+    let mut all = true;
+    for id in together(conn, user_id, kind, id)? {
+        all &= purge(conn, user_id, kind, id)?;
+    }
+    Ok(all)
 }
 
 /// Purges everything deleted more than `retention_secs` ago, chats first so

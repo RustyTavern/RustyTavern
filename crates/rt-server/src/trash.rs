@@ -105,7 +105,7 @@ async fn run(
                         )
                     }
                     Action::Purge => {
-                        let purged = trash::purge(tx, user_id, t.kind, t.id)?;
+                        let purged = trash::purge_item(tx, user_id, t.kind, t.id)?;
                         (
                             serde_json::to_value(PurgeResult { purged }).unwrap_or_default(),
                             None,

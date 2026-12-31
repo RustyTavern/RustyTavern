@@ -194,17 +194,16 @@ pub fn in_prompt(
     let scopes = crate::connection::chat_scopes(c, uid, chat_id, None)?;
     let connection = crate::connection::choose(c, uid, &scopes, None)?.map(|c| c.id);
     let (scopes, preset) = crate::connection::with_preset(c, uid, scopes, connection)?;
-    let resolved = settings::resolve(c, uid, &scopes)?;
+    let layers = crate::layers::layers(c, uid, &scopes, &Map::new())?;
+    let value = |key| crate::layers::closest(&layers, key).map(|(_, v)| v);
     let order = match preset.and_then(|p| p.prompts()) {
         // Its own order is used, and that one has no switch for the summary.
         Some(_) => None,
-        None => resolved.get(KEY).and_then(|r| PartsOrder::read(&r.value)),
+        None => value(KEY).and_then(PartsOrder::read),
     };
     Ok(InPrompt {
         on: order.is_none_or(|o| o.is_on(Part::Summary)),
-        keep_writing: resolved
-            .get(KEEP_SUMMARIES)
-            .is_some_and(|r| r.value == Value::Bool(true)),
+        keep_writing: value(KEEP_SUMMARIES) == Some(&Value::Bool(true)),
     })
 }
 

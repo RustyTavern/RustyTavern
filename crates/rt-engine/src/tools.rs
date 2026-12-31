@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
+use rt_core::settings::Scope;
 use rt_gen::tools::{Round, ToolCall, ToolSpec};
 use rt_store::Durability;
 use rt_store::generations::{self as gens, GenKind, GenView, NewStep, Question, Step, StepState};
@@ -101,6 +102,26 @@ fn question(arguments: &Map<String, Value>) -> Option<Question> {
     })
 }
 
+/// Prefix of the settings that say what each tool may do. In a profile only
+/// `off` counts: it can turn a tool off, never on (#1196).
+const PERMISSION_PREFIX: &str = "tool.";
+
+/// The tools this job may call now: those the user allows, without the ones
+/// its connection profile turns off.
+pub(crate) async fn offered(engine: &Engine, g: &GenView, chat_id: i64) -> Result<Vec<Offer>> {
+    let mut offers = engine.tools.offered(g.user_id, chat_id).await?;
+    let (uid, profile) = (g.user_id, Scope::Connection(g.connection_id));
+    let set = engine
+        .store
+        .read(move |c| rt_store::settings::scope(c, uid, profile))
+        .await?;
+    offers.retain(|o| {
+        set.get(&format!("{PERMISSION_PREFIX}{}", o.spec.name))
+            .is_none_or(|e| e.value != "off")
+    });
+    Ok(offers)
+}
+
 /// Whether a job may call tools: only one that writes a character's whole
 /// reply. A continued reply ends mid-message, which chat APIs cannot follow
 /// with a call.
@@ -184,7 +205,7 @@ pub(crate) async fn record(
     calls: Vec<ToolCall>,
     round: usize,
 ) -> Result<Option<GenView>> {
-    let offers = engine.tools.offered(g.user_id, g.chat()?).await?;
+    let offers = offered(engine, g, g.chat()?).await?;
     let new: Vec<NewStep> = calls
         .into_iter()
         .enumerate()
