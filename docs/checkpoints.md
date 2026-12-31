@@ -185,6 +185,14 @@ Settings, Tools and skills: set Ask you questions to **On**. In a chat, write "A
 - [ ] Open a card whose greeting has images and one with a video. Allow the site: both show, in the browser, the Servo window and on the phone.
 - [ ] On the phone, the video plays and can be moved to a later point.
 
+## Servo through Direct3D on Windows
+
+On a Windows computer with an NVIDIA or AMD card, and on one whose only graphics card is Intel's. The virtual machine has none.
+
+- [ ] The window opens with Servo (`engine=servo` in the log) and text, pictures and colors look as before. Scrolling a long chat, resizing the window and moving it to another screen leave no blank or smeared parts.
+- [ ] While scrolling a long chat, Task Manager shows `rustytavern-servo.exe` using the graphics card, not only the processor. With Intel graphics and a second card, it is the second card.
+- [ ] With the window open for more than 30 seconds, Win+Ctrl+Shift+B restarts the graphics driver. The window draws again, or its end is reported (save your work first: other programs can stop).
+
 ## File drop in the Servo window
 
 - [ ] In the Servo window, dragging two PNGs from Explorer onto an open chat attaches both. With two chats side by side, they land in the one under the pointer.

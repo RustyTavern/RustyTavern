@@ -34,7 +34,7 @@ Two more modes change nothing that lasts:
 | `x86_64-unknown-linux-gnu.tar.gz` | ubuntu-22.04 |
 | `aarch64-unknown-linux-gnu.tar.gz` | ubuntu-22.04-arm |
 
-Each archive holds `rustytavern`, the `rustytavern-servo` window program in `lib/`, the license and the docs. The release workflow checks that `rustytavern` is the only program at the top.
+Each archive holds `rustytavern`, the `rustytavern-servo` window program in `lib/`, the license and the docs. On Windows `lib/` also holds `libEGL.dll` and `libGLESv2.dll`, which that window draws with, and their license. The release workflow checks that `rustytavern` is the only program at the top.
 
 ### Patches
 
