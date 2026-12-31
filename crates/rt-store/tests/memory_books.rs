@@ -685,3 +685,43 @@ async fn an_arc_and_a_topic_tell_of_what_their_sources_do() {
     })
     .await;
 }
+
+/// A copy up to a message has the deleted ones above it, still deleted, but
+/// not the rest of the chat because an entry about a topic tells of it
+/// (#1059).
+#[tokio::test]
+async fn copy_up_to_a_message_has_only_deleted_messages_besides_its_branch() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three"].map(|t| say(c, u, chat, t));
+        say_after(c, u, chat, "Other", Some(ids[0]));
+        conv::delete_messages(c, u, chat, &[(ids[0], 1)])?;
+        let book = books::create(c, u, "Scenes", Scope::Chat(chat), 0)?.id;
+        let mut entry = text("entry", vec![]);
+        entry.kind = entries::MemoryKind::Topic;
+        entry.title = "map".into();
+        entry.keywords = vec!["map".into()];
+        entry.mode = Mode::Keyword;
+        entry.tells_of = vec![Told {
+            chat_id: chat,
+            range: Range {
+                first: ids[0],
+                last: ids[2],
+            },
+            source: false,
+        }];
+        entries::create(c, u, book, &entry)?;
+        let copy = conv::duplicate(c, u, chat, Some(ids[1]))?.chat_id;
+        let rows: Vec<(String, bool)> = c
+            .prepare(
+                "SELECT p.content, m.deleted_at IS NOT NULL
+                 FROM messages m JOIN message_parts p ON p.message_id = m.id
+                 WHERE m.chat_id = ?1 ORDER BY m.id",
+            )?
+            .query_map([copy], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rt_store::rusqlite::Result<_>>()?;
+        let expected = [("Welcome.", false), ("One", true), ("Two", false)];
+        assert_eq!(rows, expected.map(|(t, d)| (t.to_string(), d)));
+        Ok(())
+    })
+    .await;
+}

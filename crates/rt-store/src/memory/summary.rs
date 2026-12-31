@@ -104,7 +104,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Summary> {
     })
 }
 
-fn load(conn: &Connection, chat_id: i64) -> Result<Option<Summary>> {
+pub(super) fn load(conn: &Connection, chat_id: i64) -> Result<Option<Summary>> {
     Ok(conn
         .query_row(
             &format!("SELECT {COLUMNS} FROM memory_entries WHERE chat_id = ?1 AND kind = ?2"),
@@ -647,15 +647,17 @@ pub(super) fn mark_versions(
 }
 
 /// Copies the summary to a copy of the chat. `map` maps old message ids to
-/// the copies; the summary comes along only when its last covered message
-/// was copied (a copy cut inside the covered range gets none). Only the
-/// current revision is copied, as revision 1.
+/// the copies, and `all` also those beside the branch that is copied, which
+/// only say who missed what a text tells of. The summary comes along only when
+/// its last covered message was copied (a copy cut inside the covered range
+/// gets none). Only the current revision is copied, as revision 1.
 pub fn copy_summary(
     conn: &Connection,
     user_id: i64,
     from_chat: i64,
     to_chat: i64,
     map: &HashMap<i64, i64>,
+    all: &HashMap<i64, i64>,
 ) -> Result<()> {
     let Some(s) = load(conn, from_chat)? else {
         return Ok(());
@@ -668,7 +670,7 @@ pub fn copy_summary(
     };
     let mut tells_of = Vec::with_capacity(s.tells_of.len());
     for t in &s.tells_of {
-        let part = copied_part(conn, t.range, |id| map.get(&id).copied())?;
+        let part = copied_part(conn, t.range, |id| all.get(&id).copied())?;
         tells_of.extend(part.map(|range| Told {
             chat_id: to_chat,
             range,
