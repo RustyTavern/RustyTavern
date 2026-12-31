@@ -73,11 +73,13 @@ export interface WalkOptions {
  * not behind a dialog. Two that differ only in which row they are in (the
  * names and numbers) count as one.
  */
-async function find(page: Page, mark: boolean): Promise<Found[]> {
+export async function find(page: Page, mark: boolean): Promise<Found[]> {
   return page.evaluate(
     ({ selector, mark }) => {
       const tidy = (s: string) => s.replace(/\s+/g, ' ').trim();
-      const general = (s: string) => tidy(s).replace(/Seed \d+/g, 'Seed #').replace(/\d+/g, '#').slice(0, 60);
+      // The walk presses copy buttons, so it also copies its own copies. Those
+      // would be new names for ever: "X copy copy" counts as "X copy".
+      const general = (s: string) => tidy(s).replace(/Seed \d+/g, 'Seed #').replace(/\d+/g, '#').replace(/( copy)+(?![\w'])/g, ' copy').slice(0, 60);
       const modals = [...document.querySelectorAll('[aria-modal="true"], dialog[open], .backdrop')].filter((e) => e.getClientRects().length);
       const top = modals.at(-1);
       const found: { key: string; name: string }[] = [];

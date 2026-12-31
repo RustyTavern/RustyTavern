@@ -10,6 +10,7 @@ use rt_store::library::{self, NewVersion};
 use rt_store::memory::books::{self, BookPatch};
 use rt_store::memory::entries::{self, MadeFrom, Memory, MemoryPatch, Mode, NewMemory, Place};
 use rt_store::memory::{self, NewSummary, Range, Source, Told, books_for_prompt, combine, topic};
+use rt_store::presence;
 use rt_store::rusqlite::{Connection, Transaction, params};
 use rt_store::trash::{self, Kind};
 use rt_store::users::{self, Role};
@@ -686,41 +687,71 @@ async fn an_arc_and_a_topic_tell_of_what_their_sources_do() {
     .await;
 }
 
-/// A copy up to a message has the deleted ones above it, still deleted, but
-/// not the rest of the chat because an entry about a topic tells of it
-/// (#1059).
+/// A copy up to a message has the deleted ones above it, still deleted. Of the
+/// rest of the chat that an entry about a topic tells of it gets only a few,
+/// which say who missed something (#1059, #1060).
 #[tokio::test]
-async fn copy_up_to_a_message_has_only_deleted_messages_besides_its_branch() {
-    with(|c, u, _, _, chat| {
-        let ids = ["One", "Two", "Three"].map(|t| say(c, u, chat, t));
+async fn copy_up_to_a_message_gets_few_of_those_a_topic_tells_of() {
+    with(|c, u, _, sera, chat| {
+        let ann = character(c, u, "Ann");
+        let ids: Vec<i64> = (0..40)
+            .map(|i| say(c, u, chat, &format!("Line {i}")))
+            .collect();
         say_after(c, u, chat, "Other", Some(ids[0]));
-        conv::delete_messages(c, u, chat, &[(ids[0], 1)])?;
+        conv::delete_messages(c, u, chat, &[(ids[1], 1)])?;
+        for &id in &ids[10..20] {
+            c.execute(
+                "INSERT INTO message_presence (message_id, character_id) VALUES (?1, ?2)",
+                params![id, ann],
+            )?;
+        }
         let book = books::create(c, u, "Scenes", Scope::Chat(chat), 0)?.id;
         let mut entry = text("entry", vec![]);
         entry.kind = entries::MemoryKind::Topic;
         entry.title = "map".into();
         entry.keywords = vec!["map".into()];
         entry.mode = Mode::Keyword;
-        entry.tells_of = vec![Told {
-            chat_id: chat,
-            range: Range {
-                first: ids[0],
-                last: ids[2],
-            },
-            source: false,
-        }];
+        entry.tells_of = [(1, 2), (5, 14), (16, 30)]
+            .map(|(first, last)| Told {
+                chat_id: chat,
+                range: Range {
+                    first: ids[first],
+                    last: ids[last],
+                },
+                source: false,
+            })
+            .to_vec();
         entries::create(c, u, book, &entry)?;
-        let copy = conv::duplicate(c, u, chat, Some(ids[1]))?.chat_id;
-        let rows: Vec<(String, bool)> = c
+        let copy = conv::duplicate(c, u, chat, Some(ids[2]))?.chat_id;
+        let rows: Vec<(i64, String, bool, Option<i64>)> = c
             .prepare(
-                "SELECT p.content, m.deleted_at IS NOT NULL
+                "SELECT m.id, p.content, m.deleted_at IS NOT NULL, m.parent_id
                  FROM messages m JOIN message_parts p ON p.message_id = m.id
-                 WHERE m.chat_id = ?1 ORDER BY m.id",
+                 WHERE m.chat_id = ?1 AND p.content LIKE 'Line%' ORDER BY m.id",
             )?
-            .query_map([copy], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .query_map([copy], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<rt_store::rusqlite::Result<_>>()?;
-        let expected = [("Welcome.", false), ("One", true), ("Two", false)];
-        assert_eq!(rows, expected.map(|(t, d)| (t.to_string(), d)));
+        let found: Vec<_> = rows.iter().map(|r| (&*r.1, r.2)).collect();
+        let expected = [
+            ("Line 0", false),
+            ("Line 1", true),
+            ("Line 2", false),
+            // The first that all and that only Ann was there for, and the
+            // last of each that the entry tells of.
+            ("Line 3", true),
+            ("Line 10", true),
+            ("Line 19", true),
+            ("Line 30", true),
+        ];
+        assert_eq!(found, expected);
+        for pair in rows.windows(2) {
+            assert_eq!(pair[1].3, Some(pair[0].0), "{}", pair[1].1);
+        }
+        let found = books::in_scope(c, u, Scope::Chat(copy))?;
+        let kept = &books::full(c, u, found[0].id)?.memories[0];
+        let told = memory::told_ids(c, copy, &kept.tells_of)?;
+        let missed = told.len() - presence::seen_by(c, sera, &told)?.len();
+        assert_eq!((told.len(), missed), (5, 2));
         Ok(())
     })
     .await;

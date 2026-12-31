@@ -2,7 +2,7 @@
 
 //! Creating, renaming and copying chats.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use rt_core::card::CardJson;
 use rusqlite::{Connection, params};
@@ -16,6 +16,7 @@ use crate::chats::{AuthorKind, Part};
 use crate::error::{Result, StoreError};
 use crate::generations;
 use crate::library;
+use crate::memory::{Range, ToldInCopies};
 use crate::migrate::now_secs;
 use crate::sync;
 
@@ -167,7 +168,8 @@ pub fn duplicate(
     )?;
     let mut map: HashMap<i64, i64> = HashMap::new();
     for id in &ids {
-        let parent = tree.parent[id].and_then(|p| map.get(&p).copied());
+        // Beside the path not all are copied: then it follows the nearest one.
+        let parent = tree.up(*id).skip(1).find_map(|p| map.get(&p).copied());
         let new_id: i64 = conn.query_row(
             "INSERT INTO messages (chat_id, parent_id, author_kind, author_id, author_name, hidden,
                 status, active_swipe, extra, created_at, deleted_at)
@@ -222,7 +224,8 @@ pub fn duplicate(
 /// Messages off `path` that a text which goes along tells of, and those
 /// between them and it: deleted from the end of the chat before a newer one
 /// was written (#1063). A copy has them as deleted, also one that is back on a
-/// branch of its own, which the copy does not get.
+/// branch of its own, which the copy does not get. Of what only a topic tells
+/// of it gets a few, see [`stand_ins`].
 fn told_aside(
     conn: &Connection,
     chat_id: i64,
@@ -230,10 +233,63 @@ fn told_aside(
     path: &HashSet<i64>,
 ) -> Result<HashSet<i64>> {
     let mut aside = HashSet::new();
-    for t in crate::memory::told_in_copies(conn, chat_id, path)? {
+    let ToldInCopies { ranges, topics } = crate::memory::told_in_copies(conn, chat_id, path)?;
+    for t in ranges {
         aside.extend(tree.up(t.last).take_while(|id| !path.contains(id)));
     }
+    let mut there = HashMap::new();
+    for ranges in topics {
+        aside.extend(stand_ins(conn, tree, path, &ranges, &mut there)?);
+    }
     Ok(aside)
+}
+
+/// The messages off `path` that say who missed something a topic tells of
+/// (#1060). It can tell of all that comes after `path`, which a copy must not
+/// get, so these stand for the others that the same members were there for.
+/// Of each run of messages down to one it tells of: the first that each set
+/// of members was there for, and the last such that it tells of. Whether a
+/// member missed something, and whether that was before they were first there,
+/// then comes out as with all of them. `there` keeps what was looked up.
+fn stand_ins(
+    conn: &Connection,
+    tree: &Tree,
+    path: &HashSet<i64>,
+    ranges: &[Range],
+    there: &mut HashMap<i64, Option<Vec<i64>>>,
+) -> Result<HashSet<i64>> {
+    let mut told: HashSet<i64> = HashSet::new();
+    for r in ranges {
+        told.extend(tree.up(r.last).take_while(|id| *id >= r.first));
+    }
+    told.retain(|id| !path.contains(id));
+    // Ids rise along a branch, so the end of a run comes before the rest.
+    let mut ends: Vec<i64> = told.iter().copied().collect();
+    ends.sort_unstable_by(|a, b| b.cmp(a));
+    let mut passed: HashSet<i64> = HashSet::new();
+    let mut kept = HashSet::new();
+    for end in ends {
+        if passed.contains(&end) {
+            continue;
+        }
+        let run: Vec<i64> = tree.up(end).take_while(|id| !path.contains(id)).collect();
+        for &id in &run {
+            if let Entry::Vacant(e) = there.entry(id) {
+                e.insert(crate::presence::knowing(conn, id)?);
+            }
+        }
+        let (mut first, mut last) = (HashMap::new(), HashMap::new());
+        for &id in &run {
+            let who = &there[&id];
+            first.insert(who, id);
+            if told.contains(&id) {
+                last.entry(who).or_insert(id);
+            }
+        }
+        kept.extend(first.into_values().chain(last.into_values()));
+        passed.extend(run);
+    }
+    Ok(kept)
 }
 
 /// Carries each member's join and leave points into a copy. Both point at

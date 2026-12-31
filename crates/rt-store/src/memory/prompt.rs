@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, params};
 
-use super::entries::{COLUMNS, Memory, MemoryKind, row};
+use super::entries::{COLUMNS, Memory, row};
 use super::{Range, item, told_ids, up};
 use crate::error::Result;
 
@@ -19,9 +19,10 @@ pub struct ForPrompt {
     /// The messages of this prompt's branch that it covers.
     pub covered: Vec<i64>,
     /// The messages of this chat that its text tells of: those it covers and
-    /// those deleted before it was saved, which can be off the branch
-    /// (#1063). For a topic, those on the branch that the memories it was
-    /// written from covered; for an item, those it was learned from.
+    /// those deleted before it was saved. For a topic, those that the
+    /// memories it was written from tell of; for an item, those it was
+    /// learned from. They can be off the branch: deleted from the end of the
+    /// chat (#1063), or on another one (#1060).
     pub tells_of: Vec<i64>,
     /// What to use when this one is not: the memories it was made from that
     /// combining turned off and that apply themselves.
@@ -110,10 +111,9 @@ pub fn books_for_prompt(
         let m = &f.memory;
         !m.kind.is_item() || (m.enabled && m.character_id.is_some() && m.character_id == speaker)
     });
-    let told = |f: &ForPrompt| f.memory.kind == MemoryKind::Topic || f.memory.kind.is_item();
     let here = found
         .iter()
-        .any(|f| f.memory.chat_id == Some(chat_id) || told(f));
+        .any(|f| f.memory.chat_id == Some(chat_id) || f.memory.kind.is_item());
     let path = match end {
         Some(end) if here => up(conn, end)?,
         _ => Vec::new(),
@@ -129,12 +129,8 @@ pub fn books_for_prompt(
         found = kept;
     }
     let branch = Branch { chat_id, path };
-    for f in found.iter_mut().filter(|f| f.memory.enabled && told(f)) {
-        let list = f.memory.tells_of.iter().filter(|t| t.chat_id == chat_id);
-        f.tells_of = branch.within(&list.map(|t| t.range).collect::<Vec<_>>());
-    }
     // Also the ones that are off: they can be used instead of another.
-    for f in found.iter_mut().filter(|f| !told(f)) {
+    for f in &mut found {
         f.tells_of = told_ids(conn, chat_id, &f.memory.tells_of)?;
     }
     let (on, off): (Vec<_>, Vec<_>) = found.into_iter().partition(|f| f.memory.enabled);
