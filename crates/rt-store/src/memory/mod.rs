@@ -185,10 +185,13 @@ pub(crate) fn tells_too_much(
     scope: rt_core::settings::Scope,
     m: &entries::Memory,
 ) -> Result<bool> {
-    match scope {
-        rt_core::settings::Scope::Character(id) => tells_unheard(conn, Some(id), m),
-        _ => tells_unheard(conn, None, m),
-    }
+    let who = match scope {
+        // Only the character an item is about gets it.
+        _ if m.kind.is_item() => m.character_id,
+        rt_core::settings::Scope::Character(id) => Some(id),
+        _ => None,
+    };
+    tells_unheard(conn, who, m)
 }
 
 /// Those of `ids` that are not on `branch` and every message between them and

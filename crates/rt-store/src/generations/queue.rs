@@ -194,7 +194,7 @@ fn into_chat(
                     extra: None,
                 },
             )?;
-            crate::hearing::pass_on(conn, head, id, character)?;
+            crate::hearing::narrow(conn, chat_id, id)?;
             let message = conv::view_one(conn, chat_id, id)?;
             conv::touch(
                 conn,
@@ -253,6 +253,7 @@ fn into_chat(
                      WHERE id = ?1",
                     params![id, index],
                 )?;
+                crate::hearing::narrow(conn, chat_id, id)?;
                 message_changed(conn, user_id, chat_id, id)?;
                 // Where to go back to if the job ends without any text.
                 if let Some(r) = request.as_object_mut() {
@@ -262,6 +263,7 @@ fn into_chat(
             } else {
                 let prefix = active_text(conn, id, m.active_swipe)?;
                 set_message_status(conn, id, "queued")?;
+                crate::hearing::narrow(conn, chat_id, id)?;
                 message_changed(conn, user_id, chat_id, id)?;
                 (Some(id), Some(m.active_swipe), prefix)
             }
@@ -296,6 +298,8 @@ pub fn start(
     }
     if let Some(m) = g.message_id {
         set_message_status(conn, m, "streaming")?;
+        // A message can have become private while the job waited.
+        crate::hearing::narrow(conn, g.chat()?, m)?;
         message_changed(conn, g.user_id, g.chat()?, m)?;
     }
     emit(conn, &g, json!({ "op": "started" }))?;

@@ -181,6 +181,7 @@ What it can call:
 | `character` | `characters:read` |
 | `fetch` | `net:<host>`, such as `net:api.example.com` or `net:192.168.1.5:8080` |
 
+- **Private messages in a group.** `history` has the words of every message and does not say which members heard it. Text that `before-prompt` makes from them goes to whoever writes the reply, also a member who did not hear them.
 - **Every call starts fresh.** Nothing stays in memory; keep it in the storage.
 - **Limits:** 64 MB of memory; requests and answers of `fetch` up to 4 MB each; at most 20 hosts.
 - **`fetch`** goes to the exact host over HTTPS and does not follow redirects. Addresses on the server itself or its local network, and plain HTTP, also need an admin's approval, as for connections.

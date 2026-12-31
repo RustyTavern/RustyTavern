@@ -1188,11 +1188,13 @@ pub(super) fn forget_chat(conn: &Connection, user_id: i64, chat_id: i64) -> Resu
         .collect::<rusqlite::Result<_>>()?;
     let mut unheard = Vec::new();
     for id in told {
-        let m = match memory(conn, user_id, id) {
-            Err(StoreError::NotFound(_)) => continue,
-            m => m?,
+        // Also one in the trash, or in a book that is: it can come back.
+        let Some(m) = anywhere(conn, user_id, id)? else {
+            continue;
         };
-        let scope = super::books::book(conn, user_id, m.book_id)?.scope;
+        let Some(scope) = super::books::scope_anywhere(conn, user_id, m.book_id)? else {
+            continue;
+        };
         if super::tells_too_much(conn, scope, &m)? {
             conn.execute(
                 "UPDATE memory_entries SET enabled = 0, rev = rev + 1, updated_at = ?2

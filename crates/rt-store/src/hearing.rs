@@ -10,8 +10,9 @@
 
 use std::collections::HashSet;
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::conversation as conv;
 use crate::error::{Result, StoreError};
 use crate::memory::Range;
 
@@ -34,6 +35,7 @@ pub(crate) fn parse(ids: &str) -> Vec<i64> {
 
 /// Checks a list from a client and stores it in place of the one there.
 pub(crate) fn pick(conn: &Connection, chat_id: i64, message_id: i64, who: &[i64]) -> Result<()> {
+    let mut who = who.to_vec();
     if !who.is_empty() {
         let kind: String = conn.query_row(
             "SELECT kind FROM chats WHERE id = ?1",
@@ -49,14 +51,38 @@ pub(crate) fn pick(conn: &Connection, chat_id: i64, message_id: i64, who: &[i64]
         let mut member = conn.prepare_cached(
             "SELECT EXISTS (SELECT 1 FROM chat_members WHERE chat_id = ?1 AND character_id = ?2)",
         )?;
-        for id in who {
+        for id in &who {
             if !had.contains(id) && !member.query_row(params![chat_id, id], |r| r.get(0))? {
                 return Err(StoreError::Invalid(format!(
                     "character {id} is not in this chat, so they cannot hear the message"
                 )));
             }
         }
+        who.extend(sent_as(conn, chat_id, message_id)?);
     }
+    replace(conn, message_id, &who)
+}
+
+/// The member a message was sent as. It keeps only their name, so nobody when
+/// two have it. They know what they said, so a list has to name them.
+fn sent_as(conn: &Connection, chat_id: i64, message_id: i64) -> Result<Option<i64>> {
+    let name: Option<String> = conn
+        .prepare_cached(
+            "SELECT author_name FROM messages
+             WHERE id = ?1 AND author_kind = 'character' AND author_id IS NULL",
+        )?
+        .query_row(params![message_id], |r| r.get(0))
+        .optional()?;
+    let Some(name) = name else { return Ok(None) };
+    let members = conv::members(conn, chat_id)?;
+    let mut named = members.iter().filter(|m| m.name == name);
+    Ok(match (named.next(), named.next()) {
+        (Some(m), None) => Some(m.character_id),
+        _ => None,
+    })
+}
+
+fn replace(conn: &Connection, message_id: i64, who: &[i64]) -> Result<()> {
     conn.execute(
         "DELETE FROM message_listeners WHERE message_id = ?1",
         params![message_id],
@@ -87,22 +113,83 @@ pub(crate) fn audience(conn: &Connection, message_id: i64) -> Result<Option<Vec<
     Ok(Some(who))
 }
 
-/// Gives the reply `message_id` by `speaker` the audience of the message it
-/// answers, since it can repeat the words. One who did not hear those has
-/// nothing to repeat, so their reply is for everybody.
-pub(crate) fn pass_on(
-    conn: &Connection,
-    answers: Option<i64>,
-    message_id: i64,
-    speaker: i64,
-) -> Result<()> {
-    let Some(answers) = answers else {
+/// Narrows who hears a reply that is about to be written to those who heard
+/// every private message it can repeat: the one it answers, and the others
+/// since the speaker last said something. One who heard none of them has
+/// nothing to repeat, so their reply is for everybody. Never adds anybody,
+/// and leaves the list alone when nobody would be left on it.
+pub(crate) fn narrow(conn: &Connection, chat_id: i64, message_id: i64) -> Result<()> {
+    let private = unheard(conn, None, chat_id, Range::EVERY)?;
+    if private.is_empty() {
+        return Ok(());
+    }
+    let Some(speaker) = speaker(conn, chat_id, message_id)? else {
         return Ok(());
     };
-    match audience(conn, answers)? {
-        Some(who) if who.contains(&speaker) => add(conn, message_id, &who),
+    let had = audience(conn, message_id)?;
+    let mut who = had.clone();
+    let answers = conv::live_parent_of(conn, message_id)?;
+    let mut failed = None;
+    conv::walk_up(conn, chat_id, answers, |id| {
+        let mut look = || -> Result<bool> {
+            let spoke = said_something(conn, id, speaker)?;
+            // What they said themselves can be repeated by the text right
+            // after it. Any later, it would keep all their replies private.
+            if private.contains(&id)
+                && (!spoke || Some(id) == answers)
+                && let Some(heard) = audience(conn, id)?.filter(|a| a.contains(&speaker))
+            {
+                match &mut who {
+                    Some(who) => who.retain(|c| heard.contains(c)),
+                    None => who = Some(heard),
+                }
+            }
+            Ok(!spoke)
+        };
+        look().unwrap_or_else(|e| {
+            failed = Some(e);
+            false
+        })
+    })?;
+    if let Some(e) = failed {
+        return Err(e);
+    }
+    match who {
+        Some(who) if !who.is_empty() && had.as_ref() != Some(&who) => {
+            replace(conn, message_id, &who)
+        }
         _ => Ok(()),
     }
+}
+
+/// Who writes a message: its author, else the first member, whom the prompt
+/// is made for then.
+fn speaker(conn: &Connection, chat_id: i64, message_id: i64) -> Result<Option<i64>> {
+    if let Some(author) = crate::presence::author(conn, message_id)? {
+        return Ok(Some(author));
+    }
+    Ok(conn
+        .prepare_cached(
+            "SELECT character_id FROM chat_members
+             WHERE chat_id = ?1 AND left_at_message_id IS NULL
+             ORDER BY muted, position LIMIT 1",
+        )?
+        .query_row(params![chat_id], |r| r.get(0))
+        .optional()?)
+}
+
+/// Whether `who` wrote the message and it has text: a reply that failed
+/// before its first word answered nothing.
+fn said_something(conn: &Connection, message_id: i64, who: i64) -> Result<bool> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT m.author_kind = 'character' AND m.author_id IS ?2
+                AND EXISTS (SELECT 1 FROM message_parts p
+                            WHERE p.message_id = m.id AND p.swipe_index = m.active_swipe
+                              AND p.kind = 'text' AND trim(p.content) != '')
+             FROM messages m WHERE m.id = ?1",
+        )?
+        .query_row(params![message_id, who], |r| r.get(0))?)
 }
 
 /// Copies a message's list to its copy in another chat.

@@ -57,6 +57,22 @@ impl Told {
         self.told_in(self.g.chat, text).await
     }
 
+    /// A reply by a member, or another take of `target`, and who hears it.
+    async fn reply(&self, op: &str, kind: &str, target: i64) -> (i64, Value) {
+        let body = json!({"kind": kind, "target": target});
+        let (s, j) = self.g.generate(op, body).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        let job = self.g.finished(j["id"].as_i64().unwrap()).await;
+        let id = job["message_id"].as_i64().unwrap();
+        (id, self.g.message(id).await["heard_by"].clone())
+    }
+
+    async fn hears(&self, op: &str, message: i64, who: &[i64]) {
+        let rev = self.g.message(message).await["rev"].clone();
+        let body = json!({"op_id": op, "base_rev": rev, "heard_by": who});
+        ok(&self.g, &format!("/api/messages/{message}/edit"), body).await;
+    }
+
     async fn knows(&self, op: &str, history: &str) {
         let set = json!({"character_id": self.ann, "history": history});
         member(&self.g, self.g.chat, "/update", op, set).await;
@@ -157,6 +173,89 @@ async fn a_reply_reaches_those_who_heard_the_message() {
 }
 
 #[tokio::test]
+async fn a_later_first_reply_is_private_too() {
+    let t = Told::new().await;
+    let chat = t.g.chat;
+    t.whisper("op-wh-say001", SECRET, &[t.sera]).await;
+    let (_, anns) = t.reply("op-wh-gen001", "new", t.ann).await;
+    assert_eq!(anns, Value::Null, "Ann has nothing to repeat");
+    say_in(&t.g, chat, "op-wh-say002", "Seraphina?").await;
+    let (_, seras) = t.reply("op-wh-gen002", "new", t.sera).await;
+    assert_eq!(seras, json!([t.sera]));
+    // She has answered, so the talk goes on with everybody.
+    say_in(&t.g, chat, "op-wh-say003", "Good night all.").await;
+    let (_, seras) = t.reply("op-wh-gen003", "new", t.sera).await;
+    assert_eq!(seras, Value::Null);
+
+    // Of two whispers, only those who heard both hear the reply.
+    t.whisper("op-wh-say004", "One for both.", &[t.sera, t.ann])
+        .await;
+    t.whisper("op-wh-say005", "One for you.", &[t.sera]).await;
+    say_in(&t.g, chat, "op-wh-say006", "Well?").await;
+    let (_, anns) = t.reply("op-wh-gen004", "new", t.ann).await;
+    assert_eq!(anns, json!([t.sera, t.ann]));
+    let (_, seras) = t.reply("op-wh-gen005", "new", t.sera).await;
+    assert_eq!(seras, json!([t.sera]));
+}
+
+#[tokio::test]
+async fn a_reply_written_again_follows_a_message_made_private() {
+    let t = Told::new().await;
+    let secret = say_in(&t.g, t.g.chat, "op-wh-say001", SECRET).await;
+    let (reply, who) = t.reply("op-wh-gen001", "new", t.sera).await;
+    assert_eq!(who, Value::Null);
+    t.hears("op-wh-edit01", secret, &[t.sera, t.ann]).await;
+    let (_, who) = t.reply("op-wh-gen002", "swipe", reply).await;
+    assert_eq!(who, json!([t.sera, t.ann]));
+    t.hears("op-wh-edit02", secret, &[t.sera]).await;
+    let (_, who) = t.reply("op-wh-gen003", "continue", reply).await;
+    assert_eq!(who, json!([t.sera]));
+    assert_eq!(t.told("LOCKET-REPLY").await, ONLY_SERA);
+}
+
+#[tokio::test]
+async fn a_message_made_private_while_the_reply_waits_counts() {
+    use rt_store::conversation::{Edit, edit};
+    use rt_store::generations::{self as gens, Enqueue, GenKind, OWNER_CHAT};
+    let t = Told::new().await;
+    let secret = say_in(&t.g, t.g.chat, "op-wh-say001", SECRET).await;
+    let rev = t.g.message(secret).await["rev"].as_i64().unwrap();
+    let (me, chat, sera) = (t.g.me, t.g.chat, t.sera);
+    let reply =
+        t.g.h
+            .store
+            .write(rt_store::Durability::Full, move |tx| {
+                let connection_id = rt_store::connections::list(tx, me)?[0].id;
+                let job = gens::enqueue(
+                    tx,
+                    me,
+                    &Enqueue {
+                        chat_id: Some(chat),
+                        kind: GenKind::New,
+                        target: Some(sera),
+                        connection_id,
+                        request: json!({}),
+                        priority: 0,
+                        revise: None,
+                        owner: OWNER_CHAT.into(),
+                        label: String::new(),
+                        detail: Value::Null,
+                    },
+                )?;
+                let private = Edit {
+                    heard_by: Some(vec![sera]),
+                    ..Edit::default()
+                };
+                edit(tx, me, secret, rev, &private)?;
+                gens::start(tx, job.id, None, None)?;
+                Ok(job.message_id.unwrap())
+            })
+            .await
+            .unwrap();
+    assert_eq!(t.g.message(reply).await["heard_by"], json!([sera]));
+}
+
+#[tokio::test]
 async fn who_hears_it_can_change_with_its_revision() {
     let t = Told::new().await;
     let id = say_in(&t.g, t.g.chat, "op-wh-say001", SECRET).await;
@@ -210,6 +309,12 @@ async fn sending_twice_and_lists_that_cannot_be() {
     let sent = ok(&t.g, &path, body).await;
     assert_eq!(sent["message"]["heard_by"], json!([t.sera, t.ann]));
     assert_eq!(t.told("I took the bell.").await, [true, true]);
+    // Nor does a later list take that from her.
+    let path = format!("/api/messages/{}/edit", sent["message"]["id"]);
+    let body = json!({"op_id": "op-wh-edit01", "base_rev": sent["message"]["rev"],
+                      "heard_by": [t.sera]});
+    let edited = ok(&t.g, &path, body).await;
+    assert_eq!(edited["message"]["heard_by"], json!([t.sera, t.ann]));
 }
 
 #[tokio::test]
@@ -351,15 +456,52 @@ async fn a_memory_of_a_purged_whisper_is_turned_off() {
     let t = Told::new().await;
     let (g, chat) = (&t.g, t.g.chat);
     let secret = t.whisper("op-wh-say001", SECRET, &[t.sera]).await;
+    let ranges = json!([{"first": secret, "last": secret}]);
     let mut notes = Vec::new();
-    for (n, who) in [t.sera, t.ann].into_iter().enumerate() {
+    // Ann's are also in the trash, alone or with their book.
+    for (n, (who, bin)) in [
+        (t.sera, ""),
+        (t.ann, ""),
+        (t.ann, "memory"),
+        (t.ann, "book"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let book = t
-            .book(&format!("op-wh-book0{n}"), &format!("character:{who}"))
+            .book(&format!("op-wh-book{n:02}"), &format!("character:{who}"))
             .await;
-        let body = json!({"op_id": format!("op-wh-note0{n}"), "content": "CRYPT-NOTE",
-                          "ranges": [{"first": secret, "last": secret}]});
+        let body = json!({"op_id": format!("op-wh-note{n:02}"), "content": "CRYPT-NOTE",
+                          "ranges": ranges});
         let m = ok(g, &format!("/api/memory/books/{book}/memories"), body).await;
-        notes.push(m["id"].as_i64().unwrap());
+        let id = m["id"].as_i64().unwrap();
+        let sql = match bin {
+            "memory" => format!("UPDATE memory_entries SET deleted_at = 1 WHERE id = {id}"),
+            "book" => format!("UPDATE memory_books SET deleted_at = 1 WHERE id = {book}"),
+            _ => String::new(),
+        };
+        run_sql(g, sql).await;
+        notes.push((id, who == t.sera));
+    }
+    // A fact goes only to the character it is about.
+    let shared = t
+        .book("op-wh-book10", &format!("chat:{}", other_group(&t).await))
+        .await;
+    for (n, who) in [t.sera, t.ann].into_iter().enumerate() {
+        let body = json!({"op_id": format!("op-wh-fact{n:02}"), "kind": "fact",
+                          "character_id": who, "content": "Knows of the crypt."});
+        let m = ok(g, &format!("/api/memory/books/{shared}/memories"), body).await;
+        let id = m["id"].as_i64().unwrap();
+        run_sql(
+            g,
+            format!(
+                "UPDATE memory_entries SET extra = json_set(extra, '$.tells_of', json_array(
+                     json_object('chat_id', {chat}, 'first', {secret}, 'last', {secret})))
+                 WHERE id = {id}"
+            ),
+        )
+        .await;
+        notes.push((id, who == t.sera));
     }
     let (me, rev) = (g.me, chat_view(g, chat).await["rev"].as_i64().unwrap());
     g.h.store
@@ -370,15 +512,39 @@ async fn a_memory_of_a_purged_whisper_is_turned_off() {
         })
         .await
         .unwrap();
-    for (note, on) in notes.into_iter().zip([true, false]) {
+    // Out of the trash again.
+    for table in ["memory_entries", "memory_books"] {
+        run_sql(g, format!("UPDATE {table} SET deleted_at = NULL")).await;
+    }
+    for (note, on) in notes {
         let me = g.me;
         let m =
             g.h.store
                 .read(move |c| rt_store::memory::entries::memory(c, me, note))
                 .await
                 .unwrap();
-        assert_eq!((m.enabled, m.chat_id), (on, None));
+        assert_eq!((m.enabled, m.chat_id), (on, None), "{}", m.id);
     }
+}
+
+async fn run_sql(g: &Gen, sql: String) {
+    g.h.store
+        .write(rt_store::Durability::Full, move |tx| {
+            tx.execute_batch(&sql).map_err(Into::into)
+        })
+        .await
+        .unwrap();
+}
+
+/// Another chat with the same two members.
+async fn other_group(t: &Told) -> i64 {
+    let made = ok(
+        &t.g,
+        &format!("/api/chats/{}/duplicate", t.g.chat),
+        json!({"op_id": "op-wh-other1"}),
+    )
+    .await;
+    made["chat_id"].as_i64().unwrap()
 }
 
 /// A fact that ended in a whisper still holds for one who did not hear it.
