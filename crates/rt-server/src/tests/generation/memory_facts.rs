@@ -738,6 +738,19 @@ async fn copy_upto(g: &Gen, op: &str, upto: Option<i64>) -> i64 {
         .unwrap()
 }
 
+/// The item with this text in a book of the chat.
+async fn noted(g: &Gen, chat: i64, text: &str) -> Value {
+    let path = format!("/api/chats/{chat}/memory");
+    let (s, _, books) = send(&g.h.app, get(&path, None)).await;
+    assert_eq!(s, StatusCode::OK, "{books}");
+    let mut all = books.as_array().unwrap().iter();
+    let found = all.find_map(|b| {
+        let mut memories = b["memories"].as_array().unwrap().iter();
+        memories.find(|m| m["content"] == text)
+    });
+    found.unwrap().clone()
+}
+
 async fn delete(g: &Gen, op: &str, message: i64) {
     let items = json!([{"id": message, "base_rev": g.message(message).await["rev"]}]);
     let path = format!("/api/chats/{}/messages/delete", g.chat);
@@ -1149,6 +1162,10 @@ async fn copy_keeps_the_old_fact_when_the_missed_end_was_deleted() {
     let (g, missed, ann) = with_a_missed_change(&[]).await;
     let later = id(&g.say("op-mf-say003", "Later.").await);
     delete(&g, "op-mf-del001", missed).await;
+    // The user looks at it and saves it, which clears the mark.
+    let old = id(&noted(&g, g.chat, "OLD").await);
+    let old = change(&g, "op-mf-edit01", old, json!({"content": "OLD"})).await;
+    assert_eq!(old["stale"], false);
     for (op, copy_op, knows) in [
         ("op-mf-hist03", "op-mf-copy01", "summary"),
         ("op-mf-hist04", "op-mf-copy02", "present"),
@@ -1158,7 +1175,9 @@ async fn copy_keeps_the_old_fact_when_the_missed_end_was_deleted() {
         let copy = copy_upto(&g, copy_op, Some(later)).await;
         assert!(tells(&g, copy, ann, "OLD").await, "{knows}: has neither");
         assert!(!tells(&g, copy, ann, "NEW").await, "{knows}: leaked");
-        // Nothing in the copy says that it ended, so it goes on for her when
+        let old = noted(&g, copy, "OLD").await;
+        assert_eq!(old["stale"], true, "{knows}: no sign that it ended");
+        // The copy has no message that it ended at, so it goes on for her when
         // she is set to know everything there.
         set_knows_in(&g, copy, &format!("{copy_op}-all"), ann, "all").await;
         assert!(tells(&g, copy, ann, "OLD").await, "{knows}: gone");
