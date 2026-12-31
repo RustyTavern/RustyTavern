@@ -150,6 +150,35 @@ It streams a fixed reply a word at a time (`--reply`, `--delay-ms`). Only reply 
 
 **Search by meaning without the download.** `RUSTYTAVERN_TEST_EMBEDDER=hash` makes the server use a stand-in embedder (hashed character trigrams) instead of fetching the 130 MB model. It knows word stems, not meaning: use it to test the wiring, never to judge results.
 
+## Test first
+
+A change in behavior starts with its test. `CLAUDE.md`, "Test first", has the rules; this is how it looks.
+
+The issue says what must be true:
+
+> Given a message whose answer never reached the phone, and a server that was killed right after, when the phone sends the same message again, then the chat has it once.
+
+The same words are the test, in a spec file under `e2e/tests/`:
+
+```ts
+import { And, Given, scenario, Then, When } from '../lib/scenario.ts';
+
+scenario('a message sent again after a crash is stored once', async () => {
+  const chat = await Given('a message whose answer never reached the phone', async () => { /* ... */ });
+  await And('a server that was killed right after', async () => { /* ... */ });
+  await When('the phone sends the same message again', () => { /* ... */ });
+  await Then('the chat has it once', async () => { /* expect(...) */ });
+});
+```
+
+`e2e/tests/retried-message.spec.ts` is the whole file. `scenario` is Playwright's `test`, so `page`, tags, `.skip` and the rest work as usual, and a step returns what its body returns. A scenario has one Given, one When and one Then, in that order, each followed by any number of And. One with a step missing or out of order fails and says so. A second When is a second behavior: write a second scenario.
+
+Run it before the code exists. It has to fail because the behavior is missing: in `Then`, or in `When` if the new button or route is not there yet. The report says which step it was. A failure in `Given` is a mistake in the setup. `PLAYWRIGHT_LIST_PRINT_STEPS=1` prints every step.
+
+There is no Gherkin and no `.feature` file: the words would live in one file and the code that runs them in another, with a build step between, for the same report.
+
+**Where a test goes.** The page and the HTTP API reach most criteria, crashes included (`server.stop('SIGKILL')`), so a scenario goes in `e2e/`. Write a cargo test when neither can show the rule, or when it has many cases, such as a parser, a prompt's layout or a race in the writer; web logic without a page is a unit test in `web/`. Name those after the behavior (`a_retried_send_is_stored_once`) and write them first too.
+
 ## End-to-end tests
 
 `e2e/` drives the real `rustytavern` binary on scratch data through a headless browser (Playwright) and plain HTTP. Each spec file seeds a synthetic SillyTavern folder (`e2e/lib/seed.ts`), imports it, starts its own server on a free port and stops it by process id; files run in parallel, tests inside one file run in order. CI runs them in the `e2e` job.
@@ -163,7 +192,7 @@ npm --prefix e2e test                                      # or: npx --prefix e2
 
 `tests/every-button.spec.ts` presses every button it can reach and fails on a page error, a console error, an answer of 500 or higher or a blank page. It takes about seven minutes on four cores and is not part of `npm test`: run it with `npm --prefix e2e run test:walk`. It finds new buttons by itself; one that must not be pressed goes in `LEFT_OUT` in that file, with why. Each press and the presses that led to it are in `walk.json` in its results folder.
 
-A failed test keeps a trace and a screenshot in `e2e/test-results/` (`npx playwright show-trace <zip>`). Every feature a person can click or call ships with a test here: if a check would otherwise go into [checkpoints-runbook.md](checkpoints-runbook.md), write it as a test instead. Only checks that need the owner's real library, a real phone, Tailscale or a real model belong in the runbook.
+A failed test keeps a trace and a screenshot in `e2e/test-results/` (`npx playwright show-trace <zip>`). Every feature a person can click or call starts with a scenario here: if a check would otherwise go into [checkpoints-runbook.md](checkpoints-runbook.md), write it as a test instead. Only checks that need the owner's real library, a real phone, Tailscale or a real model belong in the runbook.
 
 ## Release archives on other distributions
 

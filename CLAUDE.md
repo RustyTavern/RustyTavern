@@ -37,12 +37,27 @@ Rust at the version in `rust-toolchain.toml` (raised in a PR of its own, `docs/d
 
 1. **Start.** Fresh container: `scripts/setup` (skip if `web/node_modules` exists). Read the issue and its acceptance criteria. Read only the docs and `ARCHITECTURE.md` sections the index below points to for your area; do not read whole design docs to rediscover conventions. A structural change needs its `ARCHITECTURE.md` section read first.
 2. **Branch** from `main`. Only a fix for the version being finished branches from its `release/X.Y`. One issue per branch and PR, and no PR on top of another open PR: wait for the lower one to merge. Parallel work in one checkout uses `git worktree`.
-3. **Build it** with tests: every storage, sync and generation rule gets one, especially conflict and crash paths (kill mid-stream, stale rev, retried `op_id`). Anything a person can click or call also gets an end-to-end test in `e2e/tests/`.
+3. **Build it test first** (see **Test first** below): the scenarios, a failing test, then the code. Every storage, sync and generation rule gets a test, especially conflict and crash paths (kill mid-stream, stale rev, retried `op_id`).
 4. **Before pushing:** `scripts/sync-main` (with `--base release/X.Y` for a fix that goes there). It merges the base branch, renumbers your new migration and runs `scripts/preflight`. The pre-push hook runs `preflight --fast`. Do not repeat the full suite locally.
 5. **Open the PR** against `main` from the template, with `Closes #n`. Turn on auto-merge (squash): `gh api -X PUT repos/RustyTavern/RustyTavern/pulls/<n>/ccr/auto_merge -f merge_method=squash`. If the project's slots list checks that are not required, leave auto-merge off. Merge once every check is green: `gh api -X PUT repos/RustyTavern/RustyTavern/pulls/N/merge -f merge_method=squash -f sha=<the commit you checked>`. Leave it off on a draft. Then end the turn: do not poll CI, and do not ask before merging. A failed run wakes the thread; if the PR is red, fix it, otherwise leave it.
 6. **After the merge,** schedule one check for when CI on the branch you merged into should be done, and one more if it is still running. Your thread stays open until CI passes on your commit or on a later one that contains it. If it is red, fix it with a small PR or revert, and tell the coordinator.
 
 **Green** means every check on the PR has passed, required or not. A check that also fails on the base branch is no exception: that branch gets fixed first, and the PR waits.
+
+**Test first**
+
+Every change in behavior, a bug fix included, is written in this order. `docs/development.md`, "Test first", has the example.
+
+1. **Scenarios.** Before any code, each acceptance criterion of the issue is one or more Given/When/Then scenarios in plain words, with the conflict, retry and crash cases it implies. A criterion that cannot be written that way is unclear: ask. If the issue has none, add them to it. For a bug, the scenario is its repro steps.
+2. **Red.** Write the scenario as a test and see it fail because the behavior is missing: on the assertion in Then, or in When because the new control or route is not there. A compile error or a failure in the setup does not count: add an empty stub until it fails for the right reason. Commit it on its own, before the code.
+3. **Green.** Write the least code that passes. Inside a scenario, work the same way in small steps: one failing unit test for a rule, then its code.
+4. **Refactor** with the tests green.
+
+- Anything a person can click or call is a `scenario` in `e2e/tests/` (`e2e/lib/scenario.ts`). A rule that neither the page nor the API can show is a cargo or `web` test named after the behavior.
+- A test that passes the first time it runs proves nothing yet: break the code or its input and see it fail.
+- Exempt, because behavior does not change: docs, comments, dependency and CI changes, pure styling, translations, and refactors. A refactor needs passing tests over the code first; write them if they are missing. Code from a spike is thrown away, or written again test first.
+- Existing tests stay as they are. Do not rewrite them as scenarios unless asked; a new test in an old file is a `scenario`.
+- The PR shows the failing output from before the code. Nothing in CI can check the order, so say plainly when a part was not written test first, and why.
 
 **Main and release branches**
 
@@ -132,11 +147,11 @@ The server embeds `web/dist`, so build the web client first. Required checks: `f
 | Card sources (Chub, Botbooru) | `crates/rt-library` |
 | HTTP routes, one file per area; server tests | `crates/rt-server/src/*.rs`, `crates/rt-server/src/tests/` |
 | Web client | `web/src/components` (UI), `web/src/lib` (api, sync, chat, i18n) |
-| End-to-end tests, fake model server | `e2e/tests`, `e2e/lib/fixtures.ts`, `e2e/fake-model.mjs` |
+| End-to-end tests, scenarios, fake model server | `e2e/tests`, `e2e/lib/scenario.ts`, `e2e/lib/fixtures.ts`, `e2e/fake-model.mjs` |
 
 | Topic | Doc |
 |---|---|
-| Setup, scratch data, seeding, headless server | `docs/development.md` |
+| Setup, scratch data, seeding, headless server, tests first | `docs/development.md` |
 | Design decisions and reasons | `ARCHITECTURE.md` (sections: 4 storage, 5 generation, 6 sync, 9 tags, 11 library, 12 perf, 16 layout, 18 decided) |
 | Shared shapes (jobs, prompt parts, tools, message row) and which issue owns which files | `docs/core-interfaces.md` |
 | Extensions: using, writing, SDK, how to add a call | `docs/extensions.md`, `docs/extension-sandbox.md` |
