@@ -181,4 +181,16 @@ async fn a_preset_that_leaves_no_room_for_the_message_is_an_error() {
     let text = done.to_string();
     assert!(text.contains("Raise the context size"), "{text}");
     assert!(g.fake.requests().is_empty());
+
+    // The inspector shows what takes the room, and says the same (#862).
+    let p = g.preview(json!({"kind": "new"})).await;
+    let why = p["does_not_fit"].as_str().unwrap();
+    assert!(text.contains(why), "{why}");
+    assert!(segment(&p, "preset: Main").contains("long words"));
+    assert!(segment(&p, "preset: Style").contains("STYLE"));
+    let main = p["segments"].as_array().unwrap().iter();
+    let main = main.filter(|s| s["source"] == "preset: Main");
+    let tokens: u64 = main.map(|s| s["tokens"].as_u64().unwrap()).sum();
+    assert!(tokens > 4096, "{tokens}");
+    assert!(g.fake.requests().is_empty());
 }

@@ -1155,10 +1155,10 @@ async fn who_missed_the_end_can_learn_of_a_later_one() {
     assert!(!tells(&g, g.chat, ann, "OLD").await, "she was there for it");
 }
 
-/// The message Ann missed is deleted from the middle, so a copy up to a later
-/// one has nothing to end OLD at.
+/// The message Ann missed is deleted from the middle. A copy up to a later one
+/// gives her the same facts as the chat (#1040, #1059).
 #[tokio::test]
-async fn copy_keeps_the_old_fact_when_the_missed_end_was_deleted() {
+async fn copy_has_the_facts_of_the_chat_when_the_missed_end_was_deleted() {
     let (g, missed, ann) = with_a_missed_change(&[]).await;
     let later = id(&g.say("op-mf-say003", "Later.").await);
     delete(&g, "op-mf-del001", missed).await;
@@ -1166,39 +1166,23 @@ async fn copy_keeps_the_old_fact_when_the_missed_end_was_deleted() {
     let old = id(&noted(&g, g.chat, "OLD").await);
     let old = change(&g, "op-mf-edit01", old, json!({"content": "OLD"})).await;
     assert_eq!(old["stale"], false);
-    for (op, copy_op, knows) in [
-        ("op-mf-hist03", "op-mf-copy01", "summary"),
-        ("op-mf-hist04", "op-mf-copy02", "present"),
-    ] {
-        set_knows(&g, op, ann, knows).await;
-        assert!(tells(&g, g.chat, ann, "OLD").await, "{knows}: the chat");
-        let copy = copy_upto(&g, copy_op, Some(later)).await;
-        assert!(tells(&g, copy, ann, "OLD").await, "{knows}: has neither");
-        assert!(!tells(&g, copy, ann, "NEW").await, "{knows}: leaked");
-        let old = noted(&g, copy, "OLD").await;
-        assert_eq!(old["stale"], true, "{knows}: no sign that it ended");
-        // The copy has no message that it ended at, so it goes on for her when
-        // she is set to know everything there.
-        set_knows_in(&g, copy, &format!("{copy_op}-all"), ann, "all").await;
-        assert!(tells(&g, copy, ann, "OLD").await, "{knows}: gone");
-        assert!(!tells(&g, copy, ann, "NEW").await, "{knows}: leaked later");
-    }
-}
-
-/// To someone who knows everything when the chat is copied, OLD is over. NEW
-/// stays behind too, since nothing in the copy would keep it from her if she
-/// is limited later.
-#[tokio::test]
-async fn copy_leaves_an_ended_fact_behind_for_who_knows_everything() {
-    let (g, missed, ann) = with_a_missed_change(&[]).await;
-    let later = id(&g.say("op-mf-say003", "Later.").await);
-    delete(&g, "op-mf-del001", missed).await;
-    set_knows(&g, "op-mf-hist03", ann, "all").await;
-    let copy = copy_upto(&g, "op-mf-copy01", Some(later)).await;
-    for (op, knows) in [("op-mf-hist04", "present"), ("op-mf-hist05", "all")] {
-        set_knows_in(&g, copy, op, ann, knows).await;
-        assert!(!tells(&g, copy, ann, "OLD").await, "{knows}: OLD");
-        assert!(!tells(&g, copy, ann, "NEW").await, "{knows}: NEW");
+    let all = ["summary", "present", "all"];
+    for (n, knows) in all.into_iter().enumerate() {
+        set_knows(&g, &format!("op-mf-set{n:03}"), ann, knows).await;
+        let copy = copy_upto(&g, &format!("op-mf-copy{n:02}"), Some(later)).await;
+        assert_eq!(noted(&g, copy, "OLD").await["stale"], false, "{knows}");
+        // As it was copied, and when that is changed later in the copy.
+        for (m, then) in [knows].into_iter().chain(all).enumerate() {
+            if m > 0 {
+                set_knows_in(&g, copy, &format!("op-mf-set{n}{m}x"), ann, then).await;
+            }
+            let everything = then == "all";
+            let told = [
+                tells(&g, copy, ann, "OLD").await,
+                tells(&g, copy, ann, "NEW").await,
+            ];
+            assert_eq!(told, [!everything, everything], "{knows}, then {then}");
+        }
     }
 }
 

@@ -1063,7 +1063,12 @@ recalled?: Array<RecalledMessage>,
  * The tool calls the preset starts the reply with. Only in a preview:
  * a sent request has them with their results.
  */
-first_calls?: Array<FirstCall>, };
+first_calls?: Array<FirstCall>, 
+/**
+ * Why this prompt is not sent: it has no room for the newest message.
+ * Only in a preview.
+ */
+does_not_fit?: string, };
 
 export type RecalledMessage = { message_id: number, 
 /**

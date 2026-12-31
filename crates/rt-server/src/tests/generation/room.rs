@@ -53,6 +53,7 @@ async fn a_long_state_is_shortened_until_the_newest_message_fits() {
         assert!(prompt.contains(part), "{part}: {prompt}");
     }
     assert_eq!(shown["prompt"], prompt, "the inspector shows the same");
+    assert!(shown.get("does_not_fit").is_none(), "{shown}");
     // No more is cut than has to be.
     let tokens = rt_prompt::estimate_tokens(&prompt);
     assert!(tokens > ROOM - 30, "{tokens}");
@@ -92,6 +93,11 @@ async fn a_newest_message_without_room_is_an_error_without_a_preset() {
         let text = refused(&g, op, kind).await;
         assert!(text.contains("Raise the context size"), "{text}");
         assert!(text.contains("room for 1748 tokens"), "{text}");
+        // The inspector shows it all the same (#862).
+        let shown = g.preview(json!({ "kind": kind })).await;
+        assert!(text.contains(shown["does_not_fit"].as_str().unwrap()));
+        let prompt = shown["prompt"].as_str().unwrap();
+        assert!(prompt.contains("CARD") && !prompt.contains("NEWEST"));
     }
 }
 
@@ -191,9 +197,10 @@ async fn a_short_reply_is_not_continued_or_revised_without_the_message_it_answer
 /// the ones it has to leave room for.
 #[tokio::test]
 async fn recalled_messages_never_push_out_the_newest_one_behind_failed_replies() {
-    let mut recalled = 0;
-    // From room for both, through room for one of them, to none.
-    for card in (4900..5560).step_by(60) {
+    let (mut recalled, mut refusals) = (0, 0);
+    // From room for both, through room for one of them, to none, to a
+    // newest message that does not fit either.
+    for card in (4900..5800).step_by(60) {
         let (mut g, _) = kobold(&[&["Never."]], Does::Answer).await;
         with_card(&mut g, card).await;
         g.say(
@@ -218,7 +225,10 @@ async fn recalled_messages_never_push_out_the_newest_one_behind_failed_replies()
         g.user_setting("context_length", json!(CONTEXT)).await;
         let path = format!("/api/chats/{}/prompt", g.chat);
         let (s, _, p) = send(&g.h.app, post_local(&path, json!({"kind": "new"}))).await;
-        if s != StatusCode::OK {
+        assert_eq!(s, StatusCode::OK, "{p}");
+        if p["does_not_fit"].is_string() {
+            assert!(p.get("recalled").is_none(), "{p}");
+            refusals += 1;
             continue;
         }
         let prompt = p["prompt"].as_str().unwrap();
@@ -226,6 +236,7 @@ async fn recalled_messages_never_push_out_the_newest_one_behind_failed_replies()
         recalled += usize::from(prompt.contains("silver"));
     }
     assert!(recalled > 0, "some prompts have a recalled message");
+    assert!(refusals > 0, "some prompts are refused");
 }
 
 /// A few words can tip a prompt over that is almost full. They do not stand
