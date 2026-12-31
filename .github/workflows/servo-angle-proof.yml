@@ -1,0 +1,53 @@
+name: Servo Direct3D test build (temporary, not for main)
+
+# Builds the Windows archive for #1169 and draws one page with it. It releases
+# and publishes nothing. Runs only for pushes to this one branch.
+on:
+  push:
+    branches: [claude/project-thread-kdz1n3]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: AbyssinianSystems/release-workflows/.github/workflows/build-parts.yml@d24895b536c104e1219d24e13c9b547a7d11ae56 # v1.4.0
+    with:
+      sha: ${{ github.sha }}
+      tag: v0.5.1
+      mode: proof
+      systems: '["windows-latest"]'
+      parts: '["server", "servo"]'
+      cache-workspaces: |
+        project
+        project/crates/rt-servo-host -> ../../target/servo-host
+
+  draw:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files-windows-latest
+      - name: Draw one page
+        run: |
+          mkdir un out
+          /c/Windows/System32/tar.exe -xf "$(find . -name '*.zip' | head -n 1)" -C un
+          app=$(echo "$PWD"/un/*)
+          ls -l "$app" "$app/lib"
+          powershell -NoProfile -Command "Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion | Format-List"
+          "$app/rustytavern.exe" --headless --port 8811 --data-dir "$(cygpath -w "$PWD/data")" >out/server.log 2>&1 &
+          for _ in $(seq 30); do curl -sf http://127.0.0.1:8811/ >/dev/null && break; sleep 1; done
+          sleep 60 | "$app/lib/rustytavern-servo.exe" --url http://127.0.0.1:8811/ --screenshot "$(cygpath -w "$PWD/out")\\page.png" >out/servo.txt 2>out/servo-errors.txt || echo "exit $?"
+          cat out/servo.txt out/servo-errors.txt
+          ls -l out
+          [[ -s out/page.png ]]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: draw
+          path: out
